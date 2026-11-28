@@ -97,7 +97,7 @@
 // would, and never the `## lint` or `## test` commands; when the conditions
 // above skip it, it prints `- visual verify — not run: …` and exits 0
 // (kan-1052 self-review, F2: /flow-fast and /flow-interactive had no command
-// that ran the row). Unlike a `test` list's tail, it never falls back to a
+// that ran the row). Neither it nor a `test` list's tail ever falls back to a
 // `regression checkout`'s main checkout: one holding no worktree on
 // <worktree>'s branch prints `- visual verify — not run: …` naming it and
 // exits 1 (kan-1052 self-review, R1: the main checkout's build is not the
@@ -305,7 +305,7 @@
 //
 // Exit codes:
 //   0  every command exited 0
-//   1  at least one command exited non-zero, or a `visual` list refused a
+//   1  at least one command exited non-zero, or a `test` or `visual` list refused a
 //      `regression checkout` holding no worktree on the branch
 //   2  usage (not `<worktree> lint|test|visual` plus none, all five, or all six recording
 //      arguments, no flow binary on PATH for those, or <worktree> is not a
@@ -369,7 +369,7 @@ import (
 //
 // Exit codes:
 //   0  every command exited 0
-//   1  at least one command exited non-zero, or a `visual` list refused a
+//   1  at least one command exited non-zero, or a `test` or `visual` list refused a
 //      `regression checkout` holding no worktree on the branch
 //   2  usage (not `<worktree> lint|test|visual` plus none, all five, or all six recording
 //      arguments, no flow binary on PATH for those, or <worktree> is not a
@@ -1590,10 +1590,11 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		failingFile := filepath.Join(keep, "visual-failing.txt")
 		if cmd, specs, dir, fallback, nar, ok := rvlVisualVerifyFor(env, abs(wt), unchanged("") && sibSame, full, change, canon, round, stdout); !ok && list == "visual" {
 			fmt.Fprintln(stdout, "- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change")
-		} else if ok && list == "visual" && fallback != "" {
+		} else if ok && fallback != "" {
 			// /flow-fast and /flow-interactive set up no regression-checkout
 			// worktree; the main checkout holds a build that is not the
-			// change's (kan-1052 self-review, R1).
+			// change's (kan-1052 self-review, R1), and its stack is not the
+			// change's to stop or start -- a `test` list refuses it too.
 			failed = 1
 			fmt.Fprintf(stdout, "- visual verify — not run: `regression checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run\n", fallback)
 		} else if ok {

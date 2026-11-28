@@ -1072,6 +1072,18 @@ func TestRunVerifyListVisualList(t *testing.T) {
 	}
 }
 
+// TestRunVerifyListTestListRefusesTheMainCheckout: a `test` list's visual
+// tail never falls back to a `regression checkout`'s main checkout either --
+// its `verify` row would stop and start that checkout's stack.
+func TestRunVerifyListTestListRefusesTheMainCheckout(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	rc, out, _ := rvlVisualRun(t, "test", "echo VISUAL-RAN <specs>", "web/src/a.tsx", "", "", false, true, true)
+	if rc != 1 || strings.Contains(out, "VISUAL-RAN") || !strings.Contains(out, "holds no worktree on this branch") {
+		t.Fatalf("exit %d, want 1 and a not-run line with no visual run\n%s", rc, out)
+	}
+}
+
 // TestRunVerifyListRefusesAnOffContractKey pins the kan-1067 self-review fix,
 // 1-C: a recording key that does not fold to verify or verify-<repository
 // name> is refused, exit 2, before the begin and before any command.

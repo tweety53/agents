@@ -56,7 +56,7 @@ of **Steps 3–13** below.
 Binds step 4 of **One request** (`skills/flow-interactive/SKILL.md`), whose `run-verify-list
 <worktree> visual` run loads this section when the request's diff touches `ui paths`.
 
-A failure that is the request's intended look is recaptured with the section's `capture` row and committed before the request lands. Where the section declares a `regression checkout`, the run first adds that repository's worktree on the change's branch, runs the section's `setup` command in it, and starts there the stack its `verify` row needs (the project's `## run`) — the one exception to the no-isolation rule; the `visual` list never falls back to the main checkout, and exits 1 naming it while it holds no worktree on the branch.
+A failure that is the request's intended look is recaptured with the section's `capture` row and committed before the request lands. Where the section declares a `regression checkout`, the run first adds that repository's worktree on the change's branch, runs the section's `setup` command in it, and starts there the stack its `verify` row needs (the project's `## run`) — the one exception to the no-isolation rule; neither the `visual` nor the `test` list ever falls back to the main checkout, and exits 1 naming it while it holds no worktree on the branch.
 
 ## The verifier dispatch
 
