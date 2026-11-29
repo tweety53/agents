@@ -231,7 +231,7 @@ spills into `<lane> (2)`, … A row still open ends at the trace's last instant 
 its args. Tool calls come from each dispatch's own subagent transcript, found as the harvester finds
 it (`~/.claude/projects/*/*/subagents/agent-<id>.jsonl`, `FLOW_TRANSCRIPTS_DIR` overriding the root):
 one span per `tool_use` to its `tool_result`, named by tool and a short form of its input (`Bash: go
-test ./...`), kept inside its dispatch — a call started outside it is dropped, one running past its
+test ./...`; its args carry that input in full, every line, as `command`), kept inside its dispatch — a call started outside it is dropped, one running past its
 end cut there; `-no-transcripts` leaves the tool spans out. Every stage run and dispatch row carries
 the time split flowd stored for it: its args carry `llmMs`, `toolMs` (`toolMsBy` per tool, Bash by
 command word) and `humanMs`. The rule (`harvest.TimeSplit`): each gap between two consecutive

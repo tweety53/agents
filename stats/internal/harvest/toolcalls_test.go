@@ -40,8 +40,8 @@ not json
 	}
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	want := []harvest.ToolCall{
-		{Name: "Bash: go test ./internal/store/ -run 'TestTraceSpansOfOneChange|Te…", Start: t0.Add(10 * time.Second), End: t0.Add(14 * time.Second), IsError: true},
-		{Name: "Read: /a/b.go", Start: t0.Add(10 * time.Second), End: t0.Add(11 * time.Second)},
+		{Name: "Bash: go test ./internal/store/ -run 'TestTraceSpansOfOneChange|Te…", Command: long, Start: t0.Add(10 * time.Second), End: t0.Add(14 * time.Second), IsError: true},
+		{Name: "Read: /a/b.go", Command: "/a/b.go", Start: t0.Add(10 * time.Second), End: t0.Add(11 * time.Second)},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("calls:\n got %+v\nwant %+v", got, want)

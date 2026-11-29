@@ -29,7 +29,9 @@ spill into "<lane> (2)", ... A row still open ends at the trace's last
 instant, marked "open" in its args. Tool calls come from each dispatch's
 own subagent transcript under ~/.claude/projects (FLOW_TRANSCRIPTS_DIR
 overrides it), one span per tool_use to its tool_result, kept inside the
-dispatch; -no-transcripts leaves them out. Each stage run and dispatch
+dispatch; -no-transcripts leaves them out. A tool span is named by the
+first line of its input, cut short; its args carry that input in full as
+command. Each stage run and dispatch
 carries the transcript time split flowd stored for it into llmMs, toolMs
 (toolMsBy per tool, Bash by command word; toolLabels names its harness
 wait keys, peer and task-notification) and humanMs (harvest.TimeSplit
@@ -239,9 +241,12 @@ func buildTrace(project, change string, spans []traceSpan, root string, stderr i
 			if t.of != i {
 				continue
 			}
-			var args map[string]any
+			args := map[string]any{}
+			if t.call.Command != "" {
+				args["command"] = t.call.Command
+			}
 			if t.call.IsError {
-				args = map[string]any{"error": true}
+				args["error"] = true
 			}
 			emit("tool", s.Lane+" tools", t.call.Name, t.call.Start, t.call.End, args)
 		}

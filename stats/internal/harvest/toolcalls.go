@@ -8,9 +8,11 @@ import (
 
 // ToolCall is one tool_use of a transcript paired with the tool_result
 // naming its id: Start is the assistant line's instant, End the result
-// line's. Name is the tool and a short form of its input.
+// line's. Name is the tool and a short form of its input, Command that
+// input in full ("" where the input names none).
 type ToolCall struct {
 	Name    string
+	Command string
 	Start   time.Time
 	End     time.Time
 	IsError bool
@@ -45,7 +47,8 @@ func parseToolCalls(complete []byte) []ToolCall {
 			switch {
 			case raw.Type == recordTypeAssistant && b.Type == "tool_use" && b.ID != "":
 				open[b.ID] = len(out)
-				out = append(out, ToolCall{Name: toolCallName(b.Name, b.Input), Start: ts})
+				name, command := toolCallName(b.Name, b.Input)
+				out = append(out, ToolCall{Name: name, Command: command, Start: ts})
 			case raw.Type == "user" && b.Type == "tool_result":
 				if i, ok := open[b.ToolUseID]; ok {
 					out[i].End, out[i].IsError = ts, b.IsError
@@ -63,9 +66,10 @@ func parseToolCalls(complete []byte) []ToolCall {
 	return answered
 }
 
-// toolCallName is tool, then the first line of the first of its input's
-// command, file_path, pattern, url or description, cut to 60 runes.
-func toolCallName(tool string, input json.RawMessage) string {
+// toolCallName takes the first of input's command, file_path, pattern, url
+// or description: name is tool, then that value's first line cut to 60
+// runes; full is the value untouched.
+func toolCallName(tool string, input json.RawMessage) (name, full string) {
 	var in map[string]any
 	_ = json.Unmarshal(input, &in)
 	for _, k := range []string{"command", "file_path", "pattern", "url", "description"} {
@@ -73,11 +77,12 @@ func toolCallName(tool string, input json.RawMessage) string {
 		if s == "" {
 			continue
 		}
+		full = s
 		s, _, _ = strings.Cut(s, "\n")
 		if r := []rune(s); len(r) > 60 {
 			s = string(r[:60]) + "…"
 		}
-		return tool + ": " + s
+		return tool + ": " + s, full
 	}
-	return tool
+	return tool, ""
 }
