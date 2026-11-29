@@ -30,7 +30,8 @@ worktree in the resolved set per slot, producing one `<worktree>-<slot>-<round>`
 slot — `<slot>` is the id (`mutation`). Exit 2 means a step failed, named on stderr: that slot is
 not dispatched against that copy. Create clones the worktree's ignored `build/` (at any depth),
 `.gradle/`, `.kotlin/` and `node_modules/` into the copy with `cp -cR` (APFS clonefile), so the
-copy's first build starts warm; a clone that fails is skipped, never an exit 2.
+copy's first build starts warm; a symlinked one is never cloned, and a clone that fails is removed
+from the copy, never an exit 2.
 
 Never symlink a shared `node_modules` into a copy: over a symlink the copy's `npm ci` empties the shared directory — `<agents repo>/stats/Makefile` refuses to run it there.
 

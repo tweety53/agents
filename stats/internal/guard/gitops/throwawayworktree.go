@@ -35,8 +35,8 @@ import (
 //   --exclude-standard --directory` lists whose last path element is `build`,
 //   `.gradle`, `.kotlin` or `node_modules` cloned with `cp -cR` (APFS
 //   clonefile) into the same path of the copy, unless the copy already holds
-//   it -- a cache, so a failed clone skips that directory and is never an
-//   exit 2 -- then the worktree's `<spec root>/changes/` -- gitignored, so
+//   it or the entry is a symlink -- a cache, so a failed clone is removed
+//   from the copy and is never an exit 2 -- then the worktree's `<spec root>/changes/` -- gitignored, so
 //   neither the diff nor the untracked entries carry it -- copied into the
 //   same path of the copy, when present. --sdd also copies `<worktree>/.superpowers/sdd`, when present,
 //   to the same path in the copy.
@@ -196,9 +196,12 @@ func CreateThrowaway(env core.Env, wt, cp string, sdd bool) error {
 var twBuildDirs = map[string]bool{"build": true, ".gradle": true, ".kotlin": true, "node_modules": true}
 
 // twCloneBuildState clones each ignored build directory of wt into the same
-// path of cp with `cp -cR` (APFS clonefile). It is a cache: a failed listing
-// or clone, as on a non-APFS volume, skips that directory and never fails the
-// create, and a path the copy already holds is left as it is.
+// path of cp with `cp -cR` (APFS clonefile; off APFS, cp falls back to a full
+// copy). It is a cache: a failed listing skips the step, a failed clone is
+// removed from the copy, so no build starts from a torn cache, and neither
+// fails the create. A path the copy already holds is left as it is, and a
+// symlink is never cloned: in the copy it would still point at the shared
+// directory, which the copy's `npm ci` empties.
 func twCloneBuildState(env core.Env, wt, cp string) {
 	out, err := twRun(env, nil, "git", "-C", wt, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
@@ -206,7 +209,10 @@ func twCloneBuildState(env core.Env, wt, cp string) {
 	}
 	for _, d := range strings.Split(string(out), "\x00") {
 		d = strings.TrimSuffix(d, "/")
-		if !twBuildDirs[filepath.Base(d)] || !core.IsDir(core.Abs(env, wt+"/"+d)) {
+		if !twBuildDirs[filepath.Base(d)] {
+			continue
+		}
+		if st, err := os.Lstat(core.Abs(env, wt+"/"+d)); err != nil || !st.IsDir() {
 			continue
 		}
 		if _, err := os.Lstat(core.Abs(env, cp+"/"+d)); err == nil {
@@ -215,7 +221,9 @@ func twCloneBuildState(env core.Env, wt, cp string) {
 		if os.MkdirAll(core.Abs(env, cp+"/"+twDirname(d)), 0o755) != nil {
 			continue
 		}
-		_, _ = twRun(env, nil, "cp", "-cR", wt+"/"+d, cp+"/"+d)
+		if _, err := twRun(env, nil, "cp", "-cR", wt+"/"+d, cp+"/"+d); err != nil {
+			_ = os.RemoveAll(core.Abs(env, cp+"/"+d))
+		}
 	}
 }
 

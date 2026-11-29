@@ -556,3 +556,53 @@ func TestThrowawayWorktreeCreateClonesBuildState(t *testing.T) {
 		t.Error("copy carries the ignored out/")
 	}
 }
+
+// twBuildStateRepo is a committed repository ignoring ignore, with every
+// file of files written in its working tree after the commit.
+func twBuildStateRepo(t *testing.T, ignore string, files ...string) string {
+	t.Helper()
+	wt := filepath.Join(t.TempDir(), "wt")
+	guardtest.Mkdir(t, wt)
+	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
+	guardtest.WriteFile(t, wt+"/.gitignore", ignore)
+	guardtest.WriteFile(t, wt+"/a.txt", "a\n")
+	guardtest.GitRun(t, wt, "add", "-A")
+	guardtest.GitRun(t, wt, "commit", "-q", "-m", "base")
+	for _, f := range files {
+		guardtest.WriteFile(t, wt+"/"+f, f+"\n")
+	}
+	return wt
+}
+
+// TestThrowawayWorktreeCreateDropsATornClone pins that a clone that fails
+// part-way leaves no half-copied directory in the copy: its first build
+// would start from a torn cache.
+func TestThrowawayWorktreeCreateDropsATornClone(t *testing.T) {
+	t.Parallel()
+	wt := twBuildStateRepo(t, "build/\n", "build/ok", "build/locked")
+	if err := os.Chmod(wt+"/build/locked", 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(wt+"/build/locked", 0o644) })
+	twGuard(t, "create", wt, wt+"-copy")
+	if _, err := os.Lstat(wt + "-copy/build"); err == nil {
+		t.Error("copy keeps the half-cloned build/")
+	}
+}
+
+// TestThrowawayWorktreeCreateSkipsASymlinkedBuildDir pins that a symlinked
+// node_modules, listed by a slash-less ignore pattern, never reaches the copy
+// as a link to the shared directory, which the copy's `npm ci` would empty.
+func TestThrowawayWorktreeCreateSkipsASymlinkedBuildDir(t *testing.T) {
+	t.Parallel()
+	wt := twBuildStateRepo(t, "node_modules\n")
+	shared := filepath.Join(t.TempDir(), "shared")
+	guardtest.WriteFile(t, shared+"/m", "m\n")
+	if err := os.Symlink(shared, wt+"/node_modules"); err != nil {
+		t.Fatal(err)
+	}
+	twGuard(t, "create", wt, wt+"-copy")
+	if _, err := os.Lstat(wt + "-copy/node_modules"); err == nil {
+		t.Error("copy carries the symlinked node_modules")
+	}
+}
