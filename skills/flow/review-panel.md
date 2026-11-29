@@ -199,7 +199,7 @@ flow record dispatch end -change <name> -key panel-<round>-<slot> \
   [-ended-at "$(date -u -r <report-file> +%Y-%m-%dT%H:%M:%SZ)"]
 ```
 
-Every dispatch of the round is launched in one message; the round's wait is `flow-guard await-rows` on the round's keys (the turn discipline of **4. Execute
+**At most three reviewers run at once** — across every round in flight, `/flow`'s panel passes, re-runs and `mutation` dispatch and `/flow-interactive`'s **4b. Review** over all requests under review: the first three dispatches launch in one message, and each further one launches as a running reviewer's key ends, waited for with `flow-guard await-rows … -any` on the running keys (the turn discipline of **4. Execute
 (SDD + TDD)**, `skills/flow/implement.md`).
 A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`.
 

@@ -353,7 +353,8 @@ the request's executor fixes the findings, in `<wt-n>`.
    flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'
    ```
 
-2. Each printed reviewer is one fresh `panel-reviewer` subagent, all launched in one message, its
+2. Each printed reviewer is one fresh `panel-reviewer` subagent, launched under **At most three reviewers run
+   at once** (`skills/flow/review-panel.md`), its
    brief built by `flow-guard build-slot-prompt` as **One dispatch per slot**
    (`skills/flow/review-panel.md`) states — `<wt-n>` as the worktree, `-artifacts` the request's
    brief, which stands in for a plan, `-global-constraints none`, `-panel` the printed ids — and its
