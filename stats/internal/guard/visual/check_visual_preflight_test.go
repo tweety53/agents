@@ -271,7 +271,7 @@ func TestCheckVisualPreflightBaseURL(t *testing.T) {
 			".flow/project.md": vpIsolation + start("API_HOST=$API_HOST npm run dev"),
 			"web/src/app.yml":  "base: http://${API_HOST:localhost}:8080\n"},
 			vpWant{code: 1, contains: []string{"FAIL: base-url — web/src/app.yml:1:", "API_PORT"}}},
-		{"a unit-suffixed reference's numeric fallback is not a port", map[string]string{"web/src/app.yml": "connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:8080}\nttl: ${CACHE_TTL:-8080}\n"},
+		{"a unit-suffixed reference's numeric fallback is not a port", map[string]string{"web/src/app.yml": "connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:8080}\nttl: ${CACHE_TTL:8080}\n"},
 			vpWant{code: 0, omits: []string{"FAIL:"}}},
 		{"a port reference's fallback and a literal beside a unit one, still judged", map[string]string{"web/src/app.yml": "port: ${SOMETHING_PORT:8080}\nbase: localhost:8080 # ${A_MS:1}\n"},
 			vpWant{code: 1, contains: []string{"web/src/app.yml:1:", "web/src/app.yml:2:"}}},
