@@ -319,3 +319,42 @@ func TestSweepAbortsAbandonedVisualVerifyRows(t *testing.T) {
 		t.Errorf("flow calls = %q; want exactly one end, aborting visual-verify-3-gymie-s1of4 under mf-old", got)
 	}
 }
+
+// A row begun under the change's project from a session started in another repository is ended
+// there too: -C is the checkout whose `<main>-worktrees/` path the prompt names and whose key is
+// the stage run's, never the session's cwd.
+func TestEndDispatchRowEndsACrossRepoRowUnderTheChangesProject(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	change := filepath.Join(tmp, "gymie")
+	guardtest.FixtureRepo(t, change, guardtest.RepoShape{Branch: "main"})
+	real, err := filepath.EvalSymlinks(change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"stageRuns":[{"changeName":"c1","projectKey":"` + eabProjectKey(real) + `"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	log := filepath.Join(tmp, "flow.log")
+	guardtest.WriteExec(t, filepath.Join(tmp, "bin", "flow"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>"+log+"\n")
+	tr := filepath.Join(tmp, "agent.jsonl")
+	prompt := "Role: panel-reviewer\nKey: panel-0-primary\nread " + change + "-worktrees/c1-r4/brief.md\n"
+	guardtest.WriteFile(t, tr, `{"type":"user","message":{"role":"user","content":`+jsonString(prompt)+`}}`+"\n")
+	env := core.Env{Getenv: func(k string) string {
+		switch k {
+		case "FLOW_ADDR":
+			return srv.URL
+		case "PATH":
+			return filepath.Join(tmp, "bin") + ":" + os.Getenv("PATH")
+		}
+		return os.Getenv(k)
+	}, Dir: tmp}
+	var o, e bytes.Buffer
+	if rc := endDispatchRow([]string{tr, "s1", tmp, "done\n"}, env, &o, &e); rc != 0 {
+		t.Fatalf("rc %d: %s%s", rc, o.String(), e.String())
+	}
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "-C "+real+" -change c1 -key panel-0-primary") {
+		t.Errorf("end %q (%s), want -C %s", got, o.String(), real)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -53,7 +54,11 @@ import (
 // `outcome`) under the dispatch's key the hook runs `flow record dispatch begin` itself -- the key
 // the prompt's column-0 `Key:` line, else the description's first word; the role the prompt's
 // `Role:` line mapped back as launchRoleID (stats/cmd/flow/record.go) maps it; the call's model and
-// effort. The begin is written only after every deny check has passed, so a launch the hook denies
+// effort; a `panel-<round>-<slot>` reviewer's slot and the stage run's /flow-interactive request.
+// The row's project is the change's: cwd's when the stage run's project key is cwd's checkout's,
+// else -- a session started in another repository than its change's -- the checkout whose
+// `<main>-worktrees/` path the prompt names under that key (eabChangeMain); a prompt naming none
+// begins no row. The begin is written only after every deny check has passed, so a launch the hook denies
 // leaves no row. The row's end is the await-own-agents hook's, through flow-guard
 // end-dispatch-row. The ledger never denies a dispatch: a dispatch with no key or no mapped role, a
 // begin `flow` refuses, an unreachable store, no stage begin for the session, an absent or failing `flow` CLI, or an unparseable answer lets the dispatch
@@ -114,6 +119,10 @@ var (
 	eabAdHocKey      = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
 	eabRoleLine      = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	eabSingleTaskKey = regexp.MustCompile(`^task-(\d+)-`)
+	// eabSlotKey is a review-panel slot's `panel-<round>-<slot>` key.
+	eabSlotKey = regexp.MustCompile(`^panel-\d+-([a-z][a-z0-9+-]*)$`)
+	// eabWorktreesPath is a `<main>-worktrees/` path a prompt names, its main checkout captured.
+	eabWorktreesPath = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
 	eabFlowEffort    = regexp.MustCompile(`^flow-(?:planner-)?([a-z]+)$`)
 )
 
@@ -201,7 +210,7 @@ func enforceAgentBaseline(env core.Env, payload map[string]any, stdout, _ io.Wri
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
 		change := ""
 		if e.sessionID != "" {
-			change, _, _ = eabSessionChange(env, e.sessionID)
+			change, _, _, _ = eabSessionChange(env, e.sessionID)
 		}
 		hookRecordIncident(env, "enforce-agent-baseline", reason, e.cwd, change)
 	}
@@ -398,15 +407,12 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	if key == "" || role == "" || e.sessionID == "" || !cwdOK || !e.inFlowRun() {
 		return nil, "", ""
 	}
-	change, project, stage := eabSessionChange(e.env, e.sessionID)
+	change, project, stage, request := eabSessionChange(e.env, e.sessionID)
 	token := caller.For(e.sessionID, strOf(e.payload["agent_id"]))
 	if change == "" {
 		return nil, "", ""
 	}
-	main := eabMainCheckout(e.env, e.cwd)
-	if project != "" && eabProjectKey(main) != project {
-		return nil, "", ""
-	}
+	main, dir := eabChangeMain(e.env, e.cwd, project, e.prompt)
 	if main == "" {
 		return nil, "", ""
 	}
@@ -418,7 +424,7 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	if planning && roled && stage != "flow.plan" {
 		return nil, "", ""
 	}
-	out, rc, err := hookRun(e.env, hookBound(e.env, 5*time.Second), "", "flow", "record", "dispatches", "-change", change, "-C", e.cwd)
+	out, rc, err := hookRun(e.env, hookBound(e.env, 5*time.Second), "", "flow", "record", "dispatches", "-change", change, "-C", dir)
 	if err != nil || rc != 0 {
 		return nil, "", ""
 	}
@@ -435,10 +441,16 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	if m := eabFlowEffort.FindStringSubmatch(strOr(e.in["subagent_type"], "")); m != nil {
 		effort = m[1]
 	}
-	args = []string{"record", "dispatch", "begin", "-C", e.cwd, "-change", change, "-role", role,
+	args = []string{"record", "dispatch", "begin", "-C", dir, "-change", change, "-role", role,
 		"-model", strOr(e.in["model"], "unknown (agent-defined)"), "-effort", jsonStr(effort)}
 	if m := eabSingleTaskKey.FindStringSubmatch(key); m != nil {
 		args = append(args, "-task", m[1])
+	}
+	if m := eabSlotKey.FindStringSubmatch(key); m != nil && role == "reviewer" {
+		args = append(args, "-slot", m[1])
+	}
+	if request != "" {
+		args = append(args, "-request", request)
 	}
 	args = append(args, "-key", key, "-session-token", token, "-policy-role", roleID)
 	if pick := eabReadPick(filepath.Join(worktree, ".superpowers", "sdd", "pair-judge", key+".pick")); pick != "" {
@@ -597,7 +609,7 @@ func (e *eab) changeFinished() bool {
 	if e.sessionID == "" {
 		return false
 	}
-	change, key, _ := eabSessionChange(e.env, e.sessionID)
+	change, key, _, _ := eabSessionChange(e.env, e.sessionID)
 	if key == "" {
 		if _, ok := e.payload["cwd"].(string); ok {
 			key = eabProjectKey(eabMainCheckout(e.env, e.cwd))
@@ -614,17 +626,17 @@ func (e *eab) changeFinished() bool {
 // eabSessionChange is the session's latest open stage run, else its latest stage run, of any
 // command, skipping a loop's own runs -- a change named `pipeline-fix-...` or `self-review-...`,
 // whose stage runs check-loop-dispatch's begins open in the parent's session: its change, project
-// key and stage. An open run wins over a later one already ended, so a
+// key, stage and /flow-interactive request ("" for none). An open run wins over a later one already ended, so a
 // pipeline-fix run that began and ended inside an open sdd-tdd run does not name the session's
 // change from then on (kan-1099 self-review, F12: row 139 was never begun). All "" when the store
 // does not answer.
-func eabSessionChange(env core.Env, sessionID string) (change, project, stage string) {
+func eabSessionChange(env core.Env, sessionID string) (change, project, stage, request string) {
 	// ponytail: an open run older than the 50 latest is missed; filter ended_at server-side if that bites.
 	q := url.Values{"session_id": {sessionID}, "sort": {"-started_at"}, "limit": {"50"}}
 	v, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/stage-runs?"+q.Encode(), hookBound(env, 2*time.Second))
 	body, _ := v.(map[string]any)
 	if err != nil || body == nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	list, _ := body["stageRuns"].([]any)
 	var runs []map[string]any
@@ -643,7 +655,30 @@ func eabSessionChange(env core.Env, sessionID string) (change, project, stage st
 	if run == nil && len(runs) > 0 {
 		run = runs[0]
 	}
-	return strOf(run["changeName"]), strOf(run["projectKey"]), strOf(run["stage"])
+	if n, err := strconv.Atoi(jsonStr(run["request"])); err == nil && n > 0 {
+		request = strconv.Itoa(n)
+	}
+	return strOf(run["changeName"]), strOf(run["projectKey"]), strOf(run["stage"]), request
+}
+
+// eabChangeMain is the main checkout of the session's change, and the directory a `flow record`
+// call takes as -C to resolve its project: cwd's main checkout ("" outside a repository) and cwd,
+// when project is "" or that checkout's key; else -- a session started in another repository than its change's -- the
+// first `<main>-worktrees/` path the prompt names whose key is project, twice. "" when neither is.
+func eabChangeMain(env core.Env, cwd, project, prompt string) (main, dir string) {
+	if main = eabMainCheckout(env, cwd); project == "" || eabProjectKey(main) == project {
+		return main, cwd
+	}
+	for _, m := range eabWorktreesPath.FindAllStringSubmatch(prompt, -1) {
+		cand := m[1]
+		if real, err := filepath.EvalSymlinks(cand); err == nil {
+			cand = real
+		}
+		if project != "" && eabProjectKey(cand) == project {
+			return cand, cand
+		}
+	}
+	return "", ""
 }
 
 // eabMainCheckout is cwd's main checkout, from its git common dir; "" outside a repository.

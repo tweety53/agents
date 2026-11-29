@@ -31,7 +31,8 @@ import (
 // else its latest, of a change that is no loop's own (as the begin hook
 // reads them) -- and its dispatcher's token, the one the begin hook recorded
 // it under: caller.For the session and the sidecar's `parentAgentId`, the
-// main thread's when it names none. A loop key (`pipeline-fix-…`, `self-review-…`) and a verifier
+// main thread's when it names none -- in the change's project, as the begin hook resolves it
+// (eabChangeMain). A loop key (`pipeline-fix-…`, `self-review-…`) and a verifier
 // key (`visual-verify…`, which visual-verify-pass close ends) are left alone.
 //
 // The outcome reads the agent's final message — the hook payload's
@@ -81,16 +82,17 @@ func endDispatchRow(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return na(key + " is ended by its own loop or guard")
 		}
 	}
-	change := edrSessionChange(env, args[1])
+	change, project, _, _ := eabSessionChange(env, args[1])
 	token := caller.For(args[1], edrParent(args[0]))
-	if change == "" || token == "" {
+	_, dir := eabChangeMain(env, args[2], project, prompt)
+	if change == "" || token == "" || dir == "" {
 		return na("no flow change for session " + args[1])
 	}
 	if strings.TrimSpace(final) == "" {
 		return na(key + " left a no final message; its row stays open")
 	}
 	outcome := "completed"
-	end := []string{"record", "dispatch", "end", "-C", args[2], "-change", change, "-key", key, "-session-token", token, "-outcome", outcome}
+	end := []string{"record", "dispatch", "end", "-C", dir, "-change", change, "-key", key, "-session-token", token, "-outcome", outcome}
 	if c := edrCommit.FindAllStringSubmatch(final, -1); len(c) > 0 {
 		end = append(end, "-commit", c[len(c)-1][1])
 	}

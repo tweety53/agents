@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -48,6 +49,50 @@ func TestEnforceAgentBaselineBeginsUnderTheDispatchersToken(t *testing.T) {
 		i := slices.Index(args, "-session-token")
 		if reason != "" || i < 0 || args[i+1] != want {
 			t.Errorf("agent %q: begin %q (deny %q), want -session-token %s", agent, args, reason, want)
+		}
+	}
+}
+
+// A session started in one repository whose change lives in another (a /flow-interactive session
+// run from the agents checkout on a gymie change) begins its reviewers' rows under the change's
+// project -- the checkout whose `<main>-worktrees/` path the prompt names and whose key is the
+// stage run's -- with the slot its `panel-<round>-<slot>` key names and the stage run's request.
+func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	session := filepath.Join(tmp, "agents")
+	change := filepath.Join(tmp, "gymie")
+	guardtest.FixtureRepo(t, session, guardtest.RepoShape{Branch: "main"})
+	guardtest.FixtureRepo(t, change, guardtest.RepoShape{Branch: "main"})
+	real, err := filepath.EvalSymlinks(change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"stageRuns":[{"changeName":"c1","projectKey":"` + eabProjectKey(real) + `","stage":"flow.implement","request":11}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	guardtest.WriteExec(t, filepath.Join(tmp, "bin", "flow"), "#!/usr/bin/env bash\necho '[]'\n")
+	env := core.Env{Getenv: func(k string) string {
+		switch k {
+		case "FLOW_ADDR":
+			return srv.URL
+		case "FLOW_HOOK_ROLE_CHECK":
+			return "off"
+		case "PATH":
+			return filepath.Join(tmp, "bin") + ":" + os.Getenv("PATH")
+		}
+		return ""
+	}, Dir: tmp}
+	yes := true
+	e := &eab{env: env, payload: map[string]any{"cwd": session, "session_id": "s1"}, sessionID: "s1", cwd: session, typ: "flow-high",
+		session: &yes, run: &yes, in: map[string]any{"model": "opus", "description": "panel-0-primary"},
+		prompt: "Role: panel-reviewer\nread " + change + "-worktrees/c1-r4/.superpowers/sdd/slot-prompt-0-primary.md\n"}
+	args, _, reason := e.beginRow()
+	got := strings.Join(args, " ")
+	for _, want := range []string{"-C " + real + " ", "-role reviewer ", "-key panel-0-primary ", "-slot primary", "-request 11"} {
+		if reason != "" || !strings.Contains(got+" ", want) {
+			t.Errorf("begin %q (deny %q), want %q", got, reason, want)
 		}
 	}
 }
