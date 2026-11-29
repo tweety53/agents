@@ -68,7 +68,6 @@ func TestTestListRunsTheModTests(t *testing.T) {
 func TestTestListRunsTheSmokeSet(t *testing.T) {
 	suites := testListCommands(t)
 	keep := "keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/" +
-		" hooks/=stats/internal/repotest/ hooks/=stats/internal/setuptest/" +
 		" scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/" +
 		" setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/"
 	ordered := []string{keep, ") && cd stats && ", `FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=`, " -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 "}
