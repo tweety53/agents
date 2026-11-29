@@ -10,12 +10,15 @@ import (
 
 // TimeSplit is an agent's transcript time inside a window, split by who
 // held it. The rule: each gap between two consecutive timestamped lines
-// belongs to the line that ends it -- an assistant line ends llm time (the
-// model was generating it), a user line answering a tool_use ends tool time
+// belongs to the line that ends it -- an assistant line, or the compaction
+// summary user line (isCompactSummary), ends llm time (the model was
+// generating it), a user line answering a tool_use ends tool time
 // (the tool was running; filed under the first answered tool, Bash by its
 // command word), a user line the harness wrote for a subagent's message or
 // a background task's notification ends tool time too (a delegated agent or
-// task was running; filed under its origin, peer or task-notification), any
+// task was running; filed under its origin, peer or task-notification), a
+// user line a hook wrote (rowSource hook: a Stop hook holding the agent
+// until its launched agents finish) ends tool time filed under hook, any
 // other user line ends human time (a user message after an assistant turn:
 // someone was typing). Gaps never overlap, so the three
 // sum to the window's covered span; a line stamped before its predecessor
@@ -99,12 +102,14 @@ func TranscriptGaps(raw []byte) []Gap {
 		if !prev.IsZero() && ts.After(prev) {
 			g := Gap{From: prev, To: ts}
 			switch {
-			case raw.Type == recordTypeAssistant:
+			case raw.Type == recordTypeAssistant, raw.IsCompactSummary:
 				g.Class = GapLLM
 			case tool != "":
 				g.Class, g.Tool = GapTool, tool
 			case raw.Type == "user" && raw.Origin != nil && (raw.Origin.Kind == "peer" || raw.Origin.Kind == "task-notification"):
 				g.Class, g.Tool = GapTool, raw.Origin.Kind
+			case raw.Type == "user" && raw.RowSource == "hook":
+				g.Class, g.Tool = GapTool, "hook"
 			case raw.Type == "user":
 				g.Class = GapHuman
 			}
@@ -125,6 +130,7 @@ func TranscriptGaps(raw []byte) []Gap {
 var ToolLabels = map[string]string{
 	"peer":              "Agent wait",
 	"task-notification": "Background task wait",
+	"hook":              "Hook wait",
 }
 
 // SplitGaps sums gaps into a TimeSplit, each clipped to [from, to).

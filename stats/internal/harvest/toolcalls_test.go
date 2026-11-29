@@ -119,6 +119,38 @@ func TestTranscriptGapsFileHarnessMessagesAsTool(t *testing.T) {
 	}
 }
 
+// TestTranscriptGapsFileCompactionAsLLM: the compaction summary line
+// (isCompactSummary) ends llm time -- the model was writing the summary --
+// never human time.
+func TestTranscriptGapsFileCompactionAsLLM(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"working"}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:44Z","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation"}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{LLMMs: 44_000}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestTranscriptGapsFileHookFeedbackAsTool: a user line a hook wrote
+// (rowSource hook, e.g. a Stop hook holding the agent until its launched
+// agents finish) ends a tool gap filed under hook, never human time.
+func TestTranscriptGapsFileHookFeedbackAsTool(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"awaiting hand-backs"}]}}
+{"type":"user","timestamp":"2026-01-01T00:01:45Z","isMeta":true,"rowSource":"hook","message":{"content":"Stop hook feedback:\nAgents you launched have finished"}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{ToolMs: 105_000, ByTool: map[string]int64{"hook": 105_000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 // TestTokenTranscriptPath: a cc- token names its agent's transcript -- the
 // session's own file for main, the agent's subagents file otherwise -- and
 // an mf-/fi- token names none.
