@@ -241,6 +241,12 @@ steps are `  - [ ] **Step N: …**` lines indented two columns beneath it.
   capture no task creates leaves every implementer holding the same "unverified until run" gap.
   The capture spec is created in, or before, the first task whose acceptance compares against it;
   no such task is planned before the task that creates its capture spec.
+- A task that writes or moves captures verifies them with one run that writes them — the
+  `capture` row, or the project's re-baseline command — then one run of the `verify` row on the
+  same specs, the comparison that fails on a capture that does not reproduce. Never the writing
+  run repeated ("twice, green both times"): `capture` writes the baseline rather than comparing
+  against it, so a PNG that moved is rewritten instead of failing, a second green `capture` proves
+  nothing, and it costs a full run of the specs every time the task loops.
 
 Before returning, run `spectre validate "<name>"` and repair any exit-1 finding; its exit 2 is
 reported and stops the plan.
