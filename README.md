@@ -11,13 +11,13 @@ synced back from a project checkout.
 
 ```bash
 ./setup.sh global                                          # install into ~/.claude
-go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by every skill but /flow-plan
+go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by /flow only
 make -C stats restart                                      # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 ```
 
 1. In Claude Code: `/plugin install prime-radiant-inc/superpowers`.
-2. Paste the hook snippet the installer prints into `~/.claude/settings.json` (hooks are installed,
-   never registered for you).
+2. Register the hooks: paste the snippets the installer prints into `~/.claude/settings.json`, or
+   run `./setup.sh global --register-hooks` to merge them in.
 3. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
@@ -97,8 +97,9 @@ flowchart TD
 - **The plan is read cold.** The finished plan is reviewed by a model that never saw
   the conversation, which also decides how the work is split and reviewed.
   [Planning](docs/planning.md)
-- **A review panel picked per change.** Up to seven reviewers, each with one job; the plan review
-  picks only those the change gives something to read, and a documentation change gets one.
+- **A review panel on every change.** Seven reviewers (primary, principles, test-sanity,
+  performance, failure-modes, mutation, security), each with one job; the plan review bundles them
+  and puts a reviewer the change gives little to read on the cheapest model.
   [Review panel](docs/review-panel.md)
 - **Every agent has a role, and each role its own models.** You list the model and effort pairs a
   role may run on; a small judge call picks one for each task, so cheap work runs on a cheap model.
@@ -121,8 +122,66 @@ flowchart TD
 - **The pipeline repairs itself mid-run.** A run that hits a defect in the flow tooling fixes it,
   tests it and carries on instead of stopping to ask.
   [Self-review](docs/self-review.md#fixes-made-mid-run)
-- **A conversational mode.** `/flow-interactive` takes one request at a time; each is implemented,
-  checked and landed before the next. [/flow-interactive](docs/flow-interactive.md)
+- **A conversational mode.** `/flow-interactive` takes a stream of requests; each is implemented,
+  checked and landed on its own by one subagent in its own worktree, up to three at once.
+  [/flow-interactive](docs/flow-interactive.md)
+
+## How a /flow-interactive session flows
+
+Same colours. The session you talk to is the coordinator; each code request goes to one executor
+subagent in its own worktree, up to three at once, and steps 5–7 run under a landing grant one
+executor holds at a time.
+
+```mermaid
+flowchart TD
+    start["Session start<br/>Jira · worktree · flow.plan"]:::agent
+    rec["Record the request"]:::agent
+    look["1 · Look<br/>live state, then code"]:::agent
+    big{{"Big request?<br/>run here or file Jira"}}:::you
+    bs{{"2 · Brainstorm, rarely"}}:::you
+    exec["3 · Execute<br/>request worktree + brief"]:::agent
+    impl["3a · Implement<br/>test-first"]:::agent
+    ver["4 · Lint + targeted tests"]:::guard
+    grant{"Holds the landing grant?"}:::guard
+    land["5 · Land<br/>merge and push"]:::guard
+    rei["6 · Reinstall"]:::guard
+    trig{"UI files changed?"}:::guard
+    ui["7 · UI check<br/>live page screenshot"]:::agent
+    endr["8 · End<br/>request-end guard · worktree removed"]:::guard
+    stop{{"Explicit stop"}}:::you
+    sr["Self-review"]:::agent
+    done["Cleanup · Jira Done · FINISHED"]:::guard
+
+    start --> rec --> look
+    look -- big --> big
+    big -- "run here" --> bs
+    big -- "file Jira" --> endr
+    look -- "needs a brainstorm" --> bs --> exec
+    look -- "changes code" --> exec
+    look -- "no code · answered" --> endr
+    exec --> impl --> ver
+    ver -. red .-> impl
+    ver --> grant
+    grant -- "no · ready:, wait" --> grant
+    grant -- yes --> land --> rei --> trig
+    trig -- yes --> ui --> endr
+    trig -- no --> endr
+    ui -. defect .-> ver
+    endr -- "next message" --> rec
+    endr --> stop --> sr --> done
+
+    pj["pair-judge (headless)<br/>picks model + effort<br/>for each executor"]:::head
+    pj -.-> exec
+    done -.-> flowd[("flowd<br/>records every request")]:::store
+
+    classDef you fill:#fde3cf,stroke:#c2410c,color:#111
+    classDef agent fill:#dbe7fb,stroke:#1a5fd0,color:#111
+    classDef head fill:#e6dcf7,stroke:#6d3fc0,color:#111
+    classDef guard fill:#d9f0e1,stroke:#1f7a45,color:#111
+    classDef store fill:#eee,stroke:#666,color:#111
+```
+
+Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
 
@@ -178,11 +237,10 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 | Path | Holds |
 |------|-------|
 | `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
-| `commands-claude/` | Slash-command wrappers. Required: without them `/flow` is an unknown command |
+| `commands-claude/` | Slash-command wrappers for `/flow`, `/flow-interactive` and `/flow-plan`. Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner-*` |
-| `hooks/` | The Python hooks |
-| `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`) and the web UI (`web/`) |
+| `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `templates/` | The `CLAUDE.md` a project install copies in when it has none |
@@ -194,7 +252,8 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 
 ## Developing this repository
 
-From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. Guard tests:
-`go test ./internal/guard/...`. The full lint list is `.flow/project.md`'s `## lint`. After a change
+From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. Tests are
+targeted plus smoke, always; a full suite runs only when you ask (`rules/targeted-tests.mdc`). The
+smoke set and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it. Edits to existing
 skills, commands and hooks are live (symlinks); an always-on rule needs the re-run.

@@ -65,8 +65,8 @@ skills/
 └── flow-contracts/     ← on-demand contracts; `pipeline.md` is canonical for the state machine
 ```
 
-Every skill above but `flow-plan` and `flow-contracts` requires the `spectre` CLI
-(`go install github.com/tweety53/spectre/cmd/spectre@latest`); those two need none — reading a
+Only `flow` requires the `spectre` CLI
+(`go install github.com/tweety53/spectre/cmd/spectre@latest`); the others need none — reading a
 spectre tree, or a contract file, is reading markdown.
 
 ## Phase load table
