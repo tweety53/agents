@@ -830,6 +830,8 @@ export interface RecordDispatch {
   role: string;
   /** The allowed-pairs role (the roles table) the dispatch ran under; the run view groups by it before the coarse store role. */
   policyRole?: string;
+  /** The review-panel slot, where the role is a panel slot. */
+  slot?: string;
   model: string;
   effort?: string;
   outcome?: string;

@@ -1574,6 +1574,31 @@ describe("interactive run view", () => {
     dot(1, "running", "running");
   });
 
+  it("interactive run view draws each review-panel reviewer as its own line and agent, named by its slot", async () => {
+    listStageRunsMock.mockResolvedValue(stageRunsResponse([...r6, ...r7]));
+    const subagents = [{ role: "reviewer", key: "panel-0-performance", model: "opus", effort: "medium", startedAt: at(2) }];
+    fetchStatsViewMock.mockImplementation((view: string) =>
+      Promise.resolve(view === "state-board" ? { ...aggregateEnvelope([]), view, rows: [{ ...board, subagents }] } : aggregateEnvelope([])),
+    );
+    const rev = (id: number, slot: string, effort: string, cost: number, outcome?: string) => ({
+      id, agentId: `r${id}`, role: "reviewer", policyRole: "panel-reviewer", key: `panel-0-${slot}`, slot, model: "opus", effort,
+      startedAt: at(3), endedAt: outcome ? at(2) : undefined, outcome, metrics: { cost_usd: cost },
+    });
+    runRecordMock.mockResolvedValue({ dispatches: [rev(1, "primary", "high", 0.5, "failed"), rev(2, "performance", "medium", 0.25)] });
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const main = await screen.findByRole("region", { name: "Main" });
+    const lines = await waitFor(() => {
+      const l = within(main).getAllByTestId("phase-role").filter((r) => r.textContent!.startsWith("panel-reviewer"));
+      expect(l).toHaveLength(2);
+      return l;
+    });
+    expect(lines[0]).toHaveTextContent(/^panel-reviewer · primary ×1opus · high ×1 \(\$0\.50\)\$0\.501 failed$/);
+    expect(lines[1]).toHaveTextContent(/^panel-reviewer · performance ×1opus · medium ×1 \(\$0\.25\)\$0\.25running$/);
+    expect(within(main).getByTestId("phase-fail")).toHaveTextContent("panel-0-primary failed");
+    const agents = screen.getByRole("region", { name: "Agents" });
+    expect(agents.querySelectorAll("tbody tr")[1].children[0]).toHaveTextContent("reviewer · performance");
+  });
+
   it("interactive run view lists the latest 6 stage runs and expands to all", async () => {
     load([...r6, ...r7]);
     render(<RunDetail project={PROJECT} change={CHANGE} />);

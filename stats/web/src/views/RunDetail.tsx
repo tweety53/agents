@@ -108,7 +108,13 @@ const INTERACTIVE_RUNS = 6;
 /** The outcomes a dispatch ends on without finishing its work. */
 const FAILED_OUTCOMES = new Set(["failed", "blocked", "aborted", "timed-out", "cancelled", "stopped"]);
 
-type Step = ActiveSubagent & { policyRole?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
+/** A review-panel reviewer's slot: its row's own, else the one its `panel-<round>-<slot>` key names. */
+function panelSlot(role: string, key: string | undefined, slot?: string): string | undefined {
+  if (role !== "reviewer") return undefined;
+  return slot || /^panel-\d+-([a-z][a-z0-9+-]*)$/.exec(key ?? "")?.[1];
+}
+
+type Step = ActiveSubagent & { policyRole?: string; slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
 
 /** Each dispatch as a step of the phase whose stage run was the latest to start at or before it (production dispatches carry no stage run id). */
 function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
@@ -126,6 +132,7 @@ function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
       // The self-review's analysis pass records as a reviewer; "reviewer" names the code-review slots.
       role: d.role === "reviewer" && /-pass$/.test(d.key ?? "") ? "analyzer" : d.role,
       key: d.key || undefined,
+      slot: panelSlot(d.role, d.key, d.slot),
       taskId: d.taskId || undefined,
       model: d.model,
       modelVersion: d.metrics?.modelVersion,
@@ -164,11 +171,17 @@ function measuredSum(values: (number | null | undefined)[]): number | null {
   return known.length ? known.reduce((a, v) => a + v, 0) : null;
 }
 
-/** One line per role of a phase's dispatches: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
-function roleSummary(steps: Step[], costs: Map<string, number>) {
+/** One line per role of a phase's dispatches -- bySlot, one per review-panel slot of a role, named `<role> · <slot>`: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
+function roleSummary(steps: Step[], costs: Map<string, number>, bySlot = false) {
   const byRole = new Map<string, Step[]>();
   // The roles table names a role finer than the store's coarse one (a runner is not a visual verifier).
-  for (const d of steps) byRole.set(d.policyRole ?? d.role, [...(byRole.get(d.policyRole ?? d.role) ?? []), d]);
+  const groupOf = new Map<string, string>();
+  for (const d of steps) {
+    const group = d.policyRole ?? d.role;
+    const line = bySlot && d.slot ? `${group} · ${d.slot}` : group;
+    groupOf.set(line, group);
+    byRole.set(line, [...(byRole.get(line) ?? []), d]);
+  }
   // A dispatch no stage run's bucket priced still carries its own `cost_usd` (KAN-1156: gated reviewers read "—").
   // The main session ran an inline dispatch itself: its cost is in the "main session" line, never a bucket of its own --
   // nor its own recorded `cost_usd`, which that line already holds.
@@ -189,6 +202,7 @@ function roleSummary(steps: Step[], costs: Map<string, number>) {
     const models = [...byModel].sort((a, b) => b[1].length - a[1].length);
     return {
       role,
+      group: groupOf.get(role) ?? role,
       count: ds.length,
       models: models.map(([m, xs]) => `${m} ×${xs.length} (${costLabel(xs)})`).join(", "),
       unpriced: unpriced(ds),
@@ -418,6 +432,7 @@ function WorkPanel({
   summary,
   note,
   headless,
+  bySlot,
   open = true,
   onToggle,
   order,
@@ -435,6 +450,8 @@ function WorkPanel({
   note?: ReactNode;
   /** The change's headless calls: one role line per role, counted in the header. */
   headless?: HeadlessRow[];
+  /** One role line per review-panel slot: an interactive session's Main. */
+  bySlot?: boolean;
   open?: boolean;
   onToggle?: () => void;
   /** Its place in the single stack narrow widths fall back to. */
@@ -449,12 +466,12 @@ function WorkPanel({
   // Costs are this panel's own runs' priced buckets, so its lines add up to its header.
   const costs = dispatchCosts(runs);
   const residual = residualCosts(runs, steps, costs, policy);
-  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs), residual.unrecorded);
+  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, bySlot), residual.unrecorded);
   const rest = { ...residual, unrecorded };
   const groups = useContext(RoleGroupsContext);
   const rowItems: { role: string; node: ReactNode }[] = [
     ...roles.map((r) => ({
-      role: r.role,
+      role: r.group,
       node: (
         <Fragment key={r.role}>
           <li data-testid="phase-role">
@@ -1209,6 +1226,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                           <tr key={`${d.key ?? d.role}-${i}`} className="sub">
                             <td>
                               <span className="lb-agent-branch">⎿</span> {d.role}
+                              {panelSlot(d.role, d.key) && ` · ${panelSlot(d.role, d.key)}`}
                             </td>
                             <td>
                               <StatusDot status="running" bare={interactive} />
@@ -1239,7 +1257,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                     <WorkPanel title="Main" runs={runs0} steps={steps} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} headless={headless} order={1} />
                   ) : interactive ? (
                     <>
-                      <WorkPanel title="Main" runs={mainRuns} steps={mainSteps} now={now} order={1} headless={headless} summary="" />
+                      <WorkPanel title="Main" runs={mainRuns} steps={mainSteps} now={now} order={1} headless={headless} bySlot summary="" />
                       {srStarted && (
                         <WorkPanel
                           title="Self-review"
