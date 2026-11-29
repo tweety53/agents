@@ -151,6 +151,41 @@ func TestTranscriptGapsFileHookFeedbackAsTool(t *testing.T) {
 	}
 }
 
+// TestTranscriptGapsFileNonOperatorOriginsAsTool: a user line of any
+// origin kind but human -- a coordinator's message, an auto-continuation
+// after a usage-limit wait -- ends a tool gap filed under its kind.
+func TestTranscriptGapsFileNonOperatorOriginsAsTool(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"waiting"}]}}
+{"type":"user","timestamp":"2026-01-01T00:05:00Z","isMeta":true,"origin":{"kind":"coordinator"},"message":{"content":"The coordinator sent a message while you were working"}}
+{"type":"user","timestamp":"2026-01-01T00:06:00Z","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"content":"Your usage limit has reset"}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{ToolMs: 360_000, ByTool: map[string]int64{"coordinator": 300_000, "auto-continuation": 60_000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestTranscriptGapsHarnessReminderOwnsNoGap: a harness meta line with no
+// origin -- the tools-used-before-summary reminder stamped beside the
+// message that wakes the agent -- ends no gap; the line after it owns the
+// wait, here a peer hand-back.
+func TestTranscriptGapsHarnessReminderOwnsNoGap(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"waiting"}]}}
+{"type":"user","timestamp":"2026-01-01T00:10:00Z","isMeta":true,"message":{"content":"<system-reminder>\n<tools-used-before-summary>Write</tools-used-before-summary>\n</system-reminder>"}}
+{"type":"user","timestamp":"2026-01-01T00:10:00Z","isMeta":true,"origin":{"kind":"peer"},"message":{"content":"Another Claude session sent a message"}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{ToolMs: 600_000, ByTool: map[string]int64{"peer": 600_000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 // TestTokenTranscriptPath: a cc- token names its agent's transcript -- the
 // session's own file for main, the agent's subagents file otherwise -- and
 // an mf-/fi- token names none.

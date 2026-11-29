@@ -159,6 +159,7 @@ type rawLine struct {
 	CompactMetadata   *rawCompactMeta   `json:"compactMetadata"`
 	ToolUseResult     *rawToolUseResult `json:"toolUseResult"`
 	IsCompactSummary  bool              `json:"isCompactSummary"`
+	IsMeta            bool              `json:"isMeta"`
 	RowSource         string            `json:"rowSource"`
 	// Origin is who wrote a user line: human for one typed, peer for a
 	// subagent's message, task-notification for a background task's.

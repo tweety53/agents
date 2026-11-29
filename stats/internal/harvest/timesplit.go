@@ -15,10 +15,14 @@ import (
 // generating it), a user line answering a tool_use ends tool time
 // (the tool was running; filed under the first answered tool, Bash by its
 // command word), a user line the harness wrote for a subagent's message or
-// a background task's notification ends tool time too (a delegated agent or
-// task was running; filed under its origin, peer or task-notification), a
+// a background task's notification, or any other origin kind but human
+// (coordinator, auto-continuation) ends tool time too (a delegated agent,
+// task or wait was running; filed under its origin kind), a
 // user line a hook wrote (rowSource hook: a Stop hook holding the agent
-// until its launched agents finish) ends tool time filed under hook, any
+// until its launched agents finish) ends tool time filed under hook, a
+// harness meta line with no origin (isMeta, rowSource empty or harness: a
+// reminder or image riding with the next line) ends no gap and leaves it to
+// the line after it, any
 // other user line ends human time (a user message after an assistant turn:
 // someone was typing). Gaps never overlap, so the three
 // sum to the window's covered span; a line stamped before its predecessor
@@ -99,6 +103,9 @@ func TranscriptGaps(raw []byte) []Gap {
 				}
 			}
 		}
+		if raw.Type == "user" && tool == "" && raw.IsMeta && raw.Origin == nil && (raw.RowSource == "" || raw.RowSource == "harness") {
+			continue // a harness injection riding with the line after it, which owns the wait
+		}
 		if !prev.IsZero() && ts.After(prev) {
 			g := Gap{From: prev, To: ts}
 			switch {
@@ -106,7 +113,7 @@ func TranscriptGaps(raw []byte) []Gap {
 				g.Class = GapLLM
 			case tool != "":
 				g.Class, g.Tool = GapTool, tool
-			case raw.Type == "user" && raw.Origin != nil && (raw.Origin.Kind == "peer" || raw.Origin.Kind == "task-notification"):
+			case raw.Type == "user" && raw.Origin != nil && raw.Origin.Kind != "" && raw.Origin.Kind != "human":
 				g.Class, g.Tool = GapTool, raw.Origin.Kind
 			case raw.Type == "user" && raw.RowSource == "hook":
 				g.Class, g.Tool = GapTool, "hook"
@@ -131,6 +138,8 @@ var ToolLabels = map[string]string{
 	"peer":              "Agent wait",
 	"task-notification": "Background task wait",
 	"hook":              "Hook wait",
+	"coordinator":       "Coordinator wait",
+	"auto-continuation": "Auto-continuation wait",
 }
 
 // SplitGaps sums gaps into a TimeSplit, each clipped to [from, to).
