@@ -215,6 +215,8 @@ steps are `  - [ ] **Step N: …**` lines indented two columns beneath it.
   the plan relies on it, and the task says what the check showed.
 - A multi-repository plan sorts its tasks under `## <repository>` headings, named by the basename
   of each `## apps` repository root.
+- A signature the plan states holds within the limits the project's lint configuration declares —
+  parameter count and the like — read from that configuration before the signature is written.
 - A task cites the decision it implements as `**Decision:** <id>`, never restating it.
 - A task that verifies a reported behaviour opens with "reproduce on the untouched tree before any
   edit".
