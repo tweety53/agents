@@ -6,8 +6,8 @@ package main
 //
 //	./setup.sh global                         # user-level install for every harness (~/.claude + ~/.gemini/config)
 //	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
-//	./setup.sh claude-code                    # Claude Code per-project install (current directory)
-//	./setup.sh claude-code /path/to/other-project
+//	./setup.sh claude-code                    # Claude Code user-level install only (~/.claude)
+//	./setup.sh claude-code /path/to/project   # Claude Code per-project install (<project>/.claude)
 //	./setup.sh antigravity                    # Antigravity user-level install only (~/.gemini/config)
 //
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
@@ -109,18 +109,21 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 			pos = append(pos, a)
 		}
 	}
-	harness, projectArg := "", "."
+	harness, projectArg := "", ""
 	if len(pos) > 0 {
 		harness = pos[0]
 	}
-	if len(pos) > 1 {
+	hasProject := len(pos) > 1
+	var project string
+	if hasProject {
 		projectArg = pos[1]
-	}
-	project, err := filepath.Abs(projectArg)
-	if fi, serr := os.Stat(project); err != nil || serr != nil || !fi.IsDir() {
-		// bash's own `cd` failure in the old installer, word for word
-		fmt.Fprintf(stderr, "%s: line 23: cd: %s: No such file or directory\n", getenv("FLOW_SETUP_ARGV0"), projectArg)
-		return 1
+		var err error
+		project, err = filepath.Abs(projectArg)
+		if fi, serr := os.Stat(project); err != nil || serr != nil || !fi.IsDir() {
+			// bash's own `cd` failure in the old installer, word for word
+			fmt.Fprintf(stderr, "%s: line 23: cd: %s: No such file or directory\n", getenv("FLOW_SETUP_ARGV0"), projectArg)
+			return 1
+		}
 	}
 	if harness == "" {
 		s.die("Usage: %s <global|claude-code|antigravity> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
@@ -139,15 +142,19 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		s.refuseLinkedWorktreeIntoRealHome(getenv, "antigravity")
 		s.installAntigravity(getenv("HOME"))
 	case "claude-code":
-		if register {
-			s.die("--register-hooks applies to global only: the hooks are installed into ~/.claude by ./setup.sh global")
+		if !hasProject {
+			s.refuseLinkedWorktreeIntoRealHome(getenv, "claude-code")
+			s.installClaudeCodeGlobal(getenv("HOME"), register)
+		} else {
+			if register {
+				s.die("--register-hooks applies to user-level installs only: the hooks are installed into ~/.claude by ./setup.sh claude-code or ./setup.sh global")
+			}
+			s.installClaudeCode(project)
+			// Opt-in standards are rendered after the mode, so that the CLAUDE.md a first-time
+			// `claude-code` install copies in is the file the block lands in. User-level installs
+			// write no project files at all.
+			s.installProjectStandards(project)
 		}
-		s.installClaudeCode(project)
-		// Opt-in standards are rendered after the mode, so that the CLAUDE.md a first-time
-		// `claude-code` install copies in is the file the block lands in. `global` installs no
-		// project files at all, so a user-level install never writes into whatever directory it
-		// happened to be run from.
-		s.installProjectStandards(project)
 	default:
 		s.die("Unknown harness '%s'. Choose: claude-code | global | antigravity", harness)
 	}
@@ -1035,6 +1042,70 @@ func (s *installer) installAntigravity(home string) {
 	)
 }
 
+func (s *installer) installClaudeCodeGlobal(home string, register bool) {
+	if home == "" {
+		s.die("HOME must be set")
+	}
+	before := s.skipped
+	managed := filepath.Join(home, ".claude/CLAUDE.md")
+	settings := filepath.Join(home, ".claude/settings.json")
+	s.info("Setting up flow for Claude Code under %s", home)
+
+	s.renderManagedBlock()
+	s.preflightManagedBlock(managed)
+	if register {
+		if err := checkSettings(settings); err != nil {
+			s.die("%v", err)
+		}
+	}
+
+	s.installClaudeCodeGlobalFiles(home, register)
+	s.say("")
+	s.finishBanner("Claude Code", before)
+	s.claudeCodeGlobalSummary(home)
+}
+
+func (s *installer) installClaudeCodeGlobalFiles(home string, register bool) {
+	managed := filepath.Join(home, ".claude/CLAUDE.md")
+	s.installSkills(filepath.Join(home, ".claude/skills"))
+	s.installMods(filepath.Join(home, ".claude/skills"))
+	s.installCommands(filepath.Join(home, ".claude/commands"))
+	s.installAgents(filepath.Join(home, ".claude/agents"))
+	// The links go in BEFORE the block, so a `Full rule:` pointer is never written to a path that
+	// does not exist yet.
+	s.installRulesClaude(filepath.Join(home, ".claude/rules"))
+	s.installHooks(filepath.Join(home, ".claude"), register)
+	s.installScriptShims(filepath.Join(home, ".local/bin"))
+	s.installManagedBlock(managed)
+}
+
+func (s *installer) claudeCodeGlobalSummary(home string) {
+	s.say(
+		"   Skills   → "+home+"/.claude/skills/",
+		"   Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
+		"   Commands → "+home+"/.claude/commands/",
+		"   Agents   → "+home+"/.claude/agents/",
+		"   Scripts  → "+home+"/.local/bin/",
+		"   Rules    → the managed block in "+home+"/.claude/CLAUDE.md",
+		"              Full texts → "+home+"/.claude/rules/, which the core excerpts in the",
+		"              managed block point at. Same source, one link each, no copies.",
+		"   Hooks    → "+home+"/.claude/hooks/ — installed, but registered only if",
+		"              settings.json already names them (see any warning above).",
+		"   Subagents inherit NO rules. Every dispatch must carry the two-sentence pointer to",
+		"   "+home+"/.claude/rules/agent-baseline.md — that file is the whole rule set for a",
+		"   dispatched agent, and it propagates itself to any depth.",
+		"   Opt-in rules (e.g. kotlin-backend-development-standard) are NOT installed globally.",
+		"   A project adopts one by naming it under ## standards in its own .flow/project.md;",
+		"   run './setup.sh <harness> /path/to/that/project' to render it into that project's",
+		"   own CLAUDE.md. This mode never writes project files.",
+		"",
+		"   Source   → "+s.repo,
+		"   Every link above points back into that directory, so global agent behavior",
+		"   follows whatever is checked out there. Install from a stable main checkout —",
+		"   from a git worktree or feature branch the links break when it is removed.",
+	)
+}
+
 func (s *installer) installGlobal(home string, register bool) {
 	if home == "" {
 		s.die("HOME must be set")
@@ -1061,42 +1132,10 @@ func (s *installer) installGlobal(home string, register bool) {
 		s.die("%v", err)
 	}
 
-	s.installSkills(filepath.Join(home, ".claude/skills"))
-	s.installMods(filepath.Join(home, ".claude/skills"))
-	s.installCommands(filepath.Join(home, ".claude/commands"))
-	s.installAgents(filepath.Join(home, ".claude/agents"))
-	// The links go in BEFORE the block, so a `Full rule:` pointer is never written to a path that
-	// does not exist yet.
-	s.installRulesClaude(filepath.Join(home, ".claude/rules"))
-	s.installHooks(filepath.Join(home, ".claude"), register)
-	s.installScriptShims(filepath.Join(home, ".local/bin"))
-	s.installManagedBlock(managed)
+	s.installClaudeCodeGlobalFiles(home, register)
 	s.say("")
 	s.installAntigravity(home)
 	s.say("")
 	s.finishBanner("Global", before)
-	s.say(
-		"   Skills   → "+home+"/.claude/skills/",
-		"   Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
-		"   Commands → "+home+"/.claude/commands/",
-		"   Agents   → "+home+"/.claude/agents/",
-		"   Scripts  → "+home+"/.local/bin/",
-		"   Rules    → the managed block in "+home+"/.claude/CLAUDE.md",
-		"              Full texts → "+home+"/.claude/rules/, which the core excerpts in the",
-		"              managed block point at. Same source, one link each, no copies.",
-		"   Hooks    → "+home+"/.claude/hooks/ — installed, but registered only if",
-		"              settings.json already names them (see any warning above).",
-		"   Subagents inherit NO rules. Every dispatch must carry the two-sentence pointer to",
-		"   "+home+"/.claude/rules/agent-baseline.md — that file is the whole rule set for a",
-		"   dispatched agent, and it propagates itself to any depth.",
-		"   Opt-in rules (e.g. kotlin-backend-development-standard) are NOT installed globally.",
-		"   A project adopts one by naming it under ## standards in its own .flow/project.md;",
-		"   run './setup.sh <harness> /path/to/that/project' to render it into that project's",
-		"   own CLAUDE.md. This mode never writes project files.",
-		"",
-		"   Source   → "+s.repo,
-		"   Every link above points back into that directory, so global agent behavior",
-		"   follows whatever is checked out there. Install from a stable main checkout —",
-		"   from a git worktree or feature branch the links break when it is removed.",
-	)
+	s.claudeCodeGlobalSummary(home)
 }

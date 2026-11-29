@@ -140,3 +140,19 @@ func TestGlobalInstallsBothClaudeCodeAndAntigravity(t *testing.T) {
 	g.assertExecutable("antigravity hook binary built", filepath.Join(home, ".gemini/config/hooks/flow-guard-hook"))
 	g.assertFileExists("antigravity hooks.json written", filepath.Join(home, ".gemini/config/hooks.json"))
 }
+
+func TestClaudeCodeWithoutProjectDirInstallsUserLevelOnly(t *testing.T) {
+	smoke.Heavy(t)
+	g := newGroup(t)
+	home := g.newHome()
+
+	g.runSetupArgs(fixture, home, "claude-code")
+	g.assertRCZero("claude-code without project dir succeeds", g.rc, g.log)
+
+	g.assertSymlink("claude skill linked", filepath.Join(home, ".claude/skills/demo-skill"))
+	g.assertFileExists("claude CLAUDE.md written", filepath.Join(home, ".claude/CLAUDE.md"))
+	g.assertExecutable("claude hook binary built", filepath.Join(home, ".claude/hooks/flow-guard-hook"))
+	g.assertExecutable("flow-guard shim written", filepath.Join(home, ".local/bin/flow-guard"))
+	g.assertAbsent("no ~/.gemini created", filepath.Join(home, ".gemini"))
+	g.assertAbsent("no project .claude created in cwd", filepath.Join(g.dir, "cwd/.claude"))
+}

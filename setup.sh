@@ -8,8 +8,8 @@
 # Examples:
 #   ./setup.sh global                         # user-level install for every harness (~/.claude + ~/.gemini/config)
 #   ./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into ~/.claude/settings.json
-#   ./setup.sh claude-code                    # Claude Code per-project install (current directory)
-#   ./setup.sh claude-code /path/to/other-project
+#   ./setup.sh claude-code                    # Claude Code user-level install only (~/.claude)
+#   ./setup.sh claude-code /path/to/project   # Claude Code per-project install (<project>/.claude)
 #   ./setup.sh antigravity                    # Antigravity user-level install only (~/.gemini/config)
 #
 # The installer is `flow setup` (stats/cmd/flow/setup.go). This file is only its bootstrap: it

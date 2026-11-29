@@ -24,7 +24,7 @@ make -C stats restart                                      # PostgreSQL, flowd a
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
 `stats/README.md` covers the launchd agent, the UI-test stack and Jira credentials.
 
-Per project (optional; no `/flow*` command needs it, since everything a flow run reads — rules, hooks, guard symlinks, mods, flowd and the `flow` CLI — comes from `./setup.sh global`): `/path/to/agents/setup.sh claude-code` links skills, commands and agents into that project's `.claude/`,
+Per project (optional; no `/flow*` command needs it, since everything a flow run reads — rules, hooks, guard symlinks, mods, flowd and the `flow` CLI — comes from `./setup.sh global`): `/path/to/agents/setup.sh claude-code /path/to/project` links skills, commands and agents into that project's `.claude/`,
 copies `templates/CLAUDE.md` in when the project has none, renders the opt-in rules a project names under `## standards` in its `.flow/project.md`, and prints the superpowers plugin-install hint.
 
 ## Harness support
@@ -40,9 +40,9 @@ copies `templates/CLAUDE.md` in when the project has none, renders the opt-in ru
 | Mods (plugins) | ✅ `~/.claude/skills/` | ❌ |
 | `flow-guard` shim | ✅ `~/.local/bin/flow-guard` | ❌ |
 | Statistics & transcript harvesting | ✅ `flowd` + web UI | ❌ |
-| Per-project install | ✅ `./setup.sh claude-code` | ❌ |
-| Harness-only install | `./setup.sh claude-code` (per project) | `./setup.sh antigravity` (user-level) |
-| All-harnesses install | `./setup.sh global` | `./setup.sh global` |
+| Per-project install | ✅ `./setup.sh claude-code <dir>` | ❌ |
+| Harness-only user-level install | `./setup.sh claude-code` | `./setup.sh antigravity` |
+| All-harnesses user-level install | `./setup.sh global` | `./setup.sh global` |
 
 ## How it fits together
 
