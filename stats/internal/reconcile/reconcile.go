@@ -781,7 +781,7 @@ func (r *Reconciler) applyRecordEntry(ctx context.Context, e fallback.Entry) err
 		if err := json.Unmarshal(body.Request, &in); err != nil {
 			return fmt.Errorf("%w: decode dispatch end: %v", errRecordEntryDecodeFailed, err)
 		}
-		in.Replayed = true
+		in.JournalledAt = e.RecordedAt
 		return r.applyDispatchEnd(ctx, e, in)
 	case "finding":
 		var in records.Finding

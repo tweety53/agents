@@ -239,10 +239,13 @@ type DispatchEnd struct {
 	// api.ApplyDispatchEndAt sets it, on its transcript restamp; no HTTP
 	// body or journal line can (kan-1044 self-review, F1-a).
 	ReEnd bool `json:"-"`
-	// Replayed marks an end internal/reconcile replays from the journal: the
-	// store refuses it with ErrDispatchEndSuperseded where a later end
-	// already closed the row, so an old entry never overwrites newer data.
-	Replayed bool `json:"-"`
+	// JournalledAt is set only by internal/reconcile on an end it replays
+	// from the journal, to the instant the journal recorded its original
+	// attempt (fallback.Entry.RecordedAt); non-zero marks the replay. The
+	// store refuses it with ErrDispatchEndSuperseded where an end was
+	// written onto the row after that instant, so an old entry never
+	// overwrites newer data.
+	JournalledAt time.Time `json:"-"`
 	// StartedAt is an inline row's start the CLI derived from the commits,
 	// as the back-fill does; the store moves an inline row's start to it
 	// when it is earlier, never later (kan-1044 self-review, F1-b).

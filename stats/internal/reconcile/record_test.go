@@ -1649,8 +1649,8 @@ func TestReplayedEndClosesTheRowUnderTheChangesOtherProject(t *testing.T) {
 		t.Fatalf("Run = %+v, %v; want one applied", result, err)
 	}
 	assertAppliedCalls(t, rs.appliedCalls(), []string{"dispatch-end gymie/kan-1 key=task-7-implementer commit=3aa9a4a outcome=completed"})
-	if end := rs.lastDispatchEndRow(); end == nil || !end.Replayed {
-		t.Fatalf("store received %+v, want a replayed end (Replayed set)", end)
+	if end := rs.lastDispatchEndRow(); end == nil || end.JournalledAt.IsZero() {
+		t.Fatalf("store received %+v, want a replayed end (JournalledAt set)", end)
 	}
 }
 

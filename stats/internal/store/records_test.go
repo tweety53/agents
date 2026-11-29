@@ -6685,14 +6685,14 @@ func TestEndDispatchRefusesAReplayedEndOlderThanTheRowsEnd(t *testing.T) {
 	}
 	_, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
 		SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "aborted",
-		CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", EndedAt: start.Add(10 * time.Minute), Replayed: true,
+		CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", EndedAt: start.Add(10 * time.Minute), JournalledAt: time.Now().Add(-time.Minute),
 	})
 	if !errors.Is(err, store.ErrDispatchEndSuperseded) {
 		t.Fatalf("replayed older end err = %v, want ErrDispatchEndSuperseded", err)
 	}
 	if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
 		SessionToken: "mf-end-before-start", Key: "task-2-implementer", Outcome: "completed",
-		EndedAt: start.Add(10 * time.Minute), Replayed: true,
+		EndedAt: start.Add(10 * time.Minute), JournalledAt: time.Now().Add(-time.Minute),
 	}); err != nil {
 		t.Fatalf("replayed end onto an open row: %v", err)
 	}
@@ -6711,5 +6711,41 @@ func TestEndDispatchRefusesAReplayedEndOlderThanTheRowsEnd(t *testing.T) {
 				t.Errorf("open row not closed by its replayed end")
 			}
 		}
+	}
+}
+
+// TestEndDispatchRefusesAReplayedRePointALaterLiveOneSuperseded pins that a
+// journalled re-point of a closed row, replayed after a later live re-point,
+// is ErrDispatchEndSuperseded: a re-point leaves ended_at where it was, so
+// only the row's end-written stamp tells the later write apart.
+func TestEndDispatchRefusesAReplayedRePointALaterLiveOneSuperseded(t *testing.T) {
+	t.Parallel()
+	st, projectKey, start := endBeforeStartFixture(t, "task-1-implementer")
+	ctx := context.Background()
+	const newer = "cccccccccccccccccccccccccccccccccccccccc"
+	journalled := time.Now().Add(-time.Minute)
+	for _, end := range []records.DispatchEnd{
+		{SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "completed",
+			CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", EndedAt: start.Add(10 * time.Minute)},
+		{SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "completed",
+			CommitSHA: newer, EndedAt: start.Add(30 * time.Minute)},
+	} {
+		if _, err := st.EndDispatch(ctx, projectKey, "kan-1", end); err != nil {
+			t.Fatalf("live EndDispatch: %v", err)
+		}
+	}
+	_, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+		SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "completed",
+		CommitSHA: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", EndedAt: start.Add(20 * time.Minute), JournalledAt: journalled,
+	})
+	if !errors.Is(err, store.ErrDispatchEndSuperseded) {
+		t.Fatalf("replayed re-point journalled %s err = %v, want ErrDispatchEndSuperseded", journalled, err)
+	}
+	rec, err := st.RunRecord(ctx, projectKey, "kan-1")
+	if err != nil {
+		t.Fatalf("RunRecord: %v", err)
+	}
+	if len(rec.Dispatches) != 1 || rec.Dispatches[0].CommitSHA != newer {
+		t.Errorf("dispatches = %+v, want the live re-point's commit %q kept", rec.Dispatches, newer)
 	}
 }

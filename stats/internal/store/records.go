@@ -89,8 +89,9 @@ var ErrFindingPatternInvalid = errors.New("store: finding pattern normalizes to 
 var ErrDispatchNotFound = errors.New("store: dispatch not found")
 
 // ErrDispatchEndSuperseded is returned by EndDispatch for a replayed end
-// (records.DispatchEnd.Replayed) onto a row a later end already closed:
-// applying it would overwrite that end's commit and outcome with older ones.
+// (records.DispatchEnd.JournalledAt) onto a row an end was written to after
+// the journal recorded it: applying it would overwrite that end's commit and
+// outcome with older ones.
 var ErrDispatchEndSuperseded = errors.New("store: dispatch end superseded by a later end")
 
 // ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
@@ -879,18 +880,19 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	}
 	var agentID *string
 	var startedAt time.Time
-	var endedAt *time.Time
+	var endWrittenAt *time.Time
 	readErr := s.pool.QueryRow(ctx, `
-		SELECT d.agent_id, d.started_at, d.ended_at
+		SELECT d.agent_id, d.started_at, d.end_written_at
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
 		WHERE c.project_key = $1 AND c.name = $2
 		  AND d.session_token = $3 AND d.dispatch_key = $4`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt, &endedAt)
-	// ponytail: a closed row's end does not move on a re-point, so a journalled
-	// re-point replayed after a later live one still lands; add a per-row
-	// updated stamp if that ordering shows up.
-	if readErr == nil && in.Replayed && !in.ReEnd && endedAt != nil && endedAt.After(in.EndedAt) {
-		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s, replayed end %s", ErrDispatchEndSuperseded, projectKey, change, in.Key, endedAt.UTC().Format(time.RFC3339Nano), in.EndedAt.UTC().Format(time.RFC3339Nano))
+		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt, &endWrittenAt)
+	// end_written_at, not ended_at: a re-point leaves a closed row's ended_at
+	// where it was, so only the write stamp orders a replayed re-point
+	// against a later live one. A ReEnd is ApplyDispatchEndAt's restamp
+	// following the end it just wrote, never judged against that write.
+	if readErr == nil && !in.JournalledAt.IsZero() && !in.ReEnd && endWrittenAt != nil && endWrittenAt.After(in.JournalledAt) {
+		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q end written %s, replayed end journalled %s", ErrDispatchEndSuperseded, projectKey, change, in.Key, endWrittenAt.UTC().Format(time.RFC3339Nano), in.JournalledAt.UTC().Format(time.RFC3339Nano))
 	}
 	// An inline end carrying a derived start moves an inline row begun
 	// late back to it, before any window check reads the start (kan-1044
@@ -944,7 +946,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	// stage's finish (kan-1075 self-review, F4). GREATEST skips a NULL.
 	out, err := scanDispatchRow(s.pool.QueryRow(ctx, `
 		UPDATE dispatches d
-		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $12 THEN $7 WHEN d.agent_id = 'inline' AND dispatch_class(d.role) = 'verifier' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, started_at = COALESCE($13, d.started_at), agent_id = COALESCE($8, d.agent_id),
+		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $12 THEN $7 WHEN d.agent_id = 'inline' AND dispatch_class(d.role) = 'verifier' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, end_written_at = now(), started_at = COALESCE($13, d.started_at), agent_id = COALESCE($8, d.agent_id),
 		    cause = $9, cause_detail = $14, diff_base = COALESCE($11, d.diff_base),
 		    metrics = CASE WHEN $10::text IS NULL THEN d.metrics
 		               ELSE jsonb_set(
