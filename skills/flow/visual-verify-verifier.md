@@ -46,8 +46,13 @@ reported BLOCKED, naming it.
    `<frontend-root>` substituted for the worktree and `<merge-base>` for the merge base the bundle
    names; a non-zero exit blocks, printing the command and its exit. The verify `specs` maps for that
    merge base already ran green in `flow.verify`, which the report's `verify:` line names as the
-   bundle does — this step runs no `verify`. The capture spec is the touched views' existing spec from `specs`' output,
-   extended, when one covers the view; a new spec is authored only for a view none covers. **A capture
+   bundle does — this step runs no `verify`. **Capture specs are per functionality, never per change,
+   task or ticket**: the capture spec is the touched functionality's existing spec from `specs`'
+   output, updated, when one covers it; a new spec is authored only for functionality none covers,
+   named for that functionality. A spec keeps only its functionality's important states — the empty
+   screen, a partly filled one and a fully filled one, plus any state the change's acceptance names —
+   and a state the change supersedes has its capture replaced or deleted, never kept beside the new
+   one. **A capture
    spec carries a `<spec>.sources` sidecar** naming the source files its screen is made of, written
    or extended with the spec; `flow-guard affected-specs`'s header is canonical for its lines. Run
    `capture` with `<spec>` substituted for the spec's path.
