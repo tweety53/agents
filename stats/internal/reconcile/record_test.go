@@ -1236,44 +1236,64 @@ func TestRecordStatusEntryWithAnEmptyRefStillReachesTheStore(t *testing.T) {
 	})
 }
 
-// notFoundRecordStore answers every dispatch end with
-// store.ErrDispatchNotFound and nothing else -- the store having been
-// reached and having found no row under the key.
-type notFoundRecordStore struct{ nopRecordStore }
+// unreachableEndStore answers every dispatch end with a transport
+// failure: the store never reached, so the entry must wait.
+type unreachableEndStore struct{ nopRecordStore }
 
-func (notFoundRecordStore) EndDispatch(_ context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
+func (unreachableEndStore) EndDispatch(context.Context, string, string, records.DispatchEnd) (records.Dispatch, error) {
+	return records.Dispatch{}, errors.New("dial tcp 127.0.0.1:5433: connect: connection refused")
+}
+
+// notFoundEndStore is fakeRecordStore with every dispatch end answered
+// store.ErrDispatchNotFound -- the store reached, no row under the key.
+type notFoundEndStore struct{ *fakeRecordStore }
+
+func (notFoundEndStore) EndDispatch(_ context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q", store.ErrDispatchNotFound, projectKey, change, in.Key)
 }
 
-// TestDispatchEndNamingNoRowStaysQueued pins the one 404 this package
-// treats as retryable rather than definitive, and it is the mirror image of
-// the finding cases above.
-//
-// A finding ref naming nothing is a typo: the store answers the same way
-// forever, so retiring it is what stops one bad entry blocking every valid
-// entry behind it. "No dispatch under this key" has a second, entirely
-// ordinary cause -- the begin that would have created the row was itself
-// journalled, and has not been replayed yet -- so retiring the end would
-// discard it and leave the window that begin opened open forever, which is
-// exactly the defect the end call exists to prevent. It stays queued, and
-// resolves itself the moment the begin lands.
-func TestDispatchEndNamingNoRowStaysQueued(t *testing.T) {
+// setAsidePath is the file replay moves an entry that can never apply to.
+func setAsidePath(root, project, name string) string {
+	return recordJournalPath(root, project, name) + ".setaside"
+}
+
+// TestDispatchEndNamingNoRowIsSetAside pins that an end whose row no
+// replay can find -- its begin replayed ahead of it in this same file, or
+// never recorded at all -- no longer blocks the entries behind it: it moves
+// to the set-aside file, kept byte for byte and counted, and the entry
+// behind it applies.
+func TestDispatchEndNamingNoRowIsSetAside(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	const project, change = "proj-record-end-queued", "chg-record-end-queued"
+	const project, change = "proj-record-end-aside", "chg-record-end-aside"
 
 	appendRecordWrite(t, root, project, change, "dispatch-end", testDispatchEnd())
+	appendRecordWrite(t, root, project, change, "finding", testFinding("F1", "open"))
+	before, err := os.ReadFile(recordJournalPath(root, project, change))
+	if err != nil {
+		t.Fatal(err)
+	}
+	endLine := before[:bytes.IndexByte(before, '\n')+1]
 
-	rec := reconcile.New(&fakeStore{}, nopStageStore{}, notFoundRecordStore{}, root, nil)
+	rs := &fakeRecordStore{}
+	rec := reconcile.New(&fakeStore{}, nopStageStore{}, notFoundEndStore{rs}, root, nil)
 	result, err := rec.Run(context.Background())
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if result.Applied != 0 || result.Refused != 0 {
-		t.Errorf("Run result = %+v, want {Applied:0 Refused:0} -- neither applied nor definitively refused", result)
+	if result.Applied != 1 || result.Refused != 0 || result.SetAside != 1 {
+		t.Fatalf("Run result = %+v, want {Applied:1 Refused:0 SetAside:1}", result)
 	}
-	if n := pendingRecordCount(t, root, project, change); n != 1 {
-		t.Errorf("pending record entries after replay = %d, want 1 -- an end whose begin has not landed must wait for it, not be discarded", n)
+	assertAppliedCalls(t, rs.appliedCalls(), []string{"finding proj-record-end-aside/chg-record-end-aside ref=F1 status=open"})
+	if n := pendingRecordCount(t, root, project, change); n != 0 {
+		t.Fatalf("pending record entries = %d, want 0", n)
+	}
+	aside, err := os.ReadFile(setAsidePath(root, project, change))
+	if err != nil {
+		t.Fatalf("read set-aside file: %v", err)
+	}
+	if !bytes.Equal(aside, endLine) {
+		t.Fatalf("set-aside file = %q, want the end's journal line %q", aside, endLine)
 	}
 }
 
@@ -1463,7 +1483,7 @@ func TestReplayWarnsOnceForAStuckEntry(t *testing.T) {
 	appendRecordWrite(t, root, project, change, "dispatch-end", testDispatchEnd())
 
 	var buf bytes.Buffer
-	rec := reconcile.New(&fakeStore{}, nopStageStore{}, notFoundRecordStore{}, root, slog.New(slog.NewTextHandler(&buf, nil)))
+	rec := reconcile.New(&fakeStore{}, nopStageStore{}, unreachableEndStore{}, root, slog.New(slog.NewTextHandler(&buf, nil)))
 	for i := 0; i < 3; i++ {
 		if _, err := rec.Run(context.Background()); err != nil {
 			t.Fatalf("Run %d: %v", i, err)
@@ -1582,4 +1602,118 @@ func TestReplayRecordWriteFromAnotherProjectLandsOnTheChangesRow(t *testing.T) {
 		t.Fatalf("Run = %+v, %v; want one applied", result, err)
 	}
 	assertAppliedCalls(t, rs.appliedCalls(), []string{"dispatch agents/kan-1 task=7 role=implementer model=opus"})
+}
+
+// rowsStageStore answers changeProject's lookup with fixed rows.
+type rowsStageStore struct {
+	nopStageStore
+	rows []store.Change
+}
+
+func (s rowsStageStore) FindChangesByName(context.Context, string) ([]store.Change, error) {
+	return s.rows, nil
+}
+
+// endsUnderStore holds a dispatch row only under project: an end sent to
+// any other project is store.ErrDispatchNotFound.
+type endsUnderStore struct {
+	*fakeRecordStore
+	project string
+}
+
+func (s endsUnderStore) EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
+	if projectKey != s.project {
+		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q", store.ErrDispatchNotFound, projectKey, change, in.Key)
+	}
+	return s.fakeRecordStore.EndDispatch(ctx, projectKey, change, in)
+}
+
+// TestReplayedEndClosesTheRowUnderTheChangesOtherProject pins the backlog's
+// main cause: a change recorded under two projects (a cross-repo change,
+// every row FINISHED) whose begin landed under one and whose end was
+// journalled from the other's checkout. The end names its row by session
+// token and key, so replay closes the row wherever the change holds it.
+func TestReplayedEndClosesTheRowUnderTheChangesOtherProject(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	appendRecordWrite(t, root, "gymie-frontend", "kan-1", "dispatch-end", testDispatchEnd())
+
+	rs := &fakeRecordStore{}
+	ss := rowsStageStore{rows: []store.Change{
+		{ProjectKey: "gymie-frontend", Name: "kan-1", State: store.StateFinished},
+		{ProjectKey: "gymie", Name: "kan-1", State: store.StateFinished},
+	}}
+	rec := reconcile.New(&fakeStore{}, ss, endsUnderStore{rs, "gymie"}, root, nil)
+	result, err := rec.Run(context.Background())
+	if err != nil || result.Applied != 1 || result.SetAside != 0 {
+		t.Fatalf("Run = %+v, %v; want one applied", result, err)
+	}
+	assertAppliedCalls(t, rs.appliedCalls(), []string{"dispatch-end gymie/kan-1 key=task-7-implementer commit=3aa9a4a outcome=completed"})
+	if end := rs.lastDispatchEndRow(); end == nil || !end.Replayed {
+		t.Fatalf("store received %+v, want a replayed end (Replayed set)", end)
+	}
+}
+
+// supersededEndStore answers every dispatch end as a later end already
+// closed the row.
+type supersededEndStore struct{ *fakeRecordStore }
+
+func (supersededEndStore) EndDispatch(_ context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
+	return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q", store.ErrDispatchEndSuperseded, projectKey, change, in.Key)
+}
+
+// TestReplayedEndALaterEndSupersededIsSetAside pins that an old end the
+// store refuses because a later end already closed the row is set aside,
+// kept on disk, rather than retired or left blocking.
+func TestReplayedEndALaterEndSupersededIsSetAside(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const project, change = "proj-end-superseded", "chg-end-superseded"
+	appendRecordWrite(t, root, project, change, "dispatch-end", testDispatchEnd())
+
+	rec := reconcile.New(&fakeStore{}, nopStageStore{}, supersededEndStore{&fakeRecordStore{}}, root, nil)
+	result, err := rec.Run(context.Background())
+	if err != nil || result.SetAside != 1 || result.Applied != 0 {
+		t.Fatalf("Run = %+v, %v; want one set aside", result, err)
+	}
+	if n := pendingRecordCount(t, root, project, change); n != 0 {
+		t.Fatalf("pending record entries = %d, want 0", n)
+	}
+	if _, err := os.Stat(setAsidePath(root, project, change)); err != nil {
+		t.Fatalf("set-aside file: %v", err)
+	}
+}
+
+// rootsRecordStore is fakeRecordStore with registered project roots.
+type rootsRecordStore struct {
+	*fakeRecordStore
+	roots []store.ProjectRoot
+}
+
+func (s rootsRecordStore) ProjectRoots(context.Context) ([]store.ProjectRoot, error) {
+	return s.roots, nil
+}
+
+// TestReplayedSuiteRunCarriesItsProjectsCheckout pins that a suite run
+// journalled before the CLI sent its checkout -- whose project was never
+// registered, so every replay hit the projects foreign key -- replays
+// carrying the checkout its project key hashes from, found beside a
+// registered project's, so the store can register the project.
+func TestReplayedSuiteRunCarriesItsProjectsCheckout(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	parent := t.TempDir()
+	checkout := filepath.Join(parent, "gymie-playwright")
+	project := fallback.CheckoutKey(checkout)
+	appendRecordWrite(t, root, project, "_suite-runs", "suite", records.SuiteRun{Suite: "scripts", Host: "h", DurationMs: 10})
+
+	rs := &fakeRecordStore{}
+	roots := rootsRecordStore{rs, []store.ProjectRoot{{ProjectKey: "gymie-1", MainCheckoutPath: filepath.Join(parent, "gymie")}}}
+	rec := reconcile.New(&fakeStore{}, nopStageStore{}, roots, root, nil)
+	if result, err := rec.Run(context.Background()); err != nil || result.Applied != 1 {
+		t.Fatalf("Run = %+v, %v; want one applied", result, err)
+	}
+	if len(rs.suiteRuns) != 1 || rs.suiteRuns[0].MainCheckoutPath != checkout {
+		t.Fatalf("suite runs = %+v, want one carrying checkout %s", rs.suiteRuns, checkout)
+	}
 }

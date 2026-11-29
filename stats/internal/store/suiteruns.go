@@ -34,7 +34,8 @@ type suiteRunRowScanner interface {
 // column's own now() default, the same disposition AddHazard's CreatedAt
 // gets: a wrapper that omits it is stamped with when the run was actually
 // recorded. The project_key foreign key is the boundary against filing
-// runtimes under a project that does not exist.
+// runtimes under a project that does not exist; a run carrying
+// MainCheckoutPath creates that project first, as PutChange does.
 //
 // The run's Tests land in suite_run_tests in the same transaction as the
 // suite row, every one of them whatever its cost (KAN-1124, decision
@@ -62,6 +63,14 @@ func (s *Store) InsertSuiteRun(ctx context.Context, projectKey string, run recor
 	}
 	// Rollback after a successful Commit is a documented no-op in pgx.
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// A run carrying its checkout registers a project no change created --
+	// a repository flow only times suites in.
+	if run.MainCheckoutPath != "" {
+		if err := ensureProject(ctx, tx, projectKey, run.MainCheckoutPath); err != nil {
+			return records.SuiteRun{}, err
+		}
+	}
 
 	row := tx.QueryRow(ctx, `
 		INSERT INTO suite_runs (project_key, suite, host, duration_ms, exit_code, ran_at)

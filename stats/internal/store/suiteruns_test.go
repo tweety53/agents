@@ -361,3 +361,31 @@ func TestSuiteRunTestsCascadeWithTheirRun(t *testing.T) {
 		t.Errorf("suite_run_tests rows = %d, want 0", n)
 	}
 }
+
+// TestInsertSuiteRunRegistersItsProject pins that a run carrying its main
+// checkout registers a project no change ever created, so a suite run is
+// never refused by the projects foreign key for a project flow has only
+// timed suites in.
+func TestInsertSuiteRunRegistersItsProject(t *testing.T) {
+	t.Parallel()
+	st, _, _ := newSuiteRunStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-suites-unseeded-%d", time.Now().UnixNano())
+	checkout := t.TempDir()
+
+	if _, err := st.InsertSuiteRun(ctx, projectKey, records.SuiteRun{
+		Suite: "scripts", Host: "laptop", DurationMs: 1_000, MainCheckoutPath: checkout,
+	}); err != nil {
+		t.Fatalf("InsertSuiteRun: %v", err)
+	}
+	roots, err := st.ProjectRoots(ctx)
+	if err != nil {
+		t.Fatalf("ProjectRoots: %v", err)
+	}
+	for _, r := range roots {
+		if r.ProjectKey == projectKey && r.MainCheckoutPath == checkout {
+			return
+		}
+	}
+	t.Fatalf("project %s with checkout %s not registered: %+v", projectKey, checkout, roots)
+}

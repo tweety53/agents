@@ -88,6 +88,11 @@ var ErrFindingPatternInvalid = errors.New("store: finding pattern normalizes to 
 // dispatch under the given session token and key.
 var ErrDispatchNotFound = errors.New("store: dispatch not found")
 
+// ErrDispatchEndSuperseded is returned by EndDispatch for a replayed end
+// (records.DispatchEnd.Replayed) onto a row a later end already closed:
+// applying it would overwrite that end's commit and outcome with older ones.
+var ErrDispatchEndSuperseded = errors.New("store: dispatch end superseded by a later end")
+
 // ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
 // non-empty agent id is a placeholder word or a malformed shape -- refused
 // at write time rather than stored (KAN-560). The refusal exists because
@@ -874,12 +879,19 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	}
 	var agentID *string
 	var startedAt time.Time
+	var endedAt *time.Time
 	readErr := s.pool.QueryRow(ctx, `
-		SELECT d.agent_id, d.started_at
+		SELECT d.agent_id, d.started_at, d.ended_at
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
 		WHERE c.project_key = $1 AND c.name = $2
 		  AND d.session_token = $3 AND d.dispatch_key = $4`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt)
+		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt, &endedAt)
+	// ponytail: a closed row's end does not move on a re-point, so a journalled
+	// re-point replayed after a later live one still lands; add a per-row
+	// updated stamp if that ordering shows up.
+	if readErr == nil && in.Replayed && !in.ReEnd && endedAt != nil && endedAt.After(in.EndedAt) {
+		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s, replayed end %s", ErrDispatchEndSuperseded, projectKey, change, in.Key, endedAt.UTC().Format(time.RFC3339Nano), in.EndedAt.UTC().Format(time.RFC3339Nano))
+	}
 	// An inline end carrying a derived start moves an inline row begun
 	// late back to it, before any window check reads the start (kan-1044
 	// self-review, F1-b).

@@ -84,6 +84,9 @@ func TestSuiteRecordRunsChildAndRecordsRow(t *testing.T) {
 	if len(sent.Tests) != 0 {
 		t.Errorf("tests = %v, want none: a plain-text child carries no go test -json event", sent.Tests)
 	}
+	if _, checkout, err := fallback.ProjectKey(repo); err != nil || sent.MainCheckoutPath != checkout {
+		t.Errorf("mainCheckoutPath = %q, want the run's main checkout %q (%v): the store registers an unseen project from it", sent.MainCheckoutPath, checkout, err)
+	}
 }
 
 // goTestJSONChild writes a child stream mixing plain lines, test2json events

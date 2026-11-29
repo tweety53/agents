@@ -239,6 +239,10 @@ type DispatchEnd struct {
 	// api.ApplyDispatchEndAt sets it, on its transcript restamp; no HTTP
 	// body or journal line can (kan-1044 self-review, F1-a).
 	ReEnd bool `json:"-"`
+	// Replayed marks an end internal/reconcile replays from the journal: the
+	// store refuses it with ErrDispatchEndSuperseded where a later end
+	// already closed the row, so an old entry never overwrites newer data.
+	Replayed bool `json:"-"`
 	// StartedAt is an inline row's start the CLI derived from the commits,
 	// as the back-fill does; the store moves an inline row's start to it
 	// when it is earlier, never later (kan-1044 self-review, F1-b).
@@ -536,6 +540,10 @@ type SuiteRun struct {
 	// whose output carried no `go test -json` event, and on every row the
 	// summary reads return.
 	Tests []SuiteRunTest `json:"tests,omitempty"`
+	// MainCheckoutPath is the recording checkout's main checkout, sent by
+	// `flow suite record` so the store registers a project no change ever
+	// created; empty on every read.
+	MainCheckoutPath string `json:"mainCheckoutPath,omitempty"`
 }
 
 // SuiteRunTest is one top-level test's cost within a suite run: its own

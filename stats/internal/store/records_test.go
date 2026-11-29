@@ -6667,3 +6667,49 @@ func TestRecordVerifyRunKeepsTheFlakyCount(t *testing.T) {
 		t.Errorf("flaky = %d, want nil when not recorded", *list[1].Flaky)
 	}
 }
+
+// TestEndDispatchRefusesAReplayedEndOlderThanTheRowsEnd pins that a journal
+// replay never overwrites newer data: an end replayed onto a row a later end
+// already closed is ErrDispatchEndSuperseded and leaves the row as it is,
+// while a replayed end onto an open row closes it as a live end does.
+func TestEndDispatchRefusesAReplayedEndOlderThanTheRowsEnd(t *testing.T) {
+	t.Parallel()
+	st, projectKey, start := endBeforeStartFixture(t, "task-1-implementer", "task-2-implementer")
+	ctx := context.Background()
+	const newer = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+		SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "completed",
+		CommitSHA: newer, EndedAt: start.Add(20 * time.Minute),
+	}); err != nil {
+		t.Fatalf("live EndDispatch: %v", err)
+	}
+	_, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+		SessionToken: "mf-end-before-start", Key: "task-1-implementer", Outcome: "aborted",
+		CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", EndedAt: start.Add(10 * time.Minute), Replayed: true,
+	})
+	if !errors.Is(err, store.ErrDispatchEndSuperseded) {
+		t.Fatalf("replayed older end err = %v, want ErrDispatchEndSuperseded", err)
+	}
+	if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+		SessionToken: "mf-end-before-start", Key: "task-2-implementer", Outcome: "completed",
+		EndedAt: start.Add(10 * time.Minute), Replayed: true,
+	}); err != nil {
+		t.Fatalf("replayed end onto an open row: %v", err)
+	}
+	rec, err := st.RunRecord(ctx, projectKey, "kan-1")
+	if err != nil {
+		t.Fatalf("RunRecord: %v", err)
+	}
+	for _, d := range rec.Dispatches {
+		switch d.Key {
+		case "task-1-implementer":
+			if d.CommitSHA != newer || d.Outcome != "completed" {
+				t.Errorf("superseded row = commit %q outcome %q, want the later end's %q completed", d.CommitSHA, d.Outcome, newer)
+			}
+		case "task-2-implementer":
+			if d.EndedAt == nil {
+				t.Errorf("open row not closed by its replayed end")
+			}
+		}
+	}
+}

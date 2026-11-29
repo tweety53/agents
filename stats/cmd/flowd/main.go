@@ -647,12 +647,12 @@ func seedsWorkspaceProject(dsn string) bool {
 func logReconcileResult(logger *slog.Logger, trigger string, result reconcile.Result, err error) {
 	if err != nil {
 		logger.Error("flowd journal replay failed", "trigger", trigger, "error", err,
-			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused)
+			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused, "setAside", result.SetAside)
 		return
 	}
-	if result.Applied > 0 || result.Refused > 0 {
+	if result.Applied > 0 || result.Refused > 0 || result.SetAside > 0 {
 		logger.Info("flowd journal replay", "trigger", trigger,
-			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused)
+			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused, "setAside", result.SetAside)
 	}
 }
 

@@ -116,7 +116,17 @@ type Result struct {
 	// naming a change or a finding the store does not hold -- retired
 	// exactly as an accepted one is (see the package doc comment).
 	Refused int
+	// SetAside is how many record entries no replay can ever apply -- a
+	// dispatch end naming no row, or one a later end superseded -- moved
+	// byte for byte to the journal's setAsideSuffix sibling, kept on disk
+	// for a human, so they stop blocking the entries behind them.
+	SetAside int
 }
+
+// setAsideSuffix names the sibling file a journal's set-aside entries are
+// appended to. No journal suffix Run walks matches it, so an entry set
+// aside is never replayed again.
+const setAsideSuffix = ".setaside"
 
 // Reconciler replays every journal file under Root into Store.
 type Reconciler struct {
@@ -205,19 +215,20 @@ func (r *Reconciler) Run(ctx context.Context) (Result, error) {
 		switch {
 		case strings.HasSuffix(path, ".journal"+recordJournalSuffix):
 			result.Journals++
-			applied, refused, rerr := r.replayRecordFile(ctx, path)
+			applied, refused, setAside, rerr := r.replayRecordFile(ctx, path)
 			result.Applied += applied
 			result.Refused += refused
+			result.SetAside += setAside
 			return rerr
 		case strings.HasSuffix(path, ".journal"+stageJournalSuffix):
 			result.Journals++
-			applied, refused, rerr := r.replayStageFile(ctx, path)
+			applied, refused, _, rerr := r.replayStageFile(ctx, path)
 			result.Applied += applied
 			result.Refused += refused
 			return rerr
 		case strings.HasSuffix(path, ".journal"):
 			result.Journals++
-			applied, refused, rerr := r.replayFile(ctx, path)
+			applied, refused, _, rerr := r.replayFile(ctx, path)
 			result.Applied += applied
 			result.Refused += refused
 			return rerr
@@ -388,7 +399,7 @@ var errChangeEntryDecodeFailed = errors.New("reconcile: journal entry body does 
 // out as replayJournalFile; only the decode-and-apply step and the
 // definitive-outcome classifier differ between the two. See that
 // function's doc comment.
-func (r *Reconciler) replayFile(ctx context.Context, path string) (applied, refused int, err error) {
+func (r *Reconciler) replayFile(ctx context.Context, path string) (applied, refused, setAside int, err error) {
 	apply := func(ctx context.Context, e fallback.Entry) error {
 		c, decodeErr := api.DecodeChangeBody(e.Project, e.Name, e.Body)
 		if decodeErr != nil {
@@ -402,7 +413,7 @@ func (r *Reconciler) replayFile(ctx context.Context, path string) (applied, refu
 		}
 		return api.IsDefinitiveChangeOutcome(err)
 	}
-	return r.replayJournalFile(ctx, path, "journal", apply, isDefinitive)
+	return r.replayJournalFile(ctx, path, "journal", apply, isDefinitive, nil)
 }
 
 // stageMarkJournalBody mirrors cmd/flow/stage.go's own
@@ -439,8 +450,8 @@ type stageMarkJournalBody struct {
 // unlike replayFile, where an equivalent decode failure is always
 // definitive. See replayJournalFile's doc comment for the skeleton the two
 // share and this difference between their classifiers.
-func (r *Reconciler) replayStageFile(ctx context.Context, path string) (applied, refused int, err error) {
-	return r.replayJournalFile(ctx, path, "stage mark", r.applyStageMarkEntry, api.IsDefinitiveMarkOutcome)
+func (r *Reconciler) replayStageFile(ctx context.Context, path string) (applied, refused, setAside int, err error) {
+	return r.replayJournalFile(ctx, path, "stage mark", r.applyStageMarkEntry, api.IsDefinitiveMarkOutcome, nil)
 }
 
 // replayJournalFile is the skeleton replayFile and replayStageFile share:
@@ -455,7 +466,11 @@ func (r *Reconciler) replayStageFile(ctx context.Context, path string) (applied,
 // what makes an interrupted replay repeat rather than lose work
 // (design.md, "an entry is removed from the journal only once the store
 // has accepted or explicitly refused it"). kind names the journal kind in
-// log messages ("journal" or "stage mark").
+// log messages ("journal" or "stage mark"). isSetAside, nil for a kind
+// that sets nothing aside, picks out an error no replay can ever resolve
+// that still must not be discarded: the entry is appended to the journal's
+// setAsideSuffix sibling and retired from the journal, so it no longer
+// blocks the entries behind it.
 //
 // The retire policy here used to live twice, hand-kept in sync between
 // replayFile and replayStageFile -- and this change has already been
@@ -471,13 +486,14 @@ func (r *Reconciler) replayJournalFile(
 	kind string,
 	apply func(context.Context, fallback.Entry) error,
 	isDefinitive func(error) bool,
-) (applied, refused int, err error) {
+	isSetAside func(error) bool,
+) (applied, refused, setAside int, err error) {
 	raw, readErr := os.ReadFile(path)
 	if readErr != nil {
 		if errors.Is(readErr, fs.ErrNotExist) {
-			return 0, 0, nil
+			return 0, 0, 0, nil
 		}
-		return 0, 0, fmt.Errorf("read %s: %w", path, readErr)
+		return 0, 0, 0, fmt.Errorf("read %s: %w", path, readErr)
 	}
 
 	complete, tail := splitCompleteLines(raw)
@@ -490,6 +506,7 @@ func (r *Reconciler) replayJournalFile(
 
 	consumed := 0
 	stopped := false
+	var setAsideErr error
 entryLoop:
 	for _, pe := range entries {
 		if ctx.Err() != nil {
@@ -516,6 +533,17 @@ entryLoop:
 				r.logger.Warn("reconcile: "+kind+" journal entry refused definitively, retiring",
 					"path", path, "project", pe.Project, "name", pe.Name, "error", applyErr)
 			}
+		case isSetAside != nil && isSetAside(applyErr):
+			if setAsideErr = appendSetAside(path, raw[consumed:pe.lineEnd]); setAsideErr != nil {
+				stopped = true
+				break entryLoop
+			}
+			setAside++
+			consumed = pe.lineEnd
+			if r.logger != nil {
+				r.logger.Warn("reconcile: "+kind+" journal entry can never apply, set aside",
+					"path", path+setAsideSuffix, "project", pe.Project, "name", pe.Name, "error", applyErr)
+			}
 		default:
 			// Outcome unknown -- stop here so this entry, and everything
 			// after it, stays in the journal for the next Run.
@@ -537,17 +565,40 @@ entryLoop:
 	}
 	if consumed > 0 {
 		if retireErr := retirePrefix(path, raw, consumed); retireErr != nil {
-			return applied, refused, fmt.Errorf("retire %s: %w", path, retireErr)
+			return applied, refused, setAside, fmt.Errorf("retire %s: %w", path, retireErr)
 		}
 	}
 
+	if setAsideErr != nil {
+		return applied, refused, setAside, fmt.Errorf("set aside an entry of %s: %w", path, setAsideErr)
+	}
 	if parseErr != nil {
-		return applied, refused, fmt.Errorf("%s: %w", path, parseErr)
+		return applied, refused, setAside, fmt.Errorf("%s: %w", path, parseErr)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return applied, refused, ctxErr
+		return applied, refused, setAside, ctxErr
 	}
-	return applied, refused, nil
+	return applied, refused, setAside, nil
+}
+
+// appendSetAside appends line, one journal line newline included, to
+// path's setAsideSuffix sibling, synced before the journal retires it: an
+// entry is never gone from both files. A crash between the two leaves it
+// in both, and the next pass sets it aside a second time.
+func appendSetAside(path string, line []byte) error {
+	f, err := os.OpenFile(path+setAsideSuffix, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(line); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // applyStageMarkEntry decodes e.Body as a stageMarkJournalBody and applies
@@ -666,13 +717,23 @@ var errRecordEntryDecodeFailed = errors.New("reconcile: record journal entry bod
 // the change holds nothing under. replayJournalFile walks entries strictly
 // in order, which is what makes that safe.
 //
-// It is what makes a journalled "dispatch-end" safe too, and that one is
-// not merely tidier for being ordered: an end replayed before the begin it
-// closes finds no row and is left queued rather than retired
-// (isDefinitiveRecordOutcome), so file order is what turns "eventually"
-// into "on this pass".
-func (r *Reconciler) replayRecordFile(ctx context.Context, path string) (applied, refused int, err error) {
-	return r.replayJournalFile(ctx, path, "record", r.applyRecordEntry, isDefinitiveRecordOutcome)
+// It is what makes a journalled "dispatch-end" safe too: the CLI journals
+// an end the store answers 404 for only when its begin is queued in this
+// same file (cmd/flow's classifyDispatchEnd), and file order replays that
+// begin first. An end still naming no row once the entries ahead of it
+// have replayed -- under any project holding the change -- never will, so
+// it is set aside (isSetAsideRecordOutcome) rather than left blocking
+// every entry behind it.
+func (r *Reconciler) replayRecordFile(ctx context.Context, path string) (applied, refused, setAside int, err error) {
+	return r.replayJournalFile(ctx, path, "record", r.applyRecordEntry, isDefinitiveRecordOutcome, isSetAsideRecordOutcome)
+}
+
+// isSetAsideRecordOutcome picks out a record write no replay can ever
+// apply that is still kept: a dispatch end naming no row (see
+// replayRecordFile), and one a later end already superseded
+// (store.ErrDispatchEndSuperseded).
+func isSetAsideRecordOutcome(err error) bool {
+	return errors.Is(err, store.ErrDispatchNotFound) || errors.Is(err, store.ErrDispatchEndSuperseded)
 }
 
 // applyRecordEntry decodes e.Body as a recordJournalBody and applies it
@@ -720,8 +781,8 @@ func (r *Reconciler) applyRecordEntry(ctx context.Context, e fallback.Entry) err
 		if err := json.Unmarshal(body.Request, &in); err != nil {
 			return fmt.Errorf("%w: decode dispatch end: %v", errRecordEntryDecodeFailed, err)
 		}
-		_, err := api.ApplyDispatchEndAt(ctx, r.recordStore, e.Project, e.Name, in, r.AgentEnd)
-		return err
+		in.Replayed = true
+		return r.applyDispatchEnd(ctx, e, in)
 	case "finding":
 		var in records.Finding
 		if err := json.Unmarshal(body.Request, &in); err != nil {
@@ -803,6 +864,9 @@ func (r *Reconciler) applyRecordEntry(ctx context.Context, e fallback.Entry) err
 		if err := json.Unmarshal(body.Request, &in); err != nil {
 			return fmt.Errorf("%w: decode suite run: %v", errRecordEntryDecodeFailed, err)
 		}
+		if in.MainCheckoutPath == "" {
+			in.MainCheckoutPath = r.siblingCheckout(ctx, e.Project)
+		}
 		_, err := api.ApplySuiteRunRecord(ctx, r.recordStore, e.Project, in)
 		return err
 	case "request-begin":
@@ -824,6 +888,55 @@ func (r *Reconciler) applyRecordEntry(ctx context.Context, e fallback.Entry) err
 	}
 }
 
+// applyDispatchEnd closes in's row under e's project and, where that
+// project holds no such row, under every other project holding a change of
+// e's name: a cross-repo change records a begin under the checkout it ran
+// in, and its end may have been journalled from another. The session token
+// and key name one row, so the first project that holds it is the row.
+func (r *Reconciler) applyDispatchEnd(ctx context.Context, e fallback.Entry, in records.DispatchEnd) error {
+	_, err := api.ApplyDispatchEndAt(ctx, r.recordStore, e.Project, e.Name, in, r.AgentEnd)
+	if !errors.Is(err, store.ErrDispatchNotFound) {
+		return err
+	}
+	rows, findErr := r.stageStore.FindChangesByName(ctx, e.Name)
+	if findErr != nil {
+		return findErr
+	}
+	for _, c := range rows {
+		if c.ProjectKey == e.Project {
+			continue
+		}
+		_, otherErr := api.ApplyDispatchEndAt(ctx, r.recordStore, c.ProjectKey, e.Name, in, r.AgentEnd)
+		if !errors.Is(otherErr, store.ErrDispatchNotFound) {
+			return otherErr
+		}
+	}
+	return err
+}
+
+// siblingCheckout is the main checkout projectKey hashes from
+// (fallback.CheckoutKey), found beside a registered project's checkout, or
+// "" when none matches -- the checkout a suite run journalled before the
+// CLI sent one was recorded in, so its replay can register the project.
+// The hash check makes a match exact, never a guess by name.
+func (r *Reconciler) siblingCheckout(ctx context.Context, projectKey string) string {
+	cut := strings.LastIndexByte(projectKey, '-')
+	if cut <= 0 {
+		return ""
+	}
+	roots, err := r.recordStore.ProjectRoots(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, root := range roots {
+		candidate := filepath.Join(filepath.Dir(root.MainCheckoutPath), projectKey[:cut])
+		if fallback.CheckoutKey(candidate) == projectKey {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // isDefinitiveRecordOutcome reports whether applyRecordEntry's result is a
 // *definitive* answer -- success, or a refusal that will not change on
 // retry -- as opposed to a transient failure a later replay might resolve
@@ -838,16 +951,9 @@ func (r *Reconciler) applyRecordEntry(ctx context.Context, e fallback.Entry) err
 // a context cancellation, ErrTooManyDispatchSeqCollisions (contention the
 // daemon itself answers 503 for) -- is left for the next Run.
 //
-// store.ErrDispatchNotFound is deliberately among that "everything else",
-// and it is the one 404 here that is NOT definitive. A dispatch end names
-// its row by the key its begin carried, so "no such dispatch" has an
-// entirely ordinary transient cause: the begin was journalled too and is
-// still queued -- ahead of this entry in this file, or in a pass that has
-// not happened yet. Retiring the end would leave the window that begin
-// opened open forever, which is precisely the defect the end call exists to
-// prevent; leaving it queued costs one entry and resolves itself the moment
-// the begin lands. This is the mirror of store.ErrFindingNotFound above,
-// which really is a typo with no second cause.
+// store.ErrDispatchNotFound is deliberately not definitive: retiring an end
+// would discard it. It is set aside instead (isSetAsideRecordOutcome) --
+// kept on disk, and out of the way of the entries behind it.
 func isDefinitiveRecordOutcome(err error) bool {
 	switch {
 	case err == nil:

@@ -100,7 +100,7 @@ func runJournalFlush(ctx context.Context, args []string, getenv func(string) str
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "journal flush: %d journal(s) visited, %d applied, %d refused\n",
-		result.Journals, result.Applied, result.Refused)
+	fmt.Fprintf(stdout, "journal flush: %d journal(s) visited, %d applied, %d refused, %d set aside\n",
+		result.Journals, result.Applied, result.Refused, result.SetAside)
 	return 0
 }

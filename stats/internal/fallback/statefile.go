@@ -98,10 +98,14 @@ func ProjectKey(dir string) (key, mainCheckout string, err error) {
 		mainCheckout = resolved
 	}
 
+	return CheckoutKey(mainCheckout), mainCheckout, nil
+}
+
+// CheckoutKey is the project key of the main checkout at mainCheckout:
+// its basename, a dash and the first 8 hex digits of the path's SHA-1.
+func CheckoutKey(mainCheckout string) string {
 	sum := sha1.Sum([]byte(mainCheckout))
-	hash := hex.EncodeToString(sum[:])[:8]
-	key = filepath.Base(mainCheckout) + "-" + hash
-	return key, mainCheckout, nil
+	return filepath.Base(mainCheckout) + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
 // ListStateFileNames returns the basenames (minus ".json") of every state

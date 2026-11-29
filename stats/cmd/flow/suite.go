@@ -166,13 +166,13 @@ func runSuiteRecord(ctx context.Context, args []string, getenv func(string) stri
 		exitCode = 1
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	in := records.SuiteRun{Suite: *suite, Host: shortHostname(), DurationMs: measured.Milliseconds(), ExitCode: exitCode, Tests: costs}
+	in := records.SuiteRun{Suite: *suite, Host: shortHostname(), DurationMs: measured.Milliseconds(), ExitCode: exitCode, Tests: costs, MainCheckoutPath: mainCheckout}
 	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SuiteRun, error) {
 		return cl.RecordSuiteRun(ctx, projectKey, in)
 	})
