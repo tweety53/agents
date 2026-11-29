@@ -138,7 +138,7 @@ func TranscriptGaps(raw []byte) []Gap {
 			emit(prev, ts, GapLLM, "")
 		case raw.IsCompactSummary:
 			cut := ts.Add(-compact)
-			if compact == 0 || cut.Before(prev) {
+			if compact == 0 || prev.IsZero() || cut.Before(prev) {
 				cut = prev
 			}
 			emit(prev, cut, GapHuman, "") // idle before the compaction started

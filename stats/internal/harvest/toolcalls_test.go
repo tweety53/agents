@@ -203,6 +203,19 @@ func TestTranscriptGapsCompactionIsOnlyItsDuration(t *testing.T) {
 	}
 }
 
+// TestTranscriptGapsCompactionFirstLineAddsNothing: a compaction summary
+// that is the transcript's first stamped line has no gap to end, so it adds
+// no llm time before the transcript's first stamp.
+func TestTranscriptGapsCompactionFirstLineAddsNothing(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T00:01:40Z","compactMetadata":{"trigger":"auto","durationMs":40000}}
+{"type":"user","timestamp":"2026-01-01T00:01:40Z","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation"}}
+`))
+	if len(gaps) != 0 {
+		t.Errorf("gaps %+v, want none", gaps)
+	}
+}
+
 // TestTranscriptGapsWakingMetaLineOwnsItsWait: a meta line with no origin
 // followed by an assistant line is itself the wake-up -- a Stop hook's
 // feedback written without rowSource files the wait under hook, a
