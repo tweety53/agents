@@ -32,8 +32,8 @@ func TestNoGuardNameExits2(t *testing.T) {
 	}
 }
 
-// The block-unsafe-commands hook puts -caller-agent right after the guard
-// name (scripts/flow-guard reads the name first): main drops it and exports
+// A -caller-agent right after the guard name (scripts/flow-guard reads the
+// name first) names the agent outright: main drops it and exports
 // the agent, so the guard sees its own arguments and every flow it runs
 // carries the agent's token.
 func TestCallerAgentAfterTheNameIsExported(t *testing.T) {

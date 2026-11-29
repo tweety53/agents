@@ -4,11 +4,12 @@
 // Subagents run under their parent's CLAUDE_CODE_SESSION_ID, so the session id alone cannot
 // tell a coordinator from its executor; the store closes a token's still-open stage run as
 // `superseded` on its next begin, so two agents sharing a token close each other's runs. The
-// harness names the agent only in a hook payload (`agent_id`, absent on the main thread):
-// the block-unsafe-commands PreToolUse hook rewrites a subagent's `flow …` into
-// `flow -caller-agent <id> …` and `flow-guard <name> …` into `flow-guard <name> -caller-agent
-// <id> …`, and each binary strips the flag (Strip) and exports it as AgentEnv, so every `flow`
-// a guard runs inherits it.
+// harness names the agent only in a hook payload (`agent_id`, absent on the main thread): the
+// block-unsafe-commands PreToolUse hook records it beside the call's command, and Token finds the
+// record through the shell this process runs under (record.go). A leading `-caller-agent <id>`
+// (`flow -caller-agent <id> …`, `flow-guard <name> -caller-agent <id> …`) names the agent
+// outright; each binary strips it (Strip) and exports it as AgentEnv, so every `flow` a guard runs
+// inherits it.
 //
 // The token is derived, never stored: cc-<session id>-<agent id, or main>. Every call of one
 // agent carries the same token, two agents of one session carry two, and an explicit
@@ -21,7 +22,7 @@ import (
 )
 
 const (
-	// Flag is the leading argument the hook inserts.
+	// Flag is the leading argument naming the agent outright.
 	Flag = "-caller-agent"
 	// AgentEnv carries the agent id to the process and its children.
 	AgentEnv = "FLOW_CALLER_AGENT"
@@ -40,14 +41,18 @@ func For(session, agent string) string {
 	return "cc-" + session + "-" + agent
 }
 
-// Token is the calling agent's token, from the environment.
+// Token is the calling agent's token: AgentEnv, else the agent the hook recorded for the shell
+// this process runs under (record.go), else the main thread.
 func Token(getenv func(string) string) string {
-	return For(getenv(SessionEnv), getenv(AgentEnv))
+	agent := getenv(AgentEnv)
+	if agent == "" && getenv(SessionEnv) != "" {
+		agent = lookup(getenv)
+	}
+	return For(getenv(SessionEnv), agent)
 }
 
 // Strip removes every leading `-caller-agent <id>` from args, returning the rest and the first
-// id: the hook inserts its own pair before any the caller wrote, so a caller's pair never reaches
-// the command as an unknown argument, and the hook's id, the one the harness vouches for, wins.
+// id, so no pair reaches the command as an unknown argument.
 func Strip(args []string) ([]string, string) {
 	agent := ""
 	for len(args) >= 2 && args[0] == Flag {

@@ -23,8 +23,9 @@ import (
 
 const usage = `usage: flow [-caller-agent <agent id>] <command> [arguments]
 
--caller-agent names the subagent making the call (the block-unsafe-commands
-hook inserts it); a -session-token left out is that agent's (flow stage -h).
+-caller-agent names the subagent making the call outright; without it, the
+agent the block-unsafe-commands hook recorded for the call. A -session-token
+left out is that agent's (flow stage -h).
 
 commands:
   state get <name>    print the change's current state

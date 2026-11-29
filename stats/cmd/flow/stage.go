@@ -75,8 +75,8 @@ checkout holding -C, when that checkout carries .superpowers/sdd/<name>
 or spectre/changes/<name>. With no -harness, $FLOW_HARNESS, else
 claude-code under CLAUDECODE=1, else unknown. With no -session-token, the
 calling agent's token, cc-<$CLAUDE_CODE_SESSION_ID>-<agent> -- the agent
-being -caller-agent (which the block-unsafe-commands hook inserts into a
-subagent's flow call), else main -- and with no harness session id,
+being -caller-agent, else the one the block-unsafe-commands hook recorded for
+the call, else main -- and with no harness session id,
 <change>-<UTC time of the mark>.
 
 -session-token, where given, must be a literal, unique token this command

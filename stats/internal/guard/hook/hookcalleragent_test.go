@@ -2,65 +2,42 @@ package hook
 
 import (
 	"bytes"
-	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-func TestCallerAgentCommand(t *testing.T) {
+// block-unsafe-commands never rewrites a flow call — an updatedInput voids the harness's auto-mode
+// check — and records who sent it instead: a subagent's agent_id, the main thread as "", an agent
+// id that is no plain word as the main thread. A call naming no flow is not recorded.
+func TestHookBlockUnsafeCommandsRecordsCallerAgent(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ in, want string }{
-		{"flow stage begin -command '/f' -stage flow.plan x",
-			"flow -caller-agent a7 stage begin -command '/f' -stage flow.plan x"},
-		{"cd /w && flow record dispatch end -key k; /a/scripts/flow-guard integrate-change prepare /m n",
-			"cd /w && flow -caller-agent a7 record dispatch end -key k; /a/scripts/flow-guard integrate-change -caller-agent a7 prepare /m n"},
-		{"PATH=/s/bin:$PATH flow-guard verify-change /m n | tail -1",
-			"PATH=/s/bin:$PATH flow-guard verify-change -caller-agent a7 /m n | tail -1"},
-		{"(flow state list)\nflow x", "(flow -caller-agent a7 state list)\nflow -caller-agent a7 x"},
-		// Not a call: an argument, a quoted string, a heredoc body, another program.
-		{"echo flow x; grep 'flow stage' f; which flow-guard", "echo flow x; grep 'flow stage' f; which flow-guard"},
-		{"flow record summary -file - <<'EOF'\nflow is data\nEOF\nflow y",
-			"flow -caller-agent a7 record summary -file - <<'EOF'\nflow is data\nEOF\nflow -caller-agent a7 y"},
-		{"flowd -x; ./flow-guardian", "flowd -x; ./flow-guardian"},
-	} {
-		if got := callerAgentCommand(c.in, "a7"); got != c.want {
-			t.Errorf("callerAgentCommand(%q)\n got %q\nwant %q", c.in, got, c.want)
-		}
-	}
-}
-
-// block-unsafe-commands rewrites a subagent's flow call and nothing else: the main thread's call,
-// a call carrying no flow, and an agent id that is no plain word pass untouched.
-func TestHookBlockUnsafeCommandsTagsCallerAgent(t *testing.T) {
-	t.Parallel()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".cache", "flow", "caller-agent")
 	run := func(stdin string) string {
 		var out, errb bytes.Buffer
-		core.Registry["hook"]([]string{"block-unsafe-commands"}, core.Env{Getenv: func(string) string { return "" }, Dir: t.TempDir(), Stdin: strings.NewReader(stdin)}, &out, &errb)
+		getenv := func(k string) string { return map[string]string{"HOME": home}[k] }
+		core.Registry["hook"]([]string{"block-unsafe-commands"}, core.Env{Getenv: getenv, Dir: t.TempDir(), Stdin: strings.NewReader(stdin)}, &out, &errb)
 		return out.String()
 	}
-	got := run(`{"agent_id":"a7","tool_name":"Bash","tool_input":{"command":"flow stage end x","description":"d"}}`)
-	var v struct {
-		H struct {
-			Event    string         `json:"hookEventName"`
-			Decision *string        `json:"permissionDecision"`
-			Input    map[string]any `json:"updatedInput"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(got), &v); err != nil {
-		t.Fatalf("output %q: %v", got, err)
-	}
-	if v.H.Event != "PreToolUse" || v.H.Decision != nil || v.H.Input["command"] != "flow -caller-agent a7 stage end x" || v.H.Input["description"] != "d" {
-		t.Errorf("output = %s", got)
-	}
-	for _, in := range []string{
-		`{"tool_name":"Bash","tool_input":{"command":"flow stage end x"}}`,
-		`{"agent_id":"a7","tool_name":"Bash","tool_input":{"command":"ls"}}`,
-		`{"agent_id":"a7; rm","tool_name":"Bash","tool_input":{"command":"flow stage end x"}}`,
+	shell := func(cmd string) string { return "eval '" + cmd + "'" }
+	for _, c := range []struct{ payload, command, agent string }{
+		{`{"session_id":"s1","agent_id":"a7","tool_name":"Bash","tool_input":{"command":"flow stage end x"}}`, "flow stage end x", "a7"},
+		{`{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"flow state list"}}`, "flow state list", ""},
+		{`{"session_id":"s1","agent_id":"a7; rm","tool_name":"Bash","tool_input":{"command":"flow-guard x"}}`, "flow-guard x", ""},
 	} {
-		if got := run(in); got != "" {
-			t.Errorf("%s: output %q, want none", in, got)
+		if got := run(c.payload); got != "" {
+			t.Errorf("%s: output %q, want none", c.payload, got)
 		}
+		if agent, ok := caller.Recorded(dir, "s1", shell(c.command)); !ok || agent != c.agent {
+			t.Errorf("%s: recorded %q, %v; want %q, true", c.payload, agent, ok, c.agent)
+		}
+	}
+	run(`{"session_id":"s1","agent_id":"a7","tool_name":"Bash","tool_input":{"command":"ls"}}`)
+	if _, ok := caller.Recorded(dir, "s1", shell("ls")); ok {
+		t.Error("a call naming no flow was recorded")
 	}
 }

@@ -174,7 +174,7 @@ func TestRecordDispatchEndInfersChange(t *testing.T) {
 
 // The session token is the calling agent's: with no -session-token, a
 // dispatch end under Claude Code carries cc-<session>-<agent>, a subagent's
-// call (-caller-agent, which the block-unsafe-commands hook inserts) its own,
+// call (here named outright by -caller-agent) its own,
 // the main thread's "main" -- so an executor's marks never supersede its
 // coordinator's. With no harness session it is still required.
 func TestRecordDispatchEndInfersCallerToken(t *testing.T) {

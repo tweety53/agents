@@ -62,8 +62,8 @@ func main() {
 	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, getenv, workingDir))
 }
 
-// callerArgs is args less a `-caller-agent <id>` right after the guard name, the agent exported
-// to this process and its children (internal/caller).
+// callerArgs is args less a `-caller-agent <id>` right after the guard name (scripts/flow-guard
+// reads the name first), the agent exported to this process and its children (internal/caller).
 func callerArgs(args []string) []string {
 	if len(args) == 0 {
 		return args

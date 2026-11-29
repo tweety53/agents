@@ -75,16 +75,15 @@ import (
 // refresh-main-checkout` — it is not a `git` verb in the command text, and owns its own
 // main-checkout rules.
 //
-// Denies, never rewrites a write: the deny reason names the worktree command to use instead. The
-// one rewrite is a call it lets through: a subagent's `flow`/`flow-guard` call gets
-// `-caller-agent <agent_id>` (hookcalleragent.go).
+// Denies, never rewrites: the deny reason names the worktree command to use instead. It records
+// who sent each `flow` call, writing nothing to stdout (hookcalleragent.go).
 //
 // Fails open: any unexpected input, parse error, git failure or internal fault exits 0 and lets
 // the call through. A guardrail on hygiene must never be the reason work stops.
 //
 // Decides as hooks/block-unsafe-commands.py, the Python original it replaced, did on the golden
-// corpus testdata/block-unsafe-commands-golden.json, save case 145's `-caller-agent` rewrite, which
-// the Python hook never made, and the bare-`cat` cases whose entry carries a `note`: every regular
+// corpus testdata/block-unsafe-commands-golden.json, save the bare-`cat` cases whose entry carries
+// a `note`: every regular
 // expression keeps Unicode `\s`, `\w`, `\d` and `\b` (bucSpace, bucWord), and a lookahead the RE2
 // syntax lacks is a check in code after the match. Where Python raised an exception the hook did not catch, this panics,
 // and hook()'s recover makes it the same silent exit.
