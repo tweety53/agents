@@ -25,7 +25,7 @@ plan is already ready, or on a fix run at `IN_PROGRESS`.
 | 3 | Load `fix.md` on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
 | 4 | Launch the next wave's implementers, wait with `await-rows` (**4. Execute (SDD + TDD)**) | 5 |
 | 5 | Close each returned group with `flow-guard close-task` (**A group boundary is one `ENDED`, one Bash call and one launch message.**) | groups left → 4; else 6 |
-| 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md`, the test list beside its pass 1, or before it when the list carries its visual tail (**The parent runs the test list**) |
+| 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md`, the test list beside its pass 1, or before it when the list carries its visual tail or pass 1's roster holds `mutation` (**The parent runs the test list**) |
 
 ## The parent orchestrates directly
 
@@ -382,7 +382,7 @@ Every fixer of every stage — this file's rows below, the review panel's chunks
 
 **The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
 (**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries its
-visual tail (below), once the plan-last
+visual tail (below) or pass 1's roster holds `mutation`, once the plan-last
 group — the group holding the plan's last task — has passed the guard, by its commit — the parent
 runs `flow-guard run-verify-list <worktree> test` — by hand in the order `## test` lists it only where
 that exits 3 — for each worktree in this run's resolved set, one worktree after another, skipping a
@@ -476,7 +476,7 @@ re-validated — `spectre validate` — before the next task dispatches.
 
 **The last group's guard pass is the stage's last boundary.** `final-review.diff` is written and
 the slots dispatched once it has passed and, when the test
-list carries its visual tail, the parent's test-list run has passed, after any fix; the review panel's pre-work may ride the last boundary's Bash call. No
+list carries its visual tail or pass 1's roster holds `mutation`, the parent's test-list run has passed, after any fix; the review panel's pre-work may ride the last boundary's Bash call. No
 panel verdict is taken, and no round after pass 1 is dispatched, on a red branch.
 
 **Turn discipline.** Calls that do not depend on one another share one Bash call, and launches

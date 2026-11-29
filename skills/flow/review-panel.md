@@ -137,8 +137,8 @@ writes its green files into the git directory. Three orders stay:
 - **A list that carries its visual tail** (`skills/flow/visual-verify.md`) runs before pass 1, as
   `skills/flow/implement.md` states, because a slot's target-specific reproducer drives the same
   stack its captures read.
-- **The `mutation` dispatch launches once the list has returned**, so its builds in its throwaway copy
-  never run beside the list's.
+- **A pass 1 whose roster holds `mutation`** runs the list before it too, so the mutation slot's builds
+  in its throwaway copy never run beside the list's.
 - **Nothing writes the tree** — no fixer, no Minors fix — until every pass-1 dispatch has ended and the
   list has returned; a `defect` the list names is fixed in the round's fix (**A test-list defect
   joins the round**, `skills/flow/review-panel-fix-round.md`).
@@ -199,7 +199,10 @@ flow record dispatch end -change <name> -key panel-<round>-<slot> \
   [-ended-at "$(date -u -r <report-file> +%Y-%m-%dT%H:%M:%SZ)"]
 ```
 
-**At most three reviewers run at once** — across every round in flight, `/flow`'s panel passes, re-runs and `mutation` dispatch and `/flow-interactive`'s **4b. Review** over all requests under review: the first three dispatches launch in one message, and each further one launches as a running reviewer's key ends, waited for with `flow-guard await-rows … -any` on the running keys (the turn discipline of **4. Execute
+**A round whose roster holds `mutation` dispatches it first, alone**: the round's other reviewers
+launch only once its key has ended and its report is in.
+
+**At most three reviewers run at once** — across every round in flight, `/flow`'s panel passes, re-runs and `mutation` dispatch and `/flow-interactive`'s **4b. Review** over all requests under review: the first three dispatches that may launch go in one message, and each further one launches as a running reviewer's key ends, waited for with `flow-guard await-rows … -any` on the running keys (the turn discipline of **4. Execute
 (SDD + TDD)**, `skills/flow/implement.md`).
 A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`.
 
