@@ -3,9 +3,9 @@
 Portable agent configuration: the **flow** pipeline (plan → implement → review → land), its
 slash commands and skills, always-on rules, hooks, and a stats service that records every run.
 
-**This repository is the source of truth — edit here, then run `./setup.sh global` (all harnesses,
-user-level), `./setup.sh <harness>` (one harness), or `./setup.sh skills <harness>` (skills only).**
-Nothing is synced back from a project checkout.
+**This repository is the source of truth — edit here, then run `./setup.sh global` (installs every
+supported harness) or `./setup.sh <harness>` (installs only that harness).** Nothing is synced back
+from a project checkout.
 
 ## Quick start
 
@@ -41,8 +41,8 @@ copies `templates/CLAUDE.md` in when the project has none, renders the opt-in ru
 | `flow-guard` shim | ✅ `~/.local/bin/flow-guard` | ❌ |
 | Statistics & transcript harvesting | ✅ `flowd` + web UI | ❌ |
 | Per-project install | ✅ `./setup.sh claude-code` | ❌ |
-| User-level install | `./setup.sh global` | `./setup.sh antigravity` (or `./setup.sh global`) |
-| Skills-only sync | `./setup.sh skills claude-code` | `./setup.sh skills antigravity` |
+| Harness-only install | `./setup.sh claude-code` (per project) | `./setup.sh antigravity` (user-level) |
+| All-harnesses install | `./setup.sh global` | `./setup.sh global` |
 
 ## How it fits together
 

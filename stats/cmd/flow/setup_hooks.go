@@ -183,15 +183,27 @@ func (s *installer) installHookBinary(dest string) {
 		return
 	}
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
-	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, "./cmd/flow-guard-hook")
-	cmd.Dir = filepath.Join(s.repo, "stats")
-	cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
-	cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
-	if err := cmd.Run(); err == nil {
-		if err = os.Rename(tmp, dest); err == nil {
+	var buildErr error
+	var buildOut bytes.Buffer
+	s.spin("Building "+filepath.Base(dest)+"...", func() {
+		cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, "./cmd/flow-guard-hook")
+		cmd.Dir = filepath.Join(s.repo, "stats")
+		cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
+		if s.tty {
+			cmd.Stdout, cmd.Stderr = &buildOut, &buildOut
+		} else {
+			cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
+		}
+		buildErr = cmd.Run()
+	})
+	if buildErr == nil {
+		if err := os.Rename(tmp, dest); err == nil {
 			s.info("Built %s", dest)
 			return
 		}
+	}
+	if s.tty && buildOut.Len() > 0 {
+		_, _ = s.stderr.Write(buildOut.Bytes())
 	}
 	_ = os.Remove(tmp)
 	s.warn("could not build %s from %s/stats — every hook registered on it lets its event through", dest, s.repo)

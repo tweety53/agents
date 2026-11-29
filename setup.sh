@@ -2,18 +2,15 @@
 # setup.sh — Install agents-data into a project for a specific harness
 #
 # Usage: ./setup.sh <harness> [project-dir] [--register-hooks]
-#        ./setup.sh skills <harness>
 #
-# Harnesses: claude-code | global | antigravity | skills
-# Skills harnesses: antigravity | claude-code
+# Harnesses: global | claude-code | antigravity
 #
 # Examples:
-#   ./setup.sh claude-code                    # current directory
-#   ./setup.sh claude-code /path/to/other-project
 #   ./setup.sh global                         # user-level install for every harness (~/.claude + ~/.gemini/config)
 #   ./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into ~/.claude/settings.json
-#   ./setup.sh antigravity                    # user-level install for Antigravity only (~/.gemini/config)
-#   ./setup.sh skills antigravity             # sync skills only (~/.gemini/config/skills)
+#   ./setup.sh claude-code                    # Claude Code per-project install (current directory)
+#   ./setup.sh claude-code /path/to/other-project
+#   ./setup.sh antigravity                    # Antigravity user-level install only (~/.gemini/config)
 #
 # The installer is `flow setup` (stats/cmd/flow/setup.go). This file is only its bootstrap: it
 # builds `flow` from this checkout into a fresh temporary directory — never the installed CLI,

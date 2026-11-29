@@ -96,6 +96,41 @@ func (g *group) runSetup(repo, home, mode, proj string) {
 	}
 }
 
+func (g *group) runSetupArgs(repo, home string, args ...string) {
+	g.t.Helper()
+	proj := filepath.Join(g.dir, "cwd")
+	if err := setupRefusal(home, proj); err != nil {
+		g.t.Fatal(err)
+	}
+	mkdirAll(g.t, proj)
+	g.log = filepath.Join(g.dir, fmt.Sprintf("log-%d-args.txt", g.seq))
+	f, err := os.Create(g.log)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer f.Close()
+	ctx, cancel := context.WithCancel(runCtx)
+	if dl, ok := g.t.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(runCtx, dl.Add(-5*time.Second))
+	}
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(repo, "setup.sh"), args...)
+	cmd.Dir = proj
+	cmd.Env = append(withHome(os.Environ(), home), g.env...)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	g.rc = 0
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			g.t.Fatalf("cannot run setup.sh: %v", err)
+		}
+		g.rc = ee.ExitCode()
+	}
+}
+
 // setupRefusal names why runSetup must not hand the installer home and proj, or nil.
 func setupRefusal(home, proj string) error {
 	if !inSandbox(home) {

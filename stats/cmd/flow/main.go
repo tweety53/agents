@@ -68,7 +68,7 @@ commands:
   workspace-id <name>  print a change's workspace id, derived from its name
   stats bottlenecks    rank where the last N changes spent wall-clock time (see: flow stats)
   stats trace <change> print a change as Chrome trace JSON for Perfetto (see: flow stats)
-  setup <harness> [project-dir] [--register-hooks]  the installer ./setup.sh builds and runs (claude-code | global | antigravity | skills <harness>)
+  setup <harness> [project-dir] [--register-hooks]  the installer ./setup.sh builds and runs (global | claude-code | antigravity)
 `
 
 // handledSignals is the one list of signals this CLI treats as termination
