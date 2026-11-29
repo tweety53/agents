@@ -2,12 +2,13 @@ package main
 
 // `flow setup <harness> [project-dir] [--register-hooks]` — the installer behind setup.sh, which
 // only builds this binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that
-// checkout, FLOW_SETUP_ARGV0 the path setup.sh was invoked as). Harnesses: claude-code | global | skills.
+// checkout, FLOW_SETUP_ARGV0 the path setup.sh was invoked as). Harnesses: claude-code | global | antigravity | skills.
 //
 //	./setup.sh claude-code                    # current directory
 //	./setup.sh claude-code /path/to/other-project
-//	./setup.sh global                         # user-level install (~/.claude)
-//	./setup.sh global --register-hooks        # …and merge the hook registrations into settings.json
+//	./setup.sh global                         # user-level install for every harness (~/.claude + ~/.gemini/config)
+//	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
+//	./setup.sh antigravity                    # user-level install for Antigravity only (~/.gemini/config)
 //	./setup.sh skills antigravity             # sync skills only (~/.gemini/config/skills)
 //
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
@@ -68,6 +69,7 @@ type installer struct {
 	stdout, stderr io.Writer
 	skipped        int    // items that could not be linked; a skip is never a complete install
 	lintCommands   string // the project's ## lint commands while its standards render
+	fullRulesDir   string // display path for `Full rule:` pointers in the managed block (default ~/.claude/rules)
 }
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
@@ -126,7 +128,7 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 	if harness == "" {
-		s.die("Usage: %s <claude-code|global|skills <harness>> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
+		s.die("Usage: %s <claude-code|global|antigravity|skills <harness>> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
 	}
 	if !isDir(filepath.Join(s.repo, "skills")) {
 		s.die("skills/ directory not found at %s", filepath.Join(s.repo, "skills"))
@@ -135,6 +137,12 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 	case "global":
 		s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
 		s.installGlobal(getenv("HOME"), register)
+	case "antigravity":
+		if register {
+			s.die("--register-hooks applies to global only: antigravity writes hooks.json directly")
+		}
+		s.refuseLinkedWorktreeIntoRealHome(getenv, "antigravity")
+		s.installAntigravity(getenv("HOME"))
 	case "claude-code":
 		if register {
 			s.die("--register-hooks applies to global only: the hooks are installed into ~/.claude by ./setup.sh global")
@@ -163,7 +171,7 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		s.refuseLinkedWorktreeIntoRealHome(getenv, "skills "+target)
 		s.installSkillsOnly(getenv("HOME"), target, rel)
 	default:
-		s.die("Unknown harness '%s'. Choose: claude-code | global | skills", harness)
+		s.die("Unknown harness '%s'. Choose: claude-code | global | antigravity | skills", harness)
 	}
 	// A run that could not link something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
@@ -634,7 +642,11 @@ func (s *installer) renderManagedBlock(rules ...string) string {
 			b.WriteString(l + "\n")
 		}
 		if global && open {
-			fmt.Fprintf(&b, "Full rule: `~/.claude/rules/%s.md`.\n", strings.TrimSuffix(name, ".mdc"))
+			rulesDir := s.fullRulesDir
+			if rulesDir == "" {
+				rulesDir = "~/.claude/rules"
+			}
+			fmt.Fprintf(&b, "Full rule: `%s/%s.md`.\n", rulesDir, strings.TrimSuffix(name, ".mdc"))
 		}
 	}
 	b.WriteString("\n" + claudeMDEnd + "\n")
@@ -1011,6 +1023,43 @@ func (s *installer) installScriptShims(bin string) {
 	}
 }
 
+func (s *installer) installAntigravity(home string) {
+	if home == "" {
+		s.die("HOME must be set")
+	}
+	before := s.skipped
+	agDir := filepath.Join(home, ".gemini/config")
+	managed := filepath.Join(agDir, "AGENTS.md")
+	hooksJSON := filepath.Join(agDir, "hooks.json")
+	s.info("Setting up flow for Antigravity under %s", agDir)
+
+	prevRulesDir := s.fullRulesDir
+	s.fullRulesDir = "~/.gemini/config/rules-full"
+	defer func() { s.fullRulesDir = prevRulesDir }()
+
+	// PREFLIGHT — refuse before writing the first symlink.
+	s.renderManagedBlock()
+	s.preflightManagedBlock(managed)
+	if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
+		s.die("%v", err)
+	}
+
+	s.installSkills(filepath.Join(agDir, "skills"))
+	s.installRulesClaude(filepath.Join(agDir, "rules-full"))
+	s.installAntigravityHooks(agDir)
+	s.installManagedBlock(managed)
+	s.say("")
+	s.finishBanner("Antigravity", before)
+	s.say(
+		"   Skills → "+agDir+"/skills/",
+		"   Rules  → the managed block in "+managed,
+		"            Full texts → "+agDir+"/rules-full/",
+		"   Hooks  → "+agDir+"/hooks/ + "+hooksJSON,
+		"",
+		"   Source → "+s.repo,
+	)
+}
+
 func (s *installer) installGlobal(home string, register bool) {
 	if home == "" {
 		s.die("HOME must be set")
@@ -1018,16 +1067,23 @@ func (s *installer) installGlobal(home string, register bool) {
 	before := s.skipped
 	managed := filepath.Join(home, ".claude/CLAUDE.md")
 	settings := filepath.Join(home, ".claude/settings.json")
+	agDir := filepath.Join(home, ".gemini/config")
+	agManaged := filepath.Join(agDir, "AGENTS.md")
+	agHooksJSON := filepath.Join(agDir, "hooks.json")
 	s.info("Setting up flow globally under %s", home)
 
-	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink, so the
-	// harness never picks up a rule whose managed block was refused.
+	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink, so no
+	// harness ever picks up a rule whose managed block or hooks config was refused.
 	s.renderManagedBlock()
 	s.preflightManagedBlock(managed)
 	if register {
 		if err := checkSettings(settings); err != nil {
 			s.die("%v", err)
 		}
+	}
+	s.preflightManagedBlock(agManaged)
+	if err := checkAntigravityHooksJSON(agHooksJSON); err != nil {
+		s.die("%v", err)
 	}
 
 	s.installSkills(filepath.Join(home, ".claude/skills"))
@@ -1040,6 +1096,8 @@ func (s *installer) installGlobal(home string, register bool) {
 	s.installHooks(filepath.Join(home, ".claude"), register)
 	s.installScriptShims(filepath.Join(home, ".local/bin"))
 	s.installManagedBlock(managed)
+	s.say("")
+	s.installAntigravity(home)
 	s.say("")
 	s.finishBanner("Global", before)
 	s.say(

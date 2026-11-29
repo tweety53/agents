@@ -55,6 +55,13 @@ func hook(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if dec.Decode(&v) == nil && !dec.More() {
 		payload, _ = v.(map[string]any)
 	}
+	if isAntigravityPayload(payload) {
+		norm, event := normalizeAntigravityPayload(payload)
+		var buf bytes.Buffer
+		hooks[args[0]](env, norm, &buf, stderr)
+		writeAntigravityOutput(event, buf.Bytes(), stdout)
+		return 0
+	}
 	hooks[args[0]](env, payload, stdout, stderr)
 	return 0
 }

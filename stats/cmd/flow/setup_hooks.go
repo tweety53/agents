@@ -598,3 +598,112 @@ func encodeString(w *bytes.Buffer, s string) {
 	_ = e.Encode(s)
 	w.Truncate(w.Len() - 1) // Encode's newline
 }
+
+// --- Antigravity hooks.json ---
+
+func antigravityHookCommand(name string) string {
+	return `"$HOME/.gemini/config/hooks/flow-guard-hook" hook ` + name + " || true"
+}
+
+// checkAntigravityHooksJSON validates an existing hooks.json before the installer writes anything.
+func checkAntigravityHooksJSON(path string) error {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	}
+	if isDir(path) {
+		return fmt.Errorf("%s is a directory, not a hooks.json file — move it aside and re-run", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %v", path, err)
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil || root == nil {
+		return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
+	}
+	return nil
+}
+
+// installAntigravityHooks builds flow-guard-hook into <agDir>/hooks and merges the flow-* hook
+// registrations into <agDir>/hooks.json, preserving any user-defined hook keys already there.
+func (s *installer) installAntigravityHooks(agDir string) {
+	hooksDir := filepath.Join(agDir, "hooks")
+	s.info("Installing Antigravity hooks into %s", hooksDir)
+	s.mkdirAll(hooksDir)
+	s.pruneStaleLinks(hooksDir)
+	s.installHookBinary(filepath.Join(hooksDir, "flow-guard-hook"))
+	hooksJSON := filepath.Join(agDir, "hooks.json")
+	if err := mergeAntigravityHooksJSON(hooksJSON); err != nil {
+		s.die("%v", err)
+	}
+	s.info("Updated Antigravity hook registrations in %s", hooksJSON)
+}
+
+func antigravityFlowHooks() map[string]any {
+	handler := func(name string, timeout int) map[string]any {
+		h := map[string]any{"type": "command", "command": antigravityHookCommand(name)}
+		if timeout > 0 {
+			h["timeout"] = timeout
+		}
+		return h
+	}
+	grouped := func(matcher, name string, timeout int) []any {
+		return []any{map[string]any{"matcher": matcher, "hooks": []any{handler(name, timeout)}}}
+	}
+	return map[string]any{
+		"flow-enforce-agent-baseline": map[string]any{
+			"PreToolUse": grouped("invoke_subagent", "enforce-agent-baseline", 0),
+		},
+		"flow-enforce-loop-dispatch": map[string]any{
+			"PreToolUse": grouped("invoke_subagent", "enforce-loop-dispatch", 300),
+		},
+		"flow-block-unsafe-commands": map[string]any{
+			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands", 300),
+		},
+		"flow-active-change": map[string]any{
+			"PreInvocation": []any{handler("flow-active-change", 0)},
+		},
+		"flow-session-activity": map[string]any{
+			"PreToolUse":    grouped("*", "flow-session-activity", 0),
+			"PostToolUse":   grouped("*", "flow-session-activity", 0),
+			"PreInvocation": []any{handler("flow-session-activity", 0)},
+			"Stop":          []any{handler("flow-session-activity", 0)},
+		},
+		"flow-skill-load": map[string]any{
+			"PostToolUse": grouped("read_file", "flow-skill-load", 0),
+		},
+	}
+}
+
+func mergeAntigravityHooksJSON(path string) error {
+	root := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &root); err != nil || root == nil {
+			return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cannot read %s: %v", path, err)
+	}
+	for k, v := range antigravityFlowHooks() {
+		root[k] = v
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
+		return fmt.Errorf("encode %s: %v", path, err)
+	}
+	tmp := fmt.Sprintf("%s.swap.%d", path, os.Getpid())
+	defer os.Remove(tmp)
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+		return fmt.Errorf("write %s: %v", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %v", path, err)
+	}
+	return nil
+}
