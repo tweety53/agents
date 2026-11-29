@@ -54,7 +54,8 @@ import (
 // `outcome`) under the dispatch's key the hook runs `flow record dispatch begin` itself -- the key
 // the prompt's column-0 `Key:` line, else the description's first word; the role the prompt's
 // `Role:` line mapped back as launchRoleID (stats/cmd/flow/record.go) maps it; the call's model and
-// effort; a `panel-<round>-<slot>` reviewer's slot and the stage run's /flow-interactive request.
+// effort; a `panel-<round>-<slot>` reviewer's slot; the /flow-interactive request whose
+// `<change>-r<n>` worktree the prompt names, else the stage run's.
 // The row's project is the change's: cwd's when the stage run's project key is cwd's checkout's,
 // else -- a session started in another repository than its change's -- the checkout whose
 // `<main>-worktrees/` path the prompt names under that key (eabChangeMain); a prompt naming none
@@ -448,6 +449,11 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	}
 	if m := eabSlotKey.FindStringSubmatch(key); m != nil && role == "reviewer" {
 		args = append(args, "-slot", m[1])
+	}
+	// A /flow-interactive request's worktree is `<change>-r<n>`: the one the prompt names is the
+	// request the dispatch works on, which with several in flight is not the newest stage run's.
+	if m := regexp.MustCompile(`-worktrees/` + regexp.QuoteMeta(change) + `-r(\d+)(?:/|\s|$)`).FindStringSubmatch(e.prompt); m != nil {
+		request = m[1]
 	}
 	if request != "" {
 		args = append(args, "-request", request)

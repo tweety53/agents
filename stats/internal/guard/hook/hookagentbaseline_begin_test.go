@@ -85,14 +85,18 @@ func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *t
 		return ""
 	}, Dir: tmp}
 	yes := true
-	e := &eab{env: env, payload: map[string]any{"cwd": session, "session_id": "s1"}, sessionID: "s1", cwd: session, typ: "flow-high",
-		session: &yes, run: &yes, in: map[string]any{"model": "opus", "description": "panel-0-primary"},
-		prompt: "Role: panel-reviewer\nread " + change + "-worktrees/c1-r4/.superpowers/sdd/slot-prompt-0-primary.md\n"}
-	args, _, reason := e.beginRow()
-	got := strings.Join(args, " ")
-	for _, want := range []string{"-C " + real + " ", "-role reviewer ", "-key panel-0-primary ", "-slot primary", "-request 11"} {
-		if reason != "" || !strings.Contains(got+" ", want) {
-			t.Errorf("begin %q (deny %q), want %q", got, reason, want)
+	// The request is the one whose `<change>-r<n>` worktree the prompt names -- the request the
+	// reviewer reviews, with several in flight -- else the stage run's, the newest.
+	for wt, request := range map[string]string{"c1-r4": "4", "c1": "11"} {
+		e := &eab{env: env, payload: map[string]any{"cwd": session, "session_id": "s1"}, sessionID: "s1", cwd: session, typ: "flow-high",
+			session: &yes, run: &yes, in: map[string]any{"model": "opus", "description": "panel-0-primary"},
+			prompt: "Role: panel-reviewer\nread " + change + "-worktrees/" + wt + "/.superpowers/sdd/slot-prompt-0-primary.md\n"}
+		args, _, reason := e.beginRow()
+		got := strings.Join(args, " ")
+		for _, want := range []string{"-C " + real + " ", "-role reviewer ", "-key panel-0-primary ", "-slot primary", "-request " + request + " "} {
+			if reason != "" || !strings.Contains(got+" ", want) {
+				t.Errorf("%s: begin %q (deny %q), want %q", wt, got, reason, want)
+			}
 		}
 	}
 }
