@@ -40,8 +40,10 @@ import (
 //     commands. A `flow` heredoc body (`flow record summary -file - <<'EOF'`) is data when its
 //     opener writes no file and nothing else in the command runs code. A body no shell runs — a
 //     `python`/`python3`/`node` program on stdin, or a file the rest of the command runs only
-//     through one of those or `npx playwright test` — is that language's text: only the git
-//     invocations its lines name are judged.
+//     through one of those or `npx playwright test`, behind `timeout N`, through a `cp` of it or
+//     as `docker exec … psql < file` — is that language's text: only the git invocations its lines
+//     name are judged. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
+//     never a file; their `cp` writes the host and is judged.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir — a linked worktree's
 // `--git-dir` is `<common>/worktrees/<name>`, so `<repo>-worktrees/<change>` beside the main
@@ -179,6 +181,46 @@ var bucFlowShellWords = bucSet("sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh"
 var bucRunnerWords = bucSet("sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "exec", "xargs",
 	"env", "command", "builtin", "nohup", "timeout", "nice", "time", "sudo", "python", "python3", "perl", "ruby",
 	"node", "osascript", "awk", "gawk", "mawk", "nawk", "make", "gmake", "watch", "crontab", "at", "batch")
+
+// bucContainerTools own an `rm` subcommand naming containers, images, volumes — never host paths.
+var bucContainerTools = bucSet("docker", "podman", "nerdctl")
+
+var bucContainerGroups = bucSet("builder", "buildx", "compose", "config", "container", "context", "image", "manifest",
+	"network", "node", "plugin", "secret", "service", "stack", "volume")
+
+var bucDurationRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
+
+// containerRm is true when tokens[i] is the `rm` of `docker rm` or `docker <group> rm`, the tool
+// itself at command position.
+func containerRm(tokens []string, i int) bool {
+	k := i - 1
+	if k > 0 && bucContainerGroups[tokens[k]] {
+		k--
+	}
+	return tokens[i] == "rm" && k >= 0 && bucContainerTools[tokens[k]] &&
+		(k == 0 || bucSeparators[tokens[k-1]] || bucShellKeywords[tokens[k-1]] || tokens[k-1] == "(" || tokens[k-1] == "&")
+}
+
+// feedsContainerPsql is true when words are `docker exec [-i] <container> psql …` taking target
+// as stdin only: SQL read inside the container, never host shell.
+func feedsContainerPsql(words []string, target string) bool {
+	if len(words) < 4 || words[0] != "docker" || words[1] != "exec" {
+		return false
+	}
+	k := 2
+	for k < len(words) && (words[k] == "-i" || words[k] == "-t" || words[k] == "-it") {
+		k++
+	}
+	if k+1 >= len(words) || words[k+1] != "psql" {
+		return false
+	}
+	for j := k + 2; j < len(words); j++ {
+		if words[j] != "<" && words[j-1] != "<" && namesTarget(words[j], target) {
+			return false
+		}
+	}
+	return true
+}
 
 // bucReaderWords are commands known not to execute a file they are given: the heredoc target
 // named only as an argument of one of these is data. Anything else naming it may run it, so the
@@ -1053,14 +1095,20 @@ func mayRunCode(text, target string) bool {
 // runsAsProgram is true when text — the command outside one heredoc body — runs target only as a
 // non-shell program: no substitution, and every command naming target is a reader (readsOnly), a
 // bucProgramRunners interpreter given it (`python3 x.py`, `node x.js`) or `npx playwright test`,
-// with no other runner word anywhere. Such a body is that language's text, never shell.
+// each optionally behind `timeout N`, a `docker exec … psql < target` (feedsContainerPsql), or an
+// `rm` of it, with no other runner word anywhere. A `cp` of it makes the destination a name judged
+// the same way. Such a body is that language's text, never shell.
 func runsAsProgram(text, target string) bool {
 	segments, ok := commandSegments(text)
 	if !ok {
 		return false
 	}
+	names := []string{target}
 	for _, s := range segments {
 		words := s.words
+		if len(words) > 2 && words[0] == "timeout" && bucDurationRE.MatchString(words[1]) {
+			words = words[2:]
+		}
 		if len(words) == 0 {
 			continue
 		}
@@ -1070,13 +1118,27 @@ func runsAsProgram(text, target string) bool {
 			}
 			continue
 		}
+		// `exec` is a runner word, so this reader is judged before the runner check.
+		if !s.assigned && feedsContainerPsql(words, target) && !bucAnyRunner(words[2:]) {
+			continue
+		}
 		if bucAnyRunner(words) {
 			return false
 		}
 		if s.assigned || bucLast(words[0]) == "env" || bucLast(words[0]) == "export" {
 			return false
 		}
-		if slices.ContainsFunc(words, func(w string) bool { return namesTarget(w, target) }) && !readsOnly(words, target) {
+		named := func(w string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return namesTarget(w, n) })
+		}
+		if words[0] == "cp" && len(words) == 3 && named(words[1]) {
+			names = append(names, words[2])
+			continue
+		}
+		if words[0] == "rm" {
+			continue
+		}
+		if slices.ContainsFunc(words, named) && !readsOnly(words, target) {
 			return false
 		}
 	}
@@ -1724,7 +1786,7 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 				i += 2
 				continue
 			}
-			if tok == "cp" || tok == "mv" || tok == "rm" {
+			if (tok == "cp" || tok == "mv" || tok == "rm") && !containerRm(tokens, i) {
 				var args []string
 				for _, t := range tokens[i+1:] {
 					if bucSeparators[t] || t == ")" {
