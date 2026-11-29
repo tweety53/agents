@@ -14,7 +14,7 @@ import (
 
 // BottlenecksStore backs GET /api/v1/stats/bottlenecks.
 type BottlenecksStore interface {
-	Bottlenecks(ctx context.Context, project *string, last int) ([]store.BottleneckRow, int64, error)
+	Bottlenecks(ctx context.Context, project *string, last int) ([]store.BottleneckRow, int64, store.BottleneckAborted, error)
 }
 
 // WithBottlenecks registers GET /api/v1/stats/bottlenecks?last=N&project=P
@@ -40,11 +40,15 @@ type Bottleneck struct {
 // BottlenecksResponse is the ranking: the top 10 per dimension in
 // Dimensions' order, and the top 5 rows by total across all of them.
 type BottlenecksResponse struct {
-	Last       int                     `json:"last"`
-	WallMs     int64                   `json:"wallMs"`
-	Dimensions []string                `json:"dimensions"`
-	Ranked     map[string][]Bottleneck `json:"ranked"`
-	Sinks      []Bottleneck            `json:"sinks"`
+	Last   int   `json:"last"`
+	WallMs int64 `json:"wallMs"`
+	// AbortedRows and AbortedMs count the stage runs and dispatches that
+	// ended aborted, left out of every dimension.
+	AbortedRows int                     `json:"abortedRows"`
+	AbortedMs   int64                   `json:"abortedMs"`
+	Dimensions  []string                `json:"dimensions"`
+	Ranked      map[string][]Bottleneck `json:"ranked"`
+	Sinks       []Bottleneck            `json:"sinks"`
 }
 
 // bottleneckDimensions is the order the ranking prints its tables in.
@@ -69,20 +73,20 @@ func (h *bottlenecksHandler) get(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("project"); v != "" {
 		project = &v
 	}
-	rows, wall, err := h.store.Bottlenecks(r.Context(), project, last)
+	rows, wall, aborted, err := h.store.Bottlenecks(r.Context(), project, last)
 	if err != nil {
 		h.log.Error("bottlenecks", "err", err)
 		writeError(w, http.StatusInternalServerError, "bottlenecks query failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, rankBottlenecks(rows, wall, last))
+	writeJSON(w, http.StatusOK, rankBottlenecks(rows, wall, aborted, last))
 }
 
 // rankBottlenecks keeps each dimension's 10 largest rows (the store orders
 // them by total) and the 5 largest across dimensions, role-class excluded
 // from the sinks since it re-counts the role rows.
-func rankBottlenecks(rows []store.BottleneckRow, wall int64, last int) BottlenecksResponse {
-	out := BottlenecksResponse{Last: last, WallMs: wall, Dimensions: bottleneckDimensions, Ranked: map[string][]Bottleneck{}, Sinks: []Bottleneck{}}
+func rankBottlenecks(rows []store.BottleneckRow, wall int64, aborted store.BottleneckAborted, last int) BottlenecksResponse {
+	out := BottlenecksResponse{Last: last, WallMs: wall, AbortedRows: aborted.Rows, AbortedMs: aborted.Ms, Dimensions: bottleneckDimensions, Ranked: map[string][]Bottleneck{}, Sinks: []Bottleneck{}}
 	for _, r := range rows {
 		b := Bottleneck{Dimension: r.Dimension, Name: r.Name, Runs: r.Runs, TotalMs: r.TotalMs, P50Ms: r.P50Ms, P95Ms: r.P95Ms}
 		if r.Dimension == "tool" {

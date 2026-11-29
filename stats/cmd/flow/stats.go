@@ -29,6 +29,9 @@ human time by those names, tool time by tool. Each
 dimension prints its top 10 as name, runs, total, share of the changes'
 summed wall clock, p50 and p95; one closing line names the top 5 time sinks
 across dimensions (role class left out, as it re-counts the roles).
+Stage runs and dispatches that ended aborted are left out of every
+dimension -- runs, totals, shares, p50/p95 -- their time splits included;
+one line after the wall clock counts the rows and hours left out.
 Dimensions overlap -- a dispatch runs inside a stage -- so shares across
 them do not add up. -json prints flowd's response as is. Exits 1 when flowd
 cannot be reached, 2 on a usage mistake.
@@ -54,11 +57,13 @@ func (r bottleneckRow) name() string {
 }
 
 type bottlenecksReport struct {
-	Last       int                        `json:"last"`
-	WallMs     int64                      `json:"wallMs"`
-	Dimensions []string                   `json:"dimensions"`
-	Ranked     map[string][]bottleneckRow `json:"ranked"`
-	Sinks      []bottleneckRow            `json:"sinks"`
+	Last        int                        `json:"last"`
+	WallMs      int64                      `json:"wallMs"`
+	AbortedRows int                        `json:"abortedRows"`
+	AbortedMs   int64                      `json:"abortedMs"`
+	Dimensions  []string                   `json:"dimensions"`
+	Ranked      map[string][]bottleneckRow `json:"ranked"`
+	Sinks       []bottleneckRow            `json:"sinks"`
 }
 
 func runStats(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -97,6 +102,7 @@ func runStats(ctx context.Context, args []string, getenv func(string) string, st
 		return 1
 	}
 	fmt.Fprintf(stdout, "last %d changes, wall clock %s\n", rep.Last, dur(rep.WallMs))
+	fmt.Fprintf(stdout, "aborted rows left out: %d (%s)\n", rep.AbortedRows, dur(rep.AbortedMs))
 	for _, d := range rep.Dimensions {
 		fmt.Fprintf(stdout, "\n%s\n", d)
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)

@@ -20,7 +20,8 @@ import (
 // tool) and human -- named agent for a dispatch's, parent for a stage run's
 // parent_split; a stage run's own time_split, whichever transcript it links,
 // and a JSON null split add nothing -- and the wall clock is the kept change's first
-// start to last end.
+// start to last end. Rows that ended aborted (a stage run, a dispatch)
+// add to no dimension and come back counted apart.
 func TestBottlenecksRanksEachDimension(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -72,6 +73,11 @@ func TestBottlenecksRanksEachDimension(t *testing.T) {
 	exec(`UPDATE guard_runs SET wait_ms = 400, bootstrap_ms = 30 WHERE project_key = $1 AND duration_ms = 500`, pk)
 	exec(`INSERT INTO verify_runs (change_id, kind, label, seconds, tests, failed, exit_code, recorded_at)
 		VALUES ($1,'run-verify-list','lint',30,1,0,0,$2)`, newID, at(2450))
+	// aborted rows, inside the kept window: left out of every dimension, counted apart
+	exec(`INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at, ended_at, outcome, parent_split)
+		VALUES ($1,'claude-code','/flow','flow.verify',2,$2,$3,'aborted','{"llmMs":1,"byTool":{"Read":1}}')`, newID, at(2000), at(2200))
+	exec(`INSERT INTO dispatches (change_id, seq, role, model, started_at, ended_at, outcome, time_split) VALUES
+		($1,3,'visual-verifier','opus',$2,$3,'aborted','{"llmMs":1,"humanMs":1,"byTool":{"Read":1}}')`, newID, at(2000), at(2400))
 	hook := fmt.Sprintf("hook-%d", time.Now().UnixNano()) // hook_runs carry no project: a name of this test's own
 	if err := st.RecordHookRuns(ctx, []records.HookRun{
 		{Hook: hook, DurationUS: 4000, At: at(2010)},
@@ -81,12 +87,15 @@ func TestBottlenecksRanksEachDimension(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows, wall, err := st.Bottlenecks(ctx, &pk, 1)
+	rows, wall, aborted, err := st.Bottlenecks(ctx, &pk, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if wall != 500_000 {
 		t.Errorf("wall = %d, want 500000", wall)
+	}
+	if aborted != (store.BottleneckAborted{Rows: 2, Ms: 600_000}) {
+		t.Errorf("aborted = %+v, want 2 rows 600000ms", aborted)
 	}
 	got := map[string]store.BottleneckRow{}
 	for _, r := range rows {

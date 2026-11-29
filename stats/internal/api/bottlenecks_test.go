@@ -19,9 +19,9 @@ type fakeBottlenecks struct {
 	project *string
 }
 
-func (f *fakeBottlenecks) Bottlenecks(_ context.Context, project *string, last int) ([]store.BottleneckRow, int64, error) {
+func (f *fakeBottlenecks) Bottlenecks(_ context.Context, project *string, last int) ([]store.BottleneckRow, int64, store.BottleneckAborted, error) {
 	f.last, f.project = last, project
-	return f.rows, 1000, nil
+	return f.rows, 1000, store.BottleneckAborted{Rows: 3, Ms: 7200}, nil
 }
 
 // TestBottlenecksRoute pins the ranking: -last defaults to 20, each
@@ -50,6 +50,9 @@ func TestBottlenecksRoute(t *testing.T) {
 	}
 	if f.last != 20 || f.project == nil || *f.project != "p" {
 		t.Errorf("store asked last=%d project=%v", f.last, f.project)
+	}
+	if got.AbortedRows != 3 || got.AbortedMs != 7200 {
+		t.Errorf("aborted = %d rows %dms, want 3 rows 7200ms", got.AbortedRows, got.AbortedMs)
 	}
 	if n := len(got.Ranked["guard"]); n != 10 {
 		t.Errorf("guard rows = %d, want 10", n)
