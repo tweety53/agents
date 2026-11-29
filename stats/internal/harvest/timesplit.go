@@ -12,8 +12,9 @@ import (
 // held it. The rule: each gap between two consecutive timestamped lines
 // belongs to the line that ends it -- an assistant line, or the compaction
 // summary user line (isCompactSummary), ends llm time (the model was
-// generating it), a user line answering a tool_use ends tool time
-// (the tool was running; filed under the first answered tool, Bash by its
+// generating it; of the summary's gap only the compact_boundary's
+// durationMs before it, the idle before that staying human), a user line
+// answering a tool_use ends tool time (the tool was running; filed under the first answered tool, Bash by its
 // command word), a user line the harness wrote for a subagent's message or
 // a background task's notification, or any other origin kind but human
 // (coordinator, auto-continuation) ends tool time too (a delegated agent,
@@ -22,10 +23,11 @@ import (
 // until its launched agents finish) ends tool time filed under hook, a
 // harness meta line with no origin (isMeta, rowSource empty or harness: a
 // reminder or image riding with the next line) ends no gap and leaves it to
-// the line after it, any
-// other user line ends human time (a user message after an assistant turn:
-// someone was typing). Gaps never overlap, so the three
-// sum to the window's covered span; a line stamped before its predecessor
+// the line after it -- unless that line is an assistant line, when the meta
+// line was itself the wake-up and ends its wait as human time (hook time
+// for a Stop hook's feedback); a trailing one still closes the last gap --
+// any other user line ends human time (a user message after an assistant
+// turn: someone was typing). Gaps never overlap, so the three sum to the window's covered span; a line stamped before its predecessor
 // adds nothing.
 //
 // The parent idle split of the per-run route applies the same rule to the
@@ -77,15 +79,29 @@ func ReadTranscriptGaps(path string) ([]Gap, error) {
 
 // TranscriptGaps classes every gap of raw's complete lines by TimeSplit's
 // rule, in order; a gap's To is the stamp of the line ending it, so the last
-// gap's To is the transcript's latest stamp.
+// gap's To is the transcript's latest stamp, a trailing harness meta line's
+// included.
 func TranscriptGaps(raw []byte) []Gap {
 	complete, _ := SplitCompleteLines(raw)
 	var out []Gap
+	emit := func(from, to time.Time, class, tool string) {
+		if !from.IsZero() && to.After(from) {
+			out = append(out, Gap{From: from, To: to, Class: class, Tool: tool})
+		}
+	}
 	tools := map[string]string{} // tool_use id -> breakdown key
 	var prev time.Time
+	var compact time.Duration // the last compact_boundary's durationMs, until its summary line
+	var meta *Gap             // the first harness meta line skipped since prev: its stamp and class
 	for _, line := range transcriptLines(complete) {
 		var raw rawLine
-		if len(line) == 0 || json.Unmarshal(line, &raw) != nil || raw.Message == nil {
+		if len(line) == 0 || json.Unmarshal(line, &raw) != nil {
+			continue
+		}
+		if raw.Message == nil {
+			if raw.Subtype == "compact_boundary" && raw.CompactMetadata != nil {
+				compact = time.Duration(raw.CompactMetadata.DurationMs) * time.Millisecond
+			}
 			continue
 		}
 		ts, err := time.Parse(time.RFC3339Nano, raw.Timestamp)
@@ -103,30 +119,46 @@ func TranscriptGaps(raw []byte) []Gap {
 				}
 			}
 		}
-		if raw.Type == "user" && tool == "" && raw.IsMeta && raw.Origin == nil && (raw.RowSource == "" || raw.RowSource == "harness") {
-			continue // a harness injection riding with the line after it, which owns the wait
+		if raw.Type == "user" && tool == "" && !raw.IsCompactSummary && raw.IsMeta && raw.Origin == nil && (raw.RowSource == "" || raw.RowSource == "harness") {
+			if meta == nil {
+				meta = &Gap{To: ts, Class: GapHuman}
+				if strings.HasPrefix(toolResultText(raw.Message.Content), "Stop hook feedback:") {
+					meta.Class, meta.Tool = GapTool, "hook"
+				}
+			}
+			continue // riding with the line after it, which owns the wait -- unless that line is the model's
 		}
-		if !prev.IsZero() && ts.After(prev) {
-			g := Gap{From: prev, To: ts}
-			switch {
-			case raw.Type == recordTypeAssistant, raw.IsCompactSummary:
-				g.Class = GapLLM
-			case tool != "":
-				g.Class, g.Tool = GapTool, tool
-			case raw.Type == "user" && raw.Origin != nil && raw.Origin.Kind != "" && raw.Origin.Kind != "human":
-				g.Class, g.Tool = GapTool, raw.Origin.Kind
-			case raw.Type == "user" && raw.RowSource == "hook":
-				g.Class, g.Tool = GapTool, "hook"
-			case raw.Type == "user":
-				g.Class = GapHuman
+		if meta != nil && raw.Type == recordTypeAssistant {
+			emit(prev, meta.To, meta.Class, meta.Tool) // the meta line was the wake-up
+			prev = latest(prev, meta.To)
+		}
+		meta = nil
+		switch {
+		case raw.Type == recordTypeAssistant:
+			emit(prev, ts, GapLLM, "")
+		case raw.IsCompactSummary:
+			cut := ts.Add(-compact)
+			if compact == 0 || cut.Before(prev) {
+				cut = prev
 			}
-			if g.Class != "" {
-				out = append(out, g)
-			}
+			emit(prev, cut, GapHuman, "") // idle before the compaction started
+			emit(cut, ts, GapLLM, "")
+			compact = 0
+		case tool != "":
+			emit(prev, ts, GapTool, tool)
+		case raw.Type == "user" && raw.Origin != nil && raw.Origin.Kind != "" && raw.Origin.Kind != "human":
+			emit(prev, ts, GapTool, raw.Origin.Kind)
+		case raw.Type == "user" && raw.RowSource == "hook":
+			emit(prev, ts, GapTool, "hook")
+		case raw.Type == "user":
+			emit(prev, ts, GapHuman, "")
 		}
 		if ts.After(prev) {
 			prev = ts
 		}
+	}
+	if meta != nil {
+		emit(prev, meta.To, meta.Class, meta.Tool)
 	}
 	return out
 }

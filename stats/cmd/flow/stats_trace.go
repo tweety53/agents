@@ -34,7 +34,8 @@ first line of its input, cut short; its args carry that input in full as
 command. Each stage run and dispatch
 carries the transcript time split flowd stored for it into llmMs, toolMs
 (toolMsBy per tool, Bash by command word; toolLabels names its harness
-wait keys, peer and task-notification) and humanMs (harvest.TimeSplit
+wait keys: peer, task-notification, coordinator, auto-continuation
+and hook) and humanMs (harvest.TimeSplit
 states the rule). The project defaults to the one
 flowd knows the change under. -o writes the JSON to a file and prints its
 event count. Exits 1 when flowd cannot be reached or has no such change, 2

@@ -186,6 +186,58 @@ func TestTranscriptGapsHarnessReminderOwnsNoGap(t *testing.T) {
 	}
 }
 
+// TestTranscriptGapsCompactionIsOnlyItsDuration: of the gap ending at a
+// compaction summary, only the compact_boundary's durationMs before the
+// summary is llm; the idle before the compaction started stays human.
+func TestTranscriptGapsCompactionIsOnlyItsDuration(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T00:01:40Z","compactMetadata":{"trigger":"manual","durationMs":40000}}
+{"type":"user","timestamp":"2026-01-01T00:01:40Z","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation"}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{LLMMs: 40_000, HumanMs: 60_000}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestTranscriptGapsWakingMetaLineOwnsItsWait: a meta line with no origin
+// followed by an assistant line is itself the wake-up -- a Stop hook's
+// feedback written without rowSource files the wait under hook, a
+// scheduled prompt's fire as human -- and the assistant line owns only the
+// time after it.
+func TestTranscriptGapsWakingMetaLineOwnsItsWait(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"awaiting"}]}}
+{"type":"user","timestamp":"2026-01-01T00:01:00Z","isMeta":true,"message":{"content":"Stop hook feedback:\nAgents you launched have finished"}}
+{"type":"assistant","timestamp":"2026-01-01T00:01:05Z","message":{"content":[{"type":"text","text":"reading"}]}}
+{"type":"user","timestamp":"2026-01-01T00:03:05Z","isMeta":true,"message":{"content":"<system-reminder>scheduled prompt</system-reminder>"}}
+{"type":"assistant","timestamp":"2026-01-01T00:03:10Z","message":{"content":[{"type":"text","text":"on it"}]}}
+`))
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := harvest.SplitGaps(gaps, t0, t0.Add(time.Hour))
+	want := harvest.TimeSplit{LLMMs: 10_000, ToolMs: 60_000, HumanMs: 120_000, ByTool: map[string]int64{"hook": 60_000}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("split:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestTranscriptGapsLastGapReachesTrailingMetaLine: a skipped meta line
+// that ends the transcript still closes the last gap, so its To is the
+// transcript's latest stamp.
+func TestTranscriptGapsLastGapReachesTrailingMetaLine(t *testing.T) {
+	t.Parallel()
+	gaps := harvest.TranscriptGaps([]byte(`{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"text","text":"done"}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:30Z","isMeta":true,"rowSource":"harness","message":{"content":"[handback-send-enforce] Your report has not been delivered."}}
+`))
+	want := time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
+	if len(gaps) == 0 || !gaps[len(gaps)-1].To.Equal(want) {
+		t.Fatalf("gaps %+v: last To want %v", gaps, want)
+	}
+}
+
 // TestTokenTranscriptPath: a cc- token names its agent's transcript -- the
 // session's own file for main, the agent's subagents file otherwise -- and
 // an mf-/fi- token names none.
