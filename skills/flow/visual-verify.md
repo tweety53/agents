@@ -176,27 +176,29 @@ next round is the escalation of **Fewest operator actions** (`skills/flow-contra
 `ROUND-BASE:`; and once the newest row of every surviving worktree, and of every batch index on a batched pass, is closed it has rendered the
 ledger and printed `STAGE: stopped` when any is `blocked`, else `STAGE: completed`. It ends no stage mark: `flow.verify` is ended once, by **Verify** (`skills/flow/verify-and-handoff.md`). An exit 2 is a usage error or an unreadable input, corrected and `close` run again.
 
-**A pass over more than 10 frames runs as batches of at most 10, two at once.** On a pass with
-one surviving worktree and `mockups` declared, `prepare` counts the frames it judges — on an
+**A pass over more than 10 frames runs as batches of at most 10, two at once.** For each surviving
+worktree with `mockups` declared, `prepare` counts the frames it judges — on an
 unscoped pass the change's list, on a scoped pass the frames its `--defects` name, else every listed
 frame no passing recapture of the round stands for; within it a frame whose capture is
 byte-identical to one a report judged on a line of its own is carried forward, `flow-guard
-visual-verify-pass`'s `measure` step 5 canonical. Over 10, it cuts them into slices of at most 10,
+visual-verify-pass`'s `measure` step 5 canonical. When any worktree's count is over 10, it cuts
+every such worktree's frames into slices of at most 10 (10 or fewer make one slice),
 never splitting the frames one screenshot joins (only such a group of more than 10 makes a larger
 slice), runs step 8's `setup` and one `capture` of the specs whose sidecar frames the pass judges
-(a spec the `specs` row reaches with no such sidecar is not captured) itself, and begins a row for
-each of the first two slices, keyed `<stage key>-s<i>of<n>`, the segment after any
-`-<repository name>` suffix — `visual-verify-s2of4`, `visual-verify-fix-3-full-s1of3`,
-`visual-verify-gymie-s2of3`; each batch's round file carries only the defects in its slice.
-`flow-guard visual-verify-pass`'s header is canonical for the cut. Every other pass runs one
-verifier per worktree, as above. The two `DISPATCH:` lines go out in one message, each a fresh
+(a spec the `specs` row reaches with no such sidecar is not captured) itself, and keys each slice
+`<stage key>-s<i>of<n>`, the segment after any `-<repository name>` suffix — `visual-verify-s2of4`,
+`visual-verify-fix-3-full-s1of3`, `visual-verify-gymie-s2of3`; each batch's round file carries only
+the defects in its slice. `flow-guard visual-verify-pass`'s header is canonical for the cut. Every
+other pass runs one verifier per worktree, as above. **At most two verifiers of a pass run at once,
+across every worktree**: `prepare` begins the first two — every slice in order, then every worktree
+no slice names — and the rest wait for a `BATCH:` line. The two `DISPATCH:` lines go out in one message, each a fresh
 verifier with its own report, both against one stack. A batch's bundle names its slice on a
 `slice:` line and passes it to the `measure` call as `--frames <slice>`. Only `-s1of<n>`'s prompt
 names the change's motions; every other batch's reads `motions: none`, and its `close` is passed
 `0`. A non-zero `setup` or `capture` exit prints `SHARDS: none — <command> exit <n>` and begins one
 unbatched row instead, whose verifier runs step 8 and reports the failure.
 The parent runs each batch's `close` as its own Bash call, one after another, never two at once.
-**A `BATCH: <key>` line above a batch's `NEXT:` names the next slice no row has begun**: the parent
+**A `BATCH: <key>` line above a batch's `NEXT:` names the next verifier no row has begun**: the parent
 runs `prepare --continue <key>` with the pass's `--app`, `--round-base` and `--defects` flags and
 dispatches the one verifier it prints, so two batches stay running until none is left to begin. It
 acts on a batch's `rest`, `redispatch` or `cure-environment` at once — the remainder or re-dispatch

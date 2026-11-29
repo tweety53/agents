@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1029,7 +1030,7 @@ func vvpShardFixture(t *testing.T, n int, capture string) *vvpFix {
 }
 
 // TestVisualVerifyPassPrepareShards pins decisions
-// shard-unscoped-single-worktree, prepare-captures-sharded,
+// shard-every-worktree, prepare-captures-sharded,
 // capture-failure-falls-back-serial, bundle-names-measure-call,
 // shard-key-segment, ten-frames-per-batch and batches-two-at-a-time.
 func TestVisualVerifyPassPrepareShards(t *testing.T) {
@@ -1336,14 +1337,87 @@ func TestVisualVerifyPassPrepareShards(t *testing.T) {
 		}
 	})
 
-	t.Run("a set with two survivors never shards", func(t *testing.T) {
+	// Two surviving worktrees are each cut into batches of at most 10 frames,
+	// and the pass runs two verifiers at once in total, not per worktree.
+	t.Run("two survivors are each batched, two verifiers at once across the pass", func(t *testing.T) {
 		t.Parallel()
-		g := vvpShardFixture(t, 60, "")
-		w, mb := g.sibling("gymie-frontend")
-		if rc, out, _ := g.prepare("--worktree", w, "--merge-base", w+"="+mb, "--app", w+":.="+g.app.URL); rc != 0 || strings.Contains(g.stageFile(), "slice ") {
-			t.Fatalf("two worktrees: exit %d\n%s", rc, out)
+		f := vvpShardFixture(t, 25, "")
+		w, mb := f.shardSibling("web", 15)
+		rc, out, calls := f.prepare("--worktree", w, "--merge-base", w+"="+mb, "--app", w+":.="+f.app.URL)
+		s := f.stageFile()
+		for _, want := range []string{"slice demo-s1of3 " + strings.Join(vvpFrames("F", 1, 10), ",") + "\n", "slice demo-s3of3 " + strings.Join(vvpFrames("F", 21, 25), ",") + "\n",
+			"slice web-s1of2 " + strings.Join(vvpFrames("G", 1, 10), ",") + "\n", "slice web-s2of2 " + strings.Join(vvpFrames("G", 11, 15), ",") + "\n",
+			"row visual-verify-demo-s1of3 " + f.wt + "\n", "row visual-verify-demo-s2of3 " + f.wt + "\n"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("stage file lacks %q", want)
+			}
+		}
+		d := vvpLines(out, "DISPATCH: ")
+		log := runLog(f)
+		if rc != 0 || len(d) != 2 || strings.Contains(s, "row visual-verify-web") || !strings.Contains(calls, "-key visual-verify-demo-s2of3 ") ||
+			log != "setup\ncapture "+spec(f)+" "+vvpWorkersFlag+"--update-snapshots=all\nsetup\ncapture "+filepath.Join(w, "tests/visual/b.spec.ts")+" "+vvpWorkersFlag+"--update-snapshots=all\n" {
+			t.Fatalf("exit %d, run log %q\n%s\n%s", rc, log, out, s)
+		}
+		// The sibling's first batch begins on the key close's BATCH: line names, in its own worktree.
+		rc, out, _ = f.run("prepare", f.wt, "demo", "visual-verify-web-s1of2", "--harness", "claude", "--session-token", "mf-tok", "--continue", "--app", w+":.="+f.app.URL, "--app", f.wt+":.="+f.app.URL)
+		b, _ := os.ReadFile(filepath.Join(w, ".superpowers/sdd/verify-prompt-visual-verify-web-s1of2.md"))
+		if d := vvpLines(out, "DISPATCH: "); rc != 0 || len(d) != 1 || !strings.Contains(f.stageFile(), "row visual-verify-web-s1of2 "+w+"\n") ||
+			!strings.Contains(string(b), "slice: web-s1of2 "+strings.Join(vvpFrames("G", 1, 10), ",")+"\n") || strings.Count(runLog(f), "capture ") != 2 {
+			t.Fatalf("the sibling's batch: exit %d, run log %q\n%s\n%s", rc, runLog(f), out, b)
 		}
 	})
+}
+
+// TestVisualVerifyPassPrepareCapsVerifiersInFlight pins decision
+// batches-two-at-a-time on an unbatched pass: three surviving worktrees begin
+// two verifiers, and a close names the third.
+func TestVisualVerifyPassPrepareCapsVerifiersInFlight(t *testing.T) {
+	t.Parallel()
+	f := vvpFixture(t, "")
+	a, amb := f.sibling("web")
+	b, bmb := f.sibling("admin")
+	rc, out, _ := f.prepare("--worktree", a, "--merge-base", a+"="+amb, "--app", a+":.="+f.app.URL, "--worktree", b, "--merge-base", b+"="+bmb, "--app", b+":.="+f.app.URL)
+	s := f.stageFile()
+	if d := vvpLines(out, "DISPATCH: "); rc != 0 || len(d) != 2 || !strings.Contains(s, "row visual-verify-demo "+f.wt+"\n") || !strings.Contains(s, "row visual-verify-web "+a+"\n") || strings.Contains(s, "row visual-verify-admin ") {
+		t.Fatalf("exit %d\n%s\n%s", rc, out, s)
+	}
+	var buf strings.Builder
+	v := &vvp{canon: f.wt, stdout: &buf, stderr: io.Discard}
+	if err := v.nextBatch(); err != nil || buf.String() != "BATCH: visual-verify-admin\n" {
+		t.Fatalf("nextBatch = %q (%v), want the third worktree's key", buf.String(), err)
+	}
+}
+
+// shardSibling adds a second surviving worktree of the change, name, beside
+// a shard fixture: the canonical project.md, scripts logging to its run.log,
+// and one spec whose sidecar maps n frames G1…Gn, committed after the merge
+// base it returns.
+func (f *vvpFix) shardSibling(name string, n int) (string, string) {
+	t := f.t
+	w := filepath.Join(filepath.Dir(f.wt), name)
+	pm, _ := os.ReadFile(filepath.Join(f.wt, ".flow/project.md"))
+	guardtest.WriteFile(t, filepath.Join(w, ".flow/project.md"), string(pm))
+	log := filepath.Join(f.wt, "run.log")
+	guardtest.WriteExec(t, filepath.Join(w, "setup"), "#!/bin/sh\necho setup >> "+log+"\n")
+	guardtest.WriteExec(t, filepath.Join(w, "cap"), "#!/bin/sh\necho \"capture $*\" >> "+log+"\n")
+	guardtest.WriteExec(t, filepath.Join(w, "specs-since"), "#!/bin/sh\necho tests/visual/b.spec.ts\n")
+	guardtest.WriteFile(t, filepath.Join(w, "src/ui/b.tsx"), "base\n")
+	guardtest.FixtureRepo(t, w, guardtest.RepoShape{Branch: "spectre/demo"})
+	guardtest.GitRun(t, w, "add", "-A")
+	guardtest.GitRun(t, w, "commit", "-qm", "base")
+	mb := vgHead(t, w)
+	var spec, sidecar strings.Builder
+	for _, id := range vvpFrames("G", 1, n) {
+		guardtest.WriteFile(t, filepath.Join(w, "design/mockups", id+".png"), "png\n")
+		fmt.Fprintf(&spec, "shot('shot-%s.png')\n", id)
+		fmt.Fprintf(&sidecar, "shot-%s.png %s\n", id, id)
+	}
+	guardtest.WriteFile(t, filepath.Join(w, "tests/visual/b.spec.ts"), spec.String())
+	guardtest.WriteFile(t, filepath.Join(w, "tests/visual/b.spec.ts.mockups"), sidecar.String())
+	guardtest.WriteFile(t, filepath.Join(w, "src/ui/b.tsx"), "own\n")
+	guardtest.GitRun(t, w, "add", "-A")
+	guardtest.GitRun(t, w, "commit", "-qm", "frames")
+	return w, mb
 }
 
 func TestFoldedVisualGuardsAreUnregistered(t *testing.T) {

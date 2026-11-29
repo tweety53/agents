@@ -449,7 +449,7 @@ func TestVisualVerifyPassCloseKeepsTheRound(t *testing.T) {
 }
 
 // TestVisualVerifyPassCloseShards pins decisions shard-key-segment,
-// shard-unscoped-single-worktree, record-parts-merged-by-close,
+// shard-every-worktree, record-parts-merged-by-close,
 // closes-serial-no-lock and batches-two-at-a-time: a batch's blocked count,
 // remainder and redispatch keys are its own index's, its report guards run on
 // its slice, the stage ends only once every slice's newest row is closed, a
@@ -530,6 +530,42 @@ func TestVisualVerifyPassCloseShards(t *testing.T) {
 	b.report("visual-verify-s3of3", b.wt, vvcVerdict("0", vvcSteps, ""), "- steps: "+vvcSteps+"\n")
 	if rc, out, _ = b.close("visual-verify-s3of3"); rc != 0 || strings.Contains(out, "BATCH:") || !strings.Contains(out, "STAGE: completed") {
 		t.Fatalf("the last batch: exit %d\n%s", rc, out)
+	}
+
+	// Two batched worktrees: a close names the next batch of either, each
+	// batch's record part carries its repository, and the record joins every
+	// part in slice order.
+	c := vvcFixture(t, "")
+	w, _ := c.sibling("web")
+	cvv := filepath.Join(c.wt, "spectre/changes/demo/visual-verification")
+	guardtest.WriteFile(t, c.stagePath(), strings.Replace(strings.Replace(c.stageFile(), "row visual-verify "+c.wt+"\n", "", 1), "set 1\n", "set 2\n", 1)+
+		"worktree "+w+" web - -\nslice demo-s1of2 f1\nslice demo-s2of2 f2\nslice web-s1of1 g1\nrow visual-verify-demo-s1of2 "+c.wt+"\nrow visual-verify-demo-s2of2 "+c.wt+"\n")
+	guardtest.WriteFile(t, filepath.Join(cvv, "record-demo-s1of2.md"), "Pass: visual-verify-demo\n# d1\n")
+	c.report("visual-verify-demo-s1of2", c.wt, vvcVerdict("0", vvcSteps, ""), "- steps: "+vvcSteps+"\n")
+	if rc, out, _ = c.close("visual-verify-demo-s1of2"); rc != 0 || !strings.HasSuffix(strings.TrimSpace(out), "BATCH: visual-verify-web-s1of1\nNEXT: done") || strings.Contains(out, "STAGE:") {
+		t.Fatalf("a batch of two worktrees closed: exit %d\n%s", rc, out)
+	}
+	c.appendRow("visual-verify-web-s1of1", w)
+	guardtest.WriteFile(t, filepath.Join(cvv, "record-web-s1of1.md"), "Pass: visual-verify-web\n# w1\n")
+	rep := c.report("visual-verify-web-s1of1", c.wt, vvcVerdict("0", vvcSteps, ""), "- steps: "+vvcSteps+"\n")
+	if err := os.MkdirAll(filepath.Join(w, ".superpowers/sdd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{rep, vrManifestPath(rep)} {
+		if err := os.Rename(p, filepath.Join(w, ".superpowers/sdd", filepath.Base(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rc, out, _ = c.close("visual-verify-web-s1of1"); rc != 0 || strings.Contains(out, "BATCH:") || strings.Contains(out, "STAGE:") {
+		t.Fatalf("the sibling's batch: exit %d\n%s", rc, out)
+	}
+	guardtest.WriteFile(t, filepath.Join(cvv, "record-demo-s2of2.md"), "Pass: visual-verify-demo\n# d2\n")
+	c.report("visual-verify-demo-s2of2", c.wt, vvcVerdict("0", vvcSteps, ""), "- steps: "+vvcSteps+"\n")
+	if rc, out, _ = c.close("visual-verify-demo-s2of2"); rc != 0 || !strings.Contains(out, "STAGE: completed") {
+		t.Fatalf("the last batch of two worktrees: exit %d\n%s", rc, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(cvv), "visual-verification.md")); string(b) != "Pass: visual-verify-demo\n# d1\n\nPass: visual-verify-demo\n# d2\n\nPass: visual-verify-web\n# w1\n" {
+		t.Fatalf("visual-verification.md = %q, want every worktree's parts joined in slice order", b)
 	}
 }
 

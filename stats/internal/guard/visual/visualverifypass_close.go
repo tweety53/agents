@@ -68,7 +68,7 @@ func (v *vvp) close() error {
 	if err != nil {
 		return err
 	}
-	if l := v.recordPassCheck(changeRoot); l != "" {
+	if l := v.recordPassCheck(stage, changeRoot); l != "" {
 		verdicts = append(verdicts, l)
 	}
 	if len(verdicts) > 0 {
@@ -119,7 +119,7 @@ func (v *vvp) close() error {
 		if err := v.commit(w, body); err != nil {
 			return err
 		}
-		if err := v.joinRecords(changeRoot); err != nil {
+		if err := v.joinRecords(stage, changeRoot); err != nil {
 			return err
 		}
 		if err := v.endStage(); err != nil {
@@ -140,7 +140,7 @@ func (v *vvp) close() error {
 		if err := v.commit(w, body); err != nil {
 			return err
 		}
-		if err := v.joinRecords(changeRoot); err != nil {
+		if err := v.joinRecords(stage, changeRoot); err != nil {
 			return err
 		}
 		if err := v.nextBatch(); err != nil {
@@ -156,7 +156,7 @@ func (v *vvp) close() error {
 	if err := v.commit(w, body); err != nil {
 		return err
 	}
-	if err := v.joinRecords(changeRoot); err != nil {
+	if err := v.joinRecords(stage, changeRoot); err != nil {
 		return err
 	}
 	if err := v.endStage(); err != nil {
@@ -355,15 +355,107 @@ func (v *vvp) suffix(w string) string {
 // vvpShardSeg is a shard key's `-s<i>of<n>` segment (decision shard-key-segment).
 var vvpShardSeg = regexp.MustCompile(`-s([0-9]+)of([0-9]+)$`)
 
-// vvpSlice is the stage file's `slice` of key's shard segment, "" for none.
-func vvpSlice(stage [][2]string, key string) string {
-	seg := vvpShardSeg.FindString(key)
+// vvpSliceOf is the stage file's `slice` line key ends in, `-<id>`: its id
+// and frames, the longest id winning; "" for none.
+func vvpSliceOf(stage [][2]string, key string) (id, frames string) {
 	for _, l := range stage {
-		if k, slice, _ := strings.Cut(l[1], " "); seg != "" && l[0] == "slice" && "-"+k == seg {
-			return slice
+		if k, f, _ := strings.Cut(l[1], " "); l[0] == "slice" && strings.HasSuffix(key, "-"+k) && len(k) > len(id) {
+			id, frames = k, f
 		}
 	}
-	return ""
+	return id, frames
+}
+
+// vvpSlice is the frames of key's slice, "" for none.
+func vvpSlice(stage [][2]string, key string) string {
+	_, f := vvpSliceOf(stage, key)
+	return f
+}
+
+// vvpSliceWorktree is the surviving worktree a slice id belongs to: the one
+// whose repository name prefixes it, else, in a set of one, the only one.
+func vvpSliceWorktree(stage [][2]string, id string) string {
+	prefix := strings.TrimSuffix("-"+id, vvpShardSeg.FindString("-"+id))
+	first := ""
+	for _, l := range stage {
+		if f := strings.Fields(l[1]); l[0] == "worktree" && len(f) > 1 {
+			if prefix == "-"+f[1] {
+				return f[0]
+			}
+			if first == "" {
+				first = f[0]
+			}
+		}
+	}
+	if prefix != "" {
+		return ""
+	}
+	return first
+}
+
+// vvpLane is one verifier of a pass: its key's suffix after the pass key and
+// its worktree.
+type vvpLane struct{ suffix, w string }
+
+// vvpLanes is a pass's verifiers in begin order (decision
+// batches-two-at-a-time): each `slice` line's `-<id>`, then each surviving
+// worktree no slice names, as `-<repository name>` in a set of more than one
+// worktree and "" in a set of one.
+func vvpLanes(stage [][2]string) []vvpLane {
+	var lanes []vvpLane
+	sliced := map[string]bool{}
+	size := 0
+	for _, l := range stage {
+		switch l[0] {
+		case "set":
+			fmt.Sscan(l[1], &size)
+		case "slice":
+			id, _, _ := strings.Cut(l[1], " ")
+			w := vvpSliceWorktree(stage, id)
+			lanes = append(lanes, vvpLane{"-" + id, w})
+			sliced[w] = true
+		}
+	}
+	for _, l := range stage {
+		if f := strings.Fields(l[1]); l[0] == "worktree" && len(f) > 1 && !sliced[f[0]] {
+			suffix := ""
+			if size > 1 {
+				suffix = "-" + f[1]
+			}
+			lanes = append(lanes, vvpLane{suffix, f[0]})
+		}
+	}
+	return lanes
+}
+
+// vvpRowLane is the lane a stage `row` key of worktree w runs: its slice's,
+// else w's unsliced lane.
+func vvpRowLane(stage [][2]string, lanes []vvpLane, key, w string) vvpLane {
+	if id, _ := vvpSliceOf(stage, key); id != "" {
+		return vvpLane{"-" + id, w}
+	}
+	for _, ln := range lanes {
+		if ln.w == w && vvpShardSeg.FindString(ln.suffix) == "" {
+			return ln
+		}
+	}
+	return vvpLane{}
+}
+
+// vvpBegun is every lane a stage `row` has begun, and the pass key: the first
+// row's key less its lane's suffix.
+func vvpBegun(stage [][2]string, lanes []vvpLane) (map[vvpLane]bool, string) {
+	begun, base := map[vvpLane]bool{}, ""
+	for _, l := range stage {
+		if k, w, _ := strings.Cut(l[1], " "); l[0] == "row" {
+			ln := vvpRowLane(stage, lanes, k, w)
+			begun[ln] = true
+			if base == "" {
+				base = strings.TrimSuffix(k, ln.suffix)
+			}
+		}
+	}
+	return begun, base
 }
 
 // vvcFixRound is a key's `-fix-<k>[-full]` segment, which a redispatch keeps
@@ -417,14 +509,14 @@ var vvcRecordPass = regexp.MustCompile(`(?m)^Pass: *(\S+) *$`)
 // recordPassCheck refuses a record a pass leaves stale (KAN-1155: the change
 // landed with a visual-verification.md naming fix-13-rest after fix-21-rest
 // closed done). The record this row owns — visual-verification.md, or its
-// record-s<i>of<n>.md part on a shard — must carry a `Pass: <key>` line naming
+// record-<slice id>.md part on a batch — must carry a `Pass: <key>` line naming
 // this row's key less its shard segment; one that names another pass, or none,
 // is the verdict line an incomplete report is. No record file at all is no
 // verdict: step 11 writes it only when a view was captured.
-func (v *vvp) recordPassCheck(changeRoot string) string {
+func (v *vvp) recordPassCheck(stage [][2]string, changeRoot string) string {
 	rec := filepath.Join(changeRoot, "visual-verification.md")
-	if m := vvpShardSeg.FindStringSubmatch(v.key); m != nil {
-		rec = filepath.Join(changeRoot, "visual-verification", fmt.Sprintf("record-s%sof%s.md", m[1], m[2]))
+	if id, _ := vvpSliceOf(stage, v.key); id != "" {
+		rec = filepath.Join(changeRoot, "visual-verification", "record-"+id+".md")
 	}
 	b, err := os.ReadFile(rec)
 	if err != nil {
@@ -441,18 +533,21 @@ func (v *vvp) recordPassCheck(changeRoot string) string {
 	return fmt.Sprintf("RECORD-STALE: %s names %s, not this pass %s — rewrite it whole under this pass's key, opening with `Pass: %s` (step 11 of skills/flow/visual-verify-verifier.md)", rec, got, want, want)
 }
 
-// joinRecords rewrites <changeRoot>/visual-verification.md as the batches' record-s<i>of<n>.md parts that exist, in batch order, on a
+// joinRecords rewrites <changeRoot>/visual-verification.md as the batches'
+// record-<slice id>.md parts that exist, in the stage file's slice order, on a
 // batch's close (decision record-parts-merged-by-close).
-func (v *vvp) joinRecords(changeRoot string) error {
-	m := vvpShardSeg.FindStringSubmatch(v.key)
-	if m == nil {
+func (v *vvp) joinRecords(stage [][2]string, changeRoot string) error {
+	if id, _ := vvpSliceOf(stage, v.key); id == "" {
 		return nil
 	}
-	n, _ := strconv.Atoi(m[2])
 	vvDir := filepath.Join(changeRoot, "visual-verification")
 	var parts []string
-	for i := 1; i <= n; i++ {
-		part := filepath.Join(vvDir, fmt.Sprintf("record-s%dof%d.md", i, n))
+	for _, l := range stage {
+		if l[0] != "slice" {
+			continue
+		}
+		id, _, _ := strings.Cut(l[1], " ")
+		part := filepath.Join(vvDir, "record-"+id+".md")
 		b, err := os.ReadFile(part)
 		if os.IsNotExist(err) {
 			continue
@@ -465,27 +560,19 @@ func (v *vvp) joinRecords(changeRoot string) error {
 	return v.writeOut(filepath.Join(changeRoot, "visual-verification.md"), strings.Join(parts, "\n\n")+"\n")
 }
 
-// nextBatch prints `BATCH: <key>` for the lowest `slice` line no row has
-// begun yet, <key> the first batch row's key with that slice's segment
-// (decision batches-two-at-a-time): the parent begins it with
-// `prepare --continue <key>`.
+// nextBatch prints `BATCH: <key>` for the first lane no row has begun yet,
+// <key> the pass key with that lane's suffix (decision batches-two-at-a-time):
+// the parent begins it with `prepare --continue <key>`.
 func (v *vvp) nextBatch() error {
 	stage, err := v.readStage()
 	if err != nil {
 		return err
 	}
-	base, begun := "", map[string]bool{}
-	for _, l := range stage {
-		if k, _, _ := strings.Cut(l[1], " "); l[0] == "row" && vvpShardSeg.MatchString(k) {
-			if base == "" {
-				base = vvpShardSeg.ReplaceAllString(k, "")
-			}
-			begun[vvpShardSeg.FindString(k)] = true
-		}
-	}
-	for _, l := range stage {
-		if id, _, _ := strings.Cut(l[1], " "); l[0] == "slice" && base != "" && !begun["-"+id] {
-			v.say("BATCH: %s-%s", base, id)
+	lanes := vvpLanes(stage)
+	begun, base := vvpBegun(stage, lanes)
+	for _, ln := range lanes {
+		if base != "" && !begun[ln] {
+			v.say("BATCH: %s%s", base, ln.suffix)
 			return nil
 		}
 	}
@@ -532,8 +619,15 @@ func (v *vvp) endStage() error {
 		return err
 	}
 	// The newest row of each worktree and batch index (decision shard-key-segment);
-	// a batch no row has begun yet keeps the stage open.
-	newest, closed, slices := map[string]string{}, map[string]string{}, map[string]bool{}
+	// a lane no row has begun yet keeps the stage open.
+	lanes := vvpLanes(stage)
+	begun, _ := vvpBegun(stage, lanes)
+	for _, ln := range lanes {
+		if !begun[ln] {
+			return nil
+		}
+	}
+	newest, closed := map[string]string{}, map[string]string{}
 	var order []string
 	for _, l := range stage {
 		k, rest, _ := strings.Cut(l[1], " ")
@@ -542,15 +636,9 @@ func (v *vvp) endStage() error {
 			order = append(order, k)
 		case "row":
 			newest[rest+" "+vvpShardSeg.FindString(k)] = k
-			delete(slices, strings.TrimPrefix(vvpShardSeg.FindString(k), "-"))
-		case "slice":
-			slices[k] = true
 		case "closed":
 			closed[k] = rest
 		}
-	}
-	if len(slices) > 0 {
-		return nil
 	}
 	outcome := "completed"
 	for _, w := range order {

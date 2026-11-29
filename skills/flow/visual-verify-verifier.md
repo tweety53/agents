@@ -22,7 +22,7 @@ checks by number.
 <the denial text, verbatim>` where `exit <n>` would stand, and the step's status is `blocked` —
 never an exit code the command did not return.
 
-**A batch dispatch judges its own slice.** A bundle carrying a `slice: s<i>of<n> <frame,…>` line
+**A batch dispatch judges its own slice.** A bundle carrying a `slice: [<repository name>-]s<i>of<n> <frame,…>` line
 is batch i of n of one pass, another batch possibly running at once against the same stack
 (`skills/flow/visual-verify.md`). `prepare` has already run step 4's `setup` and step 8's `capture`
 of every spec, so a batch runs neither, edits no capture spec or sidecar, and reports both
@@ -32,7 +32,7 @@ other batch reports `full app suite: not run`. Step 9 runs the `measure`
 call the bundle names, `--frames` included, and reads only the views its slice's frames map,
 `-s1of<n>` also every view no sidecar line maps. Step 10 composes and judges the slice's frames
 alone, and its `- frames:` line counts the slice's declared frames. Step 11 writes
-`<changeRoot>/visual-verification/record-s<i>of<n>.md`, opening with `Pass: <the key less its -s<i>of<n> segment>`, never `visual-verification.md`, which
+`<changeRoot>/visual-verification/record-<the slice line's id>.md`, opening with `Pass: <the key less its -s<i>of<n> segment>`, never `visual-verification.md`, which
 `close` rebuilds from every batch's part.
 
 **The `exits:` line never names the dispatch's key**: `close` reads every number on it as an exit.

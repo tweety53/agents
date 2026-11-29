@@ -98,20 +98,20 @@ import (
 //      collected; then one line names them all (no stage mark is ended):
 //        STOP: preflight — <guard>: <evidence>[; <guard>: <evidence>…]   exit 1
 //      No verifier row is begun on any STOP.
-//  6a. with no failing check, a pass with one
-//      surviving worktree — the set's other worktrees, a regression
-//      checkout's among them, dispatch no verifier — and `mockups` declared
-//      counts F, the distinct frame ids of the capture specs'
+//  6a. with no failing check, each surviving worktree with `mockups`
+//      declared counts F, the distinct frame ids of its capture specs'
 //      sidecar lines plus the declared frames no line maps (decision
-//      shard-unscoped-single-worktree); a scoped pass (--round-base) counts
+//      shard-every-worktree); a scoped pass (--round-base) counts
 //      the frames its --defects name instead, else every listed frame no
 //      passing round recapture (rcCaptured) stands for, and
 //      each of its batches' round files carries only the defects in its own
-//      slice (KAN-1091). Above 10 (vvpBatch) it writes one `spec <abs>`
-//      line per capture spec and one `slice s<i>of<n> <frame,…>` line per
-//      slice vvpSlices cuts (decisions ten-frames-per-batch,
-//      slice-by-frame-id), and deletes every
-//      <changeRoot>/visual-verification/record-s*.md. Otherwise it writes
+//      slice (KAN-1091). When any worktree's F is above 10 (vvpBatch) it
+//      writes one `spec <abs>` line per capture spec and, for every such
+//      worktree, one `slice <id> <frame,…>` line per slice vvpSlices cuts,
+//      <id> `s<i>of<n>`, or `<repository name>-s<i>of<n>` in a set of more
+//      than one worktree, F of at most 10 making one slice (decisions
+//      ten-frames-per-batch, slice-by-frame-id), and deletes every
+//      <changeRoot>/visual-verification/record-*.md. Otherwise it writes
 //      nothing and the pass runs unbatched.
 //   7. step 5 (decision parent-starts-the-stack): a short GET of each
 //      survivor's --app URLs, any answer counting. A survivor nothing answers
@@ -169,7 +169,7 @@ import (
 //      report path of the worktree (decision redispatch-bundle-by-path) — of
 //      its own shard index only, on a shard key. Every bundle carries a
 //      `## Measure` section (decision bundle-names-measure-call): on a shard
-//      key `slice: s<i>of<n> <slice>`, then
+//      key `slice: <id> <slice>`, then
 //        measure: flow-guard visual-verify-pass measure <worktree> <name> <key less any -rest[-<n>]> <spec path>[ --frames <slice>]
 //      and a `## Report checks` section, the two guard calls close's step 2
 //      runs on the report, for the verifier to run first (kan-1084 … kan-1087:
@@ -186,10 +186,12 @@ import (
 //      ends the stage `stopped` with `STOP: pair — <why>`, exit 1) — a sibling is a worktree whose diff
 //      the survivor's `ui paths` matched under --repo; keys suffixed
 //      `-<repository name>` when the set holds more than one worktree; on a
-//      stage with `slice` lines, for a key with no shard segment, one row for
-//      each of the first two (vvpInFlight) `slice` lines instead, keyed
-//      `<key>-s<i>of<n>`, the segment after any `-<repository name>`
-//      (`visual-verify-gymie-s2of3`; decision shard-key-segment) — each
+//      stage with `slice` lines each slice is a row instead, keyed
+//      `<key>-<id>` (`visual-verify-gymie-s2of3`; decision
+//      shard-key-segment). For a key with no shard segment it begins only the
+//      first two (vvpInFlight) of the pass's rows — every slice in stage
+//      order, then every survivor no slice names — across all worktrees,
+//      a key ending a survivor's `-<repository name>` only that worktree's; each
 //      appending `row <key> <worktree>` to the stage file and printing
 //      `DISPATCH: <key> <bundle> — description "<key>", subagent_type
 //      flow-<effort>, model <model>, prompt opens "Role: visual-verifier"`, the
@@ -227,7 +229,7 @@ import (
 //      process (exit 2 from either is this call's exit 2); on a shard key both
 //      are passed `--frames` with the stage file's `slice` of the key's shard
 //      segment. The record the row owns — <changeRoot>/visual-verification.md, or on a shard
-//      its visual-verification/record-s<i>of<n>.md — must open with a `Pass: <key>` line, the
+//      its visual-verification/record-<id>.md — must open with a `Pass: <key>` line, the
 //      key less any shard segment (KAN-1155: a record naming fix-13-rest after fix-21-rest
 //      closed done landed unnoticed); another key or none is the one line
 //      `RECORD-STALE: <record> names <key>, not this pass <key> — …`, and no record file is
@@ -267,11 +269,11 @@ import (
 //      and prints `NEXT: done`.
 // On the `loop`, `judge` and `done` paths (steps 3–5) a batch's close rewrites
 // <changeRoot>/visual-verification.md as the
-// `record-s<i>of<n>.md` parts that exist, joined in batch order by one blank
-// line (decision record-parts-merged-by-close), and, while a `slice` line has
-// no `row` yet, prints before any `ESCALATE:` line and its `NEXT:` line
-//   BATCH: <the first batch row's key less its shard segment>-s<j>of<n>
-// naming the lowest such slice: the parent runs `prepare --continue <that key>`
+// `record-<id>.md` parts that exist, joined in the stage file's slice order by one blank
+// line (decision record-parts-merged-by-close), and, while a row named in
+// step 10's order has not begun, prints before any `ESCALATE:` line and its `NEXT:` line
+//   BATCH: <the first row's key less its suffix><that row's suffix>
+// naming the first such row: the parent runs `prepare --continue <that key>`
 // with its --app, --round-base and --defects flags, which begins that one row
 // (decision batches-two-at-a-time).
 // Every commit is step 12 (decision close-commits-final-reports), never made
@@ -392,7 +394,7 @@ import (
 //   set <worktrees in the resolved set>
 //   worktree <path> <repository name> <merge base> <round base or ->[ <sibling>=<its merge base>,…]
 //   spec <absolute capture spec path>        prepare, on a batched pass
-//   slice s<i>of<n> <frame>[,<frame>…]       prepare, on a batched pass
+//   slice <id> <frame>[,<frame>…]            prepare, on a batched pass; <id> [<repository name>-]s<i>of<n>
 //   captured                                 prepare, once a batched pass's capture ran
 //   row <key> <worktree>
 //   verdict <key> <guard verdict line>       close, on a remainder
@@ -661,7 +663,7 @@ func (v *vvp) repoName(w string) string {
 //	set <worktrees in the resolved set>
 //	worktree <path> <repository name> <merge base> <round base or ->[ <sibling>=<its merge base>,…]
 //	spec <absolute capture spec path>
-//	slice s<i>of<n> <frame>[,<frame>…]
+//	slice [<repository name>-]s<i>of<n> <frame>[,<frame>…]
 //	captured
 //	row <key> <worktree>
 //	verdict <key> <guard verdict line>

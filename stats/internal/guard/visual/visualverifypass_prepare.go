@@ -444,46 +444,92 @@ func (v *vvp) ownSpecs(w string) string {
 }
 
 // vvpBatch is the most frames one verifier of a batched pass judges, and
-// vvpInFlight the most batches of one pass running at once (decisions
-// ten-frames-per-batch, batches-two-at-a-time).
+// vvpInFlight the most verifiers of one pass running at once, across every
+// worktree (decisions ten-frames-per-batch, batches-two-at-a-time).
 const (
 	vvpBatch    = 10
 	vvpInFlight = 2
 )
 
 // shard writes a batched pass's `spec` and `slice` lines to the stage file
-// and deletes every earlier record part (decisions
-// shard-unscoped-single-worktree, ten-frames-per-batch): a pass with one
-// surviving worktree, with `mockups` declared and more than vvpBatch frames
-// to check, is batched — a set of several worktrees included, since its one
-// survivor is still one verifier. An unscoped pass checks the change's list.
+// and deletes every earlier record part (decisions shard-every-worktree,
+// ten-frames-per-batch): a pass where any surviving worktree with `mockups`
+// declared has more than vvpBatch frames to check is batched, and then every
+// such survivor is cut into its own slices, one of at most vvpBatch frames
+// counting as a batch of one. An unscoped pass checks the change's list.
 // A scoped pass (--round-base) checks the frames its --defects name when it
-// names any (and is batched only when they are more than vvpBatch), else
-// every frame on the list that no passing recapture of the round stands for —
-// what its verifier still reads. The `spec` lines name only the specs whose
-// sidecar lines it judges, never the rest of what the `specs` row reaches.
+// names any, else every frame on the list that no passing recapture of the
+// round stands for — what its verifier still reads. The `spec` lines name only
+// the specs whose sidecar lines it judges, never the rest of what the `specs`
+// row reaches. A slice's id is `s<i>of<n>`, `<repository name>-s<i>of<n>` in a
+// set of more than one worktree.
 func (v *vvp) shard(survivors, sidecars []string) error {
-	if len(survivors) != 1 {
+	type cut struct {
+		w      string
+		specs  []string
+		slices [][]string
+	}
+	var cuts []cut
+	batched := false
+	for _, w := range survivors {
+		specs, sl := v.cutWorktree(w, sidecars)
+		if len(sl) > 0 {
+			cuts = append(cuts, cut{w, specs, sl})
+			batched = batched || len(sl) > 1
+		}
+	}
+	if !batched {
 		return nil
 	}
-	w := survivors[0]
+	for _, c := range cuts {
+		for _, s := range c.specs {
+			if err := v.appendStage("spec " + s); err != nil {
+				return err
+			}
+		}
+	}
+	for _, c := range cuts {
+		lane := ""
+		if len(v.worktrees) > 1 {
+			lane = v.repoName(c.w) + "-"
+		}
+		for i, s := range c.slices {
+			if err := v.appendStage(fmt.Sprintf("slice %ss%dof%d %s", lane, i+1, len(c.slices), strings.Join(s, ","))); err != nil {
+				return err
+			}
+		}
+	}
+	changeRoot := filepath.Join(v.canon, core.SpecRootLeaf(v.canon, io.Discard), "changes", v.name)
+	parts, _ := filepath.Glob(filepath.Join(changeRoot, "visual-verification", "record-*.md"))
+	for _, p := range parts {
+		if err := os.Remove(p); err != nil {
+			return v.die("cannot-write", "cannot remove %s: %v", p, err)
+		}
+	}
+	return nil
+}
+
+// cutWorktree is w's judged specs and its slices, from the sidecars under its
+// capture root; none when w declares no `mockups` or has no frame to judge.
+func (v *vvp) cutWorktree(w string, sidecars []string) ([]string, [][]string) {
 	scoped := len(v.roundBase) > 0
 	byDefects := scoped && len(v.defects[w]) > 0
-	if byDefects && len(v.defects[w]) <= vvpBatch {
-		return nil
-	}
 	var stand []string // specs a passing recapture of the round stands for: their frames are not read again
 	if scoped && !byDefects {
 		stand = rcCaptured(v.env, v.captureRoot(w), v.roundBase)
 	}
 	mock := v.cells(w)["mockups"]
 	if mock == "" {
-		return nil
+		return nil, nil
 	}
+	root := v.captureRoot(w) + string(filepath.Separator)
 	var lines [][3]string
 	var specs []string // the specs whose sidecar frames this pass judges: the only ones captured
 	listed := map[string]bool{}
 	for _, sc := range sidecars {
+		if !strings.HasPrefix(sc, root) {
+			continue
+		}
 		body, _ := os.ReadFile(sc)
 		for _, f := range mockupsLines(body) {
 			spec := strings.TrimSuffix(sc, ".mockups")
@@ -514,27 +560,7 @@ func (v *vvp) shard(survivors, sidecars []string) error {
 			}
 		}
 	}
-	cut := vvpSlices(lines, extra)
-	if len(cut) < 2 {
-		return nil
-	}
-	for _, s := range specs {
-		if err := v.appendStage("spec " + s); err != nil {
-			return err
-		}
-	}
-	for i, s := range cut {
-		if err := v.appendStage(fmt.Sprintf("slice s%dof%d %s", i+1, len(cut), strings.Join(s, ","))); err != nil {
-			return err
-		}
-	}
-	parts, _ := filepath.Glob(filepath.Join(changeRoot, "visual-verification", "record-s*.md"))
-	for _, p := range parts {
-		if err := os.Remove(p); err != nil {
-			return v.die("cannot-write", "cannot remove %s: %v", p, err)
-		}
-	}
-	return nil
+	return specs, vvpSlices(lines, extra)
 }
 
 // vvpSlices cuts the change's frames into the slices of a batched pass
@@ -609,49 +635,62 @@ func (v *vvp) taskCaptured(w string) []string {
 }
 
 // captureShards is step 9a's capture on a batched pass (decisions
-// prepare-captures-sharded, capture-failure-falls-back-serial): `setup`, then
-// one `capture <spec> --workers=<flow-guard capture-workers> --retries=1 --update-snapshots=all` with every `spec` line's path
-// for `<spec>`, space-joined, once per pass; a
-// non-zero exit drops the slices and the pass runs one verifier. The flags sit
-// right after the specs, inside the row, so a row ending `; }` still parses.
+// prepare-captures-sharded, capture-failure-falls-back-serial): per capture
+// root of a sliced worktree, `setup`, then one `capture <spec>
+// --workers=<flow-guard capture-workers> --retries=1 --update-snapshots=all`
+// with every `spec` line's path under that root for `<spec>`, space-joined,
+// once per pass; a non-zero exit drops the slices and the pass runs one
+// verifier per worktree. The flags sit right after the specs, inside the row,
+// so a row ending `; }` still parses.
 func (v *vvp) captureShards(survivors []string) error {
 	stage, err := v.readStage()
 	if err != nil {
 		return err
 	}
 	var specs []string
-	sliced, captured := false, false
+	sliced := map[string]bool{}
+	captured := false
 	for _, l := range stage {
 		switch l[0] {
 		case "spec":
 			specs = append(specs, l[1])
 		case "slice":
-			sliced = true
+			id, _, _ := strings.Cut(l[1], " ")
+			sliced[vvpSliceWorktree(stage, id)] = true
 		case "captured":
 			captured = true
 		}
 	}
-	if !sliced || captured || vvpShardSeg.MatchString(v.key) {
+	if len(sliced) == 0 || captured || vvpShardSeg.MatchString(v.key) {
 		return nil
 	}
-	w := survivors[0]
-	cells := v.cells(w)
-	// A spec a task's capture stands for is not taken again; with none
-	// left nothing runs -- an empty `<spec>` would be the whole suite.
-	stand := v.taskCaptured(w)
-	specs = slices.DeleteFunc(specs, func(s string) bool { return slices.Contains(stand, plans.AsSpecOut(v.captureRoot(w), s)) })
-	var cmds []string
-	if c := strings.TrimSpace(cells["setup"]); c != "" && len(specs) > 0 {
-		cmds = append(cmds, c)
-	}
-	// One run for every other spec, across capture-workers' count of workers.
-	if len(specs) > 0 {
-		cmds = append(cmds, strings.ReplaceAll(cells["capture"], "<spec>", strings.Join(specs, " ")+fmt.Sprintf(" --workers=%d --retries=1 --update-snapshots=all", captureWorkers(runtime.NumCPU()))))
-	}
-	for _, c := range cmds {
-		if rc, _ := core.RunCombined(v.env, v.captureRoot(w), "sh", "-c", c); rc != 0 {
-			v.say("SHARDS: none — %s exit %d", c, rc)
-			return v.dropStage("slice")
+	done := map[string]bool{}
+	for _, w := range survivors {
+		root := v.captureRoot(w)
+		if !sliced[w] || done[root] {
+			continue
+		}
+		done[root] = true
+		cells := v.cells(w)
+		// A spec a task's capture stands for is not taken again; with none
+		// left nothing runs -- an empty `<spec>` would be the whole suite.
+		stand := v.taskCaptured(w)
+		mine := slices.DeleteFunc(slices.Clone(specs), func(s string) bool {
+			return !strings.HasPrefix(s, root+string(filepath.Separator)) || slices.Contains(stand, plans.AsSpecOut(root, s))
+		})
+		var cmds []string
+		if c := strings.TrimSpace(cells["setup"]); c != "" && len(mine) > 0 {
+			cmds = append(cmds, c)
+		}
+		// One run for every other spec, across capture-workers' count of workers.
+		if len(mine) > 0 {
+			cmds = append(cmds, strings.ReplaceAll(cells["capture"], "<spec>", strings.Join(mine, " ")+fmt.Sprintf(" --workers=%d --retries=1 --update-snapshots=all", captureWorkers(runtime.NumCPU()))))
+		}
+		for _, c := range cmds {
+			if rc, _ := core.RunCombined(v.env, root, "sh", "-c", c); rc != 0 {
+				v.say("SHARDS: none — %s exit %d", c, rc)
+				return v.dropStage("slice")
+			}
 		}
 	}
 	return v.appendStage("captured")
@@ -868,32 +907,24 @@ func (v *vvp) dispatch(survivors []string, stack string) error {
 	if err != nil {
 		return err
 	}
-	if shard == "" {
-		// A batched pass begins its first vvpInFlight batches; close names each
-		// later one as a running batch ends (decision batches-two-at-a-time).
-		for _, l := range stage {
-			if k, _, _ := strings.Cut(l[1], " "); l[0] == "slice" && len(rows) < vvpInFlight {
-				key := v.key
-				if size > 1 && named == "" {
-					key += "-" + v.repoName(survivors[0])
-				}
-				rows = append(rows, row{key + "-" + k, survivors[0]})
-			}
+	if shard != "" {
+		w := named
+		if w == "" {
+			w = survivors[0]
 		}
-	}
-	if rows == nil && named != "" {
-		rows = []row{{v.key, named}}
-	}
-	if rows == nil && shard != "" {
-		rows = []row{{v.key, survivors[0]}}
-	}
-	if rows == nil {
-		for _, w := range survivors {
-			k := v.key
-			if size > 1 {
-				k += "-" + v.repoName(w)
+		rows = []row{{v.key, w}}
+	} else {
+		// The pass begins its first vvpInFlight verifiers across every worktree;
+		// close names each later one as a running one ends (decision
+		// batches-two-at-a-time). A named key begins its own worktree's alone.
+		base := v.key
+		if named != "" {
+			base = strings.TrimSuffix(v.key, "-"+v.repoName(named))
+		}
+		for _, ln := range vvpLanes(stage) {
+			if len(rows) < vvpInFlight && (named == "" || ln.w == named) {
+				rows = append(rows, row{base + ln.suffix, ln.w})
 			}
-			rows = append(rows, row{k, w})
 		}
 	}
 	relay, err := v.relayContract()
@@ -1129,7 +1160,8 @@ func (v *vvp) bundle(key, w, stack, relay string, green []struct{ Key, DiffBase 
 	measure := "measure: flow-guard visual-verify-pass measure " + w + " " + v.name + " " + vrRestSegment.ReplaceAllString(key, "") + " <spec path>"
 	frames := ""
 	if slice := vvpSlice(stage, key); slice != "" {
-		line("slice: %s %s", strings.TrimPrefix(vvpShardSeg.FindString(key), "-"), slice)
+		id, _ := vvpSliceOf(stage, key)
+		line("slice: %s %s", id, slice)
 		frames = " --frames " + slice
 		measure += frames
 	}
