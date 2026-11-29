@@ -28,9 +28,11 @@ pristine snapshot and no slot's view ever contains another slot's work:
 subagent.** Run `flow-guard throwaway-worktree create <worktree> <worktree>-<slot>-<round> --sdd` once per
 worktree in the resolved set per slot, producing one `<worktree>-<slot>-<round>` per repository per
 slot — `<slot>` is the id (`mutation`). Exit 2 means a step failed, named on stderr: that slot is
-not dispatched against that copy.
+not dispatched against that copy. Create clones the worktree's ignored `build/` (at any depth),
+`.gradle/`, `.kotlin/` and `node_modules/` into the copy with `cp -cR` (APFS clonefile), so the
+copy's first build starts warm; a clone that fails is skipped, never an exit 2.
 
-Never symlink a shared `node_modules` into a copy: the copy's own `npm ci` installs one, and over a symlink it empties the shared directory — `<agents repo>/stats/Makefile` refuses to run it there.
+Never symlink a shared `node_modules` into a copy: over a symlink the copy's `npm ci` empties the shared directory — `<agents repo>/stats/Makefile` refuses to run it there.
 
 Dispatch each slot present in this round's panel **once**, its brief built by `flow-guard
 build-slot-prompt` (**One dispatch per slot**, `skills/flow/review-panel.md`) from the shared resolved set, never from a copy: its

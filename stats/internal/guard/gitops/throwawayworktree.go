@@ -31,7 +31,12 @@ import (
 //   (kan-1090 self-review, F14); then the worktree's
 //   uncommitted diff against HEAD (`diff HEAD --binary`) applied in the copy,
 //   then every untracked (`??`) entry of `status --porcelain -z` copied with
-//   `cp -a`, then the worktree's `<spec root>/changes/` -- gitignored, so
+//   `cp -a`, then every ignored directory `ls-files --others --ignored
+//   --exclude-standard --directory` lists whose last path element is `build`,
+//   `.gradle`, `.kotlin` or `node_modules` cloned with `cp -cR` (APFS
+//   clonefile) into the same path of the copy, unless the copy already holds
+//   it -- a cache, so a failed clone skips that directory and is never an
+//   exit 2 -- then the worktree's `<spec root>/changes/` -- gitignored, so
 //   neither the diff nor the untracked entries carry it -- copied into the
 //   same path of the copy, when present. --sdd also copies `<worktree>/.superpowers/sdd`, when present,
 //   to the same path in the copy.
@@ -161,6 +166,7 @@ func CreateThrowaway(env core.Env, wt, cp string, sdd bool) error {
 			return err
 		}
 	}
+	twCloneBuildState(env, wt, cp)
 	leaf := core.SpecRootLeaf(core.Abs(env, wt), io.Discard)
 	if core.IsDir(core.Abs(env, wt+"/"+leaf+"/changes")) {
 		if err := os.MkdirAll(core.Abs(env, cp+"/"+leaf+"/changes"), 0o755); err != nil {
@@ -182,6 +188,35 @@ func CreateThrowaway(env core.Env, wt, cp string, sdd bool) error {
 		}
 	}
 	return nil
+}
+
+// twBuildDirs are the ignored directories whose state a copy's first build
+// reuses: Gradle's per-module output and incremental-compile state, its
+// project cache, the Kotlin daemon's state, and installed npm packages.
+var twBuildDirs = map[string]bool{"build": true, ".gradle": true, ".kotlin": true, "node_modules": true}
+
+// twCloneBuildState clones each ignored build directory of wt into the same
+// path of cp with `cp -cR` (APFS clonefile). It is a cache: a failed listing
+// or clone, as on a non-APFS volume, skips that directory and never fails the
+// create, and a path the copy already holds is left as it is.
+func twCloneBuildState(env core.Env, wt, cp string) {
+	out, err := twRun(env, nil, "git", "-C", wt, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return
+	}
+	for _, d := range strings.Split(string(out), "\x00") {
+		d = strings.TrimSuffix(d, "/")
+		if !twBuildDirs[filepath.Base(d)] || !core.IsDir(core.Abs(env, wt+"/"+d)) {
+			continue
+		}
+		if _, err := os.Lstat(core.Abs(env, cp+"/"+d)); err == nil {
+			continue
+		}
+		if os.MkdirAll(core.Abs(env, cp+"/"+twDirname(d)), 0o755) != nil {
+			continue
+		}
+		_, _ = twRun(env, nil, "cp", "-cR", wt+"/"+d, cp+"/"+d)
+	}
 }
 
 // twNonEmpty is `[ -s <p> ]`.

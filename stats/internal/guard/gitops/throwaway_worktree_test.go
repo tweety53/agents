@@ -520,3 +520,39 @@ func TestThrowawayWorktreeCopyCarriesTheFlowBase(t *testing.T) {
 		}
 	})
 }
+
+// TestThrowawayWorktreeCreateClonesBuildState pins that create carries the
+// worktree's ignored build state -- build/ at any depth, .gradle/, .kotlin/
+// and node_modules/ -- into the copy as real directories, so the copy's first
+// Gradle or npm run starts warm; an ignored directory of any other name stays
+// behind.
+func TestThrowawayWorktreeCreateClonesBuildState(t *testing.T) {
+	t.Parallel()
+	wt := filepath.Join(t.TempDir(), "wt")
+	guardtest.Mkdir(t, wt)
+	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
+	guardtest.WriteFile(t, wt+"/.gitignore", "build/\n.gradle/\n.kotlin/\nnode_modules/\nout/\n")
+	guardtest.WriteFile(t, wt+"/sub/a.txt", "a\n")
+	guardtest.GitRun(t, wt, "add", "-A")
+	guardtest.GitRun(t, wt, "commit", "-q", "-m", "base")
+	files := []string{"build/x", "sub/build/y", ".gradle/z", ".kotlin/k", "node_modules/m"}
+	for _, f := range files {
+		guardtest.WriteFile(t, wt+"/"+f, f+"\n")
+	}
+	guardtest.WriteFile(t, wt+"/out/o", "o\n")
+	twGuard(t, "create", wt, wt+"-copy")
+	for _, f := range files {
+		if got, err := os.ReadFile(wt + "-copy/" + f); err != nil || string(got) != f+"\n" {
+			t.Errorf("copy's %s: %q, %v; want %q", f, got, err, f+"\n")
+		}
+	}
+	if st, err := os.Lstat(wt + "-copy/node_modules"); err != nil || !st.IsDir() {
+		t.Errorf("copy's node_modules is not a directory: %v, %v", st, err)
+	}
+	if _, err := os.Stat(wt + "-copy/build/build"); err == nil {
+		t.Error("copy carries build/build")
+	}
+	if _, err := os.Stat(wt + "-copy/out"); err == nil {
+		t.Error("copy carries the ignored out/")
+	}
+}
