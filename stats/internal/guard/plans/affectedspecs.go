@@ -222,7 +222,7 @@ func affectedSpecs(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return nil
 		}
 		s := spec{}
-		s.out = asSpecOut(specRoot, p)
+		s.out = AsSpecOut(specRoot, p)
 		if !slices.Contains(specDirs, filepath.Dir(p)) {
 			specDirs = append(specDirs, filepath.Dir(p))
 		}
@@ -409,9 +409,9 @@ func affectedSpecs(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// asSpecOut is the path a spec is printed as: relative to the nearest
+// AsSpecOut is the path a spec is printed as: relative to the nearest
 // directory at or above it holding a package.json, else to specRoot.
-func asSpecOut(specRoot, spec string) string {
+func AsSpecOut(specRoot, spec string) string {
 	pkg := specRoot
 	for d := filepath.Dir(spec); ; d = filepath.Dir(d) {
 		if core.IsFile(filepath.Join(d, "package.json")) {

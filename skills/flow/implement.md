@@ -59,7 +59,7 @@ These nine rows are **every** Agent-tool dispatch the parent may make, across se
 | minor fix, one per round that raised only Minors | `minor-fix` | `panel-<round>-minor-fix` | `skills/flow/review-panel.md`, **Panel re-runs** |
 | fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/fix.md`, step 2 |
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/fix.md`, step 4 |
-| verifier, one per worktree | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
+| verifier, one per worktree, or one per batch of a batched pass | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
 | triage, one per `undecided` line of the test list's `VERDICT:` block | `general` | `triage-<n>` | section **4** below, **The parent runs the test list**, and `skills/flow/verify-and-handoff.md`, **Inline verify** |
 | in-run pipeline fix fixer and review, one each per loop step | none — its `Key:` line names its role | `pipeline-fix-<k>-fix` (`-fix-g<g>`, `-fix-r<r>`, `-fix-v<v>`), `pipeline-fix-<k>-review-1`, `pipeline-fix-<k>-review-r<r>` | `skills/flow-contracts/pipeline.md`, **Pipeline defects found mid-run** |
 
@@ -275,8 +275,9 @@ visual rule of this phase. A run that matches none never reads it here.
 **At most one mutator — any Edit/Write-capable dispatch: an implementer, a panel-fix, a fix-round
 agent of any name — may be in flight against a given worktree at any moment** — a reviewer is not
 one: it reads an immutable commit range, and any number of them may run beside the one mutator.
-Dispatches into different worktrees remain free to run concurrently.
-This explicitly overrides
+Dispatches into different worktrees remain free to run concurrently. The batches of one batched
+`flow.verify` pass (`skills/flow/visual-verify.md`) are the one exception: up to two verifiers of
+that pass run at once in one worktree, each writing only its own slice's files. This explicitly overrides
 `superpowers:subagent-driven-development`'s parallel dispatch guidance and
 `superpowers:dispatching-parallel-agents` for same-worktree tasks. The invariant is the working
 tree, not the build tool, and it holds however file-disjoint two tasks look on paper. **A mutating dispatch's

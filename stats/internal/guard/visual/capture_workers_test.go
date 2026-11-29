@@ -1,6 +1,10 @@
 package visual
 
-import "testing"
+import (
+	"runtime"
+	"strconv"
+	"testing"
+)
 
 // TestCaptureWorkers pins the capture suite's worker count: half the cores,
 // never below 1, never above the cap.
@@ -12,3 +16,7 @@ func TestCaptureWorkers(t *testing.T) {
 		}
 	}
 }
+
+// vvpWorkersFlag is the worker flag prepare's batch capture carries on this
+// machine, with its trailing space.
+var vvpWorkersFlag = "--workers=" + strconv.Itoa(captureWorkers(runtime.NumCPU())) + " --retries=1 "

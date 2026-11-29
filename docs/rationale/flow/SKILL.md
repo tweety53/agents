@@ -168,9 +168,14 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 
 - ***A final report that is a block closes its dispatch `-outcome blocked -cause <cause>`, never `completed`.*** — The cause is what makes environment-caused blocks a query the store answers instead of a footnote in one run's ledger.
 
-### visual-verify.md — A pass is one verifier per worktree, whatever its frame count
+### visual-verify.md — A pass over more than 10 frames runs as batches of at most 10, two at once
 
-- *…whatever its frame count* — A verifier that judges each frame from its composite and its `over` rows and reports only differences reads 30 frames in about two minutes, less than one shard of a sharded pass took over the same frames; shards added a `close` per slice, record parts to merge and per-shard keys, and every extra row is one more that can be left open.
+- *…batches of at most 10, two at once* — Ten frames a verifier, two verifiers at once, was the shape that held up in the operator's own runs: one verifier over a long list loses accuracy on its later frames, and more than two at once over one stack and one machine slowed every verifier without finishing the pass sooner. Both numbers are constants, not knobs.
+- *Only a pass with one surviving worktree is batched* — a set whose other worktrees dispatch no verifier included, since its keys, lanes and loop verdict are a single worktree's: batching every survivor meant per-(worktree, batch) state across worktrees in `close`, for passes that are rare.
+- *A screenshot's frames stay in one batch* — two verifiers judging frames drawn on one screenshot would each compose and measure it, and the record would carry two entries for one view.
+- *Close names the next batch* — the stage file already holds every slice and every row, so the one serial `close` call can name the lowest slice with no row; a queue held by the parent would be state no guard checks.
+- *`prepare` runs step 8's `setup` and `capture` itself* — concurrent Playwright runs of one spec race on its PNGs, spec and sidecar, and a serial capture verifier ahead of the batches costs a dispatch of latency on every batched pass.
+- *The parent runs each batch's `close` one after another* — the parent never runs two at once, so a stage-file lock in `close` would guard a concurrency that never occurs.
 
 ### visual-verify.md — Visual verification, step 3 (pre-flight)
 

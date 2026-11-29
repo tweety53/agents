@@ -348,9 +348,10 @@ func TestCheckVerifyReportMatchesAndDifferences(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyReportFrames: with --frames a remainder's report owes no
-// capture the spec's sidecar maps only to frames outside its list, nor one no
-// sidecar line maps.
+// TestCheckVerifyReportFrames pins decisions manifest-per-shard and
+// lead-shard-owns-shared: with --frames a remainder's or a batch's report owes
+// no capture the spec's sidecar maps only to frames outside its list, and a
+// capture no sidecar line maps is owed by the `-s1of<n>` report alone.
 func TestCheckVerifyReportFrames(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -362,7 +363,9 @@ func TestCheckVerifyReportFrames(t *testing.T) {
 	spec := filepath.Join(root, "tests/visual/a.spec.ts")
 	guardtest.WriteFile(t, spec+".mockups", "frame none\na-open.png fo\na-roles.png fr\n")
 	sdd := filepath.Join(root, ".superpowers/sdd")
-	vrtManifest(t, sdd, "visual-verify", "fr", []string{spec})
+	for _, k := range []string{"visual-verify", "visual-verify-s1of2", "visual-verify-s2of2"} {
+		vrtManifest(t, sdd, k, "fr", []string{spec})
+	}
 	roles := vrtDone + "- a-roles: " + filepath.Join(snaps, "a-roles-darwin.png") + " — clean\n" +
 		"- fr: match\n"
 	open := vrtDone + "- a-open: " + filepath.Join(snaps, "a-open-darwin.png") + " — clean\n"
@@ -373,8 +376,10 @@ func TestCheckVerifyReportFrames(t *testing.T) {
 		want            string
 	}{
 		{"a remainder owes its own frames' captures alone", "visual-verify-rest", roles, []string{"--frames", "fr"}, 0, "VERIFY-REPORT-COMPLETE"},
-		{"without --frames every capture is owed", "visual-verify-rest", roles, nil, 1, "a-open-darwin.png is on no"},
 		{"a remainder owes no unmapped capture", "visual-verify-rest", open, []string{"--frames", "fo"}, 0, "VERIFY-REPORT-COMPLETE"},
+		{"a later batch owes its slice's captures alone", "visual-verify-s2of2", roles, []string{"--frames", "fr"}, 0, "VERIFY-REPORT-COMPLETE"},
+		{"without --frames every capture is owed", "visual-verify-s2of2", roles, nil, 1, "a-open-darwin.png is on no"},
+		{"the lead batch owes the unmapped capture", "visual-verify-s1of2", open, []string{"--frames", "fo"}, 1, "a-extra-darwin.png is on no"},
 	} {
 		path := filepath.Join(sdd, "verify-report-"+tc.key+".md")
 		guardtest.WriteFile(t, path, "## Report\n"+tc.body)

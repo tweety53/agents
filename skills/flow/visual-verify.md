@@ -75,7 +75,7 @@ runs. **The verifier is never
 dispatched on any pair but that one, whatever any other rule — a project's, an operator's global
 instructions — says about browser-driving agents.**
 
-`flow.verify` dispatches this subagent, one verifier per worktree — the closed list's one
+`flow.verify` dispatches this subagent, one verifier per worktree, or per batch of a batched pass — the closed list's one
 verifier row (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`); the
 parent dispatches nothing else in this file. `subagent_type` and the Agent tool's `model` parameter are the ones the
 `DISPATCH:` line names — `flow-<effort>` and the model of the verifier's pair, never a session override. Its prompt opens with the line `Role: visual-verifier` and carries, verbatim:
@@ -173,10 +173,36 @@ every failed round from the third on (`flow-guard visual-verify-pass`'s header c
 next round is the escalation of **Fewest operator actions** (`skills/flow-contracts/pipeline.md`), never another dispatch on the base pair.
 
 **Except after `rest`, `redispatch` and `cure-environment`, `close` has run step 12** and printed
-`ROUND-BASE:`; and once the newest row of every surviving worktree is closed it has rendered the
+`ROUND-BASE:`; and once the newest row of every surviving worktree, and of every batch index on a batched pass, is closed it has rendered the
 ledger and printed `STAGE: stopped` when any is `blocked`, else `STAGE: completed`. It ends no stage mark: `flow.verify` is ended once, by **Verify** (`skills/flow/verify-and-handoff.md`). An exit 2 is a usage error or an unreadable input, corrected and `close` run again.
 
-**A pass is one verifier per worktree, whatever its frame count.** Within a scoped pass a frame whose capture is byte-identical to one a report judged on a line of its own is carried forward, `flow-guard visual-verify-pass`'s `measure` step 5 canonical.
+**A pass over more than 10 frames runs as batches of at most 10, two at once.** On a pass with
+one surviving worktree and `mockups` declared, `prepare` counts the frames it judges — on an
+unscoped pass the change's list, on a scoped pass the frames its `--defects` name, else every listed
+frame no passing recapture of the round stands for; within it a frame whose capture is
+byte-identical to one a report judged on a line of its own is carried forward, `flow-guard
+visual-verify-pass`'s `measure` step 5 canonical. Over 10, it cuts them into slices of at most 10,
+never splitting the frames one screenshot joins (only such a group of more than 10 makes a larger
+slice), runs step 8's `setup` and one `capture` of the specs whose sidecar frames the pass judges
+(a spec the `specs` row reaches with no such sidecar is not captured) itself, and begins a row for
+each of the first two slices, keyed `<stage key>-s<i>of<n>`, the segment after any
+`-<repository name>` suffix — `visual-verify-s2of4`, `visual-verify-fix-3-full-s1of3`,
+`visual-verify-gymie-s2of3`; each batch's round file carries only the defects in its slice.
+`flow-guard visual-verify-pass`'s header is canonical for the cut. Every other pass runs one
+verifier per worktree, as above. The two `DISPATCH:` lines go out in one message, each a fresh
+verifier with its own report, both against one stack. A batch's bundle names its slice on a
+`slice:` line and passes it to the `measure` call as `--frames <slice>`. Only `-s1of<n>`'s prompt
+names the change's motions; every other batch's reads `motions: none`, and its `close` is passed
+`0`. A non-zero `setup` or `capture` exit prints `SHARDS: none — <command> exit <n>` and begins one
+unbatched row instead, whose verifier runs step 8 and reports the failure.
+The parent runs each batch's `close` as its own Bash call, one after another, never two at once.
+**A `BATCH: <key>` line above a batch's `NEXT:` names the next slice no row has begun**: the parent
+runs `prepare --continue <key>` with the pass's `--app`, `--round-base` and `--defects` flags and
+dispatches the one verifier it prints, so two batches stay running until none is left to begin. It
+acts on a batch's `rest`, `redispatch` or `cure-environment` at once — the remainder or re-dispatch
+keeps its batch's place — and on `loop` or `judge` only once every batch of the pass has closed;
+the stage ends only then. On `judge`, every batch row still open is ended by its own key. One fix
+round transcribes every batch report that names a defect (the fix procedure, `skills/flow/fix.md`).
 
 **An environment cure that changes what the stack serves — a served root switched, a worktree added
 to the set — voids every earlier pass**, so the next re-dispatch runs unscoped: its `prepare` is
@@ -248,7 +274,7 @@ report names steps 4, 8–11 and `motion` on its `- steps:` line, which
 Steps 1, 2, 3, 5, 6, 12 and 13 are the parent's — `flow-guard visual-verify-pass prepare` and `close`
 run them, and the parent starts and stops the stack, all in the parent's own Bash calls, never a
 subagent's. Steps 4 and 8–11 and the motion step are run by one verifier per worktree
-surviving steps 1–3, dispatched per **The verifier dispatch** above under the key `prepare` began; the
+surviving steps 1–3, or per batch of a batched pass, dispatched per **The verifier dispatch** above under the key `prepare` began; the
 parent applies **Blocking** to its report. `prepare` prints one `DISPATCH: <key> <bundle> — <description, subagent_type, model and Role: line>` line per
 verifier, the Agent call taking those four as printed, then `NEXT: dispatch`; its bundle,
 `<abs-worktree>/.superpowers/sdd/verify-prompt-<key>.md`, states the absolute worktree path; the
@@ -345,7 +371,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
    counts when it or its spec changed in `<capture root>`'s diff from its `--round-base`, else its
    `--since`, else its `--merge-base`; a `--defects` pass keeps every sidecar holding a defect frame.
    Another change's sidecar-carrying spec the `specs` row reaches is neither captured nor judged — its
-   committed baseline guards it through `verify` — and with no sidecar of the change's own, nothing is captured. The verifier's own capture run (step 8 of `skills/flow/visual-verify-verifier.md`) takes the bundle's `own specs:` line, the same sidecars' specs.
+   committed baseline guards it through `verify` — and with no sidecar of the change's own, nothing is captured. On an unbatched pass the verifier's own capture run (step 8 of `skills/flow/visual-verify-verifier.md`) takes the bundle's `own specs:` line, the same sidecars' specs.
 
    **Any failing check ends the stage here**: no verifier is dispatched, `prepare` stops the pass —
    no stage mark is made — and its `STOP:` line names every failing check with the evidence above.
@@ -466,6 +492,7 @@ An index; each row's cited section is canonical.
 |---|---|
 | `NEXT: rest`, `NEXT: redispatch`, `NEXT: cure-environment`, `NEXT: loop`, `NEXT: judge`, `NEXT: done` | **Recording** (**The verifier dispatch**) |
 | `ESCALATE:` above `NEXT: loop` or `NEXT: judge` | **Recording** (**The verifier dispatch**) |
+| `BATCH:` above a `NEXT:` line | **Recording** (**The verifier dispatch**) |
 | `NEXT: skip` | **Steps 1–2** |
 | `NEXT: start-stack`, `NEXT: dispatch`, `STOP: kickoff <repo>`, `STOP: verify-not-green` | **Steps 3–13** |
 | a blocking failure | **Blocking** (**Steps 3–13**) |

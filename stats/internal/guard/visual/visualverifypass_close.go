@@ -51,7 +51,9 @@ func (v *vvp) close() error {
 
 	// The report guards: an incomplete report is never accepted.
 	var frames []string
-	if strings.Contains(v.key, "-rest") { // the repository suffix follows the segment
+	if slice := vvpSlice(stage, v.key); slice != "" {
+		frames = []string{"--frames", slice}
+	} else if strings.Contains(v.key, "-rest") { // the repository suffix follows the segment
 		// A remainder answers for the frames its own report names; the other
 		// captures of the specs it measures belong to earlier passes.
 		if ids := vvcReportFrames(body); ids != "" {
@@ -87,7 +89,7 @@ func (v *vvp) close() error {
 	if exits {
 		prior := 0
 		for _, l := range stage {
-			if k, _, _ := strings.Cut(l[1], " "); l[0] == "blocked" && v.rowWorktree(stage, k) == w {
+			if k, _, _ := strings.Cut(l[1], " "); l[0] == "blocked" && v.rowWorktree(stage, k) == w && vvpShardSeg.FindString(k) == vvpShardSeg.FindString(v.key) {
 				prior++
 			}
 		}
@@ -117,7 +119,13 @@ func (v *vvp) close() error {
 		if err := v.commit(w, body); err != nil {
 			return err
 		}
+		if err := v.joinRecords(changeRoot); err != nil {
+			return err
+		}
 		if err := v.endStage(); err != nil {
+			return err
+		}
+		if err := v.nextBatch(); err != nil {
 			return err
 		}
 		v.escalate(w, changeRoot, departures)
@@ -132,6 +140,12 @@ func (v *vvp) close() error {
 		if err := v.commit(w, body); err != nil {
 			return err
 		}
+		if err := v.joinRecords(changeRoot); err != nil {
+			return err
+		}
+		if err := v.nextBatch(); err != nil {
+			return err
+		}
 		v.escalate(w, changeRoot, departures)
 		return v.next("judge")
 	}
@@ -142,7 +156,13 @@ func (v *vvp) close() error {
 	if err := v.commit(w, body); err != nil {
 		return err
 	}
+	if err := v.joinRecords(changeRoot); err != nil {
+		return err
+	}
 	if err := v.endStage(); err != nil {
+		return err
+	}
+	if err := v.nextBatch(); err != nil {
 		return err
 	}
 	return v.next("done")
@@ -205,6 +225,7 @@ func (v *vvp) checkOnly(args []string) error {
 		return v.usage("<motions named> '" + args[1] + "' is not a count")
 	}
 	design, mockups := "", ""
+	var frames []string
 	for i := 2; i < len(args); i += 2 {
 		if i+1 >= len(args) {
 			return v.usage(args[i] + " takes a value")
@@ -214,6 +235,8 @@ func (v *vvp) checkOnly(args []string) error {
 			design = v.abs(args[i+1])
 		case "--mockups":
 			mockups = v.abs(args[i+1])
+		case "--frames":
+			frames = []string{"--frames", args[i+1]}
 		default:
 			return v.usage("unknown argument '" + args[i] + "'")
 		}
@@ -224,7 +247,7 @@ func (v *vvp) checkOnly(args []string) error {
 	if _, err := os.Stat(report); err != nil {
 		return v.die("cannot-read", "cannot read %s: %v", report, err)
 	}
-	verdicts, gap, err := v.reportChecks(report, design, mockups, nil)
+	verdicts, gap, err := v.reportChecks(report, design, mockups, frames)
 	if err != nil {
 		return err
 	}
@@ -319,10 +342,26 @@ func (v *vvp) rowWorktree(stage [][2]string, key string) string {
 	return w
 }
 
-// suffix is `-<repository name>` when the set holds more than one worktree.
+// suffix is `-<repository name>` when the set holds more than one worktree,
+// then the key's shard segment, `-s<i>of<n>`.
 func (v *vvp) suffix(w string) string {
+	shard := vvpShardSeg.FindString(v.key)
 	if v.setSize > 1 {
-		return "-" + v.repoName(w)
+		return "-" + v.repoName(w) + shard
+	}
+	return shard
+}
+
+// vvpShardSeg is a shard key's `-s<i>of<n>` segment (decision shard-key-segment).
+var vvpShardSeg = regexp.MustCompile(`-s([0-9]+)of([0-9]+)$`)
+
+// vvpSlice is the stage file's `slice` of key's shard segment, "" for none.
+func vvpSlice(stage [][2]string, key string) string {
+	seg := vvpShardSeg.FindString(key)
+	for _, l := range stage {
+		if k, slice, _ := strings.Cut(l[1], " "); seg != "" && l[0] == "slice" && "-"+k == seg {
+			return slice
+		}
 	}
 	return ""
 }
@@ -377,17 +416,21 @@ var vvcRecordPass = regexp.MustCompile(`(?m)^Pass: *(\S+) *$`)
 
 // recordPassCheck refuses a record a pass leaves stale (KAN-1155: the change
 // landed with a visual-verification.md naming fix-13-rest after fix-21-rest
-// closed done). visual-verification.md must carry a `Pass: <key>` line naming
-// this row's key; one that names another pass, or none, is the verdict line an
-// incomplete report is. No record file at all is no verdict: step 11 writes it
-// only when a view was captured.
+// closed done). The record this row owns — visual-verification.md, or its
+// record-s<i>of<n>.md part on a shard — must carry a `Pass: <key>` line naming
+// this row's key less its shard segment; one that names another pass, or none,
+// is the verdict line an incomplete report is. No record file at all is no
+// verdict: step 11 writes it only when a view was captured.
 func (v *vvp) recordPassCheck(changeRoot string) string {
 	rec := filepath.Join(changeRoot, "visual-verification.md")
+	if m := vvpShardSeg.FindStringSubmatch(v.key); m != nil {
+		rec = filepath.Join(changeRoot, "visual-verification", fmt.Sprintf("record-s%sof%s.md", m[1], m[2]))
+	}
 	b, err := os.ReadFile(rec)
 	if err != nil {
 		return ""
 	}
-	want := v.key
+	want := vvpShardSeg.ReplaceAllString(v.key, "")
 	got := "no pass"
 	if m := vvcRecordPass.FindSubmatch(b); m != nil {
 		got = string(m[1])
@@ -396,6 +439,57 @@ func (v *vvp) recordPassCheck(changeRoot string) string {
 		return ""
 	}
 	return fmt.Sprintf("RECORD-STALE: %s names %s, not this pass %s — rewrite it whole under this pass's key, opening with `Pass: %s` (step 11 of skills/flow/visual-verify-verifier.md)", rec, got, want, want)
+}
+
+// joinRecords rewrites <changeRoot>/visual-verification.md as the batches' record-s<i>of<n>.md parts that exist, in batch order, on a
+// batch's close (decision record-parts-merged-by-close).
+func (v *vvp) joinRecords(changeRoot string) error {
+	m := vvpShardSeg.FindStringSubmatch(v.key)
+	if m == nil {
+		return nil
+	}
+	n, _ := strconv.Atoi(m[2])
+	vvDir := filepath.Join(changeRoot, "visual-verification")
+	var parts []string
+	for i := 1; i <= n; i++ {
+		part := filepath.Join(vvDir, fmt.Sprintf("record-s%dof%d.md", i, n))
+		b, err := os.ReadFile(part)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return v.die("cannot-read", "cannot read %s: %v", part, err)
+		}
+		parts = append(parts, strings.TrimRight(string(b), "\n"))
+	}
+	return v.writeOut(filepath.Join(changeRoot, "visual-verification.md"), strings.Join(parts, "\n\n")+"\n")
+}
+
+// nextBatch prints `BATCH: <key>` for the lowest `slice` line no row has
+// begun yet, <key> the first batch row's key with that slice's segment
+// (decision batches-two-at-a-time): the parent begins it with
+// `prepare --continue <key>`.
+func (v *vvp) nextBatch() error {
+	stage, err := v.readStage()
+	if err != nil {
+		return err
+	}
+	base, begun := "", map[string]bool{}
+	for _, l := range stage {
+		if k, _, _ := strings.Cut(l[1], " "); l[0] == "row" && vvpShardSeg.MatchString(k) {
+			if base == "" {
+				base = vvpShardSeg.ReplaceAllString(k, "")
+			}
+			begun[vvpShardSeg.FindString(k)] = true
+		}
+	}
+	for _, l := range stage {
+		if id, _, _ := strings.Cut(l[1], " "); l[0] == "slice" && base != "" && !begun["-"+id] {
+			v.say("BATCH: %s-%s", base, id)
+			return nil
+		}
+	}
+	return nil
 }
 
 var vvcRest = regexp.MustCompile(`-rest(?:-([0-9]+))?$`)
@@ -437,8 +531,9 @@ func (v *vvp) endStage() error {
 	if err != nil {
 		return err
 	}
-	// The newest row of each worktree.
-	newest, closed := map[string]string{}, map[string]string{}
+	// The newest row of each worktree and batch index (decision shard-key-segment);
+	// a batch no row has begun yet keeps the stage open.
+	newest, closed, slices := map[string]string{}, map[string]string{}, map[string]bool{}
 	var order []string
 	for _, l := range stage {
 		k, rest, _ := strings.Cut(l[1], " ")
@@ -446,23 +541,35 @@ func (v *vvp) endStage() error {
 		case "worktree":
 			order = append(order, k)
 		case "row":
-			newest[rest] = k
+			newest[rest+" "+vvpShardSeg.FindString(k)] = k
+			delete(slices, strings.TrimPrefix(vvpShardSeg.FindString(k), "-"))
+		case "slice":
+			slices[k] = true
 		case "closed":
 			closed[k] = rest
 		}
 	}
+	if len(slices) > 0 {
+		return nil
+	}
 	outcome := "completed"
 	for _, w := range order {
-		k, seen := newest[w]
+		seen := false
+		for lane, k := range newest {
+			if !strings.HasPrefix(lane, w+" ") {
+				continue
+			}
+			seen = true
+			o, ok := closed[k]
+			if !ok {
+				return nil
+			}
+			if o == "blocked" {
+				outcome = "stopped"
+			}
+		}
 		if !seen {
 			return nil
-		}
-		o, ok := closed[k]
-		if !ok {
-			return nil
-		}
-		if o == "blocked" {
-			outcome = "stopped"
 		}
 	}
 	if out, rc := v.flow("record", "render", "-change", v.name, "-kind", "ledger", "-repo", v.canon); rc != 0 {

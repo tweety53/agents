@@ -22,6 +22,19 @@ checks by number.
 <the denial text, verbatim>` where `exit <n>` would stand, and the step's status is `blocked` —
 never an exit code the command did not return.
 
+**A batch dispatch judges its own slice.** A bundle carrying a `slice: s<i>of<n> <frame,…>` line
+is batch i of n of one pass, another batch possibly running at once against the same stack
+(`skills/flow/visual-verify.md`). `prepare` has already run step 4's `setup` and step 8's `capture`
+of every spec, so a batch runs neither, edits no capture spec or sidecar, and reports both
+`exit 0 — run by prepare`. Only `-s1of<n>` updates the full app suite, rebuilds its zip, and it alone owns every view no frame is composed for — the
+prototype render and `measure --prototype` included — the motions and the `identical` lines; every
+other batch reports `full app suite: not run`. Step 9 runs the `measure`
+call the bundle names, `--frames` included, and reads only the views its slice's frames map,
+`-s1of<n>` also every view no sidecar line maps. Step 10 composes and judges the slice's frames
+alone, and its `- frames:` line counts the slice's declared frames. Step 11 writes
+`<changeRoot>/visual-verification/record-s<i>of<n>.md`, opening with `Pass: <the key less its -s<i>of<n> segment>`, never `visual-verification.md`, which
+`close` rebuilds from every batch's part.
+
 **The `exits:` line never names the dispatch's key**: `close` reads every number on it as an exit.
 
 **Run only the steps below.** Add no pre-check of your own — no reading `.env`, credentials or
@@ -331,7 +344,7 @@ strip shows no intermediate frame; a gesture's content follows the pointer in ev
 settles where the motion's end state says** — plus any frame rule the project's own instructions
 state. A frame that breaks one is a departure, named by its index and what it shows.
 
-11. **Write `<changeRoot>/visual-verification.md`**, opening with the line `Pass: <this row's key>` (`close` refuses a record naming another pass), whenever any view was captured — one entry per view: its screenshot
+11. **Write `<changeRoot>/visual-verification.md`**, opening with the line `Pass: <this row's key>` (the key less any `-s<i>of<n>` segment; `close` refuses a record naming another pass), whenever any view was captured — one entry per view: its screenshot
     path, resolved by the same recursive search step 9 used, and what was seen; and, per composed
     pair, the composite's path in `<changeRoot>/visual-verification/`, the frame id, its `diff=`
     ratio, what was seen, its
@@ -357,7 +370,8 @@ state. A frame that breaks one is a departure, named by its index and what it sh
     that produced it — a frame an earlier pass found departing and this pass re-checked done reads
     `done` under this pass's key, and a frame this pass did not re-check keeps its entry with the key
     of the pass that last checked it. The record the change lands with then never names a departure
-    the closing pass closed.
+    the closing pass closed. On a batched pass the whole record is the parts joined: each batch's part
+    holds its slice's entries, and `-s1of<n>`'s also every entry of the change's list no slice holds.
 
 **The wire-contract check — when the prompt names one.** With no `wire contract:` line, the
 report's `wire contract:` line reads n/a. Otherwise, signed in as an account
