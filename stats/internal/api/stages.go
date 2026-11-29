@@ -506,6 +506,14 @@ func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger
 	}
 
 	run, err := ss.BeginStage(ctx, in)
+	if errors.Is(err, store.ErrChangeNotFound) && mark.Request != nil {
+		// A request mark works on a session already started, so an unknown
+		// change is a misnamed one -- most often the request branch
+		// "<name>-r<n>" -- never a change to bootstrap.
+		return StageMarkResult{}, fmt.Errorf("%w: no change %q in project %s for request %d -- "+
+			"a -request mark names the session's change name (the session worktree's branch, "+
+			"without a request branch's -r<n> suffix), not the request branch", ErrInvalidMark, mark.ChangeName, mark.ProjectKey, *mark.Request)
+	}
 	if errors.Is(err, store.ErrChangeNotFound) && mark.ChangeName != "" {
 		bootstrap := store.Change{
 			ProjectKey:       mark.ProjectKey,

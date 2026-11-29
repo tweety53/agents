@@ -16,6 +16,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/api"
 	"github.com/tweety53/agents/stats/internal/config"
+	"github.com/tweety53/agents/stats/internal/stages"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
@@ -1289,6 +1290,38 @@ func TestApplyBeginStageMarkRefusesRequestOffInteractive(t *testing.T) {
 	}
 	if len(fs.stageRuns) != 1 || fs.stageRuns[0].run.RequestN == nil || *fs.stageRuns[0].run.RequestN != 3 {
 		t.Fatalf("stage runs = %+v, want one carrying request 3", fs.stageRuns)
+	}
+}
+
+// TestApplyBeginStageMarkRefusesRequestOnUnknownChange: a -request begin
+// naming a change the store does not know -- a request branch
+// "<name>-r<n>" in place of the session's change -- is refused, naming the
+// right form, and never bootstraps a synthetic change; the same begin with
+// no request (session start's mark) still bootstraps one.
+func TestApplyBeginStageMarkRefusesRequestOnUnknownChange(t *testing.T) {
+	t.Parallel()
+	request := 130
+	mark := api.BeginStageMark{
+		ProjectKey: "proj", ChangeName: "chg-r130", Harness: "claude-code",
+		SessionToken: "fi-request-unknown-20261129T100000Z", Command: "/flow-interactive", Stage: "flow.land",
+		StartedAt: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), Request: &request,
+	}
+	fs := newFakeStore()
+	_, err := api.ApplyBeginStageMark(context.Background(), fs, nil, mark)
+	if !errors.Is(err, api.ErrInvalidMark) || !strings.Contains(err.Error(), "session's change name") {
+		t.Fatalf("ApplyBeginStageMark error = %v, want ErrInvalidMark naming the session's change name", err)
+	}
+	if len(fs.changes) != 0 || len(fs.stageRuns) != 0 {
+		t.Fatalf("store holds %d changes, %d stage runs; want none for a refused mark", len(fs.changes), len(fs.stageRuns))
+	}
+
+	mark.Request = nil
+	mark.Stage = "flow.plan"
+	if _, err := api.ApplyBeginStageMark(context.Background(), fs, nil, mark); err != nil {
+		t.Fatalf("ApplyBeginStageMark without request: %v", err)
+	}
+	if got := fs.changes[changeKey("proj", "chg-r130")].UpdatedBy; got != stages.SyntheticChangeUpdatedBy {
+		t.Errorf("bootstrapped change updatedBy = %q, want the synthetic sentinel", got)
 	}
 }
 
