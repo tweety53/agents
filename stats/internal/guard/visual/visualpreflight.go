@@ -55,7 +55,10 @@ import (
 //                 fails, unless the `## visual verification` `start` command
 //                 names the Variable or the resolved value, or the Default
 //                 appears only inside `${VAR:fallback}` references whose VAR
-//                 the `start` command names or stdin exports. Runtime
+//                 the `start` command names or stdin exports. For a `port`
+//                 row a `${NAME:digits}` span whose NAME ends _MS, _MILLIS,
+//                 _SECONDS, _TIMEOUT, _TTL, _BYTES, _SIZE, _LIMIT, _MAX or
+//                 _COUNT is a quantity, not a port literal. Runtime
 //                 sources only: a file under a test source set (a path
 //                 segment below the app root `test`, `tests` or ending in
 //                 `Test`), a file ending `.example`, and a line whose first
@@ -117,7 +120,10 @@ var (
 	vpOriginsKey = regexp.MustCompile(`(?i)allowed[_-]?origins`)
 	vpEnvRef     = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*):-?`)
 	vpURL        = regexp.MustCompile(`https?://[^\s"'<>,;\]\}\)]+`)
-	vpConfigExt  = map[string]bool{".json": true, ".yml": true, ".yaml": true, ".toml": true, ".ini": true, ".properties": true, ".conf": true}
+	// vpQuantityRef is a numeric fallback of a variable whose suffix says it
+	// is a duration, size or count, never a port.
+	vpQuantityRef = regexp.MustCompile(`\$\{[A-Za-z0-9_]*_(MS|MILLIS|SECONDS|TIMEOUT|TTL|BYTES|SIZE|LIMIT|MAX|COUNT):-?[0-9]+\}`)
+	vpConfigExt   = map[string]bool{".json": true, ".yml": true, ".yaml": true, ".toml": true, ".ini": true, ".properties": true, ".conf": true}
 )
 
 // vpTarget is one app argument. base is the worktree it is checked
@@ -310,7 +316,12 @@ func checkVisualPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 			if r.res == "port" {
 				lit = regexp.MustCompile(":" + regexp.QuoteMeta(r.def) + `([^0-9]|$)`)
 			}
-			hit := lit.MatchString
+			hit := func(l string) bool {
+				if r.res == "port" {
+					l = vpQuantityRef.ReplaceAllString(l, " ")
+				}
+				return lit.MatchString(l)
+			}
 			for _, a := range b.apps {
 				appRel, _ := filepath.Rel(wtAbs, a.dir)
 				vpWalk(wtAbs, a.dir, func(rel string) bool {
