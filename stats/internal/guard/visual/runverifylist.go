@@ -1893,7 +1893,27 @@ func rvlFailingTests(out []byte) []string {
 	return names
 }
 
+// rgtRun runs each command in its own process group and, when the guard is
+// told to stop (SIGTERM, SIGINT, SIGHUP), stops every group still running
+// before it dies of that signal itself: a `kill` or `timeout` of the guard
+// otherwise orphans its `verify` row's Playwright run, which goes on writing
+// the pinned accounts the next run of the same specs signs in with — a
+// second writer the next run meets as a 409 (kan-1168 request 125).
 func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string, childEnv []string) []rgtJob {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	got := make(chan os.Signal, 1)
+	go func() {
+		select {
+		case s := <-stop:
+			cancel()
+			got <- s
+		case <-ctx.Done():
+			got <- nil
+		}
+	}()
 	results := make([]rgtJob, len(argvs))
 	sem := make(chan struct{}, jobs)
 	var wg sync.WaitGroup
@@ -1912,6 +1932,9 @@ func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string,
 			defer f.Close()
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, childEnv, f, f
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+			cmd.WaitDelay = 10 * time.Second
 			// Per-harness wall time is whole Unix seconds end minus start,
 			// what the script's `$(date +%s)` arithmetic computed -- never
 			// a truncated time.Since, which differs whenever a run
@@ -1922,6 +1945,19 @@ func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string,
 		}()
 	}
 	wg.Wait()
+	cancel()
+	signal.Stop(stop)
+	s := <-got
+	if s == nil {
+		select {
+		case s = <-stop: // arrived as the last command ended
+		default:
+		}
+	}
+	if s != nil {
+		_ = syscall.Kill(os.Getpid(), s.(syscall.Signal)) // the default action, now Stop restored it
+		time.Sleep(time.Minute)
+	}
 	return results
 }
 

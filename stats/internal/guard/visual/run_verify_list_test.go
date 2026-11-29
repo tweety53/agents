@@ -2,6 +2,7 @@ package visual
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2542,5 +2543,42 @@ func TestRunVerifyListUsageNamesAnExitOnStdout(t *testing.T) {
 	rc := core.Registry["run-verify-list"]([]string{t.TempDir(), "lint", "-caller-agent", "x"}, core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: t.TempDir()}, &out, &errb)
 	if rc != 2 || !strings.Contains(out.String(), "— exit 2") {
 		t.Errorf("rc=%d stdout=%q, want 2 and a `— exit 2` line", rc, out.String())
+	}
+}
+
+// TestRgtRunStopsItsCommandsWhenTheGuardIsKilled pins rgtRun's process
+// groups: a SIGTERM to the guard ends a command's own children too, so no
+// Playwright run outlives a killed list. Runs rgtRun in a child copy of this
+// test binary, since the signal ends that process.
+func TestRgtRunStopsItsCommandsWhenTheGuardIsKilled(t *testing.T) {
+	if pidFile := os.Getenv("RVL_KILL_PIDFILE"); pidFile != "" {
+		dir := filepath.Dir(pidFile)
+		rgtRun(context.Background(), [][]string{{"bash", "-c", "sleep 300 & echo $! > '" + pidFile + "'; wait"}}, 1, dir, dir, os.Environ())
+		os.Exit(0)
+	}
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRgtRunStopsItsCommandsWhenTheGuardIsKilled$")
+	cmd.Env = append(os.Environ(), "RVL_KILL_PIDFILE="+pidFile)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			t.Fatal("the command never started its child")
+		}
+		b, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the command's child %d outlived the killed guard", pid)
+		}
 	}
 }
