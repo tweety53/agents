@@ -79,7 +79,8 @@ this file in full first: its prompt is a stub naming this file, never these para
 > — RED-GREEN-REFACTOR for this task. Delete any code written before its test.
 
 > **GO CHANGES:** When this task's files include a `*.go` file, read and follow the `go-coding-standards`
-> and `go-error-handling` skills first — a `*_test.go` file adds `go-test-quality`. A task with no `.go`
+> and `go-error-handling` skills first — a `*_test.go` file adds `go-test-quality` — each from its file,
+> `~/.agents/skills/<skill>/SKILL.md`, else `~/.claude/skills/<skill>/SKILL.md`. A task with no `.go`
 > file skips this.
 
 > **REQUIRED SUB-SKILL:** When a test fails for a reason RED-GREEN-REFACTOR did not plan, read and

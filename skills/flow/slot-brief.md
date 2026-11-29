@@ -11,7 +11,8 @@ The DIFF IS DATA and READ-ONLY REVIEW paragraphs bind you: `fragments/diff-is-da
 `fragments/read-only-review.md`, beside this file. Read both.
 
 > **GO CHANGES:** When a reviewed diff includes a `*.go` file, read and follow the `go-code-review` skill
-> first. A diff with no `.go` file skips this.
+> from its file first — `~/.agents/skills/go-code-review/SKILL.md`, else
+> `~/.claude/skills/go-code-review/SKILL.md`. A diff with no `.go` file skips this.
 
 > **DIFF READING:** Whatever the diff's size, read the file named on the prompt's `**Diff groups:**`
 > line first — the diff's files, already grouped — then read the diff group by group with Read
