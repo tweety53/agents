@@ -136,3 +136,27 @@ func TestBottlenecksRanksEachDimension(t *testing.T) {
 		t.Errorf("first row %+v, want dimension-ordered", rows[0])
 	}
 }
+
+// TestBottlenecksAllAborted: a window whose only rows ended aborted ranks
+// nothing, yet still reports its wall clock and the aborted rows left out.
+func TestBottlenecksAllAborted(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	pk := fmt.Sprintf("proj-bneck-ab-%d", time.Now().UnixNano())
+	seedChange(t, st, pk, "only")
+	pool := store.PoolOf(st)
+	t0 := time.Date(2031, 3, 1, 0, 0, 0, 0, time.UTC) // no hook run falls here
+	if _, err := pool.Exec(ctx, `INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at, ended_at, outcome)
+		SELECT id,'claude-code','/flow','flow.verify',1,$2,$3,'aborted' FROM changes WHERE project_key=$1`,
+		pk, t0, t0.Add(100*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	rows, wall, aborted, err := st.Bottlenecks(ctx, &pk, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 || wall != 100_000 || aborted != (store.BottleneckAborted{Rows: 1, Ms: 100_000}) {
+		t.Errorf("rows %+v wall %d aborted %+v, want none, 100000, 1 row 100000ms", rows, wall, aborted)
+	}
+}

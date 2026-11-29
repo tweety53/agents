@@ -44,8 +44,7 @@ type BottleneckAborted struct {
 // changes -- each change's first stage-run start to its last stage-run end
 // -- the denominator a row's share is read against. A stage run or
 // dispatch that ended aborted (stuck, then given up on) adds to no
-// dimension -- not its stage or role, nor its time split -- as the cost
-// views leave aborted rows out; aborted counts those rows and their summed
+// dimension -- not its stage or role, nor its time split; aborted counts those rows and their summed
 // duration instead. The wall clock still spans them: it is the changes'
 // elapsed time, not a sum of rows. Rows come ordered by dimension, then
 // total descending.
@@ -108,25 +107,38 @@ func (s *Store) Bottlenecks(ctx context.Context, project *string, last int) (row
 			SELECT x.started_at, x.ended_at FROM dispatches x JOIN picked p ON p.id = x.change_id
 			WHERE x.outcome = 'aborted'
 		)
-		SELECT dim, name, COUNT(*)::int, ROUND(SUM(ms))::bigint,
-			ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms))::bigint,
-			ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms))::bigint,
-			(SELECT COALESCE(ROUND(SUM(wall)), 0)::bigint FROM picked),
-			(SELECT COUNT(*)::int FROM aborted),
-			(SELECT COALESCE(ROUND(SUM(EXTRACT(EPOCH FROM ended_at - started_at) * 1000)), 0)::bigint FROM aborted)
-		FROM spans
-		GROUP BY dim, name
-		ORDER BY dim, SUM(ms) DESC, name
+		, ranked AS (
+			SELECT dim, name, COUNT(*)::int AS runs, ROUND(SUM(ms))::bigint AS total,
+				ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms))::bigint AS p50,
+				ROUND(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms))::bigint AS p95
+			FROM spans
+			GROUP BY dim, name
+		), totals AS (
+			SELECT (SELECT COALESCE(ROUND(SUM(wall)), 0)::bigint FROM picked) AS wall,
+				(SELECT COUNT(*)::int FROM aborted) AS aborted_rows,
+				(SELECT COALESCE(ROUND(SUM(EXTRACT(EPOCH FROM ended_at - started_at) * 1000)), 0)::bigint FROM aborted) AS aborted_ms
+		)
+		-- totals is one row whatever spans holds, so the scalars survive an empty ranking
+		SELECT r.dim, r.name, r.runs, r.total, r.p50, r.p95, t.wall, t.aborted_rows, t.aborted_ms
+		FROM totals t LEFT JOIN ranked r ON TRUE
+		ORDER BY r.dim, r.total DESC, r.name
 	`, project, last)
 	if err != nil {
 		return nil, 0, aborted, fmt.Errorf("store: bottlenecks: %w", err)
 	}
 	defer q.Close()
 	for q.Next() {
+		var dim, name *string
 		var r BottleneckRow
-		if err := q.Scan(&r.Dimension, &r.Name, &r.Runs, &r.TotalMs, &r.P50Ms, &r.P95Ms, &wallMs, &aborted.Rows, &aborted.Ms); err != nil {
+		var runs *int
+		var total, p50, p95 *int64
+		if err := q.Scan(&dim, &name, &runs, &total, &p50, &p95, &wallMs, &aborted.Rows, &aborted.Ms); err != nil {
 			return nil, 0, aborted, fmt.Errorf("store: bottlenecks: scan: %w", err)
 		}
+		if dim == nil {
+			continue // the totals row of an empty ranking
+		}
+		r = BottleneckRow{Dimension: *dim, Name: *name, Runs: *runs, TotalMs: *total, P50Ms: *p50, P95Ms: *p95}
 		rows = append(rows, r)
 	}
 	if err := q.Err(); err != nil {
