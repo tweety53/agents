@@ -239,8 +239,9 @@ steps are `  - [ ] **Step N: …**` lines indented two columns beneath it.
   reach is decided at design time: add a seed route, redraw the frame, or accept the departure. A task that builds a drawn element on a
   native screen has a `**Tests:**` entry that compiles it and captures it against its frame; a
   capture no task creates leaves every implementer holding the same "unverified until run" gap.
-  The capture spec is created in, or before, the first task whose acceptance compares against it;
-  no such task is planned before the task that creates its capture spec.
+  The capture spec is updated or created (per functionality, step 8 of
+  `skills/flow/visual-verify-verifier.md`) in, or before, the first task whose acceptance compares
+  against it; no such task is planned before that task.
 - A task that writes or moves captures verifies them with one run that writes them — the
   `capture` row with `--update-snapshots=all` appended (Playwright), or the project's re-baseline
   command — then one run of the `verify` row on the same specs, the comparison that fails on a

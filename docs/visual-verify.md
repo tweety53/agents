@@ -22,8 +22,8 @@ A project with no such section is `not configured`, and the stage never runs.
    workspace.
 2. **Verify.** One verifier agent per worktree runs the project's checked-in screenshot suite, the
    regression gate.
-3. **Capture.** It runs the change's own spec, which takes screenshots of the screens the change
-   touched.
+3. **Capture.** It runs the capture specs of the functionality the change touched, updated in
+   place rather than added per change.
 4. **Compare.** Where the project declares mockups, each capture is composed beside its mockup
    frame with a difference panel. The difference ratio is information, never a pass threshold: the
    verifier reads every capture.

@@ -705,6 +705,28 @@ func (v *vvp) commit(w string, report []byte) error {
 	}
 	for _, s := range m.Specs {
 		add(s)
+		// A superseded capture the verifier deleted: --update-snapshots=all
+		// never removes an orphan, so its deletion is staged here. The match
+		// is rvsWalk's, a path segment starting with the spec's name.
+		dir, name := filepath.Dir(s), filepath.Base(s)
+		top, ok := v.git("-C", dir, "rev-parse", "--show-toplevel")
+		if !ok {
+			continue
+		}
+		gone, _ := v.gitChild(top, "ls-files", "--deleted", "--full-name", "--", "*.png")
+		for _, rel := range strings.Fields(gone) {
+			for _, seg := range strings.Split(rel, "/") {
+				if strings.HasPrefix(seg, name) {
+					// Its directory may be gone with it, so the top is the spec's.
+					t := realPath(top)
+					if _, seen := byTop[t]; !seen {
+						tops = append(tops, t)
+					}
+					byTop[t] = append(byTop[t], filepath.Join(t, rel))
+					break
+				}
+			}
+		}
 	}
 	for _, p := range m.Pairs {
 		add(p.Composite)

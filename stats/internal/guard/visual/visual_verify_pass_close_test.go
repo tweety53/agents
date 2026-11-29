@@ -713,3 +713,27 @@ func TestVvcReportFramesNamesTheRemaindersOwnFrames(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A superseded capture the verifier deletes leaves the tree with the commit:
+// Playwright's --update-snapshots=all never removes an orphan PNG, so close
+// stages each manifest spec's tracked-but-deleted PNGs.
+func TestVisualVerifyPassCloseCommitsADeletedCapture(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	f := vvcFixture(t, "")
+	old := "tests/visual/home.spec.ts-snapshots/old-state.png"
+	guardtest.WriteFile(t, filepath.Join(f.wt, old), "png\n")
+	guardtest.GitRun(t, f.wt, "add", "-A")
+	guardtest.GitRun(t, f.wt, "commit", "-qm", "old state")
+	os.RemoveAll(filepath.Join(f.wt, "tests/visual/home.spec.ts-snapshots"))
+	f.report("visual-verify", f.wt, vvcVerdict("0", vvcSteps, ""), "- steps: "+vvcSteps+"\n")
+	if rc, out, _ := f.close("visual-verify"); rc != 0 {
+		t.Fatalf("exit %d\n%s", rc, out)
+	}
+	if out, _ := exec.Command("git", "-C", f.wt, "ls-files", "--", old).Output(); len(out) != 0 {
+		t.Errorf("the deleted capture is still tracked: %q", out)
+	}
+	if st, _ := exec.Command("git", "-C", f.wt, "status", "--porcelain", "--", "tests/visual").Output(); len(st) != 0 {
+		t.Errorf("status after close: %q", st)
+	}
+}

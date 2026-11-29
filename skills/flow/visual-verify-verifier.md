@@ -50,9 +50,9 @@ reported BLOCKED, naming it.
    task or ticket**: the capture spec is the touched functionality's existing spec from `specs`'
    output, updated, when one covers it; a new spec is authored only for functionality none covers,
    named for that functionality. A spec keeps only its functionality's important states — the empty
-   screen, a partly filled one and a fully filled one, plus any state the change's acceptance names —
-   and a state the change supersedes has its capture replaced or deleted, never kept beside the new
-   one. **A capture
+   screen, a partly filled one and a fully filled one, plus any state the change's acceptance names or
+   whose frame `design.md` cites — and a state the change supersedes has its capture replaced or
+   deleted, with its `.mockups` and `.sources` lines, never kept beside the new one. **A capture
    spec carries a `<spec>.sources` sidecar** naming the source files its screen is made of, written
    or extended with the spec; `flow-guard affected-specs`'s header is canonical for its lines. Run
    `capture` with `<spec>` substituted for the spec's path.
@@ -97,7 +97,7 @@ reported BLOCKED, naming it.
    frame and call the result a fidelity check.
    The one exception is a region an approved prototype draws alone (step 10): its element capture is
    the frame-bound capture, taken beside the view's own full-page capture, never in place of it.
-   **`capture` creates this change's baseline**: writing
+   **`capture` writes the baseline of every state this change adds or changes**: writing
    a PNG that does not yet exist is its success path, not a failure — `verify` is the regression gate
    over an already-committed baseline, `capture` is not, and only a `capture` failure for some other
    reason blocks (see Blocking in `skills/flow/visual-verify.md`). **A Playwright `capture` runs
