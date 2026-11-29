@@ -670,6 +670,19 @@ func TestPipelineFixVerifyFillsVisualSpecs(t *testing.T) {
 			t.Fatalf("(%s) rc %d, smoke set not filled: %s", name, rc, out)
 		}
 	}
+	// A wide selection narrows as in run-verify-list -- the specs the change
+	// edits plus the tail -- never the 41 spec files the `specs` row reached.
+	guardtest.WriteFile(t, wt+"/web/s7.spec.ts", "x\n")
+	guardtest.GitRun(t, wt, "add", "-A")
+	guardtest.GitRun(t, wt, "commit", "-q", "-m", "fix: spec")
+	const wideVis = `test "<specs>" = "web/s7.spec.ts tail.spec.ts"`
+	wide := `[ "$(git diff --name-only <merge-base>)" ] && for i in $(seq 0 40); do echo web/s$i.spec.ts; done; echo tail.spec.ts`
+	guardtest.WriteFile(t, wt+"/.flow/project.md", base+"\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n"+
+		"\n| Command | Runs |\n|---------|------|\n| `specs` | `"+wide+"` |\n| `verify` | `"+wideVis+"` |\n")
+	guardtest.GitRun(t, wt, "commit", "-q", "-am", "docs: wide specs row")
+	if rc, out := fx.pf(t, "verify", wt); rc != 0 || !strings.Contains(out, `green: test "web/s7.spec.ts tail.spec.ts"`) {
+		t.Fatalf("(wide) rc %d, wide selection not narrowed: %s", rc, out)
+	}
 	// No `ui paths` row: the trigger cannot answer, no merge base is read,
 	// so a specs row has nothing to scope to and the visual line is red.
 	guardtest.WriteFile(t, wt+"/.flow/project.md", section(""))

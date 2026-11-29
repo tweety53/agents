@@ -160,8 +160,8 @@ this file in full first: its prompt is a stub naming this file, never these para
 > '<name>'` for vitest — once for RED, once for GREEN, and again only after a source edit. Never
 > run the module or repository suite mid-task: the `## test` list runs once per worktree at
 > the last bundle, and again in `flow.verify`. A plan step that asks for the module or repository
-> suite is run as this task's targeted tests instead. Pipe a test run's output through `tail` so a
-> green run costs lines of context, not a build log.
+> suite is run as this task's targeted tests instead (`~/.claude/rules/targeted-tests.md`). Pipe a
+> test run's output through `tail` so a green run costs lines of context, not a build log.
 
 > **A PASS CONDITION IS MET BEFORE YOU REPORT:** a plan step whose command must be green, or each
 > failure dispositioned — a regression or capture sweep included — is done only when the command is

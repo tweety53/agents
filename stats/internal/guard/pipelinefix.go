@@ -532,7 +532,7 @@ func pfVerify(env core.Env, pe pfEnv, wt string, stdout, stderr io.Writer) int {
 	for _, c := range cmds {
 		report(c, wt)
 	}
-	if cmd, specs, dir, _, ok := visual.VisualVerify(env, wt, false); ok {
+	if cmd, specs, dir, _, nar, ok := visual.VisualVerify(env, wt, false); ok {
 		switch {
 		case cmd == "":
 			red++
@@ -546,7 +546,17 @@ func pfVerify(env core.Env, pe pfEnv, wt string, stdout, stderr io.Writer) int {
 			case len(paths) == 0:
 				report(strings.ReplaceAll(cmd, "<specs>", visual.SmokeSet), dir)
 			default:
-				report(strings.ReplaceAll(cmd, "<specs>", strings.Join(paths, " ")), dir)
+				// A WIDE SELECTION narrows here as in run-verify-list: an
+				// unprompted run is the targeted specs plus smoke, never the
+				// whole suite (rules/targeted-tests.mdc).
+				tokens := nar.Narrow(env, dir, paths, func(c string) (string, bool) {
+					rc, out := gitops.Stdout(env, dir, "bash", "-c", c)
+					return out, rc == 0
+				}, stdout, stderr)
+				if len(tokens) == 0 {
+					tokens = strings.Fields(visual.SmokeSet)
+				}
+				report(strings.ReplaceAll(cmd, "<specs>", strings.Join(tokens, " ")), dir)
 			}
 		default:
 			// No `specs` row: THE SMOKE FALLBACK fills `<specs>` (kan-1132).

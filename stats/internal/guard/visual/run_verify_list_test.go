@@ -2220,6 +2220,21 @@ func TestRunVerifyListWideSelectionWithNothingOfItsOwnRunsTheSmokeSet(t *testing
 	}
 }
 
+// TestRunVerifyListWideTailOverDirtyTreeIsLeftOut: a wide selection's tail,
+// the `specs` row over HEAD, reads the working tree too, so an uncommitted
+// edit makes it the wide selection again; it is left out, said on stderr, and
+// the run is the specs the change edits -- never the whole suite unprompted.
+func TestRunVerifyListWideTailOverDirtyTreeIsLeftOut(t *testing.T) {
+	t.Parallel()
+	wt, argv := rvlWideFixture(t, 500)
+	guardtest.WriteFile(t, filepath.Join(wt, "tests/s7.spec.ts"), "y\n")
+	rc, out := rvlRunIn(t, wt, "", wt, "visual")
+	got, _ := os.ReadFile(argv)
+	if note := "tail over HEAD names 501 spec files, more than 40"; rc != 0 || string(got) != "tests/s7.spec.ts:3\n" || !strings.Contains(out, note) {
+		t.Errorf("exit %d, argv %q, want %q and %q:\n%.900s", rc, got, "tests/s7.spec.ts:3\n", note, out)
+	}
+}
+
 // rvlRoundFixture is a worktree whose change touches a theme file, so the
 // `specs` row maps every spec from the kickoff base, and whose fix round then
 // touches screen b alone. The `verify` row writes its arguments to argv and

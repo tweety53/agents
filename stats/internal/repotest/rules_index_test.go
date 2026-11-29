@@ -14,8 +14,10 @@ import (
 )
 
 // coreBytesCeiling sits a little above the rendered core of the always-on rules;
-// raise it only together with a reason the global prompt must grow.
-const coreBytesCeiling = 15200
+// raise it only together with a reason the global prompt must grow. 15900:
+// targeted-tests.mdc, the operator's "targeted + smoke, always" rule, which
+// binds every session and so must ride in the global prompt.
+const coreBytesCeiling = 15900
 
 var alwaysApplyRe = regexp.MustCompile(`(?m)^alwaysApply:[ \t]*true[ \t]*$`)
 

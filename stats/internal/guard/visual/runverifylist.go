@@ -246,9 +246,12 @@
 // tokens the `specs` row prints with `<merge-base>` filled with `HEAD`, the
 // tail it prints for an empty diff, and prints
 //   - visual selection: <n> spec files reached, more than 40 — narrowed to the <m> the change edits plus the smoke tail; the rest runs only under -full, which the operator starts
+// A tail itself naming more than 40 spec files -- its `HEAD` diff reads the
+// working tree, so uncommitted edits widen it -- is left out, said on stderr.
 // Narrowed to nothing, it runs the smoke set (THE SMOKE FALLBACK). The
 // failures still group by the whole output, and a `-only` failing list runs
-// whatever its size.
+// whatever its size. `flow-guard pipeline-fix verify` narrows its visual row
+// the same way (Narrowing.Narrow).
 //
 // THE LINT STAMP (kan-1081 self-review, F1: a request ended landed with no
 // evidence its lint list ran green). A `lint` run
@@ -590,10 +593,50 @@ const (
 	rvlWideSelection = 40
 )
 
-// rvlNarrowing is what A WIDE SELECTION narrows with: tail, the `specs` row
+// Narrowing is what A WIDE SELECTION narrows with: tail, the `specs` row
 // over an empty diff, and ownBase, the commit the diff of the checkout the
 // row runs from is read from -- "" when no base of it is known.
-type rvlNarrowing struct{ tail, ownBase string }
+type Narrowing struct{ tail, ownBase string }
+
+// Narrow is A WIDE SELECTION, shared by every route that runs the visual
+// `verify` row on a `specs` selection: paths, the `specs` row's output, comes
+// back as it is when it names rvlWideSelection spec files or fewer. Wider, it
+// is the tokens whose spec file the diff of dir since ownBase names, then the
+// tokens the tail prints -- run by run from dir, its stdout and whether it
+// exited 0 -- and the note on stdout. A tail itself naming more than
+// rvlWideSelection spec files is not the smoke tail -- its `HEAD` diff holds
+// uncommitted edits -- and is left out, said on stderr. nil when nothing is
+// left: the caller runs the smoke set (THE SMOKE FALLBACK).
+func (nar Narrowing) Narrow(env core.Env, dir string, paths []string, run func(cmd string) (string, bool), stdout, stderr io.Writer) []string {
+	n := len(rvlSpecFiles(paths))
+	if n <= rvlWideSelection {
+		return paths
+	}
+	var kept []string
+	if names, ok := core.Capture(core.EnvGit(env)("-C", dir, "diff", "--no-renames", "--relative", "--name-only", nar.ownBase+"..HEAD")); ok && nar.ownBase != "" {
+		edited := strings.Split(names, "\n")
+		for _, tok := range paths {
+			if p, _, _ := strings.Cut(tok, ":"); slices.Contains(edited, p) {
+				kept = append(kept, tok)
+			}
+		}
+	}
+	edited := len(rvlSpecFiles(kept))
+	if out, ok := run(nar.tail); ok {
+		tail := strings.Fields(out)
+		if t := len(rvlSpecFiles(tail)); t > rvlWideSelection {
+			fmt.Fprintf(stderr, "run-verify-list: the `specs` row's tail over HEAD names %d spec files, more than %d — uncommitted edits widen it, so it is left out; the whole suite runs only when the operator asks\n", t, rvlWideSelection)
+			tail = nil
+		}
+		for _, tok := range tail {
+			if !slices.Contains(kept, tok) {
+				kept = append(kept, tok)
+			}
+		}
+	}
+	fmt.Fprintf(stdout, "- visual selection: %d spec files reached, more than %d — narrowed to the %d the change edits plus the smoke tail; the rest runs only under -full, which the operator starts\n", n, rvlWideSelection, edited)
+	return kept
+}
 
 // rvlSpecFiles is the distinct spec files tokens name, in order.
 func rvlSpecFiles(tokens []string) []string {
@@ -620,8 +663,9 @@ func rvlSpecFiles(tokens []string) []string {
 // so the caller fails the list and runs the smoke set, never the whole suite
 // (verify-list-runs-targeted). fallback is the `regression checkout` dir
 // fell back to when that checkout holds no worktree on wt's branch, "" otherwise.
-func VisualVerify(env core.Env, wt string, covered bool) (cmd, specs, dir, fallback string, ok bool) {
-	cmd, specs, dir, fallback, _, ok = rvlVisualVerifyFor(env, wt, covered, false, "", "", func(string) string { return "" }, io.Discard)
+// nar narrows the `specs` row's output when it is wide (Narrowing.Narrow).
+func VisualVerify(env core.Env, wt string, covered bool) (cmd, specs, dir, fallback string, nar Narrowing, ok bool) {
+	cmd, specs, dir, fallback, nar, ok = rvlVisualVerifyFor(env, wt, covered, false, "", "", func(string) string { return "" }, io.Discard)
 	return
 }
 
@@ -745,7 +789,7 @@ func rvlSiblingStamp(env core.Env, wt, change, canon string) string {
 // no `specs` row, whatever covered, decision.json and the diff say. round
 // answers a root's round base, which replaces the kickoff base in the `specs`
 // row (THE ROUND'S SELECTION). nar is set beside a substituted `specs` row.
-func rvlVisualVerifyFor(env core.Env, wt string, covered, full bool, change, canon string, round func(root string) string, stdout io.Writer) (cmd, specs, dir, fallback string, nar rvlNarrowing, ok bool) {
+func rvlVisualVerifyFor(env core.Env, wt string, covered, full bool, change, canon string, round func(root string) string, stdout io.Writer) (cmd, specs, dir, fallback string, nar Narrowing, ok bool) {
 	if canon == "" {
 		canon = wt
 	}
@@ -848,7 +892,7 @@ func rvlVisualVerifyFor(env core.Env, wt string, covered, full bool, change, can
 		}
 		// The row's own checkout is read from its round base on a re-run,
 		// from its kickoff base otherwise.
-		nar = rvlNarrowing{tail: strings.NewReplacer("<frontend-root>", root, "<merge-base>", "HEAD").Replace(s), ownBase: bases[dir]}
+		nar = Narrowing{tail: strings.NewReplacer("<frontend-root>", root, "<merge-base>", "HEAD").Replace(s), ownBase: bases[dir]}
 		if dir == root {
 			nar.ownBase = base
 		} else if rb != "" {
@@ -1646,32 +1690,14 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 					fmt.Fprintf(stdout, "- `%s` — exit 0, mapped no spec\n", specs)
 					smokeWhy = "the `specs` row mapped no spec"
 				default:
-					tokens, specTokens = paths, paths
-					if n := len(rvlSpecFiles(paths)); n > rvlWideSelection {
-						// A WIDE SELECTION: the specs the change edits, then
-						// the `specs` row's tail.
-						var kept []string
-						if names, ok := core.Capture(core.EnvGit(env)("-C", dir, "diff", "--no-renames", "--relative", "--name-only", nar.ownBase+"..HEAD")); ok && nar.ownBase != "" {
-							edited := strings.Split(names, "\n")
-							for _, tok := range paths {
-								if p, _, _ := strings.Cut(tok, ":"); slices.Contains(edited, p) {
-									kept = append(kept, tok)
-								}
-							}
-						}
-						edited := len(rvlSpecFiles(kept))
-						r := rgtRun(context.Background(), [][]string{{"bash", "-c", rvlStdoutOnly(nar.tail, outDir)}}, 1, outDir, dir, cmdEnv)[0]
-						if out, err := os.ReadFile(r.out); err == nil && r.rc == 0 {
-							for _, tok := range strings.Fields(string(out)) {
-								if !slices.Contains(kept, tok) {
-									kept = append(kept, tok)
-								}
-							}
-						}
-						fmt.Fprintf(stdout, "- visual selection: %d spec files reached, more than %d — narrowed to the %d the change edits plus the smoke tail; the rest runs only under -full, which the operator starts\n", n, rvlWideSelection, edited)
-						if tokens = kept; len(kept) == 0 {
-							smokeWhy = "the wide selection narrowed to no spec"
-						}
+					specTokens = paths
+					tokens = nar.Narrow(env, dir, paths, func(c string) (string, bool) {
+						r := rgtRun(context.Background(), [][]string{{"bash", "-c", rvlStdoutOnly(c, outDir)}}, 1, outDir, dir, cmdEnv)[0]
+						out, err := os.ReadFile(r.out)
+						return string(out), err == nil && r.rc == 0
+					}, stdout, stderr)
+					if len(tokens) == 0 {
+						smokeWhy = "the wide selection narrowed to no spec"
 					}
 					if b, _ := os.ReadFile(failingFile); smokeWhy == "" && rounded && mode == "plain" && keep != "" {
 						n := 0
