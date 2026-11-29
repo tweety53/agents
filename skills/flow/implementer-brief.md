@@ -34,13 +34,11 @@ this file in full first: its prompt is a stub naming this file, never these para
 > **CONFIDENCE ONCE GREEN:** Only a finished group is estimated: a `BLOCKED` or `PARTIAL` report files
 > nothing. A group is not finished while a guard it runs exits non-zero or its measure carries a
 > flagged row (**MEASURE A UI TASK BEFORE YOU REPORT**): fix it, or report `BLOCKED` naming the
-> guard — never `DONE` carrying it as a gap, whatever the number. Once its tests are green, before your commit, whoever turns the group green — its
+> guard — never `DONE` carrying it as a gap, whatever the number. Once the group is finished, before your commit, whoever finishes it — its
 > implementer, or a fixer closing what its implementer's report left open — files one estimate, never
 > acted on. Answer for the tasks of this dispatch: how confident are you,
 > 1–100%, that you executed them as the plan writes them, and what would move you to 100% — one gap
-> per thing still open, each naming what would close it and ending with the command that would
-> verify or close it (`flow-guard check-frame-constants …`, `flow-guard visual-verify-pass measure …`);
-> a gap without its command is incomplete. Then run `flow confidence tags`, reuse a
+> per capability the pipeline lacks, each naming what would close it. Then run `flow confidence tags`, reuse a
 > printed tag only when it names the same kind of gap — a near fit hides two unrelated gaps under one
 > name — and write a new lowercase kebab-case tag only when none does (a tag names the kind of gap,
 > never the change), and file it, its gaps only those **A gap names a missing capability, never a

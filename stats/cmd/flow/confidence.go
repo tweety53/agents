@@ -26,9 +26,12 @@ usage: flow confidence record [-addr url] [-timeout dur] [-C dir]
                               [-task <ids>] [-disposition <raised|later>]
 
 Files one confidence estimate (KAN-1130): how confident the caller is, 1-100,
-that the plan is executed as written, each -gap one thing that would move it
-to 100, in full: a missing capability of the pipeline, never one particular
-thing of the change (skills/flow-contracts/pipeline.md). -stage plan takes -disposition: raised when the operator had
+that the plan is executed as written, each -gap in full. A gap names a missing
+pipeline capability, never a particular thing: a frame, a row, a plan line, a
+file of the change is fixed in the task or asked, never filed
+(skills/flow-contracts/pipeline.md). Only a finished group is estimated: one
+with a guard exiting non-zero, a flagged measure row, or a BLOCKED or PARTIAL
+report files nothing. -stage plan takes -disposition: raised when the operator had
 the gaps closed, later when they were deferred. -stage implement takes -task,
 the dispatch's task ids ("2+3"). At 100 pass neither -gap nor -tag: the estimate is kept as a plain 100%, outside the review list. A filed estimate is always "to review": its
 review status is set on the Confidence dashboard, never here. An unreachable

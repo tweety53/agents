@@ -137,3 +137,19 @@ func TestConfidenceRecordUsesTheChangesProject(t *testing.T) {
 		t.Fatalf("exit %d, posted %q, stderr %s", code, posted, stderr)
 	}
 }
+
+// TestConfidenceUsageStatesWhatAGapNames: the usage an implementer reads before filing says a gap names a
+// missing pipeline capability, never a particular thing, and that a red guard, a flagged row or a BLOCKED
+// group files nothing.
+func TestConfidenceUsageStatesWhatAGapNames(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{
+		"gap names a missing\npipeline capability, never a particular thing",
+		"a frame, a row, a plan line",
+		"files nothing",
+	} {
+		if !strings.Contains(confidenceUsage, want) {
+			t.Errorf("confidenceUsage lacks %q", want)
+		}
+	}
+}
