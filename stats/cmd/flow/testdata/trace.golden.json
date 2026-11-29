@@ -22,7 +22,7 @@
 {"name":"operator-asked operator-1","cat":"dispatch","ph":"X","ts":10000000,"dur":80000000,"pid":1,"tid":4,"args":{"agentId":"a1","humanMs":0,"llmMs":60000,"outcome":"done","toolMs":10000,"toolMsBy":{"Bash git":5000,"Bash go":4000,"Read":1000}}},
 {"name":"Bash: go test ./...","cat":"tool","ph":"X","ts":20000000,"dur":5000000,"pid":1,"tid":5,"args":{"command":"go test ./..."}},
 {"name":"Read: /a/b.go","cat":"tool","ph":"X","ts":20000000,"dur":1000000,"pid":1,"tid":6,"args":{"command":"/a/b.go"}},
-{"name":"Bash: git push","cat":"tool","ph":"X","ts":85000000,"dur":5000000,"pid":1,"tid":5,"args":{"command":"git push"}},
+{"name":"Bash: git push","cat":"tool","ph":"X","ts":85000000,"dur":5000000,"pid":1,"tid":5,"args":{"command":"git push","error":true}},
 {"name":"check-a","cat":"guard","ph":"X","ts":19500000,"dur":500000,"pid":1,"tid":7,"args":{"outcome":"clear"}},
 {"name":"lint","cat":"verify","ph":"X","ts":100000000,"dur":30000000,"pid":1,"tid":8,"args":{"outcome":"exit 0"}}
 ]}

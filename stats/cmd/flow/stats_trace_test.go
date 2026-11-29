@@ -37,7 +37,7 @@ const traceTranscriptFixture = `{"type":"assistant","timestamp":"2026-01-01T00:0
 {"type":"user","timestamp":"2026-01-01T00:00:21Z","message":{"content":[{"type":"tool_result","tool_use_id":"t2"}]}}
 {"type":"user","timestamp":"2026-01-01T00:00:25Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
 {"type":"assistant","timestamp":"2026-01-01T00:01:25Z","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"git push"}}]}}
-{"type":"user","timestamp":"2026-01-01T00:01:39Z","message":{"content":[{"type":"tool_result","tool_use_id":"t3"}]}}
+{"type":"user","timestamp":"2026-01-01T00:01:39Z","message":{"content":[{"type":"tool_result","tool_use_id":"t3","is_error":true}]}}
 {"type":"assistant","timestamp":"2026-01-01T00:01:35Z","message":{"content":[{"type":"tool_use","id":"t4","name":"Bash","input":{"command":"late"}}]}}
 {"type":"user","timestamp":"2026-01-01T00:01:36Z","message":{"content":[{"type":"tool_result","tool_use_id":"t4"}]}}
 `
