@@ -70,6 +70,9 @@ bringing it forward.
 
 ### Run 1 — the branch is not merged
 
+**Task-only captures are deleted before landing** (**A task-only capture**, step 8 of
+`skills/flow/visual-verify-verifier.md`), committed on the change branch before the guard below runs.
+
 **Check for unfinished work first — before the landing question and before any git action.**
 `flow-guard check-unfinished-work <worktree> <change-name> [canonical-worktree] [<worktree>=<merge-base>]...` prints one verdict line and
 exits 0 whenever it reached a verdict. It exits 2 with **no** verdict line when it cannot read the

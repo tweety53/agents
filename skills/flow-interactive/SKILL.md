@@ -376,7 +376,8 @@ A decider or reviewer that cannot answer never blocks the request: `review-decid
 `primary`, plus `security` on a path match, and a reviewer that fails twice is recorded
 `flow record pass -change <name> -round <round> -note 'request <n>: <id> not run — <reason>'`.
 
-**5. Land** (under the landing grant). One call lands the request and marks `flow.land` around its
+**5. Land** (under the landing grant). Task-only captures are deleted and committed first
+(**A task-only capture**, step 8 of `skills/flow/visual-verify-verifier.md`). One call lands the request and marks `flow.land` around its
 push:
 
 ```bash

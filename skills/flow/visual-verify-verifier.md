@@ -52,7 +52,12 @@ reported BLOCKED, naming it.
    named for that functionality. A spec keeps only its functionality's important states — the empty
    screen, a partly filled one and a fully filled one, plus any state the change's acceptance names or
    whose frame `design.md` cites — and a state the change supersedes has its capture replaced or
-   deleted, with its `.mockups` and `.sources` lines, never kept beside the new one. **A capture
+   deleted, with its `.mockups` and `.sources` lines, never kept beside the new one. Those states are
+   the **base** set, the only captures that outlive the change. **A task-only capture** — any spec,
+   PNG or sidecar line taken only to check this change or one of its tasks (an intermediate state,
+   a per-task measure, a state outside the base set) — is temporary: the change's last commit before
+   it lands deletes it (spec, images and sidecar lines), at `/flow`'s integrate run 1 before the
+   landing question and at `/flow-interactive`'s step 5 before `flow interactive land`. **A capture
    spec carries a `<spec>.sources` sidecar** naming the source files its screen is made of, written
    or extended with the spec; `flow-guard affected-specs`'s header is canonical for its lines. Run
    `capture` with `<spec>` substituted for the spec's path.
