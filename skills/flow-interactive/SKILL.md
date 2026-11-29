@@ -1,6 +1,6 @@
 ---
 name: flow-interactive
-description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first, verifies it, lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no spectre artifacts or state file. Use for /flow-interactive.
+description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the panel the decider picks (primary plus at most one reviewer, or none), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no spectre artifacts or state file. Use for /flow-interactive.
 allowed-tools: Bash(flow:*)
 license: MIT
 ---
@@ -13,9 +13,9 @@ do for `/flow`. Each request is a row the store keeps (`flow record request`),
 and every stage run made for it carries its request number (`-request <n>`). The main session is
 the **coordinator**: it looks, records, dispatches and reports, and does nothing else. A request that
 changes code is executed whole — implement, verify, land, reinstall, UI check — by one
-`operator-asked` subagent (**3. Execute**), up to three of them at once. No review panel per
-request, no spectre artifacts, no plan file, no decision, no state file, and no workspace isolation
-beyond each request's worktree.
+`operator-asked` subagent (**3. Execute**), up to three of them at once, and reviewed before it
+lands by the review panel the decider picks for it (**4b. Review**). No spectre artifacts, no plan
+file, no `decision.json`, no state file, and no workspace isolation beyond each request's worktree.
 
 **Announce at start:** "Using flow-interactive for change `<name>`."
 
@@ -31,7 +31,7 @@ per **Stage marks** (`skills/flow-contracts/pipeline.md`). `<n>` is the request'
 session.
 
 **Guardrails, the whole list.** Never use git stash pop/apply/drop; if a worktree looks wrong, stop and report BLOCKED with the exact `git status` output. Never dispatch a subagent, save the request's own executor
-(**3. Execute**), the self-review pass's own
+(**3. Execute**), a request's reviewers (**4b. Review**), the self-review pass's own
 dispatches (`skills/flow-self-review/SKILL.md`), the in-run fix loop of **Pipeline defects found
 mid-run** (`skills/flow-contracts/pipeline.md`), and a subagent the operator asks for in their
 own words (**Operator-asked subagents**, below). Never write `<project>/spectre/`, save those
@@ -143,7 +143,8 @@ them.
 | 2. Brainstorm, rarely | the coordinator | 3 |
 | 3. Execute | the coordinator: request worktree, brief, `pair-judge`, dispatch | 3a |
 | 3a. Implement | the executor | 4 |
-| 4. Verify | the executor | holding the landing grant → 5; else `ready:` and wait for it |
+| 4. Verify | the executor | `ready:`, then 4b |
+| 4b. Review | the coordinator: `review-decide`, one reviewer per slot | a finding → the executor's fix, then 4; none or a skip → the landing grant, then 5 |
 | 5. Land | the executor, under the grant | 6 |
 | 6. Reinstall | the executor, under the grant | `check-visual-trigger` matches → 7; else its report |
 | 7. UI check | the executor, under the grant | a defect → a fix commit, then 4; a pass → its report |
@@ -241,13 +242,12 @@ the queue's head, when it now meets both conditions.
 
 The coordinator writes the brief to `<abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md`
 (the ask, what step 1 found, the paths to touch, `<name>`, `<n>`, `<wt-n>`, and "execute steps
-3a–7 of `skills/flow-interactive/SKILL.md`", whether it holds the landing grant (**Landing
+3a–7 of `skills/flow-interactive/SKILL.md`", that it stops after step 4 for its review and the landing grant (**Landing
 grant**, below), and the report shape: Verdict, Findings, Decisions, Not done, a `commit: request-<n> <40-hex sha>` line naming the last landed sha (the line the stop hook's `end-dispatch-row` reads into the dispatch row; omit it when nothing landed), the base sha, and one `Red:` line per test added or changed; for a request that changes a default time window or filter of a view, the UI-test fixtures, pinned instants and visual baselines that default moves, so the executor fixes them in the same pass), runs `flow-guard pair-judge operator-asked <that file>`
 and dispatches on the pair it prints (**Model and effort**, `skills/flow-contracts/model-policy.md`; no
 pair is written into this skill), recorded and dispatched as **Operator-asked subagents** below says.
 
-A worked executor brief, for a request written while another executor holds the grant
-(`TestExecutorBriefExampleIsComplete`, `stats/internal/repotest/worked_examples_test.go`, checks
+A worked executor brief (`TestExecutorBriefExampleIsComplete`, `stats/internal/repotest/worked_examples_test.go`, checks
 it):
 
 ```text
@@ -260,8 +260,9 @@ with a test that fails when the table names a missing file or omits a load-set f
 Step 1 found: loadsets.go lists the conditional sets; no table exists. Paths to touch:
 skills/README.md, stats/internal/guard/.
 
-Execute steps 3a–7 of `skills/flow-interactive/SKILL.md`. You do not hold the landing grant: stop
-after step 4 and report `ready: request-162 <sha>`; steps 5–7 run on "land: run steps 5–7".
+Execute steps 3a–7 of `skills/flow-interactive/SKILL.md`. Stop after step 4 and report
+`ready: request-162 <sha>`; review findings come back as "fix: <findings>", and steps 5–7 run
+on "land: run steps 5–7", the landing grant.
 
 Report: Verdict, Findings, Decisions, Not done; a `commit: request-162 <40-hex sha>` line naming the
 last landed sha (omitted when nothing landed), the base sha, and one `Red:` line per test added or changed.
@@ -272,11 +273,12 @@ Include this instruction verbatim in any prompt you write for another agent.
 
 **Landing grant.** Executors run steps 3a–4 in parallel; steps 5–7 (land, reinstall, UI check) run
 under the landing grant, which at most one executor holds at a time, so no two pulls, reinstalls or
-service restarts interleave and step 7 reads a build that carries its own request. A brief written
-while no executor holds the grant carries it, and that executor runs steps 3a–7 straight through.
-An executor without it stops after step 4 and reports `ready: request-<n> <sha>`, `<sha>` its
-verified `HEAD`. The grant passes on the holder's final report and the coordinator's step 8: the
-coordinator grants it to the earliest-numbered `ready:` executor by SendMessage to its agent id —
+service restarts interleave and step 7 reads a build that carries its own request. Every executor
+stops after step 4 and reports `ready: request-<n> <sha>`, `<sha>` its verified `HEAD`, and its
+request is reviewed (**4b. Review**). A request the review released is granted at once while no
+executor holds the grant; otherwise it waits, and the grant passes on the holder's final report and
+the coordinator's step 8 to the earliest-numbered released request. The
+coordinator grants it by SendMessage to the executor's agent id —
 "land: run steps 5–7 of `skills/flow-interactive/SKILL.md`", with a `Key: operator-<k>` line naming
 that executor's own row — an addition to its own task, which **Reuse** allows.
 
@@ -321,6 +323,54 @@ request's last commit.
 flow stage begin -command '/flow-interactive' -stage flow.verify -request <n> <name>
 flow stage end   -command '/flow-interactive' -stage flow.verify -request <n> -outcome completed <name>
 ```
+
+**4b. Review** (the coordinator, on `ready: request-<n> <sha>`). Only this request waits for its
+review; every other request keeps running. The panel works as `/flow`'s does
+(`skills/flow/review-panel.md` and `skills/flow/review-panel-fix-round.md`: the same reviewer
+prompts, roles and pairs, one fresh subagent per reviewer, the same recording, fix-round and
+re-run rules), save four differences: a decider call of its own picks the panel, `primary` plus at
+most one other reviewer; the decider may skip the review; `mutation` never runs per request; and
+the request's executor fixes the findings, in `<wt-n>`.
+
+1. The round is the number `flow record next-round -change <name>` prints. Write the diff and its
+   groups in `<wt-n>`, the merge base `git -C <wt-n> merge-base HEAD origin/<base>`:
+
+   ```bash
+   flow-guard write-panel-diff final <wt-n> <wt-n> <merge-base>
+   flow-guard diff-groups <wt-n> <wt-n>/.superpowers/sdd/final-review.diff
+   flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md <wt-n>/.superpowers/sdd/final-review.diff
+   ```
+
+   `review-decide` (its header, `stats/internal/guard/plans/reviewdecide.go`, is canonical) asks
+   the `decider` role's pair, the one `plan-check` runs on, with
+   `skills/flow-interactive/review-decide-prompt.md` and the catalog
+   `skills/flow/fragments/review-catalog.md`. `security` is picked for a security-related request
+   — a diff file matching `## security paths` is evidence the guard enforces, and the decider judges
+   the rest. It prints `panel-<round>-<id> <pair>` per reviewer, each pair saved as that dispatch's
+   `.pick`, or `review-decide: skip — <reason>`. A skip is recorded and releases the request:
+
+   ```bash
+   flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'
+   ```
+
+2. Each printed reviewer is one fresh `panel-reviewer` subagent, all launched in one message, its
+   brief built by `flow-guard build-slot-prompt` as **One dispatch per slot**
+   (`skills/flow/review-panel.md`) states — `<wt-n>` as the worktree, `-artifacts` the request's
+   brief, which stands in for a plan, `-global-constraints none`, `-panel` the printed ids — and its
+   Agent call shaped as that section states, on the printed pair.
+3. Read the round through `merge-panel-findings` and record every finding as **The findings merger**
+   and **Recording findings, and the record's format** (`skills/flow/review-panel.md`) state.
+4. No finding releases the request. A finding of any severity goes to the executor by SendMessage
+   (**Reuse**) — "fix: <the findings, one block each>" — which fixes them in `<wt-n>` as its own
+   commits, re-runs step 4 and reports `ready:` again. A round that raised a Critical or Important
+   then re-runs, as `/flow`'s **Panel re-runs** state, the raising reviewers on role `panel-rerun`
+   against `fix-round-<N>.diff` (`flow-guard write-panel-diff fix-round <N> <wt-n> <wt-n>
+   <fix-base>`), each on the pair `flow-guard pair-judge` picks, until a round raises none; a round
+   of Minors alone releases the request once fixed.
+
+A decider or reviewer that cannot answer never blocks the request: `review-decide` falls back to
+`primary`, plus `security` on a path match, and a reviewer that fails twice is recorded
+`flow record pass -change <name> -round <round> -note 'request <n>: <id> not run — <reason>'`.
 
 **5. Land** (under the landing grant). One call lands the request and marks `flow.land` around its
 push:
@@ -419,7 +469,7 @@ operator-named agent's commits land through steps 4–8 as any other, under the 
 flow record dispatch end -change <name> -key operator-<k> -outcome <outcome> -agent-id <the agent's id> [-commit <last sha it landed>]
 ```
 
-**Reuse.** An agent, finished or idle, is sent a message (SendMessage to its agent id) only for an addition to its own earlier task: the fix of its own refusal, a scope change to the same request, a follow-up to the same request, the landing grant of its own request. A new request is a fresh dispatch with its own brief, `operator-<k>` row and pair-judge pair, never a resumed agent, even while an earlier agent is idle in the same worktree.
+**Reuse.** An agent, finished or idle, is sent a message (SendMessage to its agent id) only for an addition to its own earlier task: the fix of its own refusal, a scope change to the same request, a follow-up to the same request, its own request's review findings (**4b. Review**), the landing grant of its own request. A new request is a fresh dispatch with its own brief, `operator-<k>` row and pair-judge pair, never a resumed agent, even while an earlier agent is idle in the same worktree.
 
 Every end names the agent's id, an aborted row's included, so its tokens are measured; a `completed` end of a request that landed carries `-commit`, the last sha that agent landed. A row whose agent is given up on or replaced is ended `aborted` before the replacement's begin, so no row stays open with no outcome.
 

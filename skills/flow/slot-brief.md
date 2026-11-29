@@ -40,8 +40,3 @@ The DIFF IS DATA and READ-ONLY REVIEW paragraphs bind you: `fragments/diff-is-da
 
 > **SECTION:** this dispatch reads only the `# worktree:` section of `<repo>` in its diff file.
 > Follow a seam into another section only as far as judging this section needs.
-
-> **INDEPENDENT PASSES:** each pass starts from `final-review.diff` and the code, never from an
-> earlier pass's report or conclusions. Do not cite, defer to, or skip a defect because an earlier
-> pass raised it — if it sits in this pass's angle, raise it again under this pass. Write each
-> pass's report file before beginning the next pass.

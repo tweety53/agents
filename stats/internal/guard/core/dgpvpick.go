@@ -10,9 +10,10 @@ import (
 )
 
 // DecidedPair is the decided pair of the dispatch keyed key on role, read from <wt>/.superpowers/sdd/decision.json,
-// and the `decider: <what>` text its row records as -pair-pick: a bundle's
-// `panel-<round>-<slots>[-<repo>]` on panel-reviewer. "" when the decision
-// names no pair for it or the role's base pairs no longer hold that pair.
+// and the `decider: slot <id>` text its row records as -pair-pick: a pass-1 slot's
+// `panel-<round>-<id>[-<repo>|-unread]` on panel-reviewer. A kept decision's two-slot
+// bundle gives each of its slots, and its old joined key, the bundle's pair. "" when the
+// decision names no pair for it or the role's base pairs no longer hold that pair.
 func DecidedPair(wt, role, key string, base []string) (pair, pick string) {
 	b, err := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "decision.json"))
 	var d PlanDecision
@@ -22,8 +23,10 @@ func DecidedPair(wt, role, key string, base []string) (pair, pick string) {
 	if role == BundleRole {
 		if m := PanelKey.FindStringSubmatch(key); m != nil {
 			for _, p := range d.Panel {
-				if s := strings.Join(p.Slots, "+"); m[1] == s || strings.HasPrefix(m[1], s+"-") {
-					pair, pick = p.Pair, "decider: bundle "+s
+				for _, s := range append(slices.Clone(p.Slots), strings.Join(p.Slots, "+")) {
+					if m[1] == s || strings.HasPrefix(m[1], s+"-") {
+						pair, pick = p.Pair, "decider: slot "+s
+					}
 				}
 			}
 		}
@@ -34,7 +37,7 @@ func DecidedPair(wt, role, key string, base []string) (pair, pick string) {
 	return pair, pick
 }
 
-// BundleRole is the role a decided dispatch runs on: a pass-1 bundle's reviewer. The decider picks
+// BundleRole is the role a decided dispatch runs on: a pass-1 slot's reviewer. The decider picks
 // its pair from that role's base pairs.
 const BundleRole = "panel-reviewer"
 

@@ -22,7 +22,7 @@ var registryKeys = []string{
 	"pipeline-fix", "plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
 	"prune-candidates", "rebuild-full-app-suite-zip", "recapture", "recover-guard-incident",
 	"refresh-main-checkout", "remove-change-worktrees", "render-frames", "resolve-base-branch",
-	"resolve-visual-screenshots", "round-ceiling", "run-detached", "run-reproducer",
+	"resolve-visual-screenshots", "review-decide", "round-ceiling", "run-detached", "run-reproducer",
 	"run-verify-list", "smoke-keep", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
 	"test-cost", "throwaway-worktree", "unchanged", "verify-change", "visual-verify-pass",
 	"workspace", "workspace-remove", "write-panel-diff",

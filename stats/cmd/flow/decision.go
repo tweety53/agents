@@ -17,9 +17,9 @@ file (skills/flow/decider-prompt.md). It reads only the file: no store, no
 network. -session-model is accepted and ignored.
 
 Exit codes: 0 printed; 2 usage error, an unreadable file, or a body that is
-not a decision: groups empty or a group without tasks, a panel bundle of
-other than one or two slots, or visual.verify not one of required, skipped,
-not configured.
+not a decision: groups empty or a group without tasks, a panel entry of
+other than one slot (or two, a bundle a kept decision carries), or
+visual.verify not one of required, skipped, not configured.
 `
 
 // runDecision implements `flow decision render`. Rendering is a pure
@@ -94,7 +94,8 @@ var dVisualVerify = map[string]bool{"required": true, "skipped": true, "not conf
 
 // parseDecision decodes body and checks only what a consumer reads: every
 // group names its tasks (an implementer dispatch per group), every panel
-// bundle is one or two slots (a reviewer dispatch per bundle), and
+// entry is one slot (a reviewer dispatch per slot) or a kept decision's
+// two-slot bundle, and
 // visual.verify is one of its three words.
 func parseDecision(body []byte) (dDecision, error) {
 	var d dDecision

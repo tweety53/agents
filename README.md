@@ -98,8 +98,9 @@ flowchart TD
   the conversation, which also decides how the work is split and reviewed.
   [Planning](docs/planning.md)
 - **A review panel on every change.** Seven reviewers (primary, principles, test-sanity,
-  performance, failure-modes, mutation, security), each with one job; the plan review bundles them
-  and puts a reviewer the change gives little to read on the cheapest model.
+  performance, failure-modes, security, mutation), each with one job and its own fresh agent; the
+  plan review picks the ones the change gives something to read, and `/flow-interactive` reviews
+  each request with `primary` plus at most one more.
   [Review panel](docs/review-panel.md)
 - **Every agent has a role, and each role its own models.** You list the model and effort pairs a
   role may run on; a small judge call picks one for each task, so cheap work runs on a cheap model.
@@ -123,14 +124,14 @@ flowchart TD
   tests it and carries on instead of stopping to ask.
   [Self-review](docs/self-review.md#fixes-made-mid-run)
 - **A conversational mode.** `/flow-interactive` takes a stream of requests; each is implemented,
-  checked and landed on its own by one subagent in its own worktree, up to three at once.
+  checked, reviewed and landed on its own by one subagent in its own worktree, up to three at once.
   [/flow-interactive](docs/flow-interactive.md)
 
 ## How a /flow-interactive session flows
 
 Same colours. The session you talk to is the coordinator; each code request goes to one executor
-subagent in its own worktree, up to three at once, and steps 5–7 run under a landing grant one
-executor holds at a time.
+subagent in its own worktree, up to three at once; the coordinator reviews each one before it lands,
+and steps 5–7 run under a landing grant one executor holds at a time.
 
 ```mermaid
 flowchart TD
@@ -141,8 +142,11 @@ flowchart TD
     bs{{"2 · Brainstorm, rarely"}}:::you
     exec["3 · Execute<br/>request worktree + brief"]:::agent
     impl["3a · Implement<br/>test-first"]:::agent
-    ver["4 · Lint + targeted tests"]:::guard
-    grant{"Holds the landing grant?"}:::guard
+    ver["4 · Lint + targeted tests<br/>ready:"]:::guard
+    rd["4b · review-decide (headless)<br/>skip, or primary + at most one"]:::head
+    rv["4b · Review<br/>one fresh reviewer per slot"]:::agent
+    fixr["Executor fixes the findings"]:::agent
+    grant{"Landing grant free?"}:::guard
     land["5 · Land<br/>merge and push"]:::guard
     rei["6 · Reinstall"]:::guard
     trig{"UI files changed?"}:::guard
@@ -161,8 +165,12 @@ flowchart TD
     look -- "no code · answered" --> endr
     exec --> impl --> ver
     ver -. red .-> impl
-    ver --> grant
-    grant -- "no · ready:, wait" --> grant
+    ver --> rd
+    rd -- skip --> grant
+    rd -- "panel" --> rv
+    rv -- "findings" --> fixr --> ver
+    rv -- "clean" --> grant
+    grant -- "no · wait" --> grant
     grant -- yes --> land --> rei --> trig
     trig -- yes --> ui --> endr
     trig -- no --> endr
@@ -206,7 +214,7 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`, `/flow-
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
 - **A plan check** (`flow-guard plan-check`) reads the plan cold and decides the implementer groups,
-  review panel, the pair each group and bundle runs on, and visual verification; nothing in a
+  review panel, the pair each reviewer runs on, and visual verification; nothing in a
   project configures them.
 
 Canonical: `skills/flow-contracts/pipeline.md` (state machine), `finish-contract-run1.md` and

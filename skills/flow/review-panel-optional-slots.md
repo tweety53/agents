@@ -1,13 +1,13 @@
 # Review panel — optional slots
 
-Loaded by `skills/flow/review-panel.md` only for a round that dispatches `mutation`, always a bundle alone. Every
+Loaded by `skills/flow/review-panel.md` only for a round that dispatches `mutation`. Every
 section name below without a path is a section of `skills/flow/review-panel.md`.
 
 ## The mutation slot's prompt
 
 The mutating
 role (`mutation`) works in its
-throwaway copy (**The throwaway worktree**, `skills/flow/review-panel-optional-slots.md`); every other bundle reads the shared
+throwaway copy (**The throwaway worktree**, `skills/flow/review-panel-optional-slots.md`); every other slot reads the shared
 `<worktree>`.
 
 **The mutation slot's brief also carries the MUTATION ENTRY CONTEXT paragraph**, the tests
@@ -33,7 +33,7 @@ not dispatched against that copy.
 Never symlink a shared `node_modules` into a copy: the copy's own `npm ci` installs one, and over a symlink it empties the shared directory — `<agents repo>/stats/Makefile` refuses to run it there.
 
 Dispatch each slot present in this round's panel **once**, its brief built by `flow-guard
-build-slot-prompt` (**Bundled dispatch**, `skills/flow/review-panel.md`) from the shared resolved set, never from a copy: its
+build-slot-prompt` (**One dispatch per slot**, `skills/flow/review-panel.md`) from the shared resolved set, never from a copy: its
 `-copies` names each copy, `<worktree>-<slot>-<round>`, as the repository path to mutate and test
 in, and its `-worktrees` never lists a worktree whose name already ends `-mutation-<round>`.
 Remove every copy unconditionally once that slot's dispatch closes — completed, aborted or the run stopped — with

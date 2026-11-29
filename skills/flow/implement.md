@@ -54,7 +54,7 @@ These nine rows are **every** Agent-tool dispatch the parent may make, across se
 | Site | Role | Key shape | Owning section |
 |---|---|---|---|
 | implementer, one per group; a fixer per fix | `implementer`; a fixer the role whose pair **Every fix is a fresh one-shot** names | `task-<ids>-implementer`, ids `+`-joined in plan order; a fixer's `task-<n>-implementer-recommit-<k>` or `full-suite-fix-<n>`; a resumed implementer's `task-<n>-implementer-resume-<k>` (**The immediate re-commit**, below) | section **4** below, **Every fix is a fresh one-shot** |
-| panel bundle, one per decided `panel` bundle | `panel-reviewer` on pass 1; `panel-rerun` for a re-run | `panel-<round>-<slot\|slot+slot>` | `skills/flow/review-panel.md`, **Bundled dispatch** |
+| panel reviewer, one per decided `panel` slot | `panel-reviewer` on pass 1; `panel-rerun` for a re-run | `panel-<round>-<slot>` | `skills/flow/review-panel.md`, **One dispatch per slot** |
 | panel-fix, one per chunk of at most 10 findings | `panel-fix` | `panel-fix-<round>[-<chunk>]` | `skills/flow/review-panel.md`, the fix step |
 | minor fix, one per round that raised only Minors | `minor-fix` | `panel-<round>-minor-fix` | `skills/flow/review-panel.md`, **Panel re-runs** |
 | fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/fix.md`, step 2 |
@@ -139,7 +139,7 @@ nothing exists below these rows.
 — three definitions, one per effort, each carrying `effort:` and no
 `model:`) carries a `tools:` allowlist that omits
 `Agent`** — the NO DELEGATION paragraph is backed by a capability the dispatched agent
-structurally does not have, not by prompt text alone. This covers the panel bundle
+structurally does not have, not by prompt text alone. This covers the panel reviewer
 and panel-fix rows. Every row takes the effort its role's pair names; the no-progress escalation of **Fewest operator actions** (`skills/flow-contracts/pipeline.md`) is the `no-progress-fixer` role's.
 
 **The return.** Once `await-rows` reports a dispatch's key `ENDED` (**Turn discipline**), read its verdict from its final
@@ -379,7 +379,7 @@ it fixes, and two lines before its REPORT FILE line: `Fix brief: <skill-dir>/fix
 Every fixer of every stage — this file's rows below, the review panel's chunks and Minors fix,
 `skills/flow/fix.md`'s verify fix — takes this one shape.
 
-**The parent runs the test list — never an implementer.** Once pass 1's bundles have launched
+**The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
 (**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries its
 visual tail (below), once the plan-last
 group — the group holding the plan's last task — has passed the guard, by its commit — the parent
@@ -401,7 +401,7 @@ instead (**A test-list defect joins the round**, `skills/flow/review-panel-fix-r
 agent, `Role: general` and `Key: triage-<n>`, `<n>` counting this run's triages from 1, its prompt the
 `failing:` line and the command's `full output:` path, its answer `defect` or `environment` with the
 evidence — a `defect` is then fixed as above, an `environment` cause ends the turn as **Inline verify**
-says, once every pass-1 bundle beside it has ended.
+says, once every pass-1 dispatch beside it has ended.
 
 After a fix the parent re-runs only what failed — a visual `verify` row narrowed as **Narrowed
 visual re-runs** states (`skills/flow/fix-visual.md`), any other failing test by name — and re-runs the

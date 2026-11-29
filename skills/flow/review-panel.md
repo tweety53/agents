@@ -2,9 +2,9 @@
 
 Loaded by `skills/flow/SKILL.md` immediately after `skills/flow/implement.md`'s `flow.implement`
 stage closes, on every implementation run — creating, resumed, or fix. Dispatches the panel: the
-`panel` bundles of this run's newest decision (`<abs-worktree>/.superpowers/sdd/decision.json`, per
-**Plan check**, `skills/flow/brainstorm.md`), each bundle one reviewer dispatch. This file owns
-dispatch: mapping each slot id to its prompt and spawning each bundle.
+`panel` slots of this run's newest decision (`<abs-worktree>/.superpowers/sdd/decision.json`, per
+**Plan check**, `skills/flow/brainstorm.md`), each slot one reviewer dispatch. This file owns
+dispatch: mapping each slot id to its prompt and spawning each slot's dispatch.
 
 ```bash
 flow stage begin -command '/flow' -stage flow.review <name>
@@ -15,7 +15,7 @@ flow stage begin -command '/flow' -stage flow.review <name>
 | Step | Action | Next |
 |---|---|---|
 | 1 | Check for an operator-named id, write the diff and its groups (`write-panel-diff`, `diff-groups`), resolve the placeholders (**The panel**) | 2 |
-| 2 | Build each bundle's brief (`build-slot-prompt`), launch the round's bundles, run the test list beside pass 1, `await-rows` (**Bundled dispatch**) | 3 |
+| 2 | Build each slot's brief (`build-slot-prompt`), launch the round's dispatches, run the test list beside pass 1, `await-rows` (**One dispatch per slot**) | 3 |
 | 3 | Read the round through `merge-panel-findings` (**The findings merger**) | 4 |
 | 4 | Record every finding and confirm every report (**Recording findings, and the record's format**) | a Critical or Important, or a test-list `defect` → 5; only Minors → the `minor-fix` dispatch, then 6; none → 6 |
 | 5 | The fix round (**Panel re-runs**, `skills/flow/review-panel-fix-round.md`) | its re-run round → 2 |
@@ -44,7 +44,7 @@ bare — so a red verdict cannot be laundered into green by the reader command.
 
 ## The panel
 
-Every slot id a `panel` bundle names maps to one prompt:
+Every slot id a `panel` entry names maps to one prompt:
 
 | id | Slot | Prompt |
 |---|------|---------------|
@@ -53,11 +53,8 @@ Every slot id a `panel` bundle names maps to one prompt:
 | `test-sanity` | **Test-sanity** — would each test the diff adds or changes fail if its behaviour broke | `test-sanity-reviewer-prompt.md` |
 | `performance` | **Performance** — call and query cost: repeats, second instance, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend | `performance-reviewer-prompt.md` |
 | `failure-modes` | **Failure-modes** — error return, timeout, partial write, concurrent re-entry | `failure-modes-reviewer-prompt.md` |
-| `security` | **Security** — injection, authorisation, secrets, trust boundary; added to every panel by `flow-guard plan-check`, never picked by the decider — pairless when a task's `**Files:**` matches the project's `## security paths`, on the panel-reviewer role's cheapest base pair otherwise | `security-reviewer-prompt.md` |
+| `security` | **Security** — injection, authorisation, secrets, trust boundary; picked by the decider for a security-related change, and added pairless by `flow-guard plan-check` when a task's `**Files:**` matches the project's `## security paths` and the decider left it out | `security-reviewer-prompt.md` |
 | `mutation` | **Mutation** — sabotage-proofing | **The mutation-testing brief** (`skills/flow/review-panel-optional-slots.md`), own throwaway worktree copy per repository (see **The throwaway worktree**, `skills/flow/review-panel-optional-slots.md`) |
-
-A role a bundle drops leaves the bundle dispatching the roles it still names, and a bundle left
-naming none is not dispatched.
 
 **A subagent-facing file is passed by absolute path, never read into this context.** This repository's
 `primary-reviewer-prompt.md` (Primary), `principles-reviewer-prompt.md` and
@@ -90,7 +87,7 @@ slots were added this way and why (the operator's own words) with `flow record p
 
 **Model and effort belong to the dispatch's role, not the slot**: every pass-1 panel dispatch runs
 on role `panel-reviewer`, and every fix-round re-run on role `panel-rerun`
-(**Panel re-runs**) — a pass-1 bundle on its decided `pair`, any other dispatch on the pair
+(**Panel re-runs**) — a pass-1 slot on its decided `pair`, any other dispatch on the pair
 `flow-guard pair-judge` picks for it (**Model and effort**,
 `skills/flow-contracts/model-policy.md`) — the dispatch's `subagent_type` is the pair's agent type, the
 model passed explicitly as the Agent tool's own `model` parameter — and both `model` and `-effort`
@@ -101,9 +98,9 @@ dispatches `mutation` — it carries the mutation slot's prompt, **The mutation-
 
 **A panel runs as decided.** No slot outside the decided panel is ever added by diff
 size, touched area, or any other automatic trigger: beyond the decided panel, anything reaches the
-panel only through an explicit per-run operator instruction, for that run only. Every catalog slot
-and `security` is in every decided panel; `plan-check` puts a slot the change gives nothing to
-read on the cheapest pair, and nothing here reduces the panel.
+panel only through an explicit per-run operator instruction, for that run only. The decider picks
+the slots the change gives something to read (`skills/flow/fragments/review-catalog.md`), and
+nothing here reduces the panel.
 
 Write `<abs-worktree>/.superpowers/sdd/final-review.diff` (the canonical worktree's) and its
 `[TOUCHED_FILES]` list once per round from **every** worktree in the change's resolved set
@@ -128,42 +125,31 @@ counts. `build-slot-prompt` names that file in every slot prompt for that diff.
 Its header (`stats/internal/guard/plans/writepaneldiff.go`) is canonical for both files' shape. Exit 0
 prints the two paths; exit 2 — it cannot answer, and nothing was written — stops the run with its
 stderr. Then dispatch the round's
-`panel` bundles in the canonical worktree, each reading the whole combined file; a role is
-never dispatched once per worktree: one pass reads every worktree's section, so a seam between two repositories is in one pass's view. **Bundled dispatch** below states how a round's roles ride
-those dispatches.
+`panel` slots in the canonical worktree, each reading the whole combined file; a role is
+never dispatched once per worktree: one pass reads every worktree's section, so a seam between two repositories is in one pass's view.
 
-**Pass 1 runs beside the test list.** The message that launches pass 1's bundles is followed, in the
+**Pass 1 runs beside the test list.** The message that launches pass 1's dispatches is followed, in the
 same turn, by the parent's test-list run (**The parent runs the test list**, `skills/flow/implement.md`),
-then by `await-rows` on the bundles. Both read the committed HEAD and neither writes the tree: a slot
+then by `await-rows` on them. Both read the committed HEAD and neither writes the tree: a slot
 writes under `<abs-worktree>/.superpowers/sdd/` and its reproducers under `mktemp -d`, and the list
 writes its green files into the git directory. Three orders stay:
 
 - **A list that carries its visual tail** (`skills/flow/visual-verify.md`) runs before pass 1, as
   `skills/flow/implement.md` states, because a slot's target-specific reproducer drives the same
   stack its captures read.
-- **The `mutation` bundle launches once the list has returned**, so its builds in its throwaway copy
+- **The `mutation` dispatch launches once the list has returned**, so its builds in its throwaway copy
   never run beside the list's.
-- **Nothing writes the tree** — no fixer, no Minors fix — until every pass-1 bundle has ended and the
+- **Nothing writes the tree** — no fixer, no Minors fix — until every pass-1 dispatch has ended and the
   list has returned; a `defect` the list names is fixed in the round's fix (**A test-list defect
   joins the round**, `skills/flow/review-panel-fix-round.md`).
 
-### Bundled dispatch
+### One dispatch per slot
 
-Before dispatching any panel round,
-re-check the decision's `panel` bundles.
-
-**No reviewer dispatch carries more than two roles** — pass 1, a re-run, or an added id.
-
-**Each `panel` bundle is one dispatch**, one **PASS `<id>`** section per role in the
-bundle's order — findings still recorded per role. **The one-per-role
-shape — one dispatch per role — is the explicit fallback, taken when a bundled dispatch's findings
-need separation** — a finding the bundle cannot attribute to its role, or a bundled read that must
-separate to hold review quality — and recorded with `flow record pass -round <round>` naming why.
-
-**One `dispatches` row per bundle** — the same `flow record dispatch begin`/`end` pair below, with
-`-slot` the bundle's roles `+`-joined in the bundle's order (`primary+principles`) and
-`-model`/`-effort` the bundle's role's pair. Every finding still records its own single role in `-slot`, with the
-bundle's `-dispatch-seq`.
+**Every reviewer runs alone, in its own fresh subagent** — pass 1, a re-run, or an added id: one
+dispatch per slot, one **PASS `<id>`** section in its brief, one `dispatches` row with `-slot` the
+slot's id, its findings recorded under that id with the dispatch's `-dispatch-seq`. A kept
+`decision.json` whose `panel` entry still joins two slots (a bundle) is dispatched one slot per
+dispatch, each on the bundle's `pair`.
 
 An incident a round's slot caused is saved as **4. Execute (SDD + TDD)** saves one
 (`skills/flow/implement.md`).
@@ -172,7 +158,7 @@ An incident a round's slot caused is saved as **4. Execute (SDD + TDD)** saves o
 written** — one call per dispatch, a one-role dispatch included:
 
 ```bash
-flow-guard build-slot-prompt <skill-dir> <abs-worktree> <round> <id[+id]> -diff <path> [-artifacts <p,…>] \
+flow-guard build-slot-prompt <skill-dir> <abs-worktree> <round> <id> -diff <path> [-artifacts <p,…>] \
   [-standards <p,…>] [-global-constraints <path|none>] [-worktrees <p,…>] [-repo <repo> | -unread <repo,…>] [-fix-report <p,…>] \
   -panel <slot,…> [-copies <p,…> -tests <p,…>]
 ```
@@ -181,13 +167,12 @@ Its flags carry the values of the placeholder table above, `-worktrees` the reso
 only on one repository's dispatch of a multi-repository panel, and `-fix-report` the `<fix report>`
 path(s) on a fix round, and `-panel` every slot the round runs, so a slot takes up the angle of one
 the round omits; `-unread` the sections of a same-round re-dispatch (**The findings merger**), and on the `mutation` dispatch `-copies` its throwaway copies, `<worktree>-mutation-<round>` per repository, and `-tests` every test the plan's `**Tests:**` fields name and every test file in the touched-files list. Its header (`stats/internal/guard/plans/buildslotprompt.go`) is canonical for the
-file it writes, `<canon>/.superpowers/sdd/slot-prompt-<round>-<ids>[-<repo>].md`, whose path it
+file it writes, `<canon>/.superpowers/sdd/slot-prompt-<round>-<id>[-<repo>].md`, whose path it
 prints; exit 2 names a missing value, or a missing `<diff minus .diff>.groups.md` beside the `-diff` file (the `diff-groups` call above, which every diff — `late-fix.diff` and a fix round's `fix-round-N.diff` included — needs first), and writes nothing.
 
-The Agent call's description is `panel-<round>-<slots>[-<repo>]` and its prompt opens `Role: panel-reviewer` (`Role: panel-rerun` on a fix round). Its prompt carries only that Role line
+The Agent call's description is `panel-<round>-<id>[-<repo>]` and its prompt opens `Role: panel-reviewer` (`Role: panel-rerun` on a fix round). Its prompt carries only that Role line
 (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`), the baseline
-pointer, `read <the assembled path> in full first — it is your brief`, and each role's REPORT FILE path — so a slot that answers without reading its brief still owes its file. The return message carries one findings summary per role under a heading naming the
-role; the parent records each finding under that role.
+pointer, `read <the assembled path> in full first — it is your brief`, and its REPORT FILE path — so a slot that answers without reading its brief still owes its file. The parent records each finding of the return message under the slot's role.
 
 **A defect raised by several roles is recorded per role and fixed once.** Findings from different
 roles in the same round that cite the same `file:line` and name the same root cause are one
@@ -202,27 +187,21 @@ location or in root cause are never folded, however alike their prose, and neith
 `-supersedes` names a row of an earlier round: that is the same defect re-raised by a later fix
 round, and its own role re-runs on it.
 
-**A finding recorded under a joined slot that a per-role re-run must cover is withdrawn with the chain named, and re-recorded under each raising role.** The joined row's `-slot` names the bundle and no single role, so a fix round's slot coverage (**Panel re-runs**, `skills/flow/review-panel-fix-round.md`) has no row it can close. Withdraw it — `flow record status -change <name> -ref F<n> -status 'withdrawn <reason>'`, the reason naming the chain: the joined row it leaves and the per-role re-run that needs single-role rows — then record the defect once per raising role, `flow record finding` under each role's own single-role `-slot` with the bundle's `-dispatch-seq`.
-
-**Re-runs are re-grouped by the same bundles**, carrying only the roles re-running this round — a
-bundle whose other members are clean dispatches with its re-running members only; the one-per-role fallback above separates them one per role when the
-bundled findings need separation (**Panel re-runs**).
-
 **Every slot's dispatch is recorded** — on claude-code by the hooks alone, which begin each row at
 launch and end it when its agent stops (**Dispatch sites — the parent's closed list**,
 `skills/flow/implement.md`); on any other harness by the parent, with this pair:
 
 ```bash
-flow record dispatch begin -change <name> -role panel-reviewer -slot <slot|slot+slot> -model <m> -effort <e> \
-  -key panel-<round>-<slot|slot+slot>
-flow record dispatch end -change <name> -key panel-<round>-<slot|slot+slot> \
+flow record dispatch begin -change <name> -role panel-reviewer -slot <slot> -model <m> -effort <e> \
+  -key panel-<round>-<slot>
+flow record dispatch end -change <name> -key panel-<round>-<slot> \
   -outcome completed \
   [-ended-at "$(date -u -r <report-file> +%Y-%m-%dT%H:%M:%SZ)"]
 ```
 
 Every dispatch of the round is launched in one message; the round's wait is `flow-guard await-rows` on the round's keys (the turn discipline of **4. Execute
 (SDD + TDD)**, `skills/flow/implement.md`).
-A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`; a bundled dispatch's `<report-file>` is the newest of its slots' reports.
+A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`.
 
 **A live check's before figures are measured before the round's launch:** when
 `design.md`'s `## Live check` names something to exercise, the parent measures each before figure
@@ -289,7 +268,7 @@ role is `not run`.
 **The guard judges nothing.** Whether each finding stands, the fold of a defect raised by several
 roles, every `flow record finding`, `status` and `incident` call, the fix and every re-run decision
 stay the parent's. A `duplicate:` line is a candidate fold the parent confirms or rejects under
-**Bundled dispatch**'s several-roles rule.
+**One dispatch per slot**'s several-roles rule.
 
 ### Principles
 

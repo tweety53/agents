@@ -233,7 +233,7 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 
 > one pass reads every worktree's section, so a seam between two repositories is in one pass's view.
 
-### review-panel.md — Bundled dispatch
+### review-panel.md — One dispatch per slot
 
 > A one-role dispatch is unchanged from today.
 
@@ -646,7 +646,7 @@ The `flow-<effort>` definitions are this repository's own, whose `tools:` allowl
 
 The first line is the file's own answer to the reviewer who reads it as anything narrower: it is a plain working-tree diff against the merge base, so work still unstaged or uncommitted is already in it.
 
-### review-panel.md — Bundled dispatch
+### review-panel.md — One dispatch per slot
 
 The same plan-tree discipline rides every round, re-run rounds included: the since-deleted `panel-round-begins` takes the round's snapshot itself, to `<abs-worktree>/.superpowers/sdd/plan-snapshot-panel-<round>.txt`, overwriting a file an earlier invocation left, pass 1's `mutation+failure-modes` call keeping the round's — never by hand — and the round's `panel-<round>-merger` row's end runs the since-deleted `check-plan-unchanged` verify` against that file before any finding is recorded, refusing the end on exit 1 or 2 or a missing file — the slots read those artifacts, and a flight that changed them has invalidated the reviews that flew.
 
@@ -928,7 +928,12 @@ rule is **Work end to end — stop only to plan or to test by hand** (`rules/wor
 
 ### review-panel.md — hand-assembled briefs and no docs-only guard
 
-- *`render-slot-prompt` and `check-panel-docs-only` deleted* — a brief is a few blockquotes and a template body the parent already holds, so a rendering guard with its own placeholder and block-extraction contract cost more to keep than the copy it saved; the docs-only reduction moved into `plan-check`, which decides a documentation-only change's panel before any round runs — every reviewer but `primary` on the cheapest pair — so no round re-classifies the branch.
+- *`render-slot-prompt` and `check-panel-docs-only` deleted* — a brief is a few blockquotes and a template body the parent already holds, so a rendering guard with its own placeholder and block-extraction contract cost more to keep than the copy it saved; the docs-only reduction moved into `plan-check`, which decides a documentation-only change's panel before any round runs — `primary` alone — so no round re-classifies the branch.
+
+### review-panel.md — One dispatch per slot, a picked panel
+
+- *Two-slot bundles and the every-slot panel removed* — a bundled reviewer splits its attention between two angles and its findings need attributing back to a role; a reviewer given nothing to read in the change still costs a dispatch. Each picked reviewer now runs alone on its own pair, and the decider picks only the reviewers the change gives something to read.
+- *`security` by judgment, with the path match as evidence* — a path list alone misses a security-related change outside it and runs the reviewer on every change when it is always on; the decider judges, and a `## security paths` match still adds it mechanically.
 
 ### implementer-brief.md — CONFIDENCE ONCE GREEN, brainstorm-planner.md — full-page captures
 

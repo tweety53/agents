@@ -31,7 +31,7 @@ answered `defect` included — pass 1's round takes the fix an Important takes, 
 raised one: the `failing:` lines and `full output:` paths ride a fix chunk's `FIX INPUT:` beside its
 findings, in a chunk of their own where the round has none, and no `full-suite-fix-<n>` goes out.
 **The round re-checks both**: the list re-runs after the fix as **The parent runs the test list**
-(`skills/flow/implement.md`) states, and passes before any re-run bundle is dispatched; and
+(`skills/flow/implement.md`) states, and passes before any re-run is dispatched; and
 `primary` re-runs on the round's `fix-round-N.diff`, whether or not it raised a finding, since no
 slot read the code that fix wrote.
 
@@ -51,7 +51,7 @@ Critical, Important or Minor alike.** Then:
 
 - **a slot re-runs when it raised a finding the round touched — Critical, Important or Minor
   alike**, a row linked by `-supersedes` to another
-  role's row of the same round counting as that other role's (**Bundled dispatch**, `skills/flow/review-panel.md`). **A fix round is never exempt from being itself reviewed**: the
+  role's row of the same round counting as that other role's (**One dispatch per slot**, `skills/flow/review-panel.md`). **A fix round is never exempt from being itself reviewed**: the
   fix for one finding can introduce the very class it fixed, no per-file or per-test check
   catches that, and nothing substitutes for the re-run its fixes name — for every role but
   Mutation, below. A slot that raised nothing keeps the result it has;
@@ -63,17 +63,16 @@ Critical, Important or Minor alike.** Then:
   delta is empty in every worktree is not dispatched**;
 - **a slot the operator has not named for this run is never added here** — that addition happens
   only through the explicit-request check **The panel** states, at the start of any round;
-- **the round's re-running roles are dispatched on role `panel-rerun`** in the bundles of
-  **Bundled dispatch** (`skills/flow/review-panel.md`), each dispatch's pair
-  from `flow-guard pair-judge` — one **PASS** section
-  per role. **Each role's re-run is
+- **the round's re-running roles are dispatched on role `panel-rerun`**, one dispatch per role
+  (**One dispatch per slot**, `skills/flow/review-panel.md`), each dispatch's pair
+  from `flow-guard pair-judge`. **Each role's re-run is
   targeted at what that role raised and nothing else**: it reads the round's `fix-round-N.diff` plus the sites of its own open
   findings, each opened at its recorded `file:line` in the current tree, and its PASS section lists
   those `F<n>` rows verbatim, states that it is re-reviewing their fix, and names that diff path.
   Its verdict is per listed finding — fixed, or not fixed — plus any
   defect the fix diff itself introduces at those sites.
   Each
-  `-model`/`-effort` recorded is the rerun pair (**Bundled dispatch**).
+  `-model`/`-effort` recorded is the rerun pair.
 
 **A fix-round re-run reviews the fix, never the branch** — and no pass after pass 1 re-reads the
 whole branch; the paragraph below is the one statement of a re-run's read scope. Every re-running slot's dispatch prompt,

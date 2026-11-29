@@ -750,7 +750,7 @@ func TestEnforceAgentBaselineHookTakesTheDecidedPair(t *testing.T) {
 		name, role, key, want string
 	}{
 		{"implementer owes the judge", "implementer", "task-1+3-implementer", ""},
-		{"decided bundle", "panel-reviewer", "panel-2-primary", " -pair-pick decider: bundle primary"},
+		{"decided slot", "panel-reviewer", "panel-2-primary", " -pair-pick decider: slot primary"},
 		{"not decided", "panel-fix", "panel-fix-2", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

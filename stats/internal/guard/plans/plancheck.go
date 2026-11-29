@@ -17,13 +17,13 @@ import (
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json> [-decide-only]
 // — review an approved plan and decide its implementer groups, review panel
-// bundles and visual verdict with one headless, read-only model call.
+// slots and visual verdict with one headless, read-only model call.
 //
 // The call is pjRun on the decider role's first base pair, run in <worktree>
 // with tools Read, Grep and Glob under a 600 s deadline (Env.PairJudgeTimeout
 // overrides it). Its system prompt is skills/flow/plan-check-prompt.md under
 // FLOW_GUARD_REPO_ROOT followed by skills/flow/plan-check-decision.md, the
-// decision rules both modes share; its stdin is whether <worktree>/.flow/project.md
+// decision rules both modes share, and skills/flow/fragments/review-catalog.md; its stdin is whether <worktree>/.flow/project.md
 // declares `## visual verification`, the base pairs `flow policy get` gives the implementer and
 // panel-reviewer role (`## Allowed pairs`, one line `- <role>: <pair>, …` each, the role backticked),
 // skills/flow/plan-review-rubric.md, then proposal.md,
@@ -39,13 +39,14 @@ import (
 // no rubric, an answer of the `===DECISION===` line and the JSON alone — writes
 // the decision alone and leaves plan-check.md untouched.
 //
-// Each panel bundle carries the `pair` its dispatch runs on, one of panel-reviewer's base pairs, and
-// a pair outside them, an opt-in pair included, or a missing one makes the decision unusable; a role
-// with no base pair owes none. flow-guard hook enforce-agent-baseline records that pair's dispatch
-// with `-pair-pick decider: bundle <slots>` (DecidedPair) and asks no pair-judge pick for it. Every
-// catalog slot is in some bundle, or the decision is unusable. The security bundle this guard adds to
-// every decision carries no pair when a task file matches `## security paths`, so its dispatch takes
-// the pair judge's, and panel-reviewer's cheapest base pair otherwise (spAddSecurity). A group
+// Each panel entry is one slot, one dispatch, and carries the `pair` that dispatch runs on, one of
+// panel-reviewer's base pairs; a pair outside them, an opt-in pair included, or a missing one makes
+// the decision unusable; a role with no base pair owes none. flow-guard hook enforce-agent-baseline
+// records that pair's dispatch with `-pair-pick decider: slot <id>` (DecidedPair) and asks no
+// pair-judge pick for it. The panel carries `primary` and the catalog slots the change gives
+// something to read, each once, or the decision is unusable. When a task file matches `## security
+// paths` and the answer carries no `security` slot, this guard adds one with no pair, so its
+// dispatch takes the pair judge's (spAddSecurity). A group
 // carries no pair — its implementer takes the pair judge's — so one the answer names, or one a kept
 // decision holds, is dropped from the written decision.
 //
@@ -159,7 +160,6 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 
 	var report, source, spend, cause, note string
 	var d *core.PlanDecision
-	var base []string
 	repoAt := pdgRepositories(env, planPath, lines)
 	shapePath, shape := filepath.Join(wt, ".superpowers", "sdd", "plan-check-shape.json"), pcShape(tasks, repoAt)
 	if decideOnly {
@@ -175,10 +175,10 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 	}
 	for range pcAsks {
-		r, dd, src, sp, c, retry, b := pcAsk(env, wt, root, lines, tasks, repoAt, visual, decideOnly, note)
+		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, repoAt, visual, decideOnly, note)
 		spend += sp
 		if dd != nil || d == nil { // a usable first answer is never traded for an unusable retry
-			report, d, source, cause, base = r, dd, src, c, b
+			report, d, source, cause = r, dd, src, c
 		}
 		if retry == "" {
 			break
@@ -196,7 +196,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if cause != "" {
 		fmt.Fprintf(stderr, "plan-check: judge answer unusable, using the fallback report — %s\n", strings.TrimSpace(pjSpace.ReplaceAllString(cause, " ")))
 	}
-	spAddSecurity(d, filepath.Join(wt, ".flow", "project.md"), tasks, base)
+	spAddSecurity(d, filepath.Join(wt, ".flow", "project.md"), tasks)
 	d.Overrides = []json.RawMessage{}
 	b, _ := json.MarshalIndent(d, "", "  ")
 	write := func(path string, content []byte) error {
@@ -251,11 +251,11 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "cannot-write-result")
 		return 2
 	}
-	var bundles []string
+	var slots []string
 	for _, p := range d.Panel {
-		bundles = append(bundles, strings.Join(p.Slots, "+"))
+		slots = append(slots, strings.Join(p.Slots, "+"))
 	}
-	fmt.Fprintf(stdout, "plan-check (%s): %s · %d groups · panel %s · visual %s%s%s\n", source, last, len(d.Groups), strings.Join(bundles, " "), d.Visual.Verify, confidence, spend)
+	fmt.Fprintf(stdout, "plan-check (%s): %s · %d groups · panel %s · visual %s%s%s\n", source, last, len(d.Groups), strings.Join(slots, " "), d.Visual.Verify, confidence, spend)
 	return 0
 }
 
@@ -328,9 +328,8 @@ func pcFindingText(report, id string) string {
 
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
 // is the part to fall back. retry is why the answer is owed one more model call ("" none): a
-// failed run, an unusable decision, or a report with no terminal line. bundleBase is the
-// panel-reviewer role's base pairs the decision was checked against.
-func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string, bundleBase []string) {
+// failed run, an unusable decision, or a report with no terminal line.
+func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
 	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
 	promptFile, tools, limit := "plan-check-prompt.md", "Read,Grep,Glob", pcLimit
@@ -339,16 +338,18 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	}
 	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", promptFile))
 	if err != nil {
-		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), "", nil
+		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
 	}
-	rules, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-decision.md"))
-	if err != nil {
-		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), "", nil
+	for _, f := range []string{"plan-check-decision.md", filepath.Join("fragments", "review-catalog.md")} {
+		rules, err := os.ReadFile(filepath.Join(repo, "skills", "flow", f))
+		if err != nil {
+			return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
+		}
+		prompt = append(append(prompt, '\n'), rules...)
 	}
-	prompt = append(append(prompt, '\n'), rules...)
 	rows, err := core.PolicyTable(env)
 	if err != nil {
-		return "", nil, source, "", err.Error(), "", nil
+		return "", nil, source, "", err.Error(), ""
 	}
 	read := func(p string) string {
 		if b, err := os.ReadFile(p); err == nil {
@@ -377,7 +378,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	env.Dir = wt
 	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, tools, limit)
 	if cause != "" {
-		return "", nil, source, spend, cause, cause, nil
+		return "", nil, source, spend, cause, cause
 	}
 	if !decideOnly && !pcHasTerminal(result) {
 		retry = pcNoTerminal
@@ -386,7 +387,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if d == nil {
 		retry = cause
 	}
-	return report, d, source, spend, cause, retry, base[core.BundleRole]
+	return report, d, source, spend, cause, retry
 }
 
 // pcParse splits one answer into its report and its checked decision.
@@ -474,9 +475,9 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 	return ""
 }
 
-// dgpvSlots is the slot catalog, in the order of the table skills/flow/plan-check-decision.md shows
+// dgpvSlots is the slot catalog, in the order of the table skills/flow/fragments/review-catalog.md shows
 // the model (TestDgpvCatalogMatchesTheDecisionTable holds the two equal).
-var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "mutation"}
+var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "security", "mutation"}
 
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
 func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual bool, base map[string][]string) string {
@@ -521,29 +522,24 @@ func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual b
 		}
 	}
 	var seen []string
-	for bi, b := range d.Panel {
-		if len(b.Slots) < 1 || len(b.Slots) > 2 {
-			return fmt.Sprintf("bundle %d holds %d slots", bi+1, len(b.Slots))
+	for i, p := range d.Panel {
+		if len(p.Slots) != 1 {
+			return fmt.Sprintf("panel entry %d holds %d slots, want one", i+1, len(p.Slots))
 		}
-		for _, s := range b.Slots {
-			switch {
-			case !slices.Contains(dgpvSlots, s):
-				return fmt.Sprintf("bundle %d names %s, which the catalog lacks", bi+1, s)
-			case slices.Contains(seen, s):
-				return fmt.Sprintf("slot %s is in two bundles", s)
-			case s == "mutation" && len(b.Slots) > 1:
-				return "mutation shares a bundle"
-			}
-			seen = append(seen, s)
+		s := p.Slots[0]
+		switch {
+		case !slices.Contains(dgpvSlots, s):
+			return fmt.Sprintf("panel entry %d names %s, which the catalog lacks", i+1, s)
+		case slices.Contains(seen, s):
+			return fmt.Sprintf("slot %s is in the panel twice", s)
 		}
-		if why := dgpvPairInvalid(fmt.Sprintf("bundle %d", bi+1), b.Pair, core.BundleRole, base); why != "" {
+		seen = append(seen, s)
+		if why := dgpvPairInvalid("slot "+s, p.Pair, core.BundleRole, base); why != "" {
 			return why
 		}
 	}
-	for _, s := range dgpvSlots {
-		if !slices.Contains(seen, s) {
-			return "no bundle carries " + s
-		}
+	if !slices.Contains(seen, "primary") {
+		return "the panel lacks primary"
 	}
 	if v := d.Visual.Verify; v != "required" && v != "skipped" && v != "not configured" {
 		return fmt.Sprintf("visual.verify %q is not required, skipped or not configured", v)

@@ -63,14 +63,16 @@ A role with exactly one `base` pair needs no judge call: the hook asks for no `.
 `tasks.md` gives the sections of the tasks the prompt names, and any other bare path nothing.
 
 **Decided pairs — a dispatch the decision names runs on the decision's pair, with no pair-judge
-call**: each pass-1 panel bundle's dispatch (`panel-<round>-<slots>[-<repo>]`, role
-`panel-reviewer`) on its bundle's `pair`, read from `<abs-worktree>/.superpowers/sdd/decision.json`.
+call**: each pass-1 panel slot's dispatch (`panel-<round>-<id>[-<repo>]`, role
+`panel-reviewer`) on its slot's `pair`, read from `<abs-worktree>/.superpowers/sdd/decision.json`.
 The decider picks each from the role's base pairs, and `flow-guard plan-check` refuses a decision
 naming any other (its header, `stats/internal/guard/plans/plancheck.go`, is canonical for the field). The
-dispatch hook records the row with `-pair-pick decider: bundle <slots>`; a decided pair the role no
+dispatch hook records the row with `-pair-pick decider: slot <id>`; a decided pair the role no
 longer admits, a decision carrying no pair, and every dispatch the decision does not name — an
-implementer, the `security` bundle, a re-run, a fix, an operator-asked executor, a loop or
-self-review dispatch — take the pair judge's pick as above.
+implementer, the `security` slot `plan-check` adds on a path match, a re-run, a fix, an operator-asked executor, a loop or
+self-review dispatch — take the pair judge's pick as above. On `/flow-interactive`, `flow-guard
+review-decide` writes each request reviewer's pair as that dispatch's `.pick`
+(`stats/internal/guard/plans/reviewdecide.go`), recorded as `-pair-pick decider: slot <id>: <reason>`.
 
 A pair is a model and an agent type joined by `/`: `opus/flow-low` dispatches
 `subagent_type: flow-low` on `model: opus`; `opus/flow-planner-medium` is `flow-planner-medium` on
@@ -109,7 +111,7 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 | `plan-designer` | Proposes a design or plan for the planner to choose from. |
 | `designer` | Draws, in a worktree of the project's design repo and in its own style, every element the planner's design lists as undrawn. |
 | `planner` | Writes the design and the task plan. |
-| `decider` | Reviews the approved plan and decides the implementer groups, the review panel's bundles, each one's pair, and visual verification (headless, `plan-check`). |
+| `decider` | Reviews the approved plan and decides the implementer groups, the review panel's slots, each one's pair, and visual verification (headless, `plan-check`); on `/flow-interactive`, each request's review panel (headless, `review-decide`). |
 
 ### Implementation
 

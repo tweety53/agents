@@ -1,27 +1,33 @@
 # Review panel
 
 After the code is written, the whole branch is reviewed by a panel of reviewers, each a separate
-agent with one job. Every reviewer runs on every change; the plan review bundles them and picks
-each bundle's model ([Planning](planning.md#the-decision-how-it-is-built-and-reviewed)), the cheapest
-allowed one for a reviewer the change gives little or nothing to read. Cheapest is ranked by model
-first (haiku, sonnet, opus, fable), then by effort (low, medium, high, xhigh, max). A project
-configures nothing by hand.
+agent with one job, each running alone in its own fresh agent. The plan review picks the reviewers
+the change gives something to read and the model each runs on
+([Planning](planning.md#the-decision-how-it-is-built-and-reviewed)); `primary` is always in the
+panel. A project configures nothing by hand.
 
 ## Review panel setup
 
-| Reviewer | Looks for |
-|----------|-----------|
-| `primary` | Plan alignment and senior code review. |
-| `principles` | The engineering principles: small functions, clear names, no hidden coupling. |
-| `test-sanity` | Would each test the diff adds fail if its behaviour broke? On the cheapest model when no test is added or changed. |
-| `performance` | Call and query cost: repeats, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend. On the cheapest model unless the change adds a call, query, write, migration, client, cache, startup or request-path work, collection processing or frontend render. |
-| `failure-modes` | Error returns, timeouts, partial writes, concurrent re-entry. On the cheapest model without I/O, persistence or concurrency. |
-| `mutation` | Breaks the code on purpose to prove the tests notice. Always a bundle alone, in its own throwaway copy of the worktree. |
-| `security` | Injection, authorisation, secrets, trust boundary. Added automatically to every panel, on the cheapest model unless a task's files match the project's `## security paths`. |
+| Reviewer | Looks for | Picked when the change |
+|----------|-----------|------------------------|
+| `primary` | Plan alignment and senior code review. | always |
+| `principles` | The engineering principles: small functions, clear names, no hidden coupling. | adds or restructures code |
+| `test-sanity` | Would each test the diff adds fail if its behaviour broke? | adds or changes a test |
+| `performance` | Call and query cost: repeats, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend. | adds a call, query, write, migration, client, cache, startup or request-path work, collection processing or frontend render |
+| `failure-modes` | Error returns, timeouts, partial writes, concurrent re-entry. | adds or changes I/O, persistence or concurrency |
+| `security` | Injection, authorisation, secrets, trust boundary. | is security-related, by the decider's judgment; a file matching the project's `## security paths` adds it on its own |
+| `mutation` | Breaks the code on purpose to prove the tests notice, in its own throwaway copy of the worktree. | adds logic a test should catch breaking |
 
-Reviewers are grouped into **bundles** of one or two, and each bundle is one dispatch. A
-documentation-only change runs every reviewer but `primary` on the cheapest model. After a fix round only the reviewers that raised a
-finding run again.
+A documentation-only change gets `primary` alone. After a fix round only the reviewers that raised
+a finding run again.
+
+## On `/flow-interactive`
+
+Each code request is reviewed before it lands, by the same reviewers, prompts, models, recording
+and fix rounds, with two differences: a separate decider call (`flow-guard review-decide`) picks
+`primary` plus at most one other reviewer — `security` whenever a file matches `## security paths`
+— and may skip the review of a request that gives a reviewer nothing to catch; `mutation` is not
+run per request. Only that request waits for its review; the others keep running.
 
 ## What else holds
 
@@ -35,6 +41,6 @@ finding run again.
 
 Canonical: [`skills/flow/review-panel.md`](../skills/flow/review-panel.md) (dispatch),
 [`skills/flow/review-panel-fix-round.md`](../skills/flow/review-panel-fix-round.md) (fix rounds),
-[`skills/flow/plan-check-decision.md`](../skills/flow/plan-check-decision.md) (how reviewers are
-picked) and each reviewer's own `skills/flow/<reviewer>-reviewer-prompt.md` (`mutation`'s brief is in
+[`skills/flow/fragments/review-catalog.md`](../skills/flow/fragments/review-catalog.md) (how reviewers are
+picked), [`skills/flow-interactive/SKILL.md`](../skills/flow-interactive/SKILL.md) (the per-request review) and each reviewer's own `skills/flow/<reviewer>-reviewer-prompt.md` (`mutation`'s brief is in
 the dispatch file).
