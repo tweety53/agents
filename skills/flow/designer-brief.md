@@ -29,7 +29,7 @@ verbatim, the `<clone> <remote>` `flow-guard design-repo` printed, the frames al
 designer:
 
 1. works in a git worktree of that design-repo clone, `<design clone>-worktrees/<change
-   name>` on branch `<change name>` — created from the clone's default branch when absent, reused
+   name>` (`<design clone>` the clone's absolute path) on branch `<change name>` — created from the clone's default branch when absent, reused
    as it stands when present;
 2. reads that repository's own instructions first — its `CLAUDE.md`, `AGENTS.md`, README, style
    guide and tokens — and follows them exactly, inventing no style they do not state;

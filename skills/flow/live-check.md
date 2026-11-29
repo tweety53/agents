@@ -12,7 +12,8 @@ before/after figure, beside the failure look the section states, to `live-verifi
 the change's directory (**A change's directory**, `skills/flow-contracts/pipeline.md`), a
 gitignored planning path written on disk and nothing else. **A before figure is measured from a
 detached worktree at the merge base** — `git -C <worktree> worktree add --detach
-<project>-worktrees/<name>-before <merge-base>`, the base's stack run from there, then stopped, and the worktree
+<project>-worktrees/<name>-before <merge-base>` (`<project>` absolute, **Git boundaries**,
+`skills/flow-contracts/git-boundaries.md`), the base's stack run from there, then stopped, and the worktree
 removed with `git worktree remove` once the figure is written — never by checking base sources out
 over the change worktree. A before figure already in
 `<abs-worktree>/.superpowers/sdd/live-before.md`, measured while pass 1's panel read

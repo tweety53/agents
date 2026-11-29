@@ -29,6 +29,11 @@ commit and push in the table above happens in a worktree. The main checkout is n
 staged, committed or written, whatever branch it sits on — save run 2's fast-forward of it, which
 `flow-guard refresh-main-checkout` refuses whenever it could lose anything.
 
+**A worktree path is always absolute.** In `<project>-worktrees/<name>`, `<project>` is the main
+checkout's absolute path, never its directory name, so the root is that checkout's sibling. A
+relative `<project>-worktrees/…`, run from the main checkout or through `git -C`, creates the
+worktree inside it. The same holds for any other repository's `-worktrees` sibling.
+
 ## The change directory is never committed
 
 **`<project>/spectre/changes/` is gitignored, and nothing under it is ever staged or committed.** A

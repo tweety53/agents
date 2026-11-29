@@ -99,7 +99,9 @@ so does `flow-guard project-get <project> handoff --enum required none` resolvin
 project asks to test before anything lands.
 
 **Worktree.** One session worktree, `<project>-worktrees/<name>` on branch `<name>`, created from the
-main checkout, with `<base>` the session's base (above):
+main checkout, with `<base>` the session's base (above). Here and below `<project>` is the main
+checkout's absolute path (**Git boundaries**, `skills/flow-contracts/git-boundaries.md`), never its
+directory name:
 
 ```bash
 git fetch origin
@@ -185,7 +187,8 @@ schema, or needs a plan of its own to be done well. A big request is put to the 
 — **Run it here** or **File a Jira task** — so **Auto-resolution** never takes it. **A Jira task is
 never filed unprompted:** only the operator's answer or words create one. A request whose work lands
 in another repository of the operator's (gymie's `.flow/project.md`, say) is not big for that reason:
-it is done there in a short-lived git worktree of that repository, off its base, committed with the
+it is done there in a short-lived git worktree of that repository (`<repo>-worktrees/<branch>`,
+`<repo>` its main checkout's absolute path), off its base, committed with the
 module as scope, tested as that repository's own instructions say, pushed to its base and the
 worktree removed — the one push this session makes outside `<name>`; the report names the repository
 and commit. Filed,
