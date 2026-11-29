@@ -190,7 +190,8 @@ A final planner continues straight into section **D** in the same dispatch.
 
 ## D. Basic Workflow #3 — Writing plans
 
-Invoke the **writing-plans** skill to write `<changeRoot>/tasks.md` to plan quality — exact paths,
+Read and follow superpowers:writing-plans from its file — on Claude Code the newest
+`~/.claude/plugins/cache/*/superpowers/*/skills/writing-plans/SKILL.md` — to write `<changeRoot>/tasks.md` to plan quality — exact paths,
 verification commands, bite-sized steps, no placeholders — and run its self-review before
 finishing. **Tell writing-plans the task shape, because it is spectre's and not writing-plans' own.** A task
 is a column-0 checkbox line, `- [ ] <n>. <title>`, whose `<n>` is a flat integer; that task's
