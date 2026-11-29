@@ -28,6 +28,7 @@ func TestStopWorktreeProcesses(t *testing.T) {
 	start := func(dir string) *exec.Cmd {
 		c := exec.Command("sleep", "300")
 		c.Dir = dir
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // started by another shell, not this guard's pipeline
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -56,5 +57,30 @@ func TestStopWorktreeProcesses(t *testing.T) {
 	}
 	if code := stopWorktreeProcesses(nil, env, &out, &errb); code != 2 {
 		t.Errorf("no argument: exit %d, want 2", code)
+	}
+}
+
+// A process of the invoking pipeline's own process group — `cd <wt> && flow-guard stop-worktree-processes <wt> | tail -1`'s
+// tail, its cwd inside the worktree — is spared, so the pipeline is not killed under the guard; so is a listed
+// process gone by the time it is looked at (lsof itself).
+func TestStopWorktreeProcessesSparesItsOwnPipeline(t *testing.T) {
+	if _, err := exec.LookPath("lsof"); err != nil {
+		t.Skip("lsof is not on PATH")
+	}
+	wt := t.TempDir()
+	t.Chdir(wt)                             // `cd <wt> &&`: lsof, the guard's own short-lived child, runs there too
+	sibling := exec.Command("sleep", "300") // inherits this process's group, as a pipeline sibling does
+	sibling.Dir = wt
+	if err := sibling.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sibling.Process.Kill(); _ = sibling.Wait() })
+	time.Sleep(200 * time.Millisecond)
+	var out, errb bytes.Buffer
+	if code := stopWorktreeProcesses([]string{wt}, core.Env{Getenv: os.Getenv}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	if strings.Contains(out.String(), "STOPPED: ") || !strings.Contains(out.String(), "STOP-WORKTREE-PROCESSES-OK: 0 stopped") {
+		t.Errorf("a member of the guard's own process group was stopped: %q", out.String())
 	}
 }

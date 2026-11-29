@@ -21,8 +21,12 @@ import (
 // daemon, a dev server, a test worker started from a change's worktree has that worktree as its
 // cwd; nothing else names it as theirs.
 //
-// Each is sent SIGTERM; one still alive after swpGrace is sent SIGKILL. This guard's own process
-// and every ancestor of it (the shell running the cleanup) are never touched.
+// Each is sent SIGTERM; one still alive after swpGrace is sent SIGKILL. This guard's own process,
+// every ancestor of it (the shell running the cleanup) and every member of its process group (a
+// sibling of its pipeline, `| tail -1`) are never touched.
+//
+// ponytail: a process the invoking shell itself backgrounded shares that group too and is spared;
+// a caller stopping its own background job kills it by pid.
 //
 // Prints one line per process, `STOPPED: <pid> <worktree> — <command>`, then
 // `STOP-WORKTREE-PROCESSES-OK: <n> stopped`. Exit 0 always for a stoppable or absent process,
@@ -73,6 +77,7 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 		return 0, ""
 	}
 	skip := swpAncestors()
+	group := syscall.Getpgrp()
 	type proc struct {
 		pid  int
 		root string
@@ -83,6 +88,9 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 		switch {
 		case strings.HasPrefix(l, "p"):
 			pid, _ = strconv.Atoi(l[1:])
+			if g, err := syscall.Getpgid(pid); err != nil || g == group { // gone already (lsof itself), or of this pipeline
+				skip[pid] = true
+			}
 		case strings.HasPrefix(l, "n") && pid > 0 && !skip[pid]:
 			for _, r := range roots {
 				if p := l[1:]; p == r || strings.HasPrefix(p, r+"/") {
