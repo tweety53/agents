@@ -380,7 +380,7 @@ A decider or reviewer that cannot answer never blocks the request: `review-decid
 push:
 
 ```bash
-flow interactive land -C <wt-n> -n <n>
+flow interactive land -change <name> -C <wt-n> -n <n>
 ```
 
 Exit 0 prints `commit: <sha>` and `base: <sha>`; on the request's first landing that `base:` is the

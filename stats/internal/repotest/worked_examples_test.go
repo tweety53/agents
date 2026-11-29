@@ -79,3 +79,12 @@ func TestExecutorBriefExampleIsComplete(t *testing.T) {
 		}
 	}
 }
+
+// TestInteractiveLandCommandNamesTheChange: a request worktree carries no change, so the
+// `flow interactive land` call skills/flow-interactive/SKILL.md states must pass -change.
+func TestInteractiveLandCommandNamesTheChange(t *testing.T) {
+	body := fenced(t, "skills/flow-interactive/SKILL.md", "**5. Land**", "bash")
+	if want := "flow interactive land -change <name> -C <wt-n> -n <n>"; body != want {
+		t.Errorf("land command = %q, want %q", body, want)
+	}
+}
