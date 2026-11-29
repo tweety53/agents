@@ -1871,6 +1871,45 @@ func TestRunVerifyListRunsSpecsFromTheSiblingFrontend(t *testing.T) {
 	}
 }
 
+// TestRunVerifyListRunsSpecsFromANamedSiblingFrontend: with no state record
+// -- /flow-interactive keeps none -- a worktree of the same name under
+// another `*-worktrees` directory is a sibling, so a request whose UI change
+// lives in the frontend repository runs the visual row on the specs its
+// frontend diff maps, never "not run" and then by hand.
+func TestRunVerifyListRunsSpecsFromANamedSiblingFrontend(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// repo is a main checkout <root>/<name>, cloned from a bare origin seeded
+	// with files, and its worktree <root>/<name>-worktrees/req-r1.
+	repo := func(name string, files map[string]string) (wt string) {
+		seed := filepath.Join(root, name+"-seed")
+		for f, body := range files {
+			guardtest.WriteFile(t, filepath.Join(seed, f), body)
+		}
+		guardtest.FixtureRepo(t, seed, guardtest.RepoShape{Branch: "main"})
+		rvlGit(t, seed, "add", "-A")
+		rvlGit(t, seed, "commit", "-q", "-m", "base")
+		rvlGit(t, root, "clone", "-q", "--bare", seed, filepath.Join(root, name+".git"))
+		rvlGit(t, root, "clone", "-q", filepath.Join(root, name+".git"), filepath.Join(root, name))
+		wt = filepath.Join(root, name+"-worktrees", "req-r1")
+		rvlGit(t, filepath.Join(root, name), "worktree", "add", "-q", "-b", "req-r1", wt)
+		return wt
+	}
+	app := repo("app", map[string]string{".flow/project.md": "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n\n" +
+		"| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL [<specs>]` |\n| `specs` | `echo <frontend-root> <merge-base>` |\n"})
+	web := repo("web", map[string]string{"README": "x\n"})
+	webBase := rvlGit(t, web, "rev-parse", "HEAD")
+	guardtest.WriteFile(t, filepath.Join(web, "src/a.tsx"), "x\n")
+	rvlGit(t, web, "add", "-A")
+	rvlGit(t, web, "commit", "-q", "-m", "ui")
+	if rc, out := rvlRunIn(t, app, "", app, "visual"); rc != 0 || !strings.Contains(out, "VISUAL ["+web+" "+webBase+"]") {
+		t.Errorf("exit %d, the specs row did not read the named sibling %s at %s:\n%s", rc, web, webBase, out)
+	}
+}
+
 // TestRunVerifyListRecordsTheVisualSuiteOnPlainRuns pins decision
 // suite-records-scope: a plain run of the visual `verify` row, alone or as a
 // `test` list's tail, runs under `flow suite record -suite visual`; a
@@ -2223,15 +2262,16 @@ func TestRunVerifyListWideSelectionWithNothingOfItsOwnRunsTheSmokeSet(t *testing
 // TestRunVerifyListWideTailOverDirtyTreeIsLeftOut: a wide selection's tail,
 // the `specs` row over HEAD, reads the working tree too, so an uncommitted
 // edit makes it the wide selection again; it is left out, said on stderr, and
-// the run is the specs the change edits -- never the whole suite unprompted.
+// the run is the specs the change edits, then the smoke set in a second
+// invocation -- targeted plus smoke always, never the whole suite unprompted.
 func TestRunVerifyListWideTailOverDirtyTreeIsLeftOut(t *testing.T) {
 	t.Parallel()
 	wt, argv := rvlWideFixture(t, 500)
 	guardtest.WriteFile(t, filepath.Join(wt, "tests/s7.spec.ts"), "y\n")
 	rc, out := rvlRunIn(t, wt, "", wt, "visual")
-	got, _ := os.ReadFile(argv)
-	if note := "tail over HEAD names 501 spec files, more than 40"; rc != 0 || string(got) != "tests/s7.spec.ts:3\n" || !strings.Contains(out, note) {
-		t.Errorf("exit %d, argv %q, want %q and %q:\n%.900s", rc, got, "tests/s7.spec.ts:3\n", note, out)
+	got, _ := os.ReadFile(argv) // the second invocation's arguments
+	if note := "tail over HEAD names 501 spec files, more than 40"; rc != 0 || string(got) != "--grep @smoke\n" || !strings.Contains(out, note) || !strings.Contains(out, "tests/s7.spec.ts:3\n}; rvl_rc=$?; {") {
+		t.Errorf("exit %d, argv %q, want the edited spec then %q and %q:\n%.1200s", rc, got, "--grep @smoke\n", note, out)
 	}
 }
 

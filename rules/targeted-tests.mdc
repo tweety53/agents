@@ -10,7 +10,7 @@ alwaysApply: true
 subagent — a skill's step, a test command typed by hand, a check task that runs a whole suite —
 runs the tests covering the change plus the smoke set, however wide a selection would reach. A
 selection that widens to everything or nearly is narrowed to the tests the change edits plus smoke,
-saying what was left out; an empty or failed selection runs smoke alone. A full suite runs only on
+saying what was left out, smoke then running beside it; an empty or failed selection runs smoke alone. A full suite runs only on
 the operator's explicit ask, and in `/flow*` only under the operator's own
 `FLOW_OPERATOR_FULL_SUITE=1`, which no agent sets: hand the operator the command instead.
 <!-- /core -->

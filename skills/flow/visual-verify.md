@@ -44,6 +44,9 @@ capture a shared-component change moved fails here rather than at `flow.verify`.
 for another worktree of the resolved set, its merge base from this run's working notes, the parent
 runs that `verify` after the list, against the canonical worktree's stack, under the stack
 rules of **One stack for the verification tasks** (`skills/flow/implement.md`).
+A worktree of the same name under another `*-worktrees` directory is a sibling even with no state
+record, so a request's frontend diff reaches the tail; the `verify` row never runs with `<specs>`
+filled in by hand (`~/.claude/rules/targeted-tests.md`).
 The section's `setup` row runs before the list when the toolchain is missing. A failure a product defect caused
 is fixed in the test list's fix round; a capture the change moved on purpose — one whose difference
 the diff makes as design.md or the task's `**Files:**` intend — is re-recorded in it: its

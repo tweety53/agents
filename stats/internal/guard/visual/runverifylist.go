@@ -605,12 +605,14 @@ type Narrowing struct{ tail, ownBase string }
 // tokens the tail prints -- run by run from dir, its stdout and whether it
 // exited 0 -- and the note on stdout. A tail itself naming more than
 // rvlWideSelection spec files is not the smoke tail -- its `HEAD` diff holds
-// uncommitted edits -- and is left out, said on stderr. nil when nothing is
+// uncommitted edits -- and is left out, said on stderr; so is a tail that
+// fails. smokeApart is then true: the smoke set runs in a second invocation
+// (WithSmoke), as smoke runs on every unprompted run. nil when nothing is
 // left: the caller runs the smoke set (THE SMOKE FALLBACK).
-func (nar Narrowing) Narrow(env core.Env, dir string, paths []string, run func(cmd string) (string, bool), stdout, stderr io.Writer) []string {
+func (nar Narrowing) Narrow(env core.Env, dir string, paths []string, run func(cmd string) (string, bool), stdout, stderr io.Writer) (tokens []string, smokeApart bool) {
 	n := len(rvlSpecFiles(paths))
 	if n <= rvlWideSelection {
-		return paths
+		return paths, false
 	}
 	var kept []string
 	if names, ok := core.Capture(core.EnvGit(env)("-C", dir, "diff", "--no-renames", "--relative", "--name-only", nar.ownBase+"..HEAD")); ok && nar.ownBase != "" {
@@ -622,12 +624,16 @@ func (nar Narrowing) Narrow(env core.Env, dir string, paths []string, run func(c
 		}
 	}
 	edited := len(rvlSpecFiles(kept))
-	if out, ok := run(nar.tail); ok {
-		tail := strings.Fields(out)
-		if t := len(rvlSpecFiles(tail)); t > rvlWideSelection {
-			fmt.Fprintf(stderr, "run-verify-list: the `specs` row's tail over HEAD names %d spec files, more than %d — uncommitted edits widen it, so it is left out; the whole suite runs only when the operator asks\n", t, rvlWideSelection)
-			tail = nil
-		}
+	out, ok := run(nar.tail)
+	tail := strings.Fields(out)
+	if !ok {
+		fmt.Fprintf(stderr, "run-verify-list: the `specs` row's tail over HEAD failed — the smoke set (`%s`) runs in a second invocation\n", SmokeSet)
+		tail, smokeApart = nil, true
+	} else if t := len(rvlSpecFiles(tail)); t > rvlWideSelection {
+		fmt.Fprintf(stderr, "run-verify-list: the `specs` row's tail over HEAD names %d spec files, more than %d — uncommitted edits widen it, so it is left out and the smoke set (`%s`) runs in a second invocation; the whole suite runs only when the operator asks\n", t, rvlWideSelection, SmokeSet)
+		tail, smokeApart = nil, true
+	}
+	{
 		for _, tok := range tail {
 			if !slices.Contains(kept, tok) {
 				kept = append(kept, tok)
@@ -635,7 +641,18 @@ func (nar Narrowing) Narrow(env core.Env, dir string, paths []string, run func(c
 		}
 	}
 	fmt.Fprintf(stdout, "- visual selection: %d spec files reached, more than %d — narrowed to the %d the change edits plus the smoke tail; the rest runs only under -full, which the operator starts\n", n, rvlWideSelection, edited)
-	return kept
+	return kept, smokeApart
+}
+
+// WithSmoke is the `verify` row fill makes of tokens, followed, when
+// smokeApart, by a second invocation on the smoke set -- Playwright's
+// `--grep` would intersect spec paths, so the two never share one run. It
+// exits non-zero when either invocation did.
+func WithSmoke(fill func(tokens []string) string, tokens []string, smokeApart bool) string {
+	if !smokeApart || len(tokens) == 0 {
+		return fill(tokens)
+	}
+	return "{ " + fill(tokens) + "\n}; rvl_rc=$?; { " + fill(strings.Fields(SmokeSet)) + "\n} && exit $rvl_rc"
 }
 
 // rvlSpecFiles is the distinct spec files tokens name, in order.
@@ -727,9 +744,54 @@ func rvlRoundBase(env core.Env, wt, change, canon, key string) func(root string)
 
 // rvlKickoffBases is the worktrees map of `flow state get -C <canon>
 // <change>`: each worktree's absolute path, in record order, and the commit
-// `flow.kickoff` branched it from (decision selection-base-kickoff-commit)
-// -- none when flow is not on PATH or fails.
+// `flow.kickoff` branched it from (decision selection-base-kickoff-commit).
+// With no record -- /flow-interactive keeps none, flow is not on PATH or
+// fails -- it is canon's named siblings (rvlNamedSiblings).
 func rvlKickoffBases(env core.Env, change, canon string) (worktrees []string, bases map[string]string) {
+	worktrees, bases = rvlRecordedBases(env, change, canon)
+	if len(worktrees) == 0 {
+		return rvlNamedSiblings(env, canon)
+	}
+	return worktrees, bases
+}
+
+// rvlNamedSiblings is canon and each worktree of the same name in another
+// `*-worktrees` directory beside canon's -- /flow-interactive's
+// `<repo>-worktrees/<name>-r<n>`, one per repository a request touches --
+// each sibling's base the merge base of its HEAD and its remote base branch.
+// None when canon has no such sibling, so a single-repository run is
+// unchanged; without it a UI change in a sibling repository reads as "not
+// run".
+func rvlNamedSiblings(env core.Env, canon string) (worktrees []string, bases map[string]string) {
+	bases = map[string]string{}
+	parent := filepath.Dir(canon)
+	if !strings.HasSuffix(parent, "-worktrees") {
+		return nil, bases
+	}
+	git := core.EnvGit(env)
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(parent), "*-worktrees", filepath.Base(canon)))
+	for _, m := range matches {
+		if filepath.Dir(m) == parent || !core.IsDir(m) {
+			continue
+		}
+		var base bytes.Buffer
+		if core.Registry["resolve-base-branch"]([]string{m}, core.QuietReasons(env), &base, io.Discard) != 0 {
+			continue
+		}
+		mb, ok := core.Capture(git("-C", m, "merge-base", "HEAD", gitops.ResolveRemoteBase(git, m, strings.TrimSpace(base.String()))))
+		if !ok {
+			continue
+		}
+		worktrees, bases[m] = append(worktrees, m), strings.TrimSpace(mb)
+	}
+	if len(worktrees) == 0 {
+		return nil, bases
+	}
+	return append([]string{canon}, worktrees...), bases
+}
+
+// rvlRecordedBases is rvlKickoffBases from the state record alone.
+func rvlRecordedBases(env core.Env, change, canon string) (worktrees []string, bases map[string]string) {
 	bases = map[string]string{}
 	flow, ok := core.LookPath(env, "flow")
 	if !ok || change == "" {
@@ -1649,7 +1711,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			// empty: the whole suite runs only when the operator asks
 			// (verify-list-runs-targeted, THE SMOKE FALLBACK).
 			var tokens []string
-			smokeWhy := ""
+			smokeWhy, smokeApart := "", false
 			switch {
 			case full:
 			case !strings.Contains(rawVerify, "<specs>"):
@@ -1691,7 +1753,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 					smokeWhy = "the `specs` row mapped no spec"
 				default:
 					specTokens = paths
-					tokens = nar.Narrow(env, dir, paths, func(c string) (string, bool) {
+					tokens, smokeApart = nar.Narrow(env, dir, paths, func(c string) (string, bool) {
 						r := rgtRun(context.Background(), [][]string{{"bash", "-c", rvlStdoutOnly(c, outDir)}}, 1, outDir, dir, cmdEnv)[0]
 						out, err := os.ReadFile(r.out)
 						return string(out), err == nil && r.rc == 0
@@ -1721,7 +1783,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 				cmd = fill(nil)
 			case rawVerify != "" && !strings.Contains(rawVerify, "<specs>"):
 			default:
-				cmd = fill(tokens)
+				cmd = WithSmoke(fill, tokens, smokeApart)
 			}
 			switch {
 			case cmd == "":

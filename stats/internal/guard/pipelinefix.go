@@ -549,14 +549,14 @@ func pfVerify(env core.Env, pe pfEnv, wt string, stdout, stderr io.Writer) int {
 				// A WIDE SELECTION narrows here as in run-verify-list: an
 				// unprompted run is the targeted specs plus smoke, never the
 				// whole suite (rules/targeted-tests.mdc).
-				tokens := nar.Narrow(env, dir, paths, func(c string) (string, bool) {
+				tokens, smokeApart := nar.Narrow(env, dir, paths, func(c string) (string, bool) {
 					rc, out := gitops.Stdout(env, dir, "bash", "-c", c)
 					return out, rc == 0
 				}, stdout, stderr)
 				if len(tokens) == 0 {
 					tokens = strings.Fields(visual.SmokeSet)
 				}
-				report(strings.ReplaceAll(cmd, "<specs>", strings.Join(tokens, " ")), dir)
+				report(visual.WithSmoke(func(t []string) string { return strings.ReplaceAll(cmd, "<specs>", strings.Join(t, " ")) }, tokens, smokeApart), dir)
 			}
 		default:
 			// No `specs` row: THE SMOKE FALLBACK fills `<specs>` (kan-1132).
