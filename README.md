@@ -1,23 +1,24 @@
 # agents
 
-Portable agent configuration for Claude Code: the **flow** pipeline (plan → implement → review →
-land), its slash commands and skills, always-on rules, hooks, and a stats service that records every
-run.
+Portable agent configuration: the **flow** pipeline (plan → implement → review → land), its
+slash commands and skills, always-on rules, hooks, and a stats service that records every run.
 
-**This repository is the source of truth — edit here, then run `./setup.sh global` (Claude Code, user-level) or, optionally, `./setup.sh claude-code` (Claude Code, one project).** Nothing is
-synced back from a project checkout.
+**This repository is the source of truth — edit here, then run `./setup.sh global` (all harnesses,
+user-level), `./setup.sh <harness>` (one harness), or `./setup.sh skills <harness>` (skills only).**
+Nothing is synced back from a project checkout.
 
 ## Quick start
 
 ```bash
-./setup.sh global                                          # install into ~/.claude
+./setup.sh global                                          # install for every harness (~/.claude + ~/.gemini/config)
 go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by /flow only
 make -C stats restart                                      # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 ```
 
 1. In Claude Code: `/plugin install prime-radiant-inc/superpowers`.
-2. Register the hooks: paste the snippets the installer prints into `~/.claude/settings.json`, or
-   run `./setup.sh global --register-hooks` to merge them in.
+2. Register Claude Code hooks: paste the snippets the installer prints into `~/.claude/settings.json`,
+   or run `./setup.sh global --register-hooks` to merge them in (Antigravity's `hooks.json` is
+   updated automatically).
 3. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
@@ -25,6 +26,23 @@ make -C stats restart                                      # PostgreSQL, flowd a
 
 Per project (optional; no `/flow*` command needs it, since everything a flow run reads — rules, hooks, guard symlinks, mods, flowd and the `flow` CLI — comes from `./setup.sh global`): `/path/to/agents/setup.sh claude-code` links skills, commands and agents into that project's `.claude/`,
 copies `templates/CLAUDE.md` in when the project has none, renders the opt-in rules a project names under `## standards` in its `.flow/project.md`, and prints the superpowers plugin-install hint.
+
+## Harness support
+
+| Feature | Claude Code | Antigravity |
+|---------|-------------|-------------|
+| **Overall** | **Full** | **Skills, rules, hooks** |
+| Skills | ✅ `~/.claude/skills/` | ✅ `~/.gemini/config/skills/` |
+| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` | ✅ `~/.gemini/config/AGENTS.md` + `rules-full/` |
+| Hooks | ✅ `~/.claude/hooks/` + `settings.json` | ✅ `~/.gemini/config/hooks/` + `hooks.json` |
+| Slash commands | ✅ `~/.claude/commands/` | ❌ |
+| Agent definitions | ✅ `~/.claude/agents/` | ❌ |
+| Mods (plugins) | ✅ `~/.claude/skills/` | ❌ |
+| `flow-guard` shim | ✅ `~/.local/bin/flow-guard` | ❌ |
+| Statistics & transcript harvesting | ✅ `flowd` + web UI | ❌ |
+| Per-project install | ✅ `./setup.sh claude-code` | ❌ |
+| User-level install | `./setup.sh global` | `./setup.sh antigravity` (or `./setup.sh global`) |
+| Skills-only sync | `./setup.sh skills claude-code` | `./setup.sh skills antigravity` |
 
 ## How it fits together
 
