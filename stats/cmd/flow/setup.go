@@ -2,12 +2,13 @@ package main
 
 // `flow setup <harness> [project-dir] [--register-hooks]` — the installer behind setup.sh, which
 // only builds this binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that
-// checkout, FLOW_SETUP_ARGV0 the path setup.sh was invoked as). Harnesses: claude-code | global.
+// checkout, FLOW_SETUP_ARGV0 the path setup.sh was invoked as). Harnesses: claude-code | global | skills.
 //
 //	./setup.sh claude-code                    # current directory
 //	./setup.sh claude-code /path/to/other-project
 //	./setup.sh global                         # user-level install (~/.claude)
 //	./setup.sh global --register-hooks        # …and merge the hook registrations into settings.json
+//	./setup.sh skills antigravity             # sync skills only (~/.gemini/config/skills)
 //
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
 
@@ -42,6 +43,22 @@ const (
 	// file carrying it there is ever removed or rewritten.
 	shimMarker = "# flow script shim — written by setup.sh global; do not edit"
 )
+
+// skillHarnesses maps a harness name to its user-level skills directory, relative to $HOME.
+// Adding a new skills-only harness is one entry here.
+var skillHarnesses = map[string]string{
+	"antigravity": ".gemini/config/skills",
+	"claude-code": ".claude/skills",
+}
+
+func skillHarnessNames() string {
+	names := make([]string, 0, len(skillHarnesses))
+	for k := range skillHarnesses {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return strings.Join(names, " | ")
+}
 
 // setupDie is a refusal: runSetup prints it as an ERROR line and exits 1, as setup.sh's die did.
 type setupDie string
@@ -95,26 +112,28 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 	if len(pos) > 0 {
 		harness = pos[0]
 	}
-	if len(pos) > 1 {
-		projectArg = pos[1]
-	}
-	project, err := filepath.Abs(projectArg)
-	if fi, serr := os.Stat(project); err != nil || serr != nil || !fi.IsDir() {
-		// bash's own `cd` failure in the old installer, word for word
-		fmt.Fprintf(stderr, "%s: line 23: cd: %s: No such file or directory\n", getenv("FLOW_SETUP_ARGV0"), projectArg)
-		return 1
+	var project string
+	if harness != "skills" {
+		if len(pos) > 1 {
+			projectArg = pos[1]
+		}
+		var err error
+		project, err = filepath.Abs(projectArg)
+		if fi, serr := os.Stat(project); err != nil || serr != nil || !fi.IsDir() {
+			// bash's own `cd` failure in the old installer, word for word
+			fmt.Fprintf(stderr, "%s: line 23: cd: %s: No such file or directory\n", getenv("FLOW_SETUP_ARGV0"), projectArg)
+			return 1
+		}
 	}
 	if harness == "" {
-		s.die("Usage: %s <claude-code|global> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
+		s.die("Usage: %s <claude-code|global|skills <harness>> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
 	}
 	if !isDir(filepath.Join(s.repo, "skills")) {
 		s.die("skills/ directory not found at %s", filepath.Join(s.repo, "skills"))
 	}
-	if harness == "global" {
-		s.refuseLinkedWorktreeIntoRealHome(getenv)
-	}
 	switch harness {
 	case "global":
+		s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
 		s.installGlobal(getenv("HOME"), register)
 	case "claude-code":
 		if register {
@@ -126,8 +145,25 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		// project files at all, so a user-level install never writes into whatever directory it
 		// happened to be run from.
 		s.installProjectStandards(project)
+	case "skills":
+		if register {
+			s.die("--register-hooks applies to global only: the hooks are installed into ~/.claude by ./setup.sh global")
+		}
+		target := ""
+		if len(pos) > 1 {
+			target = pos[1]
+		}
+		if target == "" {
+			s.die("Usage: %s skills <%s>", getenv("FLOW_SETUP_ARGV0"), skillHarnessNames())
+		}
+		rel, ok := skillHarnesses[target]
+		if !ok {
+			s.die("Unknown skills harness '%s'. Choose: %s", target, skillHarnessNames())
+		}
+		s.refuseLinkedWorktreeIntoRealHome(getenv, "skills "+target)
+		s.installSkillsOnly(getenv("HOME"), target, rel)
 	default:
-		s.die("Unknown harness '%s'. Choose: claude-code | global", harness)
+		s.die("Unknown harness '%s'. Choose: claude-code | global | skills", harness)
 	}
 	// A run that could not link something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
@@ -155,7 +191,7 @@ func removeBootstrapBuild(getenv func(string) string) {
 // this checkout, so from a linked worktree every session's rules break the moment cleanup removes
 // it. A sandboxed $HOME — every test and sandbox-diff run — is not the operator's and installs as
 // before. The home is the password database's, SETUP_REAL_HOME standing in for it in a test.
-func (s *installer) refuseLinkedWorktreeIntoRealHome(getenv func(string) string) {
+func (s *installer) refuseLinkedWorktreeIntoRealHome(getenv func(string) string, mode string) {
 	realHome := getenv("SETUP_REAL_HOME")
 	if realHome == "" {
 		if u, err := user.Current(); err == nil {
@@ -172,7 +208,7 @@ func (s *installer) refuseLinkedWorktreeIntoRealHome(getenv func(string) string)
 	gitDir, _ := exec.Command("git", "-C", s.repo, "rev-parse", "--absolute-git-dir").Output()
 	c := strings.TrimSpace(string(common))
 	if strings.TrimSpace(string(gitDir)) != c {
-		s.die("%s is a linked worktree — a global install from it breaks when it is removed. Run from the main checkout: %s/setup.sh global", s.repo, filepath.Dir(c))
+		s.die("%s is a linked worktree — a global install from it breaks when it is removed. Run from the main checkout: %s/setup.sh %s", s.repo, filepath.Dir(c), mode)
 	}
 }
 
@@ -381,6 +417,19 @@ func (s *installer) installSkills(dest string) {
 	s.mkdirAll(dest)
 	s.pruneStaleLinks(dest)
 	s.linkEntries(filepath.Join(s.repo, "skills"), dest, nil, true)
+}
+
+func (s *installer) installSkillsOnly(home, target, rel string) {
+	if home == "" {
+		s.die("HOME must be set")
+	}
+	before := s.skipped
+	dest := filepath.Join(home, rel)
+	s.info("Syncing skills for %s into %s", target, dest)
+	s.installSkills(dest)
+	s.say("")
+	s.finishBanner("Skills ("+target+")", before)
+	s.say("   Skills → "+dest+"/", "", "   Source → "+s.repo)
 }
 
 // installMods links each mods/<name>/ — a Claude Code plugin of function hooks — into the skills
