@@ -66,7 +66,8 @@ import (
 // general-purpose agent with no `Role:` line is begun as `explorer` or `general`. A planning or
 // general agent naming no key is begun under `agent-<tool_use_id>`.
 //
-// It denies, in a flow session, a `flow-*` dispatch whose prompt has no `Role: <id>` line, whose id
+// It denies, in a flow session, a `flow-*` dispatch whose prompt has no `Role: <id>` line and no
+// `Key:` line whose shape names one role (eabKeyRoles), whose id
 // is not a role of `flow policy get`, or whose `<model>/<subagent_type>` pair is in neither the
 // role's base nor its optin list: the deny names the role's admitted pairs, or the roles. A `flow
 // policy get` that fails lets the dispatch through (skills/flow-contracts/model-policy.md,
@@ -128,6 +129,40 @@ var eabRowRole = map[string]string{
 	"visual-verifier": "verifier",
 	"planner":         "planner", "plan-designer": "planner", "designer": "planner",
 	"explorer": "explorer", "general": "general",
+}
+
+// eabKeyRoles maps a column-0 `Key:` line's shape (**Dispatch sites -- the parent's closed list**,
+// skills/flow/implement.md) to the one role that site dispatches, for a prompt with no `Role:` line.
+// A shape two roles share -- `panel-<round>-<slot>` (panel-reviewer or panel-rerun), a fixer's
+// recommit or full-suite-fix key -- is absent, so its dispatch still owes the line.
+var eabKeyRoles = []struct {
+	key  *regexp.Regexp
+	role string
+}{
+	{regexp.MustCompile(`^task-\d+(?:\+\d+)*-implementer(?:-resume-\d+)?$`), "implementer"},
+	{regexp.MustCompile(`^fix-\d+-implementer$`), "implementer"},
+	{regexp.MustCompile(`^fix-\d+-review$`), "panel-reviewer"},
+	{regexp.MustCompile(`^panel-fix-\d+(?:-\d+)?(?:-retry)?$`), "panel-fix"},
+	{regexp.MustCompile(`^panel-\d+-minor-fix$`), "minor-fix"},
+	{regexp.MustCompile(`^visual-verify(?:-[a-z0-9][a-z0-9-]*)?$`), "visual-verifier"},
+	{regexp.MustCompile(`^triage-\d+$`), "general"},
+	{regexp.MustCompile(`^operator-\d+(?:-[a-z0-9][a-z0-9-]*)?$`), "operator-asked"},
+}
+
+// eabPromptRole is the prompt's `Role:` id, else the one role its `Key:` line's shape names
+// (eabKeyRoles); "" when it has neither.
+func eabPromptRole(prompt string) string {
+	if m := eabRoleLine.FindStringSubmatch(prompt); m != nil {
+		return m[1]
+	}
+	if m := edrKey.FindStringSubmatch(prompt); m != nil {
+		for _, kr := range eabKeyRoles {
+			if kr.key.MatchString(m[1]) {
+				return kr.role
+			}
+		}
+	}
+	return ""
 }
 
 // eabUnroled is the role of an agent type dispatched with no `Role:` line ("" is a call naming no
@@ -267,14 +302,13 @@ func (e *eab) rolePairReason() (id, reason string) {
 	}
 	sort.Strings(names)
 	roles := strings.Join(names, ", ")
-	line := eabRoleLine.FindStringSubmatch(e.prompt)
-	if line == nil {
+	role := eabPromptRole(e.prompt)
+	if role == "" {
 		return "role-line-missing", "a flow-* dispatch's prompt carries a `Role: <id>` line " +
 			"(skills/flow-contracts/model-policy.md, **Allowed pairs**).\n\n" +
 			"Add this line at column 0 of `prompt`, <id> one of the roles below, and re-send:\n\nRole: <id>\n\n" +
 			"Roles: " + roles + ".\nAn unusual task no role fits takes `general`."
 	}
-	role := line[1]
 	entry, ok := policy[role].(map[string]any)
 	if !ok {
 		return "role-unknown", "`Role: " + role + "` is not a role of the policy; never invent one.\n\n" +
@@ -346,11 +380,13 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 		return nil, "", ""
 	}
 	planning := e.planning()
-	roleLine := eabRoleLine.FindStringSubmatch(e.prompt)
-	var roleID string
-	if roleLine != nil {
-		roleID = roleLine[1]
-	} else {
+	// A Key-derived role binds a flow-* dispatch only, as the role check does (rolePairReason).
+	roleID := ""
+	if m := eabRoleLine.FindStringSubmatch(e.prompt); m != nil || strings.HasPrefix(e.typ, "flow-") {
+		roleID = eabPromptRole(e.prompt)
+	}
+	roled := roleID != ""
+	if !roled {
 		roleID = eabUnroled[strOr(e.in["subagent_type"], "")]
 	}
 	role := eabRowRole[roleID]
@@ -376,10 +412,10 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	}
 	worktree := main + "-worktrees/" + change
 	ours := regexp.MustCompile(regexp.QuoteMeta(worktree) + `(?:/|\s|$)`).MatchString(e.prompt)
-	if (planning || roleLine == nil) && !ours && strings.Contains(e.prompt, main+"-worktrees/") {
+	if (planning || !roled) && !ours && strings.Contains(e.prompt, main+"-worktrees/") {
 		return nil, "", ""
 	}
-	if planning && roleLine != nil && stage != "flow.plan" {
+	if planning && roled && stage != "flow.plan" {
 		return nil, "", ""
 	}
 	out, rc, err := hookRun(e.env, hookBound(e.env, 5*time.Second), "", "flow", "record", "dispatches", "-change", change, "-C", e.cwd)
@@ -408,7 +444,7 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	if pick := eabReadPick(filepath.Join(worktree, ".superpowers", "sdd", "pair-judge", key+".pick")); pick != "" {
 		return append(args, "-pair-pick", pick), "", ""
 	}
-	if roleLine != nil && (ours || !planning) && role != "general" && e.env.Getenv("FLOW_HOOK_ROLE_CHECK") != "off" {
+	if roled && (ours || !planning) && role != "general" && e.env.Getenv("FLOW_HOOK_ROLE_CHECK") != "off" {
 		base := e.basePairs(roleID)
 		if _, pick := core.DecidedPair(worktree, roleID, key, base); pick != "" {
 			// The decider picked this dispatch's pair in the decision: no judge call is owed.

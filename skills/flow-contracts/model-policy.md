@@ -165,7 +165,7 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 
 ### Choosing a role
 
-**Never invent a role name. Every `flow-*` dispatch's prompt carries a `Role: <id>` line naming a role above, on a pair that role admits** — `flow-guard hook enforce-agent-baseline` denies one that does not. A task no role fits takes `general`.
+**Never invent a role name. Every `flow-*` dispatch's prompt carries a `Role: <id>` line naming a role above, on a pair that role admits** — `flow-guard hook enforce-agent-baseline` denies one that does not. A prompt with no `Role:` line whose `Key:` line has a shape exactly one site of the closed list (`skills/flow/implement.md`, **Dispatch sites**) dispatches is checked as that site's role; a shape two roles share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits takes `general`.
 
 | Situation | Role |
 |---|---|

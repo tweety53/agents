@@ -792,7 +792,7 @@ func TestEnforceAgentBaselineHookAsksAKeylessAgentToNameItsKey(t *testing.T) {
 
 // roleCheckPayload is a flow-session dispatch carrying the baseline pointer and, when role is set,
 // its Role line.
-func roleCheckPayload(t *testing.T, role, model, agent string) []byte {
+func roleCheckPayload(t *testing.T, role, model, agent string, key ...string) []byte {
 	t.Helper()
 	tr := filepath.Join(t.TempDir(), "s1.jsonl")
 	if err := os.WriteFile(tr, []byte(`{"type":"user","message":{"content":"<command-name>/flow</command-name>"}}`+"\n"), 0o644); err != nil {
@@ -801,6 +801,9 @@ func roleCheckPayload(t *testing.T, role, model, agent string) []byte {
 	prompt := "do it\nBefore anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent."
 	if role != "" {
 		prompt = "Role: " + role + "\n" + prompt
+	}
+	for _, k := range key {
+		prompt = "Key: " + k + "\n" + prompt
 	}
 	b, err := json.Marshal(map[string]any{
 		"tool_name": "Agent", "session_id": "s1", "cwd": t.TempDir(), "transcript_path": tr,
@@ -836,6 +839,40 @@ func TestEnforceAgentBaselineHookAdmitsOnlyAPolicyRoleAndPair(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			out, _, rc := runHook(t, "enforce-agent-baseline", roleCheckPayload(t, c.role, c.model, c.agent), "FLOW_HOOK_ROLE_CHECK=on")
+			denied := strings.Contains(out, `"permissionDecision":"deny"`)
+			if rc != 0 || denied != c.deny {
+				t.Fatalf("rc=%d deny=%v want %v out=%s", rc, denied, c.deny, out)
+			}
+			if c.reasonHas != "" && !strings.Contains(out, c.reasonHas) {
+				t.Errorf("reason lacks %q: %s", c.reasonHas, out)
+			}
+		})
+	}
+}
+
+// TestEnforceAgentBaselineHookDerivesTheRoleFromItsKey: a flow-* dispatch with no `Role:` line whose
+// `Key:` line names exactly one role is checked as that role; an ambiguous or unknown key is refused.
+func TestEnforceAgentBaselineHookDerivesTheRoleFromItsKey(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, key, model string
+		deny             bool
+		reasonHas        string
+	}{
+		{"operator key on its pair", "operator-1", "opus", false, ""},
+		{"verifier key on its pair", "visual-verify-2", "opus", false, ""},
+		{"verifier key on another pair", "visual-verify", "sonnet", true, "(pair-not-admitted)"},
+		{"panel slot key is ambiguous", "panel-2-primary", "opus", true, "(role-line-missing)"},
+		{"unknown key", "something-7", "opus", true, "(role-line-missing)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			agent := "flow-low"
+			if c.key == "operator-1" {
+				agent = "flow-medium"
+			}
+			out, _, rc := runHook(t, "enforce-agent-baseline", roleCheckPayload(t, "", c.model, agent, c.key), "FLOW_HOOK_ROLE_CHECK=on")
 			denied := strings.Contains(out, `"permissionDecision":"deny"`)
 			if rc != 0 || denied != c.deny {
 				t.Fatalf("rc=%d deny=%v want %v out=%s", rc, denied, c.deny, out)
