@@ -1580,8 +1580,9 @@ describe("interactive run view", () => {
     fetchStatsViewMock.mockImplementation((view: string) =>
       Promise.resolve(view === "state-board" ? { ...aggregateEnvelope([]), view, rows: [{ ...board, subagents }] } : aggregateEnvelope([])),
     );
+    // The record reads a slot's row back under its launch role: one with its own slot, one whose key alone names it.
     const rev = (id: number, slot: string, effort: string, cost: number, outcome?: string) => ({
-      id, agentId: `r${id}`, role: "reviewer", policyRole: "panel-reviewer", key: `panel-0-${slot}`, slot, model: "opus", effort,
+      id, agentId: `r${id}`, role: "panel-reviewer", key: `panel-0-${slot}`, slot: id === 1 ? slot : undefined, model: "opus", effort,
       startedAt: at(3), endedAt: outcome ? at(2) : undefined, outcome, metrics: { cost_usd: cost },
     });
     runRecordMock.mockResolvedValue({ dispatches: [rev(1, "primary", "high", 0.5, "failed"), rev(2, "performance", "medium", 0.25)] });

@@ -108,10 +108,13 @@ const INTERACTIVE_RUNS = 6;
 /** The outcomes a dispatch ends on without finishing its work. */
 const FAILED_OUTCOMES = new Set(["failed", "blocked", "aborted", "timed-out", "cancelled", "stopped"]);
 
-/** A review-panel reviewer's slot: its row's own, else the one its `panel-<round>-<slot>` key names. */
+/** The roles a review-panel slot's dispatch is recorded under: the store's coarse one, and the launch roles the record reads back. */
+const PANEL_ROLES = new Set(["reviewer", "panel-reviewer", "panel-rerun"]);
+
+/** A review-panel reviewer's slot: its row's own, else the one a panel role's `panel-<round>-<slot>` key names. */
 function panelSlot(role: string, key: string | undefined, slot?: string): string | undefined {
-  if (role !== "reviewer") return undefined;
-  return slot || /^panel-\d+-([a-z][a-z0-9+-]*)$/.exec(key ?? "")?.[1];
+  if (slot) return slot;
+  return PANEL_ROLES.has(role) ? /^panel-\d+-([a-z][a-z0-9+-]*)$/.exec(key ?? "")?.[1] : undefined;
 }
 
 type Step = ActiveSubagent & { policyRole?: string; slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
