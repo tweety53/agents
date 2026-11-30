@@ -32,6 +32,8 @@ func TestEnforceAgentBaselineBeginsUnderTheDispatchersToken(t *testing.T) {
 			return srv.URL
 		case "FLOW_HOOK_ROLE_CHECK":
 			return "off"
+		case "FLOW_HOOK_UNBOUNDED":
+			return "1"
 		case "PATH":
 			return filepath.Join(tmp, "bin") + ":" + os.Getenv("PATH")
 		}
@@ -79,6 +81,8 @@ func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *t
 			return srv.URL
 		case "FLOW_HOOK_ROLE_CHECK":
 			return "off"
+		case "FLOW_HOOK_UNBOUNDED":
+			return "1"
 		case "PATH":
 			return filepath.Join(tmp, "bin") + ":" + os.Getenv("PATH")
 		}
@@ -123,8 +127,11 @@ func TestAChangeInAnotherRepoResolvesFromTheStoresRoots(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	env := core.Env{Getenv: func(k string) string {
-		if k == "FLOW_ADDR" {
+		switch k {
+		case "FLOW_ADDR":
 			return srv.URL
+		case "FLOW_HOOK_UNBOUNDED":
+			return "1"
 		}
 		return ""
 	}, Dir: session}
