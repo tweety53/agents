@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,26 @@ func TestStripDataHeredocsReadsAFileAPythonProgramOnlyReads(t *testing.T) {
 		if got := stripDataHeredocs(write + run); !strings.Contains(got, "c? x > y") {
 			t.Errorf("%q: body dropped:\n%s", run, got)
 		}
+	}
+}
+
+// An opener written inside a heredoc body the hook keeps scanned ends no earlier than that body
+// does: the shell ends the body at its own delimiter and runs the lines after it, so the inner
+// opener cannot carry them into a data body (kan-1162 self-review, finding 2482). Bash and zsh both
+// run the `rm` of the first case.
+func TestStripDataHeredocsKeepsLinesAfterAKeptBodyHoldingAnOpener(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []string{
+		"cat > /s/x.md <<'EOF'\ncat > /s/y.md <<'Z'\nEOF\nrm -rf /m/f\nZ\npython3 - <<'PY'\nprint(open('/s/x.md').read())\nPY",
+		// An opener the shell never opens (quoted) still keeps the real heredoc's end in force.
+		"echo \"<<'A'\"\ncat > /s/y.md <<'B'\nA\ncat > /s/z.md <<'C'\nB\nrm -rf /m/f\nC",
+	} {
+		if got := stripDataHeredocs(cmd); !strings.Contains(got, "rm -rf /m/f") {
+			t.Errorf("%q: later command dropped:\n%s", cmd, got)
+		}
+	}
+	got := dropDataBodies(strings.Split("cat > /s/n.md <<'B'\nsee /s/x.sh\ncat <<'C'\nB\ncsh /s/*.sh\nC", "\n"), "/s/x.sh")
+	if !slices.Contains(got, "csh /s/*.sh") {
+		t.Errorf("dropDataBodies dropped a line after a kept body: %q", got)
 	}
 }

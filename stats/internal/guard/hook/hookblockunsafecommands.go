@@ -1403,6 +1403,7 @@ func bucRunsSubst(body string) bool {
 // runs the target.
 func dropDataBodies(lines []string, target string) []string {
 	var out []string
+	var kept []int
 	for k := 0; k < len(lines); {
 		line := lines[k]
 		out = append(out, line)
@@ -1416,7 +1417,8 @@ func dropDataBodies(lines []string, target string) []string {
 			continue
 		}
 		body := strings.Join(lines[k:end], "\n")
-		if target != "" && strings.Contains(body, target) || o.unquoted && bucRunsSubst(body) {
+		if target != "" && strings.Contains(body, target) || o.unquoted && bucRunsSubst(body) || bucCrossesKept(kept, k-1, end) {
+			kept = append(kept, end)
 			continue
 		}
 		out = append(out, lines[end])
@@ -1500,6 +1502,15 @@ func stripReadOnlyShape(lines []string) (out []string, ok bool) {
 	return out, reads
 }
 
+// bucCrossesKept is true when a heredoc opened on line open and ending on line end would run past
+// the end of a body kept scanned around it — kept holds those bodies' delimiter lines. Kept, that
+// body may be a real heredoc the shell ends first, running the lines after it; dropping the inner
+// body there hides them. An inner body ending inside the kept one is dropped as before: if the outer
+// opener is real, the inner text is the outer body's; if it is not, the inner heredoc is the shell's.
+func bucCrossesKept(kept []int, open, end int) bool {
+	return slices.ContainsFunc(kept, func(e int) bool { return open < e && end >= e })
+}
+
 func bucJoinRest(lines []string, k, end int, target string) string {
 	return strings.Join(append(dropDataBodies(lines[:k], target), dropDataBodies(lines[end+1:], target)...), "\n")
 }
@@ -1529,12 +1540,26 @@ func stripDataHeredocs(command string) string {
 		}
 	}
 	var out []string
+	// kept is the delimiter lines of the bodies left scanned (bucCrossesKept). A body is left scanned
+	// exactly when the iteration after its opener reads the line after that opener, whichever
+	// `continue` below left it — so it is noted there, before any line of it is read as an opener.
+	var kept []int
+	opened, openEnd := -1, -1
 	for k := 0; k < len(lines); {
+		if opened >= 0 && k == opened+1 && openEnd >= 0 {
+			kept = append(kept, openEnd)
+		}
+		opened = -1
 		line := lines[k]
 		out = append(out, line)
 		k++
 		o, ok := bucFindOpener(line)
-		if !ok || strings.Contains(line[o.end:], "|") {
+		if !ok {
+			continue
+		}
+		end := bucHeredocEnd(lines, k, o.delim, o.tabs)
+		opened, openEnd = k-1, end
+		if strings.Contains(line[o.end:], "|") || end >= 0 && bucCrossesKept(kept, k-1, end) {
 			continue
 		}
 		parts := bucSegmentSplitRE.Split(line[:o.start], -1)
@@ -1543,7 +1568,6 @@ func stripDataHeredocs(command string) string {
 		for len(words) > 0 && bucAssignmentRE.MatchString(words[0]) {
 			words = words[1:]
 		}
-		end := bucHeredocEnd(lines, k, o.delim, o.tabs)
 		if len(words) > 0 && bucProgramRunners[bucLast(words[0])] && end >= 0 {
 			// A python/node program on stdin: its text is not shell.
 			body := strings.Join(lines[k:end], "\n")
