@@ -175,7 +175,7 @@ function measuredSum(values: (number | null | undefined)[]): number | null {
 }
 
 /** One line per role of a phase's dispatches -- bySlot, one per review-panel slot of a role, named `<role> · <slot>`: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
-function roleSummary(steps: Step[], costs: Map<string, number>, bySlot = false) {
+function roleSummary(steps: Step[], costs: Map<string, number>, bySlot = false, versionOf: (model: string) => string = formatModel) {
   const byRole = new Map<string, Step[]>();
   // The roles table names a role finer than the store's coarse one (a runner is not a visual verifier).
   const groupOf = new Map<string, string>();
@@ -201,7 +201,7 @@ function roleSummary(steps: Step[], costs: Map<string, number>, bySlot = false) 
   const costLabel = (ds: Step[]) => ((c) => (c !== null ? formatUsd(c) : unpriced(ds)))(costOf(ds));
   return [...byRole].map(([role, ds]) => {
     const byModel = new Map<string, Step[]>();
-    for (const d of ds) byModel.set(modelEffortLabel(d), [...(byModel.get(modelEffortLabel(d)) ?? []), d]);
+    for (const d of ds) byModel.set(modelEffortLabel(d, versionOf), [...(byModel.get(modelEffortLabel(d, versionOf)) ?? []), d]);
     const models = [...byModel].sort((a, b) => b[1].length - a[1].length);
     return {
       role,
@@ -224,14 +224,14 @@ const UNPRICED_COST: Record<string, string> = { inline: "in main session", "neve
 /** An effort a dispatch row really records -- "default" is the recorder's placeholder, never an effort. */
 const knownEffort = (e: string | undefined) => (e && e !== "default" ? e : undefined);
 
-/** A dispatch's model as family and version, with its effort when one is known ("opus 5.5 · low"). */
-function modelEffortLabel(d: Step): string {
+/** A dispatch's model as family and version, with its effort when one is known ("opus 5.5 · low"); a row naming only its
+ * model's alias (`opus`) takes the version `versionOf` reads off the change's dispatches. */
+function modelEffortLabel(d: Step, versionOf: (model: string) => string = formatModel): string {
   // An inline row's own model is a hand-typed label; only its served model is true.
   if (d.agentId === "inline" && !d.modelVersion) return "main session";
-  const model = d.modelVersion || d.model;
-  if (!model) return "unknown";
+  if (!d.modelVersion && !d.model) return "unknown";
   const e = knownEffort(d.effort);
-  return `${formatModel(model)}${e ? ` · ${e}` : ""}`;
+  return `${d.modelVersion ? formatModel(d.modelVersion) : versionOf(d.model!)}${e ? ` · ${e}` : ""}`;
 }
 
 /**
@@ -469,7 +469,7 @@ function WorkPanel({
   // Costs are this panel's own runs' priced buckets, so its lines add up to its header.
   const costs = dispatchCosts(runs);
   const residual = residualCosts(runs, steps, costs, policy);
-  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, bySlot), residual.unrecorded);
+  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, bySlot, versionResolver(steps, runs)), residual.unrecorded);
   const rest = { ...residual, unrecorded };
   const groups = useContext(RoleGroupsContext);
   const rowItems: { role: string; node: ReactNode }[] = [
@@ -910,6 +910,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
     [runs0, dispatches, sub],
   );
   const allFindings = [...findings, ...(sub?.findings ?? [])];
+  const versionOf = versionResolver(steps, phaseRuns);
   const srSteps = steps.filter((x) => x.phase === "Self-review");
   const srRuns = phaseRuns.filter((r) => stagePhase(r.stage) === "Self-review");
   const mainSteps = steps.filter((x) => x.phase !== "Self-review");
@@ -1238,7 +1239,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                               {inlineWhat(d, board?.tasks, words)}
                             </td>
                             <td>
-                              {formatModel(d.modelVersion ?? d.model)}
+                              {d.modelVersion ? formatModel(d.modelVersion) : versionOf(d.model)}
                               {knownEffort(d.effort) && ` · ${d.effort}`}
                             </td>
                             <td className="r lb-num">{formatSpan(now - Date.parse(d.startedAt))}</td>

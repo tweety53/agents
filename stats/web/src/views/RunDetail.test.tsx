@@ -868,7 +868,7 @@ describe("the reworked run view (kan-1048)", () => {
     expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
     // One line per role, never a row per dispatch: count, each model · effort's count and cost, cost, failures, running.
     const roles = await within(panel).findAllByTestId("phase-role");
-    expect(roles.map((r) => r.textContent)).toEqual(["self-review ×1opus · medium ×1 (no agent id)unattributed", "implementer ×2opus ×1 (never ran), opus 5.5 · low ×1 (no agent id)unattributed1 failedrunning"]);
+    expect(roles.map((r) => r.textContent)).toEqual(["self-review ×1opus 5.5 · medium ×1 (no agent id)unattributed", "implementer ×2opus 5.5 ×1 (never ran), opus 5.5 · low ×1 (no agent id)unattributed1 failedrunning"]);
     // Each failure names its dispatch, outcome and recorded reason under its role.
     expect(within(panel).getAllByTestId("phase-fail").map((r) => r.textContent)).toEqual(["self-review-kan-16-fix-1 blocked (red-verify): tests never went green"]);
     expect(within(panel).getByTestId("self-review-summary")).toHaveTextContent(/^plan 1\/2 · findings 1 · fixes round 2$/);
@@ -1063,6 +1063,19 @@ describe("the reworked run view (kan-1048)", () => {
     expect(rows).toEqual(["operator-asked ×1main session ×1 (inline)in main session", "main session$1.00"]);
   });
 
+  it("run detail counts a row naming only its model's alias under the version the change's dispatches name", async () => {
+    runRecordMock.mockResolvedValueOnce({
+      dispatches: [
+        { id: 1, agentId: "a1", role: "explorer", key: "explore-1", model: "opus", effort: "low", metrics: { modelVersion: "claude-opus-5-5" }, startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:10:00Z", outcome: "completed" },
+        { id: 2, agentId: "a2", role: "explorer", key: "agent-toolu_1", model: "opus", effort: "low", startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:10:00Z", outcome: "completed" },
+      ],
+    });
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const main = await screen.findByRole("region", { name: "Main" });
+    const explorer = await waitFor(() => within(main).getAllByTestId("phase-role").find((r) => r.textContent?.startsWith("explorer"))!);
+    expect(explorer.querySelector(".lb-role-models")).toHaveTextContent(/^opus 5\.5 · low ×2 \(/);
+  });
+
   it("run detail labels models as family and version, never with a placeholder default effort", async () => {
     runRecordMock.mockResolvedValueOnce({
       dispatches: [
@@ -1088,7 +1101,8 @@ describe("the reworked run view (kan-1048)", () => {
     // A dispatch the main session ran itself is priced in its main session line, and says so instead of a bare dash.
     expect(text).toContain("implementer ×1opus 5.5 · medium ×1 (inline)in main session");
     // One that failed before any agent ran never ran; one recorded with no agent id cannot be matched to a cost.
-    expect(text).toContain("planner ×1opus · high ×1 (never ran)never ran");
+    // A row naming only its alias takes the version the change's other dispatches name.
+    expect(text).toContain("planner ×1opus 5.5 · high ×1 (never ran)never ran");
     expect(text).toContain("explorer ×1sonnet · low ×1 (no agent id)unattributed");
     expect(text).not.toContain("—");
     // The phase header names its status in words, with no dot that reads as the working one.
@@ -1275,6 +1289,19 @@ describe("the reworked run view (kan-1048)", () => {
     expect(decisionsMock).toHaveBeenCalledWith(PROJECT, CHANGE);
     expect(panel).toHaveTextContent("Fixeropus · low");
     expect(panel.nextElementSibling).toBe(screen.getByRole("region", { name: "Timeline" }));
+  });
+
+  it("run detail names a running subagent's model alias by the version the change's dispatches name", async () => {
+    const aliased = { ...boardRow, activity: "working", subagents: [{ role: "explorer", key: "explore-2", model: "opus", effort: "low", startedAt: "2026-01-01T02:58:00Z" }] };
+    runRecordMock.mockResolvedValueOnce({
+      dispatches: [{ id: 1, agentId: "a1", role: "explorer", key: "explore-1", model: "opus", effort: "low", metrics: { modelVersion: "claude-opus-5-5" }, startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:10:00Z", outcome: "completed" }],
+    });
+    fetchStatsViewMock.mockImplementation((view: string) =>
+      Promise.resolve(view === "state-board" ? { ...aggregateEnvelope([]), view, rows: [aliased] } : aggregateEnvelope([])),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const subs = await screen.findByRole("region", { name: "Agents" });
+    await waitFor(() => expect([...subs.querySelectorAll("tbody tr.sub")].at(-1)).toHaveTextContent("opus 5.5 · low"));
   });
 
   it("run detail marks main as waiting while only its subagents work", async () => {
