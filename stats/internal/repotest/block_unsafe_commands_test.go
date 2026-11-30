@@ -561,7 +561,7 @@ func TestBlockUnsafeCommandsReadsASingleQuotedBacktickAsLiteral(t *testing.T) {
 	f.git("-C", main, "remote", "set-head", "origin", "main")
 
 	f.bash("single-quoted backtick after a data heredoc", "allow", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho '`'")
-	f.bash("ANSI-quoted backtick after a data heredoc", "allow", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho $'\\'`'")
+	f.bash("ANSI quoting after a heredoc keeps the body scanned", "deny", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho $'\\'`'")
 	f.bash("unquoted backtick keeps the body scanned", "deny", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho `true`")
 	f.bash("double-quoted backtick keeps the body scanned", "deny", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho \"`true`\"")
 	f.bash("an apostrophe in double quotes opens no span", "deny", "{MAIN}", "cat >> {SIB}/x <<'EOF'\na > b\nEOF\necho \"it's `true`\"")
