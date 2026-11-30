@@ -31,3 +31,28 @@ func TestStripDataHeredocsReadsAScratchFileAsData(t *testing.T) {
 		}
 	}
 }
+
+// A later python stdin program that only reads the heredoc's file leaves the body data; one that
+// can run or copy it keeps the body scanned (kan-1162 self-review, F1).
+func TestStripDataHeredocsReadsAFileAPythonProgramOnlyReads(t *testing.T) {
+	t.Parallel()
+	const write = "cat > /s/t.md <<'EOF'\n- a (b) -> c? x > y\nEOF\n"
+	read := "import re, sys\nfor l in open('/s/t.md'):\n    print(len(l))"
+	if got := stripDataHeredocs(write + "python3 - <<'PY'\n" + read + "\nPY"); strings.Contains(got, "c? x > y") {
+		t.Errorf("body still scanned:\n%s", got)
+	}
+	for _, run := range []string{
+		"python3 - <<'PY'\nimport subprocess\nsubprocess.run(['sh', '/s/t.md'])\nPY",
+		"python3 - <<'PY'\nimport os\nos.system('/s/t.md')\nPY",
+		"python3 - <<'PY'\nimport sys, os; os.system('/s/t.md')\nPY",
+		"python3 - <<'PY'\nexec(open('/s/t.md').read())\nPY",
+		"python3 - <<'PY'\nopen('/s/y', 'w').write(open('/s/t.md').read())\nPY\n/s/y",
+		"python3 - <<'PY' | tcsh\nprint(open('/s/t.md').read())\nPY",
+		"python3 - <<'PY' > /s/y\nprint(open('/s/t.md').read())\nPY\ncsh /s/y",
+		"csh <<'PY'\nsource /s/t.md\nPY",
+	} {
+		if got := stripDataHeredocs(write + run); !strings.Contains(got, "c? x > y") {
+			t.Errorf("%q: body dropped:\n%s", run, got)
+		}
+	}
+}

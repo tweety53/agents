@@ -43,7 +43,8 @@ import (
 //     `python`/`python3`/`node` program on stdin, or a file the rest of the command runs only
 //     through one of those or `npx playwright test`, behind `timeout N`, through a `cp` of it or
 //     as `docker exec … psql < file` — is that language's text: only the git invocations its lines
-//     name are judged. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
+//     name are judged. A `python3 -` program naming a written file leaves that file's body data
+//     when it can neither run nor copy it, and keeps it scanned when it can start a process. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
 //     never a file; their `cp` writes the host and is judged.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir — a linked worktree's
@@ -1423,8 +1424,66 @@ func dropDataBodies(lines []string, target string) []string {
 	return out
 }
 
+var (
+	// A python program that can start a process, so may run a file it names.
+	bucPyLaunchRE = regexp.MustCompile(`\b(subprocess|popen|pty|runpy|os\.(system|exec\w*|spawn\w*|posix_spawn\w*))\b`)
+	// Anything by which a python program may run a file or put its content elsewhere.
+	bucPyActsRE = regexp.MustCompile(`subprocess|popen|pty|runpy|system|spawn|exec|eval|import_?lib|__|getattr|modules|` +
+		`write|rename|replace\(|copy|move|link|chmod|dump`)
+	bucPyStdinRE = regexp.MustCompile(`^[ \t]*python3?([ \t]+-[IuBEs])*([ \t]+-)?[ \t]*$`)
+)
+
+// pyStdinBodies is the bodies of the quoted-delimiter heredocs a bare `python3 -` opener line —
+// no pipe, redirect or other command on it — reads as its program, keyed by opener line index.
+func pyStdinBodies(lines []string) map[int]string {
+	out := map[int]string{}
+	for k := 0; k < len(lines); k++ {
+		o, ok := bucFindOpener(lines[k])
+		if !ok {
+			continue
+		}
+		end := bucHeredocEnd(lines, k+1, o.delim, o.tabs)
+		if end < 0 {
+			continue
+		}
+		if !o.unquoted && bucPyStdinRE.MatchString(lines[k][:o.start]) && strings.TrimSpace(lines[k][o.end:]) == "" {
+			out[k] = strings.Join(lines[k+1:end], "\n")
+		}
+		k = end
+	}
+	return out
+}
+
+// dropReadingPrograms is lines with the body of every python stdin program that can neither run
+// nor copy a file (bucPyActsRE) emptied: naming the heredoc's target, it only reads it.
+func dropReadingPrograms(lines []string) []string {
+	bodies := pyStdinBodies(lines)
+	var out []string
+	for k := 0; k < len(lines); k++ {
+		out = append(out, lines[k])
+		if body, ok := bodies[k]; ok && body != "" && !bucPyActsRE.MatchString(body) {
+			k += strings.Count(body, "\n") + 1
+		}
+	}
+	return out
+}
+
+// launchesTarget is true when a python stdin program names target and can start a process.
+func launchesTarget(lines []string, target string) bool {
+	for _, body := range pyStdinBodies(lines) {
+		if strings.Contains(body, strings.Trim(target, `'"`)) && bucPyLaunchRE.MatchString(body) {
+			return true
+		}
+	}
+	return false
+}
+
 func bucJoinRest(lines []string, k, end int, target string) string {
-	return strings.Join(append(dropDataBodies(lines[:k], target), dropDataBodies(lines[end+1:], target)...), "\n")
+	before, after := lines[:k], lines[end+1:]
+	if target != "" {
+		before, after = dropReadingPrograms(before), dropReadingPrograms(after)
+	}
+	return strings.Join(append(dropDataBodies(before, target), dropDataBodies(after, target)...), "\n")
 }
 
 // stripDataHeredocs is command with the body of a `cat`/`tee` heredoc to a named file removed —
@@ -1519,6 +1578,9 @@ func stripDataHeredocs(command string) string {
 			continue
 		}
 		if strings.HasPrefix(target, "/dev/") || strings.Contains(target, "(") {
+			continue
+		}
+		if launchesTarget(lines, target) {
 			continue
 		}
 		rest := bucJoinRest(lines, k, end, target)
