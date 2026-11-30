@@ -63,6 +63,8 @@ Of `proposal.md`, cost and timeline are not asked.
   project's `.flow/project.md`.
 - Which check proves success — does `design.md`'s `## Verification` name it, and does a task
   run it?
+- A new server state the design introduces says what happens to a device or client still holding
+  an older cached answer; one that does not is a `finding`.
 
 ## Implementation readiness
 
@@ -76,6 +78,9 @@ index, a count, or a cross-reference matches the artifact it cites (the numbered
 list, the file it points at); a mismatch is a `finding` quoting both sides. A gap that closes only
 by running it is a probe step in the task it concerns (**Plan triage**,
 `skills/flow/plan-triage.md`); a task that should carry one and does not is a `finding`.
+A new dependency, parameter or value a task needs names its source and what registers or injects
+it, and a conditional step ("add it if needed") names the probe and the condition that decides it;
+either one left unnamed is a `finding`.
 
 ## Codebase details
 
@@ -98,6 +103,10 @@ A UI task has a `**Tests:**` entry that captures what it builds against its fram
 nothing `design.md`'s `## Undrawn` still lists; a UI element, state, icon or copy string the tasks
 need that no cited frame draws and `## Undrawn` omits is a `finding`. A task whose acceptance
 compares against a capture, ordered before the task that creates that capture spec, is a `finding`.
+A fixture built for a frame has every piece of account and data state the frame shows stated in
+its task. A backend change that alters what a screen shows has the plan itself name the affected
+capture specs, since a diff-based selector sees only frontend files. Either one missing is a
+`finding`.
 
 A seam a task introduces — an interface, provider, callback, composition local or hook with a
 default or no-op — has a task that supplies the real implementation, or `design.md` states the
