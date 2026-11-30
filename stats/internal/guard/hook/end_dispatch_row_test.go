@@ -130,7 +130,7 @@ func TestEndDispatchRowEndsAResumedChildsRow(t *testing.T) {
 	tmp := t.TempDir()
 	log := filepath.Join(tmp, "flow.log")
 	guardtest.WriteExec(t, filepath.Join(tmp, "bin", "flow"), "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>"+log+"\n")
-	tr := filepath.Join(tmp, "agent.jsonl")
+	tr := filepath.Join(tmp, "agent-af643dd6e23672f5f.jsonl")
 	resumeSha := strings.Repeat("b", 40)
 	guardtest.WriteFile(t, tr, `{"type":"user","message":{"content":"Role: implementer\nKey: task-3-implementer\n"}}`+"\n"+
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"commit: 3 `+strings.Repeat("a", 40)+`\n"}]}}`+"\n"+
@@ -150,7 +150,7 @@ func TestEndDispatchRowEndsAResumedChildsRow(t *testing.T) {
 	if rc := endDispatchRow([]string{tr, "s1", tmp}, env, &o, &e); rc != 0 {
 		t.Fatalf("rc %d: %s%s", rc, o.String(), e.String())
 	}
-	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "-key task-3-implementer-resume-1 ") || !strings.Contains(string(got), "-commit "+resumeSha) {
+	if got, _ := os.ReadFile(log); !strings.Contains(string(got), "-key task-3-implementer-resume-1 ") || !strings.Contains(string(got), "-commit "+resumeSha) || !strings.Contains(string(got), "-agent-id af643dd6e23672f5f ") {
 		t.Errorf("flow called with %q, want the resume row ended with its commit", got)
 	}
 }

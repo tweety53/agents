@@ -53,6 +53,8 @@ import (
 func init() { core.Registry["end-dispatch-row"] = endDispatchRow }
 
 var (
+	edrAgentTranscript = regexp.MustCompile(`^agent-(a[0-9a-f]{16})\.jsonl$`)
+
 	edrKey    = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
 	edrCommit = regexp.MustCompile(`(?m)^commit:[ \t]*\S+[ \t]+(?:[^=\s]+=)?([0-9a-f]{40})\b`)
 )
@@ -93,6 +95,10 @@ func endDispatchRow(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	outcome := "completed"
 	end := []string{"record", "dispatch", "end", "-C", dir, "-change", change, "-key", key, "-session-token", token, "-outcome", outcome}
+	// Naming the row's agent lets a resumed agent's later stop move the row's end.
+	if m := edrAgentTranscript.FindStringSubmatch(filepath.Base(args[0])); m != nil {
+		end = append(end, "-agent-id", m[1])
+	}
 	if c := edrCommit.FindAllStringSubmatch(final, -1); len(c) > 0 {
 		end = append(end, "-commit", c[len(c)-1][1])
 	}

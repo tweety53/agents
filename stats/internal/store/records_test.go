@@ -5804,6 +5804,28 @@ func TestEndDispatchKeepsClosedRowEnd(t *testing.T) {
 	}
 }
 
+// A resumed agent stops again after its first end: an end naming the row's own agent moves
+// ended_at on to that later stop (kan-1169 self-review, F16).
+func TestEndDispatchByTheSameAgentExtendsTheEnd(t *testing.T) {
+	t.Parallel()
+	st, projectKey, start := endBeforeStartFixture(t, "panel-fix-4")
+	t1 := start.Add(10 * time.Minute)
+	var got records.Dispatch
+	for _, at := range []time.Time{t1, t1.Add(time.Hour), t1} {
+		var err error
+		got, err = st.EndDispatch(context.Background(), projectKey, "kan-1", records.DispatchEnd{
+			SessionToken: "mf-end-before-start", Key: "panel-fix-4", Outcome: "completed",
+			AgentID: "af643dd6e23672f5f", EndedAt: at,
+		})
+		if err != nil {
+			t.Fatalf("EndDispatch: %v", err)
+		}
+	}
+	if want := t1.Add(time.Hour); got.EndedAt == nil || !got.EndedAt.Equal(want) {
+		t.Errorf("ended_at = %v, want the latest stop %v", got.EndedAt, want)
+	}
+}
+
 // TestDropMutation pins flowd drop-mutation's store half (kan-1046
 // self-review, 1d): a recorded mutation is gone after DropMutation, and a
 // second drop of the same id is an error.
