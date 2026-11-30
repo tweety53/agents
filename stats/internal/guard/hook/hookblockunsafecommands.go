@@ -172,6 +172,8 @@ var (
 	// A redirect glued to its target in an unbalanced-quote fallback word: `>f`, `2>>f`, `&>f`;
 	// `>&1` duplicates a descriptor and writes no file.
 	bucAttachedRedirectRE = regexp.MustCompile(`^\p{Nd}*(&>>|&>|>>|>\||>)([^&].*)$`)
+	// A `$(...)` in command position: bash runs its output.
+	bucCommandSubstRE = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bdo|\bthen)[ \t]*\$\(([^()]*)\)`)
 	// A heredoc opener's segment cut into words so `x=$(bash` yields `bash`.
 	bucOpenerWordSplitRE = regexp.MustCompile(`[` + bucSpace + `=$()` + "`" + `'"]+`)
 	bucPunctWordRE       = regexp.MustCompile(`^[();&|<>]+$`)
@@ -894,7 +896,8 @@ func bucOr(s ...string) string {
 func namesTarget(word, target string) bool {
 	word = strings.NewReplacer(`"`, "", "'", "").Replace(word)
 	name := bucLast(word)
-	return word == target || name == bucLast(target) || strings.Contains(name, "$")
+	glob, _ := path.Match(name, bucLast(target))
+	return word == target || name == bucLast(target) || glob || strings.Contains(name, "$")
 }
 
 // readsOnly is true when the command words are one known not to execute its file arguments: a
@@ -1159,31 +1162,138 @@ func runsAsProgram(text, target string) bool {
 }
 
 var (
-	bucDataExts   = bucSet(".md", ".json", ".jsonl", ".tsv", ".csv", ".py", ".js", ".mjs", ".cjs", ".ts")
-	bucShellNames = bucSet("sh", "bash", "zsh", "dash", "ksh", "fish", "source", "eval", "xargs")
+	bucDataExts = bucSet(".md", ".json", ".jsonl", ".tsv", ".csv", ".py", ".js", ".mjs", ".cjs", ".ts")
+	// The interpreters a data file of each extension may be handed to, and their harmless flags.
+	bucExtRunners = map[string]map[string]bool{".py": bucSet("python", "python3"), ".js": bucSet("node"),
+		".mjs": bucSet("node"), ".cjs": bucSet("node"), ".ts": bucSet("node")}
+	bucPlainFlags = bucSet("-I", "-u", "-B", "-E", "-s")
+	// A `sed -n` script that only prints, and an awk program that only prints fields.
+	bucSedPrintRE = regexp.MustCompile(`^(/[^/]*/|[0-9]+|\$)?(,(/[^/]*/|[0-9]+|\$))?p$`)
+	bucAwkPrintRE = regexp.MustCompile(`^\{print( \$[0-9]+(, ?\$[0-9]+)*)?\}$`)
 )
 
-// runsAsShell is true when text — the command outside one heredoc body — may run target as shell:
-// a shell word anywhere, a `.` or the target itself in command position, or a command this cannot
-// read.
-func runsAsShell(text, target string) bool {
-	segments, ok := commandSegments(text)
-	// `PAGER=<target> git log` runs it through the environment.
-	if !ok || strings.Contains(text, "="+target) {
-		return true
+// dataOnly is true when rest — the command outside one heredoc body — provably never runs target
+// as shell. An allow list, never a list of runners: every command is a heredoc writer to a data
+// file, an assignment, `printf`/`echo`, a print-only `sed -n`/`awk`, `rm`, `cat` (naming target
+// or a glob only with no pipe or redirect), `cp` of target to another data file (judged the same
+// way), or target's own interpreter given it. Anything else, or anything this cannot read, is false.
+func dataOnly(rest, target string) bool {
+	if bucSubstRE.MatchString(rest) || strings.ContainsAny(rest, `#\`) {
+		return false
 	}
-	for _, s := range segments {
-		if slices.ContainsFunc(s.words, func(w string) bool { return bucShellNames[bucLast(w)] }) {
+	target = strings.Trim(target, `'"`)
+	runners := bucExtRunners[path.Ext(target)]
+	tracked := []string{target}
+	// mayName is true when a word holds a tracked file name, or a glob or expansion that may.
+	mayName := func(w string) bool {
+		return strings.ContainsAny(w, "*?[{$~") ||
+			slices.ContainsFunc(tracked, func(n string) bool { return strings.Contains(w, path.Base(n)) })
+	}
+	for _, line := range strings.Split(rest, "\n") {
+		// A quote left open on its line is unreadable.
+		if _, err := shlex.Split(line); err != nil {
+			return false
+		}
+		var words []string
+		for _, w := range append(tokenize(line), ";") {
+			if !bucSeparators[w] {
+				words = append(words, w)
+				continue
+			}
+			cmd, piped := words, w == "|"
+			words = nil
+			for len(cmd) > 0 && bucAssignmentRE.MatchString(cmd[0]) {
+				if _, value, _ := strings.Cut(cmd[0], "="); slices.ContainsFunc(tracked, func(n string) bool { return strings.Contains(value, path.Base(n)) }) {
+					return false
+				}
+				// An assignment in front of a command can make it run anything.
+				if cmd = cmd[1:]; len(cmd) > 0 && !bucAssignmentRE.MatchString(cmd[0]) {
+					return false
+				}
+			}
+			if len(cmd) == 0 {
+				continue
+			}
+			var args []string
+			redirected, heredoc := false, false
+			for i := 1; i < len(cmd); i++ {
+				switch op := cmd[i]; {
+				case op == ">" || op == ">>" || op == "<<":
+					if i+1 == len(cmd) {
+						return false
+					}
+					i++
+					heredoc = heredoc || op == "<<"
+					redirected = redirected || op != "<<"
+				case bucPunctWordRE.MatchString(op):
+					return false
+				default:
+					args = append(args, op)
+				}
+			}
+			switch name := cmd[0]; {
+			case name == "rm" || name == "printf" || name == "echo":
+			case name == "tee" && heredoc:
+			case name == "cat":
+				if (piped || redirected && !heredoc) && slices.ContainsFunc(args, mayName) {
+					return false
+				}
+			case name == "cp" && !redirected && len(args) == 2 && slices.Contains(tracked, args[0]) && bucDataExts[path.Ext(args[1])]:
+				if path.Ext(args[1]) != path.Ext(target) {
+					return false
+				}
+				tracked = append(tracked, args[1])
+			case runners[name]:
+				for len(args) > 0 && bucPlainFlags[args[0]] {
+					args = args[1:]
+				}
+				if len(args) == 0 || !slices.Contains(tracked, args[0]) {
+					return false
+				}
+			case name == "sed" && len(args) >= 2 && args[0] == "-n" && bucSedPrintRE.MatchString(args[1]):
+				if slices.ContainsFunc(args[2:], mayName) {
+					return false
+				}
+			case name == "awk" && len(args) >= 1 && bucAwkPrintRE.MatchString(args[0]):
+				if slices.ContainsFunc(args[1:], mayName) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// feedsTargetOn is true when text hands target's content on: a `cat` of it redirected to a file or
+// piped into anything but a reader, or a `$(...)` naming it in command position.
+func feedsTargetOn(text, target string) bool {
+	named := func(w string) bool { return namesTarget(w, strings.Trim(target, `'"`)) }
+	for _, m := range bucCommandSubstRE.FindAllStringSubmatch(text, -1) {
+		if slices.ContainsFunc(core.FieldsSpaceOrSep(m[1]), named) {
 			return true
 		}
-		words := s.words
-		for len(words) > 0 && bucShellKeywords[words[0]] {
-			words = words[1:]
-		}
-		// An `export`, unless every value is literal and cannot name target, may too.
-		if len(words) > 0 && (words[0] == "." || namesTarget(words[0], target) ||
-			words[0] == "export" && !literalExport(words[1:], target)) {
-			return true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		// fed: this pipeline carries target's content; head: the current command's first word.
+		fed, head := false, ""
+		holds := false
+		for _, w := range tokenize(line) {
+			switch {
+			case bucSeparators[w]:
+				fed = w == "|" && (fed || holds)
+				head, holds = "", false
+			case head == "":
+				head = w
+				if fed && (w == "tee" || !bucReaderWords[w]) {
+					return true
+				}
+			case head == "cat" && named(w):
+				holds = true
+			case head == "cat" && holds && bucRedirectOps[w]:
+				return true
+			}
 		}
 	}
 	return false
@@ -1330,6 +1440,9 @@ func bucJoinRest(lines []string, k, end int, target string) string {
 // when the opener is `flow` or a `git commit` reading its message from stdin (an allowlist,
 // gitCommitStdin), its line is not continued, it redirects no output, and
 // the rest of the command runs no code (mayRunCode).
+//
+// A `cat`/`tee` target with a data extension (bucDataExts) is data even beside runner words, when
+// the rest passes the allow list dataOnly; otherwise it is judged as any other target.
 func stripDataHeredocs(command string) string {
 	lines := strings.Split(command, "\n")
 	var out []string
@@ -1409,13 +1522,16 @@ func stripDataHeredocs(command string) string {
 			continue
 		}
 		rest := bucJoinRest(lines, k, end, target)
-		// A file no shell reads by its name is data unless the command hands it to one.
+		// A data file is data when the whole rest is provably harmless.
 		if ext := path.Ext(strings.Trim(target, `'"`)); bucDataExts[ext] &&
-			!(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) && !runsAsShell(rest, target) {
+			!(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) && dataOnly(rest, target) {
 			if ext == ".py" || ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" {
 				out = append(out, programGitLines(strings.Join(lines[k:end], "\n"))...)
 			}
 			k = end + 1
+			continue
+		}
+		if feedsTargetOn(rest, target) {
 			continue
 		}
 		if mayRunCode(rest, target) {
