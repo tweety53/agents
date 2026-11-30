@@ -709,3 +709,27 @@ func TestRecordRequestEndReadsTheChangesProject(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordRequestEndRefusesAnUnresolvedOtherRepository pins the dead-store
+// half of a request landed in another repository: with flowd unreachable the
+// change's project cannot be resolved, and a -C repository that holds no
+// <change> branch is not the change's own, so the end is refused rather than
+// journalled under that repository's project, where its replay would be lost.
+func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	env := newTestEnv(t)
+	fx := newRequestFixture(t)
+	base := fx.git("rev-parse", "HEAD")
+	docs := fx.commit(t, "docs/a.md", true)
+	fx.stamp(t, docs)
+	fx.git("branch", "-q", "-m", fx.name, fx.name+"-rec")
+
+	code, _, stderr := runRequest(deadPortAddr(t), fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
+	if code != 1 || !strings.Contains(stderr, "project") {
+		t.Fatalf("exit=%d stderr=%q, want 1 naming the unresolved project", code, stderr)
+	}
+	if entries, _ := fallback.ReadJournalEntries(recordJournalPath(mustProjectKey(t, fx.peer), fx.name, env.get)); len(entries) != 0 {
+		t.Errorf("journal entries = %d, want none", len(entries))
+	}
+}

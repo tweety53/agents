@@ -150,8 +150,20 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 	// A request may land in another repository of the operator's: -C then
 	// names that repository's worktree, where the git and lint checks run,
 	// while the request's stage runs and row live under the project flowd
-	// knows the change under.
-	projectKey := changeProject(ctx, f.addr, f.timeout, f.change, dirKey)
+	// knows the change under. With flowd unreachable that project is
+	// unknown, and a -C repository holding no <change> branch is not the
+	// change's own: journalling under its key would lose the end on replay.
+	found, findErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]client.StateChange, error) {
+		return cl.FindState(ctx, f.change)
+	})
+	projectKey := dirKey
+	if findErr == nil && len(found) == 1 {
+		projectKey = found[0].ProjectKey
+	}
+	if errors.Is(findErr, client.ErrUnavailable) && exec.Command("git", "-C", f.dir, "rev-parse", "-q", "--verify", "refs/heads/"+f.change).Run() != nil {
+		fmt.Fprintf(stderr, "flow: record request end refused: store unreachable and %s holds no %s branch — the change's project cannot be resolved; end it once flowd answers\n", f.dir, f.change)
+		return 1
+	}
 	if *outcome == "landed" {
 		if code := gateLandedRequest(ctx, f, projectKey, *n, *commit, *base, stderr, getenv); code != 0 {
 			return code
@@ -169,7 +181,7 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 }
 
 // gateLandedRequest is design.md's Request-end guard, run in-process before
-// the write and before the store is contacted for anything else: the
+// the write, after the change's project lookup: the
 // change's checkout (the carrying linked worktree on branch <change>-r<n>,
 // else the first linked worktree carrying .superpowers/sdd/<change>/, else the
 // main checkout when it carries it), commit an ancestor of
