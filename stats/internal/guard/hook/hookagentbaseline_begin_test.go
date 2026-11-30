@@ -198,3 +198,32 @@ func TestEnforceAgentBaselineReadsAWorktreeNamedInPunctuation(t *testing.T) {
 		}
 	}
 }
+
+// A session derived by clear, compact or fork carries no /flow tag in its transcript, yet the store
+// holds its stage runs: it is a flow session all the same, so its dispatches get the flow checks
+// and the row begin. A store that does not answer leaves it outside one (fail open).
+func TestEnforceAgentBaselineTakesAStoreStageRunAsAFlowSession(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("session_id") == "s1" {
+			_, _ = w.Write([]byte(`{"stageRuns":[{"changeName":"c1","stage":"flow.implement"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"stageRuns":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	for addr, want := range map[string]bool{srv.URL: true, "http://127.0.0.1:1": false} {
+		for session, w := range map[string]bool{"s1": want, "s2": false} {
+			env := core.Env{Getenv: func(k string) string {
+				if k == "FLOW_ADDR" {
+					return addr
+				}
+				return ""
+			}, Dir: t.TempDir()}
+			e := &eab{env: env, payload: map[string]any{"session_id": session}, sessionID: session}
+			if got := e.inFlowSession(); got != w {
+				t.Errorf("store %s session %s: inFlowSession %v, want %v", addr, session, got, w)
+			}
+		}
+	}
+}

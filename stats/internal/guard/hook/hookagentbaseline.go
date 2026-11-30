@@ -551,10 +551,16 @@ func (e *eab) inFlowRun() bool {
 	return *e.run
 }
 
-// inFlowSession is whether the transcript records a flow command.
+// inFlowSession is whether the transcript records a flow command, or the store holds a stage run
+// of the session: a session derived by clear, compact or fork carries no flow tag of its own.
+// A store that does not answer counts as none (fail open).
 func (e *eab) inFlowSession() bool {
 	if e.session == nil {
 		s := eabTranscriptHasFlowCommand(strOf(e.payload["transcript_path"]), e.payload["transcript_path"])
+		if !s && e.sessionID != "" {
+			change, _, _, _ := eabSessionChange(e.env, e.sessionID)
+			s = change != ""
+		}
 		e.session = &s
 	}
 	return *e.session
