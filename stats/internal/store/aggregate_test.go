@@ -2412,7 +2412,7 @@ func TestLiveStateBoardActivityBetweenStages(t *testing.T) {
 		t.Errorf("SessionSeenAt = %v before any transcript was harvested, want nil", rows[0].SessionSeenAt)
 	}
 	// A harvested subagent transcript of the session marks it seen.
-	if _, err := st.CommitHarvestBatch(ctx, "/p/s-between/subagents/agent-1.jsonl", 0, false, 10, nil); err != nil {
+	if _, err := st.CommitHarvestBatch(ctx, "/p/s-between/subagents/agent-1.jsonl", 0, false, 10, nil, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch: %v", err)
 	}
 	rows, err = st.LiveStateBoard(ctx, store.Period{
@@ -3060,10 +3060,11 @@ func TestLiveStateBoardListsARequestDispatchOfAnEndedStage(t *testing.T) {
 }
 
 // TestLiveStateBoardListsAResumedAgent: an agent resumed by SendMessage after
-// its row was ended writes its transcript again, harvested well past that end,
-// so it is back in the Agents running list; a harvest within the margin of the
-// end is only the end's own last lines, and once it stops again the end moves
-// past the harvest and it leaves the list.
+// its row was ended writes transcript records past that end, so it is back in
+// the Agents running list at once; records up to the end -- however late they
+// are harvested -- are only the end's own last lines, and once it stops again
+// the end moves past them and it leaves the list. Only the agent's latest row
+// stands for it, and the main session's inline rows are never listed this way.
 func TestLiveStateBoardListsAResumedAgent(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -3074,27 +3075,33 @@ func TestLiveStateBoardListsAResumedAgent(t *testing.T) {
 	if _, err := st.BeginRequest(ctx, projectKey, "kan-1", records.RequestBegin{N: n, Title: "t"}); err != nil {
 		t.Fatalf("BeginRequest: %v", err)
 	}
-	agent := fmt.Sprintf("a%016x", time.Now().UnixNano())
-	d := baseDispatch("operator-asked", "opus")
-	d.Key, d.SessionToken, d.Request, d.StartedAt = "operator-2", "tok-resumed", &n, time.Now().Add(-time.Hour)
-	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", d); err != nil {
-		t.Fatalf("RecordDispatch: %v", err)
+	t0 := time.Now().Add(-30 * time.Minute).Truncate(time.Millisecond)
+	begin := func(key, token string, at time.Time) {
+		t.Helper()
+		d := baseDispatch("operator-asked", "opus")
+		d.Key, d.SessionToken, d.Request, d.StartedAt = key, token, &n, at
+		if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", d); err != nil {
+			t.Fatalf("RecordDispatch %s: %v", key, err)
+		}
 	}
-	end := func(at time.Time) {
+	end := func(key, token, agent string, at time.Time) {
 		t.Helper()
 		if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
-			SessionToken: "tok-resumed", Key: "operator-2", Outcome: "completed", AgentID: agent, EndedAt: at,
+			SessionToken: token, Key: key, Outcome: "completed", AgentID: agent, EndedAt: at,
 		}); err != nil {
-			t.Fatalf("EndDispatch: %v", err)
+			t.Fatalf("EndDispatch %s: %v", key, err)
 		}
 	}
-	harvest := func(offset int64) {
+	offsets := map[string]int64{}
+	harvest := func(agent string, lastRecordAt time.Time) {
 		t.Helper()
-		if _, err := st.CommitHarvestBatch(ctx, "/p/"+projectKey+"/subagents/agent-"+agent+".jsonl", offset-10, offset > 10, offset, nil); err != nil {
+		path := "/p/" + projectKey + "/subagents/agent-" + agent + ".jsonl"
+		if _, err := st.CommitHarvestBatch(ctx, path, offsets[path], offsets[path] > 0, offsets[path]+10, nil, lastRecordAt); err != nil {
 			t.Fatalf("CommitHarvestBatch: %v", err)
 		}
+		offsets[path] += 10
 	}
-	subagents := func() []store.ActiveDispatch {
+	keys := func() []string {
 		t.Helper()
 		rows, err := st.LiveStateBoard(ctx, store.Period{
 			From: time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -3103,20 +3110,46 @@ func TestLiveStateBoardListsAResumedAgent(t *testing.T) {
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("LiveStateBoard = %v, %v; want one row", rows, err)
 		}
-		return rows[0].Subagents
+		var got []string
+		for _, d := range rows[0].Subagents {
+			if d.Key != nil {
+				got = append(got, *d.Key)
+			}
+		}
+		return got
 	}
-	end(time.Now().Add(-30 * time.Minute))
-	if got := subagents(); len(got) != 0 {
-		t.Errorf("Subagents of the ended row = %+v, want none", got)
+	agent := fmt.Sprintf("a%016x", time.Now().UnixNano())
+	begin("operator-2", "tok-resumed", t0.Add(-time.Hour))
+	end("operator-2", "tok-resumed", agent, t0)
+	harvest(agent, t0)
+	if got := keys(); len(got) != 0 {
+		t.Errorf("Subagents with the end's own last lines harvested late = %v, want none", got)
 	}
-	harvest(10)
-	if got := subagents(); len(got) != 1 || got[0].Key == nil || *got[0].Key != "operator-2" {
-		t.Errorf("Subagents of the resumed agent = %+v, want operator-2", got)
+	harvest(agent, t0.Add(time.Second))
+	if got := keys(); !slices.Equal(got, []string{"operator-2"}) {
+		t.Errorf("Subagents of the resumed agent = %v, want [operator-2]", got)
 	}
-	end(time.Now())
-	harvest(20)
-	if got := subagents(); len(got) != 0 {
-		t.Errorf("Subagents after the resumed agent stopped again, its last lines harvested = %+v, want none", got)
+	t1 := time.Now().Truncate(time.Millisecond)
+	end("operator-2", "tok-resumed", agent, t1)
+	harvest(agent, t1)
+	if got := keys(); len(got) != 0 {
+		t.Errorf("Subagents after the resumed agent stopped again = %v, want none", got)
+	}
+
+	// A later row of the same agent stands for it: the earlier one is not listed beside it.
+	harvest(agent, t1.Add(time.Second))
+	begin("operator-2-resume-1", "tok-resumed", t1.Add(-time.Minute))
+	end("operator-2-resume-1", "tok-resumed", agent, t1)
+	if got := keys(); !slices.Equal(got, []string{"operator-2-resume-1"}) {
+		t.Errorf("Subagents with a later row of the agent = %v, want only [operator-2-resume-1]", got)
+	}
+
+	// An inline row's agent id names no subagent transcript, whatever path matches it.
+	begin("verify-inline", "tok-inline", t0.Add(-time.Hour))
+	end("verify-inline", "tok-inline", "inline", t0)
+	harvest("inline", t0.Add(time.Second))
+	if got := keys(); !slices.Equal(got, []string{"operator-2-resume-1"}) {
+		t.Errorf("Subagents with an ended inline row = %v, want only [operator-2-resume-1]", got)
 	}
 }
 

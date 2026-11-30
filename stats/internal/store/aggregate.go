@@ -69,8 +69,8 @@ type LiveStateRow struct {
 	LastStage        *string
 	LastStageEndedAt *time.Time
 	// Subagents are the change's dispatches begun and not yet ended, oldest
-	// first -- an ended one included when its agent, resumed by SendMessage,
-	// had its transcript harvested more than five minutes past the row's end
+	// first -- an ended one of an unfinished change included when its agent,
+	// resumed by SendMessage, wrote a transcript record past the row's end
 	// (the end moves on when it stops again), its latest row standing for it --
 	// less those of an ended stage run, which never got their end,
 	// unless bound to a /flow-interactive request still open, whose executor
@@ -232,13 +232,13 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			       ) ORDER BY d.started_at, d.id), '[]'::jsonb) AS list
 			FROM dispatches d
 			WHERE d.change_id = c.id AND d.started_at IS NOT NULL
+			  -- The plain qual runs before every subplan, so an ended row of a finished change or an inline one probes nothing.
+			  AND (d.ended_at IS NULL OR c.state <> 'FINISHED' AND d.agent_id <> 'inline')
 			  AND (d.ended_at IS NULL
-			       -- ponytail: harvest lag stays under the margin (max ~2.5 min seen); a resume within it shows once the margin passes.
-			       OR d.agent_id <> 'inline'
-			          AND NOT EXISTS (SELECT 1 FROM dispatches e WHERE e.change_id = d.change_id AND e.agent_id = d.agent_id AND e.started_at > d.started_at)
-			          AND EXISTS (SELECT 1 FROM harvest_offsets h
-			                      WHERE substring(h.transcript_path FROM '/agent-([0-9a-z]+)\.jsonl$') = d.agent_id
-			                        AND h.updated_at > d.ended_at + interval '5 minutes'))
+			       OR EXISTS (SELECT 1 FROM harvest_offsets h
+			                  WHERE substring(h.transcript_path FROM '/agent-([0-9a-z]+)\.jsonl$') = d.agent_id
+			                    AND h.last_record_at > d.ended_at)
+			          AND NOT EXISTS (SELECT 1 FROM dispatches e WHERE e.change_id = d.change_id AND e.agent_id = d.agent_id AND e.started_at > d.started_at))
 			  AND (EXISTS (SELECT 1 FROM requests rq WHERE rq.change_id = d.change_id AND rq.n = d.request AND rq.outcome IS NULL)
 			       OR NOT EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.id = d.stage_run_id AND sr.ended_at IS NOT NULL))
 		) subs ON true

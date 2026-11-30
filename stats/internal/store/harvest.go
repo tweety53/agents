@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -91,7 +92,7 @@ func (s *Store) GetHarvestOffset(ctx context.Context, transcriptPath string) (in
 // (GetHarvestOffset) and retry on its next cycle rather than treat this
 // as a failure to log or alarm on. A non-nil error is a genuine failure
 // (the connection dropped, an unknown stage run id, and so on).
-func (s *Store) CommitHarvestBatch(ctx context.Context, transcriptPath string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage) (applied bool, err error) {
+func (s *Store) CommitHarvestBatch(ctx context.Context, transcriptPath string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage, lastRecordAt time.Time) (applied bool, err error) {
 	for stageRunID, patch := range deltas {
 		if patch == nil {
 			return false, fmt.Errorf("store: commit harvest batch for %s, stage run %d: %w", transcriptPath, stageRunID, ErrNilMetricsPatch)
@@ -116,18 +117,23 @@ func (s *Store) CommitHarvestBatch(ctx context.Context, transcriptPath string, e
 	// already lost the race should do as little work as possible before
 	// finding that out, and must not have touched stage_runs at all by
 	// the time it does.
+	// The batch's latest record instant, NULL when it carried none; GREATEST skips a NULL.
+	var recordAt *time.Time
+	if !lastRecordAt.IsZero() {
+		recordAt = &lastRecordAt
+	}
 	var guardTag pgconn.CommandTag
 	if expectedFound {
 		guardTag, err = tx.Exec(ctx, `
-			UPDATE harvest_offsets SET byte_offset = $2, updated_at = now()
+			UPDATE harvest_offsets SET byte_offset = $2, updated_at = now(), last_record_at = GREATEST(last_record_at, $4)
 			WHERE transcript_path = $1 AND byte_offset = $3
-		`, transcriptPath, newOffset, expectedOffset)
+		`, transcriptPath, newOffset, expectedOffset, recordAt)
 	} else {
 		guardTag, err = tx.Exec(ctx, `
-			INSERT INTO harvest_offsets (transcript_path, byte_offset, updated_at)
-			VALUES ($1, $2, now())
+			INSERT INTO harvest_offsets (transcript_path, byte_offset, updated_at, last_record_at)
+			VALUES ($1, $2, now(), $3)
 			ON CONFLICT (transcript_path) DO NOTHING
-		`, transcriptPath, newOffset)
+		`, transcriptPath, newOffset, recordAt)
 	}
 	if err != nil {
 		return false, fmt.Errorf("store: commit harvest batch for %s: advance offset: %w", transcriptPath, err)

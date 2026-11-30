@@ -91,8 +91,10 @@ type HarvestSink interface {
 	// time this call reached the store -- a concurrent committer won the
 	// race for the same transcriptPath -- which is not a failure: the
 	// caller should simply re-read (GetHarvestOffset) and try again on
-	// its next cycle. A non-nil error is a genuine failure.
-	CommitHarvestBatch(ctx context.Context, transcriptPath string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage) (applied bool, err error)
+	// its next cycle. A non-nil error is a genuine failure. lastRecordAt,
+	// the batch's latest record instant, moves the path's last_record_at
+	// forward; zero leaves it.
+	CommitHarvestBatch(ctx context.Context, transcriptPath string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage, lastRecordAt time.Time) (applied bool, err error)
 }
 
 // DispatchMetricsSink is where the second attribution pass's per-dispatch
@@ -719,7 +721,14 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				continue
 			}
 
-			applied, err := w.sink.CommitHarvestBatch(ctx, path, offset, found, newOffset, patches)
+			// The batch's latest record instant: an ended dispatch whose agent wrote past its end was resumed.
+			var lastRecordAt time.Time
+			for _, r := range read {
+				if r.Timestamp.After(lastRecordAt) {
+					lastRecordAt = r.Timestamp
+				}
+			}
+			applied, err := w.sink.CommitHarvestBatch(ctx, path, offset, found, newOffset, patches, lastRecordAt)
 			if err != nil {
 				w.warn("harvest: commit failed, will retry", "path", path, "error", err)
 				continue
@@ -2686,7 +2695,7 @@ func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 		return
 	}
 
-	applied, err := w.sink.CommitHarvestBatch(ctx, path, offset, found, offset, patches)
+	applied, err := w.sink.CommitHarvestBatch(ctx, path, offset, found, offset, patches, time.Time{})
 	if err != nil {
 		w.warn("harvest: commit dispatch-meta backfill failed, will retry", "path", path, "error", err)
 		return

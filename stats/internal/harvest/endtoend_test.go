@@ -584,7 +584,7 @@ func TestStageGapBackfillAddsOnlyDroppedRecordsOnce(t *testing.T) {
 		if patch != "" {
 			deltas[ids[0]] = json.RawMessage(patch)
 		}
-		if applied, err := st.CommitHarvestBatch(ctx, path, 0, false, info.Size(), deltas); err != nil || !applied {
+		if applied, err := st.CommitHarvestBatch(ctx, path, 0, false, info.Size(), deltas, time.Time{}); err != nil || !applied {
 			t.Fatalf("CommitHarvestBatch %s = %v, %v, want applied -- the pre-fix watcher's state", path, applied, err)
 		}
 	}

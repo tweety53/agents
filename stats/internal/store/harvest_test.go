@@ -57,7 +57,7 @@ func TestCommitHarvestBatchAddsAndAdvancesTogether(t *testing.T) {
 
 	applied, err := st.CommitHarvestBatch(ctx, path, 0, false, 1000, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":10,"output":5}}}`),
-	})
+	}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch (first): %v", err)
 	}
@@ -74,7 +74,7 @@ func TestCommitHarvestBatchAddsAndAdvancesTogether(t *testing.T) {
 
 	applied, err = st.CommitHarvestBatch(ctx, path, 1000, true, 2500, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":3,"output":2}}}`),
-	})
+	}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch (second): %v", err)
 	}
@@ -122,7 +122,7 @@ func TestCommitHarvestBatchEmptyDeltasStillAdvancesOffset(t *testing.T) {
 	ctx := context.Background()
 	path := "/synthetic/no-matches.jsonl"
 
-	applied, err := st.CommitHarvestBatch(ctx, path, 0, false, 500, map[int64]json.RawMessage{})
+	applied, err := st.CommitHarvestBatch(ctx, path, 0, false, 500, map[int64]json.RawMessage{}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch (empty deltas): %v", err)
 	}
@@ -174,7 +174,7 @@ func TestCommitHarvestBatchFailurePartwayCommitsNothing(t *testing.T) {
 		runA.ID:           json.RawMessage(`{"tokens":{"main":{"input":10}}}`),
 		unknownStageRunID: json.RawMessage(`{"tokens":{"main":{"input":20}}}`),
 		runB.ID:           json.RawMessage(`{"tokens":{"main":{"input":30}}}`),
-	})
+	}, time.Time{})
 	if !errors.Is(err, store.ErrStageRunNotFound) {
 		t.Fatalf("CommitHarvestBatch error = %v, want errors.Is(_, store.ErrStageRunNotFound)", err)
 	}
@@ -218,7 +218,7 @@ func TestCommitHarvestBatchRejectsNilPatch(t *testing.T) {
 		t.Fatalf("BeginStage: %v", err)
 	}
 
-	_, err = st.CommitHarvestBatch(ctx, "/synthetic/nil-patch.jsonl", 0, false, 42, map[int64]json.RawMessage{run.ID: nil})
+	_, err = st.CommitHarvestBatch(ctx, "/synthetic/nil-patch.jsonl", 0, false, 42, map[int64]json.RawMessage{run.ID: nil}, time.Time{})
 	if !errors.Is(err, store.ErrNilMetricsPatch) {
 		t.Fatalf("CommitHarvestBatch(nil patch) error = %v, want errors.Is(_, store.ErrNilMetricsPatch)", err)
 	}
@@ -260,7 +260,7 @@ func TestHarvestBatchPreservesStageEndOutcomeKeys(t *testing.T) {
 	// already-ended stage is read.
 	applied, err := st.CommitHarvestBatch(ctx, "/synthetic/outcome-then-harvest.jsonl", 0, false, 4096, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":42,"output":17}}}`),
-	})
+	}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestHarvestBatchPreservesStageEndOutcomeKeys(t *testing.T) {
 	}
 	if _, err := st.CommitHarvestBatch(ctx, "/synthetic/harvest-then-outcome.jsonl", 0, false, 2048, map[int64]json.RawMessage{
 		run2.ID: json.RawMessage(`{"tokens":{"main":{"input":7}}}`),
-	}); err != nil {
+	}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (run2): %v", err)
 	}
 	if err := st.EndStage(ctx, run2.ID, run2.StartedAt.Add(time.Minute), "completed"); err != nil {
@@ -383,10 +383,10 @@ func TestCommitHarvestBatchSumsDispatchTokensAcrossTwoCommits(t *testing.T) {
 		Tokens: harvest.TokenDelta{Sidechain: harvest.Bucket{Input: 8}},
 	})
 
-	if _, err := st.CommitHarvestBatch(ctx, path, 0, false, 100, map[int64]json.RawMessage{run.ID: patch}); err != nil {
+	if _, err := st.CommitHarvestBatch(ctx, path, 0, false, 100, map[int64]json.RawMessage{run.ID: patch}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (first): %v", err)
 	}
-	if _, err := st.CommitHarvestBatch(ctx, path, 100, true, 200, map[int64]json.RawMessage{run.ID: patch}); err != nil {
+	if _, err := st.CommitHarvestBatch(ctx, path, 100, true, 200, map[int64]json.RawMessage{run.ID: patch}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (second): %v", err)
 	}
 
@@ -452,10 +452,10 @@ func TestCommitHarvestBatchReplacesSpawnDepthStringAcrossTwoOrdinaryCommits(t *t
 		SpawnDepth:  &depth,
 	})
 
-	if _, err := st.CommitHarvestBatch(ctx, path, 0, false, 100, map[int64]json.RawMessage{run.ID: patch}); err != nil {
+	if _, err := st.CommitHarvestBatch(ctx, path, 0, false, 100, map[int64]json.RawMessage{run.ID: patch}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (first, ordinary re-send): %v", err)
 	}
-	if _, err := st.CommitHarvestBatch(ctx, path, 100, true, 200, map[int64]json.RawMessage{run.ID: patch}); err != nil {
+	if _, err := st.CommitHarvestBatch(ctx, path, 100, true, 200, map[int64]json.RawMessage{run.ID: patch}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (second, ordinary re-send): %v", err)
 	}
 
@@ -530,7 +530,7 @@ func TestCommitHarvestBatchConcurrentCallersOnlyOneApplies(t *testing.T) {
 			defer wg.Done()
 			applied, err := st.CommitHarvestBatch(ctx, path, startOffset, startFound, contendedNewOffset, map[int64]json.RawMessage{
 				run.ID: json.RawMessage(`{"tokens":{"main":{"input":10,"output":5}}}`),
-			})
+			}, time.Time{})
 			results[i].applied, results[i].err = applied, err
 		}(i)
 	}
@@ -620,7 +620,7 @@ func TestCommitHarvestBatchConcurrentCallersOnExistingRowOnlyOneApplies(t *testi
 	const seededOffset = 1000
 	applied, err := st.CommitHarvestBatch(ctx, path, 0, false, seededOffset, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":1}}}`),
-	})
+	}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch (seed): %v", err)
 	}
@@ -644,7 +644,7 @@ func TestCommitHarvestBatchConcurrentCallersOnExistingRowOnlyOneApplies(t *testi
 			defer wg.Done()
 			applied, err := st.CommitHarvestBatch(ctx, path, seededOffset, true, contendedNewOffset, map[int64]json.RawMessage{
 				run.ID: json.RawMessage(`{"tokens":{"main":{"input":10,"output":5}}}`),
-			})
+			}, time.Time{})
 			results[i].applied, results[i].err = applied, err
 		}(i)
 	}
@@ -724,7 +724,7 @@ func TestCommitHarvestBatchStaleExpectedOffsetAppliesNothing(t *testing.T) {
 	// The row starts at offset 1000 (a real prior commit)...
 	if _, err := st.CommitHarvestBatch(ctx, path, 0, false, 1000, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":1}}}`),
-	}); err != nil {
+	}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (first): %v", err)
 	}
 	// ...then advances again, to 2000, by a second, unrelated commit --
@@ -733,7 +733,7 @@ func TestCommitHarvestBatchStaleExpectedOffsetAppliesNothing(t *testing.T) {
 	// computing its own batch".
 	if _, err := st.CommitHarvestBatch(ctx, path, 1000, true, 2000, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":2}}}`),
-	}); err != nil {
+	}, time.Time{}); err != nil {
 		t.Fatalf("CommitHarvestBatch (second): %v", err)
 	}
 
@@ -743,7 +743,7 @@ func TestCommitHarvestBatchStaleExpectedOffsetAppliesNothing(t *testing.T) {
 	// current, real state.
 	applied, err := st.CommitHarvestBatch(ctx, path, 1000, true, 1500, map[int64]json.RawMessage{
 		run.ID: json.RawMessage(`{"tokens":{"main":{"input":999}}}`),
-	})
+	}, time.Time{})
 	if err != nil {
 		t.Fatalf("CommitHarvestBatch (stale): %v", err)
 	}
@@ -904,5 +904,27 @@ func TestCommitHarvestBackfillAppliesOnce(t *testing.T) {
 	}
 	if got := inputs(); got != [2]float64{7, 6} {
 		t.Errorf("inputs after second back-fill = %v, want [7 6] -- added twice", got)
+	}
+}
+
+// TestCommitHarvestBatchKeepsTheLatestRecordInstant: last_record_at moves only
+// forward -- an older batch instant or a batch carrying none (zero) leaves it.
+func TestCommitHarvestBatchKeepsTheLatestRecordInstant(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	path := fmt.Sprintf("/synthetic/last-record-%d.jsonl", time.Now().UnixNano())
+	t1 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	for i, at := range []time.Time{t1, t1.Add(-time.Minute), {}} {
+		if applied, err := st.CommitHarvestBatch(ctx, path, int64(i*10), i > 0, int64(i*10+10), nil, at); err != nil || !applied {
+			t.Fatalf("CommitHarvestBatch %d = %v, %v; want applied", i, applied, err)
+		}
+	}
+	var got time.Time
+	if err := store.PoolOf(st).QueryRow(ctx, `SELECT last_record_at FROM harvest_offsets WHERE transcript_path = $1`, path).Scan(&got); err != nil {
+		t.Fatalf("read last_record_at: %v", err)
+	}
+	if !got.Equal(t1) {
+		t.Errorf("last_record_at = %v, want %v", got, t1)
 	}
 }

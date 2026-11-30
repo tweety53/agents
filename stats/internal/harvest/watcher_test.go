@@ -125,7 +125,9 @@ type fakeHarvestSink struct {
 
 	commitCount     int
 	failNextCommits int
-	failGetOffset   bool
+	// lastRecordAt is the latest lastRecordAt each path's applied commits carried.
+	lastRecordAt  map[string]time.Time
+	failGetOffset bool
 
 	// forceLoseRace, when true, makes the next CommitHarvestBatch call
 	// return (false, nil) unconditionally -- applying no state change --
@@ -146,6 +148,7 @@ func newFakeHarvestSink() *fakeHarvestSink {
 		totals:         map[int64]harvest.TokenDelta{},
 		modelTotals:    map[int64]map[string]harvest.TokenDelta{},
 		dispatchTotals: map[int64]map[string]harvest.DispatchBucket{},
+		lastRecordAt:   map[string]time.Time{},
 	}
 }
 
@@ -157,7 +160,7 @@ func (s *fakeHarvestSink) GetHarvestOffset(_ context.Context, path string) (int6
 	return off, ok, nil
 }
 
-func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage) (bool, error) {
+func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage, lastRecordAt time.Time) (bool, error) {
 	if s.failNextCommits > 0 {
 		s.failNextCommits--
 		return false, errors.New("fake sink: commit unavailable")
@@ -175,6 +178,9 @@ func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, exp
 	}
 
 	s.commitCount++
+	if lastRecordAt.After(s.lastRecordAt[path]) {
+		s.lastRecordAt[path] = lastRecordAt
+	}
 	for stageRunID, patch := range deltas {
 		var mp harvest.MetricsPatch
 		if err := json.Unmarshal(patch, &mp); err != nil {
@@ -353,6 +359,10 @@ func TestConsecutiveRunsOverUnchangedFileAddNothing(t *testing.T) {
 	}
 	if got := sink.totals[1].Main.Input; got != 109 {
 		t.Fatalf("tokens.main.input after first run = %v, want 109", got)
+	}
+	// The commit carries the batch's latest record instant, the fixture's last assistant line.
+	if got, want := sink.lastRecordAt[filepath.Join(dir, "session.jsonl")], time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("lastRecordAt = %v, want %v", got, want)
 	}
 
 	touched, err := w.RunOnce(context.Background())
@@ -4991,7 +5001,7 @@ func TestBackfillPricingWarningNamesTheCause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if applied, err := st.CommitHarvestBatch(ctx, path, 0, false, info.Size(), map[int64]json.RawMessage{}); err != nil || !applied {
+	if applied, err := st.CommitHarvestBatch(ctx, path, 0, false, info.Size(), map[int64]json.RawMessage{}, time.Time{}); err != nil || !applied {
 		t.Fatalf("CommitHarvestBatch = %v, %v, want applied", applied, err)
 	}
 
