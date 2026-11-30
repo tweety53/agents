@@ -15,8 +15,8 @@ honestly:
    `skills/flow/visual-verify-verifier.md` states why), in the checkout the conflict is in.
 3. Rebuild `full-app-suite.zip` when it was named, with
    `flow-guard rebuild-full-app-suite-zip <worktree> <screenshots root>` as step 8 of
-   `skills/flow/visual-verify-verifier.md` runs it: `<worktree>` is the project's own worktree (the
-   backend one on a cross-repo change), never the checkout the conflict is in.
+   `skills/flow/visual-verify-verifier.md` runs it: `<worktree>` is the project's own worktree (on a
+   cross-repo change the backend worktree, not the capture repository's checkout).
 4. `git add` every recaptured PNG and the zip, stop the stack if step 1 started it, then continue the
    rebase as that bullet does.
 

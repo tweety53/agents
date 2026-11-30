@@ -161,7 +161,8 @@ reported BLOCKED, naming it.
    `flow-guard rebuild-full-app-suite-zip <worktree> <screenshots root>`, the one script every recapture
    that moves the suite runs too (`skills/flow/fix-visual.md`, `skills/flow/sync-onto-base.md`).
    `<worktree>` is the project's own worktree, the one whose `.flow/project.md` declares
-   `## visual verification` (the backend one on a cross-repo change), never the capture checkout.
+   `## visual verification` (on a cross-repo change the backend worktree, not the capture
+   repository's checkout).
    Both arguments are absolute — the script refuses a relative root — and a project whose `capture`
    row chains this rebuild after Playwright has run it with `capture`, a second run rewriting nothing.
 

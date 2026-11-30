@@ -114,7 +114,7 @@ const rvsPrefix = "resolve-visual-screenshots: "
 
 // rvsPassDeclaring is the recovery for a root that declares nothing: a
 // cross-repo run is often handed the checkout the capture wrote to.
-const rvsPassDeclaring = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (the backend one on a cross-repo change), not the checkout the capture wrote to"
+const rvsPassDeclaring = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (on a cross-repo change the backend worktree, not the capture repository's checkout)"
 
 func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 2 {

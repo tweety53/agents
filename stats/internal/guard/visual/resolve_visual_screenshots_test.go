@@ -25,7 +25,7 @@ import (
 
 const rvsName = "resolve-visual-screenshots: "
 
-const rvsRecovery = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (the backend one on a cross-repo change), not the checkout the capture wrote to"
+const rvsRecovery = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (on a cross-repo change the backend worktree, not the capture repository's checkout)"
 
 func rvsSection(screenshots string) string {
 	return fmt.Sprintf("## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `stats/web/src/**` |\n| `screenshots` | `%s` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `npm run test:visual` |\n| `capture` | `npx playwright test <spec>` |\n", screenshots)
