@@ -96,3 +96,26 @@ func TestDraftedBandLineIsNotRefused(t *testing.T) {
 		t.Fatalf("refused %q, bands %v, departures %v; want the band set aside", refused, p.Bands, p.Departures)
 	}
 }
+
+// TestRefuseWideCountsEveryFlaggedRow: a one-row span over a row flagged only
+// as shift-folded (in preFold, not p.Over), only by a seam, or only as
+// unmeasurable is not refused.
+func TestRefuseWideCountsEveryFlaggedRow(t *testing.T) {
+	t.Parallel()
+	box := func(top, h float64) map[string]any { return map[string]any{"top": top, "width": 10.0, "height": h} }
+	row := func(top float64) map[string]any { return map[string]any{"a": box(top, 10), "b": box(top, 10)} }
+	span := []vvmSpan{{top: 50, bottom: 50, raw: "50-50"}}
+	for name, tc := range map[string]struct {
+		p       vvmPair
+		matrix  []map[string]any
+		preFold []any
+	}{
+		"shift-folded": {vvmPair{Frame: "F"}, []map[string]any{row(50), row(90)}, []any{map[string]any{"row": 1.0}}},
+		"seam":         {vvmPair{Frame: "F", Seams: []any{map[string]any{"a": box(50, 1)}}}, []map[string]any{row(50), row(90)}, nil},
+		"unmeasurable": {vvmPair{Frame: "F"}, []map[string]any{{"a": box(50, 0), "b": box(50, 10)}, row(90)}, nil},
+	} {
+		if kept, refused := vvmRefuseWide(&tc.p, tc.matrix, tc.preFold, span); len(refused) != 0 || len(kept) != 1 {
+			t.Errorf("%s: refused %q, want the one-row span kept", name, refused)
+		}
+	}
+}

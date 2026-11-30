@@ -514,8 +514,7 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 // the properties it names, never the rest of the row.
 //
 // A departure span other than `whole` that covers a matrix row (by its
-// frame-side top) which is not flagged in p.Over, at a top no flagged row
-// shares, is wider than the rows it declares: it is refused — not applied, so
+// frame-side top) at a top no flagged entry shares (vvmRefuseWide) is wider than the rows it declares: it is refused — not applied, so
 // every row under it stays flagged — and returned as one
 //
 //	departure-refused: <frame id> <span> — covers unflagged row #<n> (top <y>); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`
@@ -569,11 +568,11 @@ func vvmOverRow(matrix []map[string]any, e map[string]any) map[string]any {
 
 // vvmRefuseWide is departs without the spans vvmSetAside refuses, and its
 // refusal lines. A row is flagged when an over row of preFold (the matrix's
-// summary.over, shift-folded rows included) indexes it, or a flagged band or
-// seam of p sits at its top.
+// summary.over, shift-folded rows included) or an unmeasurable row
+// (vvmUnmeasurable) indexes it, or a flagged band or seam of p sits at its top.
 func vvmRefuseWide(p *vvmPair, matrix []map[string]any, preFold []any, departs []vvmSpan) (kept []vvmSpan, refused []string) {
 	flaggedTops := map[float64]bool{}
-	for _, o := range preFold {
+	for _, o := range slices.Concat(preFold, vvmUnmeasurable(matrix)) {
 		r, _ := o.(map[string]any)
 		if y, ok := vvmTop(vvmOverRow(matrix, r)); ok {
 			flaggedTops[y] = true
