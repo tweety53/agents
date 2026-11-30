@@ -297,6 +297,19 @@ func TestBlockUnsafeCommands(t *testing.T) {
 	f.bash("75 a heredoc inside bash <( keeps its body scanned", "deny", "{ROOT}", "bash <(\ncat > /dev/stdout <<'EOF'\nrm {MAIN}/f.txt\nEOF\n)")
 	f.bash("76 a heredoc written then run under another spelling keeps its body scanned", "deny", "{ROOT}", "cat > {SIB}/x.sh <<'EOF'\nrm {MAIN}/f.txt\nEOF\nsh \"{SIB}\"/x.sh")
 
+	// kan-1162 self-review F1: a written file a later python program only reads leaves its body data.
+	md := "cat > {SIB}/t.md <<'EOF'\n- a (b) -> c? x > y\nEOF\n"
+	readPy := "python3 - <<'PY'\nprint(open('{SIB}/t.md').read())      # literal absolute path\nPY"
+	f.bash("143 a body a later cd && python3 only reads is data", "allow", "{MAIN}", md+"cd {SIB} && "+readPy)
+	rmd := "cat > {SIB}/t.md <<'EOF'\nrm {MAIN}/f.txt\nEOF\n"
+	for _, c := range []struct{ n, run string }{
+		{"144 a group piped to csh", "{\n" + readPy + "\n} | csh"},
+		{"145 a print into a file then run", "python3 - <<'PY'\nprint(open('{SIB}/t.md').read(), file=open('{SIB}/y','w'))\nPY\ncsh {SIB}/y"},
+		{"146 a program building the name it runs", "python3 - <<'PY'\nimport os\np='{SIB}/'+'t.md'; os.system(p)\nPY"},
+	} {
+		f.bash(c.n+" keeps the body scanned", "deny", "{ROOT}", rmd+c.run)
+	}
+
 	f.flush()
 	if err := os.MkdirAll(main+"/sub", 0o755); err != nil {
 		t.Fatal(err)

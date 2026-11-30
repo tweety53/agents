@@ -43,8 +43,9 @@ import (
 //     `python`/`python3`/`node` program on stdin, or a file the rest of the command runs only
 //     through one of those or `npx playwright test`, behind `timeout N`, through a `cp` of it or
 //     as `docker exec … psql < file` — is that language's text: only the git invocations its lines
-//     name are judged. A `python3 -` program naming a written file leaves that file's body data
-//     when it can neither run nor copy it, and keeps it scanned when it can start a process. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
+//     name are judged. A written data file's body also stays data when the whole
+//     command is such writes, `cd` and `python3 -` programs that only read (stripReadOnlyShape),
+//     and stays scanned when a later program can start a process. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
 //     never a file; their `cp` writes the host and is judged.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir — a linked worktree's
@@ -1424,66 +1425,87 @@ func dropDataBodies(lines []string, target string) []string {
 	return out
 }
 
+// The only shape in which a body a later program names is data: the whole command is quoted
+// heredocs written by `cat` to data files, `cd <word>`, and `python3 -` programs that only read.
+// Anything else — a group, a pipe, a redirect, another command — is judged as before.
+const bucPlainPath = `(?:[A-Za-z0-9_./-]|\$[A-Za-z_][A-Za-z0-9_]*)+`
+
 var (
-	// A python program that can start a process, so may run a file it names.
-	bucPyLaunchRE = regexp.MustCompile(`\b(subprocess|popen|pty|runpy|os\.(system|exec\w*|spawn\w*|posix_spawn\w*))\b`)
-	// Anything by which a python program may run a file or put its content elsewhere.
-	bucPyActsRE = regexp.MustCompile(`subprocess|popen|pty|runpy|system|spawn|exec|eval|import_?lib|__|getattr|modules|` +
-		`write|rename|replace\(|copy|move|link|chmod|dump`)
-	bucPyStdinRE = regexp.MustCompile(`^[ \t]*python3?([ \t]+-[IuBEs])*([ \t]+-)?[ \t]*$`)
+	bucShapeCdRE  = regexp.MustCompile(`^[ \t]*(cd[ \t]+` + bucPlainPath + `)?[ \t]*$`)
+	bucShapeCatRE = regexp.MustCompile(`^cat[ \t]+>>?[ \t]*` + bucPlainPath + `\.(md|txt|json|jsonl|tsv|csv)[ \t]+<<-?[ \t]*'\w+'[ \t]*$`)
+	bucShapePyRE  = regexp.MustCompile(`^(cd[ \t]+` + bucPlainPath + `[ \t]*&&[ \t]*)?python3?([ \t]+-[IuBEs])*([ \t]+-)?[ \t]*<<-?[ \t]*'\w+'[ \t]*$`)
+	// A string literal or a comment.
+	bucPyLiteralRE = regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|#[^\n]*`)
+	// What no reading program holds: a triple quote, a CR, a source-encoding line.
+	bucPyOpaqueRE   = regexp.MustCompile(`'''|"""|\r|coding[=:]`)
+	bucPyPrefixedRE = regexp.MustCompile(`[A-Za-z]"`)
+	bucPyCodeRE     = regexp.MustCompile(`^[A-Za-z0-9" \t\n.,:()\[\]+*%<>=!-]*$`)
+	bucPyWordRE     = regexp.MustCompile(`[A-Za-z]+`)
+	bucPyOpenRE     = regexp.MustCompile(`\bopen\((""|[a-z]+)\)`)
+	// Every name a reading program may use: none runs, writes or reaches a module's internals.
+	bucPyReadWords = bucSet("import", "re", "sys", "for", "in", "if", "elif", "else", "not", "and", "or",
+		"print", "len", "open", "read", "readlines", "splitlines", "split", "strip", "startswith", "endswith",
+		"count", "enumerate", "range", "sorted", "set", "findall", "search", "match",
+		"f", "i", "l", "n", "s", "t", "x", "line", "text")
+	// A program that can start a process, so may run a file whose name it builds.
+	bucProgramRE = regexp.MustCompile(`\b(python3?|node)\b`)
+	bucLaunchRE  = regexp.MustCompile(`subprocess|child_process|popen|\bpty\b|runpy|\bos\.(system|exec|spawn|posix_spawn)|` +
+		`\bfrom[ \t]+os\b|\bos[ \t]+as\b|__import__|import_module`)
 )
 
-// pyStdinBodies is the bodies of the quoted-delimiter heredocs a bare `python3 -` opener line —
-// no pipe, redirect or other command on it — reads as its program, keyed by opener line index.
-func pyStdinBodies(lines []string) map[int]string {
-	out := map[int]string{}
+// pyOnlyReads is true when body is built from bucPyReadWords alone and opens files with no mode.
+func pyOnlyReads(body string) bool {
+	if bucPyOpaqueRE.MatchString(body) {
+		return false
+	}
+	code := bucPyLiteralRE.ReplaceAllStringFunc(body, func(m string) string {
+		if m[0] == '#' {
+			return ""
+		}
+		return `""`
+	})
+	words := bucPyWordRE.FindAllString(code, -1)
+	// A prefixed string (`f"…"`) runs what it holds.
+	if bucPyPrefixedRE.MatchString(code) || !bucPyCodeRE.MatchString(code) || slices.ContainsFunc(words, func(w string) bool { return !bucPyReadWords[w] }) {
+		return false
+	}
+	opens := 0
+	for _, w := range words {
+		if w == "open" {
+			opens++
+		}
+	}
+	return opens == len(bucPyOpenRE.FindAllString(code, -1))
+}
+
+// stripReadOnlyShape is lines without any heredoc body, or ok false when the command is anything
+// but the shape above.
+func stripReadOnlyShape(lines []string) (out []string, ok bool) {
+	reads := false
 	for k := 0; k < len(lines); k++ {
-		o, ok := bucFindOpener(lines[k])
-		if !ok {
+		line := lines[k]
+		out = append(out, line)
+		if bucShapeCdRE.MatchString(line) {
 			continue
+		}
+		py := bucShapePyRE.MatchString(line)
+		o, found := bucFindOpener(line)
+		if !found || !py && !bucShapeCatRE.MatchString(line) {
+			return nil, false
 		}
 		end := bucHeredocEnd(lines, k+1, o.delim, o.tabs)
-		if end < 0 {
-			continue
+		if end < 0 || py && !pyOnlyReads(strings.Join(lines[k+1:end], "\n")) {
+			return nil, false
 		}
-		if !o.unquoted && bucPyStdinRE.MatchString(lines[k][:o.start]) && strings.TrimSpace(lines[k][o.end:]) == "" {
-			out[k] = strings.Join(lines[k+1:end], "\n")
-		}
+		reads = reads || py
+		out = append(out, lines[end])
 		k = end
 	}
-	return out
-}
-
-// dropReadingPrograms is lines with the body of every python stdin program that can neither run
-// nor copy a file (bucPyActsRE) emptied: naming the heredoc's target, it only reads it.
-func dropReadingPrograms(lines []string) []string {
-	bodies := pyStdinBodies(lines)
-	var out []string
-	for k := 0; k < len(lines); k++ {
-		out = append(out, lines[k])
-		if body, ok := bodies[k]; ok && body != "" && !bucPyActsRE.MatchString(body) {
-			k += strings.Count(body, "\n") + 1
-		}
-	}
-	return out
-}
-
-// launchesTarget is true when a python stdin program names target and can start a process.
-func launchesTarget(lines []string, target string) bool {
-	for _, body := range pyStdinBodies(lines) {
-		if strings.Contains(body, strings.Trim(target, `'"`)) && bucPyLaunchRE.MatchString(body) {
-			return true
-		}
-	}
-	return false
+	return out, reads
 }
 
 func bucJoinRest(lines []string, k, end int, target string) string {
-	before, after := lines[:k], lines[end+1:]
-	if target != "" {
-		before, after = dropReadingPrograms(before), dropReadingPrograms(after)
-	}
-	return strings.Join(append(dropDataBodies(before, target), dropDataBodies(after, target)...), "\n")
+	return strings.Join(append(dropDataBodies(lines[:k], target), dropDataBodies(lines[end+1:], target)...), "\n")
 }
 
 // stripDataHeredocs is command with the body of a `cat`/`tee` heredoc to a named file removed —
@@ -1504,6 +1526,9 @@ func bucJoinRest(lines []string, k, end int, target string) string {
 // the rest passes the allow list dataOnly; otherwise it is judged as any other target.
 func stripDataHeredocs(command string) string {
 	lines := strings.Split(command, "\n")
+	if out, ok := stripReadOnlyShape(lines); ok {
+		return strings.Join(out, "\n")
+	}
 	var out []string
 	for k := 0; k < len(lines); {
 		line := lines[k]
@@ -1580,7 +1605,8 @@ func stripDataHeredocs(command string) string {
 		if strings.HasPrefix(target, "/dev/") || strings.Contains(target, "(") {
 			continue
 		}
-		if launchesTarget(lines, target) {
+		// A later program that can start a process may run the file under a name it builds.
+		if later := strings.Join(lines[end+1:], "\n"); bucProgramRE.MatchString(later) && bucLaunchRE.MatchString(later) {
 			continue
 		}
 		rest := bucJoinRest(lines, k, end, target)
