@@ -19,7 +19,9 @@
 // Exit 0 the zip is written; 1 the resolver matched no PNG (nothing written);
 // 2 cannot answer — a usage error, a relative <screenshots root> (it would land
 // under the caller's working directory), a resolved PNG outside <screenshots
-// root> (another checkout's root), the resolver's own exit 2, or a failing zip.
+// root> (another checkout's root), a <screenshots root>
+// other than the one the project's `screenshots` resolves to (a parent would
+// write a second archive), the resolver's own exit 2, or a failing zip.
 //
 // The resolver, resolve-visual-screenshots, runs in this same binary
 // (RunSibling). The archive is still Info-ZIP's `zip -q -X -j -@`, never
@@ -51,7 +53,9 @@ import (
 // Exit 0 the zip is written; 1 the resolver matched no PNG (nothing written);
 // 2 cannot answer — a usage error, a relative <screenshots root> (it would land
 // under the caller's working directory), a resolved PNG outside <screenshots
-// root> (another checkout's root), the resolver's own exit 2, or a failing zip.
+// root> (another checkout's root), a <screenshots root>
+// other than the one the project's `screenshots` resolves to (a parent would
+// write a second archive), the resolver's own exit 2, or a failing zip.
 //
 // The mechanism, and its full contract, is
 // stats/internal/guard/visual/rebuildfullappsuitezip.go; its test is
@@ -98,6 +102,15 @@ func rebuildFullAppSuiteZip(args []string, env core.Env, stdout, stderr io.Write
 				core.Reason(env, "lies-outside-screenshots-root")
 				return 2
 			}
+		}
+		// Every PNG also lies under any parent of the configured root, so a
+		// parent passed as the root would write a second archive beside the
+		// configured one: the root must be the one `screenshots` resolves to.
+		// The resolver exited 0, so the configured root resolves.
+		if want, _ := rvsSearchRoot(env, args[0], io.Discard); filepath.Clean(want) != filepath.Clean(args[1]) {
+			fmt.Fprintf(stderr, "rebuild-full-app-suite-zip: <screenshots root> %s is not the configured `screenshots` root %s\n", args[1], want)
+			core.Reason(env, "not-the-configured-root")
+			return 2
 		}
 	}
 	os.Remove(abs(zipPath))

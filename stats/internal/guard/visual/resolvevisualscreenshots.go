@@ -124,10 +124,39 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 		core.Reason(env, "spec-argument-empty")
 		return 2
 	}
+	searchRoot, rc := rvsSearchRoot(env, root, stderr)
+	if rc != 0 {
+		return rc
+	}
+	var matches []string
+	// A `screenshots` directory that does not exist yet is zero matches:
+	// `capture` creates it on its first run.
+	if core.IsDir(searchRoot) {
+		matches = rvsWalk(rvsLogical(env, searchRoot), spec, stderr)
+	}
+	// Bytewise (bytewise-screenshot-sort): the bash `sort` used the caller's
+	// collation, and neither consumer reads the order.
+	sort.Strings(matches)
+	if len(matches) == 0 {
+		fmt.Fprintf(stderr, rvsPrefix+"zero PNGs under %s matched `%s`\n", searchRoot, spec)
+		core.Reason(env, "no-matching-pngs")
+		return 1
+	}
+	for _, m := range matches {
+		fmt.Fprintln(stdout, m)
+	}
+	return 0
+}
+
+// rvsSearchRoot is the directory `screenshots` names for the project at root:
+// the regression checkout's (or its worktree on root's branch) when one is
+// declared, otherwise root's. A non-zero second value is the exit code, its
+// reason recorded and its message on stderr.
+func rvsSearchRoot(env core.Env, root string, stderr io.Writer) (string, int) {
 	if !core.IsDir(rvsAt(env, root)) {
 		fmt.Fprintf(stderr, rvsPrefix+"%s is not a directory — cannot resolve what it declares\n", root)
 		core.Reason(env, "not-a-directory")
-		return 2
+		return "", 2
 	}
 	rootAbs := rvsLogical(env, root)
 	cfg := rootAbs + "/.flow/project.md"
@@ -136,24 +165,24 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 	if _, lerr := os.Lstat(cfg); err != nil && lerr != nil {
 		fmt.Fprintf(stderr, rvsPrefix+"%s has no .flow/project.md — cannot resolve where screenshots live\n", rootAbs)
 		core.Reason(env, "has-no-flow-project-md")
-		return 2
+		return "", 2
 	}
 	if err != nil || !fi.Mode().IsRegular() {
 		fmt.Fprintf(stderr, rvsPrefix+"%s is not a regular file — cannot resolve what it declares\n", cfg)
 		core.Reason(env, "not-a-regular-file")
-		return 2
+		return "", 2
 	}
 	if syscall.Access(cfg, 4) != nil {
 		fmt.Fprintf(stderr, rvsPrefix+"%s exists but is not readable — cannot resolve what it declares\n", cfg)
 		core.Reason(env, "exists-but-is-not-readable")
-		return 2
+		return "", 2
 	}
 	data, err := os.ReadFile(cfg)
 	if err != nil {
 		// The bash's grep exiting 2 here: a failure to look, not an absence.
 		fmt.Fprintf(stderr, rvsPrefix+"grep exited 2 while looking for the '## visual verification' heading in %s — that is a failure to look, not an absence\n", cfg)
 		core.Reason(env, "grep-failed")
-		return 2
+		return "", 2
 	}
 	// A leading UTF-8 BOM is stripped before either heading read or the table
 	// parse (StripBOM, inside HeadingCount and SectionLines): a BOM would
@@ -164,11 +193,11 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 	case n == 0:
 		fmt.Fprintf(stderr, rvsPrefix+"%s declares no '## visual verification' section — cannot resolve where screenshots live\n", cfg)
 		core.Reason(env, "visual-verification-section-missing")
-		return 2
+		return "", 2
 	case n > 1:
 		fmt.Fprintf(stderr, rvsPrefix+"%s declares %d '## visual verification' sections — a second declaration is ambiguous, so neither was read\n", cfg, n)
 		core.Reason(env, "visual-section-declared-twice")
-		return 2
+		return "", 2
 	}
 
 	// `screenshots` and `regression checkout`, whichever are present, the
@@ -198,7 +227,7 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 	if screenshots == "" {
 		fmt.Fprint(stderr, core.SanitizeDisplay(fmt.Sprintf(rvsPrefix+"`screenshots` is absent or empty in %s — cannot resolve where captures land\n", cfg)))
 		core.Reason(env, "screenshots-unset")
-		return 2
+		return "", 2
 	}
 
 	base := rootAbs
@@ -207,7 +236,7 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 		if !core.IsDir(rvsAt(env, checkout)) {
 			fmt.Fprint(stderr, core.SanitizeDisplay(fmt.Sprintf(rvsPrefix+"`regression checkout` names `%s`, which is not an existing directory — cannot resolve `screenshots` relative to it\n", checkout)))
 			core.Reason(env, "regression-checkout-missing")
-			return 2
+			return "", 2
 		}
 		base = rvsLogical(env, checkout)
 		// The declared checkout is a main checkout (project-configuration.md,
@@ -223,25 +252,7 @@ func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Wri
 		}
 	}
 
-	searchRoot := base + "/" + screenshots
-	var matches []string
-	// A `screenshots` directory that does not exist yet is zero matches:
-	// `capture` creates it on its first run.
-	if core.IsDir(searchRoot) {
-		matches = rvsWalk(rvsLogical(env, searchRoot), spec, stderr)
-	}
-	// Bytewise (bytewise-screenshot-sort): the bash `sort` used the caller's
-	// collation, and neither consumer reads the order.
-	sort.Strings(matches)
-	if len(matches) == 0 {
-		fmt.Fprintf(stderr, rvsPrefix+"zero PNGs under %s matched `%s`\n", searchRoot, spec)
-		core.Reason(env, "no-matching-pngs")
-		return 1
-	}
-	for _, m := range matches {
-		fmt.Fprintln(stdout, m)
-	}
-	return 0
+	return base + "/" + screenshots, 0
 }
 
 // rvsAt is p as a bash `[ -d "$p" ]` run in env.Dir reads it. An empty p

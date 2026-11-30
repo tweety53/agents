@@ -195,6 +195,18 @@ func TestRebuildFullAppSuiteZip(t *testing.T) {
 		}
 	})
 
+	// The bash twin zips into a parent of the configured root, so the Go port
+	// runs alone: every PNG lies under the parent too, and a second archive
+	// would be written beside the configured one.
+	t.Run("case 9 a root other than the configured one", func(t *testing.T) {
+		t.Parallel()
+		g := newTwin(t)
+		r := runGo(g.root, g.root, g.root)
+		if _, err := os.Stat(filepath.Join(g.root, "full-app-suite.zip")); r.rc != 2 || err == nil || !strings.Contains(r.errOut, "is not the configured") {
+			t.Errorf("exit %d, zip stat err %v, stderr %q; want 2 and no zip", r.rc, err, r.errOut)
+		}
+	})
+
 	// The bash twin accepts a relative root, so the Go port runs alone.
 	t.Run("case 7 relative screenshots root", func(t *testing.T) {
 		t.Parallel()
