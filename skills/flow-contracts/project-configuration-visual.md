@@ -74,7 +74,8 @@ frame's px (the `a` box `top` its matrix file carries):
   A span covering a row the frame does not flag is wider than the rows it declares and is
   refused: `measure` prints `departure-refused:` for it and applies none of it. A legitimately
   whole-screen departure — a shipped header, antialiasing on every text edge — writes the span
-  as the literal `whole`. `flow-guard draft-departures <manifest> <reason-id>` (its header,
+  as the literal `whole`. A multi-row span is refused whole as soon as any row under it is no
+  longer flagged, so after a fix moves rows it is re-drafted, never widened. `flow-guard draft-departures <manifest> <reason-id>` (its header,
   `stats/internal/guard/visual/draftdepartures.go`, is canonical) drafts one line per flagged
   row top from a `measure` manifest.
 - `# owns task-<id> <frame id> <top>-<bottom>` — the rows of that frame plan task `<id>` builds;

@@ -277,10 +277,12 @@ func (v *vvp) measure(args []string) error {
 		if parsed {
 			p.Bands, p.Seams = vvmFlagged(mx.Delta["bands"], tol), vvmFlagged(mx.Delta["seams"], tol)
 		}
+		var preFold []any // the over rows before vvmFoldShift folds a shift out: still flagged rows for vvmRefuseWide
 		if parsed && mx.Summary.Over != nil {
 			for _, r := range mx.Summary.Over {
 				r["figures"] = vvmFigures(mx.Matrix, r)
 				p.Over = append(p.Over, r)
+				preFold = append(preFold, r)
 			}
 			p.Within = mx.Summary.Within
 			// The matrix's own shift pairing names a frame moved whole; its first
@@ -295,7 +297,7 @@ func (v *vvp) measure(args []string) error {
 			}
 		}
 		if parsed {
-			for _, r := range vvmSetAside(&p, mx.Matrix, body, key, tol) {
+			for _, r := range vvmSetAside(&p, mx.Matrix, preFold, body, key, tol) {
 				v.say("%s", r)
 			}
 			p.Unmeasurable = vvmUnmeasurable(mx.Matrix)
@@ -519,9 +521,9 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 //	departure-refused: <frame id> <span> — covers unflagged row #<n> (top <y>); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`
 //
 // line per refused span, for measure to print.
-func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string, tol float64) (refused []string) {
+func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar []byte, key string, tol float64) (refused []string) {
 	departs, owns := vvmSpans(sidecar, key, p.Frame)
-	departs, refused = vvmRefuseWide(p, matrix, departs)
+	departs, refused = vvmRefuseWide(p, matrix, preFold, departs)
 	if len(departs) == 0 && len(owns) == 0 {
 		return refused
 	}
@@ -553,26 +555,33 @@ func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string
 	self := func(e map[string]any) map[string]any { return e }
 	p.Bands = sort(p.Bands, "bands", self)
 	p.Seams = sort(p.Seams, "seams", self)
-	p.Over = sort(p.Over, "over", func(e map[string]any) map[string]any {
-		row, _ := e["row"].(float64)
-		if i := int(row) - 1; i >= 0 && i < len(matrix) {
-			return matrix[i]
-		}
-		return nil
-	})
+	p.Over = sort(p.Over, "over", func(e map[string]any) map[string]any { return vvmOverRow(matrix, e) })
 	return refused
 }
 
+// vvmOverRow is the matrix row an over entry's 1-based `row` indexes, else nil.
+func vvmOverRow(matrix []map[string]any, e map[string]any) map[string]any {
+	if n, _ := e["row"].(float64); n >= 1 && int(n) <= len(matrix) {
+		return matrix[int(n)-1]
+	}
+	return nil
+}
+
 // vvmRefuseWide is departs without the spans vvmSetAside refuses, and its
-// refusal lines.
-func vvmRefuseWide(p *vvmPair, matrix []map[string]any, departs []vvmSpan) (kept []vvmSpan, refused []string) {
-	flagged := map[int]bool{}
+// refusal lines. A row is flagged when an over row of preFold (the matrix's
+// summary.over, shift-folded rows included) indexes it, or a flagged band or
+// seam of p sits at its top.
+func vvmRefuseWide(p *vvmPair, matrix []map[string]any, preFold []any, departs []vvmSpan) (kept []vvmSpan, refused []string) {
 	flaggedTops := map[float64]bool{}
-	for _, o := range p.Over {
+	for _, o := range preFold {
 		r, _ := o.(map[string]any)
-		if n, _ := r["row"].(float64); n >= 1 && int(n) <= len(matrix) {
-			flagged[int(n)] = true
-			if y, ok := vvmTop(matrix[int(n)-1]); ok {
+		if y, ok := vvmTop(vvmOverRow(matrix, r)); ok {
+			flaggedTops[y] = true
+		}
+	}
+	for _, o := range slices.Concat(p.Bands, p.Seams) {
+		if e, _ := o.(map[string]any); e != nil {
+			if y, ok := vvmTop(e); ok {
 				flaggedTops[y] = true
 			}
 		}
@@ -580,7 +589,7 @@ func vvmRefuseWide(p *vvmPair, matrix []map[string]any, departs []vvmSpan) (kept
 	for _, s := range departs {
 		wide := ""
 		for i, r := range matrix {
-			if y, ok := vvmTop(r); s.raw != "whole" && ok && y >= s.top && y <= s.bottom && !flagged[i+1] && !flaggedTops[y] {
+			if y, ok := vvmTop(r); s.raw != "whole" && ok && y >= s.top && y <= s.bottom && !flaggedTops[y] {
 				wide = fmt.Sprintf("departure-refused: %s %s — covers unflagged row #%d (top %s); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`",
 					p.Frame, s.raw, i+1, strconv.FormatFloat(y, 'f', -1, 64))
 				break

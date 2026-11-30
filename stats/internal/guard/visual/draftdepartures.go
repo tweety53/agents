@@ -48,13 +48,7 @@ func draftDepartures(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return 2
 	}
 	b, err := os.ReadFile(core.Abs(env, args[0]))
-	var m struct {
-		Pairs []struct {
-			Frame              string `json:"frame"`
-			MatrixFile         string `json:"matrix_file"`
-			Bands, Seams, Over []any
-		}
-	}
+	var m ManifestOut
 	if err == nil {
 		err = json.Unmarshal(b, &m)
 	}
@@ -97,12 +91,11 @@ func draftDepartures(args []string, env core.Env, stdout, stderr io.Writer) int 
 		}
 		for _, o := range p.Over {
 			e, _ := o.(map[string]any)
-			n, _ := e["row"].(float64)
-			if i := int(n) - 1; i >= 0 && i < len(matrix) {
+			if mr := vvmOverRow(matrix, e); mr != nil {
 				// The over row's keys, at the top of the matrix row it indexes.
 				merged := map[string]any{"keys": e["keys"], "status": e["status"]}
 				for _, side := range []string{"a", "b"} {
-					if box, ok := matrix[i][side]; ok {
+					if box, ok := mr[side]; ok {
 						merged[side] = box
 					}
 				}

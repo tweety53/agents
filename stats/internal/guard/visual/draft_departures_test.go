@@ -2,7 +2,9 @@ package visual
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -61,5 +63,36 @@ func TestVisualVerifyPassMeasureRefusesWholeFrameDeparture(t *testing.T) {
 	}
 	if q := g.marked(t, "visual-verify"); len(q.Over) != 0 || len(q.Departures) == 0 {
 		t.Fatalf("the `whole` override did not apply: %+v", q)
+	}
+}
+
+// TestDraftedBandLineIsNotRefused: a band flagged at the top of a matrix row
+// no over entry flags is drafted, and the drafted one-row line sets the band
+// aside rather than being refused as wider than its flagged rows.
+func TestDraftedBandLineIsNotRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	band := func() map[string]any {
+		return map[string]any{"a": map[string]any{"top": 50.0}, "gap_above": map[string]any{"abs": 6.0}}
+	}
+	m := ManifestOut{Pairs: []vvmPair{{Frame: "F", Bands: []any{band()}, Seams: []any{}, Over: []any{}}}}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "m.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if rc := core.Registry["draft-departures"]([]string{"m.json", "cause"}, core.Env{Getenv: os.Getenv, Dir: dir}, &out, &errb); rc != 0 {
+		t.Fatalf("draft: exit %d, stderr %q", rc, errb.String())
+	}
+	if got := out.String(); got != "# departure F 50-50 gap_above cause\n" {
+		t.Fatalf("drafted %q", got)
+	}
+	p := vvmPair{Frame: "F", Bands: []any{band()}, Seams: []any{}, Over: []any{}}
+	matrix := []map[string]any{{"a": map[string]any{"top": 50.0}}, {"a": map[string]any{"top": 90.0}}}
+	if refused := vvmSetAside(&p, matrix, nil, out.Bytes(), "visual-verify", 1); len(refused) != 0 || len(p.Bands) != 0 || len(p.Departures) != 1 {
+		t.Fatalf("refused %q, bands %v, departures %v; want the band set aside", refused, p.Bands, p.Departures)
 	}
 }
