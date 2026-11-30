@@ -73,11 +73,12 @@ import (
 // `<main>-worktrees/`, main the main checkout of the repository the call runs in (hook cwd, `cd`,
 // `git -C`): a relative target resolves against that directory, which may be the main checkout
 // itself, so it, a `~`, a variable or a substitution is refused whatever it would hold, and so is a
-// call whose repository the hook cannot resolve, or an option word outside the known set
-// (worktreeAddDenial). That holds for a `git worktree add` in the command's own text — top level,
-// in `( … )`, `$( … )` or a heredoc a shell runs; one inside the string of `sh|bash|… -c` or the
-// words of `eval` is refused whatever its target (bucEvalWorktreeAdd). A program text — a
-// `python`/`node` heredoc — or a script file the command runs is not read.
+// call whose repository the hook cannot resolve, an option word outside the known set, or a
+// redirect before the target (worktreeAddDenial). That holds for a `git worktree add` in the
+// command's own text — top level, in `( … )`, `$( … )` or a heredoc a shell runs. One inside a
+// quoted word on a line that also names a shell, `eval` or another code runner — a `-c` string, a
+// here-string, text piped to `sh` — is refused whatever its target (quotedWorktreeAdd). A program
+// text — a `python`/`node` heredoc — or a script file the command runs is not read.
 //
 // It denies a bare `cat > <file>` with no input of its own, and a `go test` over a whole heavy
 // package of the agents repo with no `-run` (bucBareCatReason, bucFullGoTestReason).
@@ -1756,6 +1757,9 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 			}
 			tokens = append(tokens, expandVars(r, env))
 		}
+		if deny := quotedWorktreeAdd(raw); deny != "" {
+			*landings = append(*landings, deny)
+		}
 		n := len(tokens)
 		for i := 0; i < n; {
 			tok := tokens[i]
@@ -1764,11 +1768,6 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 			} else if tok == ")" && len(saved) > 0 {
 				cur = saved[len(saved)-1] // a `)` with nothing open is a `case` pattern's
 				saved = saved[:len(saved)-1]
-			}
-			if tok == "eval" || bucEvalShells[bucLast(tok)] {
-				if deny := bucEvalWorktreeAdd(tokens, i); deny != "" {
-					*landings = append(*landings, deny)
-				}
 			}
 			if tok == "cd" && i+1 < n {
 				cur = b.resolve(tokens[i+1], cur)
@@ -1909,38 +1908,33 @@ var bucWorktreeAddFlags = bucSet("-f", "--force", "-d", "--detach", "--checkout"
 	"--orphan", "-q", "--quiet", "--track", "--no-track", "--guess-remote", "--no-guess-remote",
 	"--relative-paths", "--no-relative-paths")
 
-// bucEvalShells run their `-c` string, as `eval` runs its words, as shell: a `git worktree add`
-// inside one is refused outright (bucEvalWorktreeAdd).
-var bucEvalShells = bucSet("sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "ash", "fish", "csh", "tcsh")
+// bucRedirectWord is true when words[k] opens a redirect: a word starting `<` or `>`, or a file
+// descriptor number before one.
+func bucRedirectWord(words []string, k int) bool {
+	w := words[k]
+	return strings.HasPrefix(w, ">") || strings.HasPrefix(w, "<") ||
+		bucFD(w) && k+1 < len(words) && strings.ContainsAny(words[k+1][:1], "<>")
+}
+
+// bucShellWords run text they are given as shell: as a `-c` string, a here-string, words piped to
+// them or (`eval`) their own words.
+var bucShellWords = bucSet("sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "ash", "fish", "csh", "tcsh", "eval")
 
 var bucWorktreeAddRE = regexp.MustCompile(`(?:^|[^` + bucWord + `-])worktree[` + bucSpace + `]+add(?:$|[^` + bucWord + `-])`)
 
-// bucEvalWorktreeAdd is the reason a `sh|bash|… -c <string>` or `eval <words>` at tokens[i] is
-// refused, else "": the string names `worktree add`, which the hook does not parse inside a
-// string a shell runs, so it refuses rather than resolve its target.
-func bucEvalWorktreeAdd(tokens []string, i int) string {
-	var text []string
-	if tokens[i] == "eval" {
-		for _, t := range tokens[i+1:] {
-			if bucSeparators[t] || t == ")" {
-				break
-			}
-			text = append(text, t)
-		}
-	} else if bucEvalShells[bucLast(tokens[i])] {
-		for j := i + 1; j < len(tokens) && strings.HasPrefix(tokens[j], "-"); j++ {
-			if !strings.HasPrefix(tokens[j], "--") && strings.Contains(tokens[j], "c") && j+1 < len(tokens) {
-				text = append(text, tokens[j+1])
-				break
-			}
-		}
-	}
-	if !bucWorktreeAddRE.MatchString(strings.Join(text, " ")) {
+// quotedWorktreeAdd is the reason a logical line's words are refused, else "": one word holds
+// `worktree add` inside it — quoted text, which the hook never parses as a command — and the line
+// names a shell, `eval` or any other code runner (bucRunnerWords) that may run that text. The
+// shell's options, how the text reaches it (`-c`, `<<<`, a pipe) and where on the line it stands
+// are not parsed: any such pairing is refused, whatever the target.
+func quotedWorktreeAdd(words []string) string {
+	runner := slices.ContainsFunc(words, func(w string) bool { return bucShellWords[bucLast(w)] || bucRunnerWords[bucLast(w)] })
+	if !runner || !slices.ContainsFunc(words, bucWorktreeAddRE.MatchString) {
 		return ""
 	}
-	return "Blocked: a `git worktree add` inside a `" + bucLast(tokens[i]) + "` string is refused — the hook " +
-		"cannot resolve its target there. Run it as a command of its own: `git -C <main checkout> worktree add " +
-		"<main checkout>-worktrees/<name> -b <name> origin/<base>`, every path written out absolutely."
+	return "Blocked: a `git worktree add` inside quoted text on a line that runs a shell or `eval` is refused — " +
+		"the hook cannot resolve its target there. Run it as a command of its own: `git -C <main checkout> " +
+		"worktree add <main checkout>-worktrees/<name> -b <name> origin/<base>`, every path written out absolutely."
 }
 
 // worktreeAddDenial is the reason a `git worktree add` whose arguments start at words[k], run in
@@ -1953,14 +1947,20 @@ func (b *buc) worktreeAddDenial(words []string, k int, repo string) string {
 	target, opts, unknown := "", true, ""
 	for ; k < len(words) && target == "" && unknown == ""; k++ {
 		w := words[k]
-		if bucSeparators[w] || w == ")" || w == "&" || strings.HasPrefix(w, ">") || strings.HasPrefix(w, "<") ||
-			bucFD(w) && k+1 < len(words) && strings.ContainsAny(words[k+1][:1], "<>") {
+		if bucSeparators[w] || w == ")" || w == "&" {
+			break
+		}
+		if bucRedirectWord(words, k) {
+			unknown = w // a redirect before the target takes words the hook would read as arguments
 			break
 		}
 		switch {
 		case opts && w == "--":
 			opts = false
 		case opts && bucWorktreeAddArgOpts[w]:
+			if k+1 < len(words) && bucRedirectWord(words, k+1) {
+				unknown = words[k+1]
+			}
 			k++
 		case opts && (bucWorktreeAddFlags[w] || strings.HasPrefix(w, "--reason=")):
 		case opts && strings.HasPrefix(w, "-") && w != "-":
@@ -1981,7 +1981,8 @@ func (b *buc) worktreeAddDenial(words []string, k int, repo string) string {
 		why = "the repository it runs in cannot be resolved — a `$VAR` or substitution in `-C` or `cd`, or no " +
 			"git repository there"
 	case unknown != "":
-		why = "its option `" + unknown + "` is none the hook knows — spell every option out in full, unbundled"
+		why = "its word `" + unknown + "` is an option the hook does not know or a redirect before the target — " +
+			"spell every option out in full, unbundled, and put any redirect after the target"
 	case target == "":
 		why = "it names no target"
 	case !strings.HasPrefix(target, "/") || strings.ContainsAny(target, "$`~*?[{\\") ||

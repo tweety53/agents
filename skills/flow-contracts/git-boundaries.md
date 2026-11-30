@@ -35,9 +35,10 @@ relative `<project>-worktrees/…`, run from the main checkout or through `git -
 worktree inside it. The same holds for any other repository's `-worktrees` sibling. The
 `block-unsafe-commands` hook refuses a `git worktree add` in a Bash command's own text whose target
 is not a literal absolute path directly under the main checkout's `-worktrees/` of the repository
-the call runs in — a relative path, `~`, a shell variable or substitution, or an option it does not
-know included — and any `git worktree add` inside a `bash -c`/`sh -c` string or an `eval`. It does
-not read a script file or a `python`/`node` program the command runs. So a worktree is added as
+the call runs in — a relative path, `~`, a shell variable or substitution, an option it does not
+know or a redirect before the target included — and any `git worktree add` inside quoted text on a
+line that also names a shell, `eval` or another code runner (a `bash -c` string, a here-string,
+text piped to `sh`). It does not read a script file or a `python`/`node` program the command runs. So a worktree is added as
 `git -C <project> worktree add <project>-worktrees/<name> …`, a command of its own, every path
 written out.
 
