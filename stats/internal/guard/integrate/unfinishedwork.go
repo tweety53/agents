@@ -79,6 +79,18 @@ import (
 // implementer or panel-fix row, so a fix round's code is still asked for a
 // fresh verify row. Only the worktree holding the plan reads it.
 //
+// SIGNAL EIGHT: A LIVE CHECK THAT DOES NOT DESCRIBE THIS CODE IS UNFINISHED
+// (kan-1163 self-review, finding 2499). Where the plan's design.md carries a
+// runnable `## Live check` (vcLiveCheck, verify-change's own test),
+// live-verification.md beside it must record a column-0 `HEAD: <sha>` line
+// per worktree the check matched on, and every range carrying a code commit
+// must have one recorded sha after which it carries none — signal seven's
+// code-commit filter, so a commit touching only the change directory, run
+// 1's reshape or a capture commit never stales the check, while a rebase onto
+// a moved base does. An absent file, a missing line, or a sha this worktree
+// cannot resolve is unfinished; a file that exists but cannot be read is exit
+// 2. Read in the same block as signal seven, by the worktree holding the plan.
+//
 // All signals are counted independently and reported together on the one
 // line, so the operator sees the whole picture in one prompt rather than being
 // sent back around the loop one signal at a time.
@@ -502,18 +514,13 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 			}
 
 			// SIGNAL EIGHT — a live check that does not describe this code
-			// (kan-1163 self-review, finding 2499). Where the plan's design.md
-			// carries a runnable `## Live check` (vcLiveCheck, verify-change's
-			// own test), live-verification.md beside it must record a
-			// `HEAD: <sha>` line per worktree the check ran on, and every
-			// range carrying a code commit must have one recorded sha after
-			// which it carries none — the same code-commit filter as signal
-			// seven, so a commit touching only the change directory, run 1's
-			// reshape or a capture commit never stales the check. An absent
-			// file, a missing line, or a sha this worktree cannot resolve is
-			// stale.
+			// (the header's SIGNAL EIGHT paragraph).
 			if planRC == 0 && vcLiveCheck(planDir+"/design.md") {
-				heads := uwLiveHeads(planDir + "/live-verification.md")
+				live := planDir + "/live-verification.md"
+				heads, ok := uwLiveHeads(live)
+				if !ok {
+					return unreadable(live)
+				}
 				var stale []string
 				for _, r := range coded {
 					fresh := false
@@ -597,11 +604,15 @@ func uwCodeCommits(env core.Env, wt, from string, verifierKeys map[string]bool) 
 }
 
 // uwLiveHeads is the sha of every column-0 `HEAD: <sha>` line of
-// live-verification.md; none for a file that cannot be read.
-func uwLiveHeads(path string) []string {
+// live-verification.md (uwIsSha); none for an absent file, false for one
+// that exists but cannot be read.
+func uwLiveHeads(path string) ([]string, bool) {
 	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, true
+	}
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var heads []string
 	for _, l := range strings.Split(string(b), "\n") {
@@ -609,7 +620,7 @@ func uwLiveHeads(path string) []string {
 			heads = append(heads, strings.TrimSpace(sha))
 		}
 	}
-	return heads
+	return heads, true
 }
 
 // uwIsSha is whether s is 7 to 40 lowercase hex digits — never an argument

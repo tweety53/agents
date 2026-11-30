@@ -926,7 +926,8 @@ func TestCheckUnfinishedWorkStaleLiveCheck(t *testing.T) {
 		{"stale", runnable, "before", false, "no live check recorded"},
 		{"fresh", runnable, "head", false, "CLEAR:"},
 		{"change-directory commit after", runnable, "head", true, "CLEAR:"},
-		{"unresolvable sha", runnable, "-option", false, "no live check recorded"},
+		{"option-shaped HEAD value", runnable, "-option", false, "no live check recorded"},
+		{"sha absent from the repository", runnable, "absent", false, "no live check recorded"},
 		{"no-runtime section", "## Live check\n\nNone — a docs change.\n", "", false, "CLEAR:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -947,7 +948,7 @@ func TestCheckUnfinishedWorkStaleLiveCheck(t *testing.T) {
 				guardtest.GitRun(t, f.wt, "commit", "-q", "--date=2026-01-01T11:30:00Z", "-m", "docs: notes")
 			}
 			guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/design.md", tc.design)
-			if sha := map[string]string{"before": before, "head": head, "-option": "-option"}[tc.head]; sha != "" {
+			if sha := map[string]string{"before": before, "head": head, "-option": "-option", "absent": "0123456789abcdef0123456789abcdef01234567"}[tc.head]; sha != "" {
 				guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/live-verification.md", "# Live verification\n\nHEAD: "+sha+"\n\nmatched\n")
 			}
 			f.setFile(t, "dispatches.json", `[{"seq":9,"key":"verify","role":"verifier","outcome":"completed","startedAt":"2026-01-01T12:00:00Z"}]`+"\n")
@@ -957,4 +958,22 @@ func TestCheckUnfinishedWorkStaleLiveCheck(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unreadable record", func(t *testing.T) {
+		t.Parallel()
+		f := newUW(t)
+		guardtest.FixtureRepo(t, f.wt, guardtest.RepoShape{Commit: "base"})
+		base := guardtest.GitC(t, f.wt, "rev-parse", "HEAD")
+		guardtest.WriteFile(t, f.wt+"/src/a.go", "x\n")
+		guardtest.GitRun(t, f.wt, "add", "src/a.go")
+		guardtest.GitRun(t, f.wt, "commit", "-q", "--date=2026-01-01T10:00:00Z", "-m", "fix: code")
+		guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/design.md", runnable)
+		if err := os.MkdirAll(f.wt+"/spectre/changes/demo/live-verification.md", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.setFile(t, "dispatches.json", `[{"seq":9,"key":"verify","role":"verifier","outcome":"completed","startedAt":"2026-01-01T12:00:00Z"}]`+"\n")
+		f.setFile(t, "passes.json", `[{"id":1,"round":0,"note":"roster: full"}]`+"\n")
+		if r := f.run(t, f.wt, "demo", "", f.wt+"="+base); r.rc != 2 || r.out != "" {
+			t.Errorf("rc=%d out=%q err=%q, want exit 2 and no verdict", r.rc, r.out, r.err)
+		}
+	})
 }
