@@ -1445,8 +1445,8 @@ func (r *mvpRegion) measureBands() []mvpBand {
 // as wide as it is tall still spans it. A circle's first row spans far less:
 // a band whose first row is one unbroken run, whose middle row inks both of
 // its extreme columns (one pixel of slack each), whose quarter-height row
-// inks within an eighth of its width of both (a circle's chord there falls
-// short of its diameter by under a fifteenth of it) and whose width is
+// inks within an eighth of its width of both (a circle's chord there stops
+// about a fifteenth of its diameter short of each end) and whose width is
 // within mvpRound of its height is boxed too — an icon button, a radio, an
 // avatar. A glyph row breaks between glyphs, a lone "0" is taller than wide,
 // and a "+", "x" or "*" leaves its quarter row's ends bare.
