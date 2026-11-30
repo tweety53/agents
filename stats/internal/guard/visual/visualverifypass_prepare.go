@@ -347,7 +347,11 @@ func (v *vvp) preflight(survivors []string) error {
 				}
 				targets = nil
 				for _, spec := range strings.Fields(out) {
-					if sc := cellPath(root, spec) + ".mockups"; core.IsFile(sc) {
+					// A spec may carry a Playwright `:<line>` location; its sidecar is the file's.
+					if file, line, ok := strings.Cut(spec, ":"); ok && line != "" && strings.Trim(line, "0123456789") == "" {
+						spec = file
+					}
+					if sc := cellPath(root, spec) + ".mockups"; core.IsFile(sc) && !slices.Contains(targets, sc) {
 						targets = append(targets, sc)
 					}
 				}

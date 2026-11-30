@@ -1185,6 +1185,17 @@ func TestVisualVerifyPassPrepareShards(t *testing.T) {
 		}
 	})
 
+	t.Run("a spec printed with a :line location still finds its sidecar", func(t *testing.T) {
+		t.Parallel()
+		f := earlier(t, 10)
+		guardtest.WriteExec(t, filepath.Join(f.wt, "specs-since"), "#!/bin/sh\necho tests/visual/a.spec.ts:21 tests/visual/a.spec.ts:128 tests/visual/b.spec.ts:7\n")
+		f.green()
+		rc, out, _ := f.prepare()
+		if b := bundle(f, "visual-verify"); rc != 0 || !strings.Contains(b, "own specs: "+spec(f)+"\n") {
+			t.Fatalf("exit %d\n%s\n%s", rc, out, b)
+		}
+	})
+
 	t.Run("an unsharded pass with no own sidecar names none to capture", func(t *testing.T) {
 		t.Parallel()
 		f := earlier(t, 10)
