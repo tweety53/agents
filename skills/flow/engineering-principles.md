@@ -170,12 +170,15 @@ every delivery of an at-least-once event.
 ### Order repeatable writes
 
 A write the user can repeat before the first one answers — a toggle, a vote, a quick re-tap — is
-serialised or superseded so the last intent wins; a failed request reverts only its own optimistic
-change; and after a timeout the state is re-read, because the write may have landed anyway.
-Responses arrive in any order, so the client's last request is not the server's last write.
+serialised — one write in flight, the latest intent sent after it settles — or superseded, which
+counts only where the server rejects the older write by a version or sequence it checks, so the
+last intent wins; a failed request reverts only its own optimistic change; and after a timeout the
+state is re-read, because the write may have landed anyway. Requests can be applied in any order,
+so the client's last request may not be the server's last write.
 
-**Violation looks like:** one request fired per tap with no queue, sequence number or cancel of the
-one in flight; an error handler that restores the value captured before the first tap, erasing a
+**Violation looks like:** one request fired per tap with no queue; a client-side cancel of the
+request in flight, or a sequence number the server never checks, taken as ordering, though neither
+stops the server applying the older write after the newer; an error handler that restores the value captured before the first tap, erasing a
 later tap; a timeout treated as a failure and rolled back without asking the server what it holds.
 
 ---
