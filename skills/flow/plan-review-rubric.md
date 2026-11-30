@@ -103,10 +103,10 @@ A UI task has a `**Tests:**` entry that captures what it builds against its fram
 nothing `design.md`'s `## Undrawn` still lists; a UI element, state, icon or copy string the tasks
 need that no cited frame draws and `## Undrawn` omits is a `finding`. A task whose acceptance
 compares against a capture, ordered before the task that creates that capture spec, is a `finding`.
-A fixture built for a frame has every piece of account and data state the frame shows stated in
-its task. A backend change that alters what a screen shows has the plan itself name the affected
-capture specs, since a diff-based selector sees only frontend files. Either one missing is a
-`finding`.
+For the fixture the mockup-view capture bullet of **D. Basic Workflow #3 — Writing plans**
+(`skills/flow/brainstorm-planner.md`) requires, does its task state every piece of account and data
+state the frame shows? Does the plan itself name the affected capture specs of a backend change
+that alters what a screen shows? Either one missing is a `finding`.
 
 A seam a task introduces — an interface, provider, callback, composition local or hook with a
 default or no-op — has a task that supplies the real implementation, or `design.md` states the
