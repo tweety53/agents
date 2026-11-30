@@ -12,7 +12,7 @@ beside the options. Write each finding still standing into `design.md`'s `## Ris
 `Accepted: <the finding> — <why>` — a contest of the reviewer's reading names the path:line it
 rests on — re-run `spectre validate`, and return `PLAN-WRITTEN`.
 
-**A `closes with: plan` gap is fixed, never deferred.** The triaging planner applies it in the
+**An Execution confidence gap that closes with `plan` is fixed, never deferred.** The triaging planner applies it in the
 artifacts and re-runs `spectre validate`, whatever the score and whatever the mode, `## decisions:
 recommended` included; it is never written to `## Risks` as `Accepted`.
 
