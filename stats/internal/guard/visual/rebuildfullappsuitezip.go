@@ -59,7 +59,7 @@ import (
 //
 // The mechanism, and its full contract, is
 // stats/internal/guard/visual/rebuildfullappsuitezip.go; its test is
-// stats/internal/guard/rebuild_full_app_suite_zip_test.go.
+// stats/internal/guard/visual/rebuild_full_app_suite_zip_test.go.
 
 func init() { core.Registry["rebuild-full-app-suite-zip"] = rebuildFullAppSuiteZip }
 
