@@ -38,6 +38,16 @@ func TestHookBlockUnsafeCommandsWorktreeAddStrict(t *testing.T) {
 		{"not a repository", "{ROOT}", "git -C {ROOT}/elsewhere worktree add {ROOT}/elsewhere-worktrees/n", true},
 		{"no target", "{MAIN}", "git worktree add", true},
 		{"heredoc into a shell", "{ROOT}", "cat <<'EOF' | bash\ngit -C {MAIN} worktree add ../main-worktrees/n\nEOF", true},
+		{"abbreviated --reas hides the target", "{ROOT}", "git -C {MAIN} worktree add --reas {ROOT}/main-worktrees/n ../x", true},
+		{"unknown option", "{ROOT}", "git -C {MAIN} worktree add --bogus {ROOT}/main-worktrees/n", true},
+		{"bundled flags", "{ROOT}", "git -C {MAIN} worktree add -fb n {ROOT}/main-worktrees/n", true},
+		{"known options with values", "{ROOT}", "git -C {MAIN} worktree add -f --detach --reason=r -q {ROOT}/main-worktrees/n origin/main", false},
+		{"sh -c string", "{ROOT}", "sh -c 'cd {MAIN} && git worktree add ../x'", true},
+		{"bash -c string, absolute target", "{ROOT}", "bash -c 'git -C {MAIN} worktree add {ROOT}/main-worktrees/n -b n'", true},
+		{"bash -lc string", "{ROOT}", "bash -lc \"git -C {MAIN} worktree add rel\"", true},
+		{"eval string", "{MAIN}", "eval 'git worktree add rel'", true},
+		{"bash -c without a worktree add", "{ROOT}", "bash -c 'echo hi'", false},
+		{"a quoted worktree add no shell runs", "{ROOT}", "grep -n 'git worktree add rel' {MAIN}/f.txt", false},
 	} {
 		got := bucRunGo(bucExpand(bucPayload("Bash", map[string]any{"command": c.command}, c.cwd), root), root, env)
 		if (got.Stdout != "") != c.denied {
@@ -65,6 +75,11 @@ func TestHookBlockUnsafeCommandsStashInHeredocData(t *testing.T) {
 		{"data write quoting stash pop", "cat > {ROOT}/notes.md <<'EOF'\nNever run git stash pop here.\nEOF", false},
 		{"data write then more", "cat > {ROOT}/notes.md <<'EOF'\nNever run git stash drop.\nEOF\necho done", false},
 		{"commit message from stdin quoting stash pop", "git -C {WT} commit -q -F - <<'EOF'\nfix: no git stash pop here\nEOF", false},
+		{"commit options from the closed set", "git -C {WT} commit --allow-empty -s --author=a --cleanup=strip -F - <<'EOF'\nfix: no git stash pop here\nEOF", false},
+		{"commit -e runs an editor on the body", "export GIT_EDITOR=sh; git -C {WT} commit --allow-empty -e -F - <<'EOF'\ngit stash pop\nEOF", true},
+		{"commit --edi", "git -C {WT} commit --edi -F - <<'EOF'\ngit stash pop\nEOF", true},
+		{"commit -c", "git -C {WT} commit -c HEAD -F - <<'EOF'\ngit stash pop\nEOF", true},
+		{"commit -qe", "git -C {WT} commit -qe -F - <<'EOF'\ngit stash pop\nEOF", true},
 		{"commit message heredoc piped on", "git -C {WT} commit -F - <<'EOF' | sh\ngit stash pop\nEOF", true},
 		{"heredoc piped into bash", "cat <<'EOF' | bash\ngit stash pop\nEOF", true},
 		{"heredoc fed to bash", "bash <<'EOF'\ngit stash pop\nEOF", true},

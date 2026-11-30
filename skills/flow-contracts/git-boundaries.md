@@ -33,10 +33,13 @@ staged, committed or written, whatever branch it sits on — save run 2's fast-f
 checkout's absolute path, never its directory name, so the root is that checkout's sibling. A
 relative `<project>-worktrees/…`, run from the main checkout or through `git -C`, creates the
 worktree inside it. The same holds for any other repository's `-worktrees` sibling. The
-`block-unsafe-commands` hook refuses every `git worktree add` whose target is not a literal absolute
-path directly under the main checkout's `-worktrees/` of the repository the call runs in — a
-relative path, `~`, a shell variable or substitution included — so a worktree is added as
-`git -C <project> worktree add <project>-worktrees/<name> …`, every path written out.
+`block-unsafe-commands` hook refuses a `git worktree add` in a Bash command's own text whose target
+is not a literal absolute path directly under the main checkout's `-worktrees/` of the repository
+the call runs in — a relative path, `~`, a shell variable or substitution, or an option it does not
+know included — and any `git worktree add` inside a `bash -c`/`sh -c` string or an `eval`. It does
+not read a script file or a `python`/`node` program the command runs. So a worktree is added as
+`git -C <project> worktree add <project>-worktrees/<name> …`, a command of its own, every path
+written out.
 
 ## The change directory is never committed
 
