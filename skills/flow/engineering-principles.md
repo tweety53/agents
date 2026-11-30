@@ -167,6 +167,17 @@ property that makes retries safe.
 uniqueness constraint, a migration that fails on re-run, or a counter incremented on
 every delivery of an at-least-once event.
 
+### Order repeatable writes
+
+A write the user can repeat before the first one answers — a toggle, a vote, a quick re-tap — is
+serialised or superseded so the last intent wins; a failed request reverts only its own optimistic
+change; and after a timeout the state is re-read, because the write may have landed anyway.
+Responses arrive in any order, so the client's last request is not the server's last write.
+
+**Violation looks like:** one request fired per tap with no queue, sequence number or cancel of the
+one in flight; an error handler that restores the value captured before the first tap, erasing a
+later tap; a timeout treated as a failure and rolled back without asking the server what it holds.
+
 ---
 
 ## Robustness & ops
