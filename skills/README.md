@@ -93,6 +93,7 @@ file this table omits.
 | creating run | `skills/flow/resume.md` | the name resolves to a change already recorded | `skills/flow/brainstorm.md` |
 | creating run, planner | `skills/flow/brainstorm-planner.md` | the planner dispatch | `skills/flow/brainstorm.md` |
 | creating run, planner | `skills/flow/brainstorm-ui.md` | the change carries UI | `skills/flow/brainstorm-planner.md` |
+| creating run, planner | `skills/flow/plan-review-rubric.md` | the plan is written | `skills/flow/brainstorm-planner.md` |
 | creating run, planner | `skills/flow/designer-brief.md` | a `designer` is dispatched | `skills/flow/brainstorm-planner.md` |
 | creating run, planner | `skills/flow/plan-triage.md` | the dispatch that triages a plan check | `skills/flow/brainstorm-planner.md` |
 | resume at `STARTED` | `skills/flow/resume.md` | always | `skills/flow/SKILL.md` |

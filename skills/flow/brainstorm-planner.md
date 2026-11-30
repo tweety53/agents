@@ -249,6 +249,9 @@ steps are `  - [ ] **Step N: …**` lines indented two columns beneath it.
   `capture` writes the baseline rather than comparing against it, so a second green `capture`
   proves nothing, and it costs a full run of the specs every time the task loops.
 
+Then check the plan against the **Implementation readiness** and **Codebase details** lenses of
+`skills/flow/plan-review-rubric.md`, and fix every defect they find in the artifacts.
+
 Before returning, run `spectre validate "<name>"` and repair any exit-1 finding; its exit 2 is
 reported and stops the plan.
 
