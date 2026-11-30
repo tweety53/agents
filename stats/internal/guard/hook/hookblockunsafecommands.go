@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1157,6 +1158,37 @@ func runsAsProgram(text, target string) bool {
 	return true
 }
 
+var (
+	bucDataExts   = bucSet(".md", ".json", ".jsonl", ".tsv", ".csv", ".py", ".js", ".mjs", ".cjs", ".ts")
+	bucShellNames = bucSet("sh", "bash", "zsh", "dash", "ksh", "fish", "source", "eval", "xargs")
+)
+
+// runsAsShell is true when text — the command outside one heredoc body — may run target as shell:
+// a shell word anywhere, a `.` or the target itself in command position, or a command this cannot
+// read.
+func runsAsShell(text, target string) bool {
+	segments, ok := commandSegments(text)
+	// `PAGER=<target> git log` runs it through the environment.
+	if !ok || strings.Contains(text, "="+target) {
+		return true
+	}
+	for _, s := range segments {
+		if slices.ContainsFunc(s.words, func(w string) bool { return bucShellNames[bucLast(w)] }) {
+			return true
+		}
+		words := s.words
+		for len(words) > 0 && bucShellKeywords[words[0]] {
+			words = words[1:]
+		}
+		// An `export`, unless every value is literal and cannot name target, may too.
+		if len(words) > 0 && (words[0] == "." || namesTarget(words[0], target) ||
+			words[0] == "export" && !literalExport(words[1:], target)) {
+			return true
+		}
+	}
+	return false
+}
+
 // programGitLines is the git invocations a non-shell program body may make, one scan line each:
 // quotes and brackets become spaces, so `subprocess.run(["git", "-C", d, "commit"])` reads
 // `git -C d commit`, and every other word — a `d>0` comparison, an `rm` in a string — is dropped.
@@ -1377,6 +1409,15 @@ func stripDataHeredocs(command string) string {
 			continue
 		}
 		rest := bucJoinRest(lines, k, end, target)
+		// A file no shell reads by its name is data unless the command hands it to one.
+		if ext := path.Ext(strings.Trim(target, `'"`)); bucDataExts[ext] &&
+			!(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) && !runsAsShell(rest, target) {
+			if ext == ".py" || ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" {
+				out = append(out, programGitLines(strings.Join(lines[k:end], "\n"))...)
+			}
+			k = end + 1
+			continue
+		}
 		if mayRunCode(rest, target) {
 			if runsAsProgram(rest, target) && !(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) {
 				out = append(out, programGitLines(strings.Join(lines[k:end], "\n"))...)
