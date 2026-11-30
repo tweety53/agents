@@ -76,7 +76,7 @@
       "top": 10,
       "width": 83,
       "height": 63,
-      "colour": "#ffffff"
+      "colour": "#1e6fe0"
     },
     "runs": {
       "row": [
@@ -214,6 +214,30 @@
         "share": 0.878
       }
     ],
-    "seams": []
+    "seams": [
+      {
+        "top": 10,
+        "height": 63,
+        "gap_above": 10,
+        "edge": "#808080",
+        "colour": "#1e6fe0",
+        "share": 0.878,
+        "seams": [
+          {
+            "left": 14,
+            "width": 74,
+            "gap_left": 14,
+            "colour": "#ffffff"
+          },
+          {
+            "left": 88,
+            "width": 1,
+            "gap_left": 0,
+            "colour": "#808080"
+          }
+        ],
+        "cells": []
+      }
+    ]
   }
 }

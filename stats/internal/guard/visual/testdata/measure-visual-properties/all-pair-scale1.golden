@@ -76,7 +76,7 @@
       "top": 10,
       "width": 83,
       "height": 63,
-      "colour": "#ffffff"
+      "colour": "#1e6fe0"
     },
     "runs": {
       "row": [
@@ -214,7 +214,31 @@
         "share": 0.878
       }
     ],
-    "seams": []
+    "seams": [
+      {
+        "top": 10,
+        "height": 63,
+        "gap_above": 10,
+        "edge": "#808080",
+        "colour": "#1e6fe0",
+        "share": 0.878,
+        "seams": [
+          {
+            "left": 14,
+            "width": 74,
+            "gap_left": 14,
+            "colour": "#ffffff"
+          },
+          {
+            "left": 88,
+            "width": 1,
+            "gap_left": 0,
+            "colour": "#808080"
+          }
+        ],
+        "cells": []
+      }
+    ]
   },
   "b": {
     "background": "#f3f2f2",
@@ -283,7 +307,7 @@
       "top": 10,
       "width": 80,
       "height": 60,
-      "colour": "#ffffff"
+      "colour": "#606060"
     },
     "runs": {
       "row": [
@@ -478,19 +502,117 @@
     },
     "seams": [
       {
-        "status": "extra",
-        "a": null,
+        "status": "paired",
+        "a": {
+          "top": 10,
+          "height": 63
+        },
         "b": {
           "top": 10,
           "height": 60
-        }
+        },
+        "seams": [
+          {
+            "status": "extra",
+            "a": null,
+            "b": {
+              "left": 10,
+              "width": 2,
+              "gap_left": 10,
+              "colour": "#606060"
+            }
+          },
+          {
+            "status": "paired",
+            "a": {
+              "left": 14,
+              "width": 74,
+              "gap_left": 14,
+              "colour": "#ffffff"
+            },
+            "b": {
+              "left": 12,
+              "width": 76,
+              "gap_left": 0,
+              "colour": "#ffffff"
+            },
+            "gap_left": {
+              "a": 14,
+              "a_scaled": 14,
+              "b": 0,
+              "abs": -14,
+              "pct": -100
+            },
+            "since_pair": {
+              "a": 14,
+              "a_scaled": 14,
+              "b": 12,
+              "abs": -2,
+              "pct": -14.3
+            },
+            "width": {
+              "a": 74,
+              "a_scaled": 74,
+              "b": 76,
+              "abs": 2,
+              "pct": 2.7
+            },
+            "colour": {
+              "a": "#ffffff",
+              "b": "#ffffff",
+              "distance": 0
+            }
+          },
+          {
+            "status": "paired",
+            "a": {
+              "left": 88,
+              "width": 1,
+              "gap_left": 0,
+              "colour": "#808080"
+            },
+            "b": {
+              "left": 88,
+              "width": 2,
+              "gap_left": 0,
+              "colour": "#606060"
+            },
+            "gap_left": {
+              "a": 0,
+              "a_scaled": 0,
+              "b": 0,
+              "abs": 0,
+              "pct": null
+            },
+            "since_pair": {
+              "a": 0,
+              "a_scaled": 0,
+              "b": 0,
+              "abs": 0,
+              "pct": null
+            },
+            "width": {
+              "a": 1,
+              "a_scaled": 1,
+              "b": 2,
+              "abs": 1,
+              "pct": 100
+            },
+            "colour": {
+              "a": "#808080",
+              "b": "#606060",
+              "distance": 55.4
+            }
+          }
+        ],
+        "cells": []
       }
     ],
     "seams_summary": {
-      "paired": 0,
+      "paired": 2,
       "missing": 0,
-      "extra": 0,
-      "bands_unpaired": 1,
+      "extra": 1,
+      "bands_unpaired": 0,
       "lines": {
         "paired": 0,
         "unpaired": 0
@@ -808,9 +930,9 @@
       "pct": -4.8
     },
     "ink.colour": {
-      "a": "#ffffff",
-      "b": "#ffffff",
-      "distance": 0
+      "a": "#1e6fe0",
+      "b": "#606060",
+      "distance": 144.8
     }
   }
 }

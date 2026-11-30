@@ -259,6 +259,11 @@ reported BLOCKED, naming it.
    **Every departure from the mockup or the approved prototype is blocking.** It takes the fix
    procedure (`skills/flow/fix.md`) per `skills/flow/visual-verify.md` — `departure` is never a
    closing state. A recorded decision is a named cause only for the deltas it names, by element and property: any other delta on the same band or element is unexplained until measured.
+   **A decision attributing a delta to font or text rasterisation covers ink width on a text row
+   only — never a colour, radius, border, box, size or position delta, whatever it names**: a
+   font draws the same glyphs a little wider or narrower, but it never moves a box, re-colours a
+   stroke or re-rounds a corner, so a delta of those kinds is the app's own, and `measure` already
+   reads a text's colour from its solid strokes rather than its anti-aliased fringe.
 
    **A departure's expected value cites the mockup's source wherever the handoff ships one, never a
    rule inferred from the pixels**: where the frame was drawn from HTML or CSS in the tree — beside
@@ -321,7 +326,8 @@ reported BLOCKED, naming it.
       `missing`, `extra` or `unresolved`, or paired over the length or colour tolerance. A row is
       no difference only for one cause from a closed list: a frame annotation outside the app's
       own ink; a text difference the transcription names, or its text width; a recorded decision
-      whose `**ID:**` `design.md` carries, for the deltas it names; or an `unresolved` row whose
+      whose `**ID:**` `design.md` carries, for the deltas it names — a rendering one for text-row
+      ink width alone, per the decision rule above; or an `unresolved` row whose
       value, measured from the mockup's source per the cell rule above, matches. Every other row
       is a departure per **Every departure from the mockup or the approved prototype is blocking**
       above, and goes on a `- <frame id> differs:` line with its own row's figures as the

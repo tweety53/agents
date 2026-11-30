@@ -1057,3 +1057,117 @@ func TestMeasureVisualPropertiesBandsIgnoreDeviceCorners(t *testing.T) {
 		t.Fatalf("%d bands, want only the one at y 50", n)
 	}
 }
+
+// A text/control element is a `control`, with box columns, only when it is
+// boxed as `seams` reads a band: a glyph run whose box resolves on its centre
+// lines is still a `text run`, while outlined and filled buttons — square,
+// large-radius and pill — keep their box checks.
+func TestMeasureVisualPropertiesMatrixControlOnlyWhenBoxed(t *testing.T) {
+	t.Parallel()
+	white, ink, border := color.RGBA{0xff, 0xff, 0xff, 0xff}, color.RGBA{0x22, 0x22, 0x22, 0xff}, color.RGBA{0x88, 0x88, 0x88, 0xff}
+	// inRound: (x, y) inside the w×h box at (l, t) with corner radius rad.
+	inRound := func(x, y, l, t, w, h, rad int) bool {
+		if x < l || x >= l+w || y < t || y >= t+h {
+			return false
+		}
+		cx, cy := min(max(x, l+rad), l+w-1-rad), min(max(y, t+rad), t+h-1-rad)
+		dx, dy := float64(x-cx), float64(y-cy)
+		return dx*dx+dy*dy <= float64(rad*rad)
+	}
+	shape := func(filled bool, w, h, rad int) string {
+		return mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+			switch {
+			case filled && inRound(x, y, 20, 20, w, h, rad):
+				return color.RGBA{0x25, 0x63, 0xeb, 0xff}
+			case !filled && inRound(x, y, 20, 20, w, h, rad) && !inRound(x, y, 22, 22, w-4, h-4, max(rad-2, 0)):
+				return border
+			}
+			return white
+		})
+	}
+	for _, c := range []struct {
+		name string
+		im   string
+	}{
+		{"outlined square", shape(false, 120, 40, 0)},
+		{"filled square", shape(true, 120, 40, 0)},
+		{"outlined radius 16", shape(false, 100, 40, 16)},
+		{"filled radius 16", shape(true, 100, 40, 16)},
+		{"outlined pill", shape(false, 120, 40, 20)},
+		{"filled pill", shape(true, 120, 40, 20)},
+	} {
+		row := mvpDig(mvpJSON(t, "", c.im, c.im, "--scale", "1", "--props", "matrix"), "matrix", 0)
+		if got := mvpSp(mvpDig(row, "class"), mvpDig(row, "measured", "a", "box") != nil); got != "control true" {
+			t.Errorf("%s: class/box %q, want %q", c.name, got, "control true")
+		}
+	}
+	// Three glyphs, the middle one under both centre lines: the box resolves,
+	// but the first row is three runs, none half the run's width.
+	glyphs := mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+		if y >= 20 && y < 34 && (x >= 20 && x < 30 || x >= 33 && x < 43 || x >= 46 && x < 56) {
+			return ink
+		}
+		return white
+	})
+	row := mvpDig(mvpJSON(t, "", glyphs, glyphs, "--scale", "1", "--props", "matrix"), "matrix", 0)
+	if got := mvpSp(mvpDig(row, "class"), mvpDig(row, "measured", "a", "box") != nil); got != "text run false" {
+		t.Errorf("glyph run: class/box %q, want %q", got, "text run false")
+	}
+}
+
+// A text run's colour — the element's and its `ink` column's — is its ink
+// farthest from the background, not the modal colour: anti-aliasing and font
+// weight move the modal one, never the solid strokes. On a dark page the
+// farthest ink is the lightest.
+func TestMeasureVisualPropertiesTextColourIsFarthestInk(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		bg, core, aa color.RGBA
+		want         string
+	}{
+		{"light page", color.RGBA{0xff, 0xff, 0xff, 0xff}, color.RGBA{0x22, 0x22, 0x22, 0xff}, color.RGBA{0x88, 0x88, 0x88, 0xff}, "#222222"},
+		{"dark page", color.RGBA{0x12, 0x12, 0x12, 0xff}, color.RGBA{0xee, 0xee, 0xee, 0xff}, color.RGBA{0x77, 0x77, 0x77, 0xff}, "#eeeeee"},
+	} {
+		// Each glyph: a 2px solid stem between two 3px anti-aliased fringes, so
+		// the fringe outnumbers the stroke on every row.
+		im := mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+			if y >= 20 && y < 32 && x >= 20 && x < 80 {
+				switch (x - 20) % 10 {
+				case 3, 4, 5, 6, 7, 8:
+					if (x-20)%10 == 5 || (x-20)%10 == 6 {
+						return c.core
+					}
+					return c.aa
+				}
+			}
+			return c.bg
+		})
+		d := mvpJSON(t, "", im, im, "--scale", "1", "--props", "matrix")
+		row := mvpDig(d, "matrix", 0)
+		got := mvpSp(mvpDig(row, "a", "colour"), mvpDig(row, "measured", "a", "ink", "colour"))
+		if want := c.want + " " + c.want; got != want {
+			t.Errorf("%s: element/ink colour %q, want %q", c.name, got, want)
+		}
+		band := mvpDig(mvpJSON(t, "", im, "--props", "bands"), "a", "bands", 0, "colour")
+		if band != c.want {
+			t.Errorf("%s: band colour %v, want %s", c.name, band, c.want)
+		}
+	}
+	// A control's label reads the same way: `content.colour` is its strokes'.
+	button := mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+		switch {
+		case x < 10 || x >= 190 || y < 10 || y >= 90:
+			return color.RGBA{0xff, 0xff, 0xff, 0xff}
+		case y >= 44 && y < 56 && x >= 60 && x < 140 && (x-60)%10 >= 3 && (x-60)%10 <= 8:
+			if (x-60)%10 == 5 || (x-60)%10 == 6 {
+				return color.RGBA{0x22, 0x22, 0x22, 0xff}
+			}
+			return color.RGBA{0x88, 0x88, 0x88, 0xff}
+		}
+		return color.RGBA{0xf0, 0xf0, 0xf0, 0xff}
+	})
+	if got := mvpDig(mvpJSON(t, "", button, "--props", "content"), "a", "content", "colour"); got != "#222222" {
+		t.Errorf("label content colour %v, want #222222", got)
+	}
+}

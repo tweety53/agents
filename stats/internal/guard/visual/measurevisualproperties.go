@@ -98,7 +98,8 @@ import (
 //   content  bounding box of non-fill pixels inside the border and outside the
 //            corner curves (an icon, a glyph run, a label), its size, its size
 //            as a ratio of the box, the padding from each box edge to it, and
-//            `colour` — the modal colour of those pixels, the icon's or text's
+//            `colour` — those pixels' colour farthest from the fill, as `ink`
+//            reads its own against the background: the icon's or text's
 //            tint. `fill` is the box behind the glyph, never the glyph: a grey
 //            icon where the mockup draws an accent one matches on box, radius,
 //            fill and content size alike, and only this colour's `delta`
@@ -108,7 +109,10 @@ import (
 //            line, out to the image's edge — the spacing to the nearest
 //            neighbour; `null` when the scan line reaches the image edge.
 //   ink      bounding box of every non-background pixel in the region, and
-//            `colour` — the modal colour of those pixels. Needs no control
+//            `colour` — the colour farthest from the background holding at
+//            least 1% of those pixels (the modal one when none does): a
+//            text's solid strokes, never its anti-aliased fringe, which moves
+//            with rasterisation and font weight. Needs no control
 //            edge: crop to a run of capital letters and request `--props ink`
 //            — its height is the cap-height, the font-size stand-in; its
 //            `left`/`top` in a crop spanning the container are the run's
@@ -135,9 +139,11 @@ import (
 //            `gap_above` (background rows since the previous band), `edge`
 //            (the modal non-background colour of the band's first row: a
 //            control's border or a card's fill, whichever the eye meets
-//            first), `colour` (the darkest non-background colour holding at
-//            least 1% of the band's ink — its text, not a wider border's grey;
-//            kan-1017 read a modal colour that flipped between the two) and
+//            first), `colour` (the ink colour farthest from the background
+//            holding at least 1% of the band's ink, as `ink` reads it — its
+//            text, not a wider border's grey; kan-1017 read a modal colour that
+//            flipped between the two — the darkest on a light page, the
+//            lightest on a dark one) and
 //            `share` (the two most frequent ink colours' share of the band's
 //            ink, to 3 places). Background is the most frequent colour of the
 //            region's outermost rows and columns, not its corner, so a card
@@ -205,8 +211,9 @@ import (
 //            column 3 up from the bottom, whose mean channel value is not
 //            above 200, plus one; 0 when that row is above row 60 — the whole
 //            image is the surface) and every ink run below it against the
-//            surface's modal colour (distance over 30), each run's box, modal
-//            colour, kind and gap above; paired in order across two images
+//            surface's modal colour (distance over 30), each run's box, colour
+//            (on its middle row: a `text/control` run's farthest ink as `ink`
+//            reads it, any other run's modal colour), kind and gap above; paired in order across two images
 //            like `bands`. Not in the default set. A flat scrim reaching the
 //            top-left corner is cropped to its sheet before `bands` and `seams`;
 //            a corner colour covering 5% or more of the sheet's bounding box is
@@ -217,7 +224,8 @@ import (
 //            on both, paired in order, then each paired element measured on
 //            its own region (its box plus a 4px margin, clipped to the image)
 //            with its kind's columns — `text/control` `ink`, plus the box
-//            columns when its region resolves; `fill band` `box`, `radius`,
+//            columns when its band is boxed as `seams` reads one in either
+//            image and its region resolves; `fill band` `box`, `radius`,
 //            `border`, `fill`, `shadow`, `content`, `gap`; `rule` `runs`.
 //            Output is `scale`, `matrix` (one row per pair: `kind`,
 //            `class`, the pairing, and `measured` with `a`, `b` and `delta`,
@@ -245,8 +253,9 @@ import (
 //            for a missing or extra one). `class` is the row's matrix class
 //            (decision matrix-row-class): `missing` or `extra` for an unpaired
 //            row, `unresolved` for one carrying `unresolved`, else `control`
-//            for a `text/control` element whose box columns resolved, `text
-//            run` for one whose did not, and `fill band` or `rule` as its kind.
+//            for a `text/control` element carrying box columns, `text run`
+//            for one without (a bare glyph run whose box would resolve on its
+//            centre lines included), and `fill band` or `rule` as its kind.
 //
 // A given `--region-*` that starts inside the image but runs past its edge is
 // clamped to the image and reported `clipped` on that side; one starting
@@ -303,6 +312,10 @@ var mvpOptIn = []string{"elements", "matrix"}
 // mvpFull is the share of a band's height a column must ink to be a seam, and
 // of a cell's width a row must ink to be a rule rather than a text line.
 const mvpFull = 0.9
+
+// mvpBoxed is the share of a band's ink width its first row's longest run
+// must span for the band to be boxed (boxed).
+const mvpBoxed = 0.5
 
 // Numeric leaves that are not lengths and therefore are not scaled.
 var mvpUnscaled = []string{"ratio", "approx_opacity", "peak_delta", "share"}
@@ -969,10 +982,13 @@ func (c *mvpCounter) top() (colour [3]byte, n int) {
 	return colour, n
 }
 
-// darkest is the lowest-luminance colour holding at least 1% of the counted
-// pixels — a band's text ink rather than a wider border's grey (kan-1017),
-// or the modal colour when none holds 1% — and share is the top two colours' share of the count, rounded to 3.
-func (c *mvpCounter) darkest() (colour [3]byte, share float64) {
+// farthest is the colour farthest from bg holding at least 1% of the counted
+// pixels — a text's solid strokes rather than its anti-aliased fringe, which
+// moves with rasterisation and font weight, or a wider border's grey
+// (kan-1017); the darkest ink on a light page, the lightest on a dark one —
+// or the modal colour when none holds 1%; share is the top two colours' share
+// of the count, rounded to 3.
+func (c *mvpCounter) farthest(bg [3]byte) (colour [3]byte, share float64) {
 	total, n1, n2 := 0, 0, 0
 	for _, x := range c.order {
 		n := c.n[x]
@@ -983,13 +999,13 @@ func (c *mvpCounter) darkest() (colour [3]byte, share float64) {
 			n2 = n
 		}
 	}
-	lum := math.Inf(1)
+	far := -1.0
 	for _, x := range c.order {
-		if l := 0.2126*float64(x[0]) + 0.7152*float64(x[1]) + 0.0722*float64(x[2]); c.n[x]*100 >= total && l < lum {
-			colour, lum = x, l
+		if d := mvpDist(x, bg); c.n[x]*100 >= total && d > far {
+			colour, far = x, d
 		}
 	}
-	if math.IsInf(lum, 1) {
+	if far < 0 {
 		colour, _ = c.top()
 	}
 	return colour, roundTo(float64(n1+n2)/float64(total), 3)
@@ -1235,10 +1251,11 @@ func (r *mvpRegion) measureContent() mvpObj {
 		return mvpObj{{"width", nil}, {"height", nil}, {"ratio", nil}, {"padding", nil}, {"colour", nil}}
 	}
 	w, h := cr-cl+1, cb-ct+1
-	// The tint: the modal colour of the content pixels themselves. `fill`
-	// is the box behind an icon, never the icon — a grey glyph on the
-	// right fill reads as a match on every other property (KAN-437).
-	colour, _ := tint.top()
+	// The tint: the content pixels' own colour farthest from the fill, as
+	// `ink` reads a text's. `fill` is the box behind an icon, never the icon
+	// — a grey glyph on the right fill reads as a match on every other
+	// property (KAN-437).
+	colour, _ := tint.farthest(r.fill)
 	return mvpObj{
 		{"width", w},
 		{"height", h},
@@ -1290,7 +1307,7 @@ func (r *mvpRegion) measureInk() mvpObj {
 	// look inside, so this is the one reading of a label's colour (KAN-437
 	// final verification: a caption and a summary row shipped in the wrong
 	// colour on a frame whose every label had been transcribed).
-	colour, _ := tint.top()
+	colour, _ := tint.farthest(r.bg)
 	return mvpObj{{"left", l}, {"top", t}, {"width", rt - l + 1}, {"height", btm - t + 1}, {"colour", mvpHex(colour)}}
 }
 
@@ -1402,49 +1419,56 @@ func (r *mvpRegion) measureBands() []mvpBand {
 			}
 		}
 		e, _ := edge.top()
-		c, share := ink.darkest()
+		c, share := ink.farthest(r.bg)
 		bands = append(bands, mvpBand{top: top, height: y - top, gapAbove: top - prevEnd - 1, edge: e, colour: c, share: share})
 		prevEnd = y - 1
 	}
 	return bands
 }
 
+// boxed reports whether a band is BOXED — a border or a fill, not a bare text
+// row: its first row's longest unbroken run of ink spans at least mvpBoxed of
+// the band's ink width. A text row's first row is not one run: even 8px small
+// caps whose flat tops ink most of the span are separate glyphs with a
+// background gap between letters, so its longest run is a glyph or two, where
+// counting inked pixels read GOAL/PROTEIN captions as controls whose every
+// stem became a seam. A rounded corner shortens a box's first row by up to
+// its radius on each side, so the share is half, not mvpFull: a pill twice
+// as wide as it is tall still spans it.
+func (r *mvpRegion) boxed(b mvpBand) bool {
+	first, last := r.w, -1
+	for y := b.top; y < b.top+b.height; y++ {
+		for x := 0; x < r.w; x++ {
+			if !r.isBg(r.at(x, y)) {
+				first, last = min(first, x), max(last, x)
+			}
+		}
+	}
+	run, longest := 0, 0
+	for x := first; x <= last; x++ {
+		run++
+		if r.isBg(r.at(x, b.top)) {
+			run = 0
+		}
+		longest = max(longest, run)
+	}
+	return last >= 0 && float64(longest) >= mvpBoxed*float64(last-first+1)
+}
+
 func (r *mvpRegion) measureSeams(bands []mvpBand) []mvpBand {
 	var out []mvpBand
 	for _, band := range bands {
 		y0, h := band.top, band.height
+		if !r.boxed(band) {
+			continue // a bare text row: its glyph stems are not seams
+		}
 		cols := make([][][3]byte, r.w)
-		first, last := -1, -1
 		for x := range cols {
 			for y := y0; y < y0+h; y++ {
 				if c := r.at(x, y); !r.isBg(c) {
 					cols[x] = append(cols[x], c)
 				}
 			}
-			if cols[x] != nil {
-				if first < 0 {
-					first = x
-				}
-				last = x
-			}
-		}
-		// A boxed band's first row is one unbroken run — a border or a
-		// fill — across the band's span. A text row's first row is not:
-		// even 8px small caps whose flat tops ink most of the span are
-		// separate glyphs with a background gap between letters, so its
-		// longest run is a glyph or two. Counting inked pixels missed
-		// that, and read GOAL/PROTEIN captions as controls whose every
-		// stem became a seam.
-		run, longest := 0, 0
-		for x := first; x <= last; x++ {
-			run++
-			if r.isBg(r.at(x, y0)) {
-				run = 0
-			}
-			longest = max(longest, run)
-		}
-		if float64(longest) < mvpFull*float64(last-first+1) {
-			continue // a bare text row: its glyph stems are not seams
 		}
 		type span struct {
 			left, right int
@@ -1768,6 +1792,8 @@ func (r *mvpRegion) measureElements() (int, [3]byte, []mvpElement) {
 			kind = "rule"
 		} else if float64(span) > 0.8*inner {
 			kind = "fill band"
+		} else {
+			colour, _ = col.farthest(bg) // its strokes, as `ink` reads them
 		}
 		e := mvpElement{top: s + t, height: i - s, left: left, width: right - left + 1, right: r.w - 1 - right, colour: colour, kind: kind, gap: s + t - prev,
 			segs: r.segments(t+mid, x0, x1), group: mvpGroup(rows[s:i])}
@@ -1778,7 +1804,7 @@ func (r *mvpRegion) measureElements() (int, [3]byte, []mvpElement) {
 }
 
 // mvpKindProps is the matrix columns each element kind fills: text its ink
-// (and, for a control, its box columns when its region resolves), a fill band
+// (and, for a boxed control, its box columns when its region resolves), a fill band
 // its box columns, a rule its runs.
 var mvpKindProps = map[string][]string{
 	"text/control": {"ink"},
@@ -1799,15 +1825,34 @@ func mvpMatrix(env core.Env, a mvpArgs, scale float64) (mvpObj, error) {
 		_, _, sides[i].elements = r.measureElements()
 	}
 	ea, eb := sides[0].elements, sides[1].elements
-	measure := func(path string, e mvpElement, props []string) (mvpMeasured, error) {
+	region := func(path string, e mvpElement) (*mvpRegion, error) {
 		const m = 4
 		x, y := max(e.left-m, 0), max(e.top-m, 0)
 		box := [4]int{x, y, e.left + e.width + m - x, e.top + e.height + m - y}
-		r, err := mvpOpen(env, path, &box, a, false)
+		return mvpOpen(env, path, &box, a, false)
+	}
+	measure := func(path string, e mvpElement, props []string) (mvpMeasured, error) {
+		r, err := region(path, e)
 		if err != nil {
 			return mvpMeasured{}, err
 		}
 		return r.measure(props)
+	}
+	// boxed: the element's own band in its region is boxed as `seams` reads
+	// one — a bare glyph run whose box happens to resolve on its centre
+	// lines is a text run, its glyph edges no box to check.
+	boxed := func(path string, e mvpElement) bool {
+		r, err := region(path, e)
+		if err != nil {
+			return false
+		}
+		mid := e.top + e.height/2 - r.y0
+		for _, b := range r.measureBands() {
+			if b.top <= mid && mid < b.top+b.height {
+				return r.boxed(b)
+			}
+		}
+		return false
 	}
 	ra, rb := mvpElementRecs(ea), mvpElementRecs(eb)
 	pairs := mvpPairInOrder(ra, rb, scale, nil, "gap", "height", []string{"colour"})
@@ -1844,6 +1889,8 @@ func mvpMatrix(env core.Env, a mvpArgs, scale float64) (mvpObj, error) {
 		class := kind
 		if kind == "text/control" {
 			class = "text run"
+		}
+		if kind == "text/control" && (boxed(a.images[0], ea[p.i]) || boxed(a.images[1], eb[p.j])) {
 			box := mvpKindProps["fill band"]
 			if ba, err := measure(a.images[0], ea[p.i], box); err == nil {
 				if bb, err := measure(a.images[1], eb[p.j], box); err == nil {
