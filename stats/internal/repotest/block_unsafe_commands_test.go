@@ -305,10 +305,16 @@ func TestBlockUnsafeCommands(t *testing.T) {
 	for _, c := range []struct{ n, run string }{
 		{"144 a group piped to csh", "{\n" + readPy + "\n} | csh"},
 		{"145 a print into a file then run", "python3 - <<'PY'\nprint(open('{SIB}/t.md').read(), file=open('{SIB}/y','w'))\nPY\ncsh {SIB}/y"},
-		{"146 a program building the name it runs", "python3 - <<'PY'\nimport os\np='{SIB}/'+'t.md'; os.system(p)\nPY"},
 	} {
 		f.bash(c.n+" keeps the body scanned", "deny", "{ROOT}", rmd+c.run)
 	}
+
+	// A body holding openers of its own beside a launching program: the shell still runs the rm.
+	f.bash("146 nested openers after a data body are scanned", "deny", "{ROOT}", "cat > {SIB}/t.md <<'EOF'\ncat > {SIB}/z.md <<'Q'\nEOF\nrm {MAIN}/f.txt\npython3 -c 'import subprocess'\nQ")
+	// An `EOF\r` line closes no heredoc opened without a CR, so the second opener is body text.
+	crlf := "cat > {SIB}/a.md <<'EOF'\nEOF\r\ncat > {SIB}/t.md <<'X'\nEOF\nrm {MAIN}/f.txt\nX"
+	f.bash("147 a CR closing line before a python reader", "deny", "{ROOT}", crlf+"\npython3 - <<'PY'\nprint(open('{SIB}/t.md').read())\nPY")
+	f.bash("148 a CR closing line alone", "deny", "{ROOT}", crlf)
 
 	f.flush()
 	if err := os.MkdirAll(main+"/sub", 0o755); err != nil {

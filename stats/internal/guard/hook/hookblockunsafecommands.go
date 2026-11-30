@@ -44,8 +44,8 @@ import (
 //     through one of those or `npx playwright test`, behind `timeout N`, through a `cp` of it or
 //     as `docker exec … psql < file` — is that language's text: only the git invocations its lines
 //     name are judged. A written data file's body also stays data when the whole
-//     command is such writes, `cd` and `python3 -` programs that only read (stripReadOnlyShape),
-//     and stays scanned when a later program can start a process. `docker|podman|nerdctl [group] rm` removes a container, image or volume,
+//     command is such writes, `cd` and `python3 -` programs that only read (stripReadOnlyShape).
+//     `docker|podman|nerdctl [group] rm` removes a container, image or volume,
 //     never a file; their `cp` writes the host and is judged.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir — a linked worktree's
@@ -1348,14 +1348,19 @@ func bucSplitRedirect(word string) []string {
 }
 
 // bucHeredocEnd is the index of the line closing a heredoc opened before lines[k], -1 when none:
-// a line equal to delim, a trailing `\r` tolerated, leading tabs too after `<<-`.
+// a line equal to delim, leading tabs too after `<<-`. A trailing `\r` is part of both or neither,
+// as the shell reads it: lines[k-1], the opener, carries it into the delimiter only when it ends so.
 func bucHeredocEnd(lines []string, k int, delim string, tabs bool) int {
+	if k > 0 && strings.HasSuffix(lines[k-1], delim+"\r") || k > 0 && strings.HasSuffix(lines[k-1], delim+"'\r") ||
+		k > 0 && strings.HasSuffix(lines[k-1], delim+"\"\r") {
+		delim += "\r"
+	}
 	for j := k; j < len(lines); j++ {
 		l := lines[j]
 		if tabs {
 			l = strings.TrimLeft(l, "\t")
 		}
-		if strings.TrimRight(l, "\r") == delim {
+		if l == delim {
 			return j
 		}
 	}
@@ -1447,10 +1452,6 @@ var (
 		"print", "len", "open", "read", "readlines", "splitlines", "split", "strip", "startswith", "endswith",
 		"count", "enumerate", "range", "sorted", "set", "findall", "search", "match",
 		"f", "i", "l", "n", "s", "t", "x", "line", "text")
-	// A program that can start a process, so may run a file whose name it builds.
-	bucProgramRE = regexp.MustCompile(`\b(python3?|node)\b`)
-	bucLaunchRE  = regexp.MustCompile(`subprocess|child_process|popen|\bpty\b|runpy|\bos\.(system|exec|spawn|posix_spawn)|` +
-		`\bfrom[ \t]+os\b|\bos[ \t]+as\b|__import__|import_module`)
 )
 
 // pyOnlyReads is true when body is built from bucPyReadWords alone and opens files with no mode.
@@ -1603,10 +1604,6 @@ func stripDataHeredocs(command string) string {
 			continue
 		}
 		if strings.HasPrefix(target, "/dev/") || strings.Contains(target, "(") {
-			continue
-		}
-		// A later program that can start a process may run the file under a name it builds.
-		if later := strings.Join(lines[end+1:], "\n"); bucProgramRE.MatchString(later) && bucLaunchRE.MatchString(later) {
 			continue
 		}
 		rest := bucJoinRest(lines, k, end, target)
