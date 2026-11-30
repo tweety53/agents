@@ -5358,3 +5358,36 @@ func TestSettleCountsAStoreRowItsTranscriptBeginNamesOnce(t *testing.T) {
 		t.Fatalf("marks = %v, want none: the row both sources name is one candidate", deps.marks)
 	}
 }
+
+// TestABackfillFromAnotherSessionsShellLoopIsCredited pins kan-1163's rows
+// 13-15: back-filled by another project's session, in a loop passing each
+// agent id as $1, they stayed `not measured`.
+func TestABackfillFromAnotherSessionsShellLoopIsCredited(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	owner := filepath.Join(dir, "owner")
+	other := filepath.Join(dir, "other")
+	for _, d := range []string{owner, other} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	writeLateStampFixture(t, owner)
+	deps := &backfillAgentDeps{}
+	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
+	runCycles(t, w, 1)
+
+	command, err := json.Marshal(`for spec in "a68cee7239419a7e7 task-1-implementer"; do set -- $spec; flow record dispatch backfill -change c -role implementer -model opus -agent-id $1 -key $2 -session-token mf-x -outcome completed; done`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"assistant","timestamp":"2026-01-01T00:05:00Z","sessionId":"o","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}` + "\n"
+	if err := os.WriteFile(filepath.Join(other, "other.jsonl"), []byte(line), 0o644); err != nil {
+		t.Fatalf("write parent: %v", err)
+	}
+	runCycles(t, w, 2)
+
+	if len(deps.restamps) != 1 || !strings.HasPrefix(deps.restamps[0], "7 a68cee7239419a7e7 ") || !strings.Contains(deps.restamps[0], `"input":9`) {
+		t.Fatalf("restamps = %v, want row 7 credited input 9", deps.restamps)
+	}
+}

@@ -1515,14 +1515,20 @@ func inlineBackfillsFromCommand(command string) []dispatchBeginEvent {
 // agentBackfillsFromCommand judges one Bash command's text as zero or more
 // `flow record dispatch backfill` invocations whose -agent-id resolves to a
 // literal real agent id -- not InlineAgentID, holding no `$` or backquote --
-// and returns those ids.
+// and returns those ids. An -agent-id the shell alone resolves (kan-1163: a
+// `for spec in …; do set -- $spec` loop passing $1) yields every agent id the
+// command spells anywhere instead: crediting an id no backfill named restates
+// its sole row from its own file, which changes nothing it should not.
 func agentBackfillsFromCommand(command string) []string {
 	var ids []string
+	unresolved := false
 	for _, ev := range judgeInvocations(command, func(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
 		if !strings.Contains(invocation, "flow record dispatch backfill") {
 			return dispatchBeginEvent{}, false
 		}
+		raw, _ := commandFlagValue(invocation, "-agent-id")
 		id, ok := resolvedFlagValue(invocation, "-agent-id", vars)
+		unresolved = unresolved || (!ok && strings.ContainsAny(raw, "$`"))
 		if !ok || id == "" || id == InlineAgentID || strings.ContainsAny(id, "$`") {
 			return dispatchBeginEvent{}, false
 		}
@@ -1530,8 +1536,16 @@ func agentBackfillsFromCommand(command string) []string {
 	}) {
 		ids = append(ids, ev.Key)
 	}
+	if unresolved {
+		ids = append(ids, spelledAgentIDRE.FindAllString(command, -1)...)
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+	}
 	return ids
 }
+
+// spelledAgentIDRE is a Claude agent id written out in a command.
+var spelledAgentIDRE = regexp.MustCompile(`\ba[0-9a-f]{16}\b`)
 
 // inlineBackfillFromInvocation reads one invocation as an inline backfill:
 // it must contain `flow record dispatch backfill`, its -agent-id must read
@@ -2455,11 +2469,22 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 // records up to its committed offset. It replaces the row's figures rather
 // than merging them: the row carried the agent id from the CLI's write, so
 // an agent batch harvested before this parent batch has already credited
-// it, and a merge would count those records twice.
+// it, and a merge would count those records twice. A back-fill may be run from
+// another session than the agent's (kan-1163's rows 13-15), so a file not
+// beside parentPath is looked up under every source's root.
 func (w *Watcher) creditBackfilledAgentFile(ctx context.Context, parentPath, agentID string) {
 	agentPath := filepath.Join(strings.TrimSuffix(parentPath, ".jsonl"), subagentsDirName, "agent-"+agentID+".jsonl")
 	if IsAgentTranscriptPath(parentPath) {
 		agentPath = filepath.Join(filepath.Dir(parentPath), "agent-"+agentID+".jsonl")
+	}
+	if _, err := os.Stat(agentPath); err != nil {
+		for _, source := range w.sources {
+			found, globErr := filepath.Glob(filepath.Join(source.Root, "*", "*", subagentsDirName, "agent-"+agentID+".jsonl"))
+			if globErr == nil && len(found) > 0 {
+				agentPath = found[0]
+				break
+			}
+		}
 	}
 	offset, found, err := w.sink.GetHarvestOffset(ctx, agentPath)
 	if err != nil || !found || offset == 0 {
