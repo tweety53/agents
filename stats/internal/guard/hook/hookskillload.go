@@ -46,7 +46,7 @@ func flowSkillLoad(env core.Env, payload map[string]any, _, _ io.Writer) {
 		return
 	}
 	body := hookJSON(map[string]any{"path": rel, "sessionId": strOf(payload["session_id"])})
-	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}).Post(
+	resp, err := (&http.Client{Timeout: hookBound(env, 2*time.Second), Transport: &http.Transport{}}).Post(
 		core.FlowAddr(env)+"/api/v1/skill-loads", "application/json", strings.NewReader(body))
 	if err == nil {
 		_ = resp.Body.Close()

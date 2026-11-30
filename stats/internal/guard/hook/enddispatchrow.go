@@ -234,7 +234,7 @@ func edrSessionChange(env core.Env, sessionID string) string {
 		addr = "http://127.0.0.1:4173"
 	}
 	q := url.Values{"session_id": {sessionID}, "sort": {"-started_at"}, "limit": {"50"}}
-	resp, err := (&http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}}).Get(addr + "/api/v1/stage-runs?" + q.Encode())
+	resp, err := (&http.Client{Timeout: hookBound(env, 3*time.Second), Transport: &http.Transport{}}).Get(addr + "/api/v1/stage-runs?" + q.Encode())
 	if err != nil {
 		return ""
 	}

@@ -59,7 +59,7 @@ func flowSessionActivity(env core.Env, payload map[string]any, _, _ io.Writer) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{}}).Do(req); err == nil {
+	if resp, err := (&http.Client{Timeout: hookBound(env, 2*time.Second), Transport: &http.Transport{}}).Do(req); err == nil {
 		_ = resp.Body.Close()
 	}
 }

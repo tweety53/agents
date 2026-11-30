@@ -45,7 +45,7 @@ func flowActiveChange(env core.Env, payload map[string]any, stdout, _ io.Writer)
 		return
 	}
 	q := func(s string) string { return strings.ReplaceAll(quoteURL(s, " "), " ", "+") }
-	v, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/stage-runs?session_id="+q(sessionID)+"&sort=-started_at&limit=50", 2*time.Second)
+	v, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/stage-runs?session_id="+q(sessionID)+"&sort=-started_at&limit=50", hookBound(env, 2*time.Second))
 	if err != nil {
 		return
 	}

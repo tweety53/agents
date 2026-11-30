@@ -119,7 +119,7 @@ func awaitOwnAgents(env core.Env, payload map[string]any, stdout, _ io.Writer) {
 	}
 	cwd := strOf(payload["cwd"])
 	if cwd != "" {
-		aoaInProcess(env, 60*time.Second, cwd, EndStaleDispatchRows, cwd)
+		aoaInProcess(env, hookBound(env, 60*time.Second), cwd, EndStaleDispatchRows, cwd)
 	}
 	if len(background) > 0 && strings.TrimSpace(strOf(payload["last_assistant_message"])) != "" && !aoaOwesHandback(transcript) {
 		aoaKillBackground(env, transcript, background)
@@ -137,9 +137,9 @@ func awaitOwnAgents(env core.Env, payload map[string]any, stdout, _ io.Writer) {
 	}
 	if len(children) == 0 {
 		if sessionID := strOf(payload["session_id"]); sessionID != "" && cwd != "" {
-			aoaInProcess(env, 30*time.Second, cwd, endDispatchRow, transcript, sessionID, cwd, strOf(payload["last_assistant_message"]))
+			aoaInProcess(env, hookBound(env, 30*time.Second), cwd, endDispatchRow, transcript, sessionID, cwd, strOf(payload["last_assistant_message"]))
 			// A stop is the moment to close rows whose own stop never did.
-			aoaInProcess(env, 60*time.Second, cwd, SweepDispatchRows, folder, sessionID, cwd)
+			aoaInProcess(env, hookBound(env, 60*time.Second), cwd, SweepDispatchRows, folder, sessionID, cwd)
 		}
 		return
 	}
@@ -366,7 +366,7 @@ func aoaOutputPaths(text, task string) []string {
 
 // aoaHolders is the pids holding path open, or ok false when lsof is missing or fails.
 func aoaHolders(env core.Env, path string) (pids []int, ok bool) {
-	out, rc, err := hookRun(env, 10*time.Second, "", "lsof", "-t", "--", path)
+	out, rc, err := hookRun(env, hookBound(env, 10*time.Second), "", "lsof", "-t", "--", path)
 	if err != nil || rc > 1 {
 		return nil, false
 	}
