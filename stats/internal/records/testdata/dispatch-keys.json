@@ -119,6 +119,13 @@
     "describe": "design-2"
   },
   {
+    "key": "agent-toolu_01P2eN2pd5fcPuAz7bNrWFU5",
+    "role": "explorer",
+    "opener": "",
+    "category": "explorer",
+    "describe": "Exploring the code"
+  },
+  {
     "key": "explore-4",
     "role": "explorer",
     "opener": "",

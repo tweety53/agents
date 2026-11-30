@@ -1,6 +1,6 @@
 // Plain words for what a running dispatch does, read from its dispatch key's
 // documented shapes (task-, panel-, self-review-, pipeline-fix-, verify,
-// visual-verify, explore-); a key matching none falls back to itself, a
+// visual-verify, explore-, agent-); a key matching none falls back to itself, a
 // missing one to the role.
 export function describeDispatch(key: string | undefined, role: string): string {
   if (!key) return role;
@@ -29,6 +29,8 @@ export function describeDispatch(key: string | undefined, role: string): string 
   if ((m = /^verify(?:-fix-(\d+))?(?:-(.+))?$/.exec(key))) return `Running lint and tests${after(m[1])}${m[2] ? ` · ${m[2]}` : ""}`;
   if (/^explore-\d+$/.test(key)) return "Exploring the code";
   if (/^plan-\d+$/.test(key)) return "Planning the change";
+  // An `agent-<tool_use_id>` key names no work: its role does.
+  if (key.startsWith("agent-")) return role === "explorer" ? "Exploring the code" : role;
   return key;
 }
 

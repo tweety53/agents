@@ -53,6 +53,10 @@ var Categories = []CategoryRow{
 // the key's first task (FirstTaskID), empty when it has none. A key no row
 // matches is "other:<role>".
 func Category(key, role, opener string) (id, label string) {
+	// An `agent-<tool_use_id>` key names no work; the explorer role the hook began it under does.
+	if strings.HasPrefix(key, "agent-") && role == "explorer" {
+		return "explorer", "explorer"
+	}
 	for _, row := range Categories {
 		if row.Key.MatchString(key) && strings.HasPrefix(opener, row.Opener) {
 			return row.ID, row.Label

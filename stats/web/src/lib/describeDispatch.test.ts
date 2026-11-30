@@ -37,6 +37,12 @@ describe("describeDispatch", () => {
   it("falls back to the role without a key", () => {
     expect(describeDispatch(undefined, "explorer")).toBe("explorer");
   });
+
+  // An agent the hook begins under `agent-<tool_use_id>` names no work in its key: its role does.
+  it("reads an agent-<tool_use_id> key by its role", () => {
+    expect(describeDispatch("agent-toolu_01P2eN2pd5fcPuAz7bNrWFU5", "explorer")).toBe("Exploring the code");
+    expect(describeDispatch("agent-toolu_01P2eN2pd5fcPuAz7bNrWFU5", "general")).toBe("general");
+  });
 });
 
 // The Go category table (stats/internal/records/category.go) reads the same
