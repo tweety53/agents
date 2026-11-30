@@ -583,12 +583,15 @@ func (f vvmFix) marked(t *testing.T, key string) vvmMarked {
 }
 
 // TestVisualVerifyPassMeasureReadsDepartureLines: a sidecar `# departure`
-// line sets aside the frame's flagged rows inside its span as `departures`,
-// never flagged, and leaves the rows outside it flagged.
+// line sets aside the frame's flagged entries inside its span whose every
+// flagged property it names, as `departures` carrying its cause, never
+// flagged, and the frame line cites that cause; an entry flagged on any
+// property the line does not name, or outside its span, stays flagged whole.
 func TestVisualVerifyPassMeasureReadsDepartureLines(t *testing.T) {
 	t.Parallel()
-	// frame-a's heading (frame top 20) sits 4px low in the capture: one band and one over row.
-	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 15-35 the heading sits lower by design\n")
+	// frame-a's heading (frame top 20) sits 4px low in the capture: one band
+	// (gap_above, since_pair over) and one over row (gap, since_pair over).
+	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 15-35 gap,gap_above,since_pair heading-lower (design.md decision)\n")
 	rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
 	if rc != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", rc, stdout, stderr)
@@ -601,20 +604,29 @@ func TestVisualVerifyPassMeasureReadsDepartureLines(t *testing.T) {
 		t.Fatalf("departures %+v, want the heading's band and over row", p.Departures)
 	}
 	for _, d := range p.Departures {
-		if d["cause"] != "the heading sits lower by design" || (d["list"] != "bands" && d["list"] != "over") {
+		if d["cause"] != "heading-lower (design.md decision)" || (d["list"] != "bands" && d["list"] != "over") {
 			t.Fatalf("departure %+v, want its cause and the list it left", d)
 		}
 	}
-	if !strings.Contains(stdout, "— over: none — departure: #1") {
-		t.Fatalf("frame line does not name the departure row: %q", stdout)
+	if !strings.Contains(stdout, "— over: none — departure: #1 (heading-lower (design.md decision))") {
+		t.Fatalf("frame line does not cite the declaration of the departure row: %q", stdout)
 	}
 
-	g := vvmFixture(t, "a.png frame-a\n# departure frame-a 50-200 another part\n# departure frame-b 0-300 another frame\n")
-	if rc, _, stderr := g.run(t, g.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 {
-		t.Fatalf("exit %d, stderr %q", rc, stderr)
-	}
-	if q := g.marked(t, "visual-verify"); len(q.Bands) == 0 || len(q.Over) == 0 || len(q.Departures) != 0 {
-		t.Fatalf("a span or frame missing the row set it aside: %+v", q)
+	for _, sidecar := range []string{
+		// another span, another frame
+		"# departure frame-a 50-200 gap,gap_above,since_pair another part\n# departure frame-b 0-300 gap,gap_above,since_pair another frame\n",
+		// the right span, but only some of the flagged properties: the rest is a real difference
+		"# departure frame-a 15-35 gap,gap_above text-rasterisation\n",
+		// a line naming no properties declares none
+		"# departure frame-a 15-35 the heading sits lower by design\n",
+	} {
+		g := vvmFixture(t, "a.png frame-a\n"+sidecar)
+		if rc, _, stderr := g.run(t, g.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 {
+			t.Fatalf("%q: exit %d, stderr %q", sidecar, rc, stderr)
+		}
+		if q := g.marked(t, "visual-verify"); len(q.Bands) == 0 || len(q.Over) == 0 || len(q.Departures) != 0 {
+			t.Fatalf("%q: a declaration not covering the entry set it aside: %+v", sidecar, q)
+		}
 	}
 }
 

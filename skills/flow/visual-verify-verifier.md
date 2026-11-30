@@ -276,7 +276,8 @@ reported BLOCKED, naming it.
    **Before a departure is raised, it is checked against the frame's sidecar comment and
    `design.md`'s `## Decisions`**: one either declares — a part named expected, a control a decision
    gives another form — is reported as declared, citing the declaration, never as a departure.
-   A row the `frame:` line names under `departure:` is one the sidecar declares, its `cause` in the
+   A row the `frame:` line names under `departure:` is one the sidecar declares for every property
+   it is flagged on, its `cause` in parentheses beside it and in the
    manifest; it is reported as declared, citing that line, and never judged again.
    A row the `frame:` line names under `unmeasurable:` was not measured; it is judged from the
    composite by eye, never reported as matching on the numbers.

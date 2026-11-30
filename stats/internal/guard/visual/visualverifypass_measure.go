@@ -294,7 +294,7 @@ func (v *vvp) measure(args []string) error {
 			}
 		}
 		if parsed {
-			vvmSetAside(&p, mx.Matrix, body, key)
+			vvmSetAside(&p, mx.Matrix, body, key, tol)
 			p.Unmeasurable = vvmUnmeasurable(mx.Matrix)
 		}
 		v.say("%s", vvmFrameLine(p))
@@ -443,7 +443,11 @@ func vvmFrameLine(p vvmPair) string {
 		var ns []string
 		for _, o := range l.rows {
 			if r, _ := o.(map[string]any); r["list"] == "over" || l.name == "unmeasurable" {
-				ns = append(ns, "#"+strconv.FormatFloat(r["row"].(float64), 'f', -1, 64))
+				n := "#" + strconv.FormatFloat(r["row"].(float64), 'f', -1, 64)
+				if c, _ := r["cause"].(string); c != "" {
+					n += " (" + c + ")"
+				}
+				ns = append(ns, n)
 			}
 		}
 		if len(ns) > 0 {
@@ -453,15 +457,18 @@ func vvmFrameLine(p vvmPair) string {
 	return line
 }
 
-// vvmSpan is one `<top>-<bottom>` span of a sidecar `# departure` or `# owns` line.
+// vvmSpan is one `<top>-<bottom>` span of a sidecar `# departure` or `# owns`
+// line; a departure's also carries the properties it declares and its cause.
 type vvmSpan struct {
 	top, bottom float64
+	keys        []string
 	cause       string
 }
 
-// vvmSpans is the sidecar's `# departure <frame id> <top>-<bottom> <cause>`
-// spans for frame, and its `# owns <key> <frame id> <top>-<bottom>` spans for
-// key and frame. A line whose span does not parse is no line.
+// vvmSpans is the sidecar's `# departure <frame id> <top>-<bottom>
+// <property>[,<property>…] <cause>` spans for frame, and its `# owns <key>
+// <frame id> <top>-<bottom>` spans for key and frame. A line whose span does
+// not parse, or a departure with no cause, is no line.
 func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 	span := func(s string) (vvmSpan, bool) {
 		a, b, ok := strings.Cut(s, "-")
@@ -472,9 +479,9 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 	for _, raw := range strings.Split(string(sidecar), "\n") {
 		f := strings.Fields(raw)
 		switch {
-		case len(f) >= 4 && f[0] == "#" && f[1] == "departure" && f[2] == frame:
+		case len(f) >= 6 && f[0] == "#" && f[1] == "departure" && f[2] == frame:
 			if s, ok := span(f[3]); ok {
-				s.cause = strings.Join(f[4:], " ")
+				s.keys, s.cause = strings.Split(f[4], ","), strings.Join(f[5:], " ")
 				departs = append(departs, s)
 			}
 		case len(f) == 5 && f[0] == "#" && f[1] == "owns" && f[2] == key && f[3] == frame:
@@ -489,16 +496,19 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 // vvmSetAside moves each flagged band, seam and over row of p whose frame-side
 // top (its `a` box's, else its capture-side `b` box's for an `extra` entry) lies
 // outside every owned span — when the key owns any of the frame — to
-// p.NotOwned, else inside a departure span to p.Departures, tagging it with
-// the `list` it left and, for a departure, the span's `cause`.
-func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string) {
+// p.NotOwned, else inside a departure span that names every property it is
+// flagged on (vvmFlaggedKeys) to p.Departures, tagging it with the `list` it
+// left and, for a departure, the span's `cause`. An entry flagged on any
+// property no span over it names stays flagged whole: a declaration covers
+// the properties it names, never the rest of the row.
+func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string, tol float64) {
 	departs, owns := vvmSpans(sidecar, key, p.Frame)
 	if len(departs) == 0 && len(owns) == 0 {
 		return
 	}
-	in := func(spans []vvmSpan, y float64) (vvmSpan, bool) {
+	in := func(spans []vvmSpan, y float64, keys []string) (vvmSpan, bool) {
 		for _, s := range spans {
-			if y >= s.top && y <= s.bottom {
+			if y >= s.top && y <= s.bottom && !slices.ContainsFunc(keys, func(k string) bool { return !slices.Contains(s.keys, k) }) {
 				return s, true
 			}
 		}
@@ -509,10 +519,10 @@ func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string
 		for _, o := range list {
 			e, _ := o.(map[string]any)
 			y, ok := vvmTop(entry(e))
-			if _, owned := in(owns, y); ok && len(owns) > 0 && !owned {
+			if _, owned := in(owns, y, nil); ok && len(owns) > 0 && !owned {
 				e["list"] = from
 				p.NotOwned = append(p.NotOwned, e)
-			} else if s, dep := in(departs, y); ok && dep {
+			} else if s, dep := in(departs, y, vvmFlaggedKeys(e, tol)); ok && dep {
 				e["list"], e["cause"] = from, s.cause
 				p.Departures = append(p.Departures, e)
 			} else {
@@ -531,6 +541,34 @@ func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string
 		}
 		return nil
 	})
+}
+
+// vvmFlaggedKeys is the properties an over row or a band or seam entry is
+// flagged on: an over row's `keys`, a band or seam's top-level leaves
+// vvmOver flags at tol; a `missing` or `extra` entry adds its status. Never empty
+// for a flagged entry, so no declaration covers an entry by naming nothing.
+func vvmFlaggedKeys(e map[string]any, tol float64) []string {
+	var keys []string
+	if st, _ := e["status"].(string); st == "missing" || st == "extra" {
+		keys = append(keys, st)
+	}
+	if k, ok := e["keys"].(string); ok {
+		for _, s := range strings.Split(k, ", ") {
+			if s != "" {
+				keys = append(keys, s)
+			}
+		}
+		return keys
+	}
+	for k, v := range e {
+		if k != "a" && k != "b" && k != "status" && vvmOver(v, tol) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		keys = append(keys, "unknown")
+	}
+	return keys
 }
 
 // vvmUnmeasurable is one `{row, reason: "empty rect"}` entry (row 1-based) per

@@ -328,7 +328,7 @@ import (
 //      bands,seams,matrix into <changeRoot>/visual-verification/matrix/<frame id>.json.
 //      A pair compose did not write is recorded with its non-zero compose exit
 //      and not measured; every other pair still is, and prints
-//        frame: <frame id> — <composite> diff=<ratio> — over: <row>; … | none[ — departure: #<n>, …][ — not-owned: #<n>, …][ — unmeasurable: #<n>, …]
+//        frame: <frame id> — <composite> diff=<ratio> — over: <row>; … | none[ — departure: #<n> (<cause>), …][ — not-owned: #<n>, …][ — unmeasurable: #<n>, …]
 //      each <row> one `over` entry below, `#<n>[ <status>] <key> <a>→<b>, …`
 //      (a the frame, b the capture; a key with no figures bare), and the
 //      departure and not-owned parts the over rows set aside below, each
@@ -338,9 +338,13 @@ import (
 //      flagged entries aside: a flagged band, seam or over row whose frame-side
 //      top (an `extra` entry's capture-side one) lies outside every span this
 //      call's <key> `owns` of the frame — when it owns any — goes to
-//      `not_owned`, else one inside a `departure` span of the frame to
-//      `departures`, each tagged with the `list` it left and a departure with
-//      its `cause`; neither is flagged. A matrix row whose `a` or `b` box has
+//      `not_owned`, else one inside a `departure` span of the frame whose
+//      properties name every key the entry is flagged on (an over row's
+//      `keys`, a band or seam's leaves over the tolerance, `missing` or
+//      `extra` for that status) to `departures`, each tagged with the `list`
+//      it left and a departure with its `cause`, which the frame line cites;
+//      neither is flagged. An entry flagged on a key no span over it names
+//      stays flagged whole. A matrix row whose `a` or `b` box has
 //      a zero width or height (an empty rect, such as a row laid out past the
 //      bottom of a short box) is listed in `unmeasurable` as {row, reason:
 //      "empty rect"} and named on the frame line; it counts as flagged.

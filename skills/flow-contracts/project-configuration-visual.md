@@ -61,9 +61,16 @@ Two comment lines are read by `flow-guard visual-verify-pass measure` (its heade
 for what it does with them), each naming a span of a frame's rows by their top in the measured
 frame's px (the `a` box `top` its matrix file carries):
 
-- `# departure <frame id> <top>-<bottom> <cause>` — a departure from that frame the change
-  accepts, such as one `design.md`'s `## Decisions` records; the cause is the declaration the
-  verifier cites.
+- `# departure <frame id> <top>-<bottom> <property>[,<property>…] <cause>` — a departure from
+  that frame the change accepts, such as one `design.md`'s `## Decisions` records; the cause is
+  the declaration the verifier cites, a decision's `**ID:**` where one records it. The properties
+  are the flagged keys the departure covers, as the frame line and manifest name them (an over
+  row's `gap`, `ink.width`, `box.top`; a band's `gap_above`; `missing` or `extra` for a row that
+  status gives). An entry is set aside only when every property it is flagged on is named; one
+  flagged on any other property stays flagged whole, so a declaration never covers more than the
+  rows and properties it names. A decision attributing a delta to font or text rasterisation is
+  written as a line naming `ink.width` over its text rows alone (**A decision attributing a delta
+  to font or text rasterisation**, `skills/flow/visual-verify-verifier.md`).
 - `# owns task-<id> <frame id> <top>-<bottom>` — the rows of that frame plan task `<id>` builds;
   a frame no `owns` line names for a task is the task's whole.
 
