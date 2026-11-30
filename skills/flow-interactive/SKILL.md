@@ -191,7 +191,9 @@ it is done there in a short-lived git worktree of that repository (`<repo>-workt
 `<repo>` its main checkout's absolute path), off its base, committed with the
 module as scope, tested as that repository's own instructions say, pushed to its base and the
 worktree removed — the one push this session makes outside `<name>`; the report names the repository
-and commit. Filed,
+and commit. Before that worktree is removed it carries `.superpowers/sdd/<name>/` and its lint
+stamp, and step 8's `landed` end runs with `-C` it: the git and lint checks run in that repository,
+the stage runs are read under the change's own project. Filed,
 it is one Task, created and labelled as **Session start**'s **Jira** paragraph creates one, its
 description the ask and what the look found; the request ends `answered`, naming the key. Run
 here, it continues at step 2.

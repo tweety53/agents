@@ -27,7 +27,12 @@ type requestDaemon struct {
 	mu     sync.Mutex
 	calls  []string
 	bodies [][]byte
-	runs   string
+	// queries holds each call's project_key query parameter.
+	queries []string
+	runs    string
+	// owner is the project flowd knows the change under ("" for none):
+	// GET /api/v1/changes/find answers it.
+	owner string
 }
 
 func (d *requestDaemon) handler(t *testing.T) http.HandlerFunc {
@@ -37,9 +42,20 @@ func (d *requestDaemon) handler(t *testing.T) http.HandlerFunc {
 			t.Errorf("read body: %v", err)
 		}
 		d.mu.Lock()
+		runs, owner := d.runs, d.owner
+		if r.URL.Path == "/api/v1/changes/find" {
+			// The change's project lookup is not a record call: left out of calls.
+			d.mu.Unlock()
+			found := "[]"
+			if owner != "" {
+				found = fmt.Sprintf(`[{"projectKey":%q,"name":%q}]`, owner, r.URL.Query().Get("name"))
+			}
+			_, _ = w.Write([]byte(`{"records":` + found + `}`))
+			return
+		}
 		d.calls = append(d.calls, r.Method+" "+r.URL.Path)
+		d.queries = append(d.queries, r.URL.Query().Get("project_key"))
 		d.bodies = append(d.bodies, body)
-		runs := d.runs
 		d.mu.Unlock()
 		if r.Method == http.MethodGet {
 			var all []map[string]any
@@ -63,7 +79,7 @@ func (d *requestDaemon) handler(t *testing.T) http.HandlerFunc {
 func (d *requestDaemon) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.calls, d.bodies = nil, nil
+	d.calls, d.bodies, d.queries = nil, nil, nil
 }
 
 func (d *requestDaemon) count(prefix string) int {
@@ -658,5 +674,38 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 	stamp(parallel, docs)
 	if code, stderr := end("3"); code != 0 || d.count("POST") != 1 {
 		t.Errorf("stamp in -r3: exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
+	}
+}
+
+// TestRecordRequestEndReadsTheChangesProject pins a request landed in
+// another repository: -C names that repository's worktree, whose project key
+// differs from the one flowd knows the change under, and the end reads the
+// request's verify runs and writes the end under the change's own project.
+func TestRecordRequestEndReadsTheChangesProject(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	env := newTestEnv(t)
+	fx := newRequestFixture(t)
+	base := fx.git("rev-parse", "HEAD")
+	docs := fx.commit(t, "docs/a.md", true)
+	fx.stamp(t, docs)
+
+	const owner = "session-project"
+	d := &requestDaemon{owner: owner, runs: `[{"stageRunId":1,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
+	srv := httptest.NewServer(d.handler(t))
+	defer srv.Close()
+	code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%q, want 0", code, stderr)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, c := range d.calls {
+		switch {
+		case strings.HasPrefix(c, "GET /api/v1/stage-runs") && d.queries[i] != owner:
+			t.Errorf("verify read under project %q, want %q", d.queries[i], owner)
+		case strings.HasPrefix(c, "POST ") && c != "POST /api/v1/records/"+owner+"/"+fx.name+"/requests/end":
+			t.Errorf("end written to %s, want under project %q", c, owner)
+		}
 	}
 }

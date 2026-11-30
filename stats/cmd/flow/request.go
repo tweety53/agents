@@ -142,11 +142,16 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 		}
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	dirKey, _, err := fallback.ProjectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
+	// A request may land in another repository of the operator's: -C then
+	// names that repository's worktree, where the git and lint checks run,
+	// while the request's stage runs and row live under the project flowd
+	// knows the change under.
+	projectKey := changeProject(ctx, f.addr, f.timeout, f.change, dirKey)
 	if *outcome == "landed" {
 		if code := gateLandedRequest(ctx, f, projectKey, *n, *commit, *base, stderr, getenv); code != 0 {
 			return code
