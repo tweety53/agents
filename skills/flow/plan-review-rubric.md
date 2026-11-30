@@ -151,9 +151,7 @@ Lowered by: F3, F7
 - `CONFIDENCE: <n>%` — one line, `<n>` an integer 1–100.
 - `Lowered by: F<k>[, F<k>…]` — the earlier lenses' findings the number already accounts for;
   omitted when none.
-- One finding line per new gap, in the report's own shape and numbering, its "what is wrong"
-  opening `closes with: plan|operator|running it —`: what closes the gap is an edit to the plan,
-  an answer only the operator has, or nothing short of running the work.
+- One finding line per new gap, in the report's own shape, numbering and `closes with:` marker.
 - A gap that closes with `plan` or `operator` is a `finding`; one that closes only with
   `running it` is `advisory`. The lens raises no `blocker`.
 - The Confidence page shows these lines without the report around them, so each gap line reads on its

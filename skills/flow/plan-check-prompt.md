@@ -19,8 +19,9 @@ against them.
 Apply each lens of the rubric in its order. Write one `### <lens>` section per lens, in rubric
 order. A section holds its findings, or the literal line `No finding.`, or `not run — <why>` for
 a lens you could not apply — never `No finding.` in that case. A finding is one line,
-`**F<k>** [blocker|finding|advisory] <artifact>:<line> — <what is wrong> — <the evidence>`, `<k>`
-counting from 1 across the whole report. The last section, `### Execution confidence`, opens
+`**F<k>** [blocker|finding|advisory] <artifact>:<line> — closes with: plan|operator|running it — <what is wrong> — <the evidence>`, `<k>`
+counting from 1 across the whole report; `closes with:` names what closes it — an edit to the
+plan, an answer only the operator has, or nothing short of running the work. The last section, `### Execution confidence`, opens
 with its `CONFIDENCE: <n>%` line in the shape the rubric fixes for that lens.
 
 The report's last line is `PLAN-CHECK-CLEAN` when it holds no `blocker` or `finding` line, else

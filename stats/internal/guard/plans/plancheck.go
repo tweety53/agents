@@ -313,14 +313,12 @@ func pcConfidenceOf(report string) (score int, gaps []string) {
 	return score, gaps
 }
 
-// pcFindingText is " — <where> — <what>" of the report's `**<id>** [<kind>] <where> — <what>`
-// line, "" when the report has none.
+// pcFindingText is " — [<kind>] <where> — <what>" of the report's `**<id>** [<kind>] <where> — <what>`
+// line, "" when the report has none. The kind stays: the Confidence page groups an advisory by it.
 func pcFindingText(report, id string) string {
 	for _, l := range strings.Split(report, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), "**"+id+"** "); ok {
-			if _, text, ok := strings.Cut(rest, "] "); ok {
-				return " — " + text
-			}
+			return " — " + rest
 		}
 	}
 	return ""

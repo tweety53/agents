@@ -393,13 +393,13 @@ func TestPlanCheckAddsTheSecuritySlotOnAPathMatch(t *testing.T) {
 	}
 }
 
-const pcConfReport = "**F1** [finding] tasks.md:3 — a gap\n\n### Execution confidence\n\nCONFIDENCE: 78%\nLowered by: F1\n\n" +
+const pcConfReport = "**F1** [finding] tasks.md:3 — closes with: plan — a gap\n\n### Execution confidence\n\nCONFIDENCE: 78%\nLowered by: F1\n\n" +
 	"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence\n" +
 	"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried\n\nPLAN-CHECK-FINDINGS 3\n"
 
 // TestPlanCheckWritesConfidence: a well-formed CONFIDENCE line under the
 // report's Execution confidence section becomes confidence.json — the score
-// and every line after it — a `Lowered by: F<k>` line spelled out as the finding it cites, the rest verbatim — and the stdout line names the number.
+// and every line after it — a `Lowered by: F<k>` line spelled out as the finding it cites, severity tag kept, the rest verbatim — and the stdout line names the number.
 func TestPlanCheckWritesConfidence(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
@@ -419,7 +419,7 @@ func TestPlanCheckWritesConfidence(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
-	want := []string{"Lowered by F1 — tasks.md:3 — a gap",
+	want := []string{"Lowered by F1 — [finding] tasks.md:3 — closes with: plan — a gap",
 		"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence",
 		"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried"}
 	if got.Score != 78 || !slices.Equal(got.Gaps, want) {
