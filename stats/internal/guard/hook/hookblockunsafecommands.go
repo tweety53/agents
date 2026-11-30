@@ -1348,19 +1348,14 @@ func bucSplitRedirect(word string) []string {
 }
 
 // bucHeredocEnd is the index of the line closing a heredoc opened before lines[k], -1 when none:
-// a line equal to delim, leading tabs too after `<<-`. A trailing `\r` is part of both or neither,
-// as the shell reads it: lines[k-1], the opener, carries it into the delimiter only when it ends so.
+// a line equal to delim, a trailing `\r` tolerated, leading tabs too after `<<-`.
 func bucHeredocEnd(lines []string, k int, delim string, tabs bool) int {
-	if k > 0 && strings.HasSuffix(lines[k-1], delim+"\r") || k > 0 && strings.HasSuffix(lines[k-1], delim+"'\r") ||
-		k > 0 && strings.HasSuffix(lines[k-1], delim+"\"\r") {
-		delim += "\r"
-	}
 	for j := k; j < len(lines); j++ {
 		l := lines[j]
 		if tabs {
 			l = strings.TrimLeft(l, "\t")
 		}
-		if l == delim {
+		if strings.TrimRight(l, "\r") == delim {
 			return j
 		}
 	}
@@ -1437,8 +1432,8 @@ const bucPlainPath = `(?:[A-Za-z0-9_./-]|\$[A-Za-z_][A-Za-z0-9_]*)+`
 
 var (
 	bucShapeCdRE  = regexp.MustCompile(`^[ \t]*(cd[ \t]+` + bucPlainPath + `)?[ \t]*$`)
-	bucShapeCatRE = regexp.MustCompile(`^cat[ \t]+>>?[ \t]*` + bucPlainPath + `\.(md|txt|json|jsonl|tsv|csv)[ \t]+<<-?[ \t]*'\w+'[ \t]*$`)
-	bucShapePyRE  = regexp.MustCompile(`^(cd[ \t]+` + bucPlainPath + `[ \t]*&&[ \t]*)?python3?([ \t]+-[IuBEs])*([ \t]+-)?[ \t]*<<-?[ \t]*'\w+'[ \t]*$`)
+	bucShapeCatRE = regexp.MustCompile(`^cat[ \t]+>>?[ \t]*` + bucPlainPath + `\.(md|txt|json|jsonl|tsv|csv)[ \t]+<<[ \t]*'\w+'[ \t]*$`)
+	bucShapePyRE  = regexp.MustCompile(`^(cd[ \t]+` + bucPlainPath + `[ \t]*&&[ \t]*)?python3?([ \t]+-[IuBEs])*([ \t]+-)?[ \t]*<<[ \t]*'\w+'[ \t]*$`)
 	// A string literal or a comment.
 	bucPyLiteralRE = regexp.MustCompile(`'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|#[^\n]*`)
 	// What no reading program holds: a triple quote, a CR, a source-encoding line.
@@ -1526,6 +1521,10 @@ func bucJoinRest(lines []string, k, end int, target string) string {
 // A `cat`/`tee` target with a data extension (bucDataExts) is data even beside runner words, when
 // the rest passes the allow list dataOnly; otherwise it is judged as any other target.
 func stripDataHeredocs(command string) string {
+	// A CR makes the hook and the shell disagree on where a heredoc ends: nothing is data.
+	if strings.Contains(command, "\r") {
+		return command
+	}
 	lines := strings.Split(command, "\n")
 	if out, ok := stripReadOnlyShape(lines); ok {
 		return strings.Join(out, "\n")

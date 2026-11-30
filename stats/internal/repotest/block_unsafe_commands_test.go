@@ -315,6 +315,8 @@ func TestBlockUnsafeCommands(t *testing.T) {
 	crlf := "cat > {SIB}/a.md <<'EOF'\nEOF\r\ncat > {SIB}/t.md <<'X'\nEOF\nrm {MAIN}/f.txt\nX"
 	f.bash("147 a CR closing line before a python reader", "deny", "{ROOT}", crlf+"\npython3 - <<'PY'\nprint(open('{SIB}/t.md').read())\nPY")
 	f.bash("148 a CR closing line alone", "deny", "{ROOT}", crlf)
+	// The shell closes on `EOF`; an opener ending in a comment `# xEOF\r` must not move the close to `EOF\r`.
+	f.bash("149 a comment ending in the delimiter and a CR", "deny", "{ROOT}", "cat > {SIB}/t.md <<'EOF' # xEOF\r\ntext\nEOF\nrm {MAIN}/f.txt\nEOF\r")
 
 	f.flush()
 	if err := os.MkdirAll(main+"/sub", 0o755); err != nil {
