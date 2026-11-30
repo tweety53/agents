@@ -21,7 +21,8 @@ type projectsHandler struct {
 }
 
 // projects serves GET /api/v1/projects: every registered project key, in
-// key order. The state board names these as Project chips before its
+// key order, and each key's main checkout under `roots` — what the hooks read
+// to record a dispatch of a change whose project no path names. The state board names these as Project chips before its
 // finished changes load, so a project whose changes are all finished still
 // has a chip.
 func (h *projectsHandler) projects(w http.ResponseWriter, r *http.Request) {
@@ -32,10 +33,13 @@ func (h *projectsHandler) projects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys := make([]string, len(roots))
+	paths := make(map[string]string, len(roots))
 	for i, root := range roots {
 		keys[i] = root.ProjectKey
+		paths[root.ProjectKey] = root.MainCheckoutPath
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Projects []string `json:"projects"`
-	}{keys})
+		Projects []string          `json:"projects"`
+		Roots    map[string]string `json:"roots"`
+	}{keys, paths})
 }

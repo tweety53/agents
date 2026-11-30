@@ -58,8 +58,8 @@ import (
 // `<change>-r<n>` worktree the prompt names, else the stage run's.
 // The row's project is the change's: cwd's when the stage run's project key is cwd's checkout's,
 // else -- a session started in another repository than its change's -- the checkout whose
-// `<main>-worktrees/` path the prompt names under that key (eabChangeMain); a prompt naming none
-// begins no row. The begin is written only after every deny check has passed, so a launch the hook denies
+// `<main>-worktrees/` path the prompt names under that key, else the checkout the store holds for
+// it (eabChangeMain). The begin is written only after every deny check has passed, so a launch the hook denies
 // leaves no row. The row's end is the await-own-agents hook's, through flow-guard
 // end-dispatch-row. The ledger never denies a dispatch: a dispatch with no key or no mapped role, a
 // begin `flow` refuses, an unreachable store, no stage begin for the session, an absent or failing `flow` CLI, or an unparseable answer lets the dispatch
@@ -670,7 +670,8 @@ func eabSessionChange(env core.Env, sessionID string) (change, project, stage, r
 // eabChangeMain is the main checkout of the session's change, and the directory a `flow record`
 // call takes as -C to resolve its project: cwd's main checkout ("" outside a repository) and cwd,
 // when project is "" or that checkout's key; else -- a session started in another repository than its change's -- the
-// first `<main>-worktrees/` path the prompt names whose key is project, twice. "" when neither is.
+// first `<main>-worktrees/` path the prompt names whose key is project, else the main checkout the
+// store holds for project, twice. "" when none is.
 func eabChangeMain(env core.Env, cwd, project, prompt string) (main, dir string) {
 	if main = eabMainCheckout(env, cwd); project == "" || eabProjectKey(main) == project {
 		return main, cwd
@@ -684,7 +685,24 @@ func eabChangeMain(env core.Env, cwd, project, prompt string) (main, dir string)
 			return cand, cand
 		}
 	}
-	return "", ""
+	root := eabProjectRoots(env)[project]
+	return root, root
+}
+
+// eabProjectRoots is each registered project's main checkout by key; nil when the store does not
+// answer.
+func eabProjectRoots(env core.Env) map[string]string {
+	v, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/projects", hookBound(env, 2*time.Second))
+	body, _ := v.(map[string]any)
+	if err != nil || body == nil {
+		return nil
+	}
+	roots, _ := body["roots"].(map[string]any)
+	out := map[string]string{}
+	for k, p := range roots {
+		out[k] = strOf(p)
+	}
+	return out
 }
 
 // eabMainCheckout is cwd's main checkout, from its git common dir; "" outside a repository.

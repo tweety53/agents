@@ -30,12 +30,16 @@ func TestProjectsRoute(t *testing.T) {
 		t.Fatalf("GET projects = %d, want 200", resp.StatusCode)
 	}
 	var body struct {
-		Projects []string `json:"projects"`
+		Projects []string          `json:"projects"`
+		Roots    map[string]string `json:"roots"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if want := []string{"alpha", "beta"}; !reflect.DeepEqual(body.Projects, want) {
 		t.Errorf("projects = %v, want %v", body.Projects, want)
+	}
+	if want := map[string]string{"alpha": "/a", "beta": "/b"}; !reflect.DeepEqual(body.Roots, want) {
+		t.Errorf("roots = %v, want %v", body.Roots, want)
 	}
 }

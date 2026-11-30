@@ -100,3 +100,38 @@ func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *t
 		}
 	}
 }
+
+// A prompt naming only another repository's worktree resolves the change's checkout from the
+// store's project roots, and the self-review pass follows the change there too (kan-1169
+// self-review, F2).
+func TestAChangeInAnotherRepoResolvesFromTheStoresRoots(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	session := filepath.Join(tmp, "agents")
+	guardtest.FixtureRepo(t, session, guardtest.RepoShape{Branch: "main"})
+	other := "/x/gymie"
+	key := eabProjectKey(other)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/projects":
+			_, _ = w.Write([]byte(`{"roots":{"` + key + `":"` + other + `"}}`))
+		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	env := core.Env{Getenv: func(k string) string {
+		if k == "FLOW_ADDR" {
+			return srv.URL
+		}
+		return ""
+	}, Dir: session}
+	if main, dir := eabChangeMain(env, session, key, "read /x/agents-worktrees/c1-r4/a.md"); main != other || dir != other {
+		t.Errorf("eabChangeMain = %q, %q, want %q twice", main, dir, other)
+	}
+	if change, main := PassTarget(env, "git", Loop{Main: session, prefix: "self-review-c1-"}); change != "c1" || main != other {
+		t.Errorf("PassTarget = %q, %q, want c1, %q", change, main, other)
+	}
+}

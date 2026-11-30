@@ -3,10 +3,12 @@ package hook
 import (
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
@@ -241,12 +243,25 @@ func CheckLoopDispatch(args []string, env core.Env, stdout, stderr io.Writer) in
 
 // PassTarget is the change and checkout the self-review pass is recorded
 // under: change <name>, the checkout the caller's directory belongs to when it
-// resolves, lp.main otherwise. check-loop-dispatch begins the pass here and
+// resolves, lp.main otherwise -- save where that project holds no such change and
+// another registered one does: then that project's checkout. check-loop-dispatch begins the pass here and
 // flow-guard pipeline-fix end closes it here.
 func PassTarget(env core.Env, git string, lp Loop) (change, main string) {
 	change, main = strings.TrimSuffix(strings.TrimPrefix(lp.prefix, "self-review-"), "-"), lp.Main
 	if m, ok := LoopMain(env, git, env.Dir); env.Dir != "" && ok {
 		main = m
+	}
+	holds := func(root string) bool {
+		_, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/changes/"+quoteURL(eabProjectKey(root), "/")+"/"+quoteURL(change, "/"), hookBound(env, 2*time.Second))
+		return err == nil
+	}
+	if !holds(main) {
+		roots := eabProjectRoots(env)
+		for _, key := range slices.Sorted(maps.Keys(roots)) {
+			if holds(roots[key]) {
+				return change, roots[key]
+			}
+		}
 	}
 	return change, main
 }
