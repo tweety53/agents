@@ -180,11 +180,16 @@ func firstLine(s string) string {
 	return s
 }
 
+// hookTestsUnbounded is set by this package's TestMain alone (main_test.go), so every in-package
+// test runs unbounded whatever core.Env it builds.
+var hookTestsUnbounded bool
+
 // hookBound is a hook's wall-clock bound on a store or subprocess call: d, or 0 (none) under
-// FLOW_HOOK_UNBOUNDED=1, which the hooks' tests set so a deny case never fails open because a
-// starved stub outran the bound — the bound is production's fail-open, not under test.
+// FLOW_HOOK_UNBOUNDED=1 or hookTestsUnbounded, which the hooks' tests set so a deny case never
+// fails open because a starved stub outran the bound — the bound is production's fail-open, not
+// under test.
 func hookBound(env core.Env, d time.Duration) time.Duration {
-	if env.Getenv("FLOW_HOOK_UNBOUNDED") == "1" {
+	if hookTestsUnbounded || env.Getenv("FLOW_HOOK_UNBOUNDED") == "1" {
 		return 0
 	}
 	return d
