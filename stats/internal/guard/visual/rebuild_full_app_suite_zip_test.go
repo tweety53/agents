@@ -207,6 +207,23 @@ func TestRebuildFullAppSuiteZip(t *testing.T) {
 		}
 	})
 
+	// With no suite PNG (resolver exit 1) a wrong root still keeps its zip:
+	// the root is compared before the old zip is removed.
+	t.Run("case 9b a wrong root when no suite PNG resolves", func(t *testing.T) {
+		t.Parallel()
+		g, other := newTwin(t), t.TempDir()
+		for _, n := range []string{"a", "b"} {
+			if err := os.Remove(filepath.Join(g.root, "shots/full-app-suite.spec.ts-snapshots", n+".png")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		guardtest.WriteFile(t, filepath.Join(other, "full-app-suite.zip"), "z")
+		r := runGo(g.root, g.root, other)
+		if _, err := os.Stat(filepath.Join(other, "full-app-suite.zip")); r.rc != 2 || err != nil || !strings.Contains(r.errOut, "is not the configured") {
+			t.Errorf("exit %d, zip stat err %v, stderr %q; want 2 and the zip kept", r.rc, err, r.errOut)
+		}
+	})
+
 	// The bash twin accepts a relative root, so the Go port runs alone.
 	t.Run("case 7 relative screenshots root", func(t *testing.T) {
 		t.Parallel()

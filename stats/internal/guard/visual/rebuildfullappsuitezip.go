@@ -103,15 +103,16 @@ func rebuildFullAppSuiteZip(args []string, env core.Env, stdout, stderr io.Write
 				return 2
 			}
 		}
-		// Every PNG also lies under any parent of the configured root, so a
-		// parent passed as the root would write a second archive beside the
-		// configured one: the root must be the one `screenshots` resolves to.
-		// The resolver exited 0, so the configured root resolves.
-		if want, _ := rvsSearchRoot(env, args[0], io.Discard); filepath.Clean(want) != filepath.Clean(args[1]) {
-			fmt.Fprintf(stderr, "rebuild-full-app-suite-zip: <screenshots root> %s is not the configured `screenshots` root %s\n", args[1], want)
-			core.Reason(env, "not-the-configured-root")
-			return 2
-		}
+	}
+	// Every PNG also lies under any parent of the configured root, so a
+	// parent passed as the root would write a second archive beside the
+	// configured one, and with no suite PNG (exit 1) would delete a zip that
+	// is not this suite's: the root must be the one `screenshots` resolves
+	// to. The resolver exited 0 or 1, so the configured root resolves.
+	if want, _ := rvsSearchRoot(env, args[0], io.Discard); filepath.Clean(want) != filepath.Clean(args[1]) {
+		fmt.Fprintf(stderr, "rebuild-full-app-suite-zip: <screenshots root> %s is not the configured `screenshots` root %s\n", args[1], want)
+		core.Reason(env, "not-the-configured-root")
+		return 2
 	}
 	os.Remove(abs(zipPath))
 	if rc != 0 {
