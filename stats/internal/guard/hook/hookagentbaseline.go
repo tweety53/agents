@@ -127,6 +127,11 @@ var (
 	eabFlowEffort    = regexp.MustCompile(`^flow-(?:planner-)?([a-z]+)$`)
 )
 
+// eabPathEnd ends a worktree path a prompt names: a character no path segment carries -- a slash,
+// a space, a backtick, a quote, a bracket, a comma -- or the prompt's end. A `-` carries on, so
+// `<change>` is never read out of `<change>-r<n>`.
+const eabPathEnd = `(?:[^A-Za-z0-9._-]|$)`
+
 // eabLoopKeyPrefixes open a description naming a row the enforce-loop-dispatch hook records.
 var eabLoopKeyPrefixes = []string{"pipeline-fix-", "self-review-"}
 
@@ -418,7 +423,7 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 		return nil, "", ""
 	}
 	worktree := main + "-worktrees/" + change
-	ours := regexp.MustCompile(regexp.QuoteMeta(worktree) + `(?:/|\s|$)`).MatchString(e.prompt)
+	ours := regexp.MustCompile(regexp.QuoteMeta(worktree) + eabPathEnd).MatchString(e.prompt)
 	if (planning || !roled) && !ours && strings.Contains(e.prompt, main+"-worktrees/") {
 		return nil, "", ""
 	}
@@ -452,7 +457,7 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	}
 	// A /flow-interactive request's worktree is `<change>-r<n>`: the one the prompt names is the
 	// request the dispatch works on, which with several in flight is not the newest stage run's.
-	if m := regexp.MustCompile(`-worktrees/` + regexp.QuoteMeta(change) + `-r(\d+)(?:/|\s|$)`).FindStringSubmatch(e.prompt); m != nil {
+	if m := regexp.MustCompile(`-worktrees/` + regexp.QuoteMeta(change) + `-r(\d+)` + eabPathEnd).FindStringSubmatch(e.prompt); m != nil {
 		request = m[1]
 	}
 	if request != "" {

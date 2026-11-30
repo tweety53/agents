@@ -135,3 +135,51 @@ func TestAChangeInAnotherRepoResolvesFromTheStoresRoots(t *testing.T) {
 		t.Errorf("PassTarget = %q, %q, want c1, %q", change, main, other)
 	}
 }
+
+// A prompt naming the change's worktree in backticks, quotes or parentheses names it as surely as
+// one naming it before a slash or a space: a planner's explorer is begun under the change, and a
+// request worktree's `<change>-r<n>` names the request (kan-1163: three of a planner's four
+// explorers, each naming `<main>-worktrees/<change>` in backticks, were read as naming only
+// another worktree and never begun).
+func TestEnforceAgentBaselineReadsAWorktreeNamedInPunctuation(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
+	real, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"stageRuns":[{"changeName":"c1","stage":"flow.plan","request":11}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	guardtest.WriteExec(t, filepath.Join(tmp, "bin", "flow"), "#!/usr/bin/env bash\necho '[]'\n")
+	env := core.Env{Getenv: func(k string) string {
+		switch k {
+		case "FLOW_ADDR":
+			return srv.URL
+		case "FLOW_HOOK_ROLE_CHECK":
+			return "off"
+		case "PATH":
+			return filepath.Join(tmp, "bin") + ":" + os.Getenv("PATH")
+		}
+		return ""
+	}, Dir: tmp}
+	yes := true
+	for _, c := range []struct{ typ, desc, role, named, want string }{
+		{"Explore", "explore-1 backend", "explorer", "`" + real + "-worktrees/c1`", "-key explore-1 -session-token cc-s1-main -policy-role explorer "},
+		{"Explore", "explore-1 backend", "explorer", "'" + real + "-worktrees/c1'", "-key explore-1 "},
+		{"Explore", "explore-1 backend", "explorer", "(" + real + "-worktrees/c1)", "-key explore-1 "},
+		{"flow-high", "panel-0-primary", "panel-reviewer", "`" + real + "-worktrees/c1-r4`", "-request 4 -key panel-0-primary "},
+		{"flow-high", "panel-0-primary", "panel-reviewer", real + "-worktrees/c1-r4, read-only", "-request 4 -key panel-0-primary "},
+	} {
+		e := &eab{env: env, payload: map[string]any{"cwd": repo, "session_id": "s1"}, sessionID: "s1", cwd: repo, typ: c.typ,
+			session: &yes, run: &yes, in: map[string]any{"model": "opus", "effort": "low", "description": c.desc},
+			prompt: "Role: " + c.role + "\nSearch only under " + c.named + ".\n"}
+		args, _, reason := e.beginRow()
+		if got := strings.Join(args, " ") + " "; reason != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%s: begin %q (deny %q), want %q", c.named, got, reason, c.want)
+		}
+	}
+}
