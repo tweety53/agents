@@ -20,6 +20,11 @@ It reads `implementer-brief.md` and then this file in full first; every paragrap
 > Whether a finding stands is the dispatcher's call, never yours: one you cannot fix is a
 > `not-fixed:` line, never a silent skip.
 
+> **CLASS SWEEP:** a finding that names one instance of a pattern — a count's singular/plural, a
+> hard-coded number, a unit, a copied literal or rule — is fixed at every instance of that pattern
+> in the change's touched files and their direct callers. Grep for it before you edit; your report
+> names the search and every hit, fixed or ruled out with a reason.
+
 > **VERBATIM REPORT — THE FACT:** each finding below names the file its slot's report was written
 > to. That file is the reviewer's own report, unedited — read it before you act on the finding.
 > The structured block is the dispatcher's summary of it: direction on what to work on, and
@@ -81,7 +86,9 @@ It reads `implementer-brief.md` and then this file in full first; every paragrap
 
 > **FIX REPORT:** your report — the REPORT FILE your prompt names, opening with the summary head
 > of `implementer-brief.md` — names each finding you addressed and the executable
-> behaviours your fix changed. Each fixed finding carries its
+> behaviours your fix changed. Each finding CLASS SWEEP binds carries
+> `class-sweep: F<n> — <search command>`, then one line per hit, `<path>:<line> — fixed` or
+> `<path>:<line> — ruled out — <reason>`. Each fixed finding carries its
 > proof, each run's command and the tail of its output: the test run before the fix, the same
 > run after it, and the failure that run shows with the fix reverted — `flow-guard break-and-prove
 > [--clean <command>] <file> (--sed <expr> | --patch <patch>) -- <test-command>` mechanizes one single-file flip,
