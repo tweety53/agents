@@ -1521,13 +1521,12 @@ func bucJoinRest(lines []string, k, end int, target string) string {
 // A `cat`/`tee` target with a data extension (bucDataExts) is data even beside runner words, when
 // the rest passes the allow list dataOnly; otherwise it is judged as any other target.
 func stripDataHeredocs(command string) string {
-	// A CR makes the hook and the shell disagree on where a heredoc ends: nothing is data.
-	if strings.Contains(command, "\r") {
-		return command
-	}
 	lines := strings.Split(command, "\n")
-	if out, ok := stripReadOnlyShape(lines); ok {
-		return strings.Join(out, "\n")
+	// A CR makes the hook and the shell disagree on where a heredoc ends: no read-only shape then.
+	if !strings.Contains(command, "\r") {
+		if out, ok := stripReadOnlyShape(lines); ok {
+			return strings.Join(out, "\n")
+		}
 	}
 	var out []string
 	for k := 0; k < len(lines); {
