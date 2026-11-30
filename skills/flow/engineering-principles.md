@@ -176,7 +176,8 @@ last intent wins; a failed request reverts only its own optimistic change; and a
 state is re-read, because the write may have landed anyway. Requests can be applied in any order,
 so the client's last request may not be the server's last write.
 
-**Violation looks like:** one request fired per tap with no queue; a client-side cancel of the
+**Violation looks like:** one request fired per tap with neither a queue nor a server-checked version or
+sequence; a client-side cancel of the
 request in flight, or a sequence number the server never checks, taken as ordering, though neither
 stops the server applying the older write after the newer; an error handler that restores the value captured before the first tap, erasing a
 later tap; a timeout treated as a failure and rolled back without asking the server what it holds.
