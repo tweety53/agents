@@ -173,12 +173,27 @@ func TestEnforceAgentBaselineReadsAWorktreeNamedInPunctuation(t *testing.T) {
 		{"Explore", "explore-1 backend", "explorer", "(" + real + "-worktrees/c1)", "-key explore-1 "},
 		{"flow-high", "panel-0-primary", "panel-reviewer", "`" + real + "-worktrees/c1-r4`", "-request 4 -key panel-0-primary "},
 		{"flow-high", "panel-0-primary", "panel-reviewer", real + "-worktrees/c1-r4, read-only", "-request 4 -key panel-0-primary "},
+		// A path that ends the sentence, its own or a request's.
+		{"Explore", "explore-1 backend", "explorer", real + "-worktrees/c1.", "-request 11 -key explore-1 "},
+		{"flow-high", "panel-0-primary", "panel-reviewer", real + "-worktrees/c1-r4.", "-request 4 -key panel-0-primary "},
+		// An unroled planning agent naming only a request worktree of the change.
+		{"Explore", "explore-1 backend", "", "`" + real + "-worktrees/c1-r4`", "-request 4 -key explore-1 "},
+		// Another worktree whose name only opens with the change's: no begin.
+		{"Explore", "explore-1 backend", "explorer", "`" + real + "-worktrees/c1-other`", ""},
+		{"Explore", "explore-1 backend", "explorer", real + "-worktrees/c1.bak/", ""},
 	} {
+		prompt := "Search only under " + c.named + "\n"
+		if c.role != "" {
+			prompt = "Role: " + c.role + "\n" + prompt
+		}
 		e := &eab{env: env, payload: map[string]any{"cwd": repo, "session_id": "s1"}, sessionID: "s1", cwd: repo, typ: c.typ,
-			session: &yes, run: &yes, in: map[string]any{"model": "opus", "effort": "low", "description": c.desc},
-			prompt: "Role: " + c.role + "\nSearch only under " + c.named + ".\n"}
+			session: &yes, run: &yes, in: map[string]any{"model": "opus", "effort": "low", "description": c.desc}, prompt: prompt}
 		args, _, reason := e.beginRow()
-		if got := strings.Join(args, " ") + " "; reason != "" || !strings.Contains(got, c.want) {
+		got := strings.Join(args, " ") + " "
+		if c.want == "" && (reason != "" || args != nil) {
+			t.Errorf("%s: begin %q (deny %q), want none", c.named, got, reason)
+		}
+		if c.want != "" && (reason != "" || !strings.Contains(got, c.want)) {
 			t.Errorf("%s: begin %q (deny %q), want %q", c.named, got, reason, c.want)
 		}
 	}

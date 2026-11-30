@@ -127,10 +127,11 @@ var (
 	eabFlowEffort    = regexp.MustCompile(`^flow-(?:planner-)?([a-z]+)$`)
 )
 
-// eabPathEnd ends a worktree path a prompt names: a character no path segment carries -- a slash,
-// a space, a backtick, a quote, a bracket, a comma -- or the prompt's end. A `-` carries on, so
-// `<change>` is never read out of `<change>-r<n>`.
-const eabPathEnd = `(?:[^A-Za-z0-9._-]|$)`
+// eabPathEnd ends a worktree path a prompt names: periods ending a sentence, then a character no
+// path segment carries -- a slash, a space, a backtick, a quote, a bracket, a comma -- or the
+// prompt's end. A `-` or a period inside a name carries on, so `<change>` is never read out of
+// `<change>-other` or `<change>.bak`.
+const eabPathEnd = `(?:\.*(?:[^A-Za-z0-9._-]|$))`
 
 // eabLoopKeyPrefixes open a description naming a row the enforce-loop-dispatch hook records.
 var eabLoopKeyPrefixes = []string{"pipeline-fix-", "self-review-"}
@@ -423,7 +424,7 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 		return nil, "", ""
 	}
 	worktree := main + "-worktrees/" + change
-	ours := regexp.MustCompile(regexp.QuoteMeta(worktree) + eabPathEnd).MatchString(e.prompt)
+	ours := regexp.MustCompile(regexp.QuoteMeta(worktree) + `(?:-r\d+)?` + eabPathEnd).MatchString(e.prompt)
 	if (planning || !roled) && !ours && strings.Contains(e.prompt, main+"-worktrees/") {
 		return nil, "", ""
 	}
