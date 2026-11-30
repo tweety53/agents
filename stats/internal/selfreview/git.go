@@ -164,8 +164,10 @@ func changeBranchLog(g Runner, repo, change string) string {
 // range: its `git log -1 --stat` the first time any request lists it, and
 // `commit <sha12> — landed with Request <m>` after, so ranges that share
 // commits print each once (kan-1081 self-review, F6). A range git cannot
-// read contributes its heading alone.
-func requestsLog(g Runner, repo string, requests []records.Request) string {
+// read contributes its heading alone. A request's dispatch rows' commits
+// outside that range follow it, each read from the first of repo and siblings
+// that holds it: a request landed in another repository ends `answered`.
+func requestsLog(g Runner, repo string, requests []records.Request, dispatches []records.Dispatch, siblings ...string) string {
 	sorted := slices.Clone(requests)
 	slices.SortFunc(sorted, func(a, b records.Request) int { return a.N - b.N })
 	printedUnder := map[string]int{}
@@ -176,17 +178,40 @@ func requestsLog(g Runner, repo string, requests []records.Request) string {
 			title = "(untitled)"
 		}
 		fmt.Fprintf(&b, "### Request %d: %s — %s\n\n", r.N, title, r.State)
-		if r.Outcome != "landed" || r.BaseSHA == "" || r.CommitSHA == "" {
-			continue
-		}
-		for _, sha := range strings.Fields(trimmedOutput(g.Output(repo, "log", "--format=%H", r.BaseSHA+".."+r.CommitSHA))) {
+		show := func(repo, sha, from string) {
 			if m, ok := printedUnder[sha]; ok {
-				fmt.Fprintf(&b, "commit %s — landed with Request %d\n\n", sha[:min(12, len(sha))], m)
-				continue
+				if m != r.N {
+					fmt.Fprintf(&b, "commit %s — landed with Request %d\n\n", sha[:min(12, len(sha))], m)
+				}
+				return
 			}
 			printedUnder[sha] = r.N
 			if log := dropPNGStatLines(trimmedOutput(g.Output(repo, "log", "-1", "--stat", sha))); log != "" {
-				b.WriteString(log + "\n\n")
+				b.WriteString(from + log + "\n\n")
+			}
+		}
+		if r.Outcome == "landed" && r.BaseSHA != "" && r.CommitSHA != "" {
+			for _, sha := range strings.Fields(trimmedOutput(g.Output(repo, "log", "--format=%H", r.BaseSHA+".."+r.CommitSHA))) {
+				show(repo, sha, "")
+			}
+		}
+		for _, d := range dispatches {
+			if d.Request == nil || *d.Request != r.N || d.CommitSHA == "" {
+				continue
+			}
+			if m, ok := printedUnder[d.CommitSHA]; ok && m == r.N {
+				continue
+			}
+			for i, in := range append([]string{repo}, siblings...) {
+				if _, err := g.Output(in, "cat-file", "-e", d.CommitSHA+"^{commit}"); err != nil {
+					continue
+				}
+				from := ""
+				if i > 0 {
+					from = "repository " + filepath.Base(in) + "\n"
+				}
+				show(in, d.CommitSHA, from)
+				break
 			}
 		}
 	}
@@ -434,7 +459,7 @@ var changeFiles = []string{"tasks.md", "design.md", "narrative.md", "visual-veri
 // bundle's notes when non-empty: a source reported skipped that the tree
 // holds then reads as a daemon older than the source, never as an absence
 // (KAN-771).
-func Bundle(change string, run records.Run, summary string, summaryFound bool, panelRan bool, build string, repos []string, requests []records.Request, g Runner) (string, error) {
+func Bundle(change string, run records.Run, summary string, summaryFound bool, panelRan bool, build string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
 	if !records.ValidChangeName(change) {
 		return "", fmt.Errorf("change name %q is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
 	}
@@ -508,7 +533,7 @@ func Bundle(change string, run records.Run, summary string, summaryFound bool, p
 	gitLog := ""
 	if len(requests) > 0 {
 		if mainRepo := firstReadableRepo(g, repos); mainRepo != "" {
-			gitLog = requestsLog(g, mainRepo, requests)
+			gitLog = requestsLog(g, mainRepo, requests, run.Dispatches, siblings...)
 		}
 	} else if repo != "" {
 		gitLog = strings.TrimSpace(finishLog(g, repo, change) + "\n\n" + peerLogs(g, repo, change))

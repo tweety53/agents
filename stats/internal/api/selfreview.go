@@ -38,6 +38,8 @@ type selfreviewStore interface {
 	// names loudly when the run holds no dispatch rows (KAN-621).
 	StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error)
 
+	// ProjectRoots names the repositories a request's commit is looked up in.
+	ProjectRoots(ctx context.Context) ([]store.ProjectRoot, error)
 	// ListRequests is a /flow-interactive session's requests (KAN-1061),
 	// the bundle's git-log source for a change that has any.
 	ListRequests(ctx context.Context, projectKey, change string) ([]records.Request, error)
@@ -158,7 +160,19 @@ func (h *selfreviewHandler) bundle(w http.ResponseWriter, r *http.Request) {
 		}
 		requests = nil
 	}
-	bundle, err := selfreview.Bundle(change, rec, summary, summaryFound, panelRan, h.build, []string{repo}, requests, git)
+	// A request's commit may sit in another registered repository; without the
+	// roots the bundle still serves repo's own.
+	var siblings []string
+	if len(requests) > 0 {
+		roots, err := h.store.ProjectRoots(r.Context())
+		if err != nil && h.logger != nil {
+			h.logger.Warn("api: self-review bundle: list project roots failed", "error", err)
+		}
+		for _, root := range roots {
+			siblings = append(siblings, root.MainCheckoutPath)
+		}
+	}
+	bundle, err := selfreview.Bundle(change, rec, summary, summaryFound, panelRan, h.build, []string{repo}, requests, git, siblings...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

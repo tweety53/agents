@@ -841,7 +841,7 @@ func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 		{N: 1, Title: "First", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
 		{N: 2, Title: "Second", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
 		{N: 3, Title: "", Outcome: "landed", State: "landed", BaseSHA: c2, CommitSHA: c3},
-	})
+	}, nil)
 	two := strings.Index(log, "### Request 2: Second — landed")
 	three := strings.Index(log, "### Request 3: (untitled) — landed")
 	if !strings.HasPrefix(log, "### Request 1: First — landed") || two < 0 || three < two {
@@ -860,6 +860,21 @@ func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 	}
 	if !strings.Contains(log[three:], "commit "+c3) {
 		t.Errorf("request 3 lacks its own commit %s:\n%s", c3, log)
+	}
+}
+
+// A request landed in another repository ends `answered`; its dispatch row's commit is still
+// listed, read from the sibling that holds it.
+func TestRequestsLogReadsASiblingRepositorysCommit(t *testing.T) {
+	t.Parallel()
+	repo, other := gitRepo(t), gitRepo(t)
+	commitAll(t, repo, "base.go", "package main\n", "chore: base")
+	sha := commitAll(t, other, "o.go", "package other\n", "feat(o): landed elsewhere")
+	n := 1
+	log := requestsLog(ExecRunner{}, repo, []records.Request{{N: 1, Title: "T", Outcome: "answered", State: "answered"}},
+		[]records.Dispatch{{Request: &n, CommitSHA: sha}, {Request: &n, CommitSHA: sha}}, other)
+	if got := strings.Count(log, "commit "+sha); got != 1 || !strings.Contains(log, "feat(o): landed elsewhere") {
+		t.Errorf("sibling commit printed %d times:\n%s", got, log)
 	}
 }
 
