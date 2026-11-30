@@ -479,32 +479,58 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 				}
 			}
 			newest, newestAt := "", int64(-1)
+			var coded [][2]string // the ranges carrying a code commit
 			for _, r := range ranges {
-				leaf := core.SpecRootLeaf(r[0], io.Discard)
-				out, ok := core.Capture(core.EnvGit(env)("-C", r[0], "log", "--no-merges", "--format=%h %at %(trailers:key=Flow-Key,valueonly,separator=%x20)", r[1]+"..HEAD", "--", ".", ":(exclude)"+leaf+"/changes/"))
+				commits, ok := uwCodeCommits(env, r[0], r[1], verifierKeys)
 				if !ok {
 					fmt.Fprintf(stderr, "%scannot read the commits of %s..HEAD in %s — cannot determine anything\n", uwPrefix, r[1], r[0])
 					core.Reason(env, "cannot-read-the-commits")
 					return 2
 				}
-				for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-					sha, rest, _ := strings.Cut(l, " ")
-					at, flowKey, _ := strings.Cut(rest, " ")
-					// Run 1's reshaped implementation commit carries a fresh author
-					// date; it reshapes verified code and is not new code. The
-					// pipeline's visual-verify record commit carries a capture's
-					// records and screenshots, never code.
-					if strings.Contains(flowKey, "flow.commit-two") || strings.Contains(flowKey, "flow.visual-verify") || verifierKeys[strings.TrimSpace(flowKey)] {
-						continue
-					}
-					if n, err := strconv.ParseInt(at, 10, 64); err == nil && n > newestAt {
-						newest, newestAt = sha, n
+				if len(commits) > 0 {
+					coded = append(coded, r)
+				}
+				for _, c := range commits {
+					if c.at > newestAt {
+						newest, newestAt = c.sha, c.at
 					}
 				}
 			}
 			if newest != "" && newestAt > lastVerify {
 				core.Reason(env, "no-inline-verify")
 				reasons = append(reasons, "no completed inline verify row since "+newest+" — run Inline verify (skills/flow/verify-and-handoff.md) and record its row before landing — a re-run after a new commit takes a fresh `verify-<k>` key (the store keeps a reused key's first start)")
+			}
+
+			// SIGNAL EIGHT — a live check that does not describe this code
+			// (kan-1163 self-review, finding 2499). Where the plan's design.md
+			// carries a runnable `## Live check` (vcLiveCheck, verify-change's
+			// own test), live-verification.md beside it must record a
+			// `HEAD: <sha>` line per worktree the check ran on, and every
+			// range carrying a code commit must have one recorded sha after
+			// which it carries none — the same code-commit filter as signal
+			// seven, so a commit touching only the change directory, run 1's
+			// reshape or a capture commit never stales the check. An absent
+			// file, a missing line, or a sha this worktree cannot resolve is
+			// stale.
+			if planRC == 0 && vcLiveCheck(planDir+"/design.md") {
+				heads := uwLiveHeads(planDir + "/live-verification.md")
+				var stale []string
+				for _, r := range coded {
+					fresh := false
+					for _, h := range heads {
+						if after, ok := uwCodeCommits(env, r[0], h, verifierKeys); ok && len(after) == 0 {
+							fresh = true
+							break
+						}
+					}
+					if !fresh {
+						stale = append(stale, r[0])
+					}
+				}
+				if len(stale) > 0 {
+					core.Reason(env, "stale-live-check")
+					reasons = append(reasons, "no live check recorded at the code of "+strings.Join(stale, ", ")+" — run **Live check** (skills/flow/live-check.md) again and write each worktree's `HEAD: <sha>` line to "+planDir+"/live-verification.md")
+				}
 			}
 		}
 	}
@@ -532,6 +558,72 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintln(stdout, verdict)
 	return 0
+}
+
+// uwCommit is one code commit: its short sha and author time.
+type uwCommit struct {
+	sha string
+	at  int64
+}
+
+// uwCodeCommits is the commits of <from>..HEAD in wt that carry code: every
+// commit touching a path outside `<spec root>/changes/`, less run 1's
+// reshaped `Flow-Key: flow.commit-two` commit, the pipeline's
+// `Flow-Key: flow.visual-verify` record commit and a visual verifier's
+// capture commit, its Flow-Key in verifierKeys. False when git cannot read
+// the range.
+func uwCodeCommits(env core.Env, wt, from string, verifierKeys map[string]bool) ([]uwCommit, bool) {
+	leaf := core.SpecRootLeaf(wt, io.Discard)
+	out, ok := core.Capture(core.EnvGit(env)("-C", wt, "log", "--no-merges", "--format=%h %at %(trailers:key=Flow-Key,valueonly,separator=%x20)", from+"..HEAD", "--", ".", ":(exclude)"+leaf+"/changes/"))
+	if !ok {
+		return nil, false
+	}
+	var commits []uwCommit
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		sha, rest, _ := strings.Cut(l, " ")
+		at, flowKey, _ := strings.Cut(rest, " ")
+		// Run 1's reshaped implementation commit carries a fresh author
+		// date; it reshapes verified code and is not new code. The
+		// pipeline's visual-verify record commit carries a capture's
+		// records and screenshots, never code.
+		if strings.Contains(flowKey, "flow.commit-two") || strings.Contains(flowKey, "flow.visual-verify") || verifierKeys[strings.TrimSpace(flowKey)] {
+			continue
+		}
+		if n, err := strconv.ParseInt(at, 10, 64); err == nil {
+			commits = append(commits, uwCommit{sha, n})
+		}
+	}
+	return commits, true
+}
+
+// uwLiveHeads is the sha of every column-0 `HEAD: <sha>` line of
+// live-verification.md; none for a file that cannot be read.
+func uwLiveHeads(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var heads []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if sha, ok := strings.CutPrefix(l, "HEAD: "); ok && uwIsSha(strings.TrimSpace(sha)) {
+			heads = append(heads, strings.TrimSpace(sha))
+		}
+	}
+	return heads
+}
+
+// uwIsSha is whether s is 7 to 40 lowercase hex digits — never an argument
+// git would read as an option.
+func uwIsSha(s string) bool {
+	if len(s) < 7 || len(s) > 40 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // uwDerivedRange is `<worktree>=<merge-base>` for a call that passed no

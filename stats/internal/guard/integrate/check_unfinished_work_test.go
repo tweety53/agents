@@ -907,3 +907,54 @@ func TestUnfinishedWorkSkipsVisualVerifierCommit(t *testing.T) {
 		t.Errorf("visual-verify fix commit: rc=%d out=%q err=%q; want OUTSTANDING: naming no completed inline verify row since", r.rc, r.out, r.err)
 	}
 }
+
+// TestCheckUnfinishedWorkStaleLiveCheck pins finding 2499 (kan-1163
+// self-review): where design.md carries a runnable `## Live check`, a
+// live-verification.md that is absent, or whose `HEAD:` line predates a code
+// commit, holds the change open; a commit touching only the change directory
+// after the check does not, and a no-runtime section asks for no record.
+func TestCheckUnfinishedWorkStaleLiveCheck(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	const runnable = "## Live check\n\nOpen the members page and read the mark.\n"
+	for _, tc := range []struct {
+		name, design, head string
+		changeOnly         bool
+		want               string
+	}{
+		{"absent", runnable, "", false, "no live check recorded"},
+		{"stale", runnable, "before", false, "no live check recorded"},
+		{"fresh", runnable, "head", false, "CLEAR:"},
+		{"change-directory commit after", runnable, "head", true, "CLEAR:"},
+		{"unresolvable sha", runnable, "-option", false, "no live check recorded"},
+		{"no-runtime section", "## Live check\n\nNone — a docs change.\n", "", false, "CLEAR:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newUW(t)
+			guardtest.FixtureRepo(t, f.wt, guardtest.RepoShape{Commit: "base"})
+			base := guardtest.GitC(t, f.wt, "rev-parse", "HEAD")
+			guardtest.WriteFile(t, f.wt+"/src/a.go", "x\n")
+			guardtest.GitRun(t, f.wt, "add", "src/a.go")
+			guardtest.GitRun(t, f.wt, "commit", "-q", "--date=2026-01-01T10:00:00Z", "-m", "fix: first")
+			before := guardtest.GitC(t, f.wt, "rev-parse", "HEAD")
+			guardtest.WriteFile(t, f.wt+"/src/a.go", "y\n")
+			guardtest.GitRun(t, f.wt, "commit", "-q", "-a", "--date=2026-01-01T11:00:00Z", "-m", "fix: behaviour change")
+			head := guardtest.GitC(t, f.wt, "rev-parse", "HEAD")
+			if tc.changeOnly {
+				guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/notes.md", "n\n")
+				guardtest.GitRun(t, f.wt, "add", "-f", "spectre/changes/demo/notes.md")
+				guardtest.GitRun(t, f.wt, "commit", "-q", "--date=2026-01-01T11:30:00Z", "-m", "docs: notes")
+			}
+			guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/design.md", tc.design)
+			if sha := map[string]string{"before": before, "head": head, "-option": "-option"}[tc.head]; sha != "" {
+				guardtest.WriteFile(t, f.wt+"/spectre/changes/demo/live-verification.md", "# Live verification\n\nHEAD: "+sha+"\n\nmatched\n")
+			}
+			f.setFile(t, "dispatches.json", `[{"seq":9,"key":"verify","role":"verifier","outcome":"completed","startedAt":"2026-01-01T12:00:00Z"}]`+"\n")
+			f.setFile(t, "passes.json", `[{"id":1,"round":0,"note":"roster: full"}]`+"\n")
+			if r := f.run(t, f.wt, "demo", "", f.wt+"="+base); r.rc != 0 || !strings.Contains(r.out, tc.want) {
+				t.Errorf("rc=%d out=%q err=%q, want %q", r.rc, r.out, r.err, tc.want)
+			}
+		})
+	}
+}

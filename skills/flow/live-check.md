@@ -10,7 +10,12 @@ never while either still runs — with the parent's own Bash calls: when the sta
 (`skills/flow/implement.md`) does; then exercise what the section names — a proxy (an earlier capture, a neighbouring check) never stands for an item the section names unless that item is infeasible in this environment, and an unexercised item is exercised before the stage ends — and write each
 before/after figure, beside the failure look the section states, to `live-verification.md` in
 the change's directory (**A change's directory**, `skills/flow-contracts/pipeline.md`), a
-gitignored planning path written on disk and nothing else. **A before figure is measured from a
+gitignored planning path written on disk and nothing else. **The record carries one column-0
+`HEAD: <sha>` line per worktree of the resolved set, its `git -C <worktree> rev-parse HEAD` when
+the check ran**, overwriting any earlier record: `flow-guard check-unfinished-work` holds the
+change open while a worktree carries a code commit after every recorded sha — a commit touching
+only the change's directory, or a capture or reshape commit, never counts — so a re-verify after
+new code runs this check again. **A before figure is measured from a
 detached worktree at the merge base** — `git -C <worktree> worktree add --detach
 <project>-worktrees/<name>-before <merge-base>` (`<project>` absolute, **Git boundaries**,
 `skills/flow-contracts/git-boundaries.md`), the base's stack run from there, then stopped, and the worktree
