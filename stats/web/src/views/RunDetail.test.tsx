@@ -1291,6 +1291,17 @@ describe("the reworked run view (kan-1048)", () => {
     expect(panel.nextElementSibling).toBe(screen.getByRole("region", { name: "Timeline" }));
   });
 
+  it("run detail names the Decisions card's model aliases by the version the change's dispatches name", async () => {
+    decisionsMock.mockResolvedValueOnce([{ decision: { fixer: { model: "opus", effort: "low", reason: "r" }, groups: [{ tasks: ["1"], reason: "g" }] } }]);
+    runRecordMock.mockResolvedValueOnce({
+      dispatches: [{ id: 1, agentId: "a1", role: "implementer", key: "task-1-implementer", model: "opus", effort: "low", metrics: { modelVersion: "claude-opus-5-5" }, startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:10:00Z", outcome: "completed" }],
+    });
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const panel = await screen.findByRole("region", { name: "Decisions" });
+    await waitFor(() => expect(panel).toHaveTextContent("Task 1opus 5.5 · low"));
+    expect(panel).toHaveTextContent("Fixeropus 5.5 · low");
+  });
+
   it("run detail names a running subagent's model alias by the version the change's dispatches name", async () => {
     const aliased = { ...boardRow, activity: "working", subagents: [{ role: "explorer", key: "explore-2", model: "opus", effort: "low", startedAt: "2026-01-01T02:58:00Z" }] };
     runRecordMock.mockResolvedValueOnce({

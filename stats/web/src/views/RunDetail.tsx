@@ -1339,7 +1339,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
 
               {!interactive && (
                 <>
-                  {decision && <DecisionsPanel decision={decision} dispatches={dispatches} confidence={confidence} />}
+                  {decision && <DecisionsPanel decision={decision} dispatches={dispatches} confidence={confidence} versionOf={versionOf} />}
                   {timelinePanel}
                   {stageRunsPanel}
                 </>

@@ -159,6 +159,18 @@ describe("DecisionsPanel with a plan-check decision", () => {
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Tasks 3, 4sonnet · lowg", "Tasks 1, 2not run yeth"]);
   });
 
+  it("resolves every pair of a line, and leaves \"not run yet\" alone", () => {
+    const run = (key: string, model: string) => ({ id: 1, key, role: "x", model, effort: "high", startedAt: "2026-01-01T00:00:00Z" });
+    render(
+      <DecisionsPanel
+        decision={{ panel: [{ slots: ["primary", "mutation"], reason: "a" }, { slots: ["performance"], reason: "b" }] }}
+        dispatches={[run("panel-0-primary", "opus"), run("panel-0-mutation", "sonnet")]}
+        versionOf={(m) => `${m} 9`}
+      />,
+    );
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Review: primary, mutationopus 9 · high / sonnet 9 · higha", "Review: performancenot run yetb"]);
+  });
+
   it("a review slot dispatched per repository shows its pair", () => {
     const run = (key: string, model: string) => ({ id: 1, key, role: "x", model, effort: "high", startedAt: "2026-01-01T00:00:00Z" });
     render(

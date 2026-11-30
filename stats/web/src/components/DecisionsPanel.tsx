@@ -113,8 +113,11 @@ function lines(d: Decision, dispatches: RecordDispatch[], confidence: Confidence
   ];
 }
 
+/** Each model of a line's "model · effort / model · effort" as `versionOf` names it; "not run yet" matches nothing. */
+const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ |$)/g, (_, sep, model) => sep + versionOf(model));
+
 /** `confidence` is the change's estimates (KAN-1130): a group that filed one shows its percentage beside its pair. */
-export function DecisionsPanel({ decision, dispatches = [], confidence = [] }: { decision: Decision; dispatches?: RecordDispatch[]; confidence?: ConfidenceRow[] }) {
+export function DecisionsPanel({ decision, dispatches = [], confidence = [], versionOf = (m) => m }: { decision: Decision; dispatches?: RecordDispatch[]; confidence?: ConfidenceRow[]; versionOf?: (model: string) => string }) {
   return (
     <section className="lb-panel" aria-label="Decisions">
       <div className="lb-panel-h">
@@ -127,7 +130,7 @@ export function DecisionsPanel({ decision, dispatches = [], confidence = [] }: {
             <span className="lb-decision-head">
               <span className="lb-n">{l.role}</span>
               <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>
-                {l.model}
+                {versioned(l.model, versionOf)}
                 {l.pct !== undefined && (
                   <>
                     {" · "}
