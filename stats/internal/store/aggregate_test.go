@@ -3059,6 +3059,67 @@ func TestLiveStateBoardListsARequestDispatchOfAnEndedStage(t *testing.T) {
 	}
 }
 
+// TestLiveStateBoardListsAResumedAgent: an agent resumed by SendMessage after
+// its row was ended writes its transcript again, harvested well past that end,
+// so it is back in the Agents running list; a harvest within the margin of the
+// end is only the end's own last lines, and once it stops again the end moves
+// past the harvest and it leaves the list.
+func TestLiveStateBoardListsAResumedAgent(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-board-resumed-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	n := 5
+	if _, err := st.BeginRequest(ctx, projectKey, "kan-1", records.RequestBegin{N: n, Title: "t"}); err != nil {
+		t.Fatalf("BeginRequest: %v", err)
+	}
+	agent := fmt.Sprintf("a%016x", time.Now().UnixNano())
+	d := baseDispatch("operator-asked", "opus")
+	d.Key, d.SessionToken, d.Request, d.StartedAt = "operator-2", "tok-resumed", &n, time.Now().Add(-time.Hour)
+	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", d); err != nil {
+		t.Fatalf("RecordDispatch: %v", err)
+	}
+	end := func(at time.Time) {
+		t.Helper()
+		if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+			SessionToken: "tok-resumed", Key: "operator-2", Outcome: "completed", AgentID: agent, EndedAt: at,
+		}); err != nil {
+			t.Fatalf("EndDispatch: %v", err)
+		}
+	}
+	harvest := func(offset int64) {
+		t.Helper()
+		if _, err := st.CommitHarvestBatch(ctx, "/p/"+projectKey+"/subagents/agent-"+agent+".jsonl", offset-10, offset > 10, offset, nil); err != nil {
+			t.Fatalf("CommitHarvestBatch: %v", err)
+		}
+	}
+	subagents := func() []store.ActiveDispatch {
+		t.Helper()
+		rows, err := st.LiveStateBoard(ctx, store.Period{
+			From: time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
+			To:   time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC),
+		}, &projectKey, nil)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("LiveStateBoard = %v, %v; want one row", rows, err)
+		}
+		return rows[0].Subagents
+	}
+	end(time.Now().Add(-30 * time.Minute))
+	if got := subagents(); len(got) != 0 {
+		t.Errorf("Subagents of the ended row = %+v, want none", got)
+	}
+	harvest(10)
+	if got := subagents(); len(got) != 1 || got[0].Key == nil || *got[0].Key != "operator-2" {
+		t.Errorf("Subagents of the resumed agent = %+v, want operator-2", got)
+	}
+	end(time.Now())
+	harvest(20)
+	if got := subagents(); len(got) != 0 {
+		t.Errorf("Subagents after the resumed agent stopped again, its last lines harvested = %+v, want none", got)
+	}
+}
+
 // TestDailyCostsBucketsFromTheCallersMidnight: the day is the 24 hours from
 // period.From (a client-local midnight, here UTC+3's), so a run at 23:30
 // local is in its day and one at 00:10 local the next; a day with no run is
