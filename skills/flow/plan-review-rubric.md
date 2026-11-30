@@ -2,7 +2,7 @@
 
 The lenses the plan reviewer (`skills/flow/plan-check-prompt.md`) applies to a change's
 `proposal.md`, `design.md` and `tasks.md` before implementation. The reader is the dispatched
-reviewer. Adapted from the review standards and reviewer personas of the Elephant-Goldfish Model,
+reviewer, and the planner for the lenses `skills/flow/brainstorm-planner.md` section D names. Adapted from the review standards and reviewer personas of the Elephant-Goldfish Model,
 <https://github.com/google/elephant-goldfish-model> (Apache-2.0) — adapted, not vendored: where
 flow already owns a rule, a lens cites it and adds only the reviewer's question.
 
