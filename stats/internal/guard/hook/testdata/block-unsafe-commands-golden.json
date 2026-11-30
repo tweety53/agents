@@ -711,7 +711,7 @@
     "exit": 0
   },
   "ANSI-quoted backtick after a data heredoc": {
-    "stdout": "",
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: {ROOT}/main is the main checkout of main, and it is on `main`, the default branch. Agents never edit, stage, commit, stash or reset there — it is the landing target every pipeline run pushes to, and anything left behind becomes residue no later session owns.\\n\\nWork in a worktree on a branch of its own instead:\\n\\n  git -C {ROOT}/main worktree add {ROOT}/main-worktrees/\u003cchange\u003e -b \u003cchange\u003e origin/main\\n\\nthen edit, commit and push there, and land with a push of `\u003cchange\u003e:main` or a pull request. To bring this checkout up to date afterwards, `git -C {ROOT}/main pull --ff-only` is allowed. Reads are always allowed. If the user themselves must act here, hand them the exact command to run with the `!` prefix.\\n\\nThis command reads as writing {ROOT}/main/b. A heredoc body the hook could not read as data is scanned as shell — an `export`, a `NAME=value` prefix or a code-running word elsewhere in the command keeps it scanned. Write the file with the Write tool, or run the heredoc as a command of its own.\"}}",
     "stderr": "",
     "exit": 0
   },
@@ -2018,7 +2018,7 @@
     "exit": 0
   },
   "heredoc then $'...' ANSI": {
-    "stdout": "",
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: {ROOT}/main is the main checkout of main, and it is on `main`, the default branch. Agents never edit, stage, commit, stash or reset there — it is the landing target every pipeline run pushes to, and anything left behind becomes residue no later session owns.\\n\\nWork in a worktree on a branch of its own instead:\\n\\n  git -C {ROOT}/main worktree add {ROOT}/main-worktrees/\u003cchange\u003e -b \u003cchange\u003e origin/main\\n\\nthen edit, commit and push there, and land with a push of `\u003cchange\u003e:main` or a pull request. To bring this checkout up to date afterwards, `git -C {ROOT}/main pull --ff-only` is allowed. Reads are always allowed. If the user themselves must act here, hand them the exact command to run with the `!` prefix.\\n\\nThis command reads as writing {ROOT}/main/f.txt. A heredoc body the hook could not read as data is scanned as shell — an `export`, a `NAME=value` prefix or a code-running word elsewhere in the command keeps it scanned. Write the file with the Write tool, or run the heredoc as a command of its own.\"}}",
     "stderr": "",
     "exit": 0
   },

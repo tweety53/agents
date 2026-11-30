@@ -98,6 +98,8 @@ func TestHookBlockUnsafeCommandsStashInHeredocData(t *testing.T) {
 		{"heredoc piped into bash", "cat <<'EOF' | bash\ngit stash pop\nEOF", true},
 		{"heredoc fed to bash", "bash <<'EOF'\ngit stash pop\nEOF", true},
 		{"stash pop as a command", "git stash pop", true},
+		{"stash pop after a quoted opener", "cat {ROOT}/a.md \"<<'A'\" > {ROOT}/x.md\ngit stash pop\nA", true},
+		{"stash pop after a CR line the shell does not end on", "cat > {ROOT}/x.md <<'EOF'\nEOF\r\ncat > {ROOT}/y.md <<'Z'\nEOF\ngit stash pop\nZ", true},
 	} {
 		got := bucRunGo(bucExpand(bucPayload("Bash", map[string]any{"command": c.command}, "{WT}"), root), root, env)
 		if (got.Stdout != "") != c.denied {

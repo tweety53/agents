@@ -458,27 +458,24 @@ func bareCat(command string) bool {
 }
 
 // bareCatText is command with what no shell reads as a command blanked: every heredoc body
-// (bucFindOpener, bucHeredocEnd) — save the `$(...)` and backtick spans an unquoted one runs
-// (substSpans), or the whole body when those cannot be read — and every quoted span, its newlines
-// included, save the `$(...)` and backtick spans inside double quotes. A blanked character is an
-// `x`, never a space, so a quoted target (`cat > "f"`) stays one word. A backtick span reads as
-// `( … )`, so a `cat > f` it runs is a command start and end. A `bash -c '…'` string is quoted
-// text, as it is to every other rule of this hook.
+// (bucHeredocs: none when the command is outside its strict shape) — save the `$(...)` and
+// backtick spans an unquoted one runs (substSpans), or the whole body when those cannot be read —
+// and every quoted span, its newlines included, save the `$(...)` and backtick spans inside
+// double quotes. A blanked character is an `x`, never a space, so a quoted target (`cat > "f"`)
+// stays one word. A backtick span reads as `( … )`, so a `cat > f` it runs is a command start and
+// end. A `bash -c '…'` string is quoted text, as it is to every other rule of this hook.
 func bareCatText(command string) string {
 	lines := strings.Split(command, "\n")
+	docs, _ := bucHeredocs(lines)
 	var kept []string
 	for k := 0; k < len(lines); {
-		line := lines[k]
-		kept = append(kept, line)
+		kept = append(kept, lines[k])
+		d, ok := docs[k]
 		k++
-		o, ok := bucFindOpener(line)
 		if !ok {
 			continue
 		}
-		end := bucHeredocEnd(lines, k, o.delim, o.tabs)
-		if end < 0 {
-			continue
-		}
+		o, end := d.o, d.end
 		if o.unquoted {
 			body := strings.Join(lines[k:end], "\n")
 			if spans, ok := substSpans(strings.ReplaceAll(body, "\\`", "")); ok {
@@ -1347,15 +1344,16 @@ func bucSplitRedirect(word string) []string {
 	return []string{word}
 }
 
-// bucHeredocEnd is the index of the line closing a heredoc opened before lines[k], -1 when none:
-// a line equal to delim, a trailing `\r` tolerated, leading tabs too after `<<-`.
-func bucHeredocEnd(lines []string, k int, delim string, tabs bool) int {
+// bucHeredocEnd is the index of the line closing heredoc o opened before lines[k], -1 when none:
+// a line equal to its delimiter, leading tabs tolerated after `<<-`. Its callers read no command
+// holding a CR (bucHeredocs).
+func bucHeredocEnd(lines []string, k int, o bucOpener) int {
 	for j := k; j < len(lines); j++ {
 		l := lines[j]
-		if tabs {
+		if o.tabs {
 			l = strings.TrimLeft(l, "\t")
 		}
-		if strings.TrimRight(l, "\r") == delim {
+		if l == o.delim {
 			return j
 		}
 	}
@@ -1369,6 +1367,120 @@ type bucOpener struct {
 	unquoted   bool
 	tabs       bool
 	start, end int
+}
+
+// bucDoc is a heredoc of a command in the strict shape: its opener and the line its body ends on.
+type bucDoc struct {
+	o   bucOpener
+	end int
+}
+
+var (
+	// bucPlainOpenerRE is the one opener the strict shape admits, read from its `<<`: `<<` or `<<-`,
+	// then a delimiter word that is bare or wholly inside one pair of quotes, then nothing glued on.
+	bucPlainOpenerRE = regexp.MustCompile(`^<<-?[ \t]*(?:'[A-Za-z_][A-Za-z0-9_]*'|"[A-Za-z_][A-Za-z0-9_]*"|[A-Za-z_][A-Za-z0-9_]*)(?:[ \t;&|)>]|$)`)
+	// bucPlainSpanRE is a `$(…)`, `${NAME}` or backtick span with no quote, escape, nested span or
+	// `<` in it: its text cannot change the quoting around it.
+	bucPlainSpanRE = regexp.MustCompile("^(?:\\$\\([^'\"`\\\\(){}<#]*\\)|\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}|`[^'\"`\\\\(){}<#]*`)")
+)
+
+// bucHeredocs is the heredocs of lines keyed by their opener line, ok false unless the whole
+// command is in the one shape whose heredocs the hook reads exactly as bash and zsh do. In it every
+// `<<` outside a body is a bucPlainOpenerRE opener after a blank, the only `<<` of its line, outside
+// any quote, span or comment, on a line that ends outside a quote and is not continued, and its
+// body ends on a line equal to the delimiter (after leading tabs, for `<<-`). The quoting it
+// follows holds no `$'…'`, `$"…"`, `$[…]`, `((…))`, CR, or span other than a bucPlainSpanRE one;
+// no line ends in `<\`, which a continuation joins into a `<<`; and no unquoted body has a line
+// ending in `\`, which joins its next line and may hide the delimiter. A `#` starts a comment only
+// where the shell surely starts one — at the start of a line no `\` continues, or after a blank or
+// `;&|` it splits words on — is a word byte after one, and is doubt anywhere else (after an escaped
+// byte, a span, a paren or a redirect). Anything else is the hook unable to tell a body from a
+// command — a reason to drop nothing, never to guess.
+func bucHeredocs(lines []string) (map[int]bucDoc, bool) {
+	docs := map[int]bucDoc{}
+	var quote byte // 0, '\'' or '"', carried across lines
+	cont := false  // the previous line ended in a `\` outside single quotes: this line continues it
+	for k := 0; k < len(lines); k++ {
+		line := lines[k]
+		at := strings.Index(line, "<<")
+		if strings.Contains(line, "\r") || strings.HasSuffix(line, `<\`) || strings.Count(line, "<<") > 1 {
+			return nil, false
+		}
+		opens := false
+		// What the byte before i was, outside quotes: 's' a blank or `;&|` the shell surely splits
+		// words on (or the start of a line no `\` continues), 'w' a plain word byte, '?' anything else
+		// — an escaped byte, a span's end, a paren or a redirect — after which a `#` may or may not
+		// start a comment.
+		prev := byte('s')
+		if cont {
+			prev = '?'
+		}
+		cont = false
+	scan:
+		for i := 0; i < len(line); i++ {
+			c, kind := line[i], byte('w')
+			if i == at {
+				if quote != 0 || i == 0 || line[i-1] != ' ' && line[i-1] != '\t' || !bucPlainOpenerRE.MatchString(line[i:]) {
+					return nil, false
+				}
+				opens = true
+				i++
+				prev = '?'
+				continue
+			}
+			switch {
+			case quote == '\'':
+				if c == '\'' {
+					quote = 0
+				}
+			case c == '\\':
+				i++ // `\"` and `\\` inside double quotes too
+				cont, kind = i == len(line), '?'
+			case quote == '"' && c == '"':
+				quote = 0
+			case c == '$' && strings.HasPrefix(line[i+1:], "["):
+				return nil, false
+			case c == '$' && (strings.HasPrefix(line[i+1:], "(") || strings.HasPrefix(line[i+1:], "{")) || c == '`':
+				// A `case` pattern's `)` ends no `$(`: what follows it may still be inside one.
+				m := bucPlainSpanRE.FindString(line[i:])
+				if m == "" || strings.Contains(m, "case") {
+					return nil, false
+				}
+				i += len(m) - 1
+				kind = '?'
+			case quote == '"':
+			case c == '\'' || c == '"':
+				quote = c
+			case c == '$' && (strings.HasPrefix(line[i+1:], "'") || strings.HasPrefix(line[i+1:], `"`)),
+				c == '(' && strings.HasPrefix(line[i+1:], "("):
+				return nil, false
+			case c == '#' && prev == 's':
+				break scan
+			case c == '#' && prev == '?':
+				return nil, false
+			case c == ' ' || c == '\t' || c == ';' || c == '|' || c == '&' && prev != '?':
+				kind = 's'
+			case strings.IndexByte("&()<>", c) >= 0:
+				kind = '?'
+			}
+			prev = kind
+		}
+		if at >= 0 && !opens {
+			return nil, false // a `<<` the scan never reached: escaped, or in a comment
+		}
+		if !opens {
+			continue
+		}
+		o, _ := bucFindOpener(line)
+		end := bucHeredocEnd(lines, k+1, o)
+		if quote != 0 || strings.HasSuffix(line, `\`) || end < 0 ||
+			o.unquoted && slices.ContainsFunc(lines[k+1:end], func(l string) bool { return strings.HasSuffix(l, `\`) }) {
+			return nil, false
+		}
+		docs[k] = bucDoc{o: o, end: end}
+		k = end
+	}
+	return docs, true
 }
 
 func bucFindOpener(line string) (bucOpener, bool) {
@@ -1395,34 +1507,30 @@ func bucRunsSubst(body string) bool {
 	return strings.Contains(body, "$(") || strings.Contains(body, "`")
 }
 
-// dropDataBodies is lines with the body of every heredoc whose text the shell runs nothing of
-// removed — a quoted delimiter's, or an unquoted one holding no `$(` or backtick — keeping its
-// opener and delimiter lines, so a `bash <<'E'` opener still reads as a runner. stripDataHeredocs
-// judges one body's rest through this: another heredoc's prose (a lone `.`, an unpaired backtick)
-// is no command of the rest. A body naming target is kept: it may be a script, or a list, that
-// runs the target.
-func dropDataBodies(lines []string, target string) []string {
+// dropDataBodies is lines[from:to] with the body of every heredoc (docs) whose text the shell runs
+// nothing of removed — a quoted delimiter's, or an unquoted one holding no `$(` or backtick —
+// keeping its opener and delimiter lines, so a `bash <<'E'` opener still reads as a runner.
+// bucBodyFate judges one body's rest through this: another heredoc's prose (a lone `.`, an
+// unpaired backtick) is no command of the rest. A body naming target is kept: it may be a script,
+// or a list, that runs the target. The heredoc whose body runs to or past to is the one being
+// judged; nothing after its opener belongs to the rest.
+func dropDataBodies(lines []string, docs map[int]bucDoc, from, to int, target string) []string {
 	var out []string
-	var kept []int
-	for k := 0; k < len(lines); {
-		line := lines[k]
-		out = append(out, line)
-		k++
-		o, ok := bucFindOpener(line)
+	for k := from; k < to; k++ {
+		out = append(out, lines[k])
+		d, ok := docs[k]
 		if !ok {
 			continue
 		}
-		end := bucHeredocEnd(lines, k, o.delim, o.tabs)
-		if end < 0 {
-			continue
+		if d.end >= to {
+			break
 		}
-		body := strings.Join(lines[k:end], "\n")
-		if target != "" && strings.Contains(body, target) || o.unquoted && bucRunsSubst(body) || bucCrossesKept(kept, k-1, end) {
-			kept = append(kept, end)
-			continue
+		body := strings.Join(lines[k+1:d.end], "\n")
+		if target != "" && strings.Contains(body, target) || d.o.unquoted && bucRunsSubst(body) {
+			out = append(out, lines[k+1:d.end]...)
 		}
-		out = append(out, lines[end])
-		k = end + 1
+		out = append(out, lines[d.end])
+		k = d.end
 	}
 	return out
 }
@@ -1491,7 +1599,7 @@ func stripReadOnlyShape(lines []string) (out []string, ok bool) {
 		if !found || !py && !bucShapeCatRE.MatchString(line) {
 			return nil, false
 		}
-		end := bucHeredocEnd(lines, k+1, o.delim, o.tabs)
+		end := bucHeredocEnd(lines, k+1, o)
 		if end < 0 || py && !pyOnlyReads(strings.Join(lines[k+1:end], "\n")) {
 			return nil, false
 		}
@@ -1502,166 +1610,173 @@ func stripReadOnlyShape(lines []string) (out []string, ok bool) {
 	return out, reads
 }
 
-// bucCrossesKept is true when a heredoc opened on line open and ending on line end would run past
-// the end of a body kept scanned around it — kept holds those bodies' delimiter lines. Kept, that
-// body may be a real heredoc the shell ends first, running the lines after it; dropping the inner
-// body there hides them. An inner body ending inside the kept one is dropped as before: if the outer
-// opener is real, the inner text is the outer body's; if it is not, the inner heredoc is the shell's.
-func bucCrossesKept(kept []int, open, end int) bool {
-	return slices.ContainsFunc(kept, func(e int) bool { return open < e && end >= e })
+// bucSeg is a run of command text bashHits scans. An unsure run may be heredoc body text or
+// command text — a body kept scanned, the lines a dropped body still runs, or every line after the
+// first heredoc opener's of a command outside the strict shape (bucHeredocs) — so it may not move
+// the directory or a variable a later line resolves against.
+type bucSeg struct {
+	text   string
+	unsure bool
 }
 
-func bucJoinRest(lines []string, k, end int, target string) string {
-	return strings.Join(append(dropDataBodies(lines[:k], target), dropDataBodies(lines[end+1:], target)...), "\n")
+func bucJoinRest(lines []string, docs map[int]bucDoc, k, end int, target string) string {
+	return strings.Join(append(dropDataBodies(lines, docs, 0, k+1, target), dropDataBodies(lines, docs, end+1, len(lines), target)...), "\n")
 }
 
-// stripDataHeredocs is command with the body of a `cat`/`tee` heredoc to a named file removed —
-// that body is data for a writer whose target the opening line already names, so a report line
-// such as `a > the` must not read as a redirect. A body stays scanned when the writer has no
-// target, its output is piped on, the target is a device or a process substitution
-// (`/dev/stdout`, `>(sh)`), the rest of the command may run code (mayRunCode — an enclosing
-// `bash <(` or `eval "$(`, a later `sh "$D"/x.sh` or `"$D"/x.sh`: written, then run; the target
-// named again only as an argument is data), the opener is not a plain `cat`/`tee`
-// (`python3 - <<EOF`, `x=$(cat <<EOF`). An unquoted-delimiter body that runs `$(...)` or backticks
-// keeps only those spans scanned, a backtick span as `$(...)` — bash runs them and nothing else of
-// the body — or the whole body when a span cannot be closed. Any other opener's body is data only
-// when the opener is `flow` or a `git commit` reading its message from stdin (an allowlist,
-// gitCommitStdin), its line is not continued, it redirects no output, and
-// the rest of the command runs no code (mayRunCode).
+// stripDataHeredocs is dataSegments joined back into one text.
+func stripDataHeredocs(command string) string {
+	segs := dataSegments(command)
+	texts := make([]string, len(segs))
+	for i, s := range segs {
+		texts[i] = s.text
+	}
+	return strings.Join(texts, "\n")
+}
+
+// dataSegments is command with the body of a `cat`/`tee` heredoc to a named file removed — that
+// body is data for a writer whose target the opening line already names, so a report line such as
+// `a > the` must not read as a redirect. A body stays scanned when the writer has no target, its
+// output is piped on, the target is a device or a process substitution (`/dev/stdout`, `>(sh)`),
+// the rest of the command may run code (mayRunCode — an enclosing `bash <(` or `eval "$(`, a later
+// `sh "$D"/x.sh` or `"$D"/x.sh`: written, then run; the target named again only as an argument is
+// data), the opener is not a plain `cat`/`tee` (`python3 - <<EOF`). An unquoted-delimiter body
+// that runs `$(...)` or backticks keeps only those spans scanned, a backtick span as `$(...)` —
+// bash runs them and nothing else of the body — or the whole body when a span cannot be closed.
+// Any other opener's body is data only when the opener is `flow` or a `git commit` reading its
+// message from stdin (an allowlist, gitCommitStdin), it redirects no output, and the rest of the
+// command runs no code (mayRunCode).
 //
 // A `cat`/`tee` target with a data extension (bucDataExts) is data even beside runner words, when
 // the rest passes the allow list dataOnly; otherwise it is judged as any other target.
-func stripDataHeredocs(command string) string {
+//
+// No body is dropped unless the whole command is in the strict shape bucHeredocs reads: outside it
+// the hook cannot tell body lines from command lines, so the lines after the first opener's are one
+// unsure run, scanned whole. Every body kept, and every line a dropped body still runs, is an
+// unsure run of its own.
+func dataSegments(command string) []bucSeg {
 	lines := strings.Split(command, "\n")
-	// A CR makes the hook and the shell disagree on where a heredoc ends: no read-only shape then.
-	if !strings.Contains(command, "\r") {
-		if out, ok := stripReadOnlyShape(lines); ok {
-			return strings.Join(out, "\n")
-		}
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "<<") || strings.HasSuffix(l, `<\`) })
+	if start < 0 {
+		return []bucSeg{{text: command}}
 	}
-	var out []string
-	// kept is the delimiter lines of the bodies left scanned (bucCrossesKept). A body is left scanned
-	// exactly when the iteration after its opener reads the line after that opener, whichever
-	// `continue` below left it — so it is noted there, before any line of it is read as an opener.
-	var kept []int
-	opened, openEnd := -1, -1
-	for k := 0; k < len(lines); {
-		if opened >= 0 && k == opened+1 && openEnd >= 0 {
-			kept = append(kept, openEnd)
+	docs, ok := bucHeredocs(lines)
+	if !ok {
+		// The opener's own line is read before any body, as a command; the lines after it may be either.
+		return []bucSeg{{text: strings.Join(lines[:start+1], "\n")}, {text: strings.Join(lines[start+1:], "\n"), unsure: true}}
+	}
+	if out, ok := stripReadOnlyShape(lines); ok {
+		return []bucSeg{{text: strings.Join(out, "\n")}}
+	}
+	var segs []bucSeg
+	var plain []string
+	unsure := func(text []string) {
+		if plain != nil {
+			segs = append(segs, bucSeg{text: strings.Join(plain, "\n")})
+			plain = nil
 		}
-		opened = -1
-		line := lines[k]
-		out = append(out, line)
-		k++
-		o, ok := bucFindOpener(line)
+		segs = append(segs, bucSeg{text: strings.Join(text, "\n"), unsure: true})
+	}
+	for k := 0; k < len(lines); k++ {
+		plain = append(plain, lines[k])
+		d, ok := docs[k]
 		if !ok {
 			continue
 		}
-		end := bucHeredocEnd(lines, k, o.delim, o.tabs)
-		opened, openEnd = k-1, end
-		if strings.Contains(line[o.end:], "|") || end >= 0 && bucCrossesKept(kept, k-1, end) {
-			continue
+		if drop, runs := bucBodyFate(lines, docs, k); !drop {
+			unsure(lines[k+1 : d.end])
+		} else if len(runs) > 0 {
+			unsure(runs)
 		}
-		parts := bucSegmentSplitRE.Split(line[:o.start], -1)
-		seg := parts[len(parts)-1] + " " + line[o.end:]
-		words := core.FieldsSpaceOrSep(seg)
-		for len(words) > 0 && bucAssignmentRE.MatchString(words[0]) {
-			words = words[1:]
-		}
-		if len(words) > 0 && bucProgramRunners[bucLast(words[0])] && end >= 0 {
-			// A python/node program on stdin: its text is not shell.
-			body := strings.Join(lines[k:end], "\n")
-			if o.unquoted && bucRunsSubst(body) {
-				continue
-			}
-			out = append(out, programGitLines(body)...)
-			k = end + 1
-			continue
-		}
-		pre := line[:o.start]
-		if end >= 0 &&
-			// A `<<` in quotes, a `${…}` or a comment opens no heredoc: its "body" is shell.
-			strings.Count(pre, "'")%2 == 0 &&
-			strings.Count(pre, `"`)%2 == 0 &&
-			strings.Count(pre, "${") <= strings.Count(pre, "}") &&
-			!strings.Contains(pre, "#") &&
-			len(words) > 0 &&
-			// An allowlist, not a denylist: any other opener may be a stdin interpreter (`csh`,
-			// `ssh h`, `sqlite3`), so only `flow` and a stdin commit message read their body as data.
-			(strings.TrimLeft(words[0], `\`) == "flow" &&
-				!slices.ContainsFunc(words[1:], func(w string) bool { return !bucFlowPlainWordRE.MatchString(w) || bucFlowShellWords[w] }) ||
-				gitCommitStdin(words)) &&
-			!strings.HasSuffix(strings.TrimRightFunc(line, core.IsSpaceOrSep), `\`) && // a continued opener line hides the rest
-			!strings.Contains(seg, ">") && // output written to a file may be run later
-			!bucAnyRunner(bucOpenerWordSplitRE.Split(seg, -1)) &&
-			!mayRunCode(bucJoinRest(lines, k, end, ""), "") {
-			body := strings.ReplaceAll(strings.Join(lines[k:end], "\n"), "\\`", "")
-			if o.unquoted && bucRunsSubst(body) {
-				spans, ok := substSpans(body)
-				if !ok {
-					continue
-				}
-				out = append(out, spans...)
-			}
-			k = end + 1
-			continue
-		}
-		if len(words) == 0 || words[0] != "cat" && words[0] != "tee" {
-			continue
-		}
-		var target string
-		if words[0] == "cat" {
-			if t := bucCatTargetRE.FindStringSubmatch(seg); t != nil {
-				target = t[1]
-			}
-		} else {
-			for _, w := range words[1:] {
-				if !strings.HasPrefix(w, "-") && !strings.HasPrefix(w, ">") {
-					target = w
-					break
-				}
-			}
-		}
-		if target == "" || end < 0 {
-			continue
-		}
-		if strings.HasPrefix(target, "/dev/") || strings.Contains(target, "(") {
-			continue
-		}
-		rest := bucJoinRest(lines, k, end, target)
-		// A data file is data when the whole rest is provably harmless.
-		if ext := path.Ext(strings.Trim(target, `'"`)); bucDataExts[ext] &&
-			!(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) && dataOnly(rest, target) {
-			if ext == ".py" || ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" {
-				out = append(out, programGitLines(strings.Join(lines[k:end], "\n"))...)
-			}
-			k = end + 1
-			continue
-		}
-		if feedsTargetOn(rest, target) {
-			continue
-		}
-		if mayRunCode(rest, target) {
-			if runsAsProgram(rest, target) && !(o.unquoted && bucRunsSubst(strings.Join(lines[k:end], "\n"))) {
-				out = append(out, programGitLines(strings.Join(lines[k:end], "\n"))...)
-				k = end + 1
-			}
-			continue
-		}
-		// An escaped backtick is a literal in an unquoted body; dropped, it cannot pair with a real one.
-		body := strings.ReplaceAll(strings.Join(lines[k:end], "\n"), "\\`", "")
-		if o.unquoted && bucRunsSubst(body) {
-			// Only the substitutions of an unquoted body run; its other text is data, so the spans
-			// alone are kept scanned. A span this cannot close keeps the whole body.
-			spans, ok := substSpans(body)
-			if !ok {
-				continue
-			}
-			out = append(out, spans...)
-		}
-		k = end + 1
+		plain = append(plain, lines[d.end])
+		k = d.end
 	}
-	return strings.Join(out, "\n")
+	if plain != nil {
+		segs = append(segs, bucSeg{text: strings.Join(plain, "\n")})
+	}
+	return segs
+}
+
+// bucBodyFate is whether the body of the heredoc opened on lines[k] is dropped from the scan, and
+// the lines a dropped body still runs (programGitLines, substSpans).
+func bucBodyFate(lines []string, docs map[int]bucDoc, k int) (bool, []string) {
+	line, o, end := lines[k], docs[k].o, docs[k].end
+	body := strings.Join(lines[k+1:end], "\n")
+	if strings.Contains(line[o.end:], "|") {
+		return false, nil
+	}
+	parts := bucSegmentSplitRE.Split(line[:o.start], -1)
+	seg := parts[len(parts)-1] + " " + line[o.end:]
+	words := core.FieldsSpaceOrSep(seg)
+	for len(words) > 0 && bucAssignmentRE.MatchString(words[0]) {
+		words = words[1:]
+	}
+	if len(words) > 0 && bucProgramRunners[bucLast(words[0])] {
+		// A python/node program on stdin: its text is not shell.
+		if o.unquoted && bucRunsSubst(body) {
+			return false, nil
+		}
+		return true, programGitLines(body)
+	}
+	if len(words) > 0 &&
+		// An allowlist, not a denylist: any other opener may be a stdin interpreter (`csh`,
+		// `ssh h`, `sqlite3`), so only `flow` and a stdin commit message read their body as data.
+		(strings.TrimLeft(words[0], `\`) == "flow" &&
+			!slices.ContainsFunc(words[1:], func(w string) bool { return !bucFlowPlainWordRE.MatchString(w) || bucFlowShellWords[w] }) ||
+			gitCommitStdin(words)) &&
+		!strings.Contains(seg, ">") && // output written to a file may be run later
+		!bucAnyRunner(bucOpenerWordSplitRE.Split(seg, -1)) &&
+		!mayRunCode(bucJoinRest(lines, docs, k, end, ""), "") {
+		return bucSpansOf(o, body)
+	}
+	if len(words) == 0 || words[0] != "cat" && words[0] != "tee" {
+		return false, nil
+	}
+	var target string
+	if words[0] == "cat" {
+		if t := bucCatTargetRE.FindStringSubmatch(seg); t != nil {
+			target = t[1]
+		}
+	} else {
+		for _, w := range words[1:] {
+			if !strings.HasPrefix(w, "-") && !strings.HasPrefix(w, ">") {
+				target = w
+				break
+			}
+		}
+	}
+	if target == "" || strings.HasPrefix(target, "/dev/") || strings.Contains(target, "(") {
+		return false, nil
+	}
+	rest := bucJoinRest(lines, docs, k, end, target)
+	// A data file is data when the whole rest is provably harmless.
+	if ext := path.Ext(strings.Trim(target, `'"`)); bucDataExts[ext] && !(o.unquoted && bucRunsSubst(body)) && dataOnly(rest, target) {
+		if ext == ".py" || ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" {
+			return true, programGitLines(body)
+		}
+		return true, nil
+	}
+	if feedsTargetOn(rest, target) {
+		return false, nil
+	}
+	if mayRunCode(rest, target) {
+		if runsAsProgram(rest, target) && !(o.unquoted && bucRunsSubst(body)) {
+			return true, programGitLines(body)
+		}
+		return false, nil
+	}
+	return bucSpansOf(o, body)
+}
+
+// bucSpansOf is a data body's fate by its substitutions: only the `$(...)` and backtick spans of an
+// unquoted body run, so they alone stay scanned — or, when a span cannot be closed, the whole body.
+// An escaped backtick is a literal in an unquoted body; dropped, it cannot pair with a real one.
+func bucSpansOf(o bucOpener, body string) (bool, []string) {
+	body = strings.ReplaceAll(body, "\\`", "")
+	if !o.unquoted || !bucRunsSubst(body) {
+		return true, nil
+	}
+	spans, ok := substSpans(body)
+	return ok, spans
 }
 
 // bucGitPlainWordRE is a plain word of a `git commit` opener: bucFlowPlainWordRE plus `/`, for a
@@ -1991,20 +2106,72 @@ func gitArgs(tokens []string, start int) []string {
 // before path resolution, positionally: a token sees the assignments that came before it, in this
 // line and earlier lines, never the ones after — and an assignment's value is kept literal,
 // unexpanded.
+//
+// Each run of text that may be a heredoc body or may be run (an unsure bucSeg) and holds a `cd`,
+// `(`, `)` or assignment is applied or ignored independently: the command is read once per
+// combination, each reading over the whole command, and the hits and landings are the union, so any
+// reading's denial stands. Above bucMaxUnsureRuns such runs the command is refused instead.
 func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 	if target := dataWriteTarget(command); target != "" {
 		return []bucHit{{path: target}}
 	}
+	var lines []bucLine
+	m := 0
+	for _, s := range dataSegments(command) {
+		ls := logicalLines(s.text)
+		run := -1
+		if s.unsure && slices.ContainsFunc(ls, bucMovesState) {
+			run, m = m, m+1
+		}
+		for _, l := range ls {
+			lines = append(lines, bucLine{text: l, run: run})
+		}
+	}
+	if m > bucMaxUnsureRuns {
+		*landings = append(*landings, bucUnsureRunsReason)
+		return nil
+	}
+	var hits []bucHit
+	for mask := 0; mask < 1<<m; mask++ {
+		hits = append(hits, b.bashHitsRead(lines, cwd, landings, mask)...)
+	}
+	return hits
+}
+
+// bucLine is a logical line of a command; run is the index of the unsure run holding it whose
+// state changes a reading applies or ignores, -1 for a line whose state changes always apply.
+type bucLine struct {
+	text string
+	run  int
+}
+
+const bucMaxUnsureRuns = 4
+
+const bucUnsureRunsReason = "this command has more than 4 runs of text that may be a heredoc body or may run as " +
+	"shell and change the directory or a variable (`cd`, `(`, `)`, `NAME=value`) — the hook reads each run " +
+	"both ways and refuses above that cap, as it cannot tell where a later path lands; split the command"
+
+// bucMovesState is whether a line holds a `cd`, `(`, `)` or assignment word.
+func bucMovesState(line string) bool {
+	return slices.ContainsFunc(tokenize(line), func(t string) bool {
+		return t == "cd" || t == "(" || t == ")" || bucAssignmentRE.MatchString(t)
+	})
+}
+
+// bashHitsRead is bashHits under one reading: bit i of applied is whether unsure run i's `cd`, `(`,
+// `)` and assignments move the state later lines resolve against.
+func (b *buc) bashHitsRead(lines []bucLine, cwd string, landings *[]string, applied int) []bucHit {
 	var hits []bucHit
 	add := func(path string, link bool) { hits = append(hits, bucHit{path: path, link: link}) }
 	cur := cwd
 	var saved []string // the `cur` each open `(` will restore at its `)`
 	env := map[string]string{}
-	for _, line := range logicalLines(stripDataHeredocs(command)) {
-		raw := tokenize(line)
+	for _, sl := range lines {
+		moves := sl.run < 0 || applied&(1<<sl.run) != 0
+		raw := tokenize(sl.text)
 		tokens := make([]string, 0, len(raw))
 		for k, r := range raw {
-			if bucAssignmentRE.MatchString(r) {
+			if moves && bucAssignmentRE.MatchString(r) {
 				// A run of assignments followed by a command word is that command's prefix: bash
 				// does not use it when expanding the command's own words.
 				next := "" // tokenize yields no empty word, so "" is none
@@ -2027,14 +2194,18 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 		n := len(tokens)
 		for i := 0; i < n; {
 			tok := tokens[i]
-			if tok == "(" {
+			switch {
+			case !moves:
+			case tok == "(":
 				saved = append(saved, cur)
-			} else if tok == ")" && len(saved) > 0 {
+			case tok == ")" && len(saved) > 0:
 				cur = saved[len(saved)-1] // a `)` with nothing open is a `case` pattern's
 				saved = saved[:len(saved)-1]
 			}
 			if tok == "cd" && i+1 < n {
-				cur = b.resolve(tokens[i+1], cur)
+				if moves {
+					cur = b.resolve(tokens[i+1], cur)
+				}
 				i += 2
 				continue
 			}
