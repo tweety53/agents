@@ -32,7 +32,11 @@ staged, committed or written, whatever branch it sits on — save run 2's fast-f
 **A worktree path is always absolute.** In `<project>-worktrees/<name>`, `<project>` is the main
 checkout's absolute path, never its directory name, so the root is that checkout's sibling. A
 relative `<project>-worktrees/…`, run from the main checkout or through `git -C`, creates the
-worktree inside it. The same holds for any other repository's `-worktrees` sibling.
+worktree inside it. The same holds for any other repository's `-worktrees` sibling. The
+`block-unsafe-commands` hook refuses every `git worktree add` whose target is not a literal absolute
+path directly under the main checkout's `-worktrees/` of the repository the call runs in — a
+relative path, `~`, a shell variable or substitution included — so a worktree is added as
+`git -C <project> worktree add <project>-worktrees/<name> …`, every path written out.
 
 ## The change directory is never committed
 
@@ -48,8 +52,8 @@ a panel fix — is followed by `git push origin <branch>` from the same parent
 call that made or verified it. Two pushes are deferred: a task commit `flow-guard close-task`
 closed is pushed once at `flow.implement`'s end, and before any stop or handoff inside it (**Push
 at the stage boundary**, `skills/flow/implement.md`); a visual-verify commit in a `regression checkout` worktree
-(`skills/flow/visual-verify.md`) is carried by integrate's push below. A lost worktree is then rebuilt with `git worktree add <path>
-origin/<branch>`. The one rewrite is integrate's reshape (`git reset --soft`, then
+(`skills/flow/visual-verify.md`) is carried by integrate's push below. A lost worktree is then rebuilt with `git -C <project> worktree add
+<project>-worktrees/<name> origin/<branch>`. The one rewrite is integrate's reshape (`git reset --soft`, then
 the implementation commit), so that run's push is `git push --force-with-lease origin <branch>`, made
 before the self-review pass, so a run that stops before its route still
 leaves the remote on the rewritten branch; every other push is plain, save a branch a base-sync

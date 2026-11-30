@@ -65,13 +65,21 @@ import (
 // `git stash pop` after a failed `git stash push` pops another change's work into this worktree. A
 // call with no explicit `stash@{N}` is denied outright; one naming an entry is allowed only when
 // `git stash list` shows "On <current branch>:" for it. The reason tells the agent to stop and
-// report BLOCKED.
+// report BLOCKED. A heredoc body stripDataHeredocs reads as data is no command of it, so prose
+// quoting a stash call in a file being written, or in a `git commit -F -` message, is never
+// refused.
+//
+// It denies any `git worktree add` whose target is not a literal absolute path directly under
+// `<main>-worktrees/`, main the main checkout of the repository the call runs in (hook cwd, `cd`,
+// `git -C`): a relative target resolves against that directory, which may be the main checkout
+// itself, so it, a `~`, a variable or a substitution is refused whatever it would hold, and so is a
+// call whose repository the hook cannot resolve (worktreeAddDenial).
 //
 // It denies a bare `cat > <file>` with no input of its own, and a `go test` over a whole heavy
 // package of the agents repo with no `-run` (bucBareCatReason, bucFullGoTestReason).
 //
 // Allowed everywhere: reads, `git pull --ff-only`, `git fetch`, `git checkout -b`,
-// `git switch -c`, `git worktree add`, `git push`, and the landing script `flow-guard
+// `git switch -c`, `git push`, and the landing script `flow-guard
 // refresh-main-checkout` — it is not a `git` verb in the command text, and owns its own
 // main-checkout rules.
 //
@@ -392,7 +400,7 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 		if fullGoTest(command) {
 			landings = append(landings, bucFullGoTestReason)
 		}
-		if stash := b.stashDenial(command, cwd); stash != "" {
+		if stash := b.stashDenial(stripDataHeredocs(command), cwd); stash != "" {
 			landings = append(landings, stash)
 		}
 		candidates = b.bashHits(command, cwd, &landings)
@@ -1282,7 +1290,8 @@ func bucJoinRest(lines []string, k, end int, target string) string {
 // (`python3 - <<EOF`, `x=$(cat <<EOF`). An unquoted-delimiter body that runs `$(...)` or backticks
 // keeps only those spans scanned, a backtick span as `$(...)` — bash runs them and nothing else of
 // the body — or the whole body when a span cannot be closed. Any other opener's body is data only
-// when the opener is `flow` (an allowlist), its line is not continued, it redirects no output, and
+// when the opener is `flow` or a `git commit` reading its message from stdin (an allowlist,
+// gitCommitStdin), its line is not continued, it redirects no output, and
 // the rest of the command runs no code (mayRunCode).
 func stripDataHeredocs(command string) string {
 	lines := strings.Split(command, "\n")
@@ -1321,9 +1330,10 @@ func stripDataHeredocs(command string) string {
 			!strings.Contains(pre, "#") &&
 			len(words) > 0 &&
 			// An allowlist, not a denylist: any other opener may be a stdin interpreter (`csh`,
-			// `ssh h`, `sqlite3`), so only `flow` reads its body as data.
-			strings.TrimLeft(words[0], `\`) == "flow" &&
-			!slices.ContainsFunc(words[1:], func(w string) bool { return !bucFlowPlainWordRE.MatchString(w) || bucFlowShellWords[w] }) &&
+			// `ssh h`, `sqlite3`), so only `flow` and a stdin commit message read their body as data.
+			(strings.TrimLeft(words[0], `\`) == "flow" &&
+				!slices.ContainsFunc(words[1:], func(w string) bool { return !bucFlowPlainWordRE.MatchString(w) || bucFlowShellWords[w] }) ||
+				gitCommitStdin(words)) &&
 			!strings.HasSuffix(strings.TrimRightFunc(line, core.IsSpaceOrSep), `\`) && // a continued opener line hides the rest
 			!strings.Contains(seg, ">") && // output written to a file may be run later
 			!bucAnyRunner(bucOpenerWordSplitRE.Split(seg, -1)) &&
@@ -1383,6 +1393,32 @@ func stripDataHeredocs(command string) string {
 		k = end + 1
 	}
 	return strings.Join(out, "\n")
+}
+
+// bucGitPlainWordRE is a plain word of a `git commit` opener: bucFlowPlainWordRE plus `/`, for a
+// `-C` path.
+var bucGitPlainWordRE = regexp.MustCompile(`^[A-Za-z0-9_.,=/-]+$`)
+
+// gitCommitStdin is true when words are `git [-C <path>] commit …` reading its message from stdin
+// (`-F -`, `--file -`, `--file=-`), every word plain: the heredoc body is the commit message, data.
+func gitCommitStdin(words []string) bool {
+	if len(words) < 2 || words[0] != "git" ||
+		slices.ContainsFunc(words[1:], func(w string) bool { return !bucGitPlainWordRE.MatchString(w) || bucFlowShellWords[w] }) {
+		return false
+	}
+	j := 1
+	for j+1 < len(words) && words[j] == "-C" {
+		j += 2
+	}
+	if j >= len(words) || words[j] != "commit" {
+		return false
+	}
+	for k := j + 1; k < len(words); k++ {
+		if words[k] == "--file=-" || (words[k] == "-F" || words[k] == "--file") && k+1 < len(words) && words[k+1] == "-" {
+			return true
+		}
+	}
+	return false
 }
 
 // logicalLines is the command split into logical lines: a newline outside quotes cuts, a
@@ -1738,6 +1774,11 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 						j++
 					}
 				}
+				if j+1 < n && tokens[j] == "worktree" && tokens[j+1] == "add" {
+					if deny := b.worktreeAddDenial(raw, j+2, target); deny != "" {
+						*landings = append(*landings, deny)
+					}
+				}
 				if j < n && bucDeniedGitVerbs[tokens[j]] {
 					add(target, false)
 				}
@@ -1833,6 +1874,66 @@ func (b *buc) bashHits(command, cwd string, landings *[]string) []bucHit {
 		}
 	}
 	return hits
+}
+
+// bucWorktreeAddArgOpts are the `git worktree add` options that take the next word as their value.
+var bucWorktreeAddArgOpts = bucSet("-b", "-B", "--reason")
+
+// worktreeAddDenial is the reason a `git worktree add` whose arguments start at words[k], run in
+// repo ("" when the hook cannot resolve it), is refused, else "". The one target allowed is a
+// literal absolute path directly under `<main>-worktrees/`, main that repository's main checkout:
+// the target is read from the unexpanded words, so a `$VAR`, a substitution, `~` or a relative path
+// is refused whatever it would hold, and a repository or target that cannot be resolved is refused,
+// never let through.
+func (b *buc) worktreeAddDenial(words []string, k int, repo string) string {
+	target, opts := "", true
+	for ; k < len(words); k++ {
+		w := words[k]
+		if bucSeparators[w] || w == ")" || w == "&" || strings.HasPrefix(w, ">") || strings.HasPrefix(w, "<") ||
+			bucFD(w) && k+1 < len(words) && strings.ContainsAny(words[k+1][:1], "<>") {
+			break
+		}
+		switch {
+		case opts && w == "--":
+			opts = false
+		case opts && strings.HasPrefix(w, "-") && w != "-":
+			if bucWorktreeAddArgOpts[w] {
+				k++
+			}
+		default:
+			target = w
+		}
+		if target != "" {
+			break
+		}
+	}
+	main := ""
+	if repo != "" && bucIsDir(repo) {
+		if common, ok := b.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"); ok && filepath.Base(common) == ".git" {
+			main = filepath.Dir(common)
+		}
+	}
+	var why string
+	switch {
+	case main == "":
+		why = "the repository it runs in cannot be resolved — a `$VAR` or substitution in `-C` or `cd`, or no " +
+			"git repository there"
+	case target == "":
+		why = "it names no target"
+	case !strings.HasPrefix(target, "/") || strings.ContainsAny(target, "$`~*?[{\\") ||
+		filepath.Clean(target) != strings.TrimRight(target, "/"):
+		why = "its target `" + target + "` is not a literal absolute path — relative, `~`, `.`/`..`, a variable or a substitution"
+	case filepath.Base(filepath.Clean(target)) == "/" ||
+		b.realpath(filepath.Dir(filepath.Clean(target))) != b.realpath(main+"-worktrees"):
+		why = "its target `" + target + "` is not directly under " + main + "-worktrees/"
+	default:
+		return ""
+	}
+	form := bucOr(main, "<main checkout>")
+	return "Blocked: `git worktree add` — " + why + ". A worktree lands only directly under its repository's " +
+		"`<main checkout>-worktrees/`, named as a literal absolute path, never a relative path or a shell " +
+		"variable that may resolve inside a main checkout. Use:\n\n  git -C " + form + " worktree add " + form +
+		"-worktrees/<name> -b <name> origin/<base>\n\nwith every path written out absolutely."
 }
 
 // stashDenial is the reason a `git stash pop|apply|drop|branch` in command acts on a stash not

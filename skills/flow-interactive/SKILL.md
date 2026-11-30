@@ -104,8 +104,8 @@ checkout's absolute path (**Git boundaries**, `skills/flow-contracts/git-boundar
 directory name:
 
 ```bash
-git fetch origin
-git worktree add <project>-worktrees/<name> -b <name> origin/<base>
+git -C <project> fetch origin
+git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
 git -C <project>-worktrees/<name> push -u origin <name>
 ```
 
@@ -217,8 +217,8 @@ whatever is in flight.
 from the main checkout at dispatch:
 
 ```bash
-git fetch origin
-git worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>
+git -C <project> fetch origin
+git -C <project> worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>
 ```
 
 The executor runs the project's `## worktree setup` there, exactly as **Worktree.** runs it, then

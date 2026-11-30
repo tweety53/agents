@@ -315,9 +315,10 @@
     "exit": 0
   },
   "16 Bash git worktree add from main": {
-    "stdout": "",
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: `git worktree add` — its target `{ROOT}/main/.worktrees/other` is not directly under {ROOT}/main-worktrees/. A worktree lands only directly under its repository's `\u003cmain checkout\u003e-worktrees/`, named as a literal absolute path, never a relative path or a shell variable that may resolve inside a main checkout. Use:\\n\\n  git -C {ROOT}/main worktree add {ROOT}/main-worktrees/\u003cname\u003e -b \u003cname\u003e origin/\u003cbase\u003e\\n\\nwith every path written out absolutely.\"}}",
     "stderr": "",
-    "exit": 0
+    "exit": 0,
+    "note": "Go only: a worktree add target must be a literal absolute path directly under \u003cmain\u003e-worktrees/ (Python allowed every worktree add)."
   },
   "160 restore in a worktree the change state lists": {
     "stdout": "",
@@ -1901,9 +1902,10 @@
     "exit": 0
   },
   "git worktree add x in main": {
-    "stdout": "",
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"Blocked: `git worktree add` — its target `x` is not a literal absolute path — relative, `~`, `.`/`..`, a variable or a substitution. A worktree lands only directly under its repository's `\u003cmain checkout\u003e-worktrees/`, named as a literal absolute path, never a relative path or a shell variable that may resolve inside a main checkout. Use:\\n\\n  git -C {ROOT}/main worktree add {ROOT}/main-worktrees/\u003cname\u003e -b \u003cname\u003e origin/\u003cbase\u003e\\n\\nwith every path written out absolutely.\"}}",
     "stderr": "",
-    "exit": 0
+    "exit": 0,
+    "note": "Go only: a worktree add target must be a literal absolute path directly under \u003cmain\u003e-worktrees/ (Python allowed every worktree add)."
   },
   "go test across lines": {
     "stdout": "",

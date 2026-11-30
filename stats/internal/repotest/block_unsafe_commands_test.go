@@ -217,7 +217,8 @@ func TestBlockUnsafeCommands(t *testing.T) {
 		}
 	})
 	f.writeTool("15 no-origin repo on develop", "deny", "{ROOT}/noorigin/g.txt")
-	f.bash("16 Bash git worktree add from main", "allow", "{ROOT}", `git -C {MAIN} worktree add {MAIN}/.worktrees/other -b other origin/main`)
+	f.bash("16 Bash git worktree add from main", "deny", "{ROOT}", `git -C {MAIN} worktree add {MAIN}/.worktrees/other -b other origin/main`)
+	f.bash("16b Bash git worktree add of an absolute sibling", "allow", "{ROOT}", `git -C {MAIN} worktree add {ROOT}/main-worktrees/other -b other origin/main`)
 	f.bash("17 Bash git -C main stash", "deny", "{ROOT}", `git -C {MAIN} stash`)
 	f.bash("18 Bash tee into main", "deny", "{ROOT}", `echo x | tee {MAIN}/f.txt`)
 	f.bash("19 Bash rm in main", "deny", "{ROOT}", `rm {MAIN}/f.txt`)
