@@ -292,6 +292,9 @@ build input (`make -s web-dist` runs `npm ci` itself); one commit on `<name>-r<n
 as scope, no trailer, no `Task-Id:`; the branch stays local, since step 5 pushes it straight to
 `<base>`.
 
+The shell is zsh: quote globs and never rely on word splitting. Never `sleep`; wait on the
+background command's notification.
+
 Fixes of a red step 4 or a step 7 defect are its own commits
 under the **fix ledger** (**The fix ledger**, `skills/flow/fix.md`): `flow-guard check-fix-revert
 <abs-worktree>` runs after each.
