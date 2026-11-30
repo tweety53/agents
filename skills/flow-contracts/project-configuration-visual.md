@@ -71,6 +71,12 @@ frame's px (the `a` box `top` its matrix file carries):
   rows and properties it names. A decision attributing a delta to font or text rasterisation is
   written as a line naming `ink.width` over its text rows alone (**A decision attributing a delta
   to font or text rasterisation**, `skills/flow/visual-verify-verifier.md`).
+  A span covering a row the frame does not flag is wider than the rows it declares and is
+  refused: `measure` prints `departure-refused:` for it and applies none of it. A legitimately
+  whole-screen departure — a shipped header, antialiasing on every text edge — writes the span
+  as the literal `whole`. `flow-guard draft-departures <manifest> <reason-id>` (its header,
+  `stats/internal/guard/visual/draftdepartures.go`, is canonical) drafts one line per flagged
+  row top from a `measure` manifest.
 - `# owns task-<id> <frame id> <top>-<bottom>` — the rows of that frame plan task `<id>` builds;
   a frame no `owns` line names for a task is the task's whole.
 

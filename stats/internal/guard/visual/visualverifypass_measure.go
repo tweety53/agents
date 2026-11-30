@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -294,7 +295,9 @@ func (v *vvp) measure(args []string) error {
 			}
 		}
 		if parsed {
-			vvmSetAside(&p, mx.Matrix, body, key, tol)
+			for _, r := range vvmSetAside(&p, mx.Matrix, body, key, tol) {
+				v.say("%s", r)
+			}
 			p.Unmeasurable = vvmUnmeasurable(mx.Matrix)
 		}
 		v.say("%s", vvmFrameLine(p))
@@ -463,18 +466,24 @@ type vvmSpan struct {
 	top, bottom float64
 	keys        []string
 	cause       string
+	raw         string // the span as written
 }
 
 // vvmSpans is the sidecar's `# departure <frame id> <top>-<bottom>
 // <property>[,<property>…] <cause>` spans for frame, and its `# owns <key>
-// <frame id> <top>-<bottom>` spans for key and frame. A line whose span does
-// not parse, or a departure with no cause, is no line.
+// <frame id> <top>-<bottom>` spans for key and frame. A departure's span may be
+// the literal `whole`, the frame's every row: the explicit override for a
+// legitimately whole-screen departure, which vvmSetAside never refuses. A line
+// whose span does not parse, or a departure with no cause, is no line.
 func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 	span := func(s string) (vvmSpan, bool) {
+		if s == "whole" {
+			return vvmSpan{top: math.Inf(-1), bottom: math.Inf(1), raw: s}, true
+		}
 		a, b, ok := strings.Cut(s, "-")
 		top, errA := strconv.ParseFloat(a, 64)
 		bottom, errB := strconv.ParseFloat(b, 64)
-		return vvmSpan{top: top, bottom: bottom}, ok && errA == nil && errB == nil && top <= bottom
+		return vvmSpan{top: top, bottom: bottom, raw: s}, ok && errA == nil && errB == nil && top <= bottom
 	}
 	for _, raw := range strings.Split(string(sidecar), "\n") {
 		f := strings.Fields(raw)
@@ -484,7 +493,7 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 				s.keys, s.cause = strings.Split(f[4], ","), strings.Join(f[5:], " ")
 				departs = append(departs, s)
 			}
-		case len(f) == 5 && f[0] == "#" && f[1] == "owns" && f[2] == key && f[3] == frame:
+		case len(f) == 5 && f[0] == "#" && f[1] == "owns" && f[2] == key && f[3] == frame && f[4] != "whole":
 			if s, ok := span(f[4]); ok {
 				owns = append(owns, s)
 			}
@@ -501,10 +510,20 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 // left and, for a departure, the span's `cause`. An entry flagged on any
 // property no span over it names stays flagged whole: a declaration covers
 // the properties it names, never the rest of the row.
-func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string, tol float64) {
+//
+// A departure span other than `whole` that covers a matrix row (by its
+// frame-side top) which is not flagged in p.Over, at a top no flagged row
+// shares, is wider than the rows it declares: it is refused — not applied, so
+// every row under it stays flagged — and returned as one
+//
+//	departure-refused: <frame id> <span> — covers unflagged row #<n> (top <y>); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`
+//
+// line per refused span, for measure to print.
+func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string, tol float64) (refused []string) {
 	departs, owns := vvmSpans(sidecar, key, p.Frame)
+	departs, refused = vvmRefuseWide(p, matrix, departs)
 	if len(departs) == 0 && len(owns) == 0 {
-		return
+		return refused
 	}
 	in := func(spans []vvmSpan, y float64, keys []string) (vvmSpan, bool) {
 		for _, s := range spans {
@@ -541,6 +560,39 @@ func vvmSetAside(p *vvmPair, matrix []map[string]any, sidecar []byte, key string
 		}
 		return nil
 	})
+	return refused
+}
+
+// vvmRefuseWide is departs without the spans vvmSetAside refuses, and its
+// refusal lines.
+func vvmRefuseWide(p *vvmPair, matrix []map[string]any, departs []vvmSpan) (kept []vvmSpan, refused []string) {
+	flagged := map[int]bool{}
+	flaggedTops := map[float64]bool{}
+	for _, o := range p.Over {
+		r, _ := o.(map[string]any)
+		if n, _ := r["row"].(float64); n >= 1 && int(n) <= len(matrix) {
+			flagged[int(n)] = true
+			if y, ok := vvmTop(matrix[int(n)-1]); ok {
+				flaggedTops[y] = true
+			}
+		}
+	}
+	for _, s := range departs {
+		wide := ""
+		for i, r := range matrix {
+			if y, ok := vvmTop(r); s.raw != "whole" && ok && y >= s.top && y <= s.bottom && !flagged[i+1] && !flaggedTops[y] {
+				wide = fmt.Sprintf("departure-refused: %s %s — covers unflagged row #%d (top %s); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`",
+					p.Frame, s.raw, i+1, strconv.FormatFloat(y, 'f', -1, 64))
+				break
+			}
+		}
+		if wide != "" {
+			refused = append(refused, wide)
+		} else {
+			kept = append(kept, s)
+		}
+	}
+	return kept, refused
 }
 
 // vvmFlaggedKeys is the properties an over row or a band or seam entry is

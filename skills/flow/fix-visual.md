@@ -97,7 +97,8 @@ round's fix is written, each departure that stood in both previous rounds is che
 frame's sidecar comment and the recorded decisions (`design.md`'s `## Decisions`), with its
 measurement beside the declaration: one a declaration covers is closed as `expected` with the
 declaration cited, and a `# departure` sidecar line naming its rows' span, its flagged properties
-and the declaration as cause (**The `mockups` sidecar**,
+and the declaration as cause — drafted with `flow-guard draft-departures <manifest> <reason-id>`,
+never a hand-written script or a hand-widened span (**The `mockups` sidecar**,
 `skills/flow-contracts/project-configuration-visual.md`) is committed with the round, so the next
 `measure` sets it aside; one the evidence does not bear out (a mis-measurement) is dropped, and neither
 opens a fixer round.

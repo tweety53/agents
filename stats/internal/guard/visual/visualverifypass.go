@@ -344,7 +344,9 @@ import (
 //      `extra` for that status) to `departures`, each tagged with the `list`
 //      it left and a departure with its `cause`, which the frame line cites;
 //      neither is flagged. An entry flagged on a key no span over it names
-//      stays flagged whole. A matrix row whose `a` or `b` box has
+//      stays flagged whole. A departure span covering a matrix row the pair
+//      does not flag is refused — `departure-refused: …` printed (vvmSetAside),
+//      none of it applied — unless the span is the literal `whole`. A matrix row whose `a` or `b` box has
 //      a zero width or height (an empty rect, such as a row laid out past the
 //      bottom of a short box) is listed in `unmeasurable` as {row, reason:
 //      "empty rect"} and named on the frame line; it counts as flagged.
