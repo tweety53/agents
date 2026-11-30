@@ -53,7 +53,8 @@ driver again with `--cache-index-claimed`.
 by the driver, `flow-guard check-base-behind` and on its exit 1 `flow-guard sync-base-behind`, which
 merges the tracked branch into the base, pushes the base (unasked: **What still stops**,
 `skills/flow-contracts/operator-prompts-auto-resolution.md`), fetches and syncs the worktree onto
-it; never a raw `git push`. `STOP: base-sync` names its stderr in the handoff and stops;
+it; never a raw `git push`. **Load `skills/flow/base-conflict.md` only when** the driver prints
+`STOP: base-sync`: a conflict is resolved by the run, never handed to the operator;
 `BASE-BEHIND-UNKNOWN:` is named in the handoff and the run continues.
 
 **This step does not call the project's `create` command.** `create` is called by whatever starts

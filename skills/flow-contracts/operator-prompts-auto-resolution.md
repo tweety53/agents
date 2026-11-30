@@ -162,6 +162,8 @@ past planning is (**Work end to end — stop only to plan or to test by hand**,
   One push is not asked: creating a `--base` a repository's origin lacks, from that repository's default branch — kickoff's (`skills/flow/SKILL.md`) and integrate's `prepare` (`BASE-CREATED:`, `skills/flow/integrate.md`) — adds a branch at the default branch's own tip, overwrites nothing, and is what the operator's `--base` already asked for.
   Nor is the base sync `flow-guard sync-base-behind` runs: a merge commit of the tracked branch onto the
   `--base`, pushed fast-forward — it rewrites no history and only brings the base up to what it
-  tracks.
+  tracks. Nor is resolving its conflict: the merge a dispatched agent resolves and pushes fast-forward
+  (`skills/flow/base-conflict.md`) is taken unasked, and the run stops only where it cannot be
+  honestly resolved or the push is refused.
   Nor is the self-review pass's filing (step 4, `skills/flow-self-review/SKILL.md`): it creates
   new issues only, by the operator's standing decision, and touches no existing one.

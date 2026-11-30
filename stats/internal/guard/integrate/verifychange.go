@@ -130,7 +130,7 @@ func (c *ic) verify(args []string) error {
 		case 1:
 			c.run("sync-base-behind", wts...)
 			if c.rc != 0 {
-				return c.stopAs("base-sync-failed", "base-sync", fmt.Sprintf("flow-guard sync-base-behind exited %d — name its stderr in the handoff and stop", c.rc))
+				return c.stopAs("base-sync-failed", "base-sync", fmt.Sprintf("flow-guard sync-base-behind exited %d — on a conflict take skills/flow/base-conflict.md and run this driver again; else name its stderr in the handoff and stop", c.rc))
 			}
 		default:
 			c.say("BASE-BEHIND-UNKNOWN: check-base-behind could not answer — name its stderr in the handoff")

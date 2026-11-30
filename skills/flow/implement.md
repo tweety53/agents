@@ -61,6 +61,7 @@ These nine rows are **every** Agent-tool dispatch the parent may make, across se
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/fix.md`, step 4 |
 | verifier, one per worktree, or one per batch of a batched pass | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
 | triage, one per `undecided` line of the test list's `VERDICT:` block | `general` | `triage-<n>` | section **4** below, **The parent runs the test list**, and `skills/flow/verify-and-handoff.md`, **Inline verify** |
+| base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | `skills/flow/base-conflict.md` |
 | in-run pipeline fix fixer and review, one each per loop step | none — its `Key:` line names its role | `pipeline-fix-<k>-fix` (`-fix-g<g>`, `-fix-r<r>`, `-fix-v<v>`), `pipeline-fix-<k>-review-1`, `pipeline-fix-<k>-review-r<r>` | `skills/flow-contracts/pipeline.md`, **Pipeline defects found mid-run** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>`, a line of its own, the id
@@ -177,8 +178,9 @@ naming: nothing has been proposed under that name, so stop and suggest `/flow <n
 **Every recorded base is compared with the branch it tracks before task 1 runs** — by the driver,
 `flow-guard check-base-behind` and on its exit 1 `flow-guard sync-base-behind`, which merges the
 tracked branch into the base, pushes the base, fetches and syncs the worktree onto it; never a raw
-`git push`. `STOP: base-sync` (its exit 1, a conflict, or 2) names its stderr in the handoff and
-stops; `BASE-BEHIND-UNKNOWN:` is named in the handoff and the run continues.
+`git push`. **Load `skills/flow/base-conflict.md` only when** the driver prints `STOP: base-sync`: a
+conflict is resolved by the run, never handed to the operator; `BASE-BEHIND-UNKNOWN:` is named in
+the handoff and the run continues.
 
 **Whether there is anything left to implement is read off the task checkboxes**, the driver's
 `TASKS: <done>/<total>`.

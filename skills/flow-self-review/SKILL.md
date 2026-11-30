@@ -220,8 +220,9 @@ change whose `<base>` lacks it, this session adds a detached worktree of `origin
 `<project>/.flow/project.md` declares for that repository — a repository with no declared `## lint`
 and `## test` command has no green run; on a clean merge and a green run it
 pushes the merge to `<base>` on `origin` without asking, removes the worktree, and records the
-finding `fixed` with the merge commit's sha. A merge that conflicts, a red or absent run, or a
-rejected push pushes nothing,
+finding `fixed` with the merge commit's sha. A merge that conflicts is removed with its worktree
+and takes **The base conflict** (`skills/flow/base-conflict.md`). A red or absent run, a rejected
+push, or that procedure's `BLOCKED` pushes nothing,
 removes the worktree, and is filed in step 4 as a `big` finding is.
 
 ### 4. Suggest the findings
