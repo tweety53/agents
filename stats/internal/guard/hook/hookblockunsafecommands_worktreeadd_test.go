@@ -55,6 +55,11 @@ func TestHookBlockUnsafeCommandsWorktreeAddStrict(t *testing.T) {
 		{"redirect as an option's value", "{ROOT}", "git -C {MAIN} worktree add -b >{ROOT}/main-worktrees/n br ../x", true},
 		{"redirect before the target", "{ROOT}", "git -C {MAIN} worktree add -f 2>{ROOT}/main-worktrees/n ../x", true},
 		{"redirect after the target", "{ROOT}", "git -C {MAIN} worktree add -b n {ROOT}/main-worktrees/n origin/main 2>/dev/null", false},
+		{"&> redirect as an option's value", "{ROOT}", "git -C {MAIN} worktree add -b &>{ROOT}/main-worktrees/n br ../x", true},
+		{"&>> redirect before the target", "{ROOT}", "git -C {MAIN} worktree add -f &>>{ROOT}/main-worktrees/n ../x", true},
+		{"su -c string", "{ROOT}", "su -c 'git -C {MAIN} worktree add rel' me", true},
+		{"dot sources a string's file", "{ROOT}", "echo 'git -C {MAIN} worktree add rel' > /tmp/x; . /tmp/x", true},
+		{"dot as an argument", "{ROOT}", "grep -rn 'git worktree add' .", false},
 		{"bash -c without a worktree add", "{ROOT}", "bash -c 'echo hi'", false},
 		{"a quoted worktree add no shell runs", "{ROOT}", "grep -n 'git worktree add rel' {MAIN}/f.txt", false},
 	} {

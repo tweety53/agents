@@ -1908,17 +1908,18 @@ var bucWorktreeAddFlags = bucSet("-f", "--force", "-d", "--detach", "--checkout"
 	"--orphan", "-q", "--quiet", "--track", "--no-track", "--guess-remote", "--no-guess-remote",
 	"--relative-paths", "--no-relative-paths")
 
-// bucRedirectWord is true when words[k] opens a redirect: a word starting `<` or `>`, or a file
-// descriptor number before one.
+// bucRedirectWord is true when words[k] opens a redirect: a word starting `<`, `>` or `&>`, or a
+// file descriptor number before one.
 func bucRedirectWord(words []string, k int) bool {
 	w := words[k]
-	return strings.HasPrefix(w, ">") || strings.HasPrefix(w, "<") ||
+	return strings.HasPrefix(w, ">") || strings.HasPrefix(w, "<") || strings.HasPrefix(w, "&>") ||
 		bucFD(w) && k+1 < len(words) && strings.ContainsAny(words[k+1][:1], "<>")
 }
 
 // bucShellWords run text they are given as shell: as a `-c` string, a here-string, words piped to
 // them or (`eval`) their own words.
-var bucShellWords = bucSet("sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "ash", "fish", "csh", "tcsh", "eval")
+var bucShellWords = bucSet("sh", "bash", "zsh", "dash", "ksh", "mksh", "yash", "ash", "fish", "csh", "tcsh", "eval",
+	"su", "doas")
 
 var bucWorktreeAddRE = regexp.MustCompile(`(?:^|[^` + bucWord + `-])worktree[` + bucSpace + `]+add(?:$|[^` + bucWord + `-])`)
 
@@ -1926,9 +1927,17 @@ var bucWorktreeAddRE = regexp.MustCompile(`(?:^|[^` + bucWord + `-])worktree[` +
 // `worktree add` inside it — quoted text, which the hook never parses as a command — and the line
 // names a shell, `eval` or any other code runner (bucRunnerWords) that may run that text. The
 // shell's options, how the text reaches it (`-c`, `<<<`, a pipe) and where on the line it stands
-// are not parsed: any such pairing is refused, whatever the target.
+// are not parsed: any such pairing is refused, whatever the target. A `.` counts only in command
+// position — as an argument it is a directory (`grep -rn … .`).
 func quotedWorktreeAdd(words []string) string {
-	runner := slices.ContainsFunc(words, func(w string) bool { return bucShellWords[bucLast(w)] || bucRunnerWords[bucLast(w)] })
+	runner := false
+	for i, w := range words {
+		if w == "." {
+			runner = runner || i == 0 || bucSeparators[words[i-1]] || words[i-1] == "(" || words[i-1] == "&" || bucShellKeywords[words[i-1]]
+			continue
+		}
+		runner = runner || bucShellWords[bucLast(w)] || bucRunnerWords[bucLast(w)]
+	}
 	if !runner || !slices.ContainsFunc(words, bucWorktreeAddRE.MatchString) {
 		return ""
 	}
