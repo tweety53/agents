@@ -1095,6 +1095,8 @@ func TestMeasureVisualPropertiesMatrixControlOnlyWhenBoxed(t *testing.T) {
 		{"filled radius 16", shape(true, 100, 40, 16)},
 		{"outlined pill", shape(false, 120, 40, 20)},
 		{"filled pill", shape(true, 120, 40, 20)},
+		{"outlined circle", shape(false, 41, 41, 20)},
+		{"filled circle", shape(true, 41, 41, 20)},
 	} {
 		row := mvpDig(mvpJSON(t, "", c.im, c.im, "--scale", "1", "--props", "matrix"), "matrix", 0)
 		if got := mvpSp(mvpDig(row, "class"), mvpDig(row, "measured", "a", "box") != nil); got != "control true" {
@@ -1109,9 +1111,34 @@ func TestMeasureVisualPropertiesMatrixControlOnlyWhenBoxed(t *testing.T) {
 		}
 		return white
 	})
-	row := mvpDig(mvpJSON(t, "", glyphs, glyphs, "--scale", "1", "--props", "matrix"), "matrix", 0)
-	if got := mvpSp(mvpDig(row, "class"), mvpDig(row, "measured", "a", "box") != nil); got != "text run false" {
-		t.Errorf("glyph run: class/box %q, want %q", got, "text run false")
+	// icon draws a w×h glyph at (20, 20) from its own shape.
+	icon := func(w, h int, on func(x, y int) bool) string {
+		return mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+			if x >= 20 && x < 20+w && y >= 20 && y < 20+h && on(x-20, y-20) {
+				return ink
+			}
+			return white
+		})
+	}
+	// A lone "0": one unbroken top arc and ink at both sides of its middle
+	// row, as a ring has, but taller than it is wide.
+	zero := mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
+		if inRound(x, y, 20, 20, 13, 21, 6) && !inRound(x, y, 22, 22, 9, 17, 4) {
+			return ink
+		}
+		return white
+	})
+	for _, c := range []struct {
+		name string
+		im   string
+	}{{"glyph run", glyphs}, {"lone 0", zero}, {"plus", icon(14, 14, func(x, y int) bool { return x >= 6 && x < 8 || y >= 6 && y < 8 })},
+		{"cross", icon(14, 14, func(x, y int) bool { return x-y >= -1 && x-y <= 1 || x+y >= 12 && x+y <= 14 })},
+		{"asterisk", icon(15, 15, func(x, y int) bool { return x == 7 || y == 7 || x == y || x+y == 14 })},
+		{"hamburger", icon(18, 12, func(x, y int) bool { return y%5 < 2 })}} {
+		row := mvpDig(mvpJSON(t, "", c.im, c.im, "--scale", "1", "--props", "matrix"), "matrix", 0)
+		if got := mvpSp(mvpDig(row, "class"), mvpDig(row, "measured", "a", "box") != nil); got != "text run false" {
+			t.Errorf("%s: class/box %q, want %q", c.name, got, "text run false")
+		}
 	}
 }
 

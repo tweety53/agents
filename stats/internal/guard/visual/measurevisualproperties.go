@@ -169,9 +169,13 @@ import (
 //            a wrapped label's internal alignment — is not a band; `seams`
 //            reads those.
 //   seams    the vertical structure inside each BOXED band — a band whose
-//            first row's ink spans at least half the band's ink width: a
-//            bordered or filled control, a card, a hairline; never a bare
-//            text row, whose glyph stems would otherwise read as seams. Per
+//            first row's ink spans at least half the band's ink width, or a
+//            round one (its first row one unbroken run, its middle row inked
+//            at both extreme columns, its quarter-height row inked within an
+//            eighth of its width of both, its width within 15% of its height): a
+//            bordered or filled control, a card, a hairline, a circular icon
+//            button; never a bare text row, whose glyph stems would otherwise
+//            read as seams. Per
 //            boxed band (its `top`, `height`, `gap_above`, `edge`, `colour`
 //            as in `bands`): `seams`, every maximal run of columns inked over
 //            at least 90% of the band's height and of one modal colour
@@ -314,8 +318,12 @@ var mvpOptIn = []string{"elements", "matrix"}
 const mvpFull = 0.9
 
 // mvpBoxed is the share of a band's ink width its first row's longest run
-// must span for the band to be boxed (boxed).
-const mvpBoxed = 0.5
+// must span for the band to be boxed (boxed), and mvpRound how far a round
+// band's width may differ from its height, as a share of the larger.
+const (
+	mvpBoxed = 0.5
+	mvpRound = 0.15
+)
 
 // Numeric leaves that are not lengths and therefore are not scaled.
 var mvpUnscaled = []string{"ratio", "approx_opacity", "peak_delta", "share"}
@@ -1434,7 +1442,16 @@ func (r *mvpRegion) measureBands() []mvpBand {
 // counting inked pixels read GOAL/PROTEIN captions as controls whose every
 // stem became a seam. A rounded corner shortens a box's first row by up to
 // its radius on each side, so the share is half, not mvpFull: a pill twice
-// as wide as it is tall still spans it.
+// as wide as it is tall still spans it. A circle's first row spans far less:
+// a band whose first row is one unbroken run, whose middle row inks both of
+// its extreme columns (one pixel of slack each), whose quarter-height row
+// inks within an eighth of its width of both (a circle's chord there falls
+// short of its diameter by under a fifteenth of it) and whose width is
+// within mvpRound of its height is boxed too — an icon button, a radio, an
+// avatar. A glyph row breaks between glyphs, a lone "0" is taller than wide,
+// and a "+", "x" or "*" leaves its quarter row's ends bare.
+// ponytail: a lone round glyph ("o", "O") alone on its row reads as boxed;
+// tell it by stroke weight if that ever matters.
 func (r *mvpRegion) boxed(b mvpBand) bool {
 	first, last := r.w, -1
 	for y := b.top; y < b.top+b.height; y++ {
@@ -1444,15 +1461,37 @@ func (r *mvpRegion) boxed(b mvpBand) bool {
 			}
 		}
 	}
-	run, longest := 0, 0
+	if last < 0 {
+		return false
+	}
+	run, longest, inked := 0, 0, 0
 	for x := first; x <= last; x++ {
 		run++
 		if r.isBg(r.at(x, b.top)) {
 			run = 0
+		} else {
+			inked++
 		}
 		longest = max(longest, run)
 	}
-	return last >= 0 && float64(longest) >= mvpBoxed*float64(last-first+1)
+	w := last - first + 1
+	if float64(longest) >= mvpBoxed*float64(w) {
+		return true
+	}
+	// inks: row y has ink within slack columns inward of both extremes.
+	inks := func(y, slack int) bool {
+		near := func(from, step int) bool {
+			for k := 0; k <= slack; k++ {
+				if !r.isBg(r.at(from+step*k, y)) {
+					return true
+				}
+			}
+			return false
+		}
+		return near(first, 1) && near(last, -1)
+	}
+	return longest == inked && inks(b.top+b.height/2, 1) && inks(b.top+b.height/4, max(1, w/8)) &&
+		math.Abs(float64(w-b.height)) <= mvpRound*float64(max(w, b.height))
 }
 
 func (r *mvpRegion) measureSeams(bands []mvpBand) []mvpBand {
