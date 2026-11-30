@@ -179,8 +179,9 @@ passes five times over in one run with one worker (Playwright
 `--repeat-each 5 --workers 1`), beside the capture spec's own exit 0.
 
 **Every recapture the fix runs rebuilds the full app suite's zip after it** —
-`flow-guard rebuild-full-app-suite-zip <worktree> <screenshots root>` in the checkout the recapture
-wrote to, the rebuilt `full-app-suite.zip` committed with the fix's PNGs — so the zip never
+`flow-guard rebuild-full-app-suite-zip <worktree> <screenshots root>`, `<worktree>` the project's
+own worktree (the backend one on a cross-repo change) and `<screenshots root>` in the checkout the
+recapture wrote to, the rebuilt `full-app-suite.zip` committed with the fix's PNGs — so the zip never
 trails the baselines it archives.
 
 ## Measuring by hand

@@ -25,6 +25,8 @@ import (
 
 const rvsName = "resolve-visual-screenshots: "
 
+const rvsRecovery = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (the backend one on a cross-repo change), not the checkout the capture wrote to"
+
 func rvsSection(screenshots string) string {
 	return fmt.Sprintf("## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `stats/web/src/**` |\n| `screenshots` | `%s` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `npm run test:visual` |\n| `capture` | `npx playwright test <spec>` |\n", screenshots)
 }
@@ -192,13 +194,13 @@ var rvsCases = map[string]func(t *testing.T) rvsFixture{
 	"case 7": func(t *testing.T) rvsFixture {
 		root := rvsRoot(t)
 		return rvsFixture{root, []string{root, "baseline.spec.ts"}, 2, "",
-			rvsName + root + " has no .flow/project.md — cannot resolve where screenshots live\n"}
+			rvsName + root + " has no .flow/project.md — cannot resolve where screenshots live" + rvsRecovery + "\n"}
 	},
 	"case 8": func(t *testing.T) rvsFixture {
 		root := rvsRoot(t)
 		guardtest.WriteFile(t, root+"/.flow/project.md", "# Project\n\n## run\n\necho hi\n\n")
 		return rvsFixture{root, []string{root, "baseline.spec.ts"}, 2, "",
-			rvsName + root + "/.flow/project.md declares no '## visual verification' section — cannot resolve where screenshots live\n"}
+			rvsName + root + "/.flow/project.md declares no '## visual verification' section — cannot resolve where screenshots live" + rvsRecovery + "\n"}
 	},
 	"case 9": func(t *testing.T) rvsFixture {
 		root := rvsRoot(t)

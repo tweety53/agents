@@ -112,6 +112,10 @@ func init() {
 
 const rvsPrefix = "resolve-visual-screenshots: "
 
+// rvsPassDeclaring is the recovery for a root that declares nothing: a
+// cross-repo run is often handed the checkout the capture wrote to.
+const rvsPassDeclaring = "; pass the project's own worktree, the one whose .flow/project.md declares '## visual verification' (the backend one on a cross-repo change), not the checkout the capture wrote to"
+
 func resolveVisualScreenshots(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 2 {
 		fmt.Fprint(stderr, rvsPrefix+"usage: flow-guard resolve-visual-screenshots <project root> <capture spec basename>\n")
@@ -163,7 +167,7 @@ func rvsSearchRoot(env core.Env, root string, stderr io.Writer) (string, int) {
 
 	fi, err := os.Stat(cfg)
 	if _, lerr := os.Lstat(cfg); err != nil && lerr != nil {
-		fmt.Fprintf(stderr, rvsPrefix+"%s has no .flow/project.md — cannot resolve where screenshots live\n", rootAbs)
+		fmt.Fprintf(stderr, rvsPrefix+"%s has no .flow/project.md — cannot resolve where screenshots live%s\n", rootAbs, rvsPassDeclaring)
 		core.Reason(env, "has-no-flow-project-md")
 		return "", 2
 	}
@@ -191,7 +195,7 @@ func rvsSearchRoot(env core.Env, root string, stderr io.Writer) (string, int) {
 	text := string(data)
 	switch n := core.HeadingCount(text); {
 	case n == 0:
-		fmt.Fprintf(stderr, rvsPrefix+"%s declares no '## visual verification' section — cannot resolve where screenshots live\n", cfg)
+		fmt.Fprintf(stderr, rvsPrefix+"%s declares no '## visual verification' section — cannot resolve where screenshots live%s\n", cfg, rvsPassDeclaring)
 		core.Reason(env, "visual-verification-section-missing")
 		return "", 2
 	case n > 1:
