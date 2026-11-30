@@ -295,6 +295,9 @@ as scope, no trailer, no `Task-Id:`; the branch stays local, since step 5 pushes
 The shell is zsh: quote globs and never rely on word splitting. Never `sleep`; wait on the
 background command's notification.
 
+A test that loses its capture keeps an assertion, or is deleted with its regression replaced; a
+change to a shared test helper runs every spec that imports it.
+
 Fixes of a red step 4 or a step 7 defect are its own commits
 under the **fix ledger** (**The fix ledger**, `skills/flow/fix.md`): `flow-guard check-fix-revert
 <abs-worktree>` runs after each.
