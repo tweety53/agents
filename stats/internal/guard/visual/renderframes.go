@@ -475,7 +475,9 @@ const jobs = JSON.parse(spec);
 
 // rfBlank reports whether the PNG at path is a blank phone: below its top
 // eighth (the status line), fewer than 0.5% of pixels differ from the
-// colour at its centre — a render caught before the frame's panes painted.
+// colour at its centre by more than 4/255 a channel — a render caught before
+// the frame's panes painted. The margin is that small because a light loading
+// skeleton draws #F5F5F7 and #EEEEF1 on white, at most 17/255 apart (kan-1165).
 // An unreadable or undecodable file counts as blank, so it is re-rendered.
 func rfBlank(path string) bool {
 	f, err := os.Open(path)
@@ -489,7 +491,7 @@ func rfBlank(path string) bool {
 	}
 	b := img.Bounds()
 	cr, cg, cb, _ := img.At((b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2).RGBA()
-	far := func(a, b uint32) bool { return a > b+0x1000 || b > a+0x1000 }
+	far := func(a, b uint32) bool { return a > b+0x0404 || b > a+0x0404 }
 	diff, total := 0, 0
 	for y := b.Min.Y + b.Dy()/8; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {

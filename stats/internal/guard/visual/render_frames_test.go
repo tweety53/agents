@@ -364,3 +364,30 @@ func TestRenderFramesBlank(t *testing.T) {
 		t.Error("a blank render was left behind")
 	}
 }
+
+// TestRfBlankFaintSkeleton: a light loading skeleton — a #F5F5F7 card on a
+// white phone, #EEEEF1 bars inside it, the centre on the card — is a painted
+// frame, not a blank one (kan-1165 TF26b), while a uniform phone still is.
+func TestRfBlankFaintSkeleton(t *testing.T) {
+	t.Parallel()
+	img := image.NewRGBA(image.Rect(0, 0, 780, 1688))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(32, 228, 748, 856), &image.Uniform{color.RGBA{0xF5, 0xF5, 0xF7, 255}}, image.Point{}, draw.Src)
+	for y := 260; y < 820; y += 76 {
+		draw.Draw(img, image.Rect(64, y, 480, y+40), &image.Uniform{color.RGBA{0xEE, 0xEE, 0xF1, 255}}, image.Point{}, draw.Src)
+	}
+	p := filepath.Join(t.TempDir(), "S.png")
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, p, b.String())
+	if rfBlank(p) {
+		t.Error("a faint light skeleton was judged blank")
+	}
+	u := filepath.Join(t.TempDir(), "U.png")
+	rfWritePNG(t, u, false)
+	if !rfBlank(u) {
+		t.Error("a uniform phone was not judged blank")
+	}
+}
