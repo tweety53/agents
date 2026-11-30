@@ -1156,7 +1156,7 @@ func TestMeasureVisualPropertiesTextColourIsFarthestInk(t *testing.T) {
 		{"light page", color.RGBA{0xff, 0xff, 0xff, 0xff}, color.RGBA{0x22, 0x22, 0x22, 0xff}, color.RGBA{0x88, 0x88, 0x88, 0xff}, "#222222"},
 		{"dark page", color.RGBA{0x12, 0x12, 0x12, 0xff}, color.RGBA{0xee, 0xee, 0xee, 0xff}, color.RGBA{0x77, 0x77, 0x77, 0xff}, "#eeeeee"},
 	} {
-		// Each glyph: a 2px solid stem between two 3px anti-aliased fringes, so
+		// Each glyph: a 2px solid stem between two 2px anti-aliased fringes, so
 		// the fringe outnumbers the stroke on every row.
 		im := mvpPNG(t, 200, 100, func(x, y int) color.RGBA {
 			if y >= 20 && y < 32 && x >= 20 && x < 80 {
