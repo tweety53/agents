@@ -92,9 +92,11 @@ runs once the plan is written.
 
 Where the confirm is not asked (`## decisions: recommended`) the review is not asked either: the drawn frames stand.
 
-**Departure sign-off.** Before the handoff, the `departure-unjudged:` lines `measure` printed for
-the change's added `# departure` lines (**The `mockups` sidecar**,
-`skills/flow-contracts/project-configuration-visual.md`) go to one `designer` dispatch, unasked —
+**Departure sign-off.** A visual pass closing `NEXT: judge` with `departure-unjudged:` lines in its
+`## Verdict` — `measure`'s lines for the change's added `# departure` lines (**The `mockups`
+sidecar**, `skills/flow-contracts/project-configuration-visual.md`) — sends them, and the
+`departure-ruled:` lines that route back here (`NEXT: judge`, `skills/flow/visual-verify.md`), to
+one `designer` dispatch, unasked and before any fix round of that pass —
 keyed, judged and typed as above, its prompt carrying the two agent-baseline sentences, the
 report-tersely line, `Role: designer`, those lines verbatim and the `<clone> <remote>`
 `flow-guard design-repo` printed. In its worktree of the clone (item 1) the designer reads each
@@ -106,11 +108,14 @@ being the text between the line's colon and its first `—`:
 - `defect <ruled fields>` — the app is wrong: the line goes to the round's fix
   (`skills/flow/fix-visual.md`), its sidecar line dropped;
 - `stale <ruled fields>` — the frame is out of date: the designer redraws it in the same
-  dispatch, as items 4–5 draw a frame, and the plan cites the redrawn frame at the new tag.
+  dispatch, as items 4–5 draw a frame, and the plan cites the redrawn frame at the new tag; the
+  round's fix drops its sidecar line, so the next `measure` compares the rows with the redrawn
+  frame.
 
 It commits and tags as item 5 states, and the session lands the branch as **Landing the design
-branch** states. No operator review is asked. An accepted line is judged once: its verdict stays
+branch** states. No operator review is asked. The rows of a line ruled `accept` no longer block
+the pass; the rest take the round's fix. An accepted line is judged once: its verdict stays
 in the design repository and its sidecar line lands on the base. While any added line lacks an
-`accept`, its rows stay flagged, so the pass never closes `NEXT: done` and the handoff is refused.
-The handoff lists each accepted line with its composite (**Accepted departures**,
+`accept`, `measure` leaves its rows flagged, so the pass never closes `NEXT: done` and the handoff
+is refused. The handoff lists each accepted line with its composite (**Accepted departures**,
 `skills/flow/verify-and-handoff.md`).

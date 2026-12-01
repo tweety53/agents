@@ -160,7 +160,10 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   `blocked`.
 - `NEXT: judge` — a complete report naming departures, or a `no sidecar line` frame-list gap:
   `close` printed the report's `## Verdict` and left the row and the stage open for **Blocking**
-  below. What blocks takes the fix procedure, whose step 1 closes both; when nothing does, end the row
+  below. Its `departure-unjudged:` lines, with each `departure-ruled:` line for a sidecar line the
+  round added or one still printed after the round whose fix answered its ruling, go first to the
+  designer's sign-off dispatch, before any fix round (**Departure sign-off**,
+  `skills/flow/designer-brief.md`); the rows of a line it rules `accept` no longer block. What blocks takes the fix procedure, whose step 1 closes both; when nothing does, end the row
   with `flow record dispatch end … -outcome completed`, for every worktree of the set, then render the ledger with `flow record render -change <name> -kind ledger`.
 - `NEXT: done` — every exit zero and no departure: `close` closed the row `-outcome completed`.
 

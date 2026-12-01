@@ -101,8 +101,9 @@ and its cause from the closed set — drafted with `flow-guard draft-departures 
 never a hand-written script or a hand-widened span (**The `mockups` sidecar**,
 `skills/flow-contracts/project-configuration-visual.md`) is committed with the round, so the next
 `measure` sets it aside — with a `design repo`, once the designer accepts that line (**Departure
-sign-off**, `skills/flow/designer-brief.md`); a `defect` ruling sends its rows to this round's
-fix, its line dropped. A departure no cause of the set covers is a defect this round fixes. One
+sign-off**, `skills/flow/designer-brief.md`), dispatched on its `departure-unjudged:` line before
+this round's fix is written (`NEXT: judge`, `skills/flow/visual-verify.md`); a `defect` or
+`stale` ruling sends its rows to this round's fix, its line dropped. A departure no cause of the set covers is a defect this round fixes. One
 the evidence does not bear out (a mis-measurement) is no departure: the misread is a defect of
 `measure`, fixed in the run (**Pipeline defects found mid-run**,
 `skills/flow-contracts/pipeline.md`). Neither opens a fixer round.
