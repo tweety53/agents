@@ -371,7 +371,9 @@ the request's executor fixes the findings, in `<wt-n>`.
    brief, which stands in for a plan, `-global-constraints none`, `-panel` the printed ids — and its
    Agent call shaped as that section states, on the printed pair.
 3. Read the round through `merge-panel-findings` and record every finding as **The findings merger**
-   and **Recording findings, and the record's format** (`skills/flow/review-panel.md`) state.
+   and **Recording findings, and the record's format** (`skills/flow/review-panel.md`) state. A fixed
+   finding is marked by `flow record status` alone: a second `flow record finding` on its ref
+   rewrites `-note`, losing the defect.
 4. No finding releases the request. A finding of any severity goes to the executor by SendMessage
    (**Reuse**) — "fix: <the findings, one block each>" — which fixes them in `<wt-n>` as its own
    commits, re-runs step 4 and reports `ready:` again. A round that raised a Critical or Important
