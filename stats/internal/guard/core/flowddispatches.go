@@ -14,7 +14,7 @@ import (
 // FlowdDispatches is change's dispatch rows read straight from the records flowd with the flow
 // CLI's own client, as `flow record dispatches -change <change> -C <dir>` read them: the project
 // key from dir, the CLI's 2s timeout, a change flowd never heard of as no rows, and an
-// unreachable flowd an error -- a read has nothing to journal.
+// unreachable flowd an error.
 func FlowdDispatches(env Env, dir, change string) ([]records.Dispatch, error) {
 	project, _, err := fallback.ProjectKey(Abs(env, dir))
 	if err != nil {

@@ -33,13 +33,12 @@ import (
 // Key is the dispatcher's own label for this dispatch, unique within the
 // run its SessionToken names. It is what makes recording a dispatch
 // idempotent and what DispatchEnd closes the row by, and both properties
-// need the same thing of it: a value a *replay* reproduces exactly. The
-// caller writes it as a literal, and the journalled request carries that
-// literal, so a write replayed after a lost response arrives carrying the
-// identical key and updates the row the first attempt inserted rather
-// than inserting a second row for one logical dispatch. Seq cannot serve
-// this purpose -- the store allocates it, so a caller whose write was
-// journalled has never seen one.
+// need the same thing of it: a value a *re-run* reproduces exactly. The
+// caller writes it as a literal, so a write re-run after a lost response
+// arrives carrying the identical key and updates the row the first attempt
+// inserted rather than inserting a second row for one logical dispatch.
+// Seq cannot serve this purpose -- the store allocates it, so a caller
+// whose response was lost has never seen one.
 //
 // An empty Key is "not labelled": the store's uniqueness is enforced over
 // (change, session token, key), and SQL's NULLs-distinct rule means an
@@ -178,8 +177,7 @@ type DispatchRetime struct {
 // EndedAt names when the dispatch ended. A zero value is stamped by
 // ApplyDispatchEnd at the moment the row is closed -- the caller-typed
 // instant was an agent's approximation of the clock (KAN-324) -- and a
-// supplied value is the replay override, kept exactly as it arrived so a
-// journalled end replays with the instant its original attempt carried.
+// supplied value is kept exactly as it arrived.
 // It is never NULL on a stored row: an open window (a NULL ended_at) goes
 // on claiming later usage, so a dispatch that never closes keeps stealing
 // its successors' tokens.
@@ -813,8 +811,7 @@ var GuardHelpers = []string{
 // record (KAN-1061): `flow record request begin`. It is an upsert by the
 // change and N -- an empty Title or BrainstormReason leaves the stored
 // value, and the stored receipt is kept from the first write. ReceivedAt
-// is the instant the CLI stamped, so a journalled replay keeps it; nil
-// is stamped by the store.
+// is the instant the CLI stamped; nil is stamped by the store.
 type RequestBegin struct {
 	N                int        `json:"n"`
 	Title            string     `json:"title,omitempty"`

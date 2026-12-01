@@ -69,8 +69,8 @@ import (
 //      satellite, and walk each matching record's `worktrees` map — the
 //      one place that names every tree a cross-repo change affects, which
 //      is what lets a guard resolve the plan from the satellite side with
-//      no caller-supplied argument at all. See changePlanStoreDir's
-//      own comment for the refusal and never-blocks rules.
+//      no caller-supplied argument at all. See changePlanStoreDir for
+//      its statuses: an unusable store counts as no match.
 //
 //   5. None of the above → unresolvable.
 //

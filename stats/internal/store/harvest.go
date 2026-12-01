@@ -42,9 +42,9 @@ func (s *Store) GetHarvestOffset(ctx context.Context, transcriptPath string) (in
 // store outage landing between them left one artifact of a batch without
 // the other. Offset-then-metrics silently *under-counted* that batch
 // forever, on the routine condition (the store briefly unreachable) this
-// whole change exists to survive -- not a rare crash window, but the
-// ordinary shape of the outages the never-block guarantee is built
-// around (task 9's post-commit review, findings F1 and its follow-up).
+// harvester has to survive -- not a rare crash window, but the ordinary
+// shape of an outage (task 9's post-commit review, findings F1 and its
+// follow-up).
 // Metrics-then-offset had the opposite failure: a successful additive
 // write followed by a failed offset advance would be retried with the
 // same delta, adding it a second time, silently inflating the total.

@@ -40,12 +40,8 @@ var _ StageStore = (*store.Store)(nil)
 
 // stageHandler serves the two stage-mark endpoints. Both are thin: they
 // decode the wire request, build a typed mark, and hand it to
-// ApplyBeginStageMark/ApplyEndStageMark -- the same two functions
-// internal/reconcile calls to replay a journalled mark once the store is
-// reachable again. Keeping the actual begin/end logic there, rather than
-// in this handler, is what lets replay reuse it instead of growing a
-// second implementation of "what a begin mark does" that could drift from
-// this one.
+// ApplyBeginStageMark/ApplyEndStageMark, which hold the actual begin/end
+// logic.
 type stageHandler struct {
 	store  StageStore
 	logger *slog.Logger
@@ -135,8 +131,8 @@ func supersededRunJSONList(runs []store.SupersededRun) []supersededRunJSON {
 }
 
 // StageMarkResult is the identity ApplyBeginStageMark/ApplyEndStageMark
-// return on success, shared by the HTTP wire response (stageRunResponse)
-// and by internal/reconcile's replay path.
+// return on success, rendered as the HTTP wire response
+// (stageRunResponse).
 type StageMarkResult struct {
 	StageRunID int64
 	Attempt    int
@@ -146,9 +142,8 @@ type StageMarkResult struct {
 }
 
 // BeginStageMark is the typed, transport-agnostic shape of a begin mark:
-// what both the HTTP handler (decoded from stageBeginRequest) and
-// internal/reconcile (decoded from a journalled entry) build before
-// calling ApplyBeginStageMark.
+// what the HTTP handler decodes from stageBeginRequest before calling
+// ApplyBeginStageMark.
 type BeginStageMark struct {
 	ProjectKey       string
 	MainCheckoutPath string
@@ -234,8 +229,7 @@ var ErrInvalidSessionToken = errors.New("api: invalid sessionToken")
 // set without mark.ChangeName outside the plan.session stage -- the one
 // combination a jiraKey is valid for (design.md, "a /flow-plan session has
 // no change yet"). Like ErrInvalidSessionToken, this is a caller mistake,
-// never a store failure: mapped to 400 in both handlers, and treated as a
-// definitive (non-retryable) refusal by IsDefinitiveMarkOutcome.
+// never a store failure: mapped to 400 in both handlers.
 var ErrInvalidMark = errors.New("api: invalid stage mark")
 
 // sessionTokenShellVarPattern matches a "$" immediately followed by a shell
@@ -252,9 +246,8 @@ var sessionTokenShellVarPattern = regexp.MustCompile(`\$[A-Za-z_]`)
 // shell would expand before the transcript is ever written --
 // cmd/flow/stage.go's runStageBegin runs the identical check, client
 // side, before the store is ever contacted, for the same reason
-// stages.Validate is checked in both places (defence in depth: a mark
-// replayed from internal/reconcile's journal reaches ApplyBeginStageMark
-// without ever passing back through the CLI's own check). The two copies
+// stages.Validate is checked in both places (defence in depth: any HTTP
+// caller, not only the CLI, reaches ApplyBeginStageMark). The two copies
 // are not shared code -- cmd/flow knows only HTTP, never this package
 // (design.md, "Boundaries") -- so a change to one must be mirrored in the
 // other; each has its own test file pinning the same three shapes and the
@@ -387,16 +380,13 @@ func (h *stageHandler) begin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stageRunResponse{StageRunID: result.StageRunID, Attempt: result.Attempt, Superseded: supersededRunJSONList(result.Superseded)})
 }
 
-// ApplyBeginStageMark records the start of one stage run against ss:
-// exactly what a live begin mark and a replayed one both need.
+// ApplyBeginStageMark records the start of one stage run against ss.
 //
 // It validates mark.Stage against internal/stages' documented table before
 // touching the store -- defence in depth alongside the CLI's own identical
 // check (cmd/flow/stage.go), since design.md's non-negotiable
 // requirement is that no undocumented stage name is ever recorded, not
-// merely that the CLI happens to be the only caller today. A journalled
-// mark replayed after README.md's table has since changed is caught here
-// too, by the same check, rather than a separate one.
+// merely that the CLI happens to be the only caller today.
 //
 // mark.SessionToken is validated the same way, by validateSessionTokenShape: empty, or
 // carrying a shell-substitution shape, is rejected as ErrInvalidSessionToken
@@ -496,10 +486,7 @@ func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger
 		// KAN-618: a supersession is a marking slip -- this session opened
 		// a stage while an earlier one of its own was still open. Warn at
 		// write time so the slip is caught here instead of left for a
-		// deferred pass to explain from superseded rows. The same warning
-		// therefore covers a journalled begin replayed by
-		// internal/reconcile, which reaches this function with its own
-		// logger and no HTTP caller.
+		// deferred pass to explain from superseded rows.
 		logger.Warn("api: stage begin superseded still-open run(s) of the same session",
 			"project", mark.ProjectKey, "change", mark.ChangeName,
 			"command", mark.Command, "stage", mark.Stage,
@@ -567,8 +554,7 @@ func (h *stageHandler) end(w http.ResponseWriter, r *http.Request) {
 }
 
 // ApplyEndStageMark records the end of the currently open stage run
-// matching mark's identity: exactly what a live end mark and a replayed
-// one both need.
+// matching mark's identity.
 //
 // mark carries no harness -- deliberately. An earlier version of this
 // task (task 10's own first commit) had `stage end` re-resolve
@@ -604,19 +590,10 @@ func (h *stageHandler) end(w http.ResponseWriter, r *http.Request) {
 // two genuinely open candidates.
 //
 // If no such run exists -- already ended by an earlier `stage end`
-// (including a duplicate replay of this exact journalled entry), or
-// closed by the sweeper (task 10) as abandoned in the meantime -- this
-// returns ErrNoOpenStageRun. That is treated as a *definitive* refusal
-// (IsDefinitiveMarkOutcome), not a transient failure: retrying the
-// identical entry can never make a closed run open again, so the
-// alternative -- leaving it in the journal forever -- would only grow the
-// journal without ever making progress. This mirrors exactly how a state
-// journal entry's ErrMonotonicViolation covers both "genuinely superseded"
-// and "benign duplicate retry" as one retireable outcome (see
-// internal/api/changes.go's put doc comment): an end mark that can no
-// longer attach to anything is unresolvable in the same sense, and is
-// retired the same way, loudly logged by internal/reconcile rather than
-// silently dropped.
+// (including a re-run of this exact end), or closed by the sweeper
+// (task 10) as abandoned in the meantime -- this returns ErrNoOpenStageRun,
+// a definitive refusal: retrying the identical end can never make a closed
+// run open again.
 //
 // The same refusal covers a narrower race findOpenStageRun cannot see:
 // its own lookup and the EndStage write below are two separate calls, and
@@ -755,20 +732,20 @@ func withTokensUnavailable(metrics json.RawMessage) (json.RawMessage, error) {
 // for this triple is already open" to de-duplicate against). If a live
 // `stage begin` HTTP call times out on the client side *after* the store
 // has already committed the insert -- a real, if narrow, race, the same
-// shape as any "write succeeded, ack lost" timeout -- the CLI takes the
-// fallback path and journals the same begin. internal/reconcile later
-// replays that journal entry through this same ApplyBeginStageMark, which
-// opens a *second* attempt for the triple, because BeginStage has no way
-// to recognise the first one as "this already happened".
+// shape as any "write succeeded, ack lost" timeout -- the CLI reports the
+// outcome unknown, and a re-run of the same begin reaches this same
+// ApplyBeginStageMark, which opens a *second* attempt for the triple,
+// because BeginStage has no way to recognise the first one as "this
+// already happened".
 //
 // When that has occurred, "highest attempt, limit 1" is deterministic and
 // always picks a real, currently-open row -- ORDER BY attempt DESC is a
 // total order over a UNIQUE column, so there is never an ambiguous tie to
 // arbitrate -- and it picks the *newer* attempt, which is the one a
-// `stage end` issued after the replay is actually describing. It does not
+// `stage end` issued after the re-run is actually describing. It does not
 // pick wrong, and it never blocks or errors because more than one row
 // matched. It does not even need to reconcile the two attempts itself:
-// the replay's own begin already closed the earlier, now-orphaned one as
+// the re-run's own begin already closed the earlier, now-orphaned one as
 // "superseded" (store.insertStageRunAndSupersede), the instant the second
 // attempt was inserted -- not left open for a sweeper to find later. That
 // still produces one spurious extra attempt in the data -- a
@@ -788,8 +765,8 @@ func withTokensUnavailable(metrics json.RawMessage) (json.RawMessage, error) {
 // begin supersedes only its own token's runs, so both stay open, and
 // "highest attempt" would close the other session's run. A non-empty
 // sessionToken therefore picks the highest open attempt begun under that
-// token first; with no token, or none of its runs open (a journal replay, a
-// caller whose begin carried an explicit -session-token), it falls back to
+// token first; with no token, or none of its runs open (a caller whose
+// begin carried an explicit -session-token), it falls back to
 // the highest open attempt, as above.
 //
 // A non-nil request narrows every one of those lookups to that

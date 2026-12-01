@@ -1,12 +1,10 @@
 // Package client is the CLI's only means of reaching flowd over HTTP. It
 // exists to answer exactly one question for its caller on every request:
-// did the store answer, or should the caller fall back? Everything that is
-// not the store answering -- a dead port, a timeout, a malformed body, any
+// did the store answer, or could it not be reached? Everything that is not
+// the store answering -- a dead port, a timeout, a malformed body, any
 // non-2xx status the store's own API does not use as a legitimate refusal
-// -- collapses to the single ErrUnavailable signal, because the CLI's
-// fallback decision does not distinguish among them (per design.md,
-// "Availability and reconciliation", and the task 5 plan's "on any store
-// failure whatsoever").
+// -- collapses to the single ErrUnavailable signal, because the CLI reports
+// every one of them the same way: flowd unreachable.
 package client
 
 import (
@@ -53,12 +51,12 @@ const (
 // ErrUnavailable means the caller should treat the store as unreachable:
 // a transport failure (dead port, timeout, DNS), a response the store's
 // API never legitimately sends as an answer, or a response body that does
-// not even parse as JSON. It is the CLI's fallback trigger.
+// not even parse as JSON. The CLI reports it as flowd unreachable.
 var ErrUnavailable = errors.New("client: store unavailable")
 
 // ErrDaemonAnswered marks an ErrUnavailable that the genuine daemon itself
 // produced -- a non-200 status or an unparseable body carrying the daemon
-// header. It wraps alongside ErrUnavailable, so callers falling back on
+// header. It wraps alongside ErrUnavailable, so callers checking
 // ErrUnavailable are unchanged; a caller that may skip a read only when the
 // store cannot be reached (the request-end guard) refuses on it instead.
 var ErrDaemonAnswered = errors.New("client: the store answered")
@@ -759,10 +757,9 @@ func (c *Client) doHeader(req *http.Request) (body []byte, status int, fromDaemo
 // ErrRecordRejected means the daemon answered and refused a record write
 // because the call itself was wrong -- a missing required field, a body
 // that did not decode. Like ErrRefused and ErrNotFound, this is the store
-// answering, so it is deliberately not wrapped in ErrUnavailable: a
-// journalled replay of the identical call would be refused identically,
-// and the never-block guarantee covers a store that cannot be reached, not
-// a call that cannot be right.
+// answering, so it is deliberately not wrapped in ErrUnavailable: a re-run
+// of the identical call would be refused identically, so the CLI reports
+// the refusal, not an unreachable store.
 var ErrRecordRejected = errors.New("client: store rejected the record write")
 
 func (c *Client) recordsURL(project, change string) string {
@@ -839,12 +836,12 @@ func (c *Client) RecordFinding(ctx context.Context, project, change string, in r
 // resolved. The category rides beside a `deferred <reason>` status and is
 // omitted from the body when empty, which is also how a category an
 // earlier deferral set gets cleared. A ref the change holds no finding
-// under is ErrNotFound, never ErrUnavailable: the daemon answered, and
-// journalling a mistyped ref would queue a replay that can never succeed.
+// under is ErrNotFound, never ErrUnavailable: the daemon answered, and a
+// mistyped ref is not an outage.
 // A `deferred <reason>` status against a finding whose severity is not
 // Minor answers 409 and is ErrRecordRejected by classifyRecordResponse's
 // own doc comment -- the store having been reached and having refused, the
-// same reason 404 is not journalled either. See RecordDispatch's doc
+// same reason 404 is not ErrUnavailable either. See RecordDispatch's doc
 // comment for how every other outcome is classified.
 func (c *Client) SetFindingStatus(ctx context.Context, project, change, ref, status, category string) error {
 	body := findingStatusWireRequest{Status: status, Category: category}
@@ -1013,9 +1010,9 @@ func (c *Client) RecordVerdict(ctx context.Context, project, change string, in r
 //
 // A (change, guard) pair the daemon holds no verdict for is ErrNotFound,
 // classified exactly as EndDispatch's unknown key is (see its own doc
-// comment) -- the daemon answered, and the CLI journals a network failure
-// while refusing a genuine "no verdict" outright, since no replay could
-// ever make one exist.
+// comment) -- the daemon answered, and the CLI reports a network failure
+// as flowd unreachable while refusing a genuine "no verdict" outright,
+// since no re-run could ever make one exist.
 func (c *Client) FlagVerdictFalsePositive(ctx context.Context, project, change string, in records.VerdictFlag) (records.Verdict, error) {
 	var out records.Verdict
 	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/verdicts/false-positive", in,
@@ -1162,9 +1159,9 @@ func (c *Client) writeRecord(ctx context.Context, method, url string, body any, 
 // rather than left to the default. `PATCH .../findings/{ref}` answers 409
 // for a `deferred <reason>` status set against a finding whose severity is
 // not Minor (store.ErrDeferredNotMinor); the default is ErrUnavailable,
-// which the CLI journals for a later replay -- and a conflict is the store
+// which the CLI reports as flowd unreachable -- and a conflict is the store
 // having been reached and having refused, exactly the answer that must
-// never be queued for a replay that would be refused identically forever.
+// never be reported as an outage a re-run would fix.
 // The stage path maps its own 409 to ErrRefused; the two vocabularies
 // differ, but neither may now resolve a conflict as a transport failure by
 // omission.

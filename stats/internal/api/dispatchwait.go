@@ -17,8 +17,7 @@ const (
 	// is always written whole; a client re-issues the wait to go longer.
 	dispatchWaitMax = 20 * time.Second
 	// dispatchWaitRecheck re-reads the store while a wait is open: a row
-	// closed by a process other than this daemon -- the CLI replaying its
-	// own journal straight into the store -- sends no wakeup.
+	// closed by a process other than this daemon sends no wakeup.
 	dispatchWaitRecheck = 5 * time.Second
 )
 

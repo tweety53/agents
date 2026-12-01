@@ -2276,7 +2276,7 @@ func (w *Watcher) stampDispatchAgents(ctx context.Context, path string, commands
 			// rows, begun 4 s after their command line, stayed unstamped).
 			// The pair goes back to pending, and the next batch tries
 			// again -- its keyed stamp first. A row that never appears --
-			// a begin in a journal not yet replayed, a hand-typed id, a
+			// a begin that never reached the store, a hand-typed id, a
 			// row this transcript cannot see -- is evicted by the bound,
 			// the ordinary silence.
 			retry = append(retry, c)

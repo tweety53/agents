@@ -13,10 +13,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// ApplyRequestBegin records a request's receipt against rw -- what the live
-// route and a journalled request-begin's replay both call. The store's
+// ApplyRequestBegin records a request's receipt against rw. The store's
 // ErrInvalidRequest is reported as ErrInvalidRecord, the caller mistake the
-// route answers 400 for and replay retires.
+// route answers 400 for.
 func ApplyRequestBegin(ctx context.Context, rw RecordStore, projectKey, change string, in records.RequestBegin) (records.Request, error) {
 	out, err := rw.BeginRequest(ctx, projectKey, change, in)
 	return out, invalidRequestAsRecord(err)

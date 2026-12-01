@@ -286,9 +286,7 @@ type rawCacheCreation struct {
 // complete, newline-terminated line ("complete") and whatever trails the
 // last newline ("tail"). Only complete is ever parsed as records.
 //
-// This is the same reasoning internal/reconcile's splitCompleteLines
-// applies to the write-ahead journal (task 6), reused rather than
-// reinvented: a transcript is being appended to by a live harness while
+// A transcript is being appended to by a live harness while
 // this package reads it, one JSON object plus its trailing newline per
 // write, so the only way a byte range after the last newline can be
 // non-empty is a writer that stopped mid-write -- a live process still
@@ -317,8 +315,7 @@ func SplitCompleteLines(raw []byte) (complete, tail []byte) {
 // thinking counts any of its lines holds, since an early line can carry a
 // streaming-time output count the message's last line supersedes. Every other line -- a different
 // "type", or a line that fails to decode as JSON at all -- is skipped
-// rather than treated as fatal: unlike a journal entry (this package's
-// own format, task 6), a transcript line is written by the harness
+// rather than treated as fatal: a transcript line is written by the harness
 // across versions this package does not control, so a shape it does not
 // recognise is exactly the "must be tolerated" case these instructions
 // call out, not a corruption signal. A record whose timestamp fails to

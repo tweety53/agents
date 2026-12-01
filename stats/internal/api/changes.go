@@ -207,10 +207,9 @@ func (h *changeHandler) get(w http.ResponseWriter, r *http.Request) {
 // whatever was stored, exactly as the state file contract's whole-object
 // write rule requires.
 //
-// For task 6: a client-side timeout on this call is not knowable to the
-// client -- the write may have landed in the store before the response
-// was lost, so retrying, or replaying the same entry from the journal, has
-// to be safe. It is, but not because the retry silently re-applies:
+// A client-side timeout on this call is not knowable to the client -- the
+// write may have landed in the store before the response was lost, so
+// re-running the same write has to be safe. It is, but not because the retry silently re-applies:
 // store.PutChange's guard (see its own doc comment) orders writes by
 // state and, at equal state, strictly by UpdatedAt, so a *second*
 // application of the exact same Change -- same state, same UpdatedAt -- is
@@ -219,20 +218,16 @@ func (h *changeHandler) get(w http.ResponseWriter, r *http.Request) {
 // outcome, not a failure: the record is already correct, nothing was lost,
 // and there is nothing left to apply.
 //
-// ErrMonotonicViolation therefore covers two situations task 6's
-// implementer cannot tell apart from the error alone, and must not need
-// to:
+// ErrMonotonicViolation therefore covers two situations a caller cannot
+// tell apart from the error alone, and must not need to:
 //   - a genuinely superseded write, where some other, later write already
 //     moved the record forward;
 //   - a benign duplicate, where this exact entry already landed and is
-//     being retried or replayed.
+//     being retried.
 //
-// Both are safe for reconciliation to retire the journal entry over: an
-// entry is removed once the store has accepted *or explicitly refused*
-// it (design.md, "Availability and reconciliation"), and this is why one
-// sentinel for both cases is the right design rather than a gap -- neither
-// case is an error reconciliation needs to act on beyond retiring the
-// entry.
+// Both leave the record correct, which is why one sentinel for both cases
+// is the right design rather than a gap -- neither case is an error the
+// caller needs to act on.
 
 func (h *changeHandler) put(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")

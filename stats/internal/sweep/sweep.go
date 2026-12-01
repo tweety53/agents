@@ -15,8 +15,8 @@
 // "Stage marks" describes but SweepAbandoned's signature does not: turning
 // a configured silence timeout into the cutoff instant SweepAbandoned
 // takes, and running that on a schedule for as long as the daemon lives --
-// the same shape internal/harvest.Watcher and internal/reconcile.Reconciler
-// already give their own periodic work.
+// the same shape internal/harvest.Watcher already gives its own periodic
+// work.
 package sweep
 
 import (
@@ -84,8 +84,7 @@ func (s *Sweeper) RunOnce(ctx context.Context) (int64, error) {
 // Run calls RunOnce every interval until ctx is done. A single failed pass
 // is logged and does not stop the loop -- the daemon must keep sweeping
 // future abandoned stages even if one pass hit a transient error, exactly
-// as internal/harvest.Watcher.Run and internal/reconcile.Reconciler.Watch
-// already do for their own periodic work.
+// as internal/harvest.Watcher.Run already does for its own periodic work.
 func (s *Sweeper) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

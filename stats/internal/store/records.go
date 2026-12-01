@@ -37,8 +37,7 @@ var ErrDeferredNotMinor = errors.New("store: deferred status is Minor-only")
 // regression-of ref the change holds no finding under, or a finding
 // linked to itself. It is typed for the same reason ErrFindingNotFound is
 // -- internal/api answers 400 on it, so a mistyped ref is a definitive
-// CLI refusal rather than a write that journals for a replay that could
-// never succeed -- and it names the offending ref, because a refusal that
+// CLI refusal rather than an outage -- and it names the offending ref, because a refusal that
 // did not say which hop was bad would send the caller back to the same
 // guesswork this column exists to end.
 var ErrFindingLinkInvalid = errors.New("store: finding lineage link is invalid")
@@ -48,8 +47,7 @@ var ErrFindingLinkInvalid = errors.New("store: finding lineage link is invalid")
 // `deferred`. The category names the mechanism a finding was deferred for
 // (0025_finding_deferral_category.sql), so on any other status it is a
 // contradiction rather than a value -- refused here, where this package's
-// own cross-column rules live, so neither the route nor a replayed write
-// can land one.
+// own cross-column rules live, so no write can land one.
 var ErrCategoryNotDeferred = errors.New("store: deferral category is deferred-only")
 
 // ErrWithdrawnReasonMissing is returned by SetFindingStatus and
@@ -57,8 +55,7 @@ var ErrCategoryNotDeferred = errors.New("store: deferral category is deferred-on
 // after it, or only whitespace (KAN-791). A finding leaves the board only
 // into `fixed` or `withdrawn <reason>`, and a reasonless withdrawal is the
 // silent drop the contract forbids: the CLI's validateFindingStatus refuses
-// the same shape, but an HTTP write and a journalled replay land here, not
-// in the validator, so the store refuses it too rather than storing a
+// the same shape, but every HTTP write lands here, not in the validator, so the store refuses it too rather than storing a
 // status the next pass cannot audit. The reason rides inside the status
 // text itself -- no new column -- exactly as the CLI judges it.
 var ErrWithdrawnReasonMissing = errors.New("store: withdrawn status carries no reason")
@@ -96,8 +93,7 @@ var ErrDispatchNotFound = errors.New("store: dispatch not found")
 // before the launch -- KAN-469's `-agent-id pending` -- would sit on the
 // row forever, block the real identifier from ever being stamped, and
 // leave the dispatch's attribution to the interval rule alone. It is
-// typed so internal/api answers 400 and internal/reconcile retires the
-// journalled write, the same caller-mistake treatment
+// typed so internal/api answers 400, the same caller-mistake treatment
 // ErrFindingLinkInvalid gets.
 var ErrAgentIDInvalid = errors.New("store: invalid agent id")
 
@@ -145,7 +141,7 @@ var ErrInlineCommitMissing = errors.New("store: inline task dispatch closed with
 // the work it opens (kan-1003: rows opened after their commits read 3–53 s),
 // so the harvester's window misses the work entirely. It covers every row,
 // inline or not (kan-1083 self-review, F13: row 9825 was not inline at its
-// end), and keeps its name for its HTTP and reconcile mappings; its message's
+// end), and keeps its name for its HTTP mapping; its message's
 // remedy is flowd's dispatches/retime endpoint with the real instants.
 var ErrInlineBegunAfterCommit = errors.New("store: inline dispatch begun after its commit")
 
@@ -218,7 +214,7 @@ var plannerKey = regexp.MustCompile(`^plan-([0-9]+)$`)
 
 // checkPlannerKey refuses a planner begin whose plan-<n> key skips the next
 // number of its session token's plan-<n> rows; a key already recorded under
-// the token passes, so a journal replay and a re-begin stay no-ops.
+// the token passes, so a re-begin stays a no-op.
 func checkPlannerKey(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) error {
 	m := plannerKey.FindStringSubmatch(in.Key)
 	if records.Class(in.Role) != "planner" || m == nil {
@@ -381,10 +377,10 @@ const maxDispatchSeqRetries = 100
 // detect the race and report it as a typed, retryable condition, instead of
 // a client-side check-then-act.
 //
-// THE WRITE IS IDEMPOTENT under in.Key. A record write that could not reach
-// the store is journalled and replayed later, and a *lost response* is
-// indistinguishable to the caller from a store that was never reached: the
-// row may already exist. Without a key to collide on, the replay would
+// THE WRITE IS IDEMPOTENT under in.Key. A *lost response* is
+// indistinguishable to the caller from a store that was never reached, so
+// the caller re-runs the write while the row may already exist. Without a
+// key to collide on, the re-run would
 // allocate a fresh seq and insert a second row for one logical dispatch,
 // and the harvester would then attribute that dispatch's tokens across two
 // rows -- one logical dispatch counted twice in every cost figure derived
@@ -393,13 +389,12 @@ const maxDispatchSeqRetries = 100
 // money rather than merely tidiness.
 //
 // The key is (change, session token, key), and the reason that is the right
-// key is that a replay reproduces it EXACTLY. The journal stores the
-// request as it was built, so the literal the caller wrote for -key and the
-// literal it wrote for -session-token both come back byte for byte; nothing
-// in the key is derived from the clock, from the store's own allocation, or
-// from anything else the second attempt would compute afresh. A `begin`
-// replayed twice therefore reaches ON CONFLICT and returns the row already
-// there, with its original seq.
+// key is that a re-run reproduces it EXACTLY. The literal the caller wrote
+// for -key and the literal it wrote for -session-token both come back byte
+// for byte; nothing in the key is derived from the clock, from the store's
+// own allocation, or from anything else the second attempt would compute
+// afresh. A `begin` sent twice therefore reaches ON CONFLICT and returns
+// the row already there, with its original seq.
 //
 // A dispatch recorded with an empty Key is inserted and never deduplicated:
 // the constraint spans nullable columns, and SQL treats two NULLs as
@@ -544,17 +539,14 @@ func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
 // ended before this begin started: the re-dispatch of an aborted loop key, or
 // of the same key after its row closed, reopens that row with the new
 // begin's diff base, so the OPEN check and its attribution window see the
-// re-run rather than the earlier attempt. A journal replay of the original
-// begin started before the row ended and reopens nothing. An open
+// re-run rather than the earlier attempt. A re-sent original begin started
+// before the row ended and reopens nothing. An open
 // row takes an earlier re-begin's instant, so `flow record dispatch backfill`
 // repairs a row begun after its commit.
 //
 // A repeated begin takes the new begin's slot, model and effort, last begin
-// wins -- a journal replay carries the same values, so it stays a no-op -- so
+// wins -- a re-sent begin carries the same values, so it stays a no-op -- so
 // a re-dispatch on a new pair never keeps the stale one (KAN-912).
-// That holds only for in-order replay: the reconciler replays the journal
-// asynchronously, so a begin journaled before a newer begin reached the store
-// is replayed after it and sets the row back to the older pair.
 const reBegin = `(EXCLUDED.ended_at IS NULL AND (dispatches.outcome = 'aborted' OR EXCLUDED.started_at > dispatches.ended_at))`
 
 // autoStageLockNamespace serialises openAutoStageRun per change, so two
@@ -785,11 +777,10 @@ func insertDispatch(ctx context.Context, q interface {
 // this call existed no production path set ended_at at all, so every window
 // this table produced was open.
 //
-// It is idempotent by construction: replaying it writes the same three
+// It is idempotent by construction: re-sending it writes the same three
 // values onto the same row. A key naming no row is ErrDispatchNotFound
-// rather than a silent no-op -- see the CLI's own classification for why
-// that is a *retryable* answer for this one write and not a definitive one,
-// the begin it closes possibly still sitting in the journal ahead of it.
+// rather than a silent no-op, which the CLI reports as the store's
+// refusal.
 //
 // agent_id is written only when in.AgentID is non-empty, via
 // COALESCE($8, d.agent_id) rather than a plain assignment: `begin` may
@@ -815,11 +806,11 @@ func insertDispatch(ctx context.Context, q interface {
 // same statement, when in.Tokens is non-nil: "tokens.main" is set to the
 // marshalled report and the top-level "reported" stamp to true, and where
 // there is no report the parameter is a real NULL so the whole expression
-// resolves to d.metrics unchanged. REPLACE, never jsonb_deep_add: a
-// journalled end whose response was lost is replayed carrying the
-// identical report, and an add would sum it onto itself -- doubling the
-// one figure this write exists to record -- where a replace is idempotent
-// under the replay the key system already promises. The report lands
+// resolves to d.metrics unchanged. REPLACE, never jsonb_deep_add: an end
+// whose response was lost is re-run carrying the identical report, and an
+// add would sum it onto itself -- doubling the one figure this write exists
+// to record -- where a replace is idempotent under the re-run the key
+// system already promises. The report lands
 // through a top-level || merge rather than a jsonb_set('{tokens,main}')
 // path deliberately: jsonb_set creates only a path's last element, so on
 // the empty bag an inline dispatch starts from it would silently write
@@ -1220,7 +1211,7 @@ func normalizePattern(s string) string {
 // ErrWithdrawnReasonMissing before the statement runs (KAN-791): a
 // reasonless withdrawal is the silent drop the finding-status contract
 // forbids, and this function -- not the CLI's validator -- is the last
-// gate an HTTP write or a replayed journal entry crosses, so the store
+// gate an HTTP write crosses, so the store
 // refuses the shape too rather than storing a status the next pass cannot
 // audit.
 func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, status, category string) error {
@@ -1450,10 +1441,9 @@ var ErrInvalidChangeSummary = errors.New("store: invalid change summary")
 // change, last write wins. A fix run's summary replaces the earlier one:
 // the change's current verdict is the one the self-review bundle serves.
 //
-// The write is idempotent under the per-change unique constraint, which is
-// the whole of the replay story: a journalled write replayed after a lost
-// response reaches ON CONFLICT and updates the row the first attempt
-// inserted, and no session token is needed to provide that property
+// The write is idempotent under the per-change unique constraint: a write
+// re-run after a lost response reaches ON CONFLICT and updates the row the
+// first attempt inserted, and no session token is needed to provide that property
 // because nothing here is per-run. The boolean reports whether the call
 // created the row (the same `xmax = 0` shape RecordDecision returns), and
 // ErrInvalidChangeSummary refuses an empty or whitespace-only body --
@@ -2132,7 +2122,7 @@ func (s *Store) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]
 //
 // The agent id is stored verbatim -- never normalised, never validated
 // against a shape this package does not own. A launch naming a row that
-// does not exist (a begin still sitting in a journal, a mention-shaped
+// does not exist (a begin that never reached the store, a mention-shaped
 // command the pairing should have refused, a token this store never
 // heard) affects no row and reports false: silence, not an error, because
 // there is nothing to retry and nothing the caller could do with one.
@@ -2620,9 +2610,8 @@ func scanVerdictRow(row dispatchRowScanner) (records.Verdict, error) {
 //
 // RecordedAt is the caller's own timestamp, exactly as in.StartedAt is on
 // RecordDispatch -- the CLI stamps time.Now() before the call, rather than
-// this method defaulting it, so a journalled write replayed later still
-// carries the moment the guard actually ran rather than the moment the
-// journal was drained.
+// this method defaulting it, so the row carries the moment the guard
+// actually ran.
 //
 // An unknown (projectKey, change) pair is ErrChangeNotFound, the same
 // sentinel RecordDispatch returns for the same shape of failure.
@@ -2804,9 +2793,8 @@ func scanSubstitutionRow(row dispatchRowScanner) (records.Substitution, error) {
 // inserts a new row.
 //
 // RecordedAt is the caller's own timestamp, exactly as on RecordVerdict --
-// the CLI stamps time.Now() before the call, so a journalled write replayed
-// later still carries the moment the substitution actually happened rather
-// than the moment the journal was drained.
+// the CLI stamps time.Now() before the call, so the row carries the moment
+// the substitution actually happened.
 //
 // An unknown (projectKey, change) pair is ErrChangeNotFound, the same
 // sentinel RecordVerdict returns for the same shape of failure.

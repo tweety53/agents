@@ -298,9 +298,9 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // SweepAbandoned's now() fallback, which is the sweeper's best guess at a
 // stale run's end rather than a known instant.
 //
-// The started_at <= guard exists for a journalled begin mark replayed
-// later than it was first issued: a replay carries its original, older
-// start instant, and without the guard it would close a run that
+// The started_at <= guard exists for a begin mark that reaches the store
+// later than it was first issued: it carries its original, older start
+// instant, and without the guard it would close a run that
 // genuinely started after it -- the live stage the session is actually
 // in, the same class of damage this rule exists to stop.
 //
@@ -315,8 +315,8 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // default, two of these transactions racing for the same session token
 // can each fail to see the other's still-uncommitted insert when their
 // own supersede UPDATE runs, so neither closes the other and both stay
-// open -- the reconciler replaying a journalled begin beside a live one
-// is the live path that produces exactly this. The first statement this
+// open -- two sessions' executors beginning at once on one token produce
+// exactly this. The first statement this
 // transaction runs, when the mark carries a token, is
 // pg_advisory_xact_lock(stageRunSupersedeLockNamespace, hashtext(token)):
 // every begin for one session token is thereby fully serialised against
@@ -350,8 +350,7 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 	// "" branch below to skip the lock while the UPDATE still matched --
 	// would supersede unserialised, exactly the race the lock exists to
 	// close. No shipped path can do this today
-	// (validateSessionTokenShape rejects "" on both the HTTP and reconcile
-	// paths), but the store carries no such invariant of its own, so it is
+	// (validateSessionTokenShape rejects "" on the HTTP path), but the store carries no such invariant of its own, so it is
 	// enforced here rather than trusted to every caller.
 	if in.SessionToken != nil && *in.SessionToken == "" {
 		in.SessionToken = nil

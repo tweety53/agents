@@ -54,9 +54,8 @@ var ErrInvalidMainCheckoutPath = errors.New("store: main checkout path required 
 // correct refusal, and errors.Is must be able to tell it apart from both:
 // from ErrInvalidState, because a different field of the same payload is
 // what is malformed, and from ErrMonotonicViolation, which reports a
-// well-formed write arriving out of order. Replaying the identical
-// payload produces the identical refusal, so such a write is retired
-// rather than retried (IsDefinitiveChangeOutcome, internal/api/changes.go).
+// well-formed write arriving out of order. Retrying the identical
+// payload produces the identical refusal.
 var ErrInvalidMergeBase = errors.New("store: invalid merge base")
 
 // mergeBasePattern is the only shape a recorded merge base may take: a
@@ -181,9 +180,9 @@ func ensureProject(ctx context.Context, tx pgx.Tx, projectKey, mainCheckoutPath 
 // (design.md, "conflicts resolve by updatedAt, with the monotonic-state
 // rule as the tiebreaker"); a naive state-rank-only guard would let two
 // same-state writes apply in either order and let the chronologically
-// older one silently overwrite the newer record's fields, which is exactly
-// the case task 6's journal replay exists to guard against: replay's whole
-// purpose is applying writes that can arrive out of order. The one step
+// older one silently overwrite the newer record's fields -- exactly what a
+// write re-run after a lost response, arriving out of order, would do. The
+// one step
 // back allowed is a later STARTED over a withdrawn record: a dropped loop
 // started again under the same name.
 func (s *Store) PutChange(ctx context.Context, c Change) error {
@@ -193,7 +192,7 @@ func (s *Store) PutChange(ctx context.Context, c Change) error {
 	// The withdrawal marker pairs with FINISHED and nothing else: the only
 	// writer is the withdrawal route, whose single write moves the record
 	// to FINISHED with the flag set. Same refusal class as an invalid
-	// state — malformed input, definitive on replay — so it reuses the
+	// state — malformed input, definitive on retry — so it reuses the
 	// sentinel rather than minting a third one.
 	if c.Withdrawn && c.State != StateFinished {
 		return fmt.Errorf("%w: withdrawn requires state %q, got %q", ErrInvalidState, StateFinished, c.State)

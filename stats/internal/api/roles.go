@@ -11,8 +11,7 @@ import (
 // /api/v1/roles over s's pairs and table -- the roles markdown, each role's
 // group and Does line. The caller passes the table (flowd:
 // modelpolicy/embedded.Table) so this package never imports the make-copied
-// embed: internal/reconcile imports internal/api, and cmd/flow must build
-// without make.
+// embed, which only exists after make has copied it.
 func WithPolicy(s PolicyStore, table []byte) Option {
 	return func(o *serverOptions) { o.policy, o.rolesTable = s, table }
 }

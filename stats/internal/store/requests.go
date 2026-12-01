@@ -2,8 +2,8 @@ package store
 
 // requests.go — the requests table (0056_requests.sql): one row per request
 // a /flow-interactive session works (KAN-1061). A begin is an upsert by
-// (change, n) and an end updates the begun row, so a journalled replay lands
-// on the row the first attempt wrote; neither changes a row already ended
+// (change, n) and an end updates the begun row, so a re-run lands on the row
+// the first attempt wrote; neither changes a row already ended
 // (ErrRequestEnded), save a begin filling an ended row's empty title; a
 // request's state is never stored, only derived by requestState.
 
@@ -28,7 +28,7 @@ var ErrInvalidRequest = errors.New("store: invalid request record")
 // ended: a different title or brainstorm reason, or a different outcome,
 // commit or base (kan-1070 self-review, F2: a second session numbering from
 // 1 overwrote ended requests 1-5). A write identical to what is stored is
-// accepted unchanged, so a journalled replay still succeeds.
+// accepted unchanged, so a re-run still succeeds.
 var ErrRequestEnded = errors.New("store: request already ended")
 
 // requestStarted is whether any stage run carries the request --

@@ -15,15 +15,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// RecordWriter is the write half of the run-record store dependency:
-// exactly the four methods a record write -- live or replayed -- can land
-// in. It is what the ApplyRecord* functions below take, which is why it is
-// a named interface of its own rather than part of RecordStore: replay
-// never reads a record back, so internal/reconcile depends on these four
-// methods and no fifth, and used to declare its own identical three-method
-// interface to say so. That duplicate is gone -- reconcile.New now takes
-// this one -- because two interfaces with the same method set and no
-// difference between them is a difference waiting to happen.
+// RecordWriter is the write half of the run-record store dependency: the
+// methods the ApplyRecord* functions below take.
 type RecordWriter interface {
 	RecordDispatch(ctx context.Context, projectKey, change string, in records.Dispatch) (records.Dispatch, error)
 	EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error)
@@ -33,29 +26,21 @@ type RecordWriter interface {
 	// RecordDecision and ListDecisions carry one run's dynamic decision --
 	// the whole `## Decision` block a plan return appends -- the same way
 	// the four methods above carry a dispatch or a finding: RecordDecision
-	// sits here, rather than on RecordStore alone as the guard-log writes
-	// do, because a journalled "decision" entry replays through this
-	// interface exactly as a journalled dispatch or finding does.
-	// ListDecisions has no replay use of its own -- nothing decodes a list
-	// read from a journal entry -- but stays beside its write here rather
-	// than splitting the pair across two interfaces for no caller's benefit.
+	// sits here beside the dispatch and finding writes, and ListDecisions
+	// stays beside it rather than splitting the pair across two interfaces
+	// for no caller's benefit.
 	RecordDecision(ctx context.Context, projectKey, change string, in records.Decision) (records.Decision, bool, error)
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 
 	// RecordPass and RecordMutation carry the review panel's pass log --
 	// the pass-by-pass metadata lines and the fix round's fix-mutation:
-	// proof lines (KAN-331). They sit here beside RecordDecision for the
-	// same reason it does: a journalled "pass" or "mutation" entry replays
-	// through this interface exactly as a journalled dispatch or finding
-	// does.
+	// proof lines (KAN-331).
 	RecordPass(ctx context.Context, projectKey, change string, in records.Pass) (records.Pass, error)
 	RecordMutation(ctx context.Context, projectKey, change string, in records.Mutation) (records.Mutation, error)
 
 	// RecordChangeSummary carries the change's recorded summary -- the
 	// run's handoff report the self-review bundle serves as its first
-	// source. It sits here beside RecordDecision for the same reason that
-	// method does: a journalled "summary" entry replays through this
-	// interface exactly as a journalled decision or pass does.
+	// source.
 	RecordChangeSummary(ctx context.Context, projectKey, change, summary string) (records.ChangeSummary, bool, error)
 }
 
@@ -87,10 +72,7 @@ type RecordStore interface {
 
 	// RecordVerdict, FlagVerdictFalsePositive, ListVerdicts, RecordIncident
 	// and ListIncidents are KAN-451's guard-log methods -- see
-	// design.md's schema section for what each table records. They sit on
-	// RecordStore rather than RecordWriter: internal/reconcile's replay
-	// path (RecordWriter's own reason for existing, see its doc comment)
-	// is a later task's concern, not this one's.
+	// design.md's schema section for what each table records.
 	RecordVerdict(ctx context.Context, projectKey, change string, in records.Verdict) (records.Verdict, error)
 	FlagVerdictFalsePositive(ctx context.Context, projectKey, change string, in records.VerdictFlag) (records.Verdict, error)
 	ListVerdicts(ctx context.Context, projectKey, guard string, falsePositiveOnly bool) ([]records.Verdict, error)
@@ -146,22 +128,17 @@ type RecordStore interface {
 
 	// RecordSpecRun and ListSpecLastRuns are KAN-418's per-spec last-run
 	// inventory -- the store answering which spec files have and have not
-	// been run, rather than that surfacing by accident -- and on
-	// RecordStore for the reason the suite-run methods state above:
-	// nothing replays them.
+	// been run, rather than that surfacing by accident.
 	RecordSpecRun(ctx context.Context, projectKey, spec string, ranAt time.Time) (records.SpecLastRun, error)
 	ListSpecLastRuns(ctx context.Context, projectKey string, specs []string) ([]records.SpecLastRun, error)
 
 	// RecordTaskCount and ListTaskCounts are KAN-415's per-change
-	// plan-growth observations -- append-only rows read back as a series
-	// -- and on RecordStore for the reason the suite-run methods state
-	// above: nothing replays them.
+	// plan-growth observations -- append-only rows read back as a series.
 	RecordTaskCount(ctx context.Context, projectKey, change string, in records.TaskCount) (records.TaskCount, error)
 	ListTaskCounts(ctx context.Context, projectKey, change string) ([]records.TaskCount, error)
 
 	// BeginRequest, EndRequest and ListRequests are KAN-1061's
-	// /flow-interactive request rows, on RecordStore beside the guard-log
-	// writes: a journalled request-begin or request-end replays through
+	// /flow-interactive request rows, written through
 	// ApplyRequestBegin/ApplyRequestEnd against this interface.
 	BeginRequest(ctx context.Context, projectKey, change string, in records.RequestBegin) (records.Request, error)
 	EndRequest(ctx context.Context, projectKey, change string, in records.RequestEnd) (records.Request, error)
@@ -182,8 +159,7 @@ var _ RecordStore = (*store.Store)(nil)
 // ErrInvalidRecord is what the ApplyRecord* functions return when a record
 // is missing a field the row cannot be read without. It is a caller
 // mistake, not a store failure: the delta spec's "the daemon refuses the
-// request" scenario, which the route answers 400 for and which
-// internal/reconcile retires rather than requeueing, since a body refused
+// request" scenario, which the route answers 400 for, since a body refused
 // on these grounds is refused identically forever.
 //
 // It deliberately does not cover the checks cmd/flow makes for itself --
@@ -196,13 +172,9 @@ var ErrInvalidRecord = errors.New("api: invalid record")
 // ApplyDispatchRecord records one dispatch against rw, refusing a record
 // whose required fields are empty before the store is touched at all.
 //
-// It exists so that recordDispatch (the live POST route) and
-// internal/reconcile's replay of a journalled dispatch cannot answer
-// "is this dispatch recordable?" differently -- the same reason
-// ApplyBeginStageMark exists on the stage side. That is not a stylistic
-// preference: migration 0010 makes these columns NOT NULL, and an empty
-// string satisfies NOT NULL, so a replay that skipped these checks would
-// insert a row with an empty role and report success.
+// The checks are not a stylistic preference: migration 0010 makes these
+// columns NOT NULL, and an empty string satisfies NOT NULL, so a write that
+// skipped them would insert a row with an empty role and report success.
 // panelSlots is every slot a reviewer dispatch row may name, besides an
 // experimental "exp-<name>" slot: the roster's primary and principles and
 // the always-on extra dispatches' slots. A gated per-task reviewer
@@ -263,9 +235,7 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 		// clock (KAN-324), so a zero startedAt is stamped here, at the
 		// moment the row is written, rather than refused: this daemon's
 		// clock is the one the transcript attribution shares. A SUPPLIED
-		// instant is the replay override -- a journalled write carries the
-		// instant its original attempt was made, and replaying it must
-		// restore that instant, not date the dispatch to the replay.
+		// instant is kept exactly as it arrived.
 		in.StartedAt = time.Now()
 	}
 	return rw.RecordDispatch(ctx, projectKey, change, in)
@@ -281,12 +251,7 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 // daemon-side rule ApplyDispatchRecord applies to startedAt (KAN-324) --
 // leaving ended_at NULL is exactly the open window this half of the pair
 // was added to close, so a body without one is stamped rather than let
-// through to do nothing. A SUPPLIED instant is the replay override, kept
-// exactly as it arrived so a journalled end replays with the instant its
-// original attempt carried.
-//
-// It exists beside the live route for the reason ApplyDispatchRecord does:
-// replay and the handler must not answer "is this closable?" differently.
+// through to do nothing. A SUPPLIED instant is kept exactly as it arrived.
 func ApplyDispatchEnd(ctx context.Context, rw RecordWriter, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	if in.SessionToken == "" || in.Key == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: sessionToken and key are both required: together they name the dispatch being closed", ErrInvalidRecord)
@@ -384,7 +349,7 @@ func ApplyMutationRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 // ref is deliberately not checked for emptiness, where status is: an empty
 // ref is already answered correctly one layer down, by an UPDATE that
 // matches zero rows and reports store.ErrFindingNotFound -- a 404 on the
-// route, a definitive refusal on replay. A check here would move that
+// route. A check here would move that
 // answer without improving it. An empty *status* has no such backstop: the
 // column is NOT NULL, which an empty string satisfies, so it would be
 // written. The category is not checked here at all: an empty category is
@@ -400,10 +365,7 @@ func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change
 // ApplyVerdictRecord records one guard's verdict against rw, refusing a
 // record whose guard, worktree or verdict line is empty before the store is
 // touched. It takes RecordStore rather than RecordWriter -- unlike the four
-// checks above, KAN-451's guard-log methods sit on RecordStore alone (see
-// RecordStore's own doc comment for why) -- so this is what
-// internal/reconcile's replay of a journalled "verdict" entry shares with
-// this route, for the identical reason ApplyDispatchRecord exists.
+// checks above, KAN-451's guard-log methods sit on RecordStore alone.
 func ApplyVerdictRecord(ctx context.Context, rw RecordStore, projectKey, change string, in records.Verdict) (records.Verdict, error) {
 	if in.Guard == "" || in.Worktree == "" || in.Verdict == "" {
 		return records.Verdict{}, fmt.Errorf("%w: guard, worktree and verdict are all required", ErrInvalidRecord)
@@ -460,8 +422,7 @@ func ValidateVerifyRun(in records.VerifyRun) error {
 }
 
 // ApplyVerifyRunRecord records one verify run against rw after
-// ValidateVerifyRun, before the store is touched. Both the POST route and
-// the reconciler's replay of a journalled "run" entry call it.
+// ValidateVerifyRun, before the store is touched.
 func ApplyVerifyRunRecord(ctx context.Context, rw RecordStore, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error) {
 	if err := ValidateVerifyRun(in); err != nil {
 		return records.VerifyRun{}, err
@@ -471,12 +432,10 @@ func ApplyVerifyRunRecord(ctx context.Context, rw RecordStore, projectKey, chang
 
 // ApplySubstitutionRecord records one guard hand-substitution against rw
 // (KAN-417), refusing an empty guard or substitution, or a shape outside
-// substitutionShapes, before the store is touched -- a write refused here
-// is refused identically on every replay, so the CLI's own pre-store check
-// mirrors it rather than replacing it. It takes RecordStore rather than
-// RecordWriter -- KAN-451's guard-log methods sit on RecordStore alone (see
-// ApplyVerdictRecord) -- so this is what internal/reconcile's replay of a
-// journalled "substitution" entry shares with this route.
+// substitutionShapes, before the store is touched -- the CLI's own
+// pre-store check mirrors it rather than replacing it. It takes RecordStore
+// rather than RecordWriter -- KAN-451's guard-log methods sit on
+// RecordStore alone (see ApplyVerdictRecord).
 func ApplySubstitutionRecord(ctx context.Context, rw RecordStore, projectKey, change string, in records.Substitution) (records.Substitution, error) {
 	if in.Guard == "" || in.Substitution == "" {
 		return records.Substitution{}, fmt.Errorf("%w: guard and substitution are both required", ErrInvalidRecord)
@@ -551,8 +510,8 @@ func (h *recordHandler) recordDispatch(w http.ResponseWriter, r *http.Request) {
 			// A caller mistake, not a store failure: mapStoreError's
 			// generic default (500 "internal error") would both swallow
 			// the reason and tell internal/client the daemon is broken,
-			// which sends a body that can never be accepted to the
-			// journal for a replay that can never succeed.
+			// which reports the store unreachable for a body that can
+			// never be accepted.
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -571,8 +530,7 @@ func (h *recordHandler) recordDispatch(w http.ResponseWriter, r *http.Request) {
 // three of its columns. A key naming no row is a 404 through
 // mapStoreError's store.ErrDispatchNotFound case, which matters beyond
 // politeness -- internal/client reads a 500 as "the store is unavailable",
-// and this one 404 is the answer the CLI deliberately journals rather than
-// refuses, the begin it closes possibly still being queued ahead of it.
+// and a key naming no row is the caller's mistake, not an outage.
 func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 
@@ -672,8 +630,7 @@ func (h *recordHandler) recordFinding(w http.ResponseWriter, r *http.Request) {
 // A ref the change holds no finding under is a 404 rather than a 500 --
 // mapStoreError maps store.ErrFindingNotFound. That mapping is load
 // bearing beyond politeness: internal/client reads a 500 as the store
-// being unavailable, which would send a mistyped ref to the journal for a
-// replay that can never succeed.
+// being unavailable, which would report a mistyped ref as an outage.
 func (h *recordHandler) setFindingStatus(w http.ResponseWriter, r *http.Request) {
 	project, change, ref := r.PathValue("project"), r.PathValue("change"), r.PathValue("ref")
 
@@ -998,8 +955,7 @@ func (h *recordHandler) recordVerdict(w http.ResponseWriter, r *http.Request) {
 // mapStoreError's store.ErrDispatchNotFound case (the same reused sentinel
 // EndDispatch's unknown key answers) -- not 500, for the reason every other
 // 404 in this file is deliberate: internal/client reads a 500 as "the store
-// is unavailable", and a mistaken flag would be journalled for a replay
-// that could never succeed.
+// is unavailable", and a mistaken flag would be reported as an outage.
 func (h *recordHandler) flagVerdict(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")
 

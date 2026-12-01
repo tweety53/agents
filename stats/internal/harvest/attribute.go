@@ -667,17 +667,14 @@ func groupBySession(records []Record, keep func(Record) bool) (map[string][]Reco
 // a message, the one that started later is the one the session is
 // actually in: a stale open window must not outrank it.
 //
-// The same-instant Attempt tiebreak is *not* the ordinary replay path,
-// despite once having been described as one. A replayed begin mark does
-// carry the original attempt's own StartedAt unchanged -- the CLI
-// captures it once, before the RPC attempt (cmd/flow/stage.go's
-// runStageBegin), and internal/reconcile.go's applyStageMarkEntry replays
-// that same instant (StartedAt: req.StartedAt) -- but
+// The same-instant Attempt tiebreak is *not* the ordinary re-run path,
+// despite once having been described as one. A re-sent begin mark can
+// carry the original attempt's own StartedAt unchanged -- but
 // store.insertStageRunAndSupersede then closes the earlier attempt with
 // ended_at set to that same instant, and Window.contains rejects an empty
 // [T, T) interval: a window whose StartedAt equals its EndedAt contains
 // no timestamp at all, not even T itself. By the time a harvest cycle
-// reads WindowsForSession, the ordinary replay therefore presents exactly
+// reads WindowsForSession, the ordinary re-run therefore presents exactly
 // one open window at that instant, never two, and bestWindow is never
 // asked to arbitrate between them.
 //
@@ -686,7 +683,7 @@ func groupBySession(records []Record, keep func(Record) bool) (map[string][]Reco
 // before this change existed, one carrying no session_token (the
 // supersede matches on session_token alone, so a NULL token is never
 // closed by it), or the narrow instant before a concurrent supersede's
-// own transaction commits. Attempt is kept for those, not for the replay
+// own transaction commits. Attempt is kept for those, not for the re-run
 // case its own history once named.
 //
 // A window that is neither later nor higher never replaces the current

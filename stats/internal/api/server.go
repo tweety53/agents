@@ -132,9 +132,9 @@ var _ ChangeStore = (*store.Store)(nil)
 // answered" apart from "some other process is listening on this port and
 // happened to also return a 409 or a 404".
 //
-// This exists for task 5's CLI: its whole never-block guarantee rests on
-// telling a genuine store refusal (409) or a genuine not-found (404) apart
-// from the store being unreachable, and both of those status codes are
+// This exists for the CLI: its every verdict rests on telling a genuine
+// store refusal (409) or a genuine not-found (404) apart from the store
+// being unreachable, and both of those status codes are
 // exactly the ones a foreign process on the port is likely to produce by
 // accident -- a generic API gateway's default error page, a stale service
 // left listening after a restart, a test fixture like Python's
@@ -638,20 +638,20 @@ func writeErrorWithCode(w http.ResponseWriter, status int, code, msg string) {
 // will see it.
 //
 // ErrMonotonicViolation's status (409) is the one this mapping exists to
-// keep distinguishable above all others: task 5's CLI decides "the store
-// answered correctly, report it" versus "the store is unreachable, take
-// the journal fallback" on exactly whether the response carried this
+// keep distinguishable above all others: the CLI decides "the store
+// answered correctly, report it" versus "the store is unreachable, the
+// outcome is unknown" on exactly whether the response carried this
 // status. A 5xx (ErrTooManyAttemptCollisions, or the unmapped-error
 // default) is deliberately grouped with "unreachable" in that decision --
 // it signals the store could not complete the request, which is the same
 // fact a dead connection signals -- while every 4xx here, monotonic
 // refusal included, signals the store was reached and answered. That is
 // why 409 rather than, say, 503 was chosen for the refusal: it must never
-// share a status class with the failures the CLI's fallback exists for.
+// share a status class with the failures the CLI reports as unreachable.
 // ErrDeferredNotMinor shares that same status and the same reasoning: a
 // `deferred <reason>` write against a Critical or Important finding is the
 // store having been reached and having correctly refused, never a reason to
-// journal a replay that would be refused identically every time.
+// report the store unreachable and invite a re-run refused identically.
 // ErrCategoryNotDeferred is that refusal's category counterpart -- a
 // deferral category on a non-deferred status is the same class of
 // contradiction, and maps 409 for the same reason. ErrWithdrawnReasonMissing
@@ -713,7 +713,7 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		// KAN-791: a bare `withdrawn` is the same contradiction class as a
 		// category off deferral -- the store reached and correctly refused
 		// a status the contract forbids -- so 409 here too, never a 5xx a
-		// client would journal a replay of.
+		// client would report as the store unreachable.
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrFindingPatternInvalid):
 		return http.StatusBadRequest, err.Error()
