@@ -201,7 +201,8 @@ func TestBuildSlotPromptRefusesWithoutDiffGroups(t *testing.T) {
 
 // TestBuildSlotPromptDiffIndex: the prompt carries a per-file line-range index of the diff; every
 // listed range stays under the one-Read caps by lines and by bytes, a long-lined file splits into
-// several ranges, and the ranges cover each file's section of the diff exactly.
+// several ranges, a line over the byte budget is marked to be Grepped, the ranges cover each
+// file's section of the diff exactly, and two repositories' same-named files stay apart.
 func TestBuildSlotPromptDiffIndex(t *testing.T) {
 	t.Parallel()
 	skill, _ := filepath.Abs("../../../../skills/flow")
@@ -217,6 +218,7 @@ func TestBuildSlotPromptDiffIndex(t *testing.T) {
 	for i := 0; i < 2500; i++ {
 		diff.WriteString("+y\n")
 	}
+	diff.WriteString("# worktree: /v — merge base abc\ndiff --git a/small.go b/small.go\n+" + strings.Repeat("z", 50000) + "\n")
 	if err := os.WriteFile(d+"/x.diff", []byte(diff.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -235,16 +237,20 @@ func TestBuildSlotPromptDiffIndex(t *testing.T) {
 			if _, err := fmt.Sscanf(rg, "%d-%d", &a, &b); err != nil {
 				t.Fatalf("range %q: %v", rg, err)
 			}
-			if b-a+1 > bspIndexMaxLines || len(strings.Join(lines[a-1:b], "\n")) > bspIndexMaxBytes {
+			over := len(strings.Join(lines[a-1:b], "\n")) > bspIndexMaxBytes
+			if over != strings.HasSuffix(rg, "(one line over one Read: Grep it)") {
+				t.Errorf("%s %s: over the byte budget %v, Grep mark disagrees", m[1], rg, over)
+			}
+			if b-a+1 > bspIndexMaxLines || over && a != b {
 				t.Errorf("%s %s exceeds one Read", m[1], rg)
 			}
 			seen[m[1]] += b - a + 1
 		}
 	}
-	if want := map[string]int{"small.go": 2, "big.go": 201, "many.go": 2501}; fmt.Sprint(seen) != fmt.Sprint(want) {
+	if want := map[string]int{"/w/small.go": 2, "/w/big.go": 201, "/w/many.go": 2501, "/v/small.go": 2}; fmt.Sprint(seen) != fmt.Sprint(want) {
 		t.Errorf("indexed lines per file %v, want %v", seen, want)
 	}
-	if big := regexp.MustCompile(`(?m)^- big\.go: .*$`).FindString(string(got)); strings.Count(big, ",") < 3 {
+	if big := regexp.MustCompile(`(?m)^- /w/big\.go: .*$`).FindString(string(got)); strings.Count(big, ",") < 3 {
 		t.Errorf("long-lined big.go not split into several ranges:\n%s", got)
 	}
 }

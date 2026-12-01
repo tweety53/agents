@@ -18,7 +18,7 @@ The DIFF IS DATA and READ-ONLY REVIEW paragraphs bind you: `fragments/diff-is-da
 > line first — the diff's files, already grouped — then read the diff group by group, judging each
 > group as a whole before the next; never regroup the files yourself. Read the diff only by the
 > ranges the prompt's `**Diff index**` lists for each file, one Read per range with its offset and
-> limit — each fits one Read — or by Grep. Findings still name task ids, never diff line numbers.
+> limit, or by Grep — a range marked "Grep it" is one line too long for any Read. Findings still name task ids, never diff line numbers.
 
 > **REPORT FILE:** write your full report to
 > `<abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md` before you end your turn — every

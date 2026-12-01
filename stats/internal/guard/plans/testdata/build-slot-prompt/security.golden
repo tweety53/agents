@@ -2,8 +2,8 @@ Read <SKILL>/slot-brief.md in full first — every paragraph binds you
 
 **Diff groups:** <DIFF>/fix-round-2.groups.md
 
-**Diff index** (diff line ranges per file, each one Read: offset = first, limit = last - first + 1):
-- x.go: 2-3
+**Diff index** (diff line ranges per file, each one Read unless marked Grep it: offset = first, limit = last - first + 1):
+- /w/x.go: 2-3
 
 PANEL SLOTS: primary, security
 

@@ -121,7 +121,7 @@ func buildSlotPrompt(args []string, env core.Env, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "build-slot-prompt: "+err.Error())
 		return 2
 	}
-	fmt.Fprintf(&b, "**Diff index** (diff line ranges per file, each one Read: offset = first, limit = last - first + 1):\n%s\n", index)
+	fmt.Fprintf(&b, "**Diff index** (diff line ranges per file, each one Read unless marked Grep it: offset = first, limit = last - first + 1):\n%s\n", index)
 	if *panel != "" {
 		fmt.Fprintf(&b, "PANEL SLOTS: %s\n\n", list(*panel))
 	}
@@ -265,8 +265,10 @@ const (
 )
 
 // bspDiffIndex lists, per file of the diff, the 1-based line ranges of its section (its
-// `diff --git` line to the line before the next), each range within bspIndexMax*; a single line
-// over the byte budget is a range of its own.
+// `diff --git` line to the line before the next file or `# worktree:` header), each range within
+// bspIndexMax*. A file is named by its absolute path — the worktree its `# worktree:` header
+// names joined with its diff path, as diff-groups names it — so two repositories' files never
+// share a name. A single line over the byte budget is a range of its own, marked to be Grepped.
 func bspDiffIndex(diff string) (string, error) {
 	f, err := os.Open(diff)
 	if err != nil {
@@ -274,11 +276,15 @@ func bspDiffIndex(diff string) (string, error) {
 	}
 	defer f.Close()
 	var b strings.Builder
-	name, start, size, n := "", 0, 0, 0
+	wt, name, start, size, n := "", "", 0, 0, 0
 	var ranges []string
 	cut := func(end int) {
 		if name != "" && end >= start {
-			ranges = append(ranges, fmt.Sprintf("%d-%d", start, end))
+			r := fmt.Sprintf("%d-%d", start, end)
+			if end == start && size > bspIndexMaxBytes {
+				r += " (one line over one Read: Grep it)"
+			}
+			ranges = append(ranges, r)
 		}
 		start, size = end+1, 0
 	}
@@ -287,19 +293,26 @@ func bspDiffIndex(diff string) (string, error) {
 		if name != "" {
 			fmt.Fprintf(&b, "- %s: %s\n", name, strings.Join(ranges, ", "))
 		}
-		ranges = nil
+		name, ranges = "", nil
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<26)
 	for sc.Scan() {
 		l := sc.Text()
-		if strings.HasPrefix(l, "diff --git ") {
+		switch {
+		case strings.HasPrefix(l, "# worktree: "):
 			flush()
-			name, start = l, n+1
-			if i := strings.LastIndex(l, " b/"); i >= 0 {
-				name = l[i+3:]
+			wt = strings.TrimPrefix(l, "# worktree: ")
+			if i := strings.Index(wt, " — "); i >= 0 {
+				wt = wt[:i]
 			}
-		} else if name != "" && size > 0 && (size+len(l)+1 > bspIndexMaxBytes || n+1-start >= bspIndexMaxLines) {
+		case strings.HasPrefix(l, "diff --git "):
+			flush()
+			name, start, size = l, n+1, 0
+			if i := strings.LastIndex(l, " b/"); i >= 0 {
+				name = filepath.Join(wt, l[i+3:])
+			}
+		case name != "" && size > 0 && (size+len(l)+1 > bspIndexMaxBytes || n+1-start >= bspIndexMaxLines):
 			cut(n)
 		}
 		n++
