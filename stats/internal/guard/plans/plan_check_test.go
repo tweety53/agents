@@ -469,12 +469,11 @@ func TestPlanCheckAsksTheModelAtMostTwice(t *testing.T) {
 }
 
 // TestPlanCheckDerivesTheTerminalLine: after the retry, a body that still ends in no terminal line but
-// holds finding or advisory lines is parsed, never discarded.
+// holds finding lines is parsed, never discarded.
 func TestPlanCheckDerivesTheTerminalLine(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ body, last string }{
 		"findings": {"**F1** [finding] tasks.md:3 — a gap\n**F2** [advisory] design.md:1 — a nit\n", "PLAN-CHECK-FINDINGS 1"},
-		"advisory": {"**F1** [advisory] design.md:1 — a nit\n", "PLAN-CHECK-CLEAN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -513,9 +512,9 @@ func TestPlanCheckAdvisoryIsNotAFinding(t *testing.T) {
 	}
 }
 
-// TestPlanCheckNoEstimateLine: two answers with no terminal line and nothing to derive one from give the
+// TestPlanCheckUnusableAnswersAreNotRun: two answers with no terminal line and nothing to derive one from give the
 // PLAN-CHECK-NOT-RUN, in the report and on stdout, never a clean report.
-func TestPlanCheckNoEstimateLine(t *testing.T) {
+func TestPlanCheckUnusableAnswersAreNotRun(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
 	bad := pjJSON(pcAnswer("just thoughts\n", dgpvGood), "")

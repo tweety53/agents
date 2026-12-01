@@ -8,11 +8,11 @@ import (
 	"testing"
 )
 
-// TestDispatchHookTimeoutsFailClosed pins that every snippet `flow setup` prints for
+// TestDispatchHookWaitsStayUnderItsTimeout pins that every snippet `flow setup` prints for
 // the dispatch hook registers an explicit timeout, and that each of the hook's
 // own bounded waits stays well under it: a harness that times a hook out
 // kills it, so the hook must give up first.
-func TestDispatchHookTimeoutsFailClosed(t *testing.T) {
+func TestDispatchHookWaitsStayUnderItsTimeout(t *testing.T) {
 	setup, err := os.ReadFile("../../cmd/flow/setup_hooks.go")
 	if err != nil {
 		t.Fatal(err)
