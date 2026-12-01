@@ -19,7 +19,8 @@ func TestPlanCheckTriageScope(t *testing.T) {
 		"returns `QUESTIONS`",
 		"`Accepted: <finding> — <why>`",
 		"nothing is checked a second time",
-		"-decide-only",
+		"re-runs the check once",
+		"not triaged again",
 	} {
 		if !strings.Contains(check, want) {
 			t.Errorf("plan.md's Plan check lacks %q", want)

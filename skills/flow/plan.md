@@ -95,17 +95,9 @@ in place — it is the design's one running file:
 
 It asks the operator nothing.
 
-**What is asked.** An ambiguity the request, the ticket, a mockup and the code leave open is asked
-when the operator would care: the options are different approaches; none can honestly be
-recommended (an answer contradicting an earlier one, both quoted, included); a wrong pick is costly
-to undo once landed (persisted data, a public API, file format, CLI or cross-repository contract, a
-deletion, permissions, security, privacy, money); the pick adds or drops something the ticket or a
-mockup states; or the options differ by a task or more with no lead from the ticket. Every other
-ambiguity takes its recommended option under `## Auto-taken`, and the questions carry no
-auto-taken decision. Now-or-later is never asked: now is taken. A question stays held until the
-operator's own answer closes it; silence answers nothing. A ticket that already carries the design
-answers what it settles, never the approval. A reported defect is confirmed on the base first; one
-already fixed is recorded with its fixing commit and planned no task. A design over about 15 tasks
+**What is asked.** Ask when no option can honestly be recommended or a wrong pick is costly to undo
+once landed; otherwise take the recommended option and list it under `## Auto-taken`. Silence
+answers nothing; only the operator's answer closes a question. A design over about 15 tasks
 or 25 frames asks which slices to split into; the answer narrows this change to the first slice,
 and each other slice is filed once planning ends as its own Story opening `Split from <KEY>` and
 moved to **Slice queue** (**Jira integration**, `skills/flow-contracts/core.md`).
@@ -159,17 +151,10 @@ staged):
   beneath. Each task carries, each on its own column-0 line, `**Files:**` (repo-relative,
   backticked), `**Tests:**` (backticked, or `none`) and `**Commit:**` (the subject, its scope the module its files carry).
 
-**Keep the plan plain:** a behaviour the design decides is pinned by a named test, built so the
-nearest wrong version of the rule fails it, its expected value walked through the rule; a task's
-verify step runs its own lint and tests by name and installs nothing; a premise about a tool or
-library is checked first and the task says what the check showed; a multi-repository plan sorts
-tasks under `## <repository>` headings; every signature stays within the limits the project's lint configuration declares; a task cites its
-decision as `**Decision:** <id>`; a task verifying a reported behaviour opens with "reproduce on the
-untouched tree before any edit"; UI tests reach controls by role, label, text or test id and never
-wait out a production timeout; a capture task writes once then runs `verify` once on the same specs;
-a mockup view gets a full-page capture per cited frame with a fixture reaching its state; a change
-that alters user-visible behaviour, a command, a flag, a file format or the pipeline plans a task
-naming `<project>/README.md`; a rule whose reasoning lives in `docs/rationale/` lists that appendix.
+**Keep the plan plain:** each decided behaviour is pinned by a named test; each task's verify step
+runs its own lint and tests; a change altering user-visible behaviour, a command, a flag, a file
+format or the pipeline plans a task naming `<project>/README.md`; a multi-repository plan sorts
+tasks under `## <repository>` headings.
 
 It runs `spectre validate "<name>"`, repairs every exit-1 finding (exit 2 stops the plan), and
 returns `PLAN-WRITTEN` — or `QUESTIONS` the moment writing surfaces an ambiguity **2. Design** would
@@ -198,9 +183,9 @@ made-up fallback) and exit 2 stop the run with its stderr. The report's last lin
   `PLAN-WRITTEN`; nothing is checked a second time.
 - **`PLAN-CHECK-NOT-RUN`** — say so on the `**Plan check:**` line and go on, never as clean.
 
-**A changed `tasks.md` re-decides once**, whenever it changed after the check — triage or an
-operator's change: `flow-guard plan-check … -decide-only` rewrites `decision.json` (or keeps it when
-the plan's shape is unchanged) and leaves `plan-check.md` as it is.
+**A changed `tasks.md` re-runs the check once**, whenever it changed after the check — triage or an
+operator's change: plain `flow-guard plan-check` runs again before the decision is recorded; its
+findings are not triaged again but reported on the `**Plan check:**` line.
 
 Record the decision, end the mark and print the handoff:
 

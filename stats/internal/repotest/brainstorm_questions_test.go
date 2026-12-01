@@ -13,16 +13,11 @@ func TestBrainstormAsksOnlyClassifiedQuestions(t *testing.T) {
 	t.Parallel()
 	design := strings.Join(strings.Fields(section(t, "skills/flow/plan.md", "2. Design")), " ")
 	for _, want := range []string{
-		"is asked when the operator would care",
-		"the options are different approaches",
-		"none can honestly be recommended",
+		"no option can honestly be recommended",
 		"a wrong pick is costly to undo once landed",
-		"the pick adds or drops something the ticket or a mockup states",
-		"the options differ by a task or more",
 		"## Auto-taken",
-		"Now-or-later is never asked",
-		"silence answers nothing",
-		"no auto-taken decision",
+		"Silence answers nothing",
+		"only the operator's answer closes a question",
 	} {
 		if !strings.Contains(design, want) {
 			t.Errorf("plan.md's Design lacks %q", want)

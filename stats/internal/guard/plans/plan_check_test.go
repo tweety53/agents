@@ -135,35 +135,6 @@ func TestPlanCheckPartialFallbacks(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDecideOnlyLeavesReport: -decide-only rewrites decision.json and
-// leaves an existing plan-check.md byte-identical.
-func TestPlanCheckDecideOnlyLeavesReport(t *testing.T) {
-	t.Parallel()
-	args, wt, out := pcFixture(t)
-	report := filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")
-	guardtest.WriteFile(t, report, "kept\nPLAN-CHECK-CLEAN\n")
-	stub := newPJStub(t, pjJSON(pcAnswer("other\nPLAN-CHECK-CLEAN\n", dgpvGood), ""))
-	if r := runGuard("plan-check", append(args, "-decide-only"), pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	if b, _ := os.ReadFile(report); string(b) != "kept\nPLAN-CHECK-CLEAN\n" {
-		t.Errorf("report changed: %q", b)
-	}
-	if d := dgpvRead(t, out); strings.HasPrefix(d.Groups[0].Reason, "fallback") {
-		t.Errorf("decision %+v", d)
-	}
-	a := stub.argv(t)
-	if i := slices.Index(a, "--tools"); i < 0 || a[i+1] != "" {
-		t.Errorf("decide-only runs with tools: %q", a)
-	}
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check — decision only") {
-		t.Errorf("decide-only did not use the decision-only prompt: %q", a)
-	}
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "**1. Implementer groups.**") {
-		t.Errorf("decide-only prompt lacks the shared decision rules: %q", a)
-	}
-}
-
 // TestPlanCheckRunsWithReadOnlyTools: the runner gets Read,Grep,Glob and the
 // worktree as cwd, whatever directory the guard runs from.
 func TestPlanCheckRunsWithReadOnlyTools(t *testing.T) {
@@ -189,7 +160,7 @@ func TestPlanCheckRunsWithReadOnlyTools(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDecisionChecks: through plan-check -decide-only, a failed call or a decision breaking
+// TestPlanCheckDecisionChecks: through plan-check, a failed call or a decision breaking
 // a rule blocks: exit 1, nothing written, one stderr line naming why.
 func TestPlanCheckDecisionChecks(t *testing.T) {
 	t.Parallel()
@@ -214,7 +185,7 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			wt, root, out := dgpvFixture(t)
-			r := runGuard("plan-check", []string{wt, root, out, "-decide-only"}, pjEnv(t, c.policy, newPJStub(t, c.answer)))
+			r := runGuard("plan-check", []string{wt, root, out}, pjEnv(t, c.policy, newPJStub(t, c.answer)))
 			if r.Rc != 1 || r.Stdout != "" || !strings.Contains(r.Err, c.cause) || strings.Count(r.Err, "\n") != 1 {
 				t.Fatalf("rc=%d stdout=%q err=%q, want a block and one stderr line naming %q", r.Rc, r.Stdout, r.Err, c.cause)
 			}
@@ -524,44 +495,6 @@ func TestPlanCheckUnusableAnswersAreNotRun(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDecideOnlySkipsAnUnchangedShape: after a full check, -decide-only keeps decision.json
-// without a model call while tasks.md keeps its tasks and their Files: and
-// repository; a task added or removed, or one of those fields changed, calls the decider again.
-func TestPlanCheckDecideOnlySkipsAnUnchangedShape(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		plan string
-		asks bool
-	}{
-		"prose only":   {strings.Replace(dgpvPlan, "first", "first, reworded", 1), false},
-		"task added":   {dgpvPlan + "\n- [ ] 4. fourth\n", true},
-		"task removed": {strings.Replace(dgpvPlan, "\n- [ ] 3. third\n", "", 1), true},
-		"files added":  {strings.Replace(dgpvPlan, "- [ ] 1. first\n", "- [ ] 1. first\n\n**Files:**\n- a.go\n", 1), true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			wt, root, out := dgpvFixture(t)
-			stub := pcSeq(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""), "exit 3\n")
-			env := pjEnv(t, pjPolicy(dgpvPolicy), stub)
-			if r := runGuard("plan-check", []string{wt, root, out}, env); r.Rc != 0 {
-				t.Fatalf("full check rc=%d err=%q", r.Rc, r.Err)
-			}
-			before, _ := os.ReadFile(out)
-			guardtest.WriteFile(t, root+"/tasks.md", c.plan)
-			r := runGuard("plan-check", []string{wt, root, out, "-decide-only"}, env)
-			if asked := stub.calls() == "3"; asked != c.asks {
-				t.Fatalf("decider asked=%v (calls %s), want %v; rc=%d stdout=%q err=%q", asked, stub.calls(), c.asks, r.Rc, r.Stdout, r.Err)
-			}
-			if c.asks {
-				return
-			}
-			if after, _ := os.ReadFile(out); r.Rc != 0 || string(after) != string(before) || !strings.Contains(r.Stdout, "plan-check (unchanged):") {
-				t.Errorf("rc=%d stdout=%q err=%q, decision kept=%v", r.Rc, r.Stdout, r.Err, string(after) == string(before))
-			}
-		})
-	}
-}
-
 // pcPairPolicy gives the implementer and panel-reviewer roles two base pairs each.
 var pcPairPolicy = pjPolicy(dgpvPolicy,
 	`"implementer":{"base":["opus/flow-low","sonnet/flow-medium"],"optin":["opus/flow-high"],"marked":[]}`,
@@ -592,25 +525,5 @@ func TestPlanCheckDecidesNoPair(t *testing.T) {
 	}
 	if strings.Contains(stub.stdin(t), "## Allowed pairs") {
 		t.Error("digest offers allowed pairs")
-	}
-}
-
-// TestPlanCheckDropsAKeptDecisionsPairs: an unchanged plan keeps its decision but loses every group
-// and slot pair an earlier decider wrote, with no model call.
-func TestPlanCheckDropsAKeptDecisionsPairs(t *testing.T) {
-	t.Parallel()
-	args, _, out := pcFixture(t)
-	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvPaired), ""))
-	env := pjEnv(t, pcPairPolicy, stub)
-	if r := runGuard("plan-check", args, env); r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	guardtest.WriteFile(t, out, dgpvPaired)
-	r := runGuard("plan-check", append(args, "-decide-only"), env)
-	if r.Rc != 0 || !strings.Contains(r.Out, "unchanged") {
-		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
-	}
-	if d := dgpvRead(t, out); d.Groups[0].Pair != "" || d.Groups[1].Pair != "" || d.Panel[0].Pair != "" || d.Panel[3].Pair != "" {
-		t.Errorf("decision %+v: want no pair", d)
 	}
 }

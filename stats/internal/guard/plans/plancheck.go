@@ -14,7 +14,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard plan-check <worktree> <changeRoot> <out-decision.json> [-decide-only]
+// flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
 // — review an approved plan and decide its implementer groups, review panel
 // slots and visual verdict with one headless, read-only model call.
 //
@@ -31,22 +31,13 @@ import (
 // decision JSON. The report is written to <worktree>/.superpowers/sdd/plan-check.md
 // and must end in `PLAN-CHECK-CLEAN` or `PLAN-CHECK-FINDINGS <n>`; the decision
 // is checked by dgpvInvalid and
-// written to <out-decision.json> in the same schema. -decide-only asks
-// pcDecideHeader followed by the prompt file from its `## The decision` heading on instead — no
-// tools, a 120 s deadline, an answer of the `===DECISION===` line and the JSON alone — writes
-// the decision alone and leaves plan-check.md untouched.
+// written to <out-decision.json> in the same schema.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
 // change gives something to read, each once, or the decision is unusable. When a task file matches
 // `## security paths` and the answer carries no `security` slot, this guard adds one
 // (spAddSecurity). The decision names no pair — every implementer and reviewer dispatch takes the
-// pair judge's pick right before it runs — so a pair the answer names, or one a kept decision holds,
-// is dropped from the written decision.
-//
-// Every written decision is paired with <worktree>/.superpowers/sdd/plan-check-shape.json, the
-// plan's shape (pcShape): each task's id, repository and Files: entries. A
-// -decide-only run whose <out-decision.json> exists and whose plan has that same shape makes no
-// model call: it keeps the decision, writes nothing, prints `plan-check (unchanged): …` and exits 0.
+// pair judge's pick right before it runs — so a pair the answer names is dropped from the written decision.
 //
 // One plan-check makes at most two model calls (pcAsks): an answer owed a retry — a failed call, an
 // unusable decision, a report with no terminal line — is asked once more with its reason appended to
@@ -65,18 +56,15 @@ import (
 // Otherwise stdout is one line, `plan-check (judge): <report> · <n>
 // groups · panel <a+b> … · visual <verify>`.
 //
-// Exit 0 on a written or kept result. Exit 1 on no usable decision. Exit 2, nothing on
+// Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
 // stdout: usage (reason usage), a tasks.md that is unreadable or holds no
-// task (plan-unreadable), or a decision, report or shape file that cannot be written
+// task (plan-unreadable), or a decision or report that cannot be written
 // (cannot-write-result).
 //
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
 func init() { core.Registry["plan-check"] = planCheck }
 
-const (
-	pcLimit       = 600 * time.Second
-	pcDecideLimit = 120 * time.Second
-)
+const pcLimit = 600 * time.Second
 
 var (
 	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
@@ -92,9 +80,6 @@ const pcNoTerminal = "its report did not end with a terminal line. The report's 
 // pcAsks bounds the model calls one plan-check makes: the first, and one retry naming why the
 // first could not be used.
 const pcAsks = 2
-
-// pcDecideHeader opens the -decide-only system prompt, in place of the checks the full mode runs.
-const pcDecideHeader = "# Plan check — decision only\n\nYou decide how an already reviewed change is built and reviewed. You have no tools and ask no\none anything; the user message carries `proposal.md`, `design.md` and `tasks.md` in full (`none`\nfor an absent one), and whether the project declares a `## visual verification` section. Write no report: the plan was reviewed\nalready. Answer with the `===DECISION===` line and the decision JSON alone, as **The answer**\nbelow states, decided by the rules below.\n\n"
 
 // pcHasTerminal is whether the answer's report part (all of it when no ===DECISION=== line is there)
 // ends in a PLAN-CHECK-* line.
@@ -122,9 +107,8 @@ func pcDerive(body string) string {
 }
 
 func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
-	decideOnly := len(args) == 4 && args[3] == "-decide-only"
-	if len(args) != 3 && !decideOnly {
-		fmt.Fprintln(stderr, "usage: flow-guard plan-check <worktree> <changeRoot> <out-decision.json> [-decide-only]")
+	if len(args) != 3 {
+		fmt.Fprintln(stderr, "usage: flow-guard plan-check <worktree> <changeRoot> <out-decision.json>")
 		core.Reason(env, "usage")
 		return 2
 	}
@@ -146,21 +130,8 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	var report, source, spend, cause, note string
 	var d *core.PlanDecision
 	repoAt := pdgRepositories(env, planPath, lines)
-	shapePath, shape := filepath.Join(wt, ".superpowers", "sdd", "plan-check-shape.json"), pcShape(tasks, repoAt)
-	if decideOnly {
-		_, outErr := os.Stat(out)
-		if kept, err := os.ReadFile(shapePath); err == nil && outErr == nil && string(kept) == string(shape) {
-			if err := pcDropPairs(out); err != nil {
-				fmt.Fprintf(stderr, "plan-check: %v\n", err)
-				core.Reason(env, "cannot-write-result")
-				return 2
-			}
-			fmt.Fprintf(stdout, "plan-check (unchanged): tasks.md kept its tasks and their Files: and repository — %s kept\n", out)
-			return 0
-		}
-	}
 	for range pcAsks {
-		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, repoAt, visual, decideOnly, note)
+		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, repoAt, visual, note)
 		spend += sp
 		if dd != nil || d == nil { // a usable first answer is never traded for an unusable retry
 			report, d, source, cause = r, dd, src, c
@@ -191,24 +162,16 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return err
 	}
-	last := "unchanged"
-	if !decideOnly {
-		if report == "" {
-			report = pcNotRunText
-		}
-		if err := write(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"), []byte(report)); err != nil {
-			fmt.Fprintf(stderr, "plan-check: %v\n", err)
-			core.Reason(env, "cannot-write-result")
-			return 2
-		}
-		last = strings.TrimSpace(report[strings.LastIndex(strings.TrimSpace(report), "\n")+1:])
+	if report == "" {
+		report = pcNotRunText
 	}
-	if err := write(out, append(b, '\n')); err != nil {
+	if err := write(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"), []byte(report)); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
 		core.Reason(env, "cannot-write-result")
 		return 2
 	}
-	if err := write(shapePath, shape); err != nil {
+	last := strings.TrimSpace(report[strings.LastIndex(strings.TrimSpace(report), "\n")+1:])
+	if err := write(out, append(b, '\n')); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
 		core.Reason(env, "cannot-write-result")
 		return 2
@@ -221,38 +184,15 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// pcShape is what a decision depends on in a plan: each task's id, repository and Files: entries,
-// in document order — so a -decide-only run on a plan whose shape is unchanged keeps the decision it would re-derive from the same facts.
-func pcShape(tasks []pdbTask, repoAt []string) []byte {
-	type task struct {
-		ID, Repo string
-		Files    []string
-	}
-	var shape []task
-	for _, t := range tasks {
-		shape = append(shape, task{t.id, repoAt[t.taskLine], t.files})
-	}
-	b, _ := json.Marshal(shape)
-	return append(b, '\n')
-}
-
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
 // is the part to fall back. retry is why the answer is owed one more model call ("" none): a
 // failed run, an unusable decision, or a report with no terminal line.
-func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
+func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
 	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	tools, limit := "Read,Grep,Glob", pcLimit
 	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-prompt.md"))
 	if err != nil {
 		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
-	}
-	if decideOnly {
-		_, rules, ok := strings.Cut(string(prompt), "\n## The decision\n")
-		if !ok {
-			return "", nil, source, "", "plan-check prompt has no ## The decision section", ""
-		}
-		tools, limit, prompt = "", pcDecideLimit, []byte(pcDecideHeader+"## The decision\n"+rules)
 	}
 	catalog, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "fragments", "review-catalog.md"))
 	if err != nil {
@@ -281,14 +221,14 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
 	}
 	env.Dir = wt
-	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, tools, limit)
+	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, "Read,Grep,Glob", pcLimit)
 	if cause != "" {
 		return "", nil, source, spend, cause, cause
 	}
-	if !decideOnly && !pcHasTerminal(result) {
+	if !pcHasTerminal(result) {
 		retry = pcNoTerminal
 	}
-	report, d, source, cause = pcParse(result, tasks, repoAt, visual, decideOnly, spend)
+	report, d, source, cause = pcParse(result, tasks, repoAt, visual, spend)
 	if d == nil {
 		retry = cause
 	}
@@ -296,15 +236,13 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 }
 
 // pcParse splits one answer into its report and its checked decision.
-func pcParse(result string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
+func pcParse(result string, tasks []pdbTask, repoAt []string, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
 	source = "fallback"
 	loc := pcSeparator.FindStringIndex(result)
 	if loc == nil {
 		return "", nil, source, "plan-check answer has no ===DECISION=== line: " + result + spend
 	}
-	if r := strings.TrimSpace(result[:loc[0]]); decideOnly {
-		// the decision-only call writes no report
-	} else if pcLastLine.MatchString(r[strings.LastIndex(r, "\n")+1:]) {
+	if r := strings.TrimSpace(result[:loc[0]]); pcLastLine.MatchString(r[strings.LastIndex(r, "\n")+1:]) {
 		report = r + "\n"
 		if body := r[:max(strings.LastIndex(r, "\n"), 0)]; pcAnyFinding.MatchString(body) {
 			// The answer's own count is re-derived from its lines, so an advisory never counts.
@@ -338,27 +276,6 @@ func dgpvBasePairs(rows map[string][]core.PolicyRow) map[string][]string {
 		base[core.BundleRole] = append(base[core.BundleRole], c.pair)
 	}
 	return base
-}
-
-// pcDropPairs rewrites the kept decision at path without its groups' and slots' pairs, leaving a
-// decision that holds none untouched.
-func pcDropPairs(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var d core.PlanDecision
-	if err := json.Unmarshal(b, &d); err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(append(d.Groups, d.Panel...), func(e core.DecisionEntry) bool { return e.Pair != "" }) {
-		return nil
-	}
-	dgpvClearPairs(&d)
-	if b, err = json.MarshalIndent(d, "", "  "); err != nil {
-		return err
-	}
-	return os.WriteFile(path, b, 0o644)
 }
 
 func dgpvClearPairs(d *core.PlanDecision) {
