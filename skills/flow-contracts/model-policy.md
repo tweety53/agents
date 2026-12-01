@@ -26,8 +26,8 @@ dispatch hook records. It never blocks: a judge that cannot answer prints the ro
 (`fallback`); a role it does not cover (exit 2) runs on its first `base` pair from `flow policy
 get`; a role with one `base` pair needs no call. It reads the prompt alone.
 
-On `/flow-interactive`, `flow-guard review-decide` picks each reviewer's pair and writes its
-`.pick`, so no judge call is made for it.
+On `/flow-interactive`, `flow-guard review-decide` picks each pass-1 reviewer's pair and writes
+its `.pick`, so no judge call is made for it; a fix-round re-run takes the judge's pick.
 
 A pair is a model and an agent type joined by `/`: `opus/flow-low` is `subagent_type: flow-low` on
 `model: opus`; `opus/flow-planner@medium` adds `effort: medium`.

@@ -24,10 +24,10 @@ a finding run again.
 
 ## On `/flow-interactive`
 
-Each code request is reviewed before it lands, by the same reviewers, prompts, models, recording
-and fix rounds, with two differences: a separate decider call (`flow-guard review-decide`) picks
+Each code request is reviewed before it lands, by the same reviewers, prompts, recording and
+fix rounds, with two differences: a separate decider call (`flow-guard review-decide`) picks
 `primary` plus at most one other reviewer — `security` whenever a file matches `## security paths`
-— and may skip the review of a request that gives a reviewer nothing to catch; `mutation` is not
+— and the model each first-pass reviewer runs on (fix-round re-runs take the pair judge's pick), and may skip the review of a request that gives a reviewer nothing to catch; `mutation` is not
 run per request. Only that request waits for its review; the others keep running.
 
 ## What else holds

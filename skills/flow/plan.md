@@ -61,8 +61,9 @@ it, else a new branch from `origin/<default-branch>` — records it in the state
 "resuming `<name>` at `<point>`":
 
 1. **No worktree** — run the worktree step of **1. Kickoff**.
-2. **Design not approved** — `<sdd>/planner/draft.md`'s `## Answers` holds no explicit approve:
-   relay its `## Questions` when `## Answers` is empty, else dispatch the next design round.
+2. **Design not approved** — `<sdd>/planner/draft.md` is absent, or its `## Answers` holds no
+   explicit approve: with no draft, dispatch the first design round; with `## Answers` empty, relay
+   its `## Questions`; else dispatch the next design round.
 3. **No recorded decision** (`flow record decisions -change <name>`) — a final planner keeping
    what `<changeRoot>` already holds, then **4. Plan check**.
 4. **Otherwise** — `skills/flow/implement.md`.

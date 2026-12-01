@@ -90,8 +90,8 @@ on role `panel-reviewer`, and every fix-round re-run on role `panel-rerun`
 (**Panel re-runs**) — each on the pair `flow-guard pair-judge` picks for it right before its
 dispatch, its digest the slot's brief from `build-slot-prompt` copied to
 `<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md` (**Model and effort**,
-`skills/flow-contracts/model-policy.md`); on `/flow-interactive` each reviewer instead runs on the
-pair `flow-guard review-decide` printed for it, with no judge call — the dispatch's `subagent_type` is the pair's agent type, the
+`skills/flow-contracts/model-policy.md`); on `/flow-interactive` each pass-1 reviewer instead runs on
+the pair `flow-guard review-decide` printed for it, with no judge call — the dispatch's `subagent_type` is the pair's agent type, the
 model passed explicitly as the Agent tool's own `model` parameter — and both `model` and `-effort`
 are recorded. A slot carries no model of its own.
 
