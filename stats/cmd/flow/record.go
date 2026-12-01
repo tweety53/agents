@@ -21,7 +21,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tweety53/agents/stats/internal/api"
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/client"
 	"github.com/tweety53/agents/stats/internal/fallback"
@@ -286,20 +285,12 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name -guard guard -reason text
        flow record verdicts [-addr url] [-timeout dur] [-C dir]
                              [-guard guard] [-false-positive]
-       flow record incident [-addr url] [-timeout dur] [-C dir]
-                             -guard guard -symptom text -recovery text
-                             -minutes-lost n [-change name]
-       flow record run      [-addr url] [-timeout dur] [-C dir]
-                             -change name -kind run-verify-list|recapture
-                             -label text -seconds n [-tests n] [-failed n] [-exit n]
        flow record render   [-addr url] [-timeout dur] [-C dir]
                              -change name -kind ledger|panel|all -repo dir
        flow record decision  [-addr url] [-timeout dur] [-C dir]
                              -change name -session-token token -file path
        flow record decisions [-addr url] [-timeout dur] [-C dir]
                              -change name
-       flow record summary   [-addr url] [-timeout dur] [-C dir]
-                             -change name -file path
        flow record pass     [-addr url] [-timeout dur] [-C dir]
                              -change name [-round n] -note text
        flow record mutation [-addr url] [-timeout dur] [-C dir]
@@ -359,21 +350,9 @@ verdict false-positive is an operator's judgment that the most recent
 verdict a named guard reached for that change was wrong, refused when the
 pair holds none.
 
-run records one verify run of a change -- a run-verify-list or a recapture
--- with its wall-clock -seconds, the -tests it ran, the -failed count and
-its -exit code.
-
-incident records a guard actually costing time: what went wrong, the
-recovery taken and how many minutes it cost. The project is the key, so
--change is optional.
-
 decision carries one run's ` + "`## Decision`" + ` block, read from -file (a path,
 or "-" for stdin), so a resumed run recovers the roster and model a stopped
 run already chose; one row per -session-token, last write wins.
-
-summary records a change's handoff summary (KAN-598), verbatim Markdown
-from -file, served by "flow self-review bundle" as the bundle's first
-source; one row per change, last write wins.
 
 A dispatch is recorded in TWO calls. "begin" writes the row as the
 dispatch starts; "end" closes it as the dispatch finishes. Both are
@@ -438,10 +417,6 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordVerdict(ctx, args[1:], getenv, stdout, stderr)
 	case "verdicts":
 		return runRecordVerdicts(ctx, args[1:], getenv, stdout, stderr)
-	case "run":
-		return runRecordVerifyRun(ctx, args[1:], getenv, stdout, stderr)
-	case "incident":
-		return runRecordIncident(ctx, args[1:], getenv, stdout, stderr)
 	case "status":
 		return runRecordStatus(ctx, args[1:], getenv, stdout, stderr)
 	case "render":
@@ -450,8 +425,6 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordDecision(ctx, args[1:], getenv, stdin, stdout, stderr)
 	case "decisions":
 		return runRecordDecisions(ctx, args[1:], getenv, stdout, stderr)
-	case "summary":
-		return runRecordSummary(ctx, args[1:], getenv, stdin, stdout, stderr)
 	case "pass":
 		return runRecordPass(ctx, args[1:], getenv, stdout, stderr)
 	case "mutation":
@@ -2034,127 +2007,6 @@ func runRecordVerdicts(ctx context.Context, args []string, getenv func(string) s
 	return 0
 }
 
-// runRecordVerifyRun implements `flow record run`: one verify run of a
-// change, stamped time.Now() before the call.
-func runRecordVerifyRun(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record run", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	kind := fset.String("kind", "", "the verify run's kind -- one of: "+strings.Join(api.VerifyRunKinds, ", ")+" (required)")
-	label := fset.String("label", "", "what the run verified, e.g. test, visual or a task id (required)")
-	seconds := fset.Int("seconds", -1, "the run's wall-clock seconds, >= 0 (required)")
-	tests := fset.Int("tests", 0, "tests the run ran")
-	failed := fset.Int("failed", 0, "tests the run failed")
-	exit := fset.Int("exit", 0, "the run's exit code")
-	flaky := fset.Int("flaky", -1, "tests that passed only on retry, >= 0 (absent unless given)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-kind", *kind},
-		[2]string{"-label", *label},
-	) {
-		return 2
-	}
-	if *seconds < 0 {
-		fmt.Fprintln(stderr, "flow: -seconds is required (>= 0)")
-		return 2
-	}
-	in := records.VerifyRun{Kind: *kind, Label: *label, Seconds: *seconds, Tests: *tests, Failed: *failed, ExitCode: *exit}
-	flakyGiven := false
-	fset.Visit(func(fl *flag.Flag) { flakyGiven = flakyGiven || fl.Name == "flaky" })
-	if flakyGiven {
-		if *flaky < 0 {
-			fmt.Fprintln(stderr, "flow: -flaky must be >= 0")
-			return 2
-		}
-		in.Flaky = flaky
-	}
-	// A write the API would refuse is a caller mistake: refuse it here.
-	if err := api.ValidateVerifyRun(in); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in.RecordedAt = time.Now()
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.VerifyRun, error) {
-		return cl.RecordVerifyRun(ctx, projectKey, f.change, in)
-	})
-	if callErr == nil {
-		fmt.Fprintln(stdout, "recorded: run")
-	}
-	return classifyRecordWrite(callErr, "run", stderr)
-}
-
-// runRecordIncident implements `flow record incident`: a per-project record
-// of one guard actually costing time. It takes no required -change --
-// design.md's guard-log schema leaves Incident.Change nullable, since an
-// incident can be recorded against a project with no change in flight, or
-// after the change that produced it has archived -- but the flag itself is
-// still offered, optionally, for the ordinary case where one was in flight.
-//
-// -minutes-lost is parsed and refused (non-numeric, or negative) before the
-// store is ever contacted, the identical caller-mistake contract every
-// other required flag on this command carries.
-func runRecordIncident(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record incident", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	fset.StringVar(&f.change, "change", "", "the change this incident happened during, where one was in flight")
-	guard := fset.String("guard", "", "the guard involved (required)")
-	symptom := fset.String("symptom", "", "what went wrong (required)")
-	recovery := fset.String("recovery", "", "the recovery that was taken (required)")
-	minutesLost := fset.String("minutes-lost", "", "minutes lost to the incident, a non-negative integer (required)")
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-guard", *guard},
-		[2]string{"-symptom", *symptom},
-		[2]string{"-recovery", *recovery},
-		[2]string{"-minutes-lost", *minutesLost},
-	) {
-		return 2
-	}
-	minutes, err := strconv.Atoi(*minutesLost)
-	if err != nil || minutes < 0 {
-		fmt.Fprintf(stderr, "flow: -minutes-lost %q must be a non-negative integer\n", *minutesLost)
-		fmt.Fprint(stderr, recordUsage)
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in := records.Incident{
-		Change:      f.change,
-		Guard:       *guard,
-		Symptom:     *symptom,
-		Recovery:    *recovery,
-		MinutesLost: minutes,
-	}
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Incident, error) {
-		return cl.RecordIncident(ctx, projectKey, in)
-	})
-	if callErr == nil {
-		fmt.Fprintln(stdout, "recorded: incident")
-	}
-	return classifyRecordWrite(callErr, "incident", stderr)
-}
-
 // runRecordDecision implements `flow record decision`: one run's dynamic
 // decision, recorded once per -session-token so a resumed run can read it
 // back rather than re-rolling. -file names the whole JSON body -- a path,
@@ -2226,69 +2078,6 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 		fmt.Fprintf(stdout, "recorded: decision %d\n", out.ID)
 	}
 	return classifyRecordWrite(callErr, "decision", stderr)
-}
-
-// runRecordSummary implements `flow record summary`: a change's summary --
-// the run's handoff report stating what changed and why, what was verified
-// and how, and what was deliberately left out -- stored verbatim as the
-// Markdown the run wrote and served by `flow self-review bundle` as the
-// bundle's first source (KAN-598). -file names the whole body -- a path,
-// or "-" to read it from stdin -- the decision verb's own read, minus the
-// JSON: the body is plain Markdown, so no well-formedness check applies.
-//
-// The body is validated non-empty before the store is ever contacted, the
-// identical caller-mistake contract every other required flag on this
-// command carries. There is no -session-token: the record is one row per
-// change, last write wins, so the per-change uniqueness alone makes a
-// replayed write land on the row the first attempt inserted or replaced.
-func runRecordSummary(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record summary", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	file := fset.String("file", "", "path to the summary Markdown body, or \"-\" to read it from stdin (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-change", f.change},
-		[2]string{"-file", *file},
-	) {
-		return 2
-	}
-
-	var body []byte
-	var err error
-	if *file == "-" {
-		body, err = io.ReadAll(stdin)
-	} else {
-		body, err = os.ReadFile(*file)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: read -file %q: %v\n", *file, err)
-		return 2
-	}
-	if strings.TrimSpace(string(body)) == "" {
-		fmt.Fprintln(stderr, "flow: -file body is empty -- a summary that says nothing records nothing")
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in := records.ChangeSummary{Summary: string(body)}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.ChangeSummary, error) {
-		s, _, err := cl.PostChangeSummary(ctx, projectKey, f.change, in.Summary)
-		return s, err
-	})
-	if callErr == nil {
-		fmt.Fprintf(stdout, "recorded: summary %d\n", out.ID)
-	}
-	return classifyRecordWrite(callErr, "summary", stderr)
 }
 
 // runRecordDecisions implements `flow record decisions`: a change's

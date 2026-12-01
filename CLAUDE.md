@@ -28,7 +28,7 @@ cd stats && make -s web-dist && cd web && npx tsc -b      # must exit clean befo
 
 ### No incident history in instruction files
 
-Rules, skills, contracts, templates and rationale appendices state the rule and its reason, never the incident behind it; incidents are recorded with `flow record incident`.
+Rules, skills, contracts, templates and rationale appendices state the rule and its reason, never the incident behind it.
 
 ---
 

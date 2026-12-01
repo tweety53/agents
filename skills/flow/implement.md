@@ -319,15 +319,6 @@ read records the literal `unknown (agent-defined)` and never a guess.
 **A record write against an unreachable store stops the run** (**An unreachable flowd stops the
 run**, `skills/flow-contracts/core.md`).
 
-**A dispatch's damage is saved for later analysis.** When a dispatched child does what its brief
-should have prevented — damage found behind a clean report included — the parent records it, and
-nothing else follows from the record:
-
-```bash
-flow record incident -guard <the check that would have caught it> -symptom <what happened, verbatim> \
-  -recovery <the exact commands that would have caught it> -minutes-lost <n> -change <name>
-```
-
 **Dispatch one implementer per group, in the decision's `groups` order**, on the group's decided
 `pair` (**Decided pairs**, `skills/flow-contracts/model-policy.md`), one wave at a time: the groups `flow-guard parallel-groups next <canonical-worktree>`
 prints on its `GROUPS:` line, its header (`stats/internal/guard/plans/parallelgroups.go`) canonical for
@@ -577,7 +568,7 @@ table names, the end's `-commit` its last commit — and launched with `run_in_b
 every child. `<k>` counts that key's fixes from 1. A fixer is a mutator: it goes out only while no
 implementer writes its worktree. 
 **The parent keeps every judgement**, and delegates none: whether a finding stands, or is withdrawn with its one clause; a BLOCKED report or a question,
-per **Auto-resolution** (`skills/flow-contracts/core.md`); a pivot; every `flow record finding`, `status` and `incident` call; and whether a fixer or a
+per **Auto-resolution** (`skills/flow-contracts/core.md`); a pivot; every `flow record finding` and `status` call; and whether a fixer or a
 re-review goes out. No child dispatches, waits on or resumes another.
 
 ### One stack for the verification tasks

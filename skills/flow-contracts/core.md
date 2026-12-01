@@ -97,8 +97,7 @@ Next:
 
 Every stopping point first prints a short bulleted summary — what this changes for a user and why,
 the pair each dispatch ran on, findings fixed and withdrawn, commits, decisions — then one line
-naming the dev stack left running (URLs, worktree, `## credentials`) or `no dev stack running`, and
-records it: `flow record summary -C <canonical-worktree> -file -`. The `IN_PROGRESS` handoff of a
+naming the dev stack left running (URLs, worktree, `## credentials`) or `no dev stack running`. The `IN_PROGRESS` handoff of a
 creating, resuming or fix run carries only its `**Summary:**` line.
 
 ## Artifact brevity

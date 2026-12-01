@@ -176,7 +176,7 @@
 // the pathspecs included -- and any other exit runs the command as before.
 //
 // THE FULL SUITE (decisions full-is-the-list-unskipped,
-// full-runs-the-visual-suite-whole, full-rows-carry-a-suffix,
+// full-runs-the-visual-suite-whole,
 // full-failure-names-its-escape). `-full`, a leading flag beside `-only`,
 // runs the `test` or `visual` list with every skip off, only
 // when the operator asks for it. Every command's environment gains
@@ -259,16 +259,6 @@
 // heavy-run slots, holds it until the list exits, and runs nothing when none
 // frees (HeavySlot, canonical). A `lint` list never waits.
 //
-// THE RUN'S COST (kan-1091: five hours of visual runs showed in no record).
-// A run that reaches its last command files one `flow record run -kind
-// run-verify-list` row under its change -- the recording argument, else the
-// branch name less `spectre/` -- labelled `<list>`, `<list>-full` or
-// `visual-only`: its wall seconds from the heavy slot's grant, its exit,
-// and the visual verify's test counts from its Playwright summary -- passed,
-// failed, flaky and interrupted as run, failed and interrupted as failed, flaky
-// as `-flaky` (verify_runs' flaky column), 0 where the row did not run. With no `flow` on PATH or a store that refuses
-// the row is lost, silently: it never blocks the list.
-//
 // OUTPUT, one block per command in list order, stdout and stderr together:
 //   - `<command>` — exit <n>
 //     <each output line, indented two spaces; past 20 lines,
@@ -326,7 +316,6 @@ package visual
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -411,7 +400,7 @@ import (
 // self-review, F2).
 //
 // THE FULL SUITE (decisions full-is-the-list-unskipped,
-// full-runs-the-visual-suite-whole, full-rows-carry-a-suffix,
+// full-runs-the-visual-suite-whole,
 // full-failure-names-its-escape). `-full`, a leading flag beside `-only`,
 // runs the `test` or `visual` list with every skip off, only
 // when the operator asks for it. Every command's environment gains
@@ -988,30 +977,6 @@ func rvlVisualFailures(log []byte) []string {
 	return rvlSummaryBlocks(log, "failed", "interrupted", "flaky")
 }
 
-var rvlCountRE = regexp.MustCompile(`(?m)^\s+(\d+) (passed|failed|flaky|interrupted)\b`)
-
-// rvlRecordRun files one `flow record run` row of kind under change (THE
-// RUN'S COST): the wall seconds since start, exit, and the test counts of
-// log's Playwright summary. Its failure is dropped.
-func rvlRecordRun(env core.Env, dir, change, kind, label string, start time.Time, log []byte, exit int) {
-	flow, ok := core.LookPath(env, "flow")
-	if !ok || change == "" {
-		return
-	}
-	tests, failed, flaky := 0, 0, 0
-	for _, m := range rvlCountRE.FindAllSubmatch(rvlANSI.ReplaceAll(log, nil), -1) {
-		n, _ := strconv.Atoi(string(m[1]))
-		tests += n
-		if k := string(m[2]); k == "failed" || k == "interrupted" {
-			failed += n
-		} else if k == "flaky" {
-			flaky += n
-		}
-	}
-	core.RunCombined(env, "", flow, "record", "run", "-C", dir, "-change", change, "-kind", kind, "-label", label,
-		"-seconds", strconv.Itoa(int(time.Since(start).Seconds())), "-tests", strconv.Itoa(tests), "-failed", strconv.Itoa(failed), "-exit", strconv.Itoa(exit), "-flaky", strconv.Itoa(flaky))
-}
-
 // rvlKeepFailures writes the failures a failing visual run's log names to
 // <keep>/visual-failing.txt, one per line -- an empty file when none parse,
 // so `-only` never re-runs an earlier round's list -- and prints the file and
@@ -1232,8 +1197,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		defer release()
 	}
-	runStart := time.Now()
-	var visualLog []byte // the visual verify's output, for THE RUN'S COST
 	record := func(string, ...string) bool { return true }
 	abortSuperseded := func() {}
 	blockedMark := ""
@@ -1539,10 +1502,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			os.WriteFile(running+"-"+list, nil, 0o666)
 		}
 	}
-	suffixFull := "" // THE FULL SUITE: its rows are `<name>-full`
-	if full {
-		suffixFull = "-full"
-	}
 	// escaped answers the sha a command passed the default list at, "" when none.
 	escaped := func(c string) string {
 		switch {
@@ -1791,7 +1750,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 					rvlKeepFailures(keep, failLog, specTokens, stdout)
 				}
 				// A retry-pass is flaky, never red (THE NARROWED RUN).
-				visualLog, _ = os.ReadFile(results[0].out)
+				visualLog, _ := os.ReadFile(results[0].out)
 				if flaky := rvlSummaryBlocks(visualLog, "flaky"); len(flaky) > 0 {
 					fmt.Fprintf(stdout, "  flaky (%d): %s — passed on retry: fix each at its source\n", len(flaky), strings.Join(flaky, " "))
 				}
@@ -1839,16 +1798,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	// stands records no end: the last group to finish ends it, and a sibling
 	// killed before its end leaves the row open for the parent to end by
 	// hand (kan-1086 self-review, F3).
-	// THE RUN'S COST.
-	if change == "" {
-		branch, _ := gitOut("branch", "--show-current")
-		change = strings.TrimPrefix(branch, "spectre/")
-	}
-	label := list + suffixFull
-	if mode != "plain" {
-		label += "-" + mode
-	}
-	rvlRecordRun(env, cmp.Or(canon, abs(wt)), change, "run-verify-list", label, runStart, visualLog, failed)
 	anyBlocked, siblingRunning := false, false
 	if blockedMark != "" {
 		if mark, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", blockedMark); ok {

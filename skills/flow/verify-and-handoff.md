@@ -124,8 +124,8 @@ change, covers one run and is stored nowhere: given before the run reaches a `te
 when no `test` list is ahead, the session runs it at once in each of the change's worktrees. It runs
 only under the operator's own `FLOW_OPERATOR_FULL_SUITE=1`, which no session sets. It is one line in
 the run's narrative and one `Decisions:` bullet, and every later `test` list runs the default one. It is the same list with every skip
-off: every suite runs, no command is skipped on a green run, and the visual `verify` row runs whole. Its suite rows are recorded as
-`<name>-full`, and with the recording arguments its row stands as the `verify` gate. A command
+off: every suite runs, no command is skipped on a green run, and the visual `verify` row runs whole. With the recording
+arguments its row stands as the `verify` gate. A command
 it fails that the default list passed at the same HEAD is marked `escaped the default list`; the
 script's header is canonical for the rest.
 

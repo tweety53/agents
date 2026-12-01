@@ -151,9 +151,6 @@ slot's id, its findings recorded under that id with the dispatch's `-dispatch-se
 `decision.json` whose `panel` entry still joins two slots (a bundle) is dispatched one slot per
 dispatch, each on the bundle's `pair`.
 
-An incident a round's slot caused is saved as **4. Execute (SDD + TDD)** saves one
-(`skills/flow/implement.md`).
-
 **Every dispatch's brief is assembled by `flow-guard build-slot-prompt`, once the round's diff is
 written** — one call per dispatch, a one-role dispatch included:
 
@@ -268,7 +265,7 @@ location several roles cite. Exit 1 names a role whose findings file is missing 
 role is `not run`.
 
 **The guard judges nothing.** Whether each finding stands, the fold of a defect raised by several
-roles, every `flow record finding`, `status` and `incident` call, the fix and every re-run decision
+roles, every `flow record finding` and `status` call, the fix and every re-run decision
 stay the parent's. A `duplicate:` line is a candidate fold the parent confirms or rejects under
 **One dispatch per slot**'s several-roles rule.
 

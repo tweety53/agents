@@ -353,8 +353,7 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 		if strings.Contains(string(calls), "-tokens") {
 			t.Errorf("an end carries -tokens:\n%s", calls)
 		}
-		// THE RUN'S COST row is TestRunVerifyListRecordsItsCost's.
-		return rc, regexp.MustCompile(`(?m)^flow record run .*\n`).ReplaceAllString(string(calls), "")
+		return rc, string(calls)
 	}
 	project := func(cmds string) {
 		guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n"+cmds+"\n```\n")
@@ -470,7 +469,7 @@ func TestRunVerifyListRecordsAgainstTheCanonicalWorktree(t *testing.T) {
 				return false
 			}
 		}
-		return len(lines) == 3 // begin, THE RUN'S COST, end
+		return len(lines) == 2 // begin, end
 	}
 
 	if rc, calls := run(append(rec, canon)...); rc != 0 || !allCarry(calls, canon) {
@@ -1974,7 +1973,7 @@ func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 		t.Errorf("-full run: exit %d, want 0, nothing skipped, QUIET-RAN and FULL=1:\n%s", rc, out)
 	}
 	calls, _ := os.ReadFile(log)
-	for _, want := range []string{"-label test-full ", "dispatch begin", "-role verifier", "-outcome completed"} {
+	for _, want := range []string{"dispatch begin", "-role verifier", "-outcome completed"} {
 		if !strings.Contains(string(calls), want) {
 			t.Errorf("flow log lacks %q:\n%s", want, calls)
 		}
@@ -2431,42 +2430,6 @@ func TestRunVerifyListAbortsTheSupersededOpenRow(t *testing.T) {
 	rc, calls, stderr := run(1)
 	if !strings.Contains(stderr, "superseded row verify-a failed") || !strings.Contains(calls, "ran\n") {
 		t.Errorf("a failing abort must warn and run the list: exit %d, stderr %q, calls:\n%s", rc, stderr, calls)
-	}
-}
-
-// TestRunVerifyListRecordsItsCost pins THE RUN'S COST: one `flow record run`
-// row per run, under the branch's change, with the visual verify's test
-// counts and the list's exit.
-func TestRunVerifyListRecordsItsCost(t *testing.T) {
-	t.Parallel()
-	wt, _, _ := rvlNarrowFixture(t, "  1 failed\n    [fidelity] › fidelity/a.spec.ts:20:3 › a\n  1 flaky\n    [fidelity] › tests/c.spec.ts:4:3 › c\n  2 passed (1.0s)\n", 1)
-	only := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, only, "fidelity/a.spec.ts:20\n")
-	for label, args := range map[string][]string{"visual": {wt, "visual"}, "visual-only": {"-only", only, wt, "visual"}} {
-		stub, log := rvlFlowStub(t, "{}", 0)
-		rvlRunIn(t, wt, stub, args...)
-		calls, _ := os.ReadFile(log)
-		if want := `record run -C ` + regexp.QuoteMeta(wt) + ` -change work -kind run-verify-list -label ` + label + ` -seconds \d+ -tests 4 -failed 1 -exit 1 -flaky 1\n`; !regexp.MustCompile(want).Match(calls) {
-			t.Errorf("%s: flow calls %q, want %q", label, calls, want)
-		}
-	}
-}
-
-// TestRunVerifyListRecordsItsFlakyCount pins that the recorded run carries
-// the summary's flaky count, 0 when the summary has no flaky block.
-func TestRunVerifyListRecordsItsFlakyCount(t *testing.T) {
-	t.Parallel()
-	for summary, want := range map[string]string{
-		"  1 flaky\n    [fidelity] › tests/c.spec.ts:4:3 › c\n  2 passed (1.0s)\n": "-flaky 1\n",
-		"  2 passed (1.0s)\n": "-flaky 0\n",
-	} {
-		wt, _, _ := rvlNarrowFixture(t, summary, 0)
-		stub, log := rvlFlowStub(t, "{}", 0)
-		rvlRunIn(t, wt, stub, wt, "visual")
-		calls, _ := os.ReadFile(log)
-		if !regexp.MustCompile(`record run .* -exit 0 ` + want).Match(calls) {
-			t.Errorf("summary %q: flow calls %q, want the run to end %q", summary, calls, want)
-		}
 	}
 }
 
