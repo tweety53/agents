@@ -89,7 +89,7 @@ know (a guard run inside a test fixture's repository) is dropped. `FLOW_GUARD_TE
 
 ### Heavy-run slots
 
-A `run-verify-list` `test` or `visual` list and a `recapture` each hold one of
+A `run-verify-list` `test` or `visual` list holds one of
 flowd's heavy-run slots for as long as they run, so at most `FLOWD_HEAVY_SLOTS`
 (default 2; anything but a positive integer refuses startup) run at once across
 every worktree. The slots live in flowd's memory (`internal/api/slots.go`):

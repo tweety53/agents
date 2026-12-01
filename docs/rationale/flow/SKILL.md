@@ -496,7 +496,7 @@ A close-task re-commit is a few lines, and it comes at once: the implementer tha
 holds a warm five-minute prompt cache, so resuming it pays cache reads where a fresh fixer re-reads
 the baseline, its briefs, the plan artifacts and the code cold. Past five minutes a resume pays a
 full cache rewrite of a context larger than a fresh fixer's, which is why the window bounds it, and
-one resume per task keeps a fix that does not converge on the no-progress path. The resume gets its
+it runs at most once per task. The resume gets its
 own row, keyed `-resume-`, so it records on the implementer's pair and never re-ends the group's row.
 
 ### Retired — the gated per-task reviewer
@@ -846,7 +846,7 @@ at planning, visible and gated.
 
 The operator: "In general the top priority is the least actions
 from my side. Less stops. Number of re-review and re visual verify shouldn't be limited."
-**Fewest operator actions** (`skills/flow-contracts/core.md`) is the rule that came of it.
+It became **Fewest operator actions** in `core.md`, since retired (below).
 
 **Retired — every round count on a re-review or a re-verification.** The verify stages' five-round
 fix loop, the panel's escalation of a defect still open after two automatic rounds, and the
@@ -855,7 +855,7 @@ HEAD") each converted a defect the run could still fix into a stop the operator 
 by changing the approach on a round without progress (a fresh opus/high fixer carrying every
 earlier report, another reproduction) rather than by counting rounds. **Rejected — a remainder
 that stops the stage when it is itself incomplete.** It re-creates the cap one level down; an
-incomplete remainder is dispatched again under the same no-progress rule.
+incomplete remainder is dispatched again.
 
 **Retired — the run-behaviour rules** (Fewest operator actions, a run's size never a stop, mid-run
 messages and unanswered asks, the parent as the only orchestrator, progress). The operator cut them
@@ -889,14 +889,12 @@ The operator: the only thing
 that matters is apps and tooling that work end to end, however many fix rounds or tooling fixes it
 takes, and the only interactive parts are planning and the manual testing they ask to stop for. The
 rule is **Work end to end** (`rules/global.mdc`);
-**Fewest operator actions** (`skills/flow-contracts/core.md`) and **What still stops** (`skills/flow-contracts/core.md`) carry it into
-`/flow`.
+**What still stops** (`skills/flow-contracts/core.md`) carries it into `/flow`.
 
 - **Auto-resolution covers everything past planning** — integrate, cleanup, the self-review pass
   and the prompts that open a run, not only implementation and fix runs.
-- **A tooling failure is cured in the run**, by one precedence paragraph in
-  **Fewest operator actions**. **Rejected — rewording each call site:** about sixty sentences
-  reworded for one rule.
+- **A tooling failure is a stop**, reported `BLOCKED` (**The flow tooling is never patched
+  mid-run**, `skills/flow-contracts/core.md`).
 - **A prompt whose recommended option was a stop now recommends going on** — the review panel's
   moved-base, bundle-failure and wall-clock prompts; a self-review product defect continues into
   its fix run; `/flow-fast` with no `## handoff` key lands. **Rejected — keeping the

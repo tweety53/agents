@@ -14,9 +14,8 @@ else's ticket, and transitions are forward-only, so nothing walks a wrong one ba
 asymmetry decides it: asking costs one prompt, and guessing wrong costs an irreversible write on
 someone else's ticket, so a key the command merely *noticed* must be affirmed before it can drive
 one, while a key the operator typed needs no such affirmation because they already affirmed it by
-typing it. The procedure that follows is
-**Resolution (how `jiraIssue` is decided)** (`skills/flow-contracts/core.md`), which
-is canonical for it.
+typing it. That procedure, **Resolution (how `jiraIssue` is decided)**, was retired from
+`core.md` when its Jira section was cut to the essentials (**Jira integration**).
 
 ### Change naming
 

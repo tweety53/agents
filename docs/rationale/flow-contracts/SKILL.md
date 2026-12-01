@@ -35,7 +35,7 @@ nothing checks it:
 | [workspace-isolation.md](workspace-isolation.md) | [workspace-isolation.md](../../../skills/flow-contracts/workspace-isolation.md) |
 
 They exist for whoever *edits* a contract — the
-justification of an ordering, the alternatives that were rejected, and the measurements behind a rule. They hold no incident history; incidents are recorded with `flow record incident`. A command that loads one has paid the cost the split exists to remove, which is why
+justification of an ordering, the alternatives that were rejected, and the measurements behind a rule. They hold no incident history. A command that loads one has paid the cost the split exists to remove, which is why
 no appendix appears in the **Index** above: that index is what a command reads, and this section is
 for the editor.
 

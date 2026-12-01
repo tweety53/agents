@@ -270,8 +270,8 @@ git -C <worktree> log <merge-base>..HEAD --oneline
 **Load `skills/flow-contracts/git-boundaries.md`** before committing below.
 
 **The PR-branch split.** Every task and fixup commit already sits on the branch,
-pushed as it landed (**Branch backup**, `skills/flow-contracts/git-boundaries.md`). If the state
-file records a `prUrl`, a PR is already open, so this run also commits whatever the operator
+pushed as it landed (**Branch backup**, `skills/flow-contracts/git-boundaries.md`). If the change
+record holds a `prUrl`, a PR is already open, so this run also commits whatever the operator
 edited at the human gate, and pushes
 everything to the PR branch; otherwise this step commits nothing more.
 

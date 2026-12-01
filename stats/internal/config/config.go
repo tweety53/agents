@@ -29,7 +29,7 @@ const (
 	DefaultPort = 4173
 	DefaultDSN  = "postgres://flow:flow@localhost:5433/flow?sslmode=disable"
 	// DefaultHeavySlots is how many heavy runs -- a run-verify-list `test` or
-	// `visual` list, a recapture -- flowd lets run at once (FLOWD_HEAVY_SLOTS).
+	// `visual` list -- flowd lets run at once (FLOWD_HEAVY_SLOTS).
 	DefaultHeavySlots = 2
 )
 

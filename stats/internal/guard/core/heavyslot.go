@@ -20,7 +20,7 @@ import (
 const heavySlotTTL = 60 * time.Second
 
 // HeavySlot holds a heavy run -- flow-guard run-verify-list's `test` and
-// `visual` lists, flow-guard recapture -- until flowd grants it one of its
+// `visual` lists -- until flowd grants it one of its
 // heavy-run slots (FLOWD_HEAVY_SLOTS, 2 unset), so at most that many run at
 // once across every worktree on the machine. owner names the run in flowd's
 // GET /api/v1/slots listing. While no slot is free, name prints one `waiting`

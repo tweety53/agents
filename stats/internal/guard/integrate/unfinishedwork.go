@@ -212,8 +212,8 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 		}
 	}
 
-	// CONTAINMENT: the change name arrives from a pull-request-editable state
-	// file and is concatenated into every path below, and passed to `flow
+	// CONTAINMENT: the change name arrives from a pull-request-editable change
+	// record and is concatenated into every path below, and passed to `flow
 	// record findings -change`. Without this check `../../../planted/clear`
 	// makes the gate read a plan outside the worktree entirely and report
 	// CLEAR for a change that has no plan of its own.

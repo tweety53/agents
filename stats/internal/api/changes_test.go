@@ -1143,8 +1143,8 @@ func TestServerSetsDaemonHeaderOnEveryResponse(t *testing.T) {
 // TestPutChangeDerivesRepoSetFromWorktrees asserts a worktrees map with two
 // entries produces two store.Repo entries on the Change PutChange is
 // called with, keyed by worktree path with the merge base carried through
-// -- and that a null merge base survives as a nil *string, per the state
-// file contract's "null is legal and means no merge base recorded".
+// -- and that a null merge base survives as a nil *string, per the change
+// record contract's "null is legal and means no merge base recorded".
 //
 // Mutation check performed by hand: with the `c.Repos, err =
 // reposFromWorktrees(...)` call removed from put, this test fails with
