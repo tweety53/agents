@@ -38,8 +38,7 @@ a later round that contradicts it must quote them.
 Binds the fix implementer beside **The fix implementer's brief** (`skills/flow/fix.md`).
 
 **A defect whose root cause is a shared source — a style, a token, a component other screens draw
-too, the data every spec renders such as a UI-test seed or fixture — is fixed at that source, whatever else the fix moves.** A shared-source fix is never offered as "a separate change"
-(**Fewest operator actions**, `skills/flow-contracts/core.md`). A shared source's shipped look departing
+too, the data every spec renders such as a UI-test seed or fixture — is fixed at that source, whatever else the fix moves.** A shared-source fix is never offered as "a separate change". A shared source's shipped look departing
 from one feature's frames is not such a defect (**A departure from the mockup**,
 `skills/flow-contracts/core.md`).
 
@@ -105,7 +104,7 @@ sign-off**, `skills/flow/visual-verify.md`), dispatched on its `departure-unjudg
 this round's fix is written (`NEXT: judge`, `skills/flow/visual-verify.md`); a `defect` or
 `stale` ruling sends its rows to this round's fix, its line dropped. A departure no cause of the set covers is a defect this round fixes. One
 the evidence does not bear out (a mis-measurement) is no departure: the misread is a defect of
-`measure`: the run stops and reports `BLOCKED` (**Fewest operator actions**,
+`measure`: the run stops and reports `BLOCKED` (**The flow tooling is never patched mid-run**,
 `skills/flow-contracts/core.md`). Neither opens a fixer round.
 
 **A size the frames, or the agents reading them, disagree on is picked once, from a value a frame

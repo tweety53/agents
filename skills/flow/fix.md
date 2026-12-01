@@ -9,7 +9,7 @@ fix site of the change's own code reads **The fix loop** below by section.
 
 **Every fix of the change's own code runs one loop — evidence, a fresh fixer, a re-check,
 escalation — and this section is its one statement.** A defect of the flow tooling is never
-fixed in the run: the run stops and reports `BLOCKED` (**Fewest operator actions**,
+fixed in the run: the run stops and reports `BLOCKED` (**The flow tooling is never patched mid-run**,
 `skills/flow-contracts/core.md`).
 
 | Site | Evidence | Re-check | One round |

@@ -25,7 +25,7 @@ reviewers, the self-review pass (`skills/flow-self-review/SKILL.md`) and a subag
 asks for (**Operator-asked subagents**). Never write `<project>/spectre/` or a state file. Push to no
 branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. A request worktree gets its own
 workspace isolation (`skills/flow-contracts/workspace-isolation.md`), removed with it. Blocking flow
-tooling is never patched mid-session: report `BLOCKED` (**Fewest operator actions**, `core.md`).
+tooling is never patched mid-session: report `BLOCKED` (**The flow tooling is never patched mid-run**, `core.md`).
 
 ## Stage keys
 

@@ -145,7 +145,7 @@ runs the test list**, `skills/flow/implement.md`), which answers `defect` or `en
 or `race detected during execution of test` is never that case: the command takes the fix procedure
 whatever its re-run exits, since a race that passes once is still a race
 (`rules/global.mdc`), and `flow-guard run-verify-list` marks its block with
-`data race — never environmental`. A failure the run traced to nondeterminism in code or a test — an unwaited kill, a read racing an exit, a zombie read as alive — is never that case either: it takes the fix procedure whatever its re-run exits, or, for a test of the flow tooling, stops the run with `BLOCKED` (**Fewest operator actions**, `skills/flow-contracts/core.md`). `flow-guard integrate-change commit` refuses a narrative line that leaves a failing or flaky test open. A second non-zero exit from the same
+`data race — never environmental`. A failure the run traced to nondeterminism in code or a test — an unwaited kill, a read racing an exit, a zombie read as alive — is never that case either: it takes the fix procedure whatever its re-run exits, or, for a test of the flow tooling, stops the run with `BLOCKED` (**The flow tooling is never patched mid-run**, `skills/flow-contracts/core.md`). `flow-guard integrate-change commit` refuses a narrative line that leaves a failing or flaky test open. A second non-zero exit from the same
 command is the branch's own defect and takes the fix procedure (`skills/flow/fix.md`) once
 the whole list has run, its first run's `result files:` and `full output:` paths named in the
 fixer's dispatch; where the environment itself failed — a missing build prerequisite — it

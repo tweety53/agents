@@ -857,6 +857,11 @@ earlier report, another reproduction) rather than by counting rounds. **Rejected
 that stops the stage when it is itself incomplete.** It re-creates the cap one level down; an
 incomplete remainder is dispatched again under the same no-progress rule.
 
+**Retired — the run-behaviour rules** (Fewest operator actions, a run's size never a stop, mid-run
+messages and unanswered asks, the parent as the only orchestrator, progress). The operator cut them
+from `core.md`; only **The flow tooling is never patched mid-run** stays, beside **Auto-resolution**
+and **What still stops**.
+
 **Retired — the retry policy itself** (the no-progress rule, three failed rounds, the round ceiling,
 caps never stop the run, `## fix round ceiling`). The operator cut it: the model decides when to
 change approach or stop.

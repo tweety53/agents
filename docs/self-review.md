@@ -34,5 +34,5 @@ Canonical: [`skills/flow-self-review/SKILL.md`](../skills/flow-self-review/SKILL
 ## Defects in the flow tooling found mid-run
 
 A run blocked by the flow tooling itself, a skill, a guard, the CLI or the service, stops and reports
-`BLOCKED`; the fix is a separate change. Canonical: **Fewest operator actions** in
+`BLOCKED`; the fix is a separate change. Canonical: **The flow tooling is never patched mid-run** in
 [`skills/flow-contracts/core.md`](../skills/flow-contracts/core.md).

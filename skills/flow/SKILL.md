@@ -72,7 +72,5 @@ unreachable` line stops the run before anything else runs — tell the operator 
 - Never advance the state past what the phase in force is entitled to write — a fix never moves
   the state; an implementation run only ever writes `IN_PROGRESS`; only run 2 (`skills/flow/cleanup.md`)
   writes `FINISHED`.
-- Never end a turn mid-run over a phase file's length; read it in offset chunks and continue
-  (**A run's size is never a stop.**, `skills/flow-contracts/core.md`).
 - A blocking guard, hook, script, skill or contract of the flow tooling is never patched mid-run:
-  stop and report `BLOCKED` (**Fewest operator actions**, `skills/flow-contracts/core.md`).
+  stop and report `BLOCKED` (**The flow tooling is never patched mid-run**, `skills/flow-contracts/core.md`).

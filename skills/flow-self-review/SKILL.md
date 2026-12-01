@@ -221,7 +221,7 @@ Before recording each `suggested` finding, and before an `uncategorized` one, th
 When a landed commit implements a `suggested` finding, `flow self-review finding-implement <id> -commit <sha>` marks it: it leaves `to-review` as `approved` with the reason `implemented in <sha>`, repeating it changes nothing, and an unknown id exits 1. Never record a second finding for the same thing.
 `-detail` is required for `suggested`; `-severity` is the grade the pass gave the finding, required for `suggested`, which `flow self-review finding` refuses without it, and omitted for `declined` or `noted` when the pass gave none. A store failure is one
 warning line and the pass continues to the listing below.
-A row is stated as recorded only once `flow self-review findings -change <name>` lists it: read that listing before step 6 and record every row it lacks again; a store that still refuses is reported `BLOCKED` with its output (**Fewest operator actions**, `skills/flow-contracts/core.md`).
+A row is stated as recorded only once `flow self-review findings -change <name>` lists it: read that listing before step 6 and record every row it lacks again; a store that still refuses is reported `BLOCKED` with its output (**The flow tooling is never patched mid-run**, `skills/flow-contracts/core.md`).
 
 ### 5. Delete the scratch directory
 

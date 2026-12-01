@@ -40,51 +40,12 @@ On a mismatch, stop: print the change, its state (`updatedBy`, `updatedAt`), the
 the suggested command, and ask for an override, **No — run the suggested command instead**
 recommended.
 
-## Fewest operator actions
-
-**Planning is a change's one interactive phase; past the plan gate the run does not stop.** From
-the `/flow <name>` that resumes a planned change, implementation, review, verify, integrate and
-cleanup run in one invocation until the landing route ends it. A run stops only for **What still
-stops** (below).
-
-**A run's size is never a stop.** Tokens spent, wall-clock time, context length, the number of
-rounds or tasks still ahead, a natural-looking checkpoint, the length of a phase file still to be
-read or the lines already loaded, and a list of open items that each carry
-a recommended option are never reasons to end a turn or to hand a status report to the operator
-mid-run (**Auto-resolution**, below). A phase file too long for one read is read in
-offset chunks and the run continues, and, with no explicit operator stop, is never handed to the
-operator as 're-run /flow to continue'.
-
-**A failing project tool or environment is cured in the run, never handed off.**
+## Flow tooling
 
 **The flow tooling is never patched mid-run.** Anything of `<agents repo>` — guard, script, hook,
-skill, contract, the `flow` CLI, flowd — that blocks the run or refuses correct work stops it: report
-`BLOCKED` with the tool, command and output, and change nothing in `<agents repo>`. Faking a guard's
-evidence is forbidden.
-
-**A turn ends only at a gate, a block, or the run's final handoff.** The next step is taken in the
-same turn, never announced; a wait on background subagents is one `flow-guard await-rows` call.
-
-## Mid-run messages and unanswered asks
-
-**An operator message mid-run is not a stop**: answer it and continue. Only "stop", "pause" or
-"wait for me" stop the run: finish the step in flight, wait for every child, end naming `/flow
-<name>`.
-
-**An ask that goes unanswered takes the safest of its own options that still moves the run
-forward** — never consent to an outward-facing or irreversible action — recorded with its reason.
-
-## The parent is the only orchestrator
-
-Every dispatch carries the NO DELEGATION paragraph (`skills/flow/implement.md`) and no `Agent`
-tool; the parent alone dispatches and runs every loop. **Only the parent waits**: a subagent does
-one job, writes its result to disk and exits; follow-up is a fresh dispatch, never a resumed child.
-
-## Progress
-
-**Every dispatch's description is its board row** — `Task <x>/<n> (<few words>)`, no emoji
-(**Dispatch sites**, `skills/flow/implement.md`); the `flow-task-list` mod draws it with the stage
-marks. `tasks.md` is the only completion state.
+skill, contract, the `flow` CLI, flowd — that blocks the run or refuses correct work stops it:
+report `BLOCKED` with the tool, command and output, and change nothing in `<agents repo>`. Faking a
+guard's evidence is forbidden.
 
 ## Stage marks
 
