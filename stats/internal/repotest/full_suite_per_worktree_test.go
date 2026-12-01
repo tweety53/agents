@@ -40,3 +40,19 @@ func TestVisualVerifyStopsItsStackAndVerifyChecksFreshness(t *testing.T) {
 		t.Errorf("skills/flow/verify-and-handoff.md lacks %q", want)
 	}
 }
+
+// TestImplementRendersCitedFrames pins that the cited design frames, never
+// committed, are rendered into each worktree before the first dispatch reads
+// them (kan-1165 self-review, S3).
+func TestImplementRendersCitedFrames(t *testing.T) {
+	t.Parallel()
+	s := strings.Join(strings.Fields(section(t, "skills/flow/implement.md", "2. Isolate the workspace")), " ")
+	for _, want := range []string{
+		"**Cited design frames are rendered here, before the first dispatch**",
+		"flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("skills/flow/implement.md section 2 lacks %q", want)
+		}
+	}
+}

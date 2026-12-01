@@ -260,6 +260,14 @@ record.
 **This worktree's workspace id is the driver's `WORKSPACE-ID:` line**, once per run, on a fix
 run exactly as on the first.
 
+**Cited design frames are rendered here, before the first dispatch**, on every run, a resumed or
+fix run included: rendered frames are never committed, so a worktree does not hold them until
+something renders them. For each worktree of the set whose `.flow/project.md` declares both
+`design repo` and `mockups` (`## visual verification`), run
+`flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md`, and run it
+again before the next dispatch after any step adds a frame citation to either file. A frame already
+rendered is skipped. Its exit 1 or 2 is fixed before dispatching.
+
 ## 3. Fixing
 
 **Load `skills/flow/fix.md` only when** this run is a fix run — state `IN_PROGRESS` with
