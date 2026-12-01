@@ -144,6 +144,31 @@ func TestMeasureHoldsDepartureGroupsForTheDesigner(t *testing.T) {
 	}
 }
 
+// TestMeasureSaysWhenItCannotReadTheVerdicts: a declared design repo clone that
+// is not there, or a verdicts file it cannot read, prints departure-verdicts;
+// a clone with no verdicts file yet prints nothing of it.
+func TestMeasureSaysWhenItCannotReadTheVerdicts(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		setup func(t *testing.T, clone string)
+		want  string
+	}{
+		"missing clone": {func(*testing.T, string) {}, "departure-verdicts: design repo clone "},
+		"unreadable":    {func(t *testing.T, clone string) { guardtest.Mkdir(t, filepath.Join(clone, vvmVerdictsFile)) }, "departure-verdicts: cannot read " + vvmVerdictsFile + ": "},
+		"no file yet":   {func(t *testing.T, clone string) { guardtest.Mkdir(t, clone) }, ""},
+	} {
+		f := vvmFixture(t, "a.png frame-a\n"+vetProps+"sample-data\n")
+		clone := filepath.Join(filepath.Dir(f.wt), "design")
+		guardtest.WriteFile(t, filepath.Join(f.wt, ".flow/project.md"),
+			"# project\n\n"+vvpSect(t, "| `mockups` | `design/frames` |\n| `design repo` | `"+clone+" git@example.com:design.git` |\n"))
+		c.setup(t, clone)
+		rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
+		if said := strings.Contains(stdout, "departure-verdicts:"); rc != 0 || said != (c.want != "") || !strings.Contains(stdout, c.want) {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q, want %q", name, rc, stdout, stderr, c.want)
+		}
+	}
+}
+
 // TestDraftDeparturesRefusesCauseOutsideClosedSet: draft-departures drafts
 // only causes measure would apply, and under `font` only ink.width-alone rows.
 func TestDraftDeparturesRefusesCauseOutsideClosedSet(t *testing.T) {

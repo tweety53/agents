@@ -93,7 +93,10 @@ frame's px (the `a` box `top` its matrix file carries):
   property or cause is a new line awaiting its own ruling. Until then `measure` prints
   `departure-unjudged: <ruled fields> — <composite>`, or
   `departure-ruled: <ruled fields> — <defect|stale> — <composite>`, and the rows stay
-  flagged; an accepted line prints `departure-accepted: <ruled fields> — <composite>`.
+  flagged; an accepted line prints `departure-accepted: <ruled fields> — <composite>`. A clone
+  that is not there, or a `departure-verdicts.txt` it cannot read, prints
+  `departure-verdicts: <why>; every added # departure line waits for a verdict`; a clone with no
+  such file yet is no rulings.
   A project with no `design repo` row has no sign-off.
   A span covering a row the frame does not flag is wider than the rows it declares and is
   refused: `measure` prints `departure-refused:` for it and applies none of it. A legitimately

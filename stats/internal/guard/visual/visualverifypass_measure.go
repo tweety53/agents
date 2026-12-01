@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -182,7 +184,10 @@ func (v *vvp) measure(args []string) error {
 		vet.design = string(b)
 	}
 	if clone, _, ok := designRepoRow(w, v.cells(w)); ok {
-		vet.verdicts = vvmVerdicts(clone)
+		var why string
+		if vet.verdicts, why = vvmVerdicts(clone); why != "" {
+			v.say("departure-verdicts: %s; every added # departure line waits for a verdict", why)
+		}
 	}
 
 	// Each map line is one pair; a stale cropped frame from an earlier run
@@ -683,15 +688,22 @@ const vvmVerdictsFile = "departure-verdicts.txt"
 // <property>[,<property>…] <cause>` lines — a departure line's fields after
 // `# departure` — keyed by those fields, the last ruling of a line winning; an
 // absent file is no verdicts, never nil, so every added line waits for one.
-func vvmVerdicts(clone string) map[string]string {
-	out := map[string]string{}
-	b, _ := os.ReadFile(filepath.Join(clone, vvmVerdictsFile))
+// why names a clone that is not there or a file it cannot read, else "".
+func vvmVerdicts(clone string) (out map[string]string, why string) {
+	out = map[string]string{}
+	if _, err := os.Stat(clone); err != nil {
+		return out, "design repo clone " + clone + " is missing"
+	}
+	b, err := os.ReadFile(filepath.Join(clone, vvmVerdictsFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		why = "cannot read " + vvmVerdictsFile + ": " + err.Error()
+	}
 	for _, raw := range strings.Split(string(b), "\n") {
 		if f := strings.Fields(raw); len(f) >= 5 && slices.Contains([]string{"accept", "defect", "stale"}, f[0]) {
 			out[f[1]+" "+strings.Join(f[2:], " ")] = f[0]
 		}
 	}
-	return out
+	return out, why
 }
 
 // atBase is the file at path as the change's base holds it (gitops.DefaultBase

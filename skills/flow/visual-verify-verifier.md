@@ -284,7 +284,7 @@ reported BLOCKED, naming it.
    manifest; it is reported as declared, citing that line, and never judged again.
    A row a `departure-refused:`, `departure-unjudged:` or `departure-ruled:` line of `measure`
    leaves flagged is a departure, that line its attribution; each such line and every
-   `departure-accepted:` and `departure-base:` line is copied verbatim into the `## Verdict`.
+   `departure-accepted:`, `departure-base:` and `departure-verdicts:` line is copied verbatim into the `## Verdict`.
    A row the `frame:` line names under `unmeasurable:` was not measured; it is judged from the
    composite by eye, never reported as matching on the numbers.
 
@@ -446,7 +446,7 @@ attribution beside it — one cause drawn on 34 frames is one line, never one li
 - cause: environment | test-failure | missing-fixture
 - departures: <n>
 - <every frame id or view it shows on>: <the departure's cause, with its attribution>
-- <every departure-refused:, departure-unjudged:, departure-ruled:, departure-accepted: and departure-base: line measure printed, verbatim>
+- <every departure-refused:, departure-unjudged:, departure-ruled:, departure-accepted:, departure-base: and departure-verdicts: line measure printed, verbatim>
 ```
 
 ```text
