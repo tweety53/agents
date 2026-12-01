@@ -16,8 +16,7 @@ import (
 )
 
 // hookNames is every Go hook setup.sh prints a registration snippet for.
-var hookNames = []string{"enforce-agent-baseline", "enforce-loop-dispatch", "flow-active-change",
-	"flow-session-activity", "flow-skill-load", "await-own-agents", "block-unsafe-commands"}
+var hookNames = []string{"dispatch-tracker", "block-unsafe-commands"}
 
 // snippetCommand matches a printed snippet's `"command": "<json string>"`.
 var snippetCommand = regexp.MustCompile(`"command": ("(?:[^"\\]|\\.)*")`)
@@ -87,13 +86,13 @@ func TestHookRegistrationsRunTheBinaryDirect(t *testing.T) {
 		g.fail("every direct run records its hook-runs line", string(b))
 	}
 
-	// enforce-loop-dispatch hands the checkout it answers for to its checker as the first argument.
+	// dispatch-tracker hands the checkout it answers for to its checker as the first argument.
 	seen := filepath.Join(g.dir, "checker-args")
 	checker := filepath.Join(g.dir, "checker")
 	g.seedFile(checker, 0o755, "#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+seen+"'\n")
 	payload, _ := json.Marshal(map[string]any{"tool_name": "Agent", "cwd": g.dir, "tool_input": map[string]any{
-		"prompt": "Key: self-review-x-y\n~/.claude/rules/agent-baseline.md\n"}})
-	run(cmds["enforce-loop-dispatch"], payload, "LOOP_DISPATCH_CHECK="+checker, "FLOW_GUARD_REPO_ROOT=/elsewhere")
+		"prompt": "Key: self-review-x-y\n~/.claude/rules/agent-baseline.md verbatim\n"}})
+	run(cmds["dispatch-tracker"], payload, "LOOP_DISPATCH_CHECK="+checker, "FLOW_GUARD_REPO_ROOT=/elsewhere")
 	if b, _ := os.ReadFile(seen); strings.TrimSpace(string(b)) != fixture {
 		g.fail("the hook binary answers for the checkout it was built from", "checker saw "+string(b)+", want "+fixture)
 	}

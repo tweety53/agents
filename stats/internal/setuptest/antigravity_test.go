@@ -36,12 +36,8 @@ func TestAntigravityInstallsSkillsRulesAndHooksOnly(t *testing.T) {
 		t.Fatalf("hooks.json invalid JSON: %v", err)
 	}
 	for _, k := range []string{
-		"flow-enforce-agent-baseline",
-		"flow-enforce-loop-dispatch",
+		"flow-dispatch-tracker",
 		"flow-block-unsafe-commands",
-		"flow-active-change",
-		"flow-session-activity",
-		"flow-skill-load",
 	} {
 		if _, ok := hooks[k]; !ok {
 			t.Errorf("hooks.json missing %q", k)
@@ -77,7 +73,7 @@ func TestAntigravityPreservesUserContentAndRefusesBadHooksJSON(t *testing.T) {
 	if _, ok := hooks["my-custom-hook"]; !ok {
 		t.Errorf("user hook key my-custom-hook was lost")
 	}
-	if _, ok := hooks["flow-enforce-agent-baseline"]; !ok {
+	if _, ok := hooks["flow-dispatch-tracker"]; !ok {
 		t.Errorf("flow hook key missing after merge")
 	}
 

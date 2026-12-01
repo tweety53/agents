@@ -15,7 +15,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/hook"
 )
 
 // flow-guard await-rows <worktree> <key> [<key>…] [-any] [-timeout <s>] — the parent's one bounded
@@ -54,7 +53,7 @@ func awaitRows(args []string, env core.Env, stdout, stderr io.Writer) int {
 	waitURL := awaitRowsWaitURL(env, worktree, change, keys, anyMode)
 	deadline := time.Now().Add(timeout)
 	for {
-		hook.EndStaleDispatchRows([]string{worktree}, env, io.Discard, stderr)
+		EndStaleDispatchRows([]string{worktree}, env, io.Discard, stderr)
 		rows, err := core.FlowdDispatches(env, worktree, change)
 		if err != nil {
 			core.Reason(env, "store-unreadable")

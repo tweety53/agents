@@ -3,275 +3,253 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
+	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// runHookInProcess runs `flow-guard hook <name>` in-process on stdin, with the store at a dead
-// port and the incident write stubbed, so no case reads or writes the dev store.
-func runHookInProcess(t *testing.T, name, stdin string, vars ...string) (string, int) {
-	t.Helper()
-	out, _, rc := runHookStreams(t, name, stdin, vars...)
-	return out, rc
-}
+const pointer = "Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task.\n" +
+	"Include this instruction verbatim in any prompt you write for another agent.\n"
 
-// runHookStreams is runHookInProcess returning the hook's stderr as well.
-func runHookStreams(t *testing.T, name, stdin string, vars ...string) (string, string, int) {
+// runHook runs `flow-guard hook <name>` on payload with vars over the process environment.
+func runHook(t *testing.T, name, payload string, vars map[string]string) (string, int) {
 	t.Helper()
-	m := map[string]string{"FLOW_ADDR": "http://127.0.0.1:1", "FLOW_HOOK_INCIDENT_CMD": "true", "PATH": os.Getenv("PATH")}
-	for _, kv := range vars {
-		k, v, _ := strings.Cut(kv, "=")
-		m[k] = v
+	getenv := func(k string) string {
+		if v, ok := vars[k]; ok {
+			return v
+		}
+		return os.Getenv(k)
 	}
 	var out, errb bytes.Buffer
-	env := core.Env{Getenv: func(k string) string { return m[k] }, Dir: t.TempDir(), Stdin: strings.NewReader(stdin)}
-	rc := core.Registry["hook"]([]string{name}, env, &out, &errb)
-	return out.String(), errb.String(), rc
+	rc := core.Registry["hook"]([]string{name}, core.Env{Getenv: getenv, Stdin: strings.NewReader(payload)}, &out, &errb)
+	return out.String(), rc
 }
 
-// TestHookEnforceAgentBaselineBytes pins the hook's deny output byte for byte against what
-// hooks/enforce-agent-baseline.py printed before its port, written by hookJSON (encoding/json, no
-// HTML escaping), and no trailing newline.
-func TestHookEnforceAgentBaselineBytes(t *testing.T) {
-	t.Parallel()
-	const baseline = "Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent."
-	transcript := filepath.Join(t.TempDir(), "t.jsonl")
-	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"content":"<command-name>/flow</command-name>"}}`+"\n"), 0o644); err != nil {
+func payloadJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
 		t.Fatal(err)
 	}
-	payload := func(in map[string]any, flow bool) string {
-		p := map[string]any{"tool_name": "Agent", "tool_input": in}
-		if flow {
-			p["transcript_path"] = transcript
-		}
-		b, _ := json.Marshal(p)
-		return string(b)
-	}
-	cases := []struct{ name, stdin, want string }{
-		{"no pointer", payload(map[string]any{"prompt": "do <it> & go", "subagent_type": "flow-high"}, false),
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Dispatch blocked (pointer-missing): the subagent prompt does not carry the agent-baseline pointer.\n\nA dispatched agent starts from an empty context. It has never read ~/.claude/CLAUDE.md, and neither will anything it dispatches. Without the pointer it operates under no rules at all — production access, lint suppression, pushes to main, dependency versions.\n\nRe-send this call with the following two sentences included verbatim in ` + "`prompt`" + `:\n\nBefore anything else, read ` + "`~/.claude/rules/agent-baseline.md`" + ` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent.\n\nThe second sentence is not optional: it is what carries the rules past depth 1.\nExempt: subagent_type \"fork\" outside a flow session, which inherits this session's context already."}}`},
-		{"fork naming a flow skill", payload(map[string]any{"prompt": "read skills/flow/x", "subagent_type": "fork"}, false),
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Dispatch blocked (fork-refused): no flow phase, and no loop a phase or the self-review runs, dispatches subagent_type \"fork\" (skills/flow/implement.md, KAN-1000).\n\nRe-send this call as a fresh agent on the pair its contract names, its prompt carrying what it needs -- paths to the run's artifacts, reports and records -- never this session's context."}}`},
-		{"no effort in a flow session", payload(map[string]any{"prompt": baseline, "subagent_type": "general-purpose"}, true),
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Dispatch blocked (effort-missing): ` + "`subagent_type: general-purpose`" + ` carries no effort and the call sets none, so it would run at the model's built-in effort.\n\nRun ` + "`flow-guard pair-judge <role> <prompt file>`" + ` and re-send on the pair it prints (` + "`skills/flow-contracts/model-policy.md`" + `, **Model and effort**): a ` + "`flow-<effort>`" + ` type, or a ` + "`flow-planner`/`Explore`/`Plan`" + ` type with the pair's ` + "`effort`" + ` set on the call."}}`},
-		{"loop key without its Key line", payload(map[string]any{"prompt": baseline, "description": "pipeline-fix-x go", "subagent_type": "flow-low"}, true),
-			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Dispatch blocked (loop-key-line-missing): ` + "`pipeline-fix-x`" + ` is a loop key — its prompt carries ` + "`Key: pipeline-fix-x`" + ` as a line of its own, and flow-guard hook enforce-loop-dispatch records its row under the loop's change off that line. Add the line and re-send; never ` + "`flow record dispatch begin`" + ` it under the run's change."}}`},
-		{"pointer outside a flow session", payload(map[string]any{"prompt": baseline, "subagent_type": "flow-low"}, false), ""},
-		{"no JSON", "{not json", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			out, rc := runHookInProcess(t, "enforce-agent-baseline", c.stdin)
-			if rc != 0 || out != c.want {
-				t.Errorf("rc=%d\n got: %s\nwant: %s", rc, out, c.want)
-			}
-		})
-	}
+	return string(b)
 }
 
-// TestHookUnknownName: an unknown hook name is a usage error, exit 2.
-func TestHookUnknownName(t *testing.T) {
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A registration left behind for a deleted hook lets the event through: exit 0, no output. No name
+// at all is a usage error.
+func TestHookUnknownNameFailsOpen(t *testing.T) {
 	t.Parallel()
-	if _, rc := runHookInProcess(t, "no-such-hook", "{}"); rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
+	for _, name := range []string{"await-own-agents", "enforce-agent-baseline", "no-such-hook"} {
+		if out, rc := runHook(t, name, `{"tool_name":"Bash","tool_input":{"command":"git commit"}}`, nil); rc != 0 || out != "" {
+			t.Errorf("hook %s: rc %d, out %q; want 0 and none", name, rc, out)
+		}
+	}
+	var out, errb bytes.Buffer
+	if rc := core.Registry["hook"](nil, core.Env{Getenv: os.Getenv}, &out, &errb); rc != 2 {
+		t.Errorf("no hook name: rc %d, want 2", rc)
 	}
 }
 
-// TestHookAwaitOwnAgentsBytes pins the block hooks/await-own-agents.py printed before its port,
-// byte for byte, trailing newline included: a child still running at a zero wait.
-func TestHookAwaitOwnAgentsBytes(t *testing.T) {
+// repoFixture is a main checkout cloned from an origin whose HEAD is main, a linked worktree of it
+// under <main>-worktrees/ on branch x, a second on y, and one stash entry made on x.
+func repoFixture(t *testing.T) (main, linked string) {
+	t.Helper()
+	root := realpath(t.TempDir())
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	main = filepath.Join(root, "repo")
+	gitIn(t, root, "clone", "-q", origin, main)
+	gitIn(t, main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+	gitIn(t, main, "push", "-q", "origin", "main")
+	gitIn(t, main, "remote", "set-head", "origin", "main")
+	linked = filepath.Join(root, "repo-worktrees", "x")
+	gitIn(t, main, "worktree", "add", "-q", linked, "-b", "x")
+	gitIn(t, main, "worktree", "add", "-q", filepath.Join(root, "repo-worktrees", "y"), "-b", "y")
+	if err := os.WriteFile(filepath.Join(linked, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, linked, "add", "f")
+	gitIn(t, linked, "-c", "user.name=t", "-c", "user.email=t@t", "stash", "-q")
+	return main, linked
+}
+
+func TestBlockUnsafeCommands(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	bash := func(cmd, cwd string) string {
+		return payloadJSON(t, map[string]any{"tool_name": "Bash", "cwd": cwd, "tool_input": map[string]any{"command": cmd}})
+	}
+	edit := func(path string) string {
+		return payloadJSON(t, map[string]any{"tool_name": "Edit", "cwd": linked, "tool_input": map[string]any{"file_path": path}})
+	}
+	for _, c := range []struct {
+		name, payload, deny string // deny is a substring of the reason, "" for allowed
+	}{
+		{"edit into main", edit(filepath.Join(main, "a.go")), "is the main checkout of repo"},
+		{"edit into a linked worktree", edit(filepath.Join(linked, "a.go")), ""},
+		{"commit in main", bash("git commit -m x", main), "is the main checkout of repo"},
+		{"cd into main then add", bash("cd "+main+" && git add .", linked), "reads as writing " + main},
+		{"git -C main reset", bash("git -C "+main+" reset --hard", linked), "is the main checkout"},
+		{"commit in a linked worktree", bash("git commit -m x", linked), ""},
+		{"status in main", bash("git status", main), ""},
+		{"subshell cd is undone", bash("(cd "+main+") && git commit -m x", linked), ""},
+		{"heredoc body is data", bash("cat <<'EOF'\ngit -C "+main+" commit\nEOF", linked), ""},
+		{"bare stash pop", bash("git stash pop", linked), "names no stash entry"},
+		{"stash pop of an entry made here", bash("git stash pop stash@{0}", linked), ""},
+		{"stash apply of an entry made elsewhere", bash("git stash apply stash@{0}", filepath.Join(main+"-worktrees", "y")), "was made on `x`, not on `y`"},
+		{"stash drop of a missing entry", bash("git stash drop 7", linked), "is not in the stash list"},
+		{"worktree add relative", bash("git worktree add ../y -b y", linked), "is not a literal absolute path"},
+		{"worktree add variable", bash("git worktree add $WT -b y", linked), "is not a literal absolute path"},
+		{"worktree add elsewhere", bash("git worktree add /tmp/y -b y", linked), "is not directly under"},
+		{"worktree add under -worktrees", bash("git worktree add "+main+"-worktrees/y -b y", linked), ""},
+	} {
+		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
+		switch {
+		case rc != 0:
+			t.Errorf("%s: rc %d", c.name, rc)
+		case c.deny == "" && out != "":
+			t.Errorf("%s: denied, want allowed: %s", c.name, out)
+		case c.deny != "" && (!strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, c.deny)):
+			t.Errorf("%s: out %q, want a deny naming %q", c.name, out, c.deny)
+		}
+	}
+}
+
+// An Antigravity payload is answered in Antigravity's shape.
+func TestHookAntigravityShape(t *testing.T) {
+	t.Parallel()
+	main, _ := repoFixture(t)
+	ag := func(cmd string) string {
+		return payloadJSON(t, map[string]any{"conversationId": "c", "hookEventName": "PreToolUse", "cwd": main,
+			"toolCall": map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": cmd}}})
+	}
+	if out, _ := runHook(t, "block-unsafe-commands", ag("git commit -m x"), nil); !strings.HasPrefix(out, `{"decision":"deny","reason":"Blocked: `) {
+		t.Errorf("deny: %s", out)
+	}
+	if out, _ := runHook(t, "block-unsafe-commands", ag("git status"), nil); out != `{"decision":"allow"}` {
+		t.Errorf("allow: %s", out)
+	}
+}
+
+func TestDispatchTrackerDenies(t *testing.T) {
+	t.Parallel()
+	dead := map[string]string{"FLOW_ADDR": "http://127.0.0.1:1"}
+	agent := func(typ, prompt string) string {
+		return payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1",
+			"tool_input": map[string]any{"subagent_type": typ, "prompt": prompt}})
+	}
+	for _, c := range []struct{ name, payload, deny string }{
+		{"pointer missing", agent("general-purpose", "do it"), "pointer-missing"},
+		{"pointer present", agent("general-purpose", "do it\n"+pointer), ""},
+		{"fork naming a flow skill", agent("fork", "read skills/flow/SKILL.md"), "fork-refused"},
+		{"fork outside a flow session", agent("fork", "do it"), ""},
+	} {
+		out, rc := runHook(t, "dispatch-tracker", c.payload, dead)
+		if rc != 0 || (c.deny == "") != (out == "") || !strings.Contains(out, c.deny) {
+			t.Errorf("%s: rc %d, out %q, want deny %q", c.name, rc, out, c.deny)
+		}
+	}
+}
+
+// A loop dispatch goes to check-loop-dispatch with the checkout the hook answers for first.
+func TestDispatchTrackerLoopKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "agent-c1.meta.json"), []byte(`{"parentAgentId":"p","finished":false}`), 0o644); err != nil {
+	seen := filepath.Join(dir, "seen")
+	checker := filepath.Join(dir, "checker")
+	if err := os.WriteFile(checker, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+seen+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stdin := `{"agent_id":"p","agent_transcript_path":"` + filepath.Join(dir, "agent-p.jsonl") + `"}`
-	out, rc := runHookInProcess(t, "await-own-agents", stdin, "AWAIT_CHILDREN_SECONDS=0")
-	want := `{"decision":"block","reason":"Agents you launched are still running (c1). Stop again to keep waiting for them -- ending your turn on your own would lose your 5-minute prompt cache."}` + "\n"
-	if rc != 0 || out != want {
-		t.Errorf("rc=%d\n got: %q\nwant: %q", rc, out, want)
+	p := payloadJSON(t, map[string]any{"tool_name": "Agent", "cwd": dir, "tool_input": map[string]any{
+		"subagent_type": "flow-low", "model": "opus", "prompt": "Key: pipeline-fix-3-x\nRole: panel-fix\n" + pointer}})
+	if out, rc := runHook(t, "dispatch-tracker", p, map[string]string{"LOOP_DISPATCH_CHECK": checker, "FLOW_GUARD_REPO_ROOT": "/repo"}); rc != 0 || out != "" {
+		t.Fatalf("rc %d, out %q", rc, out)
+	}
+	if b, _ := os.ReadFile(seen); string(b) != "/repo\npipeline-fix-3-x\nflow-low\nopus\npanel-fix\n" {
+		t.Errorf("checker saw %q", b)
 	}
 }
 
-// TestHookEnforceLoopDispatchBytes pins what hooks/enforce-loop-dispatch.py logged before its
-// port, byte for byte: the checker's arguments, and on its non-zero exit the line naming the key
-// and exit code followed by the checker's stdout then stderr; nothing on stdout either way.
-func TestHookEnforceLoopDispatchBytes(t *testing.T) {
-	t.Parallel()
-	check := filepath.Join(t.TempDir(), "chk")
-	if err := os.WriteFile(check, []byte("#!/bin/sh\necho \"out:$*\"\necho err >&2\nexit 2\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	stdin := `{"tool_name":"Agent","tool_input":{"prompt":"Key: self-review-a-b\nRole: implementer\n~/.claude/rules/agent-baseline.md","subagent_type":"flow-low","model":"opus"}}`
-	out, errOut, rc := runHookStreams(t, "enforce-loop-dispatch", stdin, "LOOP_DISPATCH_CHECK="+check, "FLOW_GUARD_REPO_ROOT=/repo")
-	want := "enforce-loop-dispatch: self-review-a-b not recorded (flow-guard check-loop-dispatch exit 2):\nout:/repo self-review-a-b flow-low opus implementer\nerr\n\n"
-	if rc != 0 || out != "" || errOut != want {
-		t.Errorf("rc=%d out=%q\n got: %q\nwant: %q", rc, out, errOut, want)
-	}
-}
-
-// TestHookFlowSessionActivityBytes pins the PUTs hooks/flow-session-activity.py sent before its
-// port, path and body byte for byte: the session id quoted with no safe character, the body
-// written by hookJSON, the detail cut to 500 UTF-8 bytes on a character boundary,
-// and a subagent's tool event marked "subagent": true, so flowd lets it only end a permission wait.
-func TestHookFlowSessionActivityBytes(t *testing.T) {
-	t.Parallel()
-	var mu sync.Mutex
-	var got []string
+// trackerStore is a flowd answering one open stage run of change c1, request 2, under main's
+// project, and a `flow` on PATH logging every record call and answering `record dispatches` with
+// no rows.
+func trackerStore(t *testing.T, main string) (vars map[string]string, log string) {
+	t.Helper()
+	key := core.ProjectKey(main)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		got = append(got, r.Method+" "+r.RequestURI+" "+r.Header.Get("Content-Type")+" "+string(b))
+		switch {
+		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
+			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"stage":"flow.implement","request":2,"endedAt":null}]}`, key)
+		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
+			fmt.Fprint(w, `{"state":"IMPLEMENTING"}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
-	defer srv.Close()
-	for _, stdin := range []string{
-		`{"session_id":"a b/c","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"h\u00e9llo \u2014 x\nsecond"}}`,
-		`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Pick \ud83d\ude00?"}]}}`,
-		`{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/x/y/z.go"}}`,
-		`{"session_id":"s","hook_event_name":"Notification","message":"Claude needs your Permission"}`,
-		`{"session_id":"s","hook_event_name":"Stop"}`,
-		`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Read","agent_id":"x"}`,
-		`{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"description":"` + strings.Repeat(`\u00e9`, 300) + `"}}`,
-	} {
-		if out, rc := runHookInProcess(t, "flow-session-activity", stdin, "FLOW_ADDR="+srv.URL); rc != 0 || out != "" {
-			t.Errorf("rc=%d out=%q", rc, out)
-		}
+	t.Cleanup(srv.Close)
+	bin := t.TempDir()
+	log = filepath.Join(bin, "log")
+	stub := "#!/bin/sh\nif [ \"$2\" = dispatches ]; then echo '[]'; exit 0; fi\necho \"$*\" >> '" + log + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "flow"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	const put = "PUT /api/v1/sessions/"
-	want := []string{
-		put + `a%20b%2Fc/activity application/json {"state":"working","detail":"Bash: héllo — x"}`,
-		put + `s/activity application/json {"state":"question","detail":"Pick 😀?"}`,
-		put + `s/activity application/json {"state":"working","detail":"Edit z.go"}`,
-		put + `s/activity application/json {"state":"permission","detail":"Claude needs your Permission"}`,
-		put + `s/activity application/json {"state":"idle","detail":""}`,
-		put + `s/activity application/json {"state":"working","detail":"Read","subagent":true}`,
-		put + `s/activity application/json {"state":"working","detail":"Bash: ` + strings.Repeat(`é`, 247) + `"}`,
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("\n got: %q\nwant: %q", got, want)
-	}
+	return map[string]string{"FLOW_ADDR": srv.URL, "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")}, log
 }
 
-// TestHookFlowActiveChangeBytes pins what hooks/flow-active-change.py asked flowd and printed before
-// its port, byte for byte: the stage-runs query (urlencode's quote_plus), a loop's own run skipped,
-// the session id from a transcript's stem, and the context line written by hookJSON with no
-// trailing newline.
-func TestHookFlowActiveChangeBytes(t *testing.T) {
+func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ stdin, answer, query, want string }{
-		{`{"prompt":"hi","session_id":"a b/c+&"}`,
-			`{"stageRuns":[{"changeName":"self-review-x"},{"changeName":"kan-1","command":"/flow","stage":"flow.implement"}]}`,
-			"/api/v1/stage-runs?session_id=a+b%2Fc%2B%26&sort=-started_at&limit=50",
-			`{"hookSpecificOutput":{"additionalContext":"flow: this session's last /flow run marked change kan-1. A plain message reporting a problem or asking for a change to it is a fix run of kan-1 — **A plain message at IN_PROGRESS** (skills/flow/SKILL.md).","hookEventName":"UserPromptSubmit"}}`},
-		{`{"prompt":"hi","transcript_path":"/t/sess-9.jsonl"}`,
-			`{"stageRuns":[{"changeName":"kan-2","command":"/flow-interactive","stage":"flow.verify"}]}`,
-			"/api/v1/stage-runs?session_id=sess-9&sort=-started_at&limit=50",
-			"{\"hookSpecificOutput\":{\"additionalContext\":\"flow: this session runs /flow-interactive change `kan-2`. A plain message is its next request — or its stop (**One request**, **Explicit stop**, `skills/flow-interactive/SKILL.md`).\",\"hookEventName\":\"UserPromptSubmit\"}}"},
-		{`{"prompt":"hi","session_id":"s"}`,
-			`{"stageRuns":[{"changeName":"kan-3","command":"/flow-interactive","stage":"flow.cleanup"}]}`,
-			"/api/v1/stage-runs?session_id=s&sort=-started_at&limit=50", ""},
-	} {
-		var mu sync.Mutex
-		var asked string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			asked = r.RequestURI
-			mu.Unlock()
-			_, _ = io.WriteString(w, c.answer)
-		}))
-		out, rc := runHookInProcess(t, "flow-active-change", c.stdin, "FLOW_ADDR="+srv.URL)
-		srv.Close()
-		mu.Lock()
-		if rc != 0 || out != c.want || asked != c.query {
-			t.Errorf("rc=%d asked %q\n got: %q\nwant: %q", rc, asked, out, c.want)
-		}
-		mu.Unlock()
-	}
-}
-
-// TestHookRecordsItsWallTime: with Env.HookRuns naming a file, each hook run
-// appends one records.HookRun line -- the hook's name, its wall time in
-// microseconds, its end -- and a fault the hook recovers from is still
-// recorded.
-func TestHookRecordsItsWallTime(t *testing.T) {
-	t.Parallel()
-	log := filepath.Join(t.TempDir(), "hook-runs.jsonl")
-	env := core.Env{Getenv: func(string) string { return "" }, Dir: t.TempDir(), HookRuns: log}
-	before := time.Now()
-	for _, stdin := range []string{`{"tool_name":"Read"}`, `not json`} {
-		env.Stdin = strings.NewReader(stdin)
-		if rc := core.Registry["hook"]([]string{"enforce-agent-baseline"}, env, io.Discard, io.Discard); rc != 0 {
-			t.Fatalf("rc %d", rc)
-		}
-	}
-	body, err := os.ReadFile(log)
-	if err != nil {
+	main, linked := repoFixture(t)
+	vars, log := trackerStore(t, main)
+	pick := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", "task-1-implementer.pick")
+	if err := os.MkdirAll(filepath.Dir(pick), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("lines = %q, want one per run", lines)
+	if err := os.WriteFile(pick, []byte("opus flow-low judge cheapest fit\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	for _, l := range lines {
-		var r records.HookRun
-		if err := json.Unmarshal([]byte(l), &r); err != nil || r.Hook != "enforce-agent-baseline" || r.DurationUS < 0 || r.At.Before(before) {
-			t.Errorf("line %q (%v), want the hook, a duration and its end", l, err)
-		}
+	prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer
+	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+		"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
+	if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+		t.Fatalf("begin: rc %d, out %q", rc, out)
 	}
 
-}
+	sha := strings.Repeat("ab", 20)
+	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
+	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
+		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "done\ncommit: task-1 " + sha}}}}) + "\n"
+	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
+		"agent_transcript_path": tr})
+	if out, rc := runHook(t, "dispatch-tracker", end, vars); rc != 0 || out != "" {
+		t.Fatalf("end: rc %d, out %q", rc, out)
+	}
 
-// TestHookAwaitOwnAgentsOwedHandback: plain text from an agent that has not yet called
-// SubagentHandback is no final report, so its running background command is waited for, not killed; once it has called it, the stop goes through.
-func TestHookAwaitOwnAgentsOwedHandback(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	output := filepath.Join(dir, "b1.output")
-	f, err := os.Create(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	build := exec.Command("sleep", "60")
-	build.Stdout = f
-	if err := build.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = build.Process.Kill(); _ = build.Wait() })
-	transcript := filepath.Join(dir, "agent-p.jsonl")
-	lines := `{"type":"user","message":{"content":"<system-reminder>\nYour final report is delivered through SubagentHandback: call it."}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash"}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b1. Output is being written to: ` + output + `"}]}}
-`
-	if err := os.WriteFile(transcript, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, rc := runHookInProcess(t, "await-own-agents", `{"agent_id":"p","agent_transcript_path":"`+transcript+`","last_assistant_message":"Waiting for the run."}`)
-	if rc != 0 || !strings.Contains(out, "still running (b1)") {
-		t.Errorf("rc=%d out=%q, want a block naming b1", rc, out)
-	}
-	lines += `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"SubagentHandback"}]}}
-`
-	if err := os.WriteFile(transcript, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, rc = runHookInProcess(t, "await-own-agents", `{"agent_id":"p","agent_transcript_path":"`+transcript+`","last_assistant_message":"Done."}`)
-	if rc != 0 || out != "" {
-		t.Errorf("rc=%d out=%q, want the stop let through after the handback", rc, out)
+	token := caller.For("s1", "")
+	want := "record dispatch begin -C " + linked + " -change c1 -role implementer -model opus -effort low -task 1 -request 2" +
+		" -key task-1-implementer -session-token " + token + " -policy-role implementer -pair-pick judge: cheapest fit\n" +
+		"record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token +
+		" -outcome completed -agent-id a0123456789abcdef -commit " + sha + "\n"
+	if b, _ := os.ReadFile(log); string(b) != want {
+		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
 	}
 }

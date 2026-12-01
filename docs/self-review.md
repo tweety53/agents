@@ -26,7 +26,8 @@ What happens to a finding:
 
 The Simplify and Cut angles start from `flow-guard prune-candidates`: guards that never ran or
 never refused, guards and hooks with repeated incidents, and skill files no session loaded in the
-last 30 days, as the `flow-skill-load` hook records them.
+last 30 days, as the `flow-skill-load` hook recorded them
+before its removal.
 
 Canonical: [`skills/flow-self-review/SKILL.md`](../skills/flow-self-review/SKILL.md).
 

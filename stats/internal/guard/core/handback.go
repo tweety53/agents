@@ -1,0 +1,88 @@
+package core
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"regexp"
+	"strings"
+)
+
+var (
+	// KeyLine is a prompt's column-0 `Key: <key>` line.
+	KeyLine = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
+	// CommitLine is a report's `commit: <id> <40-hex sha>` line; on a change spanning repositories,
+	// whose line carries a `<worktree>=<sha>[,…]` map, the map's first sha.
+	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*\S+[ \t]+(?:[^=\s]+=)?([0-9a-f]{40})\b`)
+)
+
+// AgentTranscript is an agent transcript's last user prompt carrying a `Key:` line, else its first
+// user prompt, and its last assistant text -- a SubagentHandback call's message included. The
+// dispatch-tracker hook ends a row from it, and end-stale-dispatch-rows reads a killed agent's
+// report from it.
+func AgentTranscript(path string) (prompt, final string, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var rec struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &rec) != nil {
+			continue
+		}
+		text := contentText(rec.Message.Content)
+		switch {
+		case rec.Type == "user" && (prompt == "" || KeyLine.MatchString(text)):
+			prompt = text
+		case rec.Type == "assistant" && strings.TrimSpace(text) != "":
+			final = text
+		}
+	}
+	return prompt, final, sc.Err()
+}
+
+// LastCommit is `-commit <sha>` for report's last commit: line, else nothing.
+func LastCommit(report string) []string {
+	if c := CommitLine.FindAllStringSubmatch(report, -1); len(c) > 0 {
+		return []string{"-commit", c[len(c)-1][1]}
+	}
+	return nil
+}
+
+// contentText is a message content's text: the string itself, or its text parts joined, plus a
+// SubagentHandback call's message -- a child reporting through that tool ends on a tool call.
+func contentText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Type  string `json:"type"`
+		Text  string `json:"text"`
+		Name  string `json:"name"`
+		Input struct {
+			Message string `json:"message"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		switch {
+		case p.Type == "text":
+			b.WriteString(p.Text)
+		case p.Type == "tool_use" && p.Name == "SubagentHandback":
+			b.WriteString(p.Input.Message)
+		}
+	}
+	return b.String()
+}

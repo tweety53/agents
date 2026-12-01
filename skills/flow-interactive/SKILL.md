@@ -123,8 +123,7 @@ The session worktree holds the coordinator's briefs and the explicit stop's self
 commits; each code request gets a worktree of its own (**3. Execute**).
 
 **Hook registrations.** Grep the harness's hook config for every identifier `flow setup`'s
-`warnUnregisteredHook` (`<agents repo>/stats/cmd/flow/setup_hooks.go`) checks for that harness (on Claude Code: `enforce-agent-baseline`,
-`enforce-loop-dispatch`, `flow-active-change`, `flow-session-activity`, `await-own-agents`,
+`warnUnregisteredHook` (`<agents repo>/stats/cmd/flow/setup_hooks.go`) checks for that harness (on Claude Code: `dispatch-tracker`,
 `block-unsafe-commands` in `~/.claude/settings.json`). Any missing gets one line naming them and
 `<agents repo>/setup.sh global`, which prints each registration snippet, or `<agents repo>/setup.sh global --register-hooks`, which merges them in. Never edit that file, ask
 nothing about it, and continue.
@@ -248,7 +247,7 @@ the queue's head, when it now meets both conditions.
 The coordinator writes the brief to `<abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md`
 (the ask, what step 1 found, the paths to touch, `<name>`, `<n>`, `<wt-n>`, and "execute steps
 3a–7 of `skills/flow-interactive/SKILL.md`", that it stops after step 4 for its review and the landing grant (**Landing
-grant**, below), and the report shape: Verdict, Findings, Decisions, Not done, a `commit: request-<n> <40-hex sha>` line naming the last landed sha (the line the stop hook's `end-dispatch-row` reads into the dispatch row; omit it when nothing landed), the base sha, and one `Red:` line per test added or changed; for a request that changes a default time window or filter of a view, the UI-test fixtures, pinned instants and visual baselines that default moves, so the executor fixes them in the same pass), runs `flow-guard pair-judge operator-asked <that file>`
+grant**, below), and the report shape: Verdict, Findings, Decisions, Not done, a `commit: request-<n> <40-hex sha>` line naming the last landed sha (the line the stop hook, `dispatch-tracker`, reads into the dispatch row; omit it when nothing landed), the base sha, and one `Red:` line per test added or changed; for a request that changes a default time window or filter of a view, the UI-test fixtures, pinned instants and visual baselines that default moves, so the executor fixes them in the same pass), runs `flow-guard pair-judge operator-asked <that file>`
 and dispatches on the pair it prints (**Model and effort**, `skills/flow-contracts/model-policy.md`; no
 pair is written into this skill), recorded and dispatched as **Operator-asked subagents** below says.
 

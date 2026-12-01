@@ -10,7 +10,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/guard/hook"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
@@ -346,7 +345,7 @@ func TestPipelineFixLand(t *testing.T) {
 			if tc.moved && (!strings.Contains(log, "docs: other") || !strings.Contains(out, "green: true")) {
 				t.Fatalf("the moved base was not rebased onto and verified: %s\n%s", out, log)
 			}
-			if _, err := os.Stat(wt); err == nil || hook.BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
+			if _, err := os.Stat(wt); err == nil || BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
 				t.Fatalf("worktree or branch left behind: %s", out)
 			}
 			if !strings.Contains(fx.calls(t), `"state":"FINISHED"`) {
@@ -437,7 +436,7 @@ func TestPipelineFixLandFromItsOwnWorktree(t *testing.T) {
 		t.Fatalf("rc %d, want 0 and landed: %s", rc, out)
 	}
 	fx.env.Dir = fx.repo // the checks below must not run in the removed worktree
-	if _, err := os.Stat(wt); err == nil || hook.BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
+	if _, err := os.Stat(wt); err == nil || BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
 		t.Fatalf("worktree or branch left behind: %s", out)
 	}
 }
@@ -458,7 +457,7 @@ func TestPipelineFixDropFromItsOwnWorktree(t *testing.T) {
 		t.Fatalf("rc %d, want 0 and dropped: %s", rc, out)
 	}
 	fx.env.Dir = fx.repo // the checks below must not run in the removed worktree
-	if _, err := os.Stat(wt); err == nil || hook.BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
+	if _, err := os.Stat(wt); err == nil || BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
 		t.Fatalf("worktree or branch left behind: %s", out)
 	}
 }
@@ -491,7 +490,7 @@ func TestPipelineFixDrop(t *testing.T) {
 	if rc, out := fx.pf(t, "drop", wt); rc != 0 || !strings.Contains(out, "dropped: "+lpBranch) {
 		t.Fatalf("rc %d: %s", rc, out)
 	}
-	if _, err := os.Stat(wt); err == nil || hook.BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
+	if _, err := os.Stat(wt); err == nil || BranchExists(fx.env, guardtest.FixtureGit, fx.repo, lpBranch) {
 		t.Fatal("worktree or branch left behind")
 	}
 	if !strings.Contains(fx.calls(t), `"withdrawn":true`) {

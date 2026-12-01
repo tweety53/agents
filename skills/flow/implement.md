@@ -71,7 +71,7 @@ the **Role** column names — and runs on a pair that role's rows of **Allowed p
 (`skills/flow-contracts/model-policy.md`) admit. A
 no-progress escalation carries `Role: no-progress-fixer` (a pipeline-fix loop's, its loop's `Key:` line too).
 
-The in-run pipeline fix row's dispatches are recorded by `flow-guard hook enforce-loop-dispatch` under
+The in-run pipeline fix row's dispatches are recorded by `flow-guard hook dispatch-tracker` under
 the loop's own change, off each prompt's `Key:` line: the parent never begins or ends one under its
 own change.
 
@@ -86,7 +86,7 @@ no row above is not made.
 **No row is ever a fork.** No `/flow*` phase, and no loop a phase or the self-review runs,
 dispatches `subagent_type: "fork"`: every flow dispatch is a fresh agent whose prompt carries what
 it needs — paths to the run's artifacts, reports and records — never the parent's context, and
-`flow-guard hook enforce-agent-baseline` denies a fork in a flow session.
+`flow-guard hook dispatch-tracker` denies a fork in a flow session.
 
 **Every dispatch's Agent-tool `description` names what it carries, in the operator's status-line
 shape.** A dispatch carrying plan tasks — an implementer — names them
@@ -97,21 +97,18 @@ words, with no parentheses: `panel-1-primary correctness review`. The `flow-task
 row its description's first word names. The `Role:` line is the **Role** column's id above.
 
 **The hook writes the row's begin.** On a flow dispatch with no open row for its key,
-`flow-guard hook enforce-agent-baseline` runs `flow record dispatch begin` itself once its other checks
+`flow-guard hook dispatch-tracker` runs `flow record dispatch begin` itself once its other checks
 pass — the key from the prompt's `Key:` line, else the description's first word; the role from the
 prompt's `Role:` line; the model and effort from the Agent call; the change from
 the session's latest stage run that is not a loop's own (`pipeline-fix-…`, `self-review-…`); the
 session token the dispatcher's (**Stage marks**, `skills/flow-contracts/pipeline.md`). The parent runs no `begin` of its own for such a row. A row
 whose begin needs a flag the Agent call cannot carry — an
 operator-asked row's `-request` — is still begun by its own
-site, and the hook then finds it open and writes nothing — except that an open row with no pair pick,
-begun under the same session token, has the begin re-sent over it when the hook has a pick for it
-(a saved `.pick`, the decision's pair, or a one-pair role), adding the pick and never a second row.
+site, and the hook then finds it open and writes nothing.
 
-**The hook writes the row's end too.** When a subagent stops, `flow-guard hook await-own-agents` runs
-`flow-guard end-dispatch-row`, which ends the row its prompt's `Key:` line names — its outcome and
-commit read off the agent's final message (the guard's header is canonical) — so the parent runs no
-`end` for such a row; each stop also runs the end-stale-dispatch-rows sweep in process, which ends the change's open rows whose agent finished and went quiet 10 minutes ago `aborted`. A row whose end needs what the final message cannot carry — `-outcome
+**The hook writes the row's end too.** When a subagent stops, `flow-guard hook dispatch-tracker` ends
+the row its prompt's `Key:` line names — `completed`, with the commit read off the agent's final
+message (the hook's header is canonical) — so the parent runs no `end` for such a row. A row whose end needs what the final message cannot carry — `-outcome
 blocked -cause …` — is ended by its own site.
 
 **Every dispatch is one-shot — a finished child is never resumed.**
@@ -132,7 +129,7 @@ flow record dispatch begin -C <worktree> -key task-<n>-implementer-resume-<k> -r
 
 The message's first line is `Key: task-<n>-implementer-resume-<k>` at column 0, its next the
 `FIX INPUT:` line the re-commit fixer would carry — the guard's printed lines. The resumed child's
-stop ends that row: `flow-guard end-dispatch-row` reads the last `Key:` line the transcript
+stop ends that row: `flow-guard hook dispatch-tracker` reads the last `Key:` line the transcript
 carries, and the harvester credits the resume's turns to that row by agent id and window. A
 second exit 1 on the same task, or an implementer that stopped five minutes ago or more, goes to
 the fresh re-commit fixer (**Every fix is a fresh one-shot**, below).

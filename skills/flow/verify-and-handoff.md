@@ -304,7 +304,14 @@ flow record dispatches -C <canonical-worktree> \
   | jq -r '.[] | select((.outcome // "") == "") | "\(.key) \(.sessionToken) \(.agentId // "inline")"'
 ```
 
-**A row whose agent returned is never aborted**. A row with an agent id whose transcript (`<session folder>/subagents/agent-<agent id>.jsonl`) exists is closed from that transcript, which is complete by now: `flow-guard end-dispatch-row <that transcript> <session id> <canonical-worktree>`, which prints `END-DISPATCH-ROW-OK` and ends the row on its real final message. Only a row that guard prints `END-DISPATCH-ROW-NA` for, or that has no transcript, is ended `-outcome aborted` — its agent is gone:
+**A row whose agent returned is never aborted**. A row with an agent id whose transcript (`<session folder>/subagents/agent-<agent id>.jsonl`) exists is closed from that transcript, which is complete by now, by handing the stop hook the stop it missed — it ends the row on its real final message:
+
+```bash
+printf '{"hook_event_name":"SubagentStop","session_id":"%s","cwd":"%s","agent_transcript_path":"%s"}' \
+  <session id> <canonical-worktree> <that transcript> | flow-guard hook dispatch-tracker
+```
+
+Only a row the listing above still shows open after that, or that has no transcript, is ended `-outcome aborted` — its agent is gone:
 
 ```bash
 flow record dispatch end -C <canonical-worktree> -key <key> -session-token <its token> -outcome aborted

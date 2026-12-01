@@ -73,19 +73,15 @@ func TestCoreExcerptsLinksAndBaseline(t *testing.T) {
 	g.assertAbsent("no python hook shim is installed", filepath.Join(hooks, "enforce-agent-baseline.py"))
 	g.assertContains("an unregistered hook is reported, not assumed", g.log, "NOT registered")
 
-	g.assertContains("an unregistered flow-active-change hook is reported", g.log,
-		"flow-active-change hook is installed but NOT registered")
+	g.assertContains("an unregistered dispatch-tracker hook is reported", g.log,
+		"dispatch-tracker hook is installed but NOT registered")
 
 	// Every hook's warning and every printed registration snippet the installers emit is
 	// pinned output: the shared registration-warning helper must keep each line byte-identical.
 	g.assertContains("the unregistered block-unsafe-commands hook is reported", g.log,
 		"block-unsafe-commands hook is installed but NOT registered")
 	g.assertContains("the block-unsafe-commands registration snippet is printed", g.log, `.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true`)
-	g.assertContains("the claude agent-baseline registration snippet is printed", g.log, `.claude/hooks/flow-guard-hook\" hook enforce-agent-baseline || true`)
-	g.assertContains("the claude flow-active-change registration snippet is printed", g.log, `.claude/hooks/flow-guard-hook\" hook flow-active-change || true`)
-	g.assertContains("an unregistered enforce-loop-dispatch hook is reported", g.log,
-		"enforce-loop-dispatch hook is installed but NOT registered")
-	g.assertContains("the claude enforce-loop-dispatch registration snippet is printed", g.log, `.claude/hooks/flow-guard-hook\" hook enforce-loop-dispatch || true`)
+	g.assertContains("the claude dispatch-tracker registration snippet is printed", g.log, `.claude/hooks/flow-guard-hook\" hook dispatch-tracker || true`)
 
 	// An unbalanced marker renders the wrong amount of text into every block, so it must abort
 	// the run rather than ship a half-rule.
@@ -258,12 +254,12 @@ func TestRegisteredHookTimeoutIsChecked(t *testing.T) {
 	home := g.newHome()
 	g.seedFile(filepath.Join(home, ".claude/settings.json"), 0o644, `{"hooks":{"PreToolUse":[
   {"matcher":"Bash","hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true"}]},
-  {"matcher":"Agent|Task","hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/flow-guard-hook\" hook enforce-loop-dispatch || true","timeout":300}]}
+  {"matcher":"Agent|Task","hooks":[{"type":"command","command":"\"$HOME/.claude/hooks/flow-guard-hook\" hook dispatch-tracker || true","timeout":300}]}
 ]}}`)
 	g.runSetup(repoRoot, home, "global", "")
 	g.assertRCZero("the install succeeds", g.rc, g.log)
 	g.assertContains("a registered hook missing its timeout is reported", g.log,
 		"block-unsafe-commands hook is registered in "+filepath.Join(home, ".claude/settings.json")+` without "timeout": 300`)
 	g.assertNotContains("a registered hook with its timeout is not reported", g.log,
-		"enforce-loop-dispatch hook is registered in")
+		"dispatch-tracker hook is registered in")
 }

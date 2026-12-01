@@ -1,4 +1,4 @@
-package hook
+package guard
 
 import (
 	"fmt"
@@ -19,7 +19,7 @@ import (
 // flow-guard check-loop-dispatch <agents-repo> <key> <subagent_type>[@<effort>] <model> [<role-id>] — open
 // the row of one dispatch of a pipeline-fix or self-review fix loop, <role-id> its
 // prompt's `Role:` line, recorded as the row's -policy-role when given
-// (flow-guard hook enforce-loop-dispatch runs it on every Agent/Task call whose
+// (flow-guard hook dispatch-tracker runs it on every Agent/Task call whose
 // prompt carries a `Key: pipeline-fix-<k>-…` or `Key: self-review-…` line).
 // It refuses nothing: recording is best-effort, and the hook never denies.
 //
@@ -35,7 +35,7 @@ import (
 // a pipeline-fix key with no pipeline-fix-<name>-<k> branch (flow-guard
 // pipeline-fix start makes it), the begin refused, usage.
 //
-// Go, in flow-guard (stats/internal/guard/hook/loop.go).
+// Go, in flow-guard (stats/internal/guard/loopdispatch.go).
 
 // The pipeline-fix and self-review fix loops (skills/flow-contracts/pipeline.md
 // **Pipeline defects found mid-run**, skills/flow-self-review/SKILL.md step 3):
@@ -256,11 +256,11 @@ func PassTarget(env core.Env, git string, lp Loop) (change, main string) {
 		main = m
 	}
 	holds := func(root string) bool {
-		_, err := hookGetJSON(env, core.FlowAddr(env)+"/api/v1/changes/"+quoteURL(eabProjectKey(root), "/")+"/"+quoteURL(change, "/"), hookBound(env, 2*time.Second))
-		return err == nil
+		_, ok := core.HoldsChange(env, root, change, 2*time.Second)
+		return ok
 	}
 	if !holds(main) {
-		roots := eabProjectRoots(env)
+		roots := core.ProjectRoots(env, 2*time.Second)
 		for _, key := range slices.Sorted(maps.Keys(roots)) {
 			if holds(roots[key]) {
 				return change, roots[key]

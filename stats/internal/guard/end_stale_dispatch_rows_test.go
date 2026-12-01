@@ -1,9 +1,10 @@
-package hook
+package guard
 
 import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestEndStaleDispatchRowsReadsTheHandbackReport(t *testing.T) {
 		guardtest.WriteFile(t, filepath.Join(sub, "agent-"+id+".meta.json"), `{"finished":true}`)
 		tr := filepath.Join(sub, "agent-"+id+".jsonl")
 		guardtest.WriteFile(t, tr, `{"type":"user","message":{"content":"go"}}`+"\n"+
-			`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"SubagentHandback","input":{"message":`+jsonString(report)+`}}]}}`+"\n")
+			`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"SubagentHandback","input":{"message":`+strconv.Quote(report)+`}}]}}`+"\n")
 		old := time.Now().Add(-20 * time.Minute)
 		if err := os.Chtimes(tr, old, old); err != nil {
 			t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,13 +41,12 @@ func hookCommand(name string) string {
 	return `"$HOME/.claude/hooks/flow-guard-hook" hook ` + name + " || true"
 }
 
-var sessionActivityEvents = []string{"PreToolUse", "PostToolUse", "Notification", "UserPromptSubmit", "Stop", "SessionEnd"}
+// removedHooks are hook names flow-guard-hook no longer has: --register-hooks removes their
+// registrations, and flow-guard-hook lets any event through that still names one.
+var removedHooks = []string{"enforce-agent-baseline", "enforce-loop-dispatch", "flow-active-change",
+	"flow-session-activity", "flow-skill-load", "await-own-agents"}
 
 var hookChecks = func() []hookCheck {
-	var activity []hookReg
-	for _, e := range sessionActivityEvents {
-		activity = append(activity, hookReg{event: e})
-	}
 	return []hookCheck{
 		{identifier: "flow-guard sync-base-behind", label: "sync-base-behind-permission",
 			warning: []string{
@@ -55,82 +55,27 @@ var hookChecks = func() []hookCheck {
 			snippet: `
     "Bash(flow-guard sync-base-behind *)"`,
 			permission: "Bash(flow-guard sync-base-behind *)"},
-		{identifier: "enforce-agent-baseline", label: "agent-baseline",
+		{identifier: "dispatch-tracker", label: "dispatch-tracker",
 			warning: []string{
-				"  ⚠ The agent-baseline hook is installed but NOT registered, so nothing yet enforces",
-				"    that subagent dispatches carry the rules. Add this to \"hooks\" in {settings}:"},
+				"  ⚠ The dispatch-tracker hook is installed but NOT registered, so nothing yet enforces",
+				"    that subagent dispatches carry the rules, nor records their rows. Add this to \"hooks\" in {settings}:"},
 			snippet: `
     "PreToolUse": [
       {
         "matcher": "Agent|Task",
         "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook enforce-agent-baseline || true" }
+          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook dispatch-tracker || true", "timeout": 300 }
         ]
       }
-    ]`,
-			regs: []hookReg{{event: "PreToolUse", matcher: "Agent|Task"}}},
-		{identifier: "enforce-loop-dispatch", label: "enforce-loop-dispatch",
-			warning: []string{
-				"  ⚠ The enforce-loop-dispatch hook is installed but NOT registered, so nothing yet admits",
-				"    a pipeline-fix or self-review loop dispatch off its pairs row, or records it.",
-				"    Add this entry to \"PreToolUse\" in {settings}:"},
-			snippet: `
-      {
-        "matcher": "Agent|Task",
-        "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook enforce-loop-dispatch || true", "timeout": 300 }
-        ]
-      }`,
-			regs: []hookReg{{event: "PreToolUse", matcher: "Agent|Task", timeout: 300}}},
-		{identifier: "flow-active-change", label: "flow-active-change",
-			warning: []string{
-				"  ⚠ The flow-active-change hook is installed but NOT registered, so a plain problem",
-				"    report is never named as a fix of the open change. Add this to \"hooks\" in {settings}:"},
-			snippet: `
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook flow-active-change || true" }
-        ]
-      }
-    ]`,
-			regs: []hookReg{{event: "UserPromptSubmit"}}},
-		{identifier: "flow-session-activity", label: "flow-session-activity",
-			warning: []string{
-				"  ⚠ The flow-session-activity hook is installed but NOT registered, so the Live state",
-				"    board never shows a session waiting on you. Add one entry per event to \"hooks\" in",
-				"    {settings} — PreToolUse, PostToolUse,",
-				"    Notification, UserPromptSubmit, Stop and SessionEnd without a matcher — each running:"},
-			snippet: `
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook flow-session-activity || true" }`,
-			regs: activity},
-		{identifier: "flow-skill-load", label: "flow-skill-load",
-			warning: []string{
-				"  ⚠ The flow-skill-load hook is installed but NOT registered, so flowd records no skill",
-				"    file a session loads and prune-candidates cannot list the ones never loaded.",
-				"    Add this entry to \"PostToolUse\" in {settings}:"},
-			snippet: `
-      {
-        "matcher": "Read|Skill",
-        "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook flow-skill-load || true" }
-        ]
-      }`,
-			regs: []hookReg{{event: "PostToolUse", matcher: "Read|Skill"}}},
-		{identifier: "await-own-agents", label: "await-own-agents",
-			warning: []string{
-				"  ⚠ The await-own-agents hook is installed but NOT registered, so a subagent may still",
-				"    end its turn while its own agents run and lose its prompt cache waiting on them.",
-				"    Add this to \"hooks\" in {settings}:"},
-			snippet: `
+    ],
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook await-own-agents || true" }
+          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook dispatch-tracker || true", "timeout": 300 }
         ]
       }
     ]`,
-			regs: []hookReg{{event: "SubagentStop"}}},
+			regs: []hookReg{{event: "PreToolUse", matcher: "Agent|Task", timeout: 300}, {event: "SubagentStop", timeout: 300}}},
 		{identifier: "block-unsafe-commands", label: "block-unsafe-commands",
 			warning: []string{
 				"  ⚠ The block-unsafe-commands hook is installed but NOT registered, so nothing yet stops",
@@ -407,7 +352,7 @@ func registerHooks(path string, out io.Writer) error {
 // mergeRegistrations applies every registration to root, reporting each, and says whether any
 // changed it.
 func mergeRegistrations(root *jsonObject, out io.Writer) bool {
-	changed := false
+	changed := removeDeletedHooks(root, out)
 	for _, c := range hookChecks {
 		if c.permission != "" {
 			perms := root.object("permissions")
@@ -459,6 +404,63 @@ func mergeRegistrations(root *jsonObject, out io.Writer) bool {
 		}
 	}
 	return changed
+}
+
+// removeDeletedHooks drops every hook entry naming a removedHooks name, then any group left with no
+// entry and any event left with no group, reporting each removal; it says whether any was made.
+func removeDeletedHooks(root *jsonObject, out io.Writer) bool {
+	hooks, ok := root.vals["hooks"].(*jsonObject)
+	if !ok {
+		return false
+	}
+	changed := false
+	for _, event := range slices.Clone(hooks.keys) {
+		groups, _ := hooks.vals[event].([]any)
+		kept := []any{}
+		for _, g := range groups {
+			group, ok := g.(*jsonObject)
+			entries, isList := group.vals["hooks"].([]any)
+			if !ok || !isList {
+				kept = append(kept, g)
+				continue
+			}
+			left := []any{}
+			for _, e := range entries {
+				if name := deletedHookName(e); name != "" {
+					fmt.Fprintf(out, "  ✓ removed %s hook %s\n", event, name)
+					changed = true
+					continue
+				}
+				left = append(left, e)
+			}
+			if len(left) > 0 || len(entries) == 0 {
+				group.set("hooks", left)
+				kept = append(kept, group)
+			}
+		}
+		if len(kept) == 0 && len(groups) > 0 {
+			hooks.keys = slices.DeleteFunc(hooks.keys, func(k string) bool { return k == event })
+			delete(hooks.vals, event)
+			continue
+		}
+		hooks.vals[event] = kept
+	}
+	return changed
+}
+
+// deletedHookName is the removedHooks name entry's command runs, "" for any other entry.
+func deletedHookName(entry any) string {
+	o, ok := entry.(*jsonObject)
+	if !ok {
+		return ""
+	}
+	cmd, _ := o.vals["command"].(string)
+	for _, name := range removedHooks {
+		if strings.Contains(cmd, "flow-guard-hook\" hook "+name+" ") {
+			return name
+		}
+	}
+	return ""
 }
 
 // commandObjects lists every object under v whose "command" names identifier.
@@ -666,29 +668,18 @@ func antigravityFlowHooks() map[string]any {
 		return []any{map[string]any{"matcher": matcher, "hooks": []any{handler(name, timeout)}}}
 	}
 	return map[string]any{
-		"flow-enforce-agent-baseline": map[string]any{
-			"PreToolUse": grouped("invoke_subagent", "enforce-agent-baseline", 0),
-		},
-		"flow-enforce-loop-dispatch": map[string]any{
-			"PreToolUse": grouped("invoke_subagent", "enforce-loop-dispatch", 300),
+		"flow-dispatch-tracker": map[string]any{
+			"PreToolUse": grouped("invoke_subagent", "dispatch-tracker", 300),
 		},
 		"flow-block-unsafe-commands": map[string]any{
 			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands", 300),
 		},
-		"flow-active-change": map[string]any{
-			"PreInvocation": []any{handler("flow-active-change", 0)},
-		},
-		"flow-session-activity": map[string]any{
-			"PreToolUse":    grouped("*", "flow-session-activity", 0),
-			"PostToolUse":   grouped("*", "flow-session-activity", 0),
-			"PreInvocation": []any{handler("flow-session-activity", 0)},
-			"Stop":          []any{handler("flow-session-activity", 0)},
-		},
-		"flow-skill-load": map[string]any{
-			"PostToolUse": grouped("read_file", "flow-skill-load", 0),
-		},
 	}
 }
+
+// removedAntigravityHooks are the hooks.json keys of hooks flow-guard-hook no longer has.
+var removedAntigravityHooks = []string{"flow-enforce-agent-baseline", "flow-enforce-loop-dispatch",
+	"flow-active-change", "flow-session-activity", "flow-skill-load"}
 
 func mergeAntigravityHooksJSON(path string) error {
 	root := map[string]any{}
@@ -698,6 +689,9 @@ func mergeAntigravityHooksJSON(path string) error {
 		}
 	} else if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cannot read %s: %v", path, err)
+	}
+	for _, k := range removedAntigravityHooks {
+		delete(root, k)
 	}
 	for k, v := range antigravityFlowHooks() {
 		root[k] = v

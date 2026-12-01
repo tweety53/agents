@@ -6,7 +6,7 @@
 // tool call pays carries no guard a hook never runs
 // (TestFlowGuardHookLinksOnlyTheHookFamily, stats/internal/repotest). The hook
 // contract — the payload on stdin, the JSON on stdout, exit 0 on any hook
-// fault, exit 2 on a missing or unknown hook name — is the leading comment of
+// fault and on an unknown hook name, exit 2 on a missing one — is the leading comment of
 // stats/internal/guard/hook/hook.go.
 //
 // Exit 2 on any first argument but `hook`, or none: a usage error.

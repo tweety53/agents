@@ -15,7 +15,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
-	"github.com/tweety53/agents/stats/internal/guard/hook"
 	"github.com/tweety53/agents/stats/internal/guard/visual"
 )
 
@@ -130,7 +129,7 @@ func pipelineFix(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "git-unresolved")
 		return 2
 	}
-	main, ok := hook.LoopMain(env, git, repo)
+	main, ok := LoopMain(env, git, repo)
 	if !ok {
 		fmt.Fprintf(stderr, "%s: %s is not a git checkout\n", self, repo)
 		core.Reason(env, "not-a-git-checkout")
@@ -187,7 +186,7 @@ func pfBase(env core.Env, git, dir string) (string, bool) {
 func pfStart(env core.Env, pe pfEnv, rest []string, stdout, stderr io.Writer) int {
 	const self = "pipeline-fix start"
 	name := rest[0]
-	if !core.PlainChangeName(name) || (len(rest) == 2 && !hook.Digits.MatchString(rest[1])) {
+	if !core.PlainChangeName(name) || (len(rest) == 2 && !Digits.MatchString(rest[1])) {
 		fmt.Fprintf(stderr, "%s: <name> must be a plain change name and <k> a number\n", self)
 		core.Reason(env, "bad-name")
 		return 2
@@ -313,15 +312,15 @@ func pfHighestK(env core.Env, pe pfEnv) (int, bool) {
 }
 
 // pfLoop resolves key's loop for end.
-func pfLoop(env core.Env, pe pfEnv, key string, stderr io.Writer) (lp hook.Loop, suffix string, rc int) {
-	lp, suffix, _, msg, ok := hook.LoopFromKey(env, pe.git, pe.main, key)
+func pfLoop(env core.Env, pe pfEnv, key string, stderr io.Writer) (lp Loop, suffix string, rc int) {
+	lp, suffix, _, msg, ok := LoopFromKey(env, pe.git, pe.main, key)
 	if !ok {
 		if msg == "" {
 			msg = key + " is no loop key"
 		}
 		fmt.Fprintf(stderr, "pipeline-fix: %s\n", msg)
 		core.Reason(env, "not-a-loop-key")
-		return hook.Loop{}, "", 1
+		return Loop{}, "", 1
 	}
 	return lp, suffix, 0
 }
@@ -353,7 +352,7 @@ func pfEnd(env core.Env, pe pfEnv, key, outcome string, stdout, stderr io.Writer
 	if rc != 0 {
 		return rc
 	}
-	if hook.LoopFamily(suffix) == "review" && outcome != "aborted" {
+	if LoopFamily(suffix) == "review" && outcome != "aborted" {
 		// clean: the review raised no Critical and no Important.
 		o, err := pfReviewOutcome(outcome)
 		if err != nil {
@@ -362,14 +361,14 @@ func pfEnd(env core.Env, pe pfEnv, key, outcome string, stdout, stderr io.Writer
 			return 2
 		}
 		outcome = o
-	} else if want := []string{"completed", "aborted"}; hook.LoopFamily(suffix) != "review" && !slices.Contains(want, outcome) {
+	} else if want := []string{"completed", "aborted"}; LoopFamily(suffix) != "review" && !slices.Contains(want, outcome) {
 		fmt.Fprintf(stderr, "pipeline-fix end: %s takes outcome %s\n", key, strings.Join(want, " or "))
 		core.Reason(env, "outcome-invalid")
 		return 2
 	}
 	main, change := lp.Main, lp.Change
-	if hook.LoopFamily(suffix) == "pass" {
-		change, main = hook.PassTarget(env, pe.git, lp)
+	if LoopFamily(suffix) == "pass" {
+		change, main = PassTarget(env, pe.git, lp)
 	}
 	out, _, frc := core.Flow(env, true, "record", "dispatch", "end", "-C", main, "-change", change,
 		"-key", key, "-session-token", lp.Token, "-outcome", outcome)
@@ -571,13 +570,13 @@ func pfVerify(env core.Env, pe pfEnv, wt string, stdout, stderr io.Writer) int {
 }
 
 // pfLoopWorktree is wt's loop branch, or ok false (named on stderr).
-func pfLoopWorktree(env core.Env, pe pfEnv, wt, self string, stderr io.Writer) (string, hook.Loop, bool) {
+func pfLoopWorktree(env core.Env, pe pfEnv, wt, self string, stderr io.Writer) (string, Loop, bool) {
 	rc, out := core.RunCombined(env, "", pe.git, "-C", wt, "branch", "--show-current")
 	branch := strings.TrimSpace(out)
-	lp, ok := hook.LoopFromBranch(branch)
-	if rc != 0 || !ok || hook.OwnBranch(branch) {
+	lp, ok := LoopFromBranch(branch)
+	if rc != 0 || !ok || OwnBranch(branch) {
 		fmt.Fprintf(stderr, "%s: %s is not on a pipeline-fix-* or self-review-* branch\n", self, wt)
-		return "", hook.Loop{}, false
+		return "", Loop{}, false
 	}
 	return branch, lp, true
 }
@@ -614,7 +613,7 @@ func pfLand(env core.Env, pe pfEnv, wt, grade string, stdout, stderr io.Writer) 
 		core.Reason(env, "not-a-loop-worktree")
 		return 2
 	}
-	pipeline := hook.PipelineBranch.FindStringSubmatch(branch)
+	pipeline := PipelineBranch.FindStringSubmatch(branch)
 	if (pipeline != nil && grade != "important" && grade != "minor") || (pipeline == nil && grade != "") {
 		fmt.Fprint(stderr, pfUsage)
 		core.Reason(env, "usage")

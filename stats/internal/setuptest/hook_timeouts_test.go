@@ -19,8 +19,7 @@ func TestLoopHookTimeoutsFailClosed(t *testing.T) {
 	}
 	reg := regexp.MustCompile(`"timeout": ([0-9]+)`)
 	wait := regexp.MustCompile(`(?m)^const [A-Za-z]*Timeout = ([0-9]+) \* time\.Second`)
-	// Each hook's Go port, the file whose wait the shim hooks/<hook>.py runs.
-	for hook, src := range map[string]string{"enforce-loop-dispatch": "hookloopdispatch.go"} {
+	for hook, src := range map[string]string{"dispatch-tracker": "dispatchtracker.go"} {
 		var regs []int
 		for _, line := range strings.Split(string(setup), "\n") {
 			if !strings.Contains(line, "flow-guard-hook\\\" hook "+hook+" ") {

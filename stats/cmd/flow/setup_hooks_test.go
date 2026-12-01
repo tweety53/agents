@@ -94,7 +94,7 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
   "hooks": {
     "PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh", "timeout": 5}]},
-      {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook enforce-loop-dispatch || true"}]}
+      {"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true"}]}
     ],
     "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]
   },
@@ -107,8 +107,8 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `  ✓ set "timeout": 300 on PreToolUse hook enforce-loop-dispatch`) {
-		t.Fatalf("the timeout-less loop hook was not fixed:\n%s", out)
+	if !strings.Contains(out, `  ✓ set "timeout": 300 on PreToolUse hook block-unsafe-commands`) {
+		t.Fatalf("the timeout-less block-unsafe hook was not fixed:\n%s", out)
 	}
 	assertAllRegistered(t, path)
 	got, _ := os.ReadFile(path)
@@ -121,9 +121,57 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 	if strings.Index(s, `"model"`) > strings.Index(s, `"env"`) || strings.Index(s, `"hooks"`) > strings.Index(s, `"zlast"`) {
 		t.Errorf("key order not kept:\n%s", s)
 	}
-	if strings.Count(s, "enforce-loop-dispatch") != 1 {
-		t.Errorf("the present loop hook was registered twice:\n%s", s)
+	if strings.Count(s, "block-unsafe-commands") != 1 {
+		t.Errorf("the present block-unsafe hook was registered twice:\n%s", s)
 	}
+}
+
+// A registration of a hook flow-guard-hook no longer has is removed: its entry, its group once
+// empty, its event once empty. A foreign entry sharing the group stays.
+func TestRegisterHooksRemovesDeletedHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cmd := func(name string) string {
+		return `{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook ` + name + ` || true"}`
+	}
+	in := `{"hooks": {
+    "PreToolUse": [
+      {"matcher": "Agent|Task", "hooks": [` + cmd("enforce-agent-baseline") + `]},
+      {"matcher": "Agent|Task", "hooks": [` + cmd("enforce-loop-dispatch") + `, {"type": "command", "command": "mine.sh"}]},
+      {"hooks": [` + cmd("flow-session-activity") + `]}
+    ],
+    "PostToolUse": [{"matcher": "Read|Skill", "hooks": [` + cmd("flow-skill-load") + `]}],
+    "UserPromptSubmit": [{"hooks": [` + cmd("flow-active-change") + `]}],
+    "SessionEnd": [{"hooks": [` + cmd("flow-session-activity") + `]}],
+    "SubagentStop": [{"hooks": [` + cmd("await-own-agents") + `]}]
+  }}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runRegister(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	s := string(got)
+	for _, name := range removedHooks {
+		if strings.Contains(s, " hook "+name+" ") {
+			t.Errorf("%s still registered:\n%s", name, s)
+		}
+	}
+	for _, want := range []string{"  ✓ removed SubagentStop hook await-own-agents", "  ✓ removed PreToolUse hook enforce-agent-baseline"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q line:\n%s", want, out)
+		}
+	}
+	for _, gone := range []string{`"PostToolUse"`, `"UserPromptSubmit"`, `"SessionEnd"`} {
+		if strings.Contains(s, gone) {
+			t.Errorf("emptied event %s kept:\n%s", gone, s)
+		}
+	}
+	if !strings.Contains(s, `"command": "mine.sh"`) {
+		t.Errorf("foreign entry sharing a group lost:\n%s", s)
+	}
+	assertAllRegistered(t, path)
 }
 
 func TestRegisterHooksTwiceIsIdempotent(t *testing.T) {

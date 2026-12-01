@@ -19,7 +19,8 @@ func TestRunAnswersHookAlone(t *testing.T) {
 	}{
 		{nil, "", 2, "usage: flow-guard-hook hook <name>"},
 		{[]string{"check-guard-calls"}, "", 2, "usage: flow-guard-hook hook <name>"},
-		{[]string{"hook", "no-such-hook"}, "", 2, "usage: flow-guard hook <name>"},
+		{[]string{"hook", "no-such-hook"}, `{"tool_name":"Bash","tool_input":{"command":"git commit"}}`, 0, ""},
+		{[]string{"hook", "await-own-agents"}, "{}", 0, ""},
 		{[]string{"hook", "block-unsafe-commands"}, "not json {", 0, ""},
 	} {
 		var stdout, stderr bytes.Buffer

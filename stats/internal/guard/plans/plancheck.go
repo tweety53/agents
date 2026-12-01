@@ -41,10 +41,8 @@ import (
 //
 // Each panel entry is one slot, one dispatch, and carries the `pair` that dispatch runs on, one of
 // panel-reviewer's base pairs; a pair outside them, an opt-in pair included, or a missing one makes
-// the decision unusable; a role with no base pair owes none. flow-guard hook enforce-agent-baseline
-// records that pair's dispatch with `-pair-pick decider: slot <id>` (DecidedPair) and asks no
-// pair-judge pick for it. The panel carries `primary` and the catalog slots the change gives
-// something to read, each once, or the decision is unusable. When a task file matches `## security
+// the decision unusable; a role with no base pair owes none. The slot's .pick file carries that pair.
+// The panel carries `primary` and the catalog slots the change gives something to read, each once, or the decision is unusable. When a task file matches `## security
 // paths` and the answer carries no `security` slot, this guard adds one with no pair, so its
 // dispatch takes the pair judge's (spAddSecurity). A group
 // carries no pair — its implementer takes the pair judge's — so one the answer names, or one a kept

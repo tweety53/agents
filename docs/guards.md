@@ -19,14 +19,14 @@ Canonical: the `## flow-guard` section of [`stats/README.md`](../stats/README.md
 
 Hooks run inside Claude Code itself, before or after a tool call:
 
-- `enforce-agent-baseline` denies a dispatch missing the baseline pointer, and records its row.
-- `enforce-loop-dispatch` records a pipeline-fix or self-review loop dispatch.
-- `block-unsafe-commands` denies edits, commits and resets on a main checkout's default branch.
-- `flow-active-change` routes a plain problem report to the open change as a fix run.
-- `await-own-agents` holds a subagent's stop while an agent it launched still runs.
-- `flow-session-activity` reports each session's working or waiting state to `flowd`.
-- `flow-skill-load` records to `flowd` each skill, rule or doc file of this repository a session loads.
+- `dispatch-tracker` denies a dispatch missing the baseline pointer and a fork in a flow session,
+  records each dispatch's row when it starts, and ends it when the subagent stops.
+- `block-unsafe-commands` denies edits, commits and resets on a main checkout's default branch, a
+  `git stash pop/apply/drop/branch` of an entry not made on the current branch, and a `git worktree add` whose target is not a literal absolute
+  path under `<main>-worktrees/`.
 
 Each is `flow-guard hook <name>` (`stats/internal/guard/hook/`), run through the
 `~/.claude/hooks/flow-guard-hook` binary `setup.sh` builds from `stats/cmd/flow-guard-hook`. `setup.sh` prints the snippet that
-registers them; it registers them for you only when run as `./setup.sh global --register-hooks`.
+registers them; it registers them for you only when run as `./setup.sh global --register-hooks`,
+which also removes the registration of a hook since deleted. A registration naming no hook
+lets the event through.

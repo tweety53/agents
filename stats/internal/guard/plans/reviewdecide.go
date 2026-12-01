@@ -35,7 +35,7 @@ import (
 //
 // Each slot gets <session-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.pick, the line
 // `<model> <effort> <decider|fallback> slot <id>: <reason>`, which flow-guard hook
-// enforce-agent-baseline records as the dispatch's -pair-pick; stdout is `panel-<round>-<id>
+// dispatch-tracker records as the dispatch's -pair-pick; stdout is `panel-<round>-<id>
 // <pair>` per slot.
 //
 // Exit 0 decided or skipped. Exit 2: usage (reason usage), an unreadable brief, diff or groups file

@@ -1,4 +1,4 @@
-package hook
+package guard
 
 import (
 	"bytes"
@@ -16,16 +16,15 @@ import (
 // flow-guard end-stale-dispatch-rows <worktree> — end the open dispatch rows of <worktree>'s change
 // whose agent already finished: a row with an agentId whose `subagents/agent-<id>.meta.json` says
 // "finished": true and whose transcript was last written at least staleFinishedAge ago. A stop that
-// was blocked, or an agent its parent killed, never reached end-dispatch-row. The row is ended
+// was blocked, or an agent its parent killed, never reached the dispatch-tracker hook's end. The row is ended
 // `aborted`, dated at the transcript's last write. A row with no agentId, an unfinished or missing
 // meta, or a recent transcript is left alone. An agent whose transcript holds a SubagentHandback
-// report delivered it: its row ends with the outcome and commit end-dispatch-row derives from that
-// report, never `aborted`. Prints `ENDED <key> <agentId>` per row. Exit 0
-// always (fail open: a store failure on one row goes to stderr and the sweep continues).
-// flow-guard hook await-own-agents runs it after every SubagentStop.
+// report delivered it: its row ends `completed` with the report's last commit, never `aborted`.
+// Prints `ENDED <key> <agentId>` per row. Exit 0 always (fail open: a store failure on one row goes
+// to stderr and the sweep continues).
 //
-// Go, in flow-guard (stats/internal/guard/hook/endstaledispatchrows.go).
-// Run in process by the await-own-agents hook and await-rows only; no guard.Registry key.
+// Go, in flow-guard (stats/internal/guard/endstaledispatchrows.go).
+// Run in process by await-rows only; no guard.Registry key.
 const staleFinishedAge = 10 * time.Minute
 
 func EndStaleDispatchRows(args []string, env core.Env, stdout, stderr io.Writer) int {
@@ -90,11 +89,11 @@ func handbackReport(transcript string) string {
 	if err != nil || !bytes.Contains(b, []byte(`"SubagentHandback"`)) {
 		return ""
 	}
-	_, final, _ := edrTranscript(transcript)
+	_, final, _ := core.AgentTranscript(transcript)
 	return final
 }
 
-// handbackOutcome is end-dispatch-row's outcome for a delivered report, `completed`, else `aborted`.
+// handbackOutcome is `completed` for a delivered report, else `aborted`.
 func handbackOutcome(transcript string) string {
 	if final := handbackReport(transcript); strings.TrimSpace(final) != "" {
 		return "completed"
@@ -104,8 +103,5 @@ func handbackOutcome(transcript string) string {
 
 // handbackCommit is `-commit <sha>` for the report's last commit: line, else nothing.
 func handbackCommit(transcript string) []string {
-	if c := edrCommit.FindAllStringSubmatch(handbackReport(transcript), -1); len(c) > 0 {
-		return []string{"-commit", c[len(c)-1][1]}
-	}
-	return nil
+	return core.LastCommit(handbackReport(transcript))
 }
