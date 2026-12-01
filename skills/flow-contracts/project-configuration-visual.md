@@ -68,7 +68,9 @@ frame's px (the `a` box `top` its matrix file carries):
   status gives). An entry is set aside only when every property it is flagged on is named; one
   flagged on any other property stays flagged whole, so a declaration never covers more than the
   rows and properties it names.
-  A line the sidecar on the change's base already carries stands as written. A line the change
+  A line the sidecar on the change's base already carries stands as written. Where `measure`
+  cannot resolve the base, or read the sidecar on it, it prints `departure-base: <sidecar> — <why>;
+  every # departure line counts as added` and vets every line. A line the change
   adds or edits gives one cause of a closed set:
   - `font` — font rasterisation, over `ink.width` alone, which only a text row carries (**A
     decision attributing a delta to font or text rasterisation**,

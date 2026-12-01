@@ -86,6 +86,28 @@ func TestMeasureVetsAddedDepartureCauses(t *testing.T) {
 	}
 }
 
+// TestMeasureSaysWhenItCannotReadTheBase: a checkout whose base measure cannot
+// resolve prints departure-base, since every line it then vets may be one the
+// base carries; a base that simply lacks the sidecar prints nothing.
+func TestMeasureSaysWhenItCannotReadTheBase(t *testing.T) {
+	t.Parallel()
+	f := vvmFixture(t, "a.png frame-a\n"+vetProps+"sample-data\n")
+	guardtest.GitRun(t, f.wt, "init", "-q", "-b", "work")
+	guardtest.GitRun(t, f.wt, "add", "-A")
+	guardtest.GitRun(t, f.wt, "commit", "-q", "-m", "no base")
+	rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
+	if rc != 0 || !strings.Contains(stdout, "departure-base: ") || !strings.Contains(stdout, " — no base resolved; every # departure line counts as added") {
+		t.Fatalf("no base: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
+	}
+
+	g := vvmFixture(t, "a.png frame-a\n"+vetProps+"sample-data\n")
+	guardtest.GitRun(t, g.wt, "init", "-q", "-b", "main")
+	guardtest.GitRun(t, g.wt, "commit", "-q", "--allow-empty", "-m", "base")
+	if rc, stdout, stderr := g.run(t, g.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 || strings.Contains(stdout, "departure-base") {
+		t.Fatalf("sidecar absent at base: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
+	}
+}
+
 // TestMeasureHoldsDepartureGroupsForTheDesigner: with a design repo declared,
 // an added departure applies only once the clone's departure-verdicts.txt
 // rules its exact line (frame, span, properties and cause) `accept`; with no

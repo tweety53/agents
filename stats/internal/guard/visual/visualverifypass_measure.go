@@ -695,19 +695,33 @@ func vvmVerdicts(clone string) map[string]string {
 }
 
 // atBase is the file at path as the change's base holds it (gitops.DefaultBase
-// in path's checkout), or nil when the checkout has no base or the base no
-// such file — every departure line then counts as added.
+// in path's checkout), else nil — every departure line then counts as added.
+// Outside a git checkout, or with the base carrying no such file, that is the
+// truth and it says nothing; a checkout whose base it cannot resolve, or whose
+// base file it cannot read, is a failure that would vet lines the base
+// carries, and it prints
+//
+//	departure-base: <path> — <why>; every # departure line counts as added
 func (v *vvp) atBase(path string) []byte {
-	dir := filepath.Dir(path)
+	dir, rel := filepath.Dir(path), "./"+filepath.Base(path)
+	if _, ok := v.git("-C", dir, "rev-parse", "--git-dir"); !ok {
+		return nil
+	}
+	fail := func(why string) []byte {
+		v.say("departure-base: %s — %s; every # departure line counts as added", path, why)
+		return nil
+	}
 	base, _, ok := gitops.DefaultBase(core.EnvGit(v.env), dir)
 	if !ok {
+		return fail("no base resolved")
+	}
+	if body, ok := v.git("-C", dir, "show", base+":"+rel); ok {
+		return []byte(body)
+	}
+	if out, ok := v.git("-C", dir, "ls-tree", "--name-only", base, "--", rel); ok && out == "" {
 		return nil
 	}
-	body, ok := v.git("-C", dir, "show", base+":./"+filepath.Base(path))
-	if !ok {
-		return nil
-	}
-	return []byte(body)
+	return fail("cannot read it at " + base)
 }
 
 // vvmOverRow is the matrix row an over entry's 1-based `row` indexes, else nil.
