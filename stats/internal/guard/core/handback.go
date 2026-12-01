@@ -86,3 +86,40 @@ func contentText(raw json.RawMessage) string {
 	}
 	return b.String()
 }
+
+// OwesHandback is whether an agent transcript's harness reminder says the report goes through
+// SubagentHandback and no assistant turn has called it: that stop is not the agent's end, the
+// harness re-prompts it. Only a string user content is read as the reminder, so a tool result
+// quoting it never counts.
+func OwesHandback(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	told := false
+	for sc.Scan() {
+		var e struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content any `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+		switch c := e.Message.Content.(type) {
+		case string:
+			told = told || e.Type == "user" && strings.HasPrefix(c, "<system-reminder>\nYour final report is delivered through SubagentHandback")
+		case []any:
+			for _, p := range c {
+				if m, ok := p.(map[string]any); ok && e.Type == "assistant" && m["type"] == "tool_use" && m["name"] == "SubagentHandback" {
+					return false
+				}
+			}
+		}
+	}
+	return told
+}

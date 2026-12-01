@@ -51,7 +51,8 @@ import (
 // meta sidecar, its dispatcher's token (caller.For the session and the sidecar's parentAgentId),
 // its agent id and the last `commit: <id> <sha>` line of its final message (the payload's
 // last_assistant_message, else the transcript's). A loop or visual-verify key is ended by its own
-// tool, and a stop with no final message leaves the row open.
+// tool, and a stop with no final message, or one owing the SubagentHandback its harness asked for
+// (core.OwesHandback), leaves the row open.
 //
 // Recording is best-effort: an unreachable store, a failing `flow` or an unparseable answer lets
 // the event through with nothing written. Fails open on any fault.
@@ -303,7 +304,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 	} else {
 		key = dtKey("", meta.Description, meta.AgentType, meta.ToolUseID)
 	}
-	if key == "" || strings.TrimSpace(final) == "" ||
+	if key == "" || strings.TrimSpace(final) == "" || core.OwesHandback(transcript) ||
 		slices.ContainsFunc(append(dtLoopPrefixes, "visual-verify"), func(p string) bool { return strings.HasPrefix(key, p) }) {
 		return
 	}
