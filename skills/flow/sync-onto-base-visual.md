@@ -4,9 +4,8 @@
 `RECAPTURE:` line, or the conflict is in a UI file or a spec's screenshot baseline.
 
 **A path the guard names on a `RECAPTURE: <path>` line is resolved by a targeted recapture,
-never by merging its bytes and never by a stop** — a PNG under a `*-snapshots/` directory, or
-`full-app-suite.zip`, is a capture of a build, and only a build carrying both sides captures it
-honestly:
+never by merging its bytes and never by a stop** — a PNG under a `*-snapshots/` directory is a
+capture of a build, and only a build carrying both sides captures it honestly:
 1. Serve the change's own app worktrees (already synced onto the change's base) per
    `skills/flow/visual-verify.md`.
 2. Run only the specs owning the named PNGs — the spec each `*-snapshots/` directory is

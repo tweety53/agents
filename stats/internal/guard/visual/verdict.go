@@ -2,6 +2,7 @@ package visual
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -101,14 +102,19 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 	default: // check
 		raw, err := os.ReadFile(stampPath)
 		if err != nil {
-			core.Reason(env, "verdict-missing")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — no visual verdict recorded for %s\n", wt)
+			if errors.Is(err, os.ErrNotExist) {
+				core.Reason(env, "verdict-missing")
+				fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — no visual verdict recorded for %s\n", wt)
+				return 1
+			}
+			core.Reason(env, "verdict-unreadable")
+			fmt.Fprintf(stderr, "VISUAL-VERDICT: UNREADABLE — %s: %v\n", stampPath, err)
 			return 1
 		}
 		var rec verdictRecord
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			core.Reason(env, "verdict-unreadable")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — unreadable verdict file %s\n", stampPath)
+			fmt.Fprintf(stderr, "VISUAL-VERDICT: UNREADABLE — parse %s: %v\n", stampPath, err)
 			return 1
 		}
 		if rec.Head != head {
@@ -131,5 +137,24 @@ func writeVerdictRecord(path string, rec verdictRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".flow-visual-verdict-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }

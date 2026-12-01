@@ -113,10 +113,10 @@ integrate's reshape and a base-sync rebase, which push `--force-with-lease`.
 ### Commits outside every task
 
 **Commits outside every task carry a `Flow-Key:` trailer** — the full-suite fix, a fix's
-implementer, a panel fix, the `minor-fix` commit, `flow.verify`'s capture commit, the brainstorm's
+implementer, a panel fix, the `minor-fix` commit, `flow.verify`'s capture commit (`flow.visual-verify`), the brainstorm's
 handoff-asset commit, integrate's implementation commit — the dispatch key its round records under
 (`full-suite-fix-<n>`, `panel-fix-<round>`) or, with no such row, the stage key (`flow.review`,
-`flow.verify`, `flow.plan`, `flow.land`). A task's own commit carries `Task-Id:`.
+`flow.verify`, `flow.visual-verify`, `flow.plan`, `flow.land`). A task's own commit carries `Task-Id:`.
 
 ### The guarded commit chain
 

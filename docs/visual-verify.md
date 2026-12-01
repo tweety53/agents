@@ -17,27 +17,22 @@ A project with no such section is `not configured`, and the stage never runs.
 
 ## What it does
 
-1. **Pre-flight.** Before any agent is started, guards check that lint and tests are green on this
-   exact commit and that the app's ports, URLs and browser tooling belong to this change's own
-   workspace.
-2. **Verify.** One verifier agent per worktree runs the project's checked-in screenshot suite, the
-   regression gate.
-3. **Capture.** It runs the capture specs of the functionality the change touched, updated in
-   place rather than added per change.
-4. **Compare.** Where the project declares mockups, each capture is composed beside its mockup
-   frame with a difference panel. The difference ratio is information, never a pass threshold: the
-   verifier reads every capture.
-5. **Report.** The verifier fixes nothing and edits no source. A defect it reports blocks the
-   change and sends it back to be fixed, then verified again.
-
-Animations and transitions the change adds, changes or removes are checked too. A flagged change
-that draws nothing itself, such as a response a page consumes, is checked against the payload it
-promised instead.
+1. **Trigger & render.** `flow-guard check-visual-trigger` matches the diff against `ui paths`.
+   When `design repo` is declared, `flow-guard render-frames` renders cited tagged frames into
+   `mockups`.
+2. **Capture & pair.** `flow-guard visual-capture` runs the project's declared `capture` command,
+   locates output screenshots, and writes side-by-side `mockup | actual` PNGs when `mockups` is
+   declared.
+3. **Inspect.** Multimodal vision reads every capture and side-by-side pair for visual fidelity
+   (layout, alignment, colors, typography, spacing, copy, states) and non-pixel checks (model-backed
+   values, missing seed data, `## Decisions`/`## Undrawn`, motions, wire contracts, frozen frames).
+4. **Fix & re-verify.** Concrete defects route to the fixer loop, fixing shared-source defects at
+   their source, then re-capturing and re-verifying until clean.
+5. **Verdict.** Updated baselines are committed, and `flow-guard visual-verdict` stamps `PASS` (or
+   `FAIL`) at `HEAD`, verified before `IN_PROGRESS` is written.
 
 Canonical: **Visual verification** in
 [`skills/flow/verify.md`](../skills/flow/verify.md) (the trigger),
-[`skills/flow/visual-verify.md`](../skills/flow/visual-verify.md) (the stage),
-[`skills/flow/visual-verify-verifier.md`](../skills/flow/visual-verify-verifier.md) (the verifier's
-steps) and
+[`skills/flow/visual-verify.md`](../skills/flow/visual-verify.md) (the loop) and
 [`skills/flow-contracts/project-configuration-visual.md`](../skills/flow-contracts/project-configuration-visual.md)
 (what a project declares).

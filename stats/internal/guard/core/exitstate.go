@@ -11,7 +11,7 @@ import (
 )
 
 // Exit is a guard's exit code, returned up to its entry point (the
-// integrate-change family's, visual-verify-pass's) once its lines are written
+// integrate-change family's) once its lines are written
 // and its reason recorded: the bash's `exit` from inside any helper.
 type Exit int
 

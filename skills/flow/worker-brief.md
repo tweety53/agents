@@ -74,9 +74,8 @@ mode**. Re-read it after any compaction of your context.
 > each in line in the same commit. Every refusal or exit path the diff adds gets a test case.
 
 > **CHECK A UI TASK BEFORE YOU REPORT:** when a file under the task's `**Files:**` matches the
-> project's `ui paths`, run `flow-guard visual-capture <worktree>` (or the task's capture spec)
-> and inspect its output against the cited mockups before closing the task, fixing departures at
-> their source.
+> project's `ui paths`, run `flow-guard visual-capture <worktree> --spec <spec>` and inspect its
+> output against the cited mockups before closing the task, fixing departures at their source.
 
 > **NO FRAME VALUE WITHOUT A MODEL:** a mockup frame's value — a setting, a count, a name, a date —
 > is drawn only where a model, store or API field holds it; otherwise report it as a departure or a

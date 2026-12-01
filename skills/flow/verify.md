@@ -138,8 +138,9 @@ ends after this check. The stack stays up for **Visual verification**.
 
 Run `git -C <worktree> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <worktree>`
 (and with `--repo <repo-name>` for cross-repo diffs). If exit 0 and `decision.json` does not record
-`visual.verify: skipped`, load `skills/flow/visual-verify.md` and run its loop through
-`flow-guard visual-verdict <worktree> pass`. Otherwise skip visual verification.
+`visual.verify: skipped`, load `skills/flow/visual-verify.md`, run its loop, and confirm
+`flow-guard visual-verdict <worktree> check` exits 0 before writing `IN_PROGRESS`. Otherwise skip
+visual verification.
 
 ## The fix loop
 
@@ -161,9 +162,9 @@ the planning run's decision: no plan check, no `flow.plan` mark. One fix runs st
 or Important finding of step 4 opens fix `<k+1>`.
 
 1. **Open the fix.** Write the instructions verbatim to `.superpowers/sdd/fix-<k>.md` beneath each
-   worktree's **fix-start sha** (`git -C <worktree> rev-parse HEAD`). Close the failing row
-   (`flow record dispatch end … -outcome blocked -cause test-failure`) and the open `flow.verify`
-   mark (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
+   worktree's **fix-start sha** (`git -C <worktree> rev-parse HEAD`). Close any open failing
+   dispatch row (`flow record dispatch end … -outcome blocked -cause test-failure`) and the open
+   `flow.verify` mark (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
 2. **Fix it test-first** under `flow.implement` (begun when none is open): one implementer, role
    `implementer`, key `fix-<k>-implementer`, its pair from `flow-guard pair-judge implementer <digest-file>`, the
    implementer stub with a `FIX INPUT:` line naming `fix-<k>.md`. Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
@@ -177,15 +178,15 @@ or Important finding of step 4 opens fix `<k+1>`.
    covered by a decision, goes to the next fixer or is withdrawn with its reason in
    `visual-verification.md` before step 3; an `undrawn:` item is drawn first, never withdrawn (**An
    undrawn state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
-3. **Re-run the failing check** under `flow.verify`, under the keys `verify-fix-<k>` and
-   `visual-verify-fix-<k>`. In-run: re-run the stage that reported the defect — when visual verify
-   failed, re-run visual verification (`skills/flow/visual-verify.md`), running the lint/test list
-   first when code changed since its last green run. On a fix run: run the lint/test list, then
-   visual verify only when the fix touched `ui paths`. In either case, `verify` runs only in a
-   worktree whose HEAD moved or whose tests drive the stack of one that did. **A confirming re-run
-   verifies a fresh build** from the branch HEAD and re-runs the defect's exact scenario; a defect
-   that build exposes is reported as any stage-found defect. A scoped re-run with no fixable defect
-   closes the check; a `-full` run is the operator's to ask for.
+3. **Re-run the failing check** under `flow.verify` (key `verify-fix-<k>` for lint/test). In-run:
+   re-run the stage that reported the defect — when visual verify failed, re-run
+   `skills/flow/visual-verify.md` directly (running the lint/test list first when code changed since
+   its last green run). On a fix run: run the lint/test list, then visual verify only when the fix
+   touched `ui paths`. In either case, `verify` runs only in a worktree whose HEAD moved or whose
+   tests drive the stack of one that did. **A confirming re-run verifies a fresh build** from the
+   branch HEAD and re-runs the defect's exact scenario; a defect that build exposes is reported as
+   any stage-found defect. A scoped re-run with no fixable defect closes the check; a `-full` run is
+   the operator's to ask for.
 4. **One reviewer** under `flow.review`: `flow-guard write-panel-diff late-fix <abs-worktree>
    <worktree> <fix-start sha> […]` writes `late-fix.diff`, `flow-guard diff-groups <abs-worktree>
    <abs-worktree>/.superpowers/sdd/late-fix.diff` groups it, and the `primary` slot reads it — role

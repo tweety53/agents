@@ -37,7 +37,6 @@ func writeTestPNG(t *testing.T, path string, w, h int, c color.RGBA) {
 func TestVisualCaptureRunsCommandAndPairsMockups(t *testing.T) {
 	t.Parallel()
 	wt := t.TempDir()
-	// Prepare a mockup PNG and a capture script that writes an actual PNG.
 	writeTestPNG(t, filepath.Join(wt, "mockups", "home.png"), 10, 20, color.RGBA{R: 255, A: 255})
 	writeTestPNG(t, filepath.Join(wt, "seed", "home.png"), 12, 24, color.RGBA{B: 255, A: 255})
 
@@ -76,9 +75,213 @@ func TestVisualCaptureRunsCommandAndPairsMockups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode pair png: %v", err)
 	}
-	// Side-by-side width: mockup(10) + divider(2) + actual(12) = 24, height: max(20, 24) = 24.
 	if b := img.Bounds(); b.Dx() != 24 || b.Dy() != 24 {
 		t.Errorf("pair dimensions = %dx%d, want 24x24", b.Dx(), b.Dy())
+	}
+}
+
+func TestVisualCaptureMissingSpecRefused(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`echo <spec> && mkdir -p shots`"+` |
+`)
+	env := core.Env{Getenv: os.Getenv, Dir: wt}
+	r := runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 2 || !strings.Contains(r.Err, "--spec") {
+		t.Fatalf("missing --spec with <spec> placeholder: rc=%d err=%q, want 2 naming --spec", r.Rc, r.Err)
+	}
+}
+
+func TestVisualCapturePlatformSuffixTagAndCollision(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	// Older tag v1 (width 8) and newer tag v2 (width 14): v2 should win.
+	writeTestPNG(t, filepath.Join(wt, "mockups", "v1", "home.png"), 8, 10, color.RGBA{R: 100, A: 255})
+	writeTestPNG(t, filepath.Join(wt, "mockups", "v2", "home.png"), 14, 10, color.RGBA{R: 255, A: 255})
+	// Two specs produce screenshots with the same basename and platform suffixes.
+	writeTestPNG(t, filepath.Join(wt, "seed", "a", "home-darwin.png"), 10, 10, color.RGBA{B: 255, A: 255})
+	writeTestPNG(t, filepath.Join(wt, "seed", "b", "home-linux.png"), 12, 10, color.RGBA{G: 255, A: 255})
+
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+| `+"`mockups`"+` | `+"`mockups`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`mkdir -p shots/a shots/b && cp seed/a/home-darwin.png shots/a/home-darwin.png && cp seed/b/home-linux.png shots/b/home-linux.png`"+` |
+`)
+	outDir := filepath.Join(wt, "pairs-out")
+	env := core.Env{Getenv: os.Getenv, Dir: wt}
+	r := runGuard("visual-capture", []string{wt, "--out", outDir}, env)
+	if r.Rc != 0 {
+		t.Fatalf("rc=%d want 0\nout=%s\nerr=%s", r.Rc, r.Stdout, r.Err)
+	}
+	var pairs []string
+	for _, l := range strings.Split(r.Stdout, "\n") {
+		if strings.HasPrefix(l, "PAIR: ") {
+			pairs = append(pairs, l)
+		}
+	}
+	if len(pairs) != 2 {
+		t.Fatalf("got %d PAIR lines, want 2:\n%s", len(pairs), r.Stdout)
+	}
+	// Both pairs should use v2/home.png (width 14) and write to distinct files under outDir.
+	seen := map[string]bool{}
+	for _, p := range pairs {
+		if !strings.Contains(p, filepath.Join("v2", "home.png")) {
+			t.Errorf("pair did not pick newest tag v2: %s", p)
+		}
+		fields := strings.Fields(p)
+		if len(fields) < 3 {
+			t.Fatalf("malformed PAIR line: %s", p)
+		}
+		if seen[fields[2]] {
+			t.Errorf("collision on pair output path %s:\n%s", fields[2], r.Stdout)
+		}
+		seen[fields[2]] = true
+	}
+}
+
+func TestVisualCaptureRegressionCheckoutWorktree(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "app")
+	regMain := filepath.Join(base, "reg")
+	var g guardtest.FxGit
+	g.CopyShape(mainRepo, guardtest.RepoShape{Branch: "main", Commit: "base"})
+	g.CopyShape(regMain, guardtest.RepoShape{Branch: "main", Commit: "base"})
+	wt := filepath.Join(base, "app-worktrees", "feat")
+	g.Git(mainRepo, "worktree", "add", "-q", "-b", "feat", wt)
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
+
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+| `+"`regression checkout`"+` | `+"`"+regMain+"`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`pwd > ran.txt && mkdir -p shots`"+` |
+`)
+	env := core.Env{Getenv: os.Getenv, Dir: wt}
+	// Without a reg worktree on branch "feat", must refuse exit 2 and never run in regMain.
+	r := runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 2 || !strings.Contains(r.Err, "regression checkout") {
+		t.Fatalf("missing reg worktree: rc=%d err=%q, want 2 naming regression checkout", r.Rc, r.Err)
+	}
+	if _, err := os.Stat(filepath.Join(regMain, "ran.txt")); err == nil {
+		t.Fatalf("capture ran in regMain instead of refusing")
+	}
+
+	// Add a reg worktree on branch "feat" and verify capture runs there.
+	regWt := filepath.Join(base, "reg-worktrees", "feat")
+	g.Git(regMain, "worktree", "add", "-q", "-b", "feat", regWt)
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
+	writeTestPNG(t, filepath.Join(regWt, "seed.png"), 4, 4, color.RGBA{R: 1, A: 255})
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+| `+"`regression checkout`"+` | `+"`"+regMain+"`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`mkdir -p shots && cp seed.png shots/ok.png`"+` |
+`)
+	r = runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 0 || !strings.Contains(r.Stdout, filepath.Join(regWt, "shots", "ok.png")) {
+		t.Fatalf("with reg worktree: rc=%d out=%q err=%q", r.Rc, r.Stdout, r.Err)
+	}
+}
+
+func TestVisualCaptureMockupsUnreadableAndCorruptPNG(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	writeTestPNG(t, filepath.Join(wt, "seed", "home.png"), 4, 4, color.RGBA{R: 1, A: 255})
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+| `+"`mockups`"+` | `+"`does-not-exist`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`mkdir -p shots && cp seed/home.png shots/home.png`"+` |
+`)
+	env := core.Env{Getenv: os.Getenv, Dir: wt}
+	r := runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 1 || !strings.Contains(r.Err, "mockups") {
+		t.Fatalf("missing mockups dir: rc=%d err=%q, want 1 naming mockups", r.Rc, r.Err)
+	}
+
+	// Corrupt PNG in mockups fails pairing with exit 1.
+	guardtest.WriteFile(t, filepath.Join(wt, "bad-mockups", "home.png"), "not-a-png")
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+| `+"`mockups`"+` | `+"`bad-mockups`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`mkdir -p shots && cp seed/home.png shots/home.png`"+` |
+`)
+	r = runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 1 || !strings.Contains(r.Err, "pair home") {
+		t.Fatalf("corrupt mockup png: rc=%d err=%q, want 1 naming pair home", r.Rc, r.Err)
+	}
+}
+
+func TestVisualCaptureTimeoutKillsProcessGroup(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), `# test
+## visual verification
+
+| Setting | Value |
+|---|---|
+| `+"`screenshots`"+` | `+"`shots`"+` |
+
+| Command | Runs |
+|---|---|
+| `+"`capture`"+` | `+"`sleep 2`"+` |
+`)
+	getenv := func(k string) string {
+		if k == "FLOW_VISUAL_CAPTURE_TIMEOUT" {
+			return "100ms"
+		}
+		return os.Getenv(k)
+	}
+	env := core.Env{Getenv: getenv, Dir: wt}
+	r := runGuard("visual-capture", []string{wt}, env)
+	if r.Rc != 1 || !strings.Contains(r.Err, "timed out") {
+		t.Fatalf("timeout: rc=%d err=%q, want 1 and timed out", r.Rc, r.Err)
 	}
 }
 
@@ -89,10 +292,26 @@ func TestVisualCaptureErrors(t *testing.T) {
 	if r := runGuard("visual-capture", nil, env); r.Rc != 2 || !strings.Contains(r.Err, "usage:") {
 		t.Errorf("no args: rc=%d err=%q, want 2 and usage", r.Rc, r.Err)
 	}
+	if r := runGuard("visual-capture", []string{t.TempDir(), "--spec"}, env); r.Rc != 2 {
+		t.Errorf("--spec missing value: rc=%d, want 2", r.Rc)
+	}
+	if r := runGuard("visual-capture", []string{t.TempDir(), "--out"}, env); r.Rc != 2 {
+		t.Errorf("--out missing value: rc=%d, want 2", r.Rc)
+	}
+	if r := runGuard("visual-capture", []string{t.TempDir(), "--bogus"}, env); r.Rc != 2 {
+		t.Errorf("unknown flag: rc=%d, want 2", r.Rc)
+	}
 
 	wtNoCfg := t.TempDir()
 	if r := runGuard("visual-capture", []string{wtNoCfg}, env); r.Rc != 2 {
 		t.Errorf("missing config: rc=%d, want 2", r.Rc)
+	}
+
+	// Duplicate ## visual verification heading refused exit 2.
+	wtDup := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wtDup, ".flow", "project.md"), "## visual verification\n\n## visual verification\n")
+	if r := runGuard("visual-capture", []string{wtDup}, env); r.Rc != 2 {
+		t.Errorf("duplicate heading: rc=%d, want 2", r.Rc)
 	}
 
 	wtFail := t.TempDir()

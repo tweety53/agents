@@ -13,9 +13,10 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
 2. **Ensure the app stack is serving the worktree's build.** Probe the app URL; if nothing answers,
    start the stack from `start` when declared, else `## run`, and record that this stage started it.
    Never reuse a stale build (check `fingerprint` when declared).
-3. **Capture and pair.** Run `flow-guard visual-capture <worktree> [--spec <spec>]`. It runs the
-   project's declared `capture` command, locates every output PNG under `screenshots`, and writes a
-   side-by-side `mockup | actual` PNG for each screenshot matching a frame under `mockups`.
+3. **Capture and pair.** Run `flow-guard visual-capture <worktree> --spec <spec>` (pass `--spec`
+   whenever `capture` contains `<spec>`, else bare `flow-guard visual-capture <worktree>`). It runs
+   the project's declared `capture` command, locates every output PNG under `screenshots`, and
+   writes a side-by-side `mockup | actual` PNG for each screenshot matching a frame under `mockups`.
 4. **Inspect every view and side-by-side pair.** Read each `PAIR:` image (and any unpaired
    `SCREENSHOT:`) with multimodal vision. Check both visual fidelity and non-pixel requirements:
    - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
@@ -43,18 +44,19 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    (styles, tokens, shared components, seed data) at their source, never by per-screen patches.
    Re-capture affected screens and re-verify until clean (the model decides when to change approach
    or stop; no fixed round cap).
-6. **Record verdict.** Run `flow-guard visual-verdict <worktree> pass` when every view is clean, or
-   `flow-guard visual-verdict <worktree> fail <screen>...` when defects remain. Commit updated
-   baselines to `regression checkout` (when declared; never auto-push to its main checkout) or the
-   change branch.
+6. **Commit baselines and record verdict.** First commit any updated baselines to `regression
+   checkout` (when declared; never auto-push to its main checkout) or the change branch with
+   `--trailer "Flow-Key: flow.visual-verify"`. Then run `flow-guard visual-verdict <worktree> pass`
+   at the resulting `HEAD` when every view is clean, or `flow-guard visual-verdict <worktree> fail
+   <screen>...` when defects remain.
 7. **Stop the stack this stage started.** Stop any stack step 2 started; leave an operator-started
    stack alone.
 
 ## During `flow.implement`
 
 - Verify views against their mockups in the task that draws them. When a task's `**Files:**` touch
-  `ui paths`, run `flow-guard visual-capture <worktree>` (or the task's capture spec) and inspect
-  its output before closing the task.
+  `ui paths`, run `flow-guard visual-capture <worktree> --spec <spec>` and inspect its output before
+  closing the task.
 - A capture must be taken in the state it names: perform every interaction producing that state
   first, assert it, and keep the pointer clear of hover targets.
 - `flow-guard run-verify-list`'s `test` list ends with the `## visual verification` `verify` row

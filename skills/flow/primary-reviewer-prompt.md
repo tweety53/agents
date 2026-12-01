@@ -37,10 +37,8 @@
 
     **Frame departures:** a part of a capture that departs from the mockup frame it is compared
     with is an Important finding, unless a `## Decisions` entry of the
-    change or a sidecar `# departure` line `measure` applied (**The `mockups` sidecar**,
-    `skills/flow-contracts/project-configuration-visual.md`) excuses it.
-    Its fix changes the app until the capture matches the frame, never a sidecar comment that
-    names the departure.
+    change or an accepted ruling under **Departure sign-off** (`skills/flow/visual-verify.md`)
+    excuses it. Its fix changes the app until the capture matches the frame.
 
     **Open gaps:** read `## Open gaps` of each `implementer-report-*.md` present in [DIFF_PATH]'s
     directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/worker-brief.md`) says

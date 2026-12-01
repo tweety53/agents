@@ -2,6 +2,7 @@ package visual
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -49,6 +50,41 @@ func TestVisualVerdictLifecycle(t *testing.T) {
 	}
 	if r := runGuard("visual-verdict", []string{repo, "check"}, env); r.Rc != 1 || !strings.Contains(r.Err, "STALE") {
 		t.Fatalf("check after commit: rc=%d err=%q, want 1 and STALE", r.Rc, r.Err)
+	}
+}
+
+func TestVisualVerdictErrorsAndNonGit(t *testing.T) {
+	t.Parallel()
+	// Non-git directory exits 2.
+	nonGit := t.TempDir()
+	env := core.Env{Getenv: os.Getenv, Dir: nonGit}
+	if r := runGuard("visual-verdict", []string{nonGit, "check"}, env); r.Rc != 2 || !strings.Contains(r.Err, "HEAD") {
+		t.Fatalf("non-git dir: rc=%d err=%q, want 2 naming HEAD", r.Rc, r.Err)
+	}
+
+	// Corrupt JSON in verdict stamp includes unmarshal error detail.
+	repo := t.TempDir() + "/r"
+	var g guardtest.FxGit
+	g.CopyShape(repo, guardtest.RepoShape{Branch: "main", Commit: "base"})
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
+	stamp := filepath.Join(repo, ".git", "flow-visual-verdict")
+	guardtest.WriteFile(t, stamp, "{not-json")
+	repoEnv := core.Env{Getenv: os.Getenv, Dir: repo}
+	if r := runGuard("visual-verdict", []string{repo, "check"}, repoEnv); r.Rc != 1 || !strings.Contains(r.Err, "invalid character") {
+		t.Fatalf("corrupt json: rc=%d err=%q, want 1 with json error", r.Rc, r.Err)
+	}
+
+	// Non-ENOENT read error (stamp path is a directory) reports read error detail.
+	if err := os.Remove(stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stamp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if r := runGuard("visual-verdict", []string{repo, "check"}, repoEnv); r.Rc != 1 || !strings.Contains(r.Err, "directory") {
+		t.Fatalf("dir at stamp path: rc=%d err=%q, want 1 naming directory error", r.Rc, r.Err)
 	}
 }
 

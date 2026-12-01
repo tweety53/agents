@@ -53,7 +53,7 @@ with `<spec>` substituted by each failing test's `<file>:<line>` — stages only
 run named, restores every other file the capture rewrote, commits them on the change branch as their
 own `test(fidelity): re-baseline <spec basenames>` commit, and re-runs the failing tests.
 **No rewritten baseline is staged unread.** Each PNG a capture rewrote is read against its old
-baseline, and against its frame where a sidecar names one, before it is staged; one showing
+baseline, and against its mockup frame when declared, before it is staged; one showing
 another screen than the test meant is restored, never committed — `--update-snapshots` writes
 whatever the run captured, a missed click included. A failure
 that is no screenshot mismatch — a timeout, a screen only production serves, a missing service — is
@@ -67,10 +67,10 @@ fixed. The `flow.self-review` mark closes `-outcome stopped`, the change keeps i
 state, and the run continues straight into the fix run that defect names, in the same invocation —
 never a handoff for the operator to start it.
 
-**A landing HEAD whose UI no verifier saw is such a defect.** A pass finding that a UI-path commit
-landed after the last HEAD a visual verifier saw — departures fixed and never re-captured, a fix
-run's UI change never verified — stops the run exactly as above. It is never a risk line, a
-`noted` finding or an angle item the run proceeds over.
+**A landing HEAD whose UI visual verification did not check is such a defect.** A pass finding that
+a UI-path commit landed after the last HEAD `visual-verdict` passed — departures fixed and never
+re-captured, a fix run's UI change never verified — stops the run exactly as above. It is never a
+risk line, a `noted` finding or an angle item the run proceeds over.
 
 - **`/flow`'s integrate run 1** stops after step 4's route, before cleanup, and continues as
   `/flow <name> <the defect, one line>` would: the fix run writes in the change directory still on

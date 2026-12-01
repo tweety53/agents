@@ -9,8 +9,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/modelpolicy"
 )
 
-// The allowed pairs as mechanics: PolicyTable reads them, for pair-judge and
-// visual-verify-pass;
+// The allowed pairs as mechanics: PolicyTable reads them, for pair-judge;
 // policyAllows judges one pair against them.
 
 // PolicyFile names the roles and their prose; the pairs are flowd's.

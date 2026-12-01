@@ -45,14 +45,12 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/verify.md`, **The fix loop** step 4 |
 | drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
 | departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
-| verifier, one per worktree | `visual-verifier` | `visual-verify` (`-fix-<k>`) | `skills/flow/visual-verify.md`, **Loop** |
 | triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the test list** |
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
 a pair that role's **Allowed pairs** (**Model and effort**, `skills/flow-contracts/model-policy.md`)
-admit: picked by `flow-guard pair-judge <role> <digest-file>`, save `visual-verifier`, which runs
-on its fixed pair. **Everything else is the parent's own Bash and Read work, never
+admit: picked by `flow-guard pair-judge <role> <digest-file>`. **Everything else is the parent's own Bash and Read work, never
 delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`, `flow-guard
 prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
 remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
@@ -196,8 +194,7 @@ phase's visual rules.
 
 **At most one mutator — any Edit/Write-capable dispatch — is in flight against a given worktree**;
 reviewers read an immutable range and run beside it, and dispatches into different worktrees run
-concurrently. The one exception is up to two verifiers of one batched pass
-(`skills/flow/visual-verify.md`). This overrides superpowers' parallel-dispatch guidance for
+concurrently. This overrides superpowers' parallel-dispatch guidance for
 same-worktree tasks. **A mutating dispatch's report is complete only when its build's success line
 is quoted and `git -C <worktree> status --porcelain` is empty or explained**; uncommitted WIP is a
 finding, and a mutator finding unrelated changes stops rather than fixing around them.
@@ -259,9 +256,7 @@ full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/wor
    cross-repository task passes `<task-id>:<worktree>=<sha>[,…]`. It ticks each task whose commit
    it finds (`flow tasks tick`), never pushes, stashes, reverts or resets. **Exit 1** is a
    re-commit, nothing ticked — **The immediate re-commit**, else the re-commit fixer — then it
-   re-runs. Exit 1 with `UI-TASK-UNMEASURED: … — run: <command>` and `close-task: MEASURE` goes to
-   the same fixer, which runs the printed command and fixes the flagged rows. **Exit 2 stops the
-   run** — a re-commit cannot repair an inability.
+   re-runs. **Exit 2 stops the run** — a re-commit cannot repair an inability.
 3. The next message launches the next group with `run_in_background: true` and waits with
    `await-rows`.
 

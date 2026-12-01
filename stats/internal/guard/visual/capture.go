@@ -1,6 +1,8 @@
 package visual
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,8 +15,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // flow-guard visual-capture — run the project's declared `## visual verification`
@@ -26,9 +31,11 @@ import (
 // Exit codes:
 //
 //	0  capture ran cleanly and screenshots were located (and paired if mockups exist)
-//	1  capture command failed or produced no PNG screenshots
-//	2  usage error, missing `.flow/project.md`, or missing `capture`/`screenshots` row
+//	1  capture command failed/timed out, no PNG screenshots found, mockups unreadable, or pair write failed
+//	2  usage error, missing/ambiguous config, missing `--spec`, or missing regression checkout worktree
 func init() { core.Registry["visual-capture"] = visualCapture }
+
+const defaultCaptureTimeout = 10 * time.Minute
 
 func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -70,7 +77,13 @@ func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "visual-capture: cannot read %s: %v\n", cfgPath, err)
 		return 2
 	}
-	cells := parseVisualCells(string(raw))
+	cfgText := string(raw)
+	if n := core.HeadingCount(cfgText); n != 1 {
+		core.Reason(env, "config-invalid")
+		fmt.Fprintf(stderr, "visual-capture: %s has %d `## visual verification` sections, want 1\n", cfgPath, n)
+		return 2
+	}
+	cells := core.Cells(cfgText)
 	captureCmd := cells["capture"]
 	shotsRel := cells["screenshots"]
 	if captureCmd == "" || shotsRel == "" {
@@ -78,30 +91,62 @@ func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "visual-capture: %s must declare both `capture` and `screenshots` in `## visual verification`\n", cfgPath)
 		return 2
 	}
+	if strings.Contains(captureCmd, "<spec>") && spec == "" {
+		core.Reason(env, "spec-missing")
+		fmt.Fprintln(stderr, "visual-capture: `capture` command contains `<spec>` — pass `--spec <spec>`")
+		return 2
+	}
 
 	captureRoot := wt
 	if reg := cells["regression checkout"]; reg != "" {
-		captureRoot = reg
+		regMain := cellPath(wt, reg)
+		git := core.EnvGit(env)
+		branchOut, ok := core.Capture(git("-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"))
+		branch := strings.TrimSpace(branchOut)
+		if !ok || branch == "" {
+			core.Reason(env, "regression-worktree-missing")
+			fmt.Fprintf(stderr, "visual-capture: regression checkout %s requires a branch worktree, but %s has no branch\n", regMain, wt)
+			return 2
+		}
+		regWt := rvsWorktreeOn(git("-C", regMain, "worktree", "list", "--porcelain"), branch)
+		if regWt == "" {
+			core.Reason(env, "regression-worktree-missing")
+			fmt.Fprintf(stderr, "visual-capture: regression checkout %s has no worktree on branch %q — refusing to run in main checkout\n", regMain, branch)
+			return 2
+		}
+		captureRoot = regWt
 	}
+
+	childEnv := buildCaptureEnv(env, wt, cfgText)
+	timeout := defaultCaptureTimeout
+	if rawTimeout := env.Getenv("FLOW_VISUAL_CAPTURE_TIMEOUT"); rawTimeout != "" {
+		if d, err := time.ParseDuration(rawTimeout); err == nil && d > 0 {
+			timeout = d
+		}
+	}
+
 	cmdStr := strings.ReplaceAll(captureCmd, "<spec>", spec)
-	cmd := exec.Command("sh", "-c", cmdStr)
-	cmd.Dir = captureRoot
-	if env.Environ != nil {
-		cmd.Env = env.Environ()
+	out, timedOut, err := runWithTimeout(cmdStr, captureRoot, childEnv, timeout)
+	if timedOut {
+		core.Reason(env, "capture-timeout-failed")
+		fmt.Fprintf(stderr, "visual-capture: capture command timed out after %s\n%s\n", timeout, tailLines(out, 30))
+		return 1
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if err != nil {
 		core.Reason(env, "capture-failed")
-		fmt.Fprintf(stderr, "visual-capture: capture command failed: %v\n%s\n", err, tailLines(string(out), 30))
+		fmt.Fprintf(stderr, "visual-capture: capture command failed: %v\n%s\n", err, tailLines(out, 30))
 		return 1
 	}
 
-	shotsDir := shotsRel
-	if !filepath.IsAbs(shotsDir) {
-		shotsDir = filepath.Join(captureRoot, shotsRel)
-	}
+	shotsDir := cellPath(captureRoot, shotsRel)
 	shots, err := findPNGs(shotsDir)
-	if err != nil || len(shots) == 0 {
-		core.Reason(env, "no-screenshots")
+	if err != nil {
+		core.Reason(env, "screenshots-unreadable")
+		fmt.Fprintf(stderr, "visual-capture: scan %s: %v\n", shotsDir, err)
+		return 1
+	}
+	if len(shots) == 0 {
+		core.Reason(env, "screenshots-missing")
 		fmt.Fprintf(stderr, "visual-capture: no PNG screenshots found under %s\n", shotsDir)
 		return 1
 	}
@@ -113,24 +158,39 @@ func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if mockupsRel == "" {
 		return 0
 	}
-	mockupsDir := mockupsRel
-	if !filepath.IsAbs(mockupsDir) {
-		mockupsDir = filepath.Join(wt, mockupsRel)
+	mockupsDir := cellPath(wt, mockupsRel)
+	mockupByStem, err := indexPNGsByStem(mockupsDir)
+	if err != nil {
+		core.Reason(env, "mockups-unreadable")
+		fmt.Fprintf(stderr, "visual-capture: mockups %s: %v\n", mockupsDir, err)
+		return 1
 	}
-	mockupByStem := indexPNGsByStem(mockupsDir)
 	if len(mockupByStem) == 0 {
 		return 0
 	}
 	if outDir == "" {
 		outDir = filepath.Join(wt, ".superpowers", "sdd", "visual-pairs")
 	}
+	usedOut := map[string]bool{}
 	for _, s := range shots {
-		stem := strings.TrimSuffix(filepath.Base(s), filepath.Ext(s))
+		stem := stripPlatformSuffix(strings.TrimSuffix(filepath.Base(s), filepath.Ext(s)))
 		mockupPath, ok := mockupByStem[stem]
 		if !ok {
 			continue
 		}
-		pairPath := filepath.Join(outDir, stem+".png")
+		pairName := stem
+		pairPath := filepath.Join(outDir, pairName+".png")
+		if usedOut[pairPath] {
+			rel, rerr := filepath.Rel(shotsDir, s)
+			if rerr == nil {
+				pairName = strings.ReplaceAll(strings.TrimSuffix(rel, filepath.Ext(rel)), string(filepath.Separator), "__")
+				pairPath = filepath.Join(outDir, pairName+".png")
+			}
+			for n := 2; usedOut[pairPath]; n++ {
+				pairPath = filepath.Join(outDir, fmt.Sprintf("%s-%d.png", pairName, n))
+			}
+		}
+		usedOut[pairPath] = true
 		if err := writeSideBySidePNG(mockupPath, s, pairPath); err != nil {
 			core.Reason(env, "pair-write-failed")
 			fmt.Fprintf(stderr, "visual-capture: pair %s: %v\n", stem, err)
@@ -141,19 +201,64 @@ func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func parseVisualCells(text string) map[string]string {
-	out := map[string]string{}
-	for _, l := range core.SectionLines(text) {
-		if cells := core.SplitCells(l.Text); len(cells) == 2 {
-			k := core.FoldCell(cells[0])
-			if k != "" && k != "setting" && k != "command" {
-				if _, exists := out[k]; !exists {
-					out[k] = core.TrimCell(cells[1])
-				}
+func buildCaptureEnv(env core.Env, wt, cfgText string) []string {
+	childEnv := core.ChildEnv(env)
+	if !strings.Contains(cfgText, "## workspace isolation") {
+		return childEnv
+	}
+	branch, _ := core.Capture(core.EnvGit(env)("-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"))
+	if _, isChange := gitops.ChangeName(strings.TrimSpace(branch)); !isChange && strings.TrimSpace(branch) != "" {
+		return childEnv
+	}
+	prepFn := core.Registry["prepare-workspace"]
+	if prepFn == nil {
+		return childEnv
+	}
+	var out, errb bytes.Buffer
+	if prepFn([]string{wt}, env, &out, &errb) == 0 {
+		for _, kv := range core.ReadLines(out.String()) {
+			if k, _, ok := strings.Cut(kv, "="); ok && core.Exportable.MatchString(kv) && env.Getenv(k) == "" {
+				childEnv = append(childEnv, kv)
 			}
 		}
 	}
-	return out
+	return childEnv
+}
+
+func runWithTimeout(cmdStr, dir string, env []string, timeout time.Duration) (output string, timedOut bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", cmdStr)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if err := cmd.Start(); err != nil {
+		return "", false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return buf.String(), false, err
+	case <-ctx.Done():
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		<-done
+		return buf.String(), true, ctx.Err()
+	}
+}
+
+func stripPlatformSuffix(stem string) string {
+	for _, suf := range []string{"-darwin", "-linux", "-win32"} {
+		if strings.HasSuffix(stem, suf) {
+			return strings.TrimSuffix(stem, suf)
+		}
+	}
+	return stem
 }
 
 func findPNGs(root string) ([]string, error) {
@@ -171,19 +276,19 @@ func findPNGs(root string) ([]string, error) {
 	return paths, err
 }
 
-func indexPNGsByStem(root string) map[string]string {
+// indexPNGsByStem indexes mockup PNGs under root. Paths are sorted so a newer
+// tag directory (e.g. v2 over v1) wins over an older one for the same stem.
+func indexPNGsByStem(root string) (map[string]string, error) {
 	paths, err := findPNGs(root)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	idx := make(map[string]string, len(paths))
 	for _, p := range paths {
 		stem := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
-		if _, exists := idx[stem]; !exists {
-			idx[stem] = p
-		}
+		idx[stem] = p
 	}
-	return idx
+	return idx, nil
 }
 
 func writeSideBySidePNG(leftPath, rightPath, outPath string) error {
@@ -203,18 +308,29 @@ func writeSideBySidePNG(leftPath, rightPath, outPath string) error {
 	draw.Draw(dst, dst.Bounds(), &image.Uniform{C: color.RGBA{R: 128, G: 128, B: 128, A: 255}}, image.Point{}, draw.Src)
 	draw.Draw(dst, image.Rect(0, 0, lw, lh), left, left.Bounds().Min, draw.Src)
 	draw.Draw(dst, image.Rect(lw+divider, 0, lw+divider+rw, rh), right, right.Bounds().Min, draw.Src)
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+	dir := filepath.Dir(outPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(outPath)
+	tmp, err := os.CreateTemp(dir, ".pair-*.png")
 	if err != nil {
 		return err
 	}
-	if err := png.Encode(f, dst); err != nil {
-		_ = f.Close()
+	tmpPath := tmp.Name()
+	if err := png.Encode(tmp, dst); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
 		return err
 	}
-	return f.Close()
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func decodePNG(path string) (image.Image, error) {
