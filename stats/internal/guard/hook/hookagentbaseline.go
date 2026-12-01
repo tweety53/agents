@@ -55,7 +55,9 @@ import (
 // the prompt's column-0 `Key:` line, else the description's first word; the role the prompt's
 // `Role:` line mapped back as launchRoleID (stats/cmd/flow/record.go) maps it; the call's model and
 // effort; a `panel-<round>-<slot>` reviewer's slot; the /flow-interactive request whose
-// `<change>-r<n>` worktree the prompt names, else the stage run's.
+// `<change>-r<n>` worktree the prompt names, else the stage run's. An open row under the key with
+// no pair pick, begun under the same token, has that begin re-sent over it when a saved `.pick`
+// exists for the key and no check denies -- to add the pick, never a second row.
 // The row's project is the change's: cwd's when the stage run's project key is cwd's checkout's,
 // else -- a session started in another repository than its change's -- the checkout whose
 // `<main>-worktrees/` path the prompt names under that key, else the checkout the store holds for
