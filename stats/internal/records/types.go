@@ -761,7 +761,7 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // RetiredGuards names guards that no longer exist as flow-guard commands -- removed, or run in
 // process only and so recording no run: their past runs stay in guard_runs, and the
 // guard-health view leaves them out at read time, as it does a helper.
-var RetiredGuards = []string{"capture-workers", "check-gated-verdicts", "end-dispatch-row", "end-stale-dispatch-rows", "sweep-dispatch-rows"}
+var RetiredGuards = []string{"capture-workers", "check-gated-verdicts", "end-dispatch-row", "end-stale-dispatch-rows", "parallel-groups", "sweep-dispatch-rows"}
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
 // Their non-zero exits are recorded in guard_runs as fires, but they refuse
@@ -781,7 +781,6 @@ var GuardHelpers = []string{
 	"live-store-copy",
 	"measure-visual-properties",
 	"pair-judge",
-	"parallel-groups",
 	"plan-check",
 	"prune-candidates",
 	"prepare-workspace",

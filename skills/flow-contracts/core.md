@@ -104,7 +104,7 @@ creating, resuming or fix run carries only its `**Summary:**` line.
 
 Every artifact a run writes is brief — bullets, no preamble, no restating — and never withholds a
 decision, reason, measured number, rejected alternative or caveat. Guard-parsed fields (`Files:`,
-`Tests:`, `After:`, `Size:`, `Commit:`, `ID:`, `Status:`, the panel record's blocks) are never
+`Tests:`, `Commit:`, `ID:`, `Status:`, the panel record's blocks) are never
 compressed.
 
 ## Guards

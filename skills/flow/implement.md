@@ -23,7 +23,7 @@ plan is already ready, or on a fix run at `IN_PROGRESS`.
 | 1 | `flow-guard implement-change prepare` (**1. Load context and validate the plan**) | `NEXT: execute` → 2; `NEXT: review-panel` → `skills/flow/review-panel.md`; `STOP:` → its handoff |
 | 2 | Resume and record the worktrees, resolve `## apps` (**2. Isolate the workspace**) | 3 |
 | 3 | Load `fix.md` on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
-| 4 | Launch the next wave's implementers, wait with `await-rows` (**4. Execute (SDD + TDD)**) | 5 |
+| 4 | Launch the next group's implementer, wait with `await-rows` (**4. Execute (SDD + TDD)**) | 5 |
 | 5 | Close each returned group with `flow-guard close-task` (**A group boundary is one `ENDED`, one Bash call and one launch message.**) | groups left → 4; else 6 |
 | 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md`, the test list beside its pass 1, or before it when the list carries its visual tail (**The parent runs the test list**) |
 
@@ -319,19 +319,10 @@ read records the literal `unknown (agent-defined)` and never a guess.
 **A record write against an unreachable store stops the run** (**An unreachable flowd stops the
 run**, `skills/flow-contracts/core.md`).
 
-**Dispatch one implementer per group, in the decision's `groups` order**, on the group's decided
-`pair` (**Decided pairs**, `skills/flow-contracts/model-policy.md`), one wave at a time: the groups `flow-guard parallel-groups next <canonical-worktree>`
-prints on its `GROUPS:` line, its header (`stats/internal/guard/plans/parallelgroups.go`) canonical for
-which groups may share a wave — one group, the serial default, unless the next ones in order have
-every `**After:**` task ticked and `**Files:**` disjoint from the wave's. The wave's first group
-goes into the canonical worktree; each other group into its own copy,
-`flow-guard throwaway-worktree create <canonical-worktree> <canonical-worktree>-group-<g> --sdd`,
-its stub's `Worktree:` and `REPORT FILE:` naming the copy. Once every implementer of the wave has
-`ENDED`, `flow-guard parallel-groups merge <canonical-worktree> <copy>…`, the copies in plan
-order, cherry-picks each copy's commits onto the change branch and removes the copy; its `PICKED:
-<old> <new>` lines give the `<task-sha>` each closed task passes, and `BLOCKED:` stops the run with
-the copies it names kept. The wave's groups then close in plan order, the boundary below once per
-group, before the next wave launches. A group's implementer works its tasks in plan order,
+**Dispatch one implementer per group, in the decision's `groups` order, one group at a time**, on
+the group's decided `pair` (**Decided pairs**, `skills/flow-contracts/model-policy.md`), into the
+group's worktree; the next group launches once this one has closed at the boundary below. A
+group's implementer works its tasks in plan order,
 one commit per task, carrying that task's own `Task-Id:` trailer. A group never spans two
 repositories, so each group's worktree is its repository's.
 
@@ -449,7 +440,7 @@ entry. At each boundary, in this order:
    stops the run**: re-committing cannot repair an inability, so it is never folded into
    the re-commit loop.
 
-3. **The next message launches the next wave's implementers**, each with `run_in_background: true`, then waits on them with
+3. **The next message launches the next group's implementer** with `run_in_background: true`, then waits on it with
    `await-rows` (**Turn discipline**, below).
 
 **The guard's pass ticks the task.** Mark a **task's** checkbox `[x]` (`flow tasks tick`)
@@ -482,7 +473,7 @@ parent then waits with `flow-guard await-rows <abs-worktree> <key> [<key>…]`
 — one foreground call that returns `ENDED <key> <outcome>` per key, re-issued on `WAITING` — never a
 `sleep` or `until` loop and never by ending its turn. `await-rows … -any` returns as soon as one
 named key is `ENDED`, the rest on `WAITING`: the parent waits that way when the keys' children can
-be acted on one at a time — a wave's implementers — acts on
+be acted on one at a time, acts on
 the ended key's return, and re-issues the wait on the keys still open. A child's completion notification arriving
 meanwhile is harmless. Once a key is `ENDED`, one `test -s` settles its
 report; an absent file takes that dispatch's no-report path (**The return**), and a child still

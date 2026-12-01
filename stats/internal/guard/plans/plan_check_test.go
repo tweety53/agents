@@ -13,8 +13,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// dgpvPlan is a three-task plan: task 3 after task 1.
-const dgpvPlan = "# Tasks\n\n- [ ] 1. first\n\n- [ ] 2. second\n\n- [ ] 3. third\n\n**After:** Task 1\n"
+// dgpvPlan is a three-task plan.
+const dgpvPlan = "# Tasks\n\n- [ ] 1. first\n\n- [ ] 2. second\n\n- [ ] 3. third\n"
 
 const dgpvPolicy = `"decider":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`
 
@@ -201,7 +201,6 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		"command fails":       {pjPolicy(dgpvPolicy), "exit 3\n", "exit 3"},
 		"not an object":       {pjPolicy(dgpvPolicy), pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", "no idea"), ""), "not a JSON object"},
 		"task missing":        {pjPolicy(dgpvPolicy), swap(`["1","3"]`, `["1"]`), "task 3 is in no group"},
-		"after order broken":  {pjPolicy(dgpvPolicy), pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", `{"groups":[{"tasks":["3"],"reason":"a"},{"tasks":["1"],"reason":"a"},{"tasks":["2"],"reason":"b"}],"panel":[{"slots":["primary"],"reason":"c"}],"visual":{"verify":"skipped","reason":"e"}}`), ""), "comes before its After task 1"},
 		"no primary":          {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["performance"]`), "the panel lacks primary"},
 		"unknown task":        {pjPolicy(dgpvPolicy), swap(`["1","3"]`, `["1","3","9"]`), "names task 9, which the plan lacks"},
 		"task in two groups":  {pjPolicy(dgpvPolicy), swap(`["2"]`, `["3"]`), "task 3 is in two groups"},
@@ -527,7 +526,7 @@ func TestPlanCheckUnusableAnswersAreNotRun(t *testing.T) {
 }
 
 // TestPlanCheckDecideOnlySkipsAnUnchangedShape: after a full check, -decide-only keeps decision.json
-// without a model call while tasks.md keeps its tasks and their Files:, After: and
+// without a model call while tasks.md keeps its tasks and their Files: and
 // repository; a task added or removed, or one of those fields changed, calls the decider again.
 func TestPlanCheckDecideOnlySkipsAnUnchangedShape(t *testing.T) {
 	t.Parallel()
@@ -537,9 +536,8 @@ func TestPlanCheckDecideOnlySkipsAnUnchangedShape(t *testing.T) {
 	}{
 		"prose only":   {strings.Replace(dgpvPlan, "first", "first, reworded", 1), false},
 		"task added":   {dgpvPlan + "\n- [ ] 4. fourth\n", true},
-		"task removed": {strings.Replace(dgpvPlan, "- [ ] 3. third\n\n**After:** Task 1\n", "", 1), true},
+		"task removed": {strings.Replace(dgpvPlan, "\n- [ ] 3. third\n", "", 1), true},
 		"files added":  {strings.Replace(dgpvPlan, "- [ ] 1. first\n", "- [ ] 1. first\n\n**Files:**\n- a.go\n", 1), true},
-		"after moved":  {strings.Replace(dgpvPlan, "**After:** Task 1", "**After:** Task 2", 1), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

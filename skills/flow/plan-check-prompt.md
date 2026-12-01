@@ -73,12 +73,11 @@ dispatch that works its tasks in plan order, one commit per task.
 - A group never holds tasks of two repositories (a multi-repository plan sorts its tasks under
   `## <repository>` headings).
 - A group holds at most three tasks.
-- Groups run one at a time unless their `**After:**` tasks are done and their `**Files:**` are
-  disjoint, and each is a cold start — its implementer re-reads its brief, the
-  plan artifacts and the code — so fill every group to the cap, splitting only where the cap or a
-  repository forces it; put tasks together first when one builds on another
-  (`**After:**`) or they touch the same files.
-- List groups in an order every task's `**After:**` tasks come before it.
+- Groups run one at a time, in plan order, and each is a cold start — its implementer re-reads its
+  brief, the plan artifacts and the code — so fill every group to the cap, splitting only where the
+  cap or a repository forces it; put tasks together first when one builds on another or they touch
+  the same files.
+- List groups in plan order.
 
 **2. Review panel.** Pick from **The review catalog** at the end of this prompt only the reviewers
 the change gives something to read; `primary` always. When every task's `**Files:**` lists

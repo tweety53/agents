@@ -152,93 +152,19 @@ func tcfBacktickTokens(value string) []string {
 }
 
 var (
-	tcfFieldRE = regexp.MustCompile(`^\*\*(Files|Tests|Regression|Baseline|Commit|Allowed-collateral|Build|After|Decision|Opener):\*\*[` + tcfWS + `]*(.*)$`)
+	tcfFieldRE = regexp.MustCompile(`^\*\*(Files|Tests|Regression|Baseline|Commit|Allowed-collateral|Build|Decision|Opener):\*\*[` + tcfWS + `]*(.*)$`)
 )
 
-var (
-	tcfDottedIDRE = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
-)
-
-// AFTER_FIELD_RE is the field's presence on one physical line; AFTER_VALUE_RE
-// the gate: a value is `Task <ids>` or the literal `none`, nothing else.
-var (
-	tcfAfterFieldRE = regexp.MustCompile(`^\*\*After:\*\*[` + tcfWS + `]*(.*)$`)
-	tcfAfterValueRE = regexp.MustCompile(`^(?:Task[` + tcfWS + `]+[0-9.,` + tcfWS + `]+|none)[` + tcfWS + `]*$`)
-)
-
-// tcfAfterIDs is after_ids: the ids an After value names, empty for `none`,
-// and false when the value does not gate -- a caller never falls back to
-// extracting ids from a raw value. The serial default (an absent field means
-// every plan-order earlier task) is applied where after-sets are resolved,
-// never here.
-func tcfAfterIDs(value string) ([]string, bool) {
-	if !tcfAfterValueRE.MatchString(value) {
-		return nil, false
-	}
-	if core.TrimSpaceOrSep(value) == "none" {
-		return []string{}, true
-	}
-	return tcfDottedIDRE.FindAllString(value, -1), true
-}
-
-// tcfAfter is AfterField: offset is the 0-based body index of the line,
-// value its stripped remainder, gates whether ids is what after_ids made of it.
-type tcfAfter struct {
-	offset int
-	value  string
-	ids    []string
-	gates  bool
-}
-
-// tcfSelectAfter is select_after: the first non-fenced candidate whose value
-// gates, else the first candidate with gates false; nil when the body carries
-// none. Which line is the field is decided here and nowhere else, so a
-// non-gating candidate ahead of the real field never shadows it.
-func tcfSelectAfter(body []string) *tcfAfter {
-	var ungated *tcfAfter
-	var found *tcfAfter
-	tcfUnfenced(body, func(off int, line string) bool {
-		m := tcfAfterFieldRE.FindStringSubmatch(line)
-		if m == nil {
-			return false
-		}
-		v := core.TrimSpaceOrSep(m[1])
-		if ids, ok := tcfAfterIDs(v); ok {
-			found = &tcfAfter{off, v, ids, true}
-			return true
-		}
-		if ungated == nil {
-			ungated = &tcfAfter{offset: off, value: v}
-		}
-		return false
-	})
-	if found != nil {
-		return found
-	}
-	return ungated
-}
-
-// pdbTask is plan-dispatch-bundles.py's Task: one task of a tasks.md, read
-// for dispatch bundling. afterSet is the DECLARED ids when the task's
-// **After:** value gates (afterDeclared; empty for `none` or `Task ,`) --
-// with no field the serial default is applied where bundles are resolved,
-// never here. afterMalformed holds the offending value when the field is
-// present but does not gate.
+// pdbTask is one task of a tasks.md, read for dispatch grouping.
 type pdbTask struct {
-	id             string
-	taskLine       int
-	unchecked      bool
-	filesPresent   bool
-	files          []string
-	afterSet       []string
-	afterDeclared  bool
-	afterMalformed *string
+	id       string
+	taskLine int
+	files    []string
 }
 
 // pdbParseTasks is plan-dispatch-bundles.py's parse_tasks: every task of
-// lines in document order (IterTasks' task and body grammar), its open
-// state read off its own task line, its **After:** field and its **Files:**
-// bullet entries.
+// lines in document order (IterTasks' task and body grammar), with its
+// **Files:** entries.
 //
 // The first line opening with `**Files:**` opens the field; its entries are
 // every immediately following `- ` bullet that is not a checkbox (`- [ ]`,
@@ -249,15 +175,7 @@ type pdbTask struct {
 func pdbParseTasks(lines []string) []pdbTask {
 	var tasks []pdbTask
 	for _, b := range IterTasks(lines) {
-		t := pdbTask{id: b.Id, taskLine: b.taskLine, unchecked: tcfTaskLineRE.FindStringSubmatch(lines[b.taskLine-1])[1] == " "}
-		if a := tcfSelectAfter(b.lines); a != nil {
-			if a.gates {
-				t.afterSet, t.afterDeclared = a.ids, true
-			} else {
-				v := a.value
-				t.afterMalformed = &v
-			}
-		}
+		t := pdbTask{id: b.Id, taskLine: b.taskLine}
 		inFence, inFiles := false, false
 		for _, line := range b.lines {
 			if tcfFenceRE.MatchString(line) {
@@ -275,7 +193,7 @@ func pdbParseTasks(lines []string) []pdbTask {
 				inFiles = false
 			}
 			if inline, ok := strings.CutPrefix(line, "**Files:**"); ok {
-				t.filesPresent, inFiles = true, true
+				inFiles = true
 				if !tcfNoneOpenRE.MatchString(inline) {
 					t.files = append(t.files, tcfBacktickTokens(inline)...)
 				}

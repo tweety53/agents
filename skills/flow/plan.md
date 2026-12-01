@@ -189,8 +189,7 @@ staged), keeping every stub heading:
   the newest `~/.claude/plugins/cache/*/superpowers/*/skills/writing-plans/SKILL.md`), in spectre's
   shape: a column-0 `- [ ] <n>. <title>`, `<n>` a flat integer, its steps `  - [ ] **Step N: …**`
   beneath. Each task carries, each on its own column-0 line, `**Files:**` (repo-relative,
-  backticked), `**Tests:**` (backticked, or `none`), `**After:**` (`Task <id>[, <id>…]` or `none`)
-  and `**Commit:**` (the subject, its scope the module its files carry).
+  backticked), `**Tests:**` (backticked, or `none`) and `**Commit:**` (the subject, its scope the module its files carry).
 
 **Keep the plan plain:** a behaviour the design decides is pinned by a named test, built so the
 nearest wrong version of the rule fails it, its expected value walked through the rule; a task's

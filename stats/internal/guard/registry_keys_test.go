@@ -18,7 +18,7 @@ var registryKeys = []string{
 	"check-panel-recorded", "check-unfinished-work", "check-verify-env", "check-visual-trigger",
 	"close-task", "compose-mockup-frames", "diff-groups", "draft-departures", "hook",
 	"implement-change", "integrate-change", "kickoff-worktree", "live-store-copy",
-	"measure-visual-properties", "merge-panel-findings", "pair-judge", "parallel-groups",
+	"measure-visual-properties", "merge-panel-findings", "pair-judge",
 	"plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
 	"prune-candidates", "rebuild-full-app-suite-zip", "recapture", "recover-guard-incident",
 	"refresh-main-checkout", "remove-change-worktrees", "render-frames", "resolve-base-branch",
