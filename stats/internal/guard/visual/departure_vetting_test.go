@@ -30,7 +30,7 @@ func TestVvmCauseRefusal(t *testing.T) {
 	for cause, keys := range map[string][]string{
 		"font": {"gap"}, "fonts": ink, "heading-lower (design.md decision)": ink, "chrome": {"gap"},
 		"not-built": {"missing"}, "not-built soon": {"missing"}, "frame-contradiction": {"gap"},
-		"sample-data rows": {"gap"}, "measuring misread": {"gap"},
+		"sample-data rows": {"gap"}, "measuring misread": {"gap"}, "chrome App — Header": {"gap"},
 	} {
 		if vvmCauseRefusal(cause, keys) == "" {
 			t.Errorf("%q over %v accepted, want it refused", cause, keys)

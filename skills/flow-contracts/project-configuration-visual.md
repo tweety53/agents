@@ -83,7 +83,7 @@ frame's px (the `a` box `top` its matrix file carries):
     `measure` cannot read prints `departure-design: <why>` and refuses every such line) (**A size the frames, or the agents reading them, disagree
     on**, `skills/flow/fix-visual.md`).
 
-  Any other cause is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and
+  Any other cause, or one carrying `—`, is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and
   applies none of the line. A measuring misread is no cause: it is a defect of `measure`, fixed
   in the run (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`).
   With `design repo` declared, an added line applies only once the designer has ruled that exact

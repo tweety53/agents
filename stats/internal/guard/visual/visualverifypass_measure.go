@@ -596,10 +596,13 @@ const vvmCauses = "font, sample-data, chrome <component>, not-built <ticket>, fr
 // `ink.width` alone — only a text row carries ink (mvpKindProps), so the key
 // confines it to text rows; `sample-data` stands alone; `chrome` names the
 // shipped component; `not-built` the ticket that builds the part; and
-// `frame-contradiction` the drift decision that settles it.
+// `frame-contradiction` the drift decision that settles it. No cause carries
+// `—`: measure's lines end the ruled fields at the first one.
 func vvmCauseRefusal(cause string, keys []string) string {
 	f := strings.Fields(cause)
 	switch {
+	case strings.Contains(cause, "—"):
+		return "cause '" + cause + "' carries `—`, which ends a departure line's ruled fields"
 	case len(f) == 1 && f[0] == "font" && slices.Equal(keys, []string{"ink.width"}),
 		len(f) == 1 && f[0] == "sample-data",
 		len(f) >= 2 && f[0] == "chrome",
