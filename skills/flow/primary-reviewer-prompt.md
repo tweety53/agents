@@ -42,8 +42,8 @@
     Its fix changes the app until the capture matches the frame, never a sidecar comment that
     names the departure.
 
-    **Open gaps:** read `## Open gaps` of every `implementer-report-*.md` in [DIFF_PATH]'s
-    directory. Each gap that **CONFIDENCE ONCE GREEN** (`skills/flow/implementer-brief.md`) says
+    **Open gaps:** read `## Open gaps` of each `implementer-report-*.md` present in [DIFF_PATH]'s
+    directory (list with `find`; there may be none). Each gap that **CONFIDENCE ONCE GREEN** (`skills/flow/implementer-brief.md`) says
     is never a gap is an Important finding.
 
     **Soundness:** review it as a senior engineer would. The bar this project holds that a
