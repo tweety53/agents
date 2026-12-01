@@ -46,7 +46,8 @@ import (
 //     name are judged. A written data file's body also stays data when the whole
 //     command is such writes, `cd` and `python3 -` programs that only read (stripReadOnlyShape).
 //     `docker|podman|nerdctl [group] rm` removes a container, image or volume,
-//     never a file; their `cp` writes the host and is judged.
+//     never a file; their `cp` writes the host and is judged unless its destination is
+//     `<container>:<path>`.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir — a linked worktree's
 // `--git-dir` is `<common>/worktrees/<name>`, so `<repo>-worktrees/<change>` beside the main
@@ -210,11 +211,20 @@ var bucDurationRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
 // containerRm is true when tokens[i] is the `rm` of `docker rm` or `docker <group> rm`, the tool
 // itself at command position.
 func containerRm(tokens []string, i int) bool {
+	return tokens[i] == "rm" && containerTool(tokens, i)
+}
+
+// bucContainerPathRE is `docker cp`'s `<container>:<path>` operand; a host path holding a colon
+// starts with `/` or `.`.
+var bucContainerPathRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*:`)
+
+// containerTool is true when tokens[i] is the verb of a container tool at command position.
+func containerTool(tokens []string, i int) bool {
 	k := i - 1
 	if k > 0 && bucContainerGroups[tokens[k]] {
 		k--
 	}
-	return tokens[i] == "rm" && k >= 0 && bucContainerTools[tokens[k]] &&
+	return k >= 0 && bucContainerTools[tokens[k]] &&
 		(k == 0 || bucSeparators[tokens[k-1]] || bucShellKeywords[tokens[k-1]] || tokens[k-1] == "(" || tokens[k-1] == "&")
 }
 
@@ -2300,7 +2310,7 @@ func (b *buc) bashHitsRead(lines []bucLine, cwd string, landings *[]string, appl
 							add(r, true)
 						}
 					}
-				} else if len(args) > 0 {
+				} else if len(args) > 0 && !(containerTool(tokens, i) && bucContainerPathRE.MatchString(args[len(args)-1])) {
 					add(b.resolve(args[len(args)-1], cur), false)
 				}
 				i++

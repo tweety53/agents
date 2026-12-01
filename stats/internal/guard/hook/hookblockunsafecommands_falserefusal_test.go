@@ -25,6 +25,8 @@ func TestHookBlockUnsafeCommandsContainerAndDataShapes(t *testing.T) {
 		{"rm under xargs", "xargs -I docker rm f.txt", true},
 		{"docker run rm", "docker run -v .:/w alpine rm f.txt", true},
 		{"docker cp into main", "docker cp p:/x {MAIN}/f.txt", true},
+		{"docker cp into a container from main", "cd {MAIN} && docker cp /tmp/s/t.sql flow-postgres:/tmp/t.sql", false},
+		{"plain cp to a colon name", "cd {MAIN} && cp /tmp/s/t.sql a:b", true},
 		{"mv", "mv f.txt /tmp/s/f", true},
 		{"cp", "cp /tmp/s/f f.txt", true},
 		{"tee", "echo x | tee f.txt", true},
