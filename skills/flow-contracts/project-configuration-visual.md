@@ -83,13 +83,15 @@ frame's px (the `a` box `top` its matrix file carries):
   Any other cause is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and
   applies none of the line. A measuring misread is no cause: it is a defect of `measure`, fixed
   in the run (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`).
-  With `design repo` declared, an added line applies only once the designer has ruled its group —
-  its frame and cause — `accept` in the design repository's `departure-verdicts.txt`, one
-  `<accept|defect|stale> <frame id> <cause>` line per group (**Departure sign-off**,
-  `skills/flow/designer-brief.md`). Until then `measure` prints
-  `departure-unjudged: <frame id> <cause> — <composite>`, or
-  `departure-ruled: <frame id> <cause> — <defect|stale> — <composite>`, and the rows stay
-  flagged; an accepted group prints `departure-accepted: <frame id> <cause> — <composite>`.
+  With `design repo` declared, an added line applies only once the designer has ruled that exact
+  line — its frame, span, properties and cause — `accept` in the design repository's
+  `departure-verdicts.txt`, one `<accept|defect|stale> <frame id> <top>-<bottom>
+  <property>[,<property>…] <cause>` line per ruling, the departure line's fields after
+  `# departure` (**Departure sign-off**, `skills/flow/designer-brief.md`). A changed span,
+  property or cause is a new line awaiting its own ruling. Until then `measure` prints
+  `departure-unjudged: <ruled fields> — <composite>`, or
+  `departure-ruled: <ruled fields> — <defect|stale> — <composite>`, and the rows stay
+  flagged; an accepted line prints `departure-accepted: <ruled fields> — <composite>`.
   A project with no `design repo` row has no sign-off.
   A span covering a row the frame does not flag is wider than the rows it declares and is
   refused: `measure` prints `departure-refused:` for it and applies none of it. A legitimately

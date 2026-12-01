@@ -98,18 +98,19 @@ the change's added `# departure` lines (**The `mockups` sidecar**,
 keyed, judged and typed as above, its prompt carrying the two agent-baseline sentences, the
 report-tersely line, `Role: designer`, those lines verbatim and the `<clone> <remote>`
 `flow-guard design-repo` printed. In its worktree of the clone (item 1) the designer reads each
-group's composite — the captured frame, the cropped mockup and the difference panel — and
-appends one line per group to `departure-verdicts.txt` at the clone's root:
+line's composite — the captured frame, the cropped mockup and the difference panel — and
+appends one ruling per line to `departure-verdicts.txt` at the clone's root, `<ruled fields>`
+being the text between the line's colon and its first `—`:
 
-- `accept <frame id> <cause>` — the departure stands; the next `measure` applies the group's lines;
-- `defect <frame id> <cause>` — the app is wrong: the group goes to the round's fix
-  (`skills/flow/fix-visual.md`), its sidecar lines dropped;
-- `stale <frame id> <cause>` — the frame is out of date: the designer redraws it in the same
+- `accept <ruled fields>` — the departure stands; the next `measure` applies the line;
+- `defect <ruled fields>` — the app is wrong: the line goes to the round's fix
+  (`skills/flow/fix-visual.md`), its sidecar line dropped;
+- `stale <ruled fields>` — the frame is out of date: the designer redraws it in the same
   dispatch, as items 4–5 draw a frame, and the plan cites the redrawn frame at the new tag.
 
 It commits and tags as item 5 states, and the session lands the branch as **Landing the design
-branch** states. No operator review is asked. An accepted group is judged once: its verdict stays
-in the design repository and its sidecar line lands on the base. While any added group lacks an
+branch** states. No operator review is asked. An accepted line is judged once: its verdict stays
+in the design repository and its sidecar line lands on the base. While any added line lacks an
 `accept`, its rows stay flagged, so the pass never closes `NEXT: done` and the handoff is refused.
-The handoff lists each accepted group, one line with its composite (**Accepted departures**,
+The handoff lists each accepted line with its composite (**Accepted departures**,
 `skills/flow/verify-and-handoff.md`).

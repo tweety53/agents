@@ -608,14 +608,14 @@ var vvmTicket = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[0-9]+$`)
 // vvmVet keeps every departure span its line on the change's base already
 // carries, and of the added ones (vvmSpan.added) each whose cause is in the
 // closed set (vvmCauseRefusal) and — with a design repo declared, verdicts
-// non-nil — whose group, its frame and cause, the designer ruled `accept`.
-// Every span it drops stays unapplied, so its rows stay flagged. Its lines,
-// one per dropped span and one per accepted group:
+// non-nil — whose line, its frame, span, properties and cause, the designer
+// ruled `accept`. Every span it drops stays unapplied, so its rows stay
+// flagged. Its lines, one per dropped span and one per accepted line:
 //
 //	departure-refused: <frame id> <span> — <vvmCauseRefusal's reason>
-//	departure-unjudged: <frame id> <cause> — <composite>
-//	departure-ruled: <frame id> <cause> — <defect|stale> — <composite>
-//	departure-accepted: <frame id> <cause> — <composite>
+//	departure-unjudged: <frame id> <span> <properties> <cause> — <composite>
+//	departure-ruled: <frame id> <span> <properties> <cause> — <defect|stale> — <composite>
+//	departure-accepted: <frame id> <span> <properties> <cause> — <composite>
 func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []vvmSpan, lines []string) {
 	said := map[string]bool{}
 	say := func(l string) {
@@ -637,14 +637,15 @@ func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []v
 			kept = append(kept, s)
 			continue
 		}
-		switch v := verdicts[p.Frame+" "+strings.Join(strings.Fields(s.cause), " ")]; v {
+		line := strings.Join([]string{p.Frame, s.raw, strings.Join(s.keys, ","), strings.Join(strings.Fields(s.cause), " ")}, " ")
+		switch v := verdicts[line]; v {
 		case "accept":
-			say(fmt.Sprintf("departure-accepted: %s %s — %s", p.Frame, s.cause, p.Composite))
+			say(fmt.Sprintf("departure-accepted: %s — %s", line, p.Composite))
 			kept = append(kept, s)
 		case "":
-			say(fmt.Sprintf("departure-unjudged: %s %s — %s", p.Frame, s.cause, p.Composite))
+			say(fmt.Sprintf("departure-unjudged: %s — %s", line, p.Composite))
 		default:
-			say(fmt.Sprintf("departure-ruled: %s %s — %s — %s", p.Frame, s.cause, v, p.Composite))
+			say(fmt.Sprintf("departure-ruled: %s — %s — %s", line, v, p.Composite))
 		}
 	}
 	return kept, lines
@@ -654,14 +655,15 @@ func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []v
 // rulings on departure groups, read from its clone.
 const vvmVerdictsFile = "departure-verdicts.txt"
 
-// vvmVerdicts is the clone's `<accept|defect|stale> <frame id> <cause>` lines
-// keyed `<frame id> <cause>`, the last line of a group winning; an absent
-// file is no verdicts, never nil, so every added group waits for one.
+// vvmVerdicts is the clone's `<accept|defect|stale> <frame id> <top>-<bottom>
+// <property>[,<property>…] <cause>` lines — a departure line's fields after
+// `# departure` — keyed by those fields, the last ruling of a line winning; an
+// absent file is no verdicts, never nil, so every added line waits for one.
 func vvmVerdicts(clone string) map[string]string {
 	out := map[string]string{}
 	b, _ := os.ReadFile(filepath.Join(clone, vvmVerdictsFile))
 	for _, raw := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(raw); len(f) >= 3 && slices.Contains([]string{"accept", "defect", "stale"}, f[0]) {
+		if f := strings.Fields(raw); len(f) >= 5 && slices.Contains([]string{"accept", "defect", "stale"}, f[0]) {
 			out[f[1]+" "+strings.Join(f[2:], " ")] = f[0]
 		}
 	}

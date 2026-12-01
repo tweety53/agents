@@ -77,23 +77,27 @@ func TestMeasureVetsAddedDepartureCauses(t *testing.T) {
 
 // TestMeasureHoldsDepartureGroupsForTheDesigner: with a design repo declared,
 // an added departure applies only once the clone's departure-verdicts.txt
-// rules its group (frame and cause) `accept`; with no verdict, or `defect` or
-// `stale`, it is printed and its rows stay flagged.
+// rules its exact line (frame, span, properties and cause) `accept`; with no
+// verdict, or `defect` or `stale`, it is printed and its rows stay flagged.
 func TestMeasureHoldsDepartureGroupsForTheDesigner(t *testing.T) {
 	t.Parallel()
 	for verdict, want := range map[string]string{
-		"":       "departure-unjudged: frame-a sample-data — ",
-		"defect": "departure-ruled: frame-a sample-data — defect — ",
-		"stale":  "departure-ruled: frame-a sample-data — stale — ",
-		"accept": "departure-accepted: frame-a sample-data — ",
+		"":       "departure-unjudged: frame-a 15-35 gap,gap_above,since_pair sample-data — ",
+		"defect": "departure-ruled: frame-a 15-35 gap,gap_above,since_pair sample-data — defect — ",
+		"stale":  "departure-ruled: frame-a 15-35 gap,gap_above,since_pair sample-data — stale — ",
+		"accept": "departure-accepted: frame-a 15-35 gap,gap_above,since_pair sample-data — ",
 	} {
 		f := vvmFixture(t, "a.png frame-a\n"+vetProps+"sample-data\n")
 		clone := filepath.Join(filepath.Dir(f.wt), "design")
 		guardtest.WriteFile(t, filepath.Join(f.wt, ".flow/project.md"),
 			"# project\n\n"+vvpSect(t, "| `mockups` | `design/frames` |\n| `design repo` | `"+clone+" git@example.com:design.git` |\n"))
-		body := "accept frame-b sample-data\naccept frame-a chrome AppHeader\n"
+		// A ruling binds its exact line: another frame's, another span's or
+		// another cause's accept leaves this one unjudged.
+		body := "accept frame-b 15-35 gap,gap_above,since_pair sample-data\n" +
+			"accept frame-a 10-35 gap,gap_above,since_pair sample-data\n" +
+			"accept frame-a 15-35 gap,gap_above,since_pair chrome AppHeader\n"
 		if verdict != "" {
-			body += verdict + " frame-a sample-data\n"
+			body += verdict + " frame-a 15-35 gap,gap_above,since_pair  sample-data\n"
 		}
 		guardtest.WriteFile(t, filepath.Join(clone, vvmVerdictsFile), body)
 		rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
