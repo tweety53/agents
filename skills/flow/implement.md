@@ -47,8 +47,8 @@ implementer, reviewer, slot or fix subagent launched first, by the wait of **Tur
 
 ### Dispatch sites — the parent's closed list
 
-These eleven rows are **every** Agent-tool dispatch the parent may make, across sections **1**,
-**2** and **4** below, `skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify-and-handoff.md` and
+These twelve rows are **every** Agent-tool dispatch the parent may make, across sections **1**,
+**2** and **4** below, `skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify-and-handoff.md`, `skills/flow/designer-brief.md`'s **Departure sign-off** and
 `skills/flow-contracts/pipeline.md`'s **Pipeline defects found mid-run**:
 
 | Site | Role | Key shape | Owning section |
@@ -60,6 +60,7 @@ These eleven rows are **every** Agent-tool dispatch the parent may make, across 
 | fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/fix.md`, step 2 |
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/fix.md`, step 4 |
 | drawing, one per undrawn state or copy a fix or automatic decision needs | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
+| departure sign-off, one per visual pass closing `NEXT: judge` with lines for the designer | `designer` | `designer-<k>` | `skills/flow/designer-brief.md`, **Departure sign-off** |
 | verifier, one per worktree, or one per batch of a batched pass | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
 | triage, one per `undecided` line of the test list's `VERDICT:` block | `general` | `triage-<n>` | section **4** below, **The parent runs the test list**, and `skills/flow/verify-and-handoff.md`, **Inline verify** |
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | `skills/flow/base-conflict.md` |
