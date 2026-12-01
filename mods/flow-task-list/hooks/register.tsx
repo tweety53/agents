@@ -247,7 +247,7 @@ export const band = (subs: Row[], pending: Row[], change: string | null = null, 
 const PHASE_KEYS: Record<Phase, string[]> = {
   'flow-plan': ['plan', 'kickoff', 'brainstorm', 'design-approval', 'create-artifacts', 'writing-plans', 'plan-review'],
   'flow-implement': [
-    'implement', 'review', 'load-context', 'isolate-workspace', 'sdd-tdd', 'document-fix', 'review-panel', 'verify',
+    'implement', 'review', 'load-context', 'isolate-workspace', 'sdd-tdd', 'document-fix', 'pipeline-fix', 'review-panel', 'verify',
     'visual-verify', 'stage-diff', 'run-instructions', 'write-in-progress',
   ],
   'flow-integrate': [

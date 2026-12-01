@@ -134,13 +134,13 @@ flowchart TD
 - **A dashboard of every run.** State, cost, time, reviewers and guard results for every change, in a
   local web page. [Dashboard](docs/dashboard.md)
 - **Self-review after every change.** Once a change lands, the pipeline reviews its own run: what
-  went wrong, what went well, and which instruction would have saved a fix round. Small fixes to the
-  tooling land by themselves. [Self-review](docs/self-review.md)
+  went wrong, what went well, and which instruction would have saved a fix round. It fixes nothing:
+  at most three high-impact findings wait for you to approve or decline. [Self-review](docs/self-review.md)
 - **A confidence estimate you can act on.** The plan check and each implementer say how sure they are;
   every estimate below 100% waits in a review queue. [Dashboard](docs/dashboard.md)
-- **The pipeline repairs itself mid-run.** A run that hits a defect in the flow tooling fixes it,
-  tests it and carries on instead of stopping to ask.
-  [Self-review](docs/self-review.md#fixes-made-mid-run)
+- **A run never patches its own tooling.** A run blocked by a defect in the flow tooling stops and
+  reports `BLOCKED`; the fix is a change of its own.
+  [Self-review](docs/self-review.md#defects-in-the-flow-tooling-found-mid-run)
 - **A conversational mode.** `/flow-interactive` takes a stream of requests; each is implemented,
   checked, reviewed and landed on its own by one subagent in its own worktree, up to three at once.
   [/flow-interactive](docs/flow-interactive.md)
@@ -251,7 +251,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `flow.verify` | Verify: workspace isolation, lint and test |
 | `flow.land` | Land |
 | `flow.self-review` | Run the self-review pass (run 1) |
-| `flow.pipeline-fix` | Pipeline fix — a fix to the flow tooling a run makes |
 | `flow.cleanup` | Cleanup (run 2) ▸ |
 | `plan.session` | Plan session — the retired planning command's research up to a capture's kickoff |
 

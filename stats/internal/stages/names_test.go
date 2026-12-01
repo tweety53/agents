@@ -204,7 +204,7 @@ func TestNoDocumentedStageNameIsImplausiblyLong(t *testing.T) {
 // TestRetiredStageKeyIsRejected pins that the pre-phase keys take no new
 // mark: the seven phase marks replaced them, and each maps through Retired.
 func TestRetiredStageKeyIsRejected(t *testing.T) {
-	for _, key := range []string{"flow.sdd-tdd", "flow.run-instructions", "flow.write-finished", "flow.document-fix", "flow.visual-verify"} {
+	for _, key := range []string{"flow.sdd-tdd", "flow.run-instructions", "flow.write-finished", "flow.document-fix", "flow.visual-verify", "flow.pipeline-fix"} {
 		if err := stages.Validate(stages.Flow, key); err == nil {
 			t.Errorf("Validate(/flow, %s): got nil, want a rejection", key)
 		}

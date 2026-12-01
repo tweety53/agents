@@ -11,7 +11,7 @@ func TestAutoStageForSevenMarks(t *testing.T) {
 		"verify-1":            "flow.verify",
 		"visual-verify-1":     "flow.verify",
 		"self-review-plan":    "flow.self-review",
-		"pipeline-fix-1-plan": "flow.pipeline-fix",
+		"pipeline-fix-1-plan": "flow.implement",
 		"task-3-implementer":  "flow.implement",
 		"something-unknown":   "flow.implement",
 	} {

@@ -74,7 +74,6 @@ var Table = []Stage{
 	{Key: "flow.verify", Name: "Verify: workspace isolation, lint and test", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	{Key: "flow.pipeline-fix", Name: "Pipeline fix — a fix to the flow tooling a run makes", Commands: []Command{Flow, FlowFast}},
 	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	// /flow-plan -- plan.session is its own stage: the research session up to
 	// a capture's kickoff, recorded so its cost joins the change it seeds. A
@@ -94,6 +93,7 @@ var Retired = map[string]string{
 	"flow.writing-plans":         "flow.plan",
 	"flow.decide":                "flow.plan",
 	"flow.load-context":          "flow.implement",
+	"flow.pipeline-fix":          "flow.implement",
 	"flow.isolate-workspace":     "flow.implement",
 	"flow.document-fix":          "flow.implement",
 	"flow.sdd-tdd":               "flow.implement",

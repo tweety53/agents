@@ -636,8 +636,6 @@ func autoStageFor(key string) string {
 	switch {
 	case strings.HasPrefix(key, "self-review-"):
 		return "flow.self-review"
-	case strings.HasPrefix(key, "pipeline-fix-"):
-		return "flow.pipeline-fix"
 	case strings.HasPrefix(key, "panel-"), strings.HasPrefix(key, "full-suite-fix-"),
 		strings.HasPrefix(key, "fix-") && strings.HasSuffix(key, "-review"):
 		return "flow.review"

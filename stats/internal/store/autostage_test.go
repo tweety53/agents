@@ -46,7 +46,7 @@ func TestRecordDispatchOpensAutoStageRun(t *testing.T) {
 	ctx := context.Background()
 	for key, stage := range map[string]string{
 		"self-review-kan-1-review-2": "flow.self-review",
-		"pipeline-fix-3-plan":        "flow.pipeline-fix",
+		"pipeline-fix-3-plan":        "flow.implement",
 		"task-6-implementer":         "flow.implement",
 		"panel-2-principles":         "flow.review",
 		"full-suite-fix-1":           "flow.review",

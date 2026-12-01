@@ -7,7 +7,6 @@ const LABELS: Record<string, string> = {
   "plan.session": "Planning session",
   "flow.plan": "Planning the change",
   "flow.implement": "Implementing",
-  "flow.pipeline-fix": "Pipeline fix",
   "flow.review": "Reviewing",
   "flow.verify": "Verifying",
   "flow.land": "Landing the change",

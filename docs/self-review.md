@@ -18,10 +18,10 @@ empty:
 
 What happens to a finding:
 
-- **A problem with a small fix is fixed and landed without asking.**
-- **A big one**, a fix touching 60 or more files, is not fixed in the pass; it is suggested.
-- **The other six angles are suggested, never applied**: you approve or decline each on the
-  dashboard's Self-review view. Only Critical and Important findings are suggested.
+- **The pass fixes and lands nothing.** It is read-only: no worktree, no branch, no fixer.
+- **At most three findings are suggested**, the highest-ranked Critical or Important ones from any
+  angle; you approve or decline each on the dashboard's Self-review view and plan any task yourself.
+  Every other finding is recorded as noted.
 - **A new or extended guard, check or hook is never built by the pass**; it is suggested.
 
 The Simplify and Cut angles start from `flow-guard prune-candidates`: guards that never ran or

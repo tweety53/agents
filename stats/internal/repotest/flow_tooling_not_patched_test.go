@@ -15,9 +15,9 @@ import (
 func TestFlowToolingIsNeverPatchedMidRun(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	for rel, body := range readTree(t, root, []string{"skills", "docs", "CLAUDE.md", "templates", ".flow"}, ".md") {
+	for rel, body := range readTree(t, root, []string{"skills", "docs", "CLAUDE.md", "README.md", "templates", ".flow"}, ".md") {
 		text := strings.Join(strings.Fields(body), " ")
-		for _, banned := range []string{"pipeline-defects.md", "flow-guard pipeline-fix", "Pipeline defects found mid-run", "flow-guard check-loop-dispatch"} {
+		for _, banned := range []string{"pipeline-defects.md", "flow-guard pipeline-fix", "Pipeline defects found mid-run", "flow-guard check-loop-dispatch", "repairs itself mid-run", "fixes-made-mid-run", "land by themselves", "landed without asking"} {
 			if strings.Contains(text, banned) {
 				t.Errorf("%s still names %q", rel, banned)
 			}
