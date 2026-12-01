@@ -131,7 +131,7 @@ Every auto-resolution:
 ### What still stops
 
 These are asked, or stop with `## Question`, exactly as their call sites state — and nothing else
-past planning is (**Work end to end — stop only to plan or to test by hand**,
+past planning is (**Work end to end**,
 `rules/global.mdc`):
 
 - **Planning.** Brainstorm and design questions, the convergence-and-approval confirm, the plan
@@ -149,11 +149,11 @@ past planning is (**Work end to end — stop only to plan or to test by hand**,
   handback that carries no options. A guard's exit 2, a failing command or tool, a stack that will
   not start, a missing sidecar or config the run can derive from its inputs and an environment
   fault the run's own commands can repair are not this bullet: they
-  are cured in the run (**Fewest operator actions**, `skills/flow-contracts/pipeline.md`). Nor is
-  the flow tooling itself: a guard, script, skill or contract of the `agents` repository that blocks
-  the run — two guards that contradict, a check that refuses correct work — is fixed in an `agents`
-  worktree with a test that fails without the fix, pushed to `main`, and the run continues; that push
-  is not asked (`rules/global.mdc`). Nor is a permission classifier that blocks a
+  are cured in the run (**Fewest operator actions**, `skills/flow-contracts/pipeline.md`). The flow
+  tooling itself is: a guard, script, hook, skill or contract of the `agents` repository that blocks
+  the run — two guards that contradict, a check that refuses correct work — is never patched
+  mid-run; the run stops and reports `BLOCKED` to the human (**Work end to end**,
+  `rules/global.mdc`). Not this bullet: a permission classifier that blocks a
   subagent's edit: where the edit is legitimate — local, reversible, derived from real
   measurements — the parent makes it itself.
 - **Outward-facing or irreversible actions.** Push, merge, opening a PR, deleting, and

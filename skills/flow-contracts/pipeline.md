@@ -132,7 +132,7 @@ defects to fix, in the project's dev tooling or in `<agents repo>`
 takes. Where a phase file says such a failure stops the run, asks, or ends its turn — and where a
 prompt's recommended option is itself a stop — the stop holds only for a cause out of the run's
 reach (**What still stops**, `skills/flow-contracts/operator-prompts-auto-resolution.md`);
-otherwise this paragraph wins, as **Work end to end — stop only to plan or to test by hand**
+otherwise this paragraph wins, as **Work end to end**
 (`rules/global.mdc`) requires.
 
 **A turn ends only at a gate, a block, or the run's final handoff.** Between any two steps of a

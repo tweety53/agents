@@ -263,7 +263,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 | Path | Holds |
 |------|-------|
 | `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
-| `commands-claude/` | Slash-command wrappers for `/flow`, `/flow-interactive` and `/flow-plan`. Required: without them `/flow` is an unknown command |
+| `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive` (`/flow-plan` is its skill's own). Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
