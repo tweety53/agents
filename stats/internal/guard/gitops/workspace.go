@@ -50,7 +50,7 @@ import (
 // dropdb client -- one mechanism for both commands.
 //
 // A workspace database is named flow_<id_underscored> (every "-" in the id
-// replaced by "_"), per skills/flow-contracts/workspace-isolation.md's
+// replaced by "_"), per skills/flow-contracts/workspace.md's
 // "What the id derives". <id> is validated against that section's own
 // output alphabet ([a-z0-9-]) before it is ever interpolated into SQL or a
 // database name.

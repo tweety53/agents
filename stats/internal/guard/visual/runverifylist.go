@@ -1,7 +1,7 @@
 // runverifylist.go is run-verify-list.sh ported to Go (KAN-1020).
 //
 // run-verify-list.sh — run one of a project's verify lists the way **Inline
-// verify** (skills/flow/verify-and-handoff.md) prescribes, and print its
+// verify** (skills/flow/verify.md) prescribes, and print its
 // `## Report` lines, so no run hand-builds the runner (the
 // self-review-backlog-flow-6 self-review pass found the parent writing one
 // per run, its stdin detach patched in on a second call).
@@ -344,7 +344,7 @@ import (
 // scripts/run-verify-list.sh shim (KAN-1058).
 //
 // flow-guard run-verify-list — run one of a project's verify lists the way **Inline
-// verify** (skills/flow/verify-and-handoff.md) prescribes, and print its
+// verify** (skills/flow/verify.md) prescribes, and print its
 // `## Report` lines.
 //
 // Usage: flow-guard run-verify-list <worktree> lint|test|visual [<change> <key> <session-token> <model> <effort> [<canonical-worktree>]]
@@ -1217,7 +1217,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		key, token, model, effort := args[3], args[4], args[5], args[6]
 		runKey = key
 		if !verifyKeyOK(env, abs(args[0]), key, change, abs(wt)) {
-			fmt.Fprintf(stderr, "run-verify-list: key %q does not fold to verify-<repository name>, or to bare verify when the change has one worktree (skills/flow/verify-and-handoff.md, **Recording.**): a change spanning several worktrees requires the -<repository name> suffix — no command ran\n", key)
+			fmt.Fprintf(stderr, "run-verify-list: key %q does not fold to verify-<repository name>, or to bare verify when the change has one worktree (skills/flow/verify.md, **Recording.**): a change spanning several worktrees requires the -<repository name> suffix — no command ran\n", key)
 			core.Reason(env, "key-does-not-fold")
 			return 2
 		}
@@ -1789,7 +1789,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 	}
 	// Lint and test share one dispatch key, run at once, and the later
-	// group's end overwrites the row (skills/flow/verify-and-handoff.md,
+	// group's end overwrites the row (skills/flow/verify.md,
 	// Recording): each group marks its own failure, clears its own mark when
 	// green, and ends blocked while any group's mark stands. The ends run
 	// under one lock, held through the record, so whichever group ends last

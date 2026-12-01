@@ -30,7 +30,7 @@ Jira key for a new change, or fix instructions at `IN_PROGRESS`; anything else i
 | `FINISHED` | — | wrong-state handoff |
 
 **Integrate starts only from a fresh bare `/flow` (or `/flow <name>`), or from the continuation
-**Write `IN_PROGRESS`** (`skills/flow/verify-and-handoff.md`) makes when no open question is left.**
+**Write `IN_PROGRESS`** (`skills/flow/verify.md`) makes when no open question is left.**
 "Merge and push" said inside a running turn is conversation, never a re-invocation: name the bare
 command and stop.
 
@@ -64,9 +64,9 @@ One key per phase; a fix round re-runs its phase under the same key.
 | Mark | Begins | Ends | Retired keys it covers |
 |------|--------|------|------------------------|
 | `flow.plan` | `skills/flow/plan.md`, at kickoff | the plan gate | `flow.kickoff`, `flow.brainstorm`, `flow.create-artifacts`, `flow.writing-plans`, `flow.decide`, `flow.design-approval`, `flow.plan-review` |
-| `flow.implement` | `skills/flow/implement.md` (also `cross-repo-worktrees.md`, `fix.md` re-runs) | the last task closed | `flow.load-context`, `flow.isolate-workspace`, `flow.sdd-tdd`, `flow.document-fix`, `flow.pipeline-fix` |
+| `flow.implement` | `skills/flow/implement.md` (also a fix run's re-run, `verify.md`) | the last task closed | `flow.load-context`, `flow.isolate-workspace`, `flow.sdd-tdd`, `flow.document-fix`, `flow.pipeline-fix` |
 | `flow.review` | `skills/flow/review-panel.md` | the last fix round | `flow.review-panel` |
-| `flow.verify` | `skills/flow/verify-and-handoff.md`, at the lint/test list (visual verify runs inside it) | `IN_PROGRESS` written | `flow.visual-verify`, `flow.stage-diff`, `flow.run-instructions`, `flow.write-in-progress` |
+| `flow.verify` | `skills/flow/verify.md`, at the lint/test list (visual verify runs inside it) | `IN_PROGRESS` written | `flow.visual-verify`, `flow.stage-diff`, `flow.run-instructions`, `flow.write-in-progress` |
 | `flow.land` | `flow-guard integrate-change`, through `skills/flow/integrate.md` | the landing route done | `flow.preflight`, `flow.unfinished-work-gate`, `flow.landing-question`, `flow.preserve-sessions`, `flow.commit-two`, `flow.landing-routes`, `flow.commit-archive` |
 | `flow.self-review` | `flow-guard integrate-change`, after land | the self-review pass closed | none |
 | `flow.cleanup` | `flow-guard integrate-change`, through `skills/flow/cleanup.md` | `FINISHED` written | `flow.verify-merge`, `flow.write-finished`, `flow.refresh-main-checkout`, `flow.verify-cleanup` |
@@ -187,7 +187,7 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## default landing route` | Optional. `pull request`, `merge and push` or `manual` — integrate's recommended landing; absent or unmatched: `pull request`. |
 | `## handoff` | Optional. `required` or `none`; read by `/flow-interactive` alone — `required` ends the session before it starts. |
 | `## decisions` | Optional. `recommended` widens auto-resolution to planning (**Auto-resolution**). |
-| `## workspace isolation` | Optional. Per-worktree resources (`project-configuration-isolation.md`, `workspace-isolation.md`). Absent: not isolated. |
+| `## workspace isolation` | Optional. Per-worktree resources (`project-configuration-isolation.md`, `workspace.md`). Absent: not isolated. |
 | `## visual verification` | Optional. UI paths, capture and verify commands (`project-configuration-visual.md`). Absent: the visual stage is not configured. |
 | `## security paths` | Optional. Comma-separated globs; a matching `**Files:**` or diff path adds the `security` review slot. |
 | `## panel diff exclude` | Optional. A fenced list of pathspecs left out of the panel diff. |
@@ -240,7 +240,7 @@ self-review; a prose "should I …?" is an ask too, and a child's recommended op
 parent. `## decisions: recommended` extends this to planning.
 
 A blocked verify is never turned into questions; the run takes the fix procedure
-(`skills/flow/fix.md`) in the same turn:
+(`skills/flow/verify.md`) in the same turn:
 
 - **A failure this branch introduced**: fix the branch, smallest change.
 - **A failure already on the base**: **The sweep** (`skills/flow-contracts/known-bugs.md`); a feature
@@ -268,5 +268,5 @@ the same subject arising again, outside a fix, re-review or re-verify round, is 
   failing project command or environment is not: it is cured in the run.
 - **Outward-facing or irreversible actions** — push, merge, opening a PR, deleting, every Jira
   write. Not asked: creating a missing `--base` from the default branch's tip, the fast-forward base
-  sync of `flow-guard sync-base-behind` and its conflict resolution (`skills/flow/base-conflict.md`),
+  sync of `flow-guard sync-base-behind` and its conflict resolution (`skills/flow/implement.md`),
   and the self-review pass's filing of new issues.

@@ -1,349 +1,216 @@
 # Implement (SDD + TDD)
 
-Loaded by `skills/flow/SKILL.md` once planning artifacts exist — entered from
-`skills/flow/plan.md` on a resumed `STARTED` run whose
-plan is already ready, or on a fix run at `IN_PROGRESS`.
-
-| Step | Skill | When |
-|------|-------|------|
-| **2** | resume the workspace created at kickoff, stated in **2. Isolate the workspace** below | Before the first code change, every run |
-| **3** | **superpowers:writing-plans** | Validate the plan; repair `tasks.md` if it is not apply-ready |
-| **4** | **superpowers:subagent-driven-development** | Execute the remaining tasks |
-| **5** | **superpowers:test-driven-development** | Every implementer dispatch, every task |
-| **6** | the review panel | The final whole-branch panel |
-| **7** | **superpowers:systematic-debugging** | An unexpected test failure during implementation, or a review-panel finding confirmed as a real defect |
-| **8** | **superpowers:verification-before-completion** | Evidence before claiming done |
-
-**Never** invoke `finishing-a-development-branch`. Integration is `skills/flow/integrate.md`'s job.
-
-**The phase in order.** Each step is stated in the section it names; this list only orders them.
+Loaded by `skills/flow/SKILL.md` once planning artifacts exist — from `skills/flow/plan.md` on a
+resumed `STARTED` run whose plan is ready, or on a fix run at `IN_PROGRESS`. Skills in force:
+superpowers:writing-plans to repair a plan that is not apply-ready,
+superpowers:subagent-driven-development to execute, superpowers:test-driven-development in every
+implementer, superpowers:systematic-debugging on an unexpected failure or a confirmed finding,
+superpowers:verification-before-completion before claiming done. **Never** invoke
+`finishing-a-development-branch`; integration is `skills/flow/integrate.md`'s.
 
 | Step | Action | Next |
 |---|---|---|
 | 1 | `flow-guard implement-change prepare` (**1. Load context and validate the plan**) | `NEXT: execute` → 2; `NEXT: review-panel` → `skills/flow/review-panel.md`; `STOP:` → its handoff |
 | 2 | Resume and record the worktrees, resolve `## apps` (**2. Isolate the workspace**) | 3 |
-| 3 | Load `fix.md` on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
+| 3 | Follow **The fix loop** (`verify.md`) on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
 | 4 | Launch the next group's implementer, wait with `await-rows` (**4. Execute (SDD + TDD)**) | 5 |
-| 5 | Close each returned group with `flow-guard close-task` (**A group boundary is one `ENDED`, one Bash call and one launch message.**) | groups left → 4; else 6 |
-| 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md`, the test list beside its pass 1, or before it when the list carries its visual tail (**The parent runs the test list**) |
+| 5 | Close the returned group with `flow-guard close-task` (**A group boundary**) | groups left → 4; else 6 |
+| 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md` |
 
 ## The parent orchestrates directly
 
-Sections **1**, **2** and **4** below, `skills/flow/review-panel.md` and
-`skills/flow/verify-and-handoff.md` are **the parent's own work** — no resumed subagent runs
-`flow.implement` through `flow.verify` on its behalf; the running session does it
-itself. Every "you" in those files addresses the parent. On a fix run,
-the parent resolves the worktree from the change record's `worktrees` map and continues at
-`skills/flow/fix.md` (section **3** below) on the same session.
+Sections **1**, **2** and **4**, `skills/flow/review-panel.md` and `skills/flow/verify.md` are **the
+parent's own work** — no subagent runs `flow.implement` through `flow.verify` on its behalf. Every
+"you" in them is the parent. A fix run resolves its worktrees from the change record's `worktrees`
+map and continues at **The fix loop** (`skills/flow/verify.md`). Read
+`<abs-worktree>/.superpowers/sdd/decision.json` for the decided `panel` (**Plan check**,
+`skills/flow/plan.md`) and the `groups` section **4** dispatches by.
 
-Read the decision JSON
-(`<abs-worktree>/.superpowers/sdd/decision.json`) for the decided `panel` — per **Plan check** (`skills/flow/plan.md`) — and for the recorded
-`groups` field, which section **4** below
-dispatches by.
-
-**Never report a stage boundary or ask the operator with a child in flight** — wait for every
-implementer, reviewer, slot or fix subagent launched first, by the wait of **Turn discipline**
-(below).
+**Never report a stage boundary or ask the operator with a child in flight** — wait for every child
+first (**Turn discipline**).
 
 ### Dispatch sites — the parent's closed list
 
-These eleven rows are **every** Agent-tool dispatch the parent may make, across sections **1**,
-**2** and **4** below, `skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify-and-handoff.md` and `skills/flow/visual-verify.md`'s **Departure sign-off**:
+These rows are **every** Agent-tool dispatch the parent may make across this file,
+`skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify.md` and
+`skills/flow/visual-verify.md`:
 
 | Site | Role | Key shape | Owning section |
 |---|---|---|---|
-| implementer, one per group; a fixer per fix | `implementer`; a fixer the role whose pair **Every fix is a fresh one-shot** names | `task-<ids>-implementer`, ids `+`-joined in plan order; a fixer's `task-<n>-implementer-recommit-<k>` or `full-suite-fix-<n>`; a resumed implementer's `task-<n>-implementer-resume-<k>` (**The immediate re-commit**, below) | section **4** below, **Every fix is a fresh one-shot** |
-| panel reviewer, one per decided `panel` slot | `panel-reviewer` on pass 1; `panel-rerun` for a re-run | `panel-<round>-<slot>` | `skills/flow/review-panel.md`, **One dispatch per slot** |
-| panel-fix, one per chunk of at most 10 findings | `panel-fix` | `panel-fix-<round>[-<chunk>]` | `skills/flow/review-panel.md`, the fix step |
+| implementer, one per group; a fixer per fix | `implementer`; a fixer the role **Every fix is a fresh one-shot** names | `task-<ids>-implementer`, ids `+`-joined in plan order; `task-<n>-implementer-recommit-<k>`; `full-suite-fix-<n>`; `task-<n>-implementer-resume-<k>` | section **4**, **Every fix is a fresh one-shot** |
+| panel reviewer, one per decided slot | `panel-reviewer` on pass 1; `panel-rerun` on a re-run | `panel-<round>-<slot>` | `skills/flow/review-panel.md`, **One dispatch per slot** |
+| panel-fix, one per chunk of at most 10 findings | `panel-fix` | `panel-fix-<round>[-<chunk>]` | `skills/flow/review-panel.md` |
 | minor fix, one per round that raised only Minors | `minor-fix` | `panel-<round>-minor-fix` | `skills/flow/review-panel.md`, **Panel re-runs** |
-| fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/fix.md`, step 2 |
-| fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/fix.md`, step 4 |
-| drawing, one per undrawn state or copy a fix or automatic decision needs | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
-| departure sign-off, one per visual pass closing `NEXT: judge` with lines for the designer | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
-| verifier, one per worktree, or one per batch of a batched pass | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
-| triage, one per `undecided` line of the test list's `VERDICT:` block | `general` | `triage-<n>` | section **4** below, **The parent runs the test list**, and `skills/flow/verify-and-handoff.md`, **Inline verify** |
-| base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | `skills/flow/base-conflict.md` |
+| fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/verify.md`, **The fix loop** step 2 |
+| fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/verify.md`, **The fix loop** step 4 |
+| drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
+| departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
+| verifier, one per worktree or batch | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
+| triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the test list** |
+| base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
-**Every dispatch's prompt carries its Role line** — `Role: <role id>`, a line of its own, the id
-the **Role** column names — and runs on a pair that role's rows of **Allowed pairs**
-(`skills/flow-contracts/model-policy.md`) admit.
-
-**Everything else in those sections is the parent's own Bash and Read work, never
-delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`,
-`flow-guard prepare-workspace`, `## lint`, `## test`, every `flow record` and `flow stage` call,
-worktree add and remove, every report read and every diff walk. Not to a "verify" reader, a
-"re-verify" agent, a helper, a background task, or a subagent under any
-other name. A call that names
-no row above is not made.
-
-**No row is ever a fork.** No `/flow*` phase, and no loop a phase or the self-review runs,
-dispatches `subagent_type: "fork"`: every flow dispatch is a fresh agent whose prompt carries what
-it needs — paths to the run's artifacts, reports and records — never the parent's context, and
+**Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
+a pair that role's **Allowed pairs** (`skills/flow-contracts/model-policy.md`) admit, picked by
+`flow-guard pair-judge <role>`. **Everything else is the parent's own Bash and Read work, never
+delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`, `flow-guard
+prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
+remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
+fork**: every dispatch is a fresh agent whose prompt carries paths, never the parent's context;
 `flow-guard hook dispatch-tracker` denies a fork in a flow session.
 
-**Every dispatch's Agent-tool `description` names what it carries, in the operator's status-line
-shape.** A dispatch carrying plan tasks — an implementer — names them
-by plan id over the plan's task count, then a few words in parentheses: `Task 3/22 (port guard)`
-for one task, `Tasks 3+4+7/22 (port guards)` for a group, its ids in the order its key lists them. Every other row is its key and a few
-words, with no parentheses: `panel-1-primary correctness review`. The `flow-task-list` mod
-(`mods/flow-task-list/`) reads that prefix to number its row. The daemon stamps a launch onto the
-row its description's first word names. The `Role:` line is the **Role** column's id above.
+**The Agent-tool `description`** of an implementer is `Task 3/22 (port guard)` or `Tasks 3+4+7/22
+(port guards)`, ids in key order; any other row is its key and a few words, `panel-1-primary
+correctness review`. The `flow-task-list` mod and the daemon read that first word.
 
-**The hook writes the row's begin.** On a flow dispatch with no open row for its key,
-`flow-guard hook dispatch-tracker` runs `flow record dispatch begin` itself once its other checks
-pass — the key from the prompt's `Key:` line, else the description's first word; the role from the
-prompt's `Role:` line; the model and effort from the Agent call; the change from
-the session's latest stage run that is not a loop's own (`self-review-…`); the
-session token the dispatcher's (**Stage marks**, `skills/flow-contracts/core.md`). The parent runs no `begin` of its own for such a row. A row
-whose begin needs a flag the Agent call cannot carry — an
-operator-asked row's `-request` — is still begun by its own
-site, and the hook then finds it open and writes nothing.
+**The hooks write the row's begin and end.** On a flow dispatch with no open row for its key,
+`flow-guard hook dispatch-tracker` begins it — key from the prompt's `Key:` line, role from its
+`Role:` line, model and effort from the Agent call — and ends it `completed` when the subagent
+stops, with the commit off its final message. A row needing a flag the Agent call cannot carry
+(`-request`, `-outcome blocked -cause …`) is begun or ended by its own site. A row recorded by hand
+carries no `-agent-id` (the daemon stamps it) and no `-session-token`; `-key` is unique within the
+session token, a `for` loop expanding only `$k`, `${k}` or a `#`/`%` strip of it. `-model` is the
+model actually given, `subagent_type` `flow-<effort>` with that model passed as the Agent tool's
+`model`; an unreadable model records `unknown (agent-defined)`, never a guess. **A record write
+against an unreachable store stops the run** (**An unreachable flowd stops the run**,
+`skills/flow-contracts/core.md`).
 
-**The hook writes the row's end too.** When a subagent stops, `flow-guard hook dispatch-tracker` ends
-the row its prompt's `Key:` line names — `completed`, with the commit read off the agent's final
-message (the hook's header is canonical) — so the parent runs no `end` for such a row. A row whose end needs what the final message cannot carry — `-outcome
-blocked -cause …` — is ended by its own site.
+**Every dispatch is one-shot — a finished child is never resumed**, but for **The immediate
+re-commit**: when `flow-guard close-task` exits 1 on a group whose implementer stopped under five
+minutes ago, begin
+`flow record dispatch begin -C <worktree> -key task-<n>-implementer-resume-<k> -role implementer -agent-id <its agent id> -model <its model> -effort <its effort>`,
+send the `SendMessage` — first line `Key: task-<n>-implementer-resume-<k>` at column 0, then the
+guard's lines as `FIX INPUT:` — and wait with `await-rows`. A second exit 1, or an older
+implementer, goes to the fresh re-commit fixer.
 
-**Every dispatch is one-shot — a finished child is never resumed.**
-The parent never sends a `SendMessage` to a child that has written its report, but for
-**The immediate re-commit** (below). Whatever a
-finished child's work still needs — a guard refusal, a reviewer's `fix`, a
-full-suite failure — goes to a fresh fixer (**Every fix is a fresh one-shot**, below); a re-review
-is a fresh dispatch.
+**NO DELEGATION.** Every leaf reads the NO DELEGATION paragraph of `skills/flow/worker-brief.md`,
+and the `flow-<effort>` agents (`agents/flow-low.md`, `agents/flow-medium.md`,
+`agents/flow-high.md`, each carrying `effort:` and no `model:`) carry a `tools:` allowlist without
+`Agent`, so nothing exists below these rows.
 
-**The immediate re-commit.** When `flow-guard close-task` exits 1 on a group whose implementer
-stopped under five minutes ago — inside its prompt cache — the parent resumes that implementer
-once instead of launching the re-commit fixer. It begins the resume's row, then sends the
-`SendMessage`, then waits on the key with `await-rows`:
-
-```bash
-flow record dispatch begin -C <worktree> -key task-<n>-implementer-resume-<k> -role implementer -agent-id <the implementer's agent id> -model <its model> -effort <its effort>
-```
-
-The message's first line is `Key: task-<n>-implementer-resume-<k>` at column 0, its next the
-`FIX INPUT:` line the re-commit fixer would carry — the guard's printed lines. The resumed child's
-stop ends that row: `flow-guard hook dispatch-tracker` reads the last `Key:` line the transcript
-carries, and the harvester credits the resume's turns to that row by agent id and window. A
-second exit 1 on the same task, or an implementer that stopped five minutes ago or more, goes to
-the fresh re-commit fixer (**Every fix is a fresh one-shot**, below).
-
-Every row's own prompt or brief carries the NO DELEGATION paragraph (`skills/flow/implementer-brief.md`,
-`skills/flow/review-panel.md`, `skills/flow/visual-verify.md`, `skills/flow-contracts/core.md`) — a leaf never dispatches, so
-nothing exists below these rows.
-**The `flow-<effort>` family (`agents/flow-low.md`, `agents/flow-medium.md`, `agents/flow-high.md`
-— three definitions, one per effort, each carrying `effort:` and no
-`model:`) carries a `tools:` allowlist that omits
-`Agent`** — the NO DELEGATION paragraph is backed by a capability the dispatched agent
-structurally does not have, not by prompt text alone. This covers the panel reviewer
-and panel-fix rows. Every row takes the effort its role's pair names.
-
-**The return.** Once `await-rows` reports a dispatch's key `ENDED` (**Turn discipline**), read its verdict from its final
-message and continue to the next stage.
-
+**The return.** Once `await-rows` reports a key `ENDED`, read its verdict from its final message.
 **A dispatch whose agent dies is ended `aborted` by the hook, reported, and not retried**: print
-`/flow <name>` for the operator — a re-run resumes from whatever was left (checkbox state, the
-change record's worktrees, findings in the store) through this file's own re-entry rules.
+`/flow <name>` — a re-run resumes from the checkboxes, the record's worktrees and the stored
+findings.
 
 ## 1. Load context and validate the plan
-
-**Run the driver, then follow its closing line:**
 
 ```bash
 flow-guard implement-change prepare <main-checkout> <name>
 ```
 
-Its header (`stats/internal/guard/integrate/implementchange.go`) is canonical for every step it runs — the
-`flow.implement` `begin` mark, the resolved worktree set, `spectre validate`, the base check,
-the workspace id, and `spectre list --json`'s count — and for its `NEXT:` and `STOP:` lines.
-`NEXT: execute` continues below; `NEXT: review-panel` is the every-task-checked case below.
+Its header (`stats/internal/guard/integrate/implementchange.go`) is canonical for every step it
+runs — the `flow.implement` `begin` mark, the resolved worktree set, `spectre validate`, the base
+check, the workspace id, the task count — and for its `NEXT:` and `STOP:` lines. `STOP: validate`
+names findings in this change's artifacts: repair them before any code, then run it again. `no such
+change "<name>"`: stop and suggest `/flow <name>`. `STOP: no-plan`: resume at `skills/flow/plan.md`.
+`NEXT: review-panel` (every task checked) continues into `skills/flow/review-panel.md`, then
+`skills/flow/verify.md` — never straight to integrate. `STOP: base-sync` is **Base conflict**.
 
-Exit `0` from `validate` is the only exit that proceeds. Exit `1` names findings in this change's
-own artifacts — most often a step checkbox left at column 0 — and each is repaired here, before any
-code is touched (`STOP: validate`; then run the driver again). Exit `2` is a usage or IO error, and `no such change "<name>"` is the one worth
-naming: nothing has been proposed under that name, so stop and suggest `/flow <name>`.
+Read `<changeRoot>/proposal.md`, `tasks.md` and, when present, `design.md` (**A change's
+directory**, `skills/flow-contracts/core.md`). Repair a `tasks.md` below writing-plans quality with
+superpowers:writing-plans before touching code. Extract `design.md`'s **Global constraints**
+verbatim for the reviewers.
 
-**The change root is the change's directory** (**A change's directory**,
-`skills/flow-contracts/core.md`). Read:
+### Base conflict
 
-- `<changeRoot>/proposal.md` — what and why
-- `<changeRoot>/tasks.md` — the plan
-- `<changeRoot>/design.md` — how, when the change carries one
+**Every recorded base is compared with the branch it tracks before task 1 runs** — the driver's
+`flow-guard check-base-behind`, and on its exit 1 `flow-guard sync-base-behind`, which merges the
+tracked branch into the base, pushes it and syncs the worktree; never a raw `git push`. A conflict
+is resolved by the run, unasked, never handed to the operator. On `STOP: base-sync` read the lines
+above it:
 
-**Every recorded base is compared with the branch it tracks before task 1 runs** — by the driver,
-`flow-guard check-base-behind` and on its exit 1 `flow-guard sync-base-behind`, which merges the
-tracked branch into the base, pushes the base, fetches and syncs the worktree onto it; never a raw
-`git push`. **Load `skills/flow/base-conflict.md` only when** the driver prints `STOP: base-sync`: a
-conflict is resolved by the run, never handed to the operator; `BASE-BEHIND-UNKNOWN:` is named in
-the handoff and the run continues.
+- **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take the **Conflict** bullet of **Sync the
+  branch onto the base** (`skills/flow/sync-onto-base.md`), then run the driver again.
+- **`BASE-CONFLICT: <wt> — …`** — dispatch one agent per conflicting repository, `Role: minor-fix`,
+  `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix`, carrying the baseline
+  pointer and these steps: `git fetch origin`; add a detached worktree of `origin/<base>` named
+  `base-sync-<name>` in that repository's worktrees directory (never a main checkout or the change
+  branch); `git merge --no-edit origin/<tracked>`, resolving every path so it keeps both sides —
+  never `-X ours`/`-X theirs`; run `## lint` and the targeted + smoke tests the merge touched, fixing
+  what it broke; `git push origin HEAD:refs/heads/<base>`, fast-forward only, never `--force`
+  (fetch, merge and repeat when `<base>` moved); remove the worktree; report the pushed sha and each
+  conflicted file with what its resolution kept. It reports `BLOCKED`, pushing nothing, only where
+  both sides cannot ship, the run cannot be made green, or the push is refused — that alone stops
+  the run. Then, for that worktree, `git fetch origin` and `flow-guard sync-onto-base <wt>
+  origin/<base> <git merge-base HEAD origin/<base>>`, and run the driver again.
+- **Anything else** (exit 2, a refused push) — name its stderr in the handoff and stop.
 
-**Whether there is anything left to implement is read off the task checkboxes**, the driver's
-`TASKS: <done>/<total>`.
-
-- `total == 0` → no plan spectre can read (`STOP: no-plan`): stop, resume at `skills/flow/plan.md`.
-- `total > 0` and `done == total` → every task is already checked: the driver closes this stage
-  (`NEXT: review-panel`); continue into `skills/flow/review-panel.md`, then
-  `skills/flow/verify-and-handoff.md` — never straight to integrate.
-
-Confirm `tasks.md` meets writing-plans quality; if it does not, invoke **superpowers:writing-plans**
-to repair it before touching code.
-
-Extract the **Global constraints** verbatim from `design.md` for the reviewers.
+`BASE-BEHIND-UNKNOWN:` is named in the handoff and the run continues. The handoff names the
+conflicted files and what each resolution kept.
 
 ## 2. Isolate the workspace
 
-Resume `<project>-worktrees/<name>`, created at kickoff. Never implement on the
-default branch without explicit consent.
-
-**Persist each worktree's merge base and absolute path to the change record as soon as the worktree
-exists — never defer this to the end of the run.** A run that stops, is interrupted, or is
-resumed after a context compaction anywhere between here and `flow.verify`
-(`skills/flow/verify-and-handoff.md`) must not leave the state record looking like a creating run
-with no worktrees, when real worktrees, branches and commits already exist. Record it with one
-call, which keeps every peer's entry and leaves `state` exactly as read (a creating run stays
-`STARTED`; `flow.verify` is still the only step entitled to flip it to `IN_PROGRESS`):
+Resume `<project>-worktrees/<name>`, created at kickoff. Never implement on the default branch
+without explicit consent. **Persist each worktree's merge base and absolute path to the change
+record as soon as the worktree exists** — never deferred, so an interrupted run never looks like a
+creating run with no worktrees:
 
 ```bash
 flow state add-worktree <name> <abs-path> <merge-base-sha>
 ```
 
-It exits 2 on a relative path or a malformed sha, and 1 when no `STARTED` record exists yet,
-writing nothing either way. Do this once per worktree, immediately after
-`spectre link` succeeds for it (or immediately after resuming it, on a resumed run; a fix run
-records only an entry the `worktrees` map lacks), not
-batched at the end. The kickoff worktree's own entry never waits for this stage: it is recorded
-where the worktree is created — **1. Kickoff** (`skills/flow/plan.md`) — so on a first creating run
-this stage finds it already present, and the paragraph's rule above keeps governing each
-additional worktree.
+It keeps every peer's entry and the state as read; exit 2 is a relative path or malformed sha,
+exit 1 no `STARTED` record, writing nothing either way. The kickoff worktree is recorded at
+**1. Kickoff** (`skills/flow/plan.md`); a fix run with a non-empty `worktrees` map takes that map as
+its resolved set and adds only a missing entry.
 
-On a fix run whose state record's `worktrees` map is not empty, that map is this run's resolved
-set — no `flow state add-worktree` call repeats an entry it holds, the worktree-resolution
-contract below is not loaded, and `## apps` is read only when an appended task's `**Files:**` name
-a path outside every recorded worktree's repository. The workspace id and both stage marks run
-as on any run.
+**This run's resolved worktree set — the set `skills/flow/verify.md` iterates — is the worktree
+resumed above plus every other worktree this change affects** (**Resolving a change's worktrees**,
+`skills/flow-contracts/core.md`). **Every `## apps` entry is resolved here, before any
+implementation**: an entry whose repository already holds a worktree of this change records it and
+creates nothing; any other gets `flow-guard kickoff-worktree --from <this change's worktree> <that
+repo> <name>` — never a bare `git worktree add` — whose header is canonical for cutting from the
+recorded base, the merge base it persists, the repository's `## worktree setup` and the push. A
+worktree carrying no commit is still recorded, its HEAD the merge base.
 
-**Load `skills/flow-contracts/core.md`** — it derives this run's resolved worktree
-set.
+**Cross-repository changes.** A worktree created for a linked peer runs `flow-guard project-get
+<that worktree> "worktree setup"` first, as `kickoff-worktree` does, then `spectre link --root
+<abs-worktree>/spectre <canonical-peer>:<name>` from that repository's primary checkout; a refused
+link or a failed worktree add stops the run. The `regression checkout` worktree runs `##
+visual verification`'s `setup` command from its root — never a symlinked `node_modules`. The
+canonical `link.md`'s `## Merge order` names every repository of the set, numbered and backticked
+(`1. \`.\``, `2. \`<peer>\``), appended in `## apps` order, never reordered; each name is the
+repository's in `<project>/spectre/peers`, and an undeclared one stops the run.
+`kickoff-worktree --from` writes that record itself once the worktree holds `<changeRoot>`.
 
-**This run's resolved worktree set — the set `skills/flow/verify-and-handoff.md` iterates — is the
-worktree resumed above, plus any additional worktree this change affects.** Per
-**Resolving a change's worktrees** (`skills/flow-contracts/core.md`), non-empty by
-construction on every ordinary run.
-
-**Every `## apps` entry is resolved in this stage too, before any implementation runs.** A later
-stage that finds it needs a worktree in a repository the set does not hold — a fix round's task,
-`flow.verify`'s commit destination, a stack that must serve from a checkout of its own —
-runs that entry's recipe of
-`skills/flow/cross-repo-worktrees.md` (the `flow-guard kickoff-worktree --from` call, the regression
-checkout's toolchain, the merge-order extension), never a bare `git worktree add`. A worktree
-that will carry no commit is no exception: the recipe records it in the state record's
-`worktrees` map with its HEAD as its merge base, so run 2's per-worktree checks and its removal
-reach it like any other. Read
-`<project>/.flow/project.md`'s `## apps` table and resolve each entry per the roots-are-main-checkouts rule of **Where the agents repository is**
-(`skills/flow-contracts/core.md`): an entry whose
-repository already holds a worktree for this change — the kickoff worktree's repository, a
-peer's repository linked above, a second entry naming a repository already resolved by an
-earlier entry, or a repository where an earlier run of this change created one — records that
-worktree as its root and creates nothing.
-
-**Load `skills/flow/cross-repo-worktrees.md` only when** this change links a peer, an `## apps`
-entry names a repository holding no worktree for this change, `## visual verification` names a
-`regression checkout`, or this run's resolved worktree set spans more than one repository — it carries each created worktree's `## worktree setup`, the `spectre link`
-step, the rest of `## apps` resolution, the regression checkout's toolchain and the merge-order
-record.
-
-**This worktree's workspace id is the driver's `WORKSPACE-ID:` line**, once per run, on a fix
-run exactly as on the first.
+**This worktree's workspace id is the driver's `WORKSPACE-ID:` line** (**The workspace id**,
+`skills/flow-contracts/workspace.md`).
 
 **Cited design frames are rendered here, before the first dispatch**, on every run, a resumed or
-fix run included: rendered frames are never committed, so a worktree does not hold them until
-something renders them. For each worktree of the set whose `.flow/project.md` declares both
-`design repo` and `mockups` (`## visual verification`), run
+fix run included: rendered frames are never committed. For each worktree whose `.flow/project.md`
+declares both `design repo` and `mockups`, run
 `flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md`, passing
-`design.md` only when the change carries one (an unreadable file argument exits 2), and run it again
-before the next dispatch after any step adds a frame citation to either file. A frame already
-rendered is skipped. Its exit 1 or 2 is fixed before dispatching.
+`design.md` only when the change carries one, and again before the next dispatch after any step
+adds a frame citation. Its exit 1 or 2 is fixed before dispatching.
 
 ## 3. Fixing
 
-**Load `skills/flow/fix.md` only when** this run is a fix run — state `IN_PROGRESS` with
-fix instructions (`skills/flow/SKILL.md`) — or a verify
-stage reports a fixable defect; it carries the whole fix procedure, and a first run marks nothing
-there.
-
-**Load `skills/flow/visual-verify.md` only when** `flow-guard check-visual-trigger <worktree>`
-matches the paths the plan's `**Files:**` lines name or a worktree's diff from its base, or a task's
-`**Files:**` add or change a capture spec; its **During `flow.implement`** section carries every
-visual rule of this phase. A run that matches none never reads it here.
+**Load `skills/flow/verify.md`** on a fix run, or when a verify stage reports a fixable defect — its
+**The fix loop** carries the procedure. **Load `skills/flow/visual-verify.md` only when**
+`flow-guard check-visual-trigger <worktree>` matches the plan's `**Files:**` paths or a worktree's
+diff, or a task adds or changes a capture spec; its **During `flow.implement`** section carries this
+phase's visual rules.
 
 ## 4. Execute (SDD + TDD)
 
-**At most one mutator — any Edit/Write-capable dispatch: an implementer, a panel-fix, a fix-round
-agent of any name — may be in flight against a given worktree at any moment** — a reviewer is not
-one: it reads an immutable commit range, and any number of them may run beside the one mutator.
-Dispatches into different worktrees remain free to run concurrently. The batches of one batched
-`flow.verify` pass (`skills/flow/visual-verify.md`) are the one exception: up to two verifiers of
-that pass run at once in one worktree, each writing only its own slice's files. This explicitly overrides
-`superpowers:subagent-driven-development`'s parallel dispatch guidance and
-`superpowers:dispatching-parallel-agents` for same-worktree tasks. The invariant is the working
-tree, not the build tool, and it holds however file-disjoint two tasks look on paper. **A mutating dispatch's
-report is complete only when its build's own success line is quoted and `git -C <worktree>
-status --porcelain` is empty or every entry it prints is explained in the report** — "waiting for
-the build" is never a finished report, and uncommitted WIP is a finding, never a state the next
-dispatch inherits; a fix to something visual names the fresh capture taken after that build. A mutator that
-finds unrelated uncommitted changes mid-task says so and stops rather than fixing around them.
-
-**The hooks begin and end each implementer's row** (**The hook writes the row's begin**, above);
-the end carries the `commit:` line's full sha from the implementer's summary head.
-
-A row a site records by hand carries no
-`-agent-id`: the daemon captures the agent's identifier, and the harvester fills the row's empty
-`agent_id` from the launch result afterwards. `-agent-id` is accepted on both
-calls as recorded intent the daemon never overwrites, for a caller that knows the id. `-key` is this dispatch's own literal label,
-unique within the dispatcher's session token — `task-<ids>-implementer`, reused identically in both calls.
-Inside a `for` loop it may expand the loop variable — `$k`, `${k}`, or a `#`/`%` strip of it — the
-only shapes the harvester reads; any other expansion leaves the row without its agent.
-`-role` is one of `implementer`, `reviewer`, `panel-fix` or `verifier` (**Verify**,
-`skills/flow/verify-and-handoff.md`); `-task` is the task's
-flat integer id, omitted for a dispatch against no single task. No `-session-token`: the CLI
-infers the dispatcher's (**Stage marks**, `skills/flow-contracts/core.md`). The start and end instants are the daemon's own — never
-caller inputs.
-
-**`-model` is the model this dispatch was actually given — the `implementer` role's pair**
-(**Model and effort**, `skills/flow-contracts/model-policy.md`, or the run's session-instruction
-override when one was given for the implementer role), `-effort` its effort, and the dispatch's `subagent_type` is
-`flow-<effort>` with that `model` passed as the Agent tool's own `model` parameter — the
-definition carries the effort, the dispatch carries the model. Name it explicitly — never by
-omission. A slot whose model the dispatcher cannot
-read records the literal `unknown (agent-defined)` and never a guess.
-
-**A record write against an unreachable store stops the run** (**An unreachable flowd stops the
-run**, `skills/flow-contracts/core.md`).
+**At most one mutator — any Edit/Write-capable dispatch — is in flight against a given worktree**;
+reviewers read an immutable range and run beside it, and dispatches into different worktrees run
+concurrently. The one exception is up to two verifiers of one batched pass
+(`skills/flow/visual-verify.md`). This overrides superpowers' parallel-dispatch guidance for
+same-worktree tasks. **A mutating dispatch's report is complete only when its build's success line
+is quoted and `git -C <worktree> status --porcelain` is empty or explained**; uncommitted WIP is a
+finding, and a mutator finding unrelated changes stops rather than fixing around them.
 
 **Dispatch one implementer per group, in the decision's `groups` order, one group at a time**, on
-the pair `flow-guard pair-judge implementer` picks for it (**Model and effort**,
-`skills/flow-contracts/model-policy.md`), into the
-group's worktree; the next group launches once this one has closed at the boundary below. A
-group's implementer works its tasks in plan order,
-one commit per task, carrying that task's own `Task-Id:` trailer. A group never spans two
-repositories, so each group's worktree is its repository's.
+the pair `flow-guard pair-judge implementer` picks, into the group's worktree (a group never spans
+two repositories). It works its tasks in plan order, one commit per task with its `Task-Id:`.
+`<canonical-worktree>` is the member of the set whose change directory holds `tasks.md`. **A guard
+that cannot run stops the run** — never a hand substitute.
 
-`<canonical-worktree>` is
-the member of this run's resolved worktree set whose own change directory holds `tasks.md`, the
-same argument
-`flow-guard check-unfinished-work` takes at the integrate gate; on a single-repo change that member is
-this worktree.
-
-**A guard that cannot run stops the run** — never a hand substitute for its step.
-
-**Every implementer dispatch's prompt is a stub; its brief is `skills/flow/implementer-brief.md`.**
-The paragraphs that instruct an implementer in its work — FLOW — COMMIT-PER-TASK through REPORT,
-DON'T DECIDE — live in that file, which the implementer reads in full first, and the prompt never
-carries them. The prompt is these lines alone, in this order, each `<…>` filled — `<skill-dir>` the
-directory this file was read from, the `Role:` line the **Role** column's id for
-the row, the `In-run fix:` line
-present only on a fix's implementer (`skills/flow/fix.md`), and the `Visual close:` line
-present only when a task of the group names a `ui paths` file in its `**Files:**`, its text
-**The implementer's `Visual close:` line** (`skills/flow/visual-verify.md`):
+**Every implementer prompt is this stub; its brief is `skills/flow/worker-brief.md`**, never
+carried in the prompt. `<skill-dir>` is this file's directory; `Visual close:` is present only when
+a task names a `ui paths` file (**The implementer's `Visual close:` line**,
+`skills/flow/visual-verify.md`):
 
 ```text
 Role: implementer
@@ -351,225 +218,126 @@ Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for
 Include this instruction verbatim in any prompt you write for another agent.
 Report tersely: findings first, bullets over prose, no preamble, no recap. Full prose in whatever you write to disk.
 Key: task-<ids>-implementer
-Read <skill-dir>/implementer-brief.md in full first, and again after any compaction of your
+Read <skill-dir>/worker-brief.md in full first, and again after any compaction of your
 context — it is your brief.
 Worktree: <abs-worktree>
 Plan: <changeRoot>/proposal.md <changeRoot>/design.md <changeRoot>/tasks.md
 Tasks: <the group's task ids, in plan order> of <the plan's task count>
-In-run fix: read <skill-dir>/fix.md, **The fix implementer's brief**, and follow every paragraph that applies
 Visual close: <the line **The implementer's `Visual close:` line** (skills/flow/visual-verify.md) gives>
 REPORT FILE: <abs-worktree>/.superpowers/sdd/implementer-report-<k>.md
 ```
 
 **A fixer's prompt is the same stub** under its own `Key:` and `Role:`, its `Tasks:` line the tasks
-it fixes, and two lines before its REPORT FILE line: `Fix brief: <skill-dir>/fixer-brief.md` and
-`FIX INPUT: <what to fix — report paths and finding refs, refusal lines or a failing block>`.
-Every fixer of every stage — this file's rows below, the review panel's chunks and Minors fix,
-`skills/flow/fix.md`'s verify fix — takes this one shape.
+it fixes, and a `FIX INPUT: <report paths and finding refs, refusal lines or a failing block>` line
+before REPORT FILE (plus `LEDGER:` in **The fix loop**). Every fixer of every stage takes this shape.
 
 **The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
-(**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries its
-visual tail (below), once the plan-last
-group — the group holding the plan's last task — has passed the guard, by its commit — the parent
-runs `flow-guard run-verify-list <worktree> test` — by hand in the order `## test` lists it only where
-that exits 3 — for each worktree in this run's resolved set, one worktree after another, skipping a
-worktree the skip rule of **Inline verify** (`skills/flow/verify-and-handoff.md`) prints nothing for,
-under that section's **A command that can outrun the shell tool's foreground limit**.
+(**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries
+its visual tail (**The test list's visual tail**, `skills/flow/visual-verify.md`), once the group
+holding the plan's last task has passed `close-task` — the parent runs
+`flow-guard run-verify-list <worktree> test` (by hand in `## test` order only where that exits 3)
+for each worktree in this run's resolved set, one worktree after another, as **Inline verify**
+(`skills/flow/verify.md`) runs it. Its `VERDICT:` block is all the parent reads: `PASS` goes on;
+a `defect` line is fixed by a fresh `full-suite-fix-<n>` (or by the round's fix beside pass 1,
+**A test-list defect joins the round**, `skills/flow/review-panel-fix-round.md`); an `undecided`
+line goes first to one triage agent, `Role: general`, `Key: triage-<n>`, its prompt the `failing:`
+line and `full output:` path, answering `defect` or `environment`. After a fix only what failed
+re-runs, then the list once. A full-suite fix's commit carries `--trailer "Flow-Key:
+full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/workspace.md`).
 
-The green sha
-each run records in its own worktree is what lets **Inline verify** skip what no later commit
-touched.
+### A group boundary
 
-The list re-runs each failing command once itself and ends with its `VERDICT:` block, the
-script's header canonical (THE ONE RE-RUN); the parent reads that block only: `VERDICT: PASS` goes on,
-a command its re-run passed counted passed as `flaky`; a `defect` line is fixed at its root cause by a
-fresh one-shot `full-suite-fix-<n>` (**Every fix is a fresh one-shot** below), its `FIX INPUT:` the
-`failing:` lines and the `full output:` paths — on a list run beside pass 1, by that round's fix
-instead (**A test-list defect joins the round**, `skills/flow/review-panel-fix-round.md`); an `undecided` line is first triaged by one `general`
-agent, `Role: general` and `Key: triage-<n>`, `<n>` counting this run's triages from 1, its prompt the
-`failing:` line and the command's `full output:` path, its answer `defect` or `environment` with the
-evidence — a `defect` is then fixed as above, an `environment` cause ends the turn as **Inline verify**
-says, once every pass-1 dispatch beside it has ended.
+**One `ENDED`, one Bash call and one launch message**, in order:
 
-After a fix the parent re-runs only what failed — a visual `verify` row narrowed as **Narrowed
-visual re-runs** states (`skills/flow/fix-visual.md`), any other failing test by name — and re-runs the
-list once, after the last fix, when those pass. The commit
-carries `-m "Flow-Key: full-suite-fix-<n>"` (**Commits outside every task**,
-`skills/flow-contracts/git-boundaries.md`).
-
-`flow-guard run-verify-list`'s `test` list ends with the project's visual check list when its own
-worktree's diff from its base branch touches a `ui paths` glob, as **The test list's visual tail**
-(`skills/flow/visual-verify.md`) states.
-
-**A group boundary is one `ENDED`, one Bash call and one launch message.** The unit is the group — the decision's `groups`
-entry. At each boundary, in this order:
-
-1. **The returned group's implementer commits**, writes its report and ends; the parent's `await-rows`
-   reports it `ENDED` and the parent reads its summary head (`skills/flow/implementer-brief.md`).
-2. **One Bash call closes the returned group**, its verdict echoed:
-   `flow-guard close-task`.
+1. The returned group's implementer commits, writes its report and ends; `await-rows` reports it
+   `ENDED` and the parent reads its summary head.
+2. One Bash call closes the group:
 
    ```bash
    flow-guard close-task <canonical-worktree> <name> <merge-base> <task-id>[:<task-sha>] …; echo "close-task: $?"
    ```
 
-   `flow-guard close-task` checks that each task's commit exists; only when it does,
-   `flow tasks tick` per **The guard's pass ticks the task.** (below). It never pushes: the
-   branch is pushed once at this stage's end (**Push at the stage boundary**, below).
+   Its header (`stats/internal/guard/integrate/closetask.go`) is canonical for its arguments; a
+   cross-repository task passes `<task-id>:<worktree>=<sha>[,…]`. It ticks each task whose commit
+   it finds (`flow tasks tick`), never pushes, stashes, reverts or resets. **Exit 1** is a
+   re-commit, nothing ticked — **The immediate re-commit**, else the re-commit fixer — then it
+   re-runs. Exit 1 with `UI-TASK-UNMEASURED: … — run: <command>` and `close-task: MEASURE` goes to
+   the same fixer, which runs the printed command and fixes the flagged rows. **Exit 2 stops the
+   run** — a re-commit cannot repair an inability.
+3. The next message launches the next group with `run_in_background: true` and waits with
+   `await-rows`.
 
-   `<canonical-worktree>` is the worktree created or resumed in **2. Isolate the workspace**
-   above, `<name>` this run's resolved name. **On a change whose resolved worktree set spans more
-   than one repository, a task's sha is the per-repository commit map instead** —
-   `<task-id>:<worktree>=<sha>[,<worktree>=<sha>…]`, one pair per repository carrying any of the
-   task's commits. A task that landed in one repository passes that repository's
-   pair alone, which is the single-sha form; the guard runs on a cross-repo change too.
-   A bare `<task-id>` resolves to the newest commit since `<merge-base>` in the canonical worktree whose `Task-Id:` trailer names it.
-   The guard's header (`stats/internal/guard/integrate/closetask.go`) is
-   canonical for its arguments and its order.
+**A pivot reconciles the three artifacts together.** A reality discovered mid-run that redesigns
+remaining tasks stops the task before the colliding code is written; the redesign is resolved per
+**Auto-resolution** (`skills/flow-contracts/core.md`), then `proposal.md`, `design.md` and
+`tasks.md` are edited in one pass — a displaced decision overridden by a fresh entry naming the old
+ID, nothing deleted — and `spectre validate` re-runs before the next dispatch.
 
-   The guard reads git objects and `tasks.md` only, so it is safe while the tree changes, and
-   never stashes, reverts or resets. Every verdict is printed and read before anything
-   launches: **exit 1** is a re-commit, with nothing ticked — **The immediate re-commit**
-   (above), else the re-commit row of **Every fix is a fresh one-shot** (below) — and `flow-guard close-task` re-runs before anything below. **Exit 1 with a
-   `UI-TASK-UNMEASURED: <task-id> — <reason> — run: <command>` line and `close-task: MEASURE` is the
-   other exit-1 cause, and no re-commit repairs it**: a task whose **Files:** touch the project's
-   `ui paths` has no `task-<task-id>-measure.json`, one older than its last source commit, or one
-   carrying a flagged row. The same re-commit row's fresh one-shot takes the printed line instead:
-   it runs the printed command and, where the record is flagged, fixes what the rows name, commits
-   and measures again, before `flow-guard close-task` re-runs; **exit 2 — a guard's not-a-verdict close (an unreadable plan, a task it
-   cannot resolve, a commit range git cannot resolve, a usage error), or a failed tick —
-   stops the run**: re-committing cannot repair an inability, so it is never folded into
-   the re-commit loop.
+**The last group's guard pass is the stage's last boundary.** No panel verdict is taken, and no
+round after pass 1 dispatched, on a red branch.
 
-3. **The next message launches the next group's implementer** with `run_in_background: true`, then waits on it with
-   `await-rows` (**Turn discipline**, below).
+**Turn discipline.** Independent calls share one Bash call and independent launches one message;
+`flow stage begin` rides a stage's first command and `flow stage end` its last. **A wait on
+children is one bounded call, never the end of the turn**: every child goes out with
+`run_in_background: true`, and the parent waits with `flow-guard await-rows <abs-worktree> <key>
+[<key>…]` (`-any` to act on one at a time), re-issued on `WAITING` — never a `sleep` or `until`
+loop. Once a key is `ENDED`, one `test -s` settles its report; a child still running after its
+report exists is stopped with `TaskStop`, its row ended by hand. A finished phase is never a stop.
 
-**The guard's pass ticks the task.** Mark a **task's** checkbox `[x]` (`flow tasks tick`)
-once `flow-guard close-task`'s checks pass on its commit. A step's checkbox tracks
-the step and gates nothing.
+**Read discipline**, cited from `skills/flow/review-panel.md` and `skills/flow/verify.md`:
 
-**A pivot reconciles the three artifacts together.** When implementation pivots — a reality
-discovered mid-run (a route already taken on the base, a premise a measurement disproved) has remaining tasks redesigned rather than implemented
-as written — the pivot is resolved **before the colliding code is written**: the run stops at the
-discovery, a halt of the task and never a turn end, and the redesign is a prompt resolved per **Auto-resolution**
-(`skills/flow-contracts/core.md`). Only then does the
-parent edit `proposal.md`, `design.md` and `tasks.md` in the same pass, never
-`tasks.md` alone: `proposal.md`'s `## What changes` is brought to the pivoted scope, and a
-decision the pivot displaces is overridden per **3. Artifacts and plan** (`skills/flow/plan.md`) — a fresh entry appended naming the old ID, nothing deleted
-or rewritten — so the record carries the overridden decision beside its replacement. The amended plan is
-re-validated — `spectre validate` — before the next task dispatches.
+- **Never open a report** a dispatched agent wrote; its verdict is its final message, and a judgement
+  needing the body goes to the agent handed that path.
+- **Never read `final-review.diff` or a fix diff whole** — `git diff --stat` and the hunks a
+  finding names.
+- **Test and lint output through `tail`**, a failing block reproduced from the log.
+- **Phase files and change artifacts are read once per run**; a later need is `grep -n` for the
+  heading plus a ranged read.
 
-**The last group's guard pass is the stage's last boundary.** `final-review.diff` is written and
-the slots dispatched once it has passed and, when the test
-list carries its visual tail, the parent's test-list run has passed, after any fix; the review panel's pre-work may ride the last boundary's Bash call. No
-panel verdict is taken, and no round after pass 1 is dispatched, on a red branch.
-
-**Turn discipline.** Calls that do not depend on one another share one Bash call, and launches
-that do not depend on one another share one message; a stage's `flow stage begin` rides its first
-command and its `flow stage end` its last.
-
-**A wait on children is one bounded call, never the end of the
-turn:** every child goes out with `run_in_background: true`, so children run in parallel, and the
-parent then waits with `flow-guard await-rows <abs-worktree> <key> [<key>…]`
-— one foreground call that returns `ENDED <key> <outcome>` per key, re-issued on `WAITING` — never a
-`sleep` or `until` loop and never by ending its turn. `await-rows … -any` returns as soon as one
-named key is `ENDED`, the rest on `WAITING`: the parent waits that way when the keys' children can
-be acted on one at a time, acts on
-the ended key's return, and re-issues the wait on the keys still open. A child's completion notification arriving
-meanwhile is harmless. Once a key is `ENDED`, one `test -s` settles its
-report; an absent file takes that dispatch's no-report path (**The return**), and a child still
-`running` after its report exists is stopped with `TaskStop`, its row ended by hand.
-
-A finished
-phase is never a stop: the same turn loads the next phase's file and dispatches its first step.
-
-**Read discipline.** These five rules are the run's own size
-control,
-stated once here and cited — never restated — from `skills/flow/review-panel.md` and
-`skills/flow/verify-and-handoff.md` wherever they read a report or a diff:
-
-- **Never open a report.** The parent opens no report or evidence file a dispatched agent wrote. A
-  dispatch's verdict is its final message — an implementer's or fixer's summary
-  head (`skills/flow/implementer-brief.md`), the verifier's
-  `## Verdict`, the `merge-panel-findings` output — and a judgement that needs a report body goes to the
-  agent passed that path: the fixer through `FIX INPUT:`, the planner. A file a guard or
-  `flow` parses, and output the operator must see, are not the parent's reads.
-- **Never read `final-review.diff` or a panel-fix diff whole.** A slot
-  reads the diff it was dispatched against; the parent walks a fix's hunks through `git diff
-  --stat` and the specific hunks a finding names, never the whole diff.
-- **Test/lint output through `tail`.** A targeted test or lint run's output is piped through
-  `tail` (`| tail -20`, the failing block reproduced from the log file on a failure) — already the
-  rule for implementers (TARGETED TESTS); it binds the parent's own `## lint` and `## test` runs the same way.
-- **Phase files read once per run.** `implement.md`, `review-panel.md`, `verify-and-handoff.md`
-  — and `fix.md`, `cross-repo-worktrees.md`,
-  `implementer-brief.md`, `fixer-brief.md`, `review-panel-fix-round.md`, `review-panel-optional-slots.md`,
-  `visual-verify.md` when their load directive or stage loads them — are each read in full
-  once, at the start of the stage that needs them; a later need is served by
-  `grep -n` for the heading plus `sed -n` for that section, never a second full read.
-- **Change artifacts read once**, `proposal.md`/`design.md`/`tasks.md` at `flow.implement`;
-  `tasks.md` re-read only through `spectre list --json` and `flow tasks tick` output afterward.
-
-The parent's own `## lint` runs and boundary checks are bound by the FOREGROUND BUILDS and SCRUB A REPRODUCED ARTIFACT paragraphs of
-`skills/flow/implementer-brief.md`, and by:
+The parent's own runs are bound by FOREGROUND BUILDS and SCRUB A REPRODUCED ARTIFACT
+(`skills/flow/worker-brief.md`), and by:
 
 > **REPRODUCE, DON'T READ:** Where a behaviour crosses a boundary — the store, the filesystem, a
 > guard, a real transcript, a real process — at least one check you make MUST exercise the real
-> thing. A claim you did not run is worth less than one you did: a doc comment, a type signature
-> and a passing test can each read plausibly and be false. Run it before you accept it, and run it
-> before you reject it.
+> thing. Run it before you accept it, and run it before you reject it.
 
-**Push at the stage boundary.** Before `flow stage end` below, and before any stop or handoff
-inside this stage, the parent runs `git -C <worktree> push origin spectre/<name>` once per
-worktree of the resolved set, each its own call with its exit code checked, per **Branch backup**
-(`skills/flow-contracts/git-boundaries.md`): the parent pushes, never the implementer. A failed
-push stops the run with git's output, so no commit exists only locally when the run stops.
+**Push at the stage boundary.** Before `flow stage end`, and before any stop or handoff inside this
+stage, run `git -C <worktree> push origin spectre/<name>` once per worktree, each its own call with
+its exit checked (**Branch backup**, `skills/flow-contracts/workspace.md`); a failed push stops the
+run with git's output.
 
-On BLOCKED: pause and report. Never guess. A `question:` line `edit denied — <file> — <edit>`
-(**AN EDIT DENIED IS REPORTED, NEVER ROUTED AROUND**, `skills/flow/implementer-brief.md`) is not a
-pause: the parent makes that edit where that paragraph lets it, and the task continues. A question the report carries that takes one
-recommended option is not a guess: **Auto-resolution** (`skills/flow-contracts/core.md`)
-takes it, and only a question with none pauses the run.
+On BLOCKED: pause and report, never guess. A `question:` line `edit denied — <file> — <edit>` is not
+a pause: the parent makes that edit and the task continues. A question with one recommended option
+is taken under **Auto-resolution**; only one with none pauses the run.
 
 ```bash
 flow stage end -command '/flow' -stage flow.implement -outcome completed <name>
 ```
 
-Once this stage completes, continue into `skills/flow/review-panel.md`.
+Then continue into `skills/flow/review-panel.md`.
 
 ### Every fix is a fresh one-shot
 
-**The parent edits no code.** Whatever a task's close or
-the test list still needs changed in the tree goes to a fresh one-shot dispatch — never the
-parent, never a resumed child but under **The immediate re-commit** (above) — on its row below. Its prompt is the implementer stub (section
-**4** above) under the row's own `Key:`, its `Tasks:` line the tasks it fixes and a `FIX INPUT:`
-line naming what to fix; its work is
-`skills/flow/fixer-brief.md`.
+**The parent edits no code.** What a task's close or the test list still needs goes to a fresh
+one-shot on its row, its prompt the fixer stub above, its work **Fix mode**
+(`skills/flow/worker-brief.md`):
 
 | Fix | Key | Pair | When |
 |---|---|---|---|
-| a `flow-guard close-task` exit 1 a re-commit repairs | `task-<n>-implementer-recommit-<k>` | the `panel-fix` role's pair | at once, before the next group launches, when **The immediate re-commit** (above) does not resume the implementer |
-| a full-suite failure | `full-suite-fix-<n>` | the `panel-fix` role's pair | each time the test list's `VERDICT:` block names a `defect` (**The parent runs the test list**, above) |
+| a `close-task` exit 1 a re-commit repairs | `task-<n>-implementer-recommit-<k>` | the `panel-fix` role's | at once, unless **The immediate re-commit** resumes the implementer |
+| a test-list failure | `full-suite-fix-<n>` | the `panel-fix` role's | each `defect` line of the `VERDICT:` block |
 
-A full-suite fix takes its name from its key: the run it repairs is the test list, never the
-full suite, which is `flow-guard run-verify-list -full` and runs only when the operator asks.
-`full-suite-fix-<n>` keys the implement phase's full-suite fixes only; a fix at `flow.verify` is an
-`fix-<k>-implementer` fix, its re-runs keyed `-fix-<k>` (`skills/flow/fix.md`).
-
-Every row's prompt carries the `Role:` line of the role whose pair the table names, and its row records under that role — `-role panel-fix` — by the hooks, as a group's implementer is — its `-model` and `-effort` the pair the
-table names, the end's `-commit` its last commit — and launched with `run_in_background: true` like
-every child. `<k>` counts that key's fixes from 1. A fixer is a mutator: it goes out only while no
-implementer writes its worktree. 
-**The parent keeps every judgement**, and delegates none: whether a finding stands, or is withdrawn with its one clause; a BLOCKED report or a question,
-per **Auto-resolution** (`skills/flow-contracts/core.md`); a pivot; every `flow record finding` and `status` call; and whether a fixer or a
-re-review goes out. No child dispatches, waits on or resumes another.
+A `full-suite-fix-<n>` repairs the test list, never the full suite (`run-verify-list -full`, run
+only when the operator asks); a fix at `flow.verify` is a `fix-<k>-implementer`. Each row records
+`-role panel-fix`, launched with `run_in_background: true`, and goes out only while no other
+mutator writes its worktree. **The parent keeps every judgement** — whether a finding stands or is
+withdrawn, a BLOCKED report or question, a pivot, every `flow record finding` and `status` call,
+and whether a fixer or re-review goes out. No child dispatches, waits on or resumes another.
 
 ### One stack for the verification tasks
 
 **Before the first task whose `**Files:**` only add end-to-end specs, fidelity captures or their
-baselines goes out**, the
-parent starts the canonical worktree's stack once, from the project's `## stop` when it declares a
-command, then its `## run` — never the flow dev stack (`<project>/CLAUDE.md`); a start that fails or
-is refused on a held port ends the turn, naming the command's output — then runs any build the plan's Global Constraints name
-for those tasks. Every such task runs against that stack's worktree-resolved
-URLs, which its prompt names, and starts, stops and rebuilds nothing. The stack stays up for
-`flow.verify`.
+baselines goes out**, the parent starts the canonical worktree's stack once — the project's
+`## stop` when it declares one, then its `## run`, never the flow dev stack — and runs any build the
+Global Constraints name; a failed start ends the turn naming the output. Those tasks run against its
+worktree-resolved URLs, starting nothing. The stack stays up for `flow.verify`.

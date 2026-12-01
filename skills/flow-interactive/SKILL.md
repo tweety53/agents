@@ -24,7 +24,7 @@ the run `BLOCKED` with the exact `git status` output. Dispatch only a request's 
 reviewers, the self-review pass (`skills/flow-self-review/SKILL.md`) and a subagent the operator
 asks for (**Operator-asked subagents**). Never write `<project>/spectre/`. Push to no
 branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. A request worktree gets its own
-workspace isolation (`skills/flow-contracts/workspace-isolation.md`), removed with it. Blocking flow
+workspace isolation (`skills/flow-contracts/workspace.md`), removed with it. Blocking flow
 tooling is never patched mid-session: report `BLOCKED` (**The flow tooling is never patched mid-run**, `core.md`).
 
 ## Stage keys
@@ -138,7 +138,7 @@ The executor runs the project's `## worktree setup` there, exactly as **Worktree
 `mkdir -p <wt-n>/.superpowers/sdd/<name>/` — that request's `<changeRoot>`, holding its edit
 scripts and its step-7 screenshot. Its environment is its own: `run-verify-list` and
 `flow-guard prepare-workspace` derive the request's database, bucket and ports from the branch
-`<name>-r<n>` per `skills/flow-contracts/workspace-isolation.md`, and whatever starts the
+`<name>-r<n>` per `skills/flow-contracts/workspace.md`, and whatever starts the
 applications creates them on demand. Once the request is ended (step 8, any outcome), the
 coordinator removes it all — the worktree's processes, its workspace, the worktree and the branch:
 
@@ -199,7 +199,7 @@ coordinator grants it by SendMessage to the executor's agent id —
 that executor's own row — an addition to its own task, which **Reuse** allows.
 
 **3a. Implement** (the subagent, in `<wt-n>`). Rebase the worktree onto `origin/<base>` on a clean tree; a failing
-test first for each behaviour change, seen to fail: for every test the request adds or changes, the executor runs it before the fix, and its final report carries one line per test, `Red: <test name> — <the failure line it printed before the fix>`; a test that cannot fail first (a pure deletion, a test of already-existing behaviour) is listed as `Red: none — <why>`; a single-file flip for a Red proof is made with `flow-guard break-and-prove` (usage in `skills/flow/fixer-brief.md`), never by hand-editing and `git checkout --`; edits through the Edit tool, or a script written
+test first for each behaviour change, seen to fail: for every test the request adds or changes, the executor runs it before the fix, and its final report carries one line per test, `Red: <test name> — <the failure line it printed before the fix>`; a test that cannot fail first (a pure deletion, a test of already-existing behaviour) is listed as `Red: none — <why>`; a single-file flip for a Red proof is made with `flow-guard break-and-prove` (usage in `skills/flow/worker-brief.md`), never by hand-editing and `git checkout --`; edits through the Edit tool, or a script written
 to `<changeRoot>` and run by path that asserts each anchor matched exactly once; never a symlinked
 build input (`make -s web-dist` runs `npm ci` itself); one commit on `<name>-r<n>` with the module
 as scope, no trailer, no `Task-Id:`; the branch stays local, since step 5 pushes it straight to
@@ -212,7 +212,7 @@ A test that loses its capture keeps an assertion, or is deleted with its regress
 change to a shared test helper runs every spec that imports it.
 
 Fixes of a red step 4 or a step 7 defect are its own commits
-under the **fix ledger** (**The fix ledger**, `skills/flow/fix.md`): `flow-guard check-fix-revert
+under the **fix ledger** (**The fix ledger**, `skills/flow/verify.md`): `flow-guard check-fix-revert
 <abs-worktree>` runs after each.
 
 ```bash
@@ -224,7 +224,7 @@ flow stage end   -command '/flow-interactive' -stage flow.implement -request <n>
 Run `flow-guard run-verify-list <wt-n> lint` — it runs every command of
 `## lint`'s fence, never the fence lines `flow-guard project-get` prints with them — and the `## test` commands scoped to what the
 request touched — the packages, modules or test files the diff names, plus smoke, never the whole list; the full suite,
-`flow-guard run-verify-list -full <wt-n> test`, runs only when the operator asked for it, under the operator's own `FLOW_OPERATOR_FULL_SUITE=1` (`~/.claude/rules/global.md`; **Inline verify**, `skills/flow/verify-and-handoff.md`).
+`flow-guard run-verify-list -full <wt-n> test`, runs only when the operator asked for it, under the operator's own `FLOW_OPERATOR_FULL_SUITE=1` (`~/.claude/rules/global.md`; **Inline verify**, `skills/flow/verify.md`).
 
 When the diff names nothing those commands can scope to, none of them
 runs — the report states that empty-scope reason explicitly, the stated reason

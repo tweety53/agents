@@ -29,15 +29,15 @@ func TestFullSuiteRunsPerWorktree(t *testing.T) {
 }
 
 // TestVisualVerifyStopsItsStackAndVerifyChecksFreshness pins that
-// visual-verify.md stops the stack step 5 started and verify-and-handoff.md
+// visual-verify.md stops the stack step 5 started and verify.md
 // runs the dev-stack freshness check.
 func TestVisualVerifyStopsItsStackAndVerifyChecksFreshness(t *testing.T) {
 	t.Parallel()
 	if want := "**Stop the stack step 5 started**"; !strings.Contains(repoText(t, "skills/flow/visual-verify.md"), want) {
 		t.Errorf("skills/flow/visual-verify.md lacks %q", want)
 	}
-	if want := "flow-guard check-dev-stack-fresh"; !strings.Contains(repoText(t, "skills/flow/verify-and-handoff.md"), want) {
-		t.Errorf("skills/flow/verify-and-handoff.md lacks %q", want)
+	if want := "flow-guard check-dev-stack-fresh"; !strings.Contains(repoText(t, "skills/flow/verify.md"), want) {
+		t.Errorf("skills/flow/verify.md lacks %q", want)
 	}
 }
 

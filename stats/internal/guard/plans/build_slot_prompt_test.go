@@ -32,7 +32,7 @@ func TestBuildSlotPrompt(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	s := string(got)
 	for _, want := range []string{
-		"Read " + skill + "/slot-brief.md in full first",
+		"Read " + skill + "/worker-brief.md in full first — its **Every dispatch** and **Review mode** paragraphs bind you",
 		"SECTION: gymie",
 		"PANEL SLOTS: primary, principles, security",
 		"> **FIX-ROUND SCOPE:**",

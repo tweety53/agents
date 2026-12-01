@@ -23,6 +23,6 @@ new database starts empty and is filled by the project's normal migrations, neve
 removes the database and the bucket.
 `scripts/flow-guard workspace-remove <main> <name>-r<n>` does the same for one landed parallel-request worktree: its processes, workspace, worktree and branches.
 
-Canonical: [`skills/flow-contracts/workspace-isolation.md`](../skills/flow-contracts/workspace-isolation.md)
+Canonical: [`skills/flow-contracts/workspace.md`](../skills/flow-contracts/workspace.md)
 and, for what a project declares,
 [`skills/flow-contracts/project-configuration-isolation.md`](../skills/flow-contracts/project-configuration-isolation.md).

@@ -85,33 +85,28 @@ file this table omits.
 | resume at `STARTED` | `skills/flow/plan.md` | the resume point is not `implement.md` | `skills/flow/SKILL.md` |
 | implement | `skills/flow/implement.md` | planning artifacts exist | `skills/flow/SKILL.md` |
 | implement | `skills/flow-contracts/core.md` | always | `skills/flow/implement.md` |
-| implement | `skills/flow/cross-repo-worktrees.md` | the change links a peer or a second `## apps` repository | `skills/flow/implement.md` |
-| implement | `skills/flow/implementer-brief.md`, `skills/flow/fixer-brief.md` | read by the implementer or fixer it dispatches | `skills/flow/implement.md` |
-| implement | `skills/flow/fix.md` | a fix run | `skills/flow/implement.md` |
+| implement | `skills/flow/worker-brief.md` | read by the implementer or fixer it dispatches | `skills/flow/implement.md` |
+| implement | `skills/flow/verify.md` | a fix run (**The fix loop**) | `skills/flow/implement.md` |
 | implement | `skills/flow/visual-verify.md` | `flow-guard check-visual-trigger` matches | `skills/flow/implement.md` |
 | review panel | `skills/flow/review-panel.md` | after `flow.implement` | `skills/flow/SKILL.md` |
-| review panel | `skills/flow/slot-brief.md` | read by every panel slot | `flow-guard build-slot-prompt` |
+| review panel | `skills/flow/worker-brief.md` | read by every panel slot | `flow-guard build-slot-prompt` |
 | review panel | `skills/flow/review-panel-optional-slots.md` | a round dispatching `mutation` | `skills/flow/review-panel.md` |
 | review panel | `skills/flow/review-panel-fix-round.md` | a round recorded a Critical or Important | `skills/flow/review-panel.md` |
 | review panel | `skills/flow/designer-brief.md` | a fix needs an undrawn state or copy and the project has a design repo | `skills/flow/review-panel-fix-round.md` |
-| verify and handoff | `skills/flow/verify-and-handoff.md` | the panel closes clean | `skills/flow/SKILL.md` |
-| verify and handoff | `skills/flow-contracts/core.md` | always | `skills/flow/verify-and-handoff.md` |
-| verify and handoff | `skills/flow-contracts/workspace-isolation.md` | by section, the one each trigger names | `skills/flow/verify-and-handoff.md` |
-| verify and handoff | `skills/flow/fix.md` | a stage's final run is red | `skills/flow/verify-and-handoff.md` |
-| verify and handoff | `skills/flow/live-check.md` | the live check runs | `skills/flow/verify-and-handoff.md` |
-| verify and handoff | `skills/flow/visual-verify.md` | the visual closing line is not `NEXT: skip` | `skills/flow/verify-and-handoff.md` |
+| verify and handoff | `skills/flow/verify.md` | the panel closes clean | `skills/flow/SKILL.md` |
+| verify and handoff | `skills/flow-contracts/core.md` | always | `skills/flow/verify.md` |
+| verify and handoff | `skills/flow-contracts/workspace.md` | by section, the one each trigger names (before committing; a commit chain) | `skills/flow/verify.md` |
+| verify and handoff | `skills/flow/visual-verify.md` | the visual closing line is not `NEXT: skip` | `skills/flow/verify.md` |
 | verify and handoff | `skills/flow/visual-verify-verifier.md` | read by the visual verifier | `skills/flow/visual-verify.md` |
-| verify and handoff | `skills/flow-contracts/git-boundaries.md` | before committing | `skills/flow/verify-and-handoff.md` |
-| verify and handoff | `skills/flow-contracts/git-boundaries-commit-chain.md` | the change record holds a commit chain | `skills/flow/verify-and-handoff.md` |
-| fix run (`IN_PROGRESS` with an argument) | `skills/flow/fix.md` | always | `skills/flow/SKILL.md` |
-| fix run | `skills/flow/fix-visual.md` | a visual fix | `skills/flow/fix.md` |
+| fix run (`IN_PROGRESS` with an argument) | `skills/flow/verify.md` | always | `skills/flow/SKILL.md` |
+| fix run | `skills/flow/fix-visual.md` | a visual fix | `skills/flow/verify.md` |
 | integrate (bare at `IN_PROGRESS`) | `skills/flow/integrate.md` | always | `skills/flow/SKILL.md` |
 | integrate | `skills/flow-contracts/finish-contract-run1.md` | a stop cites it | `skills/flow/integrate.md` |
 | integrate | `skills/flow/integrate-own-tooling.md` | the canonical repository is `<agents repo>` | `skills/flow/integrate.md` |
-| integrate | `skills/flow/unfinished-work-gate.md` | `STOP: unfinished-work` | `skills/flow/integrate.md` |
+| integrate | `skills/flow/verify.md` | `STOP: unfinished-work` (**Finish it — never a prompt**) | `skills/flow/integrate.md` |
 | integrate | `skills/flow/sync-onto-base.md` | `sync-conflict` or a moved base | `skills/flow/integrate.md` |
 | integrate | `skills/flow/sync-onto-base-visual.md` | the guard prints `RECAPTURE:` | `skills/flow/sync-onto-base.md` |
-| integrate | `skills/flow-contracts/git-boundaries-commit-chain.md` | before writing the subjects | `skills/flow/integrate.md` |
+| integrate | `skills/flow-contracts/workspace.md` | before writing the subjects | `skills/flow/integrate.md` |
 | integrate | `skills/flow-self-review/SKILL.md` | the self-review pass | `skills/flow-contracts/finish-contract-run1.md` |
 | cleanup (run 2) | `skills/flow/cleanup.md` | merge-and-push, or a merged branch | `skills/flow/integrate.md` |
 | cleanup | `skills/flow-contracts/finish-contract-run2.md` | always | `skills/flow/cleanup.md` |
@@ -119,12 +114,12 @@ file this table omits.
 | cleanup | `skills/flow-contracts/core.md` | the Done transition | `skills/flow/cleanup.md` |
 | `/flow-interactive` | `skills/flow-interactive/SKILL.md` | always | the harness |
 | `/flow-interactive` | `skills/flow-contracts/core.md` | a question with a recommended option | `skills/flow-interactive/SKILL.md` |
-| `/flow-interactive` | `skills/flow-contracts/workspace-isolation.md` | a request worktree | `skills/flow-interactive/SKILL.md` |
+| `/flow-interactive` | `skills/flow-contracts/workspace.md` | a request worktree | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4 | `skills/flow/visual-verify.md` | the diff touches `ui paths` | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4b | `skills/flow/review-panel.md` | a review that is not skipped | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4b | `skills/flow/review-panel-fix-round.md` | a round that raised a Critical or Important | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 5 | `skills/flow/sync-onto-base.md` | a rebase conflict | `skills/flow-interactive/SKILL.md` |
-| `/flow-interactive`, step 3a | `skills/flow/fix.md` | a fix of a red step 4 or a step 7 defect | `skills/flow-interactive/SKILL.md` |
+| `/flow-interactive`, step 3a | `skills/flow/verify.md` | a fix of a red step 4 or a step 7 defect | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, stop | `skills/flow-self-review/SKILL.md` | the explicit stop | `skills/flow-interactive/SKILL.md` |
 | `/flow-self-review` | `skills/flow-self-review/SKILL.md` | always | the pipeline, or standalone |
 | `/flow-self-review` | `skills/flow-self-review/themes.md` | read by the pass | `skills/flow-self-review/SKILL.md` |

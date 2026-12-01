@@ -25,7 +25,7 @@ import (
 // which name that repository's files by its main checkout's basename
 // (`gymie-frontend/**`) — flow.visual-verify's step 2.
 //
-// Replaces flow.visual-verify's step 2 (skills/flow/verify-and-handoff.md):
+// Replaces flow.visual-verify's step 2 (skills/flow/verify.md):
 // "run `git diff --name-only` and test every printed path as a glob against
 // the comma-separated `ui paths`." Two runs reading the same globs
 // differently was the defect this guard exists to make impossible — the

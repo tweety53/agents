@@ -17,7 +17,7 @@ import (
 // Usage: flow-guard check-fix-revert <worktree> <base>
 //
 // The fix commit is <worktree>'s HEAD. The earlier fixes are the commits of `<base>..HEAD^`
-// carrying a `Flow-Key:` trailer that names a fix (fixKey) (`skills/flow/fix.md` step 2). A line HEAD removes
+// carrying a `Flow-Key:` trailer that names a fix (fixKey) (`skills/flow/verify.md` step 2). A line HEAD removes
 // that an earlier fix added, or adds that an earlier fix removed — compared per file, on
 // whitespace-trimmed content, blank lines ignored — is an inverted line.
 //

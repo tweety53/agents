@@ -113,7 +113,7 @@ operator plan-mode approval's read-the-whole-plan-then-approve step without the 
 plan mode, a rejection strands the session there, and a subagent's plan mode is ignored under the
 auto, acceptEdits and bypass permission modes, so a `planner` dispatch cannot rely on it.
 
-## git-boundaries.md — Branch backup
+## workspace.md — Branch backup
 
 Pushing the branch at creation and after every commit was asked for in the same instruction, so a
 worktree lost with the machine, or removed by a stray cleanup, is rebuilt from `origin/<branch>`
@@ -158,7 +158,7 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 - *…never a live-verification task …* — such a task repeats, against a stack of its own, what `flow.verify` and visual verify already do against the running app.
 - *Write every click and capture in an end-to-end or fidelity spec on a structural locator* — A re-anchor probe after every layout-shifting task was rejected: it only detects the drift a locator removes.
 
-### verify-and-handoff.md — Inline verify
+### verify.md — Inline verify
 
 - *The test group skips what the list's last green run on a clean tree already covered* — The skip keys on the tree, never on time: a green sha is reused only for a command whose declared inputs the delta leaves untouched.
 
@@ -179,7 +179,7 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 
 ### visual-verify.md — Visual verification, step 6 (no fingerprint)
 
-- *The stack freshness check runs once, in verify's test group* — the per-stage fingerprint and its `NEXT: restart-stack` branch were deleted; a stack visual verify starts is built from the current tree, `fix.md`'s step 3 re-runs the lint/test list when a visual fix changed code.
+- *The stack freshness check runs once, in verify's test group* — the per-stage fingerprint and its `NEXT: restart-stack` branch were deleted; a stack visual verify starts is built from the current tree, `verify.md`'s step 3 re-runs the lint/test list when a visual fix changed code.
 
 - *Steps 1, 2, 3, 5, 6, 12 and 13 are the parent's* — Those steps run in the parent's own calls to `flow-guard visual-verify-pass prepare` and `close` — the same reason keeps them out of the verifier — and the parent still starts, restarts and stops the stack itself, since `start` carries placeholders and `## run` is prose no script can run.
 
@@ -544,7 +544,7 @@ reachability check makes at checklist open, applied to each task's own premise.
 ## Moved — implementation-session trims
 
 Sentences `skills/flow/implement.md` and the files split out of it (`document-fix.md`,
-`cross-repo-worktrees.md`) carried as reasons, moved here verbatim. Each rule they explained stays
+`implement.md`) carried as reasons, moved here verbatim. Each rule they explained stays
 in the run-loaded file.
 
 ### implement.md — Dispatch sites
@@ -561,7 +561,7 @@ The plan and design were written against a snapshot of the base branch, and a co
 
 ### implement.md — 2. Isolate the workspace
 
-A run that stops, is interrupted, or is resumed after a context compaction anywhere between here and `flow.write-in-progress` (`skills/flow/verify-and-handoff.md`) must not leave the state record looking like a creating run with no worktrees, when real worktrees, branches and commits already exist — that mismatch is exactly what **Reading the state** (`skills/flow/SKILL.md`) uses to decide whether this is a creating run at all, so a stale record makes a resumed session re-derive everything from scratch or misclassify the run.
+A run that stops, is interrupted, or is resumed after a context compaction anywhere between here and `flow.write-in-progress` (`skills/flow/verify.md`) must not leave the state record looking like a creating run with no worktrees, when real worktrees, branches and commits already exist — that mismatch is exactly what **Reading the state** (`skills/flow/SKILL.md`) uses to decide whether this is a creating run at all, so a stale record makes a resumed session re-derive everything from scratch or misclassify the run.
 
 ### implement.md — 2. Isolate the workspace, additional worktrees
 
@@ -918,7 +918,7 @@ rule is **Work end to end** (`rules/global.mdc`);
 
 ### fix.md — one fix procedure
 
-- *`document-fix.md` and `verify-fix-loop.md` retired into `fix.md`* — an in-run fix and a fix run did the same work through two planner-led loops (fix planner, appended task, `-fix-<k>-full` run, loop-close panel escalation, `fix-slot-judge`); one test-first implementer plus one `primary` reviewer over `late-fix.diff` serves both, and the planner and escalation cost more rounds than the defects they handled.
+- *`document-fix.md` and `verify-fix-loop.md` retired into `verify.md`* — an in-run fix and a fix run did the same work through two planner-led loops (fix planner, appended task, `-fix-<k>-full` run, loop-close panel escalation, `fix-slot-judge`); one test-first implementer plus one `primary` reviewer over `late-fix.diff` serves both, and the planner and escalation cost more rounds than the defects they handled.
 
 ### brainstorm.md — plan short first, one plan check
 

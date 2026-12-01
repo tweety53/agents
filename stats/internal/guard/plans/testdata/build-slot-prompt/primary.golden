@@ -1,4 +1,4 @@
-Read <SKILL>/slot-brief.md in full first — every paragraph binds you
+Read <SKILL>/worker-brief.md in full first — its **Every dispatch** and **Review mode** paragraphs bind you
 
 **Diff groups:** <DIFF>/fix-round-2.groups.md
 
@@ -86,7 +86,7 @@ Its fix changes the app until the capture matches the frame, never a sidecar com
 names the departure.
 
 **Open gaps:** read `## Open gaps` of each `implementer-report-*.md` present in <DIFF>/fix-round-2.diff's
-directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/implementer-brief.md`) says
+directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/worker-brief.md`) says
 is never a gap is an Important finding.
 
 **Soundness:** review it as a senior engineer would. The bar this project holds that a
@@ -95,7 +95,7 @@ schema or public interface carries its migration and backward-compatibility stor
 
 **A flake fix carries its proof.** When the diff fixes a failure that does not recur on
 every run, its commits or the change's records state either the cause reproduced — in an isolated run, or
-in a load run with a bounded worker count, at most 5 runs (PROOF RUNS, `skills/flow/implementer-brief.md`) — and that
+in a load run with a bounded worker count, at most 5 runs (PROOF RUNS, `skills/flow/worker-brief.md`) — and that
 run failing with the fix's mechanism removed, or that the flake did not reproduce within those runs
 and the fix went straight to code on deeper analysis
 (`~/.claude/rules/global.md`). Report a fix that states neither, one

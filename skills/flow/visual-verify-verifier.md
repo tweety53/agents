@@ -227,7 +227,7 @@ reported BLOCKED, naming it.
    What the length tolerance let through (`within-tolerance.md`) is not yours to explain.
 
    **Every departure from the mockup is blocking.** It takes the fix
-   procedure (`skills/flow/fix.md`) per `skills/flow/visual-verify.md` — `departure` is never a
+   procedure (`skills/flow/verify.md`) per `skills/flow/visual-verify.md` — `departure` is never a
    closing state. A recorded decision is a named cause only for the deltas it names, by element and property: any other delta on the same band or element is unexplained until measured.
    **A decision attributing a delta to font or text rasterisation covers ink width on a text row
    only — never a colour, radius, border, box, size or position delta, whatever it names**: a
@@ -261,7 +261,7 @@ reported BLOCKED, naming it.
    a complete one if nothing forces naming what was skipped. Build the list from
    every frame id `design.md`/`tasks.md` cites for this change, or from the mockups directory
    itself when no such citation exists, plus every frame the prompt names under `moved:` — one a
-   shared fix's recapture moved (`skills/flow/fix.md`); a frame reached only by inference from another (already
+   shared fix's recapture moved (`skills/flow/verify.md`); a frame reached only by inference from another (already
    covered by the composite diff, "shipped" and pre-existing, blocked by a real environment limit)
    still gets named, with the reason. The list also carries every frame the `<spec>.mockups` sidecar of each capture spec this change edits maps, whether or not its baseline has moved yet, and two frame ids are never read as one. **The list is the change's, never the round's**: a fix run
    re-captures the same list, not the views its fix touched, and the specs `capture` runs are

@@ -9,7 +9,7 @@ This file is the reasoning behind `skills/flow-contracts/finish-contract-run1.md
 ## finish-contract-run1.md — Run 1 — the branch is not merged
 
 Reshape, moved verbatim from the contract, where it followed "is the chain
-**Git boundaries** (`git-boundaries.md`) gives": , and is not written out a second time here.
+**Git boundaries** (`workspace.md`) gives": , and is not written out a second time here.
 
 ## finish-contract-run1.md — Resolving a change's worktrees
 

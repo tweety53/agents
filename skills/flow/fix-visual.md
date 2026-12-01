@@ -1,21 +1,21 @@
 # The visual fix procedure
 
-Loaded by `skills/flow/fix.md` for a visual fix — one whose defect or fix instructions name a
+Loaded by `skills/flow/verify.md` for a visual fix — one whose defect or fix instructions name a
 mockup departure, a capture or a `ui paths` file. Every "you" addresses the parent, as in
-`skills/flow/fix.md`, whose steps these sections bind.
+`skills/flow/verify.md`, whose steps these sections bind.
 
 **The sections in the order the fix reaches them.**
 
 | Order | Section | Binds | Read by | Next |
 |---|---|---|---|---|
-| 1 | **Measuring first** | step 1 of `skills/flow/fix.md` | the parent | step 2 |
+| 1 | **Measuring first** | step 1 of **The fix loop** (`skills/flow/verify.md`) | the parent | step 2 |
 | 2 | **The visual fix implementer's brief** | step 2's fix implementer | the fix implementer | step 3 |
 | 3 | **Measuring by hand** | every `flow-guard measure-visual-properties` call of steps 1–2 | the parent, the fix implementer | the calling step |
 | 4 | **Narrowed visual re-runs** | step 3's re-run of a failing visual `verify` row | the parent | step 4's reviewer |
 
 ## Measuring first
 
-Binds step 1 of `skills/flow/fix.md`.
+Binds step 1 of **The fix loop** (`skills/flow/verify.md`).
 
 **Fix instructions that dispute a visual judgement this session already made — a spacing, size
 or alignment an earlier round eyeballed as fine — open with the measurement, never with another
@@ -35,7 +35,7 @@ a later round that contradicts it must quote them.
 
 ## The visual fix implementer's brief
 
-Binds the fix implementer beside **The fix implementer's brief** (`skills/flow/fix.md`).
+Binds the fix implementer beside **Fix mode** (`skills/flow/worker-brief.md`).
 
 **A defect whose root cause is a shared source — a style, a token, a component other screens draw
 too, the data every spec renders such as a UI-test seed or fixture — is fixed at that source, whatever else the fix moves.** A shared-source fix is never offered as "a separate change". A shared source's shipped look departing

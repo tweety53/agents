@@ -26,7 +26,7 @@ says so instead of naming a remover it does not have.** The rule one paragraph a
 artifact no row accounts for is a defect in the registry; the row exists for that reason, and an
 honest `Removed by` cell is the whole of what it buys. The index is the one workspace value that is
 **not** a function of the change name — it is claimed by probing, for the reasons under
-**The cache index** (`skills/flow-contracts/workspace-isolation.md`) — and it is not written into
+**The cache index** (`skills/flow-contracts/workspace.md`) — and it is not written into
 the change record either. So by the time run 2 runs, nothing on the machine can say which index this
 change held: there is no derivation to repeat and no record to read, and a run that swept an index
 it guessed would flush another workspace's. The project's `remove` command does not touch it for the
@@ -37,7 +37,7 @@ of the `cache index` resource word.
 **What that leaves behind is bounded, and where it stops being acceptable is named rather than
 glossed.** What stays in the index is sessions and cache entries, which are disposable by
 construction — the accepted cost under
-**The cache index** (`skills/flow-contracts/workspace-isolation.md`) is precisely that nothing
+**The cache index** (`skills/flow-contracts/workspace.md`) is precisely that nothing
 which must survive a restart may be kept there, so leaving them costs a login and never data. The
 cost that is *not* free is slot exhaustion: a cache offers sixteen indices, one of which is the
 empty-id default, so a probe that reads a non-empty index as taken finds fewer free slots as

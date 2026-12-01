@@ -33,9 +33,9 @@ import (
 // flow.document-fix, which design.md's planner-role once dispatched, are the
 // parent's own inline work now. Conductor is the
 // subagent `/flow` dispatches to run skills/flow/implement.md,
-// review-panel.md and verify-and-handoff.md
+// review-panel.md and verify.md
 // (design.md's conductor-runs-implementation-half), and verifier being the
-// subagent `/flow` dispatches from skills/flow/verify-and-handoff.md to run
+// subagent `/flow` dispatches from skills/flow/verify.md to run
 // the project's lint and test commands and its visual verification steps
 // on a fixed model (design.md's verifier-role-recorded). It is checked
 // here, before the store is ever contacted, for exactly the reason
@@ -2298,7 +2298,7 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 // Three pipeline steps ask for a kind and they do not all ask for the same
 // one: the review panel renders -kind panel at panel close, integrate
 // run 1 renders -kind ledger before it stages, and the `prUrl` push path
-// (skills/flow/verify-and-handoff.md) renders -kind all, because a fix pushed onto an open
+// (skills/flow/verify.md) renders -kind all, because a fix pushed onto an open
 // PR carries both records forward at once and has no reason to name them
 // separately. An operator re-rendering a change's records by hand asks for
 // it for the same reason.

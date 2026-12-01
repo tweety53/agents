@@ -18,12 +18,10 @@ file is canonical for its own contract.
 | [core.md](core.md) | States, transitions, handoffs, stage marks, the state record, project configuration, Jira, operator prompts and auto-resolution |
 | [finish-contract-run1.md](finish-contract-run1.md) | Integrate run 1, the self-review pass, base resolution, resolving worktrees |
 | [finish-contract-run2.md](finish-contract-run2.md) | Cleanup run 2 and worktree cleanup |
-| [git-boundaries.md](git-boundaries.md) | Allowed git actions per command, branch backup, `Flow-Key:` |
-| [git-boundaries-commit-chain.md](git-boundaries-commit-chain.md) | The guarded commit chain |
 | [model-policy.md](model-policy.md) | Pair choice and the role tables flowd embeds |
 | [artifacts-registry.md](artifacts-registry.md) | What each artifact is removed by |
 | [known-bugs.md](known-bugs.md) | **The sweep** — defects found in the project's own code |
-| [workspace-isolation.md](workspace-isolation.md) | A worktree's own database, cache index, bucket and ports |
+| [workspace.md](workspace.md) | A worktree's own database, cache index, bucket and ports; allowed git actions, branch backup, `Flow-Key:`, the guarded commit chain |
 | [project-configuration-standards.md](project-configuration-standards.md) | `## standards` resolution and containment |
 | [project-configuration-isolation.md](project-configuration-isolation.md) | `## workspace isolation` tables |
 | [project-configuration-visual.md](project-configuration-visual.md) | `## visual verification` tables and the `mockups` sidecar |

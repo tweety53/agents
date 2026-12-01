@@ -1,6 +1,6 @@
 # Workspace isolation — rationale
 
-This file is the reasoning behind `skills/flow-contracts/workspace-isolation.md`.
+This file is the reasoning behind `skills/flow-contracts/workspace.md`.
 **A `/flow*` run never loads it — appendices are for whoever edits a contract.**
 
 ## The workspace id
@@ -177,9 +177,9 @@ change from finishing, over a service that happens to be stopped, trades a real 
 stranded short of its terminal state — for a few megabytes of stale storage. It also matches how the
 project-supplied stop check already treats an unreachable stack.
 
-## Moved from workspace-isolation.md
+## Moved from workspace.md
 
-Moved verbatim from `skills/flow-contracts/workspace-isolation.md`; each heading names the section
+Moved verbatim from `skills/flow-contracts/workspace.md`; each heading names the section
 the passage came from.
 
 ### The workspace id

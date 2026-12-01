@@ -35,13 +35,13 @@ var (
 	ccAnyHeading   = regexp.MustCompile(`^#+[ \t\n\v\f\r]`)
 )
 
-// WorkspaceID is the derivation skills/flow-contracts/workspace-isolation.md
+// WorkspaceID is the derivation skills/flow-contracts/workspace.md
 // carries as a runnable block, which is canonical: ASCII-lowercase, every
 // byte outside [a-z0-9] to `-`, drop trailing segments while longer than 12
 // and a `-` remains, cut to 12, strip every trailing `-`, then `-` and the
 // first four hex digits of the SHA-256 of the original name.
 //
-// Derived from the change name exactly as workspace-isolation.md derives it,
+// Derived from the change name exactly as workspace.md derives it,
 // and from nothing else. This is a second implementation of that block; the
 // bash copy DID drift, in the three ways the three paragraphs below each
 // name.

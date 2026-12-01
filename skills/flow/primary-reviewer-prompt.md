@@ -43,7 +43,7 @@
     names the departure.
 
     **Open gaps:** read `## Open gaps` of each `implementer-report-*.md` present in [DIFF_PATH]'s
-    directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/implementer-brief.md`) says
+    directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/worker-brief.md`) says
     is never a gap is an Important finding.
 
     **Soundness:** review it as a senior engineer would. The bar this project holds that a
@@ -52,7 +52,7 @@
 
     **A flake fix carries its proof.** When the diff fixes a failure that does not recur on
     every run, its commits or the change's records state either the cause reproduced — in an isolated run, or
-    in a load run with a bounded worker count, at most 5 runs (PROOF RUNS, `skills/flow/implementer-brief.md`) — and that
+    in a load run with a bounded worker count, at most 5 runs (PROOF RUNS, `skills/flow/worker-brief.md`) — and that
     run failing with the fix's mechanism removed, or that the flake did not reproduce within those runs
     and the fix went straight to code on deeper analysis
     (`~/.claude/rules/global.md`). Report a fix that states neither, one

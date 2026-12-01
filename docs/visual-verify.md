@@ -35,7 +35,7 @@ that draws nothing itself, such as a response a page consumes, is checked agains
 promised instead.
 
 Canonical: **Visual verification** in
-[`skills/flow/verify-and-handoff.md`](../skills/flow/verify-and-handoff.md) (the trigger),
+[`skills/flow/verify.md`](../skills/flow/verify.md) (the trigger),
 [`skills/flow/visual-verify.md`](../skills/flow/visual-verify.md) (the stage),
 [`skills/flow/visual-verify-verifier.md`](../skills/flow/visual-verify-verifier.md) (the verifier's
 steps) and

@@ -26,7 +26,7 @@ import (
 // project's `## workspace isolation` section declares, resolved against the
 // workspace id. Every rule this script applies is stated once, and canonical,
 // elsewhere: the id derivation and what it derives under **The workspace id**
-// and **What the id derives** (skills/flow-contracts/workspace-isolation.md),
+// and **What the id derives** (skills/flow-contracts/workspace.md),
 // and the `## workspace isolation` row shapes — the four `In a workspace`
 // forms, the `<id>`, `<id_underscored>` and `<value:VARIABLE>` tokens — under
 // **Project configuration — workspace isolation** (skills/flow-contracts/project-configuration-isolation.md).
@@ -49,7 +49,7 @@ import (
 // cannot be resolved, and this script refuses rather than guessing at a name.
 //
 // THE CACHE INDEX IS THE ONE ROW THIS SCRIPT DOES NOT EXPORT. Per **The cache
-// index** (skills/flow-contracts/workspace-isolation.md), a `cache index`
+// index** (skills/flow-contracts/workspace.md), a `cache index`
 // row is claimed by probing the project's own cache, not derived from the id —
 // and the registry in skills/flow-contracts/artifacts-registry.md names `/flow`,
 // by probing, as what claims it "when it exports the workspace's variables".
@@ -71,7 +71,7 @@ import (
 // A project declaring no `## workspace isolation` section is the ordinary
 // case for a repository with no runnable application, and is never reported
 // as a misconfiguration, per **The empty id**
-// (skills/flow-contracts/workspace-isolation.md).
+// (skills/flow-contracts/workspace.md).
 //
 // Ported to Go (KAN-873): the body's reasoning for every step is in
 // stats/internal/guard/gitops/prepareworkspace.go, beside the code.
@@ -161,7 +161,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	// worktree is created on `spectre/<name>` per skills/flow/implement.md, a
 	// parallel executor's on `<name>-r<n>`, its name whole. The id is derived from the change name
 	// and nothing else, per **The workspace id**
-	// (skills/flow-contracts/workspace-isolation.md).
+	// (skills/flow-contracts/workspace.md).
 	branch, _ := Exec(env.Dir, nil, io.Discard, "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
 	branch = strings.TrimRight(branch, "\n")
 	name, ok := ChangeName(branch)
@@ -176,7 +176,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	}
 
 	// The workspace id — prefix and digest joined by '-' — derived exactly
-	// as **The workspace id** (skills/flow-contracts/workspace-isolation.md)
+	// as **The workspace id** (skills/flow-contracts/workspace.md)
 	// states: WorkspaceID, locale-independent by construction.
 	id := WorkspaceID(name)
 	idUnderscored := strings.ReplaceAll(id, "-", "_")
@@ -194,7 +194,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 
 	// substituteID — <id> and <id_underscored>, the two tokens every
 	// `database`, `bucket` and `url` cell may carry, per **What the id
-	// derives** (skills/flow-contracts/workspace-isolation.md). The two
+	// derives** (skills/flow-contracts/workspace.md). The two
 	// tokens never overlap as literal substrings, so the order they are
 	// replaced in does not matter.
 	substituteID := func(cell string) string {

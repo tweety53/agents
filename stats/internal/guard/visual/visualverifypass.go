@@ -17,7 +17,7 @@ import (
 // scripts/visual-verify-pass.sh shim (KAN-1058).
 //
 // flow-guard visual-verify-pass — the parent's side of `flow.visual-verify`
-// (skills/flow/verify-and-handoff.md's **Visual verification** and
+// (skills/flow/verify.md's **Visual verification** and
 // skills/flow/visual-verify.md): one call before each verifier dispatch,
 // one after (decision thin-parent-prepare-close). This header is canonical
 // for every argument, step and closing line of its subcommands.

@@ -11,7 +11,7 @@ A product defect a run finds is fixed inside that run, before integrate lands th
 
 **A defect the change did not introduce is no exception**, except a failing test proven
 pre-existing and unrelated (below). It blocks exactly as the change's own
-does and takes the same course — the fix procedure (`skills/flow/fix.md`) in verify and
+does and takes the same course — the fix procedure (`skills/flow/verify.md`) in verify and
 visual verification, an appended task for a verification change's sweep (**3. Artifacts and plan**, `skills/flow/plan.md`). It is never logged to a `<project>/KNOWN-BUGS.md`
 file, and never skipped, worked around or
 tolerance-widened (**Fix determinism at the source, never by widening tolerance**,

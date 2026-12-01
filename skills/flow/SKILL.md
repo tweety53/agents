@@ -51,8 +51,8 @@ unreachable` line stops the run before anything else runs — tell the operator 
   `/flow <name>` enters **The parent orchestrates directly** (`skills/flow/implement.md`).
 - **`"state": "STARTED"`** — **Resuming at `STARTED`** (`skills/flow/plan.md`).
 - **`"state": "IN_PROGRESS"`, an argument other than the change's name** — a fix run:
-  `skills/flow/fix.md`; unless the run leaves an open question, it continues into integrate once it
-  writes the state (**Write `IN_PROGRESS`**, `skills/flow/verify-and-handoff.md`).
+  **The fix loop** (`skills/flow/verify.md`); unless the run leaves an open question, it continues into integrate once it
+  writes the state (**Write `IN_PROGRESS`**, `skills/flow/verify.md`).
 - **`"state": "IN_PROGRESS"`, no argument or the change's name alone** (**Change name
   resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — an integrate run:
   **Deciding which run this is** (`skills/flow/integrate.md`).

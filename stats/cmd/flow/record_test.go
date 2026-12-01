@@ -518,7 +518,7 @@ func TestRecordAcceptsMergerRole(t *testing.T) {
 
 // TestRecordAcceptsConductorRole pins that "conductor" is in the
 // accepted-role allowlist -- the role `/flow` records for the subagent
-// that runs implement.md, review-panel.md and verify-and-handoff.md as
+// that runs implement.md, review-panel.md and verify.md as
 // the conductor (design.md's conductor-runs-implementation-half).
 func TestRecordAcceptsConductorRole(t *testing.T) {
 	t.Parallel()
@@ -550,7 +550,7 @@ func TestRecordAcceptsConductorRole(t *testing.T) {
 
 // TestRecordAcceptsVerifierRole pins that "verifier" is in the
 // accepted-role allowlist -- the role `/flow` records for the subagent
-// skills/flow/verify-and-handoff.md dispatches for flow.verify and
+// skills/flow/verify.md dispatches for flow.verify and
 // flow.visual-verify.
 func TestRecordAcceptsVerifierRole(t *testing.T) {
 	t.Parallel()

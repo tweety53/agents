@@ -79,7 +79,7 @@ a dropped `url` row refuses in an apply worktree exactly as a dropped `database`
 does a `url` row dropped because its `<value:…>` reference named no row or named another `url` row.
 A base URL falling back to its `Default` there points at the project's shared bucket, which is the
 same silent wrong answer as falling back to the shared database, reached one step later. The
-argument is stated once under **The empty id** (`skills/flow-contracts/workspace-isolation.md`).
+argument is stated once under **The empty id** (`skills/flow-contracts/workspace.md`).
 
 ### Working directory for `remove` and `create`
 
@@ -141,7 +141,7 @@ which is a self-check on the agents repository's own configuration and nothing m
 declares no section passes silently in both places, which is the overwhelmingly common case.
 bare `/flow` deliberately does not repeat the validation: a blocking validation there would
 strand an already-merged change over text that session cannot correct — the trade
-**Creation and cleanup** (`skills/flow-contracts/workspace-isolation.md`) rejects when it weighs a
+**Creation and cleanup** (`skills/flow-contracts/workspace.md`) rejects when it weighs a
 change stranded short of its terminal state against stale storage. So a malformed declaration is
 caught before it can be used, and never at the point where reporting it would strand a change.
 
@@ -153,9 +153,9 @@ caught before it can be used, and never at the point where reporting it would st
 
 ### How a `## workspace isolation` section is written
 
-**The workspace id** and **What the id derives** (`skills/flow-contracts/workspace-isolation.md`): those are two different sections and the split is not incidental: one makes the id, the other makes the values taken from it.
+**The workspace id** and **What the id derives** (`skills/flow-contracts/workspace.md`): those are two different sections and the split is not incidental: one makes the id, the other makes the values taken from it.
 
-**What the id derives** (`skills/flow-contracts/workspace-isolation.md`) — the section for what is taken *from* the id, which is why the id's own rule is not in it. Both sections state the rule and show the worked value for one change name.
+**What the id derives** (`skills/flow-contracts/workspace.md`) — the section for what is taken *from* the id, which is why the id's own rule is not in it. Both sections state the rule and show the worked value for one change name.
 
 ### visual verification
 

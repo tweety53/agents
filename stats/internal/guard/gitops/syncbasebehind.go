@@ -59,7 +59,7 @@ func syncBaseBehind(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		tree, ok := core.Capture(git("-C", wt, "merge-tree", "--write-tree", "origin/"+base, "origin/"+tracked))
 		if !ok {
-			fmt.Fprintf(stdout, "BASE-CONFLICT: %s — origin/%s and origin/%s do not merge cleanly; the run resolves it (skills/flow/base-conflict.md)\n", wt, base, tracked)
+			fmt.Fprintf(stdout, "BASE-CONFLICT: %s — origin/%s and origin/%s do not merge cleanly; the run resolves it (**Base conflict**, skills/flow/implement.md)\n", wt, base, tracked)
 			core.Reason(env, "base-merge-conflict")
 			return 1
 		}

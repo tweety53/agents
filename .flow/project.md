@@ -12,7 +12,7 @@ halves live in the one repo and are covered below.
 | App | Repo root | Kind | URL | Notes |
 |-----|-----------|------|-----|-------|
 | flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
-| flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify-and-handoff.md`) never reloads — the same protection, not a separate one. |
+| flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
 
 **This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `check-unfinished-work`, `check-guard-calls`, `check-finish-preflight`, `recover-guard-incident`, `resolve-base-branch`, `check-visual-trigger`, `resolve-visual-screenshots`, `compose-mockup-frames`, `measure-visual-properties`, `check-foreign-staged`, `refresh-main-checkout`, `break-and-prove`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
 
@@ -217,7 +217,7 @@ flowd and the installed `flow` CLI never keep the build the landing replaced.
 `flow_<id_underscored>` database and the bucket an apply worktree derives are per-change artifacts:
 `scripts/flow-guard workspace remove <id>` drops them during the cleanup run exactly as the registry
 requires, and that must keep working. The line is the one **Workspace isolation**
-(`skills/flow-contracts/workspace-isolation.md`) already draws — what is isolated is the logical
+(`skills/flow-contracts/workspace.md`) already draws — what is isolated is the logical
 resource, never the service that holds it. This section protects the service and the dev workspace's
 own logical resources; it says nothing about anyone else's.
 
@@ -337,7 +337,7 @@ changes when a Go source or the seed does, so a stack built before a Go-side fix
 **`verify` runs the smoke set.** No `specs` row is declared, so `flow-guard run-verify-list` fills
 `<specs>` with `--grep @smoke`: the tests of `stats/web/tests/visual/baseline.spec.ts`, each
 describe tagged `@smoke`. The whole SPA suite, `<specs>` empty, runs only when the operator asks
-(**Inline verify**, `skills/flow/verify-and-handoff.md`).
+(**Inline verify**, `skills/flow/verify.md`).
 
 **`capture` rebuilds `full-app-suite.zip` after Playwright.** The row runs Playwright inside a shell
 function, so the arguments a caller appends — `--update-snapshots=all`, `-g '<titles>'` — still

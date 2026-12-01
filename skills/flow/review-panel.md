@@ -19,7 +19,7 @@ flow stage begin -command '/flow' -stage flow.review <name>
 | 3 | Read the round through `merge-panel-findings` (**The findings merger**) | 4 |
 | 4 | Record every finding and confirm every report (**Recording findings, and the record's format**) | a Critical or Important, or a test-list `defect` → 5; only Minors → the `minor-fix` dispatch, then 6; none → 6 |
 | 5 | The fix round (**Panel re-runs**, `skills/flow/review-panel-fix-round.md`) | its re-run round → 2 |
-| 6 | `check-panel-recorded` and the render (**Recording findings, and the record's format**), `flow stage end` (**Panel re-runs**) | `skills/flow/verify-and-handoff.md` |
+| 6 | `check-panel-recorded` and the render (**Recording findings, and the record's format**), `flow stage end` (**Panel re-runs**) | `skills/flow/verify.md` |
 
 **The pass log is store rows, rendered — never a hand-written file.** Every fact this file records
 about a panel run the parent records as it arises with `flow record pass` or `flow record mutation`
@@ -68,7 +68,7 @@ passed to `flow-guard build-slot-prompt` (below), which substitutes it:
 
 | Placeholder | Template | The parent substitutes |
 |---|---|---|
-| `[DIFF_PATH]` | all six | the absolute path of the diff this dispatch reads, in `<abs-worktree>/.superpowers/sdd/` of the canonical worktree: `final-review.diff` in pass 1; `late-fix.diff` on a fix's review (`skills/flow/fix.md`, step 4); on a re-run, the round's `fix-round-N.diff` |
+| `[DIFF_PATH]` | all six | the absolute path of the diff this dispatch reads, in `<abs-worktree>/.superpowers/sdd/` of the canonical worktree: `final-review.diff` in pass 1; `late-fix.diff` on a fix's review (`skills/flow/verify.md`, step 4); on a re-run, the round's `fix-round-N.diff` |
 | `[ARTIFACT_PATHS]` | primary | the absolute paths of the change's `proposal.md`, `design.md` and `tasks.md` in the plan directory (`<changeRoot>`, or a satellite's canonical change directory) |
 | `[PRINCIPLES_PATH]` | principles | as the Principles section below resolves it |
 | `[STANDARDS_PATHS]` | principles | as the Principles section below resolves it; empty when none resolve |
@@ -206,7 +206,7 @@ A parent-recorded `end` — any harness but claude-code, whose daemon reads no a
 
 **A live check's before figures are measured before the round's launch:** when
 `design.md`'s `### Live check` names something to exercise, the parent measures each before figure
-from the merge base the way **Live check** (`skills/flow/live-check.md`) states and writes
+from the merge base the way **Live check** (`skills/flow/verify.md`) states and writes
 it to `<abs-worktree>/.superpowers/sdd/live-before.md` with the merge-base sha it was measured at — never into the change's directory, a
 tracked path the suite's tree gate reads.
 
@@ -385,7 +385,7 @@ slot re-run. It edits each Minor's named location, stages the changed paths and 
 commit per worktree at the branch tip —
 `git -C <worktree> commit -m "fix(<module>): review Minors" -m "Flow-Key: flow.review-panel" -- <the changed paths>`, the scope
 naming the module the edits moved. On its return the parent pushes that commit per **Branch
-backup** (`skills/flow-contracts/git-boundaries.md`), ends the row with it as `-commit`, and
+backup** (`skills/flow-contracts/workspace.md`), ends the row with it as `-commit`, and
 records each finding `flow record status -change <name> -ref F<n> -status fixed` — save one its
 report marks `undrawn:`, which takes **An undrawn state or copy is drawn first**
 (`skills/flow/review-panel-fix-round.md`). `flow.verify`'s lint and tests,
@@ -430,14 +430,14 @@ stale by definition, not only one a fix round produced. A fix against which a sl
 finding leaves that slot's result current: a fix's own report covers what it changed. A fix of Mutation's own findings leaves Mutation's result current too (**Panel re-runs**,
 `skills/flow/review-panel-fix-round.md`). **The `review Minors` commit leaves every slot's result current** — a source change
 after a slot's last read that does not make that result stale, and neither does a fix's delta
-for a slot its one reviewer did not read (`skills/flow/fix.md`).
+for a slot its one reviewer did not read (`skills/flow/verify.md`).
 
 **Each fix chunk's prompt is the fixer stub** (**Every fix is a fresh one-shot**,
 `skills/flow/implement.md`): `Role: panel-fix`, its `FIX INPUT:` the chunk's structured blocks, each
 naming its slot's report path, and its REPORT FILE
 `<abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`; the brief it reads is
-`skills/flow/fixer-brief.md`. **A restore that would discard unstaged edits is denied** (**Restoring
-a path with unstaged edits**, `skills/flow-contracts/git-boundaries.md`).
+`skills/flow/worker-brief.md`. **A restore that would discard unstaged edits is denied** (**Restoring
+a path with unstaged edits**, `skills/flow-contracts/workspace.md`).
 
 **The fix subagent's own dispatch is recorded too** — the hooks begin and end its row, `-role
 panel-fix`, the end's `-commit` the fix commit its summary head names, carrying the round's
@@ -451,4 +451,4 @@ flow stage end -command '/flow' -stage flow.review -outcome completed <name>
 
 Once this stage ends clean — zero open findings at any severity, no stale result as **Panel
 re-runs** defines it — continue into
-`skills/flow/verify-and-handoff.md`.
+`skills/flow/verify.md`.

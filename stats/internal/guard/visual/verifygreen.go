@@ -19,7 +19,7 @@ import (
 // check-verify-green (run in process by visual-verify-pass, no longer a flow-guard subcommand) — whether this run's inline verify is green, run by
 // `flow.visual-verify` step 3 before any verifier is dispatched
 // (skills/flow/visual-verify.md): visual verification starts only after
-// **Verify** (skills/flow/verify-and-handoff.md) has closed green, never
+// **Verify** (skills/flow/verify.md) has closed green, never
 // beside a verify still running or blocked.
 //
 // Arguments, as the function takes them: check-verify-green <worktree> <change-name> <session-token> [<worktree>...]
@@ -63,7 +63,7 @@ import (
 const vgPrefix = "check-verify-green: "
 
 // A fix round's `verify-fix-<k>` and a re-run's `verify-<k>` (a verify re-run
-// after a new code commit, skills/flow/verify-and-handoff.md's **Recording.**)
+// after a new code commit, skills/flow/verify.md's **Recording.**)
 // both supersede the `verify[-<basename>]` row before them. The number ends at
 // a dash or the key's end, so a repository name starting with a digit
 // (`verify-3d-viewer`) is never read as a re-run number (kan-1048 self-review, 1-A).

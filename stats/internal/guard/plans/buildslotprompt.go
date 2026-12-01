@@ -20,7 +20,7 @@ import (
 // dispatch's brief (skills/flow/review-panel.md, **One dispatch per slot**) so the
 // parent never reads a reviewer template. It writes
 // <abs-worktree>/.superpowers/sdd/slot-prompt-<round>-<id>[-<repo>].md:
-// the slot-brief read line, a PANEL SLOTS line naming every slot the round
+// the worker-brief read line, a PANEL SLOTS line naming every slot the round
 // runs (-panel), a WORKTREES line (-worktrees), a SECTION line (-repo), fragments/fix-round-scope.md with
 // <fix report> filled (-fix-report), then the id's `## PASS <id>` section — the
 // fenced body of <skill-dir>/<id>-reviewer-prompt.md, dedented, its
@@ -107,7 +107,7 @@ func buildSlotPrompt(args []string, env core.Env, stdout, stderr io.Writer) int 
 		suffix = "-unread"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Read %s in full first — every paragraph binds you\n\n", filepath.Join(skillDir, "slot-brief.md"))
+	fmt.Fprintf(&b, "Read %s in full first — its **Every dispatch** and **Review mode** paragraphs bind you\n\n", filepath.Join(skillDir, "worker-brief.md"))
 	groups := bspGroupsPath(*fill["DIFF_PATH"])
 	if !core.IsFile(groups) {
 		core.Reason(env, "diff-groups-missing")

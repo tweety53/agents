@@ -1092,7 +1092,7 @@ func TestRunVerifyListRefusesAnOffContractKey(t *testing.T) {
 	}
 	for _, key := range []string{"verify-fix-1b", "verify-2b", "verify-other"} {
 		rc, calls, errs := run(wt, key)
-		if rc != 2 || calls != "" || !strings.Contains(errs, key) || !strings.Contains(errs, "verify-and-handoff.md") {
+		if rc != 2 || calls != "" || !strings.Contains(errs, key) || !strings.Contains(errs, "verify.md") {
 			t.Errorf("key %s: exit %d, calls %q, stderr %q", key, rc, calls, errs)
 		}
 	}

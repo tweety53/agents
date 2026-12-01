@@ -26,13 +26,13 @@ nothing checks it:
 | Appendix | Holds the reasoning behind |
 |----------|----------------------------|
 | [pipeline.md](pipeline.md) | [pipeline.md](../../../skills/flow-contracts/core.md) |
-| [git-boundaries.md](git-boundaries.md) | [git-boundaries.md](../../../skills/flow-contracts/git-boundaries.md) |
+| [git-boundaries.md](git-boundaries.md) | [workspace.md](../../../skills/flow-contracts/workspace.md), **Git boundaries** |
 | [model-policy.md](model-policy.md) | [model-policy.md](../../../skills/flow-contracts/model-policy.md) |
 | [artifacts-registry.md](artifacts-registry.md) | [artifacts-registry.md](../../../skills/flow-contracts/artifacts-registry.md) |
 | [worktree-resolution.md](worktree-resolution.md) | [worktree-resolution.md](../../../skills/flow-contracts/core.md) |
 | [jira-integration.md](jira-integration.md) | [jira-integration.md](../../../skills/flow-contracts/core.md) |
 | [project-configuration.md](project-configuration.md) | [project-configuration.md](../../../skills/flow-contracts/core.md) |
-| [workspace-isolation.md](workspace-isolation.md) | [workspace-isolation.md](../../../skills/flow-contracts/workspace-isolation.md) |
+| [workspace-isolation.md](workspace-isolation.md) | [workspace.md](../../../skills/flow-contracts/workspace.md), **Workspace isolation** |
 
 They exist for whoever *edits* a contract — the
 justification of an ordering, the alternatives that were rejected, and the measurements behind a rule. They hold no incident history. A command that loads one has paid the cost the split exists to remove, which is why

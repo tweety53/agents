@@ -31,7 +31,7 @@ is installed into** — and conflating the two made a permanently vacuous lint s
 enforcement. The run here checks this repository's own `## workspace isolation` section below; a
 green lint run therefore says nothing whatever about any other project's declaration. What covers
 those is `/flow`, which runs this guard against
-each apply worktree before it resolves the section, per **Verify** in `skills/flow/verify-and-handoff.md` —
+each apply worktree before it resolves the section, per **Verify** in `skills/flow/verify.md` —
 so a declaration is validated where it is read, in whichever repository holds it. The lint entry
 stays because this repository's own configuration is one more configuration worth checking, and
 because it keeps the guard runnable from a bare tree.

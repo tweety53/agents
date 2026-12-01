@@ -9,7 +9,7 @@ there.
 ## Panel re-runs
 
 **Pass 1 runs the decided panel plus every slot the operator named at this stage's start that it did not
-already carry; a fix's review is one reviewer (`skills/flow/fix.md`, step 4).** Only re-runs after a fix are scoped. Record
+already carry; a fix's review is one reviewer (`skills/flow/verify.md`, step 4).** Only re-runs after a fix are scoped. Record
 `FIX_BASE` — the branch tip the fix round starts from, per worktree — commit the fix, then write
 `<abs-worktree>/.superpowers/sdd/fix-round-N.diff` and its touched list with
 `flow-guard write-panel-diff fix-round <N> <abs-worktree> <worktree> <fix-base> [<worktree> <fix-base>…]`,
@@ -19,11 +19,11 @@ writes `fix-round-N.groups.md` beside that diff before any re-run's `build-slot-
 
 **A branch the remote already holds takes the fix as one new commit on top, never a rewrite.**
 This is the normal case: the branch is pushed with every commit (**Branch backup**,
-`skills/flow-contracts/git-boundaries.md`), so the fix stages the changed paths
+`skills/flow-contracts/workspace.md`), so the fix stages the changed paths
 (`git add -- <the changed paths>` — a pathspec commit reads tracked paths only) and is a plain
-`git commit -m ... -- <the changed paths>` at the tip — the pathspec-scoped default (**Branch backup**, `skills/flow-contracts/git-boundaries.md`),
+`git commit -m ... -- <the changed paths>` at the tip — the pathspec-scoped default (**Branch backup**, `skills/flow-contracts/workspace.md`),
 so it carries only the paths the finding named, whatever else the index holds — pushed
-plain like any other commit, and every downstream commit keeps its sha. The commit carries the round's `Flow-Key:` trailer — `git commit -m <subject> -m "Flow-Key: <the round's dispatch key>" -- <the changed paths>` (**Commits outside every task**, `skills/flow-contracts/git-boundaries.md`). Before it is pushed, the untasked-commit check of **Commits outside every task** (`skills/flow-contracts/git-boundaries.md`) runs.
+plain like any other commit, and every downstream commit keeps its sha. The commit carries the round's `Flow-Key:` trailer — `git commit -m <subject> -m "Flow-Key: <the round's dispatch key>" -- <the changed paths>` (**Commits outside every task**, `skills/flow-contracts/workspace.md`). Before it is pushed, the untasked-commit check of **Commits outside every task** (`skills/flow-contracts/workspace.md`) runs.
 
 **A test-list defect joins the round.** When the test list run beside pass 1 (**Pass 1 runs beside
 the test list**, `skills/flow/review-panel.md`) names a `defect` — an `undecided` line its triage
@@ -122,7 +122,7 @@ whole fix diff.
 regression of a reviewed defect is still caught once the worktree is gone; a fixed Minor needs none.
 The parent checks the fix diff against the report with `git diff --stat` and the hunks a finding
 names. A fix to draw/geometry code is held to the PIXEL PROBE paragraph of
-`skills/flow/fixer-brief.md`: a fix commit that landed no probe against the rendered pixels is
+`skills/flow/worker-brief.md`: a fix commit that landed no probe against the rendered pixels is
 rejected at the fix step — the round does not close and the finding stays open, for the handback
 below.
 
@@ -145,7 +145,7 @@ round, one above the review round whose findings it fixes: the fix after `panel-
 `panel-fix-1`. A fix commit's
 `Flow-Key:` trailer names that same fix round. The round's first
 chunk's `-key` is exactly `panel-fix-<round>`; each further chunk appends `-<n>`
-(`panel-fix-<round>-2`, `-3`, …), contiguous from 2. A fix's implementer records under `fix-<k>-implementer` (`skills/flow/fix.md`), never a `panel-fix-<round>` key. Where a finding is
+(`panel-fix-<round>-2`, `-3`, …), contiguous from 2. A fix's implementer records under `fix-<k>-implementer` (`skills/flow/verify.md`), never a `panel-fix-<round>` key. Where a finding is
 confirmed as a real defect, the fix subagent reads and follows **superpowers:systematic-debugging**
 from its file before writing its fix — on Claude Code the newest
 `~/.claude/plugins/cache/*/superpowers/*/skills/systematic-debugging/SKILL.md`, since a `flow-*` agent

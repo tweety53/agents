@@ -43,7 +43,7 @@ bare `/flow` is the only command that loads this file whole.
    remember alongside it. `<value:…>` is **not** substituted in a command: a command that needs a
    derived value reads the exported variable, which is already in its environment. **Which command a
    project names is the project's own decision**, reusing one
-   it already ships or adding one, per **Creation and cleanup** (`skills/flow-contracts/workspace-isolation.md`).
+   it already ships or adding one, per **Creation and cleanup** (`skills/flow-contracts/workspace.md`).
 
    **A failed removal does not stop run 2 here; it is reported.**
 2. **Remove the proposal artifact source** from the state directory, per its row in

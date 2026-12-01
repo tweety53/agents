@@ -7,7 +7,7 @@ names for it — `skills/flow/fix-visual.md` for a visual fix, `skills/flow/sync
 for a recapture after a sync, `skills/flow/visual-verify-verifier.md` for the verifier's own steps.
 Three sites load it, each for its own sections: `skills/flow/implement.md` for **During
 `flow.implement`**, `skills/flow-interactive/SKILL.md` for **A request's visual list**, and
-**Visual verification** (`skills/flow/verify-and-handoff.md`) for **The verifier dispatch** and
+**Visual verification** (`skills/flow/verify.md`) for **The verifier dispatch** and
 **Steps 3–13**.
 
 **Visual verification** loads it only once
@@ -64,7 +64,7 @@ A failure that is the request's intended look is recaptured with the section's `
 ## The verifier dispatch
 
 **The verifier's pair governs the one verifier dispatch** — `flow.verify`'s (**Visual
-verification**, `skills/flow/verify-and-handoff.md`); `flow.verify` runs inline in the parent
+verification**, `skills/flow/verify.md`); `flow.verify` runs inline in the parent
 and dispatches no verifier. The pair is the first base pair of the **Allowed pairs** row
 `visual-verifier` (`skills/flow-contracts/model-policy.md`);
 `prepare` reads it and
@@ -91,7 +91,7 @@ its last act before that is writing that `## Verdict`, with the full `## Report`
 (SDD + TDD)**, `skills/flow/implement.md`); the parent reads the `## Verdict` alone.
 
 **The prompt also carries the TOOLS and NO DELEGATION paragraphs of
-`skills/flow/implementer-brief.md` verbatim.**
+`skills/flow/worker-brief.md` verbatim.**
 
 The verifier row dispatches on the `visual-verifier` role's pair, a `flow-<effort>` definition, so
 it is structurally fork-free too (the `tools:` allowlist of **Every dispatch is one-shot**,
@@ -150,7 +150,7 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   `## Question` naming the failing command and its output, verbatim, only when the cure needs a
   decision only the operator can make. Never run the failing command yourself to check it.
 - `NEXT: loop` — from the second report on, a non-zero exit whose block cause is `test-failure` or
-  `missing-fixture` takes the fix procedure (`skills/flow/fix.md`); `close` closed the row
+  `missing-fixture` takes the fix procedure (`skills/flow/verify.md`); `close` closed the row
   `blocked`.
 - `NEXT: judge` — a complete report naming departures, or a `no sidecar line` frame-list gap:
   `close` printed the report's `## Verdict` and left the row and the stage open for **Blocking**
@@ -163,7 +163,7 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
 
 **Except after `rest`, `redispatch` and `cure-environment`, `close` has run step 12** and printed
 `ROUND-BASE:`; and once the newest row of every surviving worktree, and of every batch index on a batched pass, is closed it has rendered the
-ledger and printed `STAGE: stopped` when any is `blocked`, else `STAGE: completed`. It ends no stage mark: `flow.verify` is ended once, by **Verify** (`skills/flow/verify-and-handoff.md`). An exit 2 is a usage error or an unreadable input, corrected and `close` run again.
+ledger and printed `STAGE: stopped` when any is `blocked`, else `STAGE: completed`. It ends no stage mark: `flow.verify` is ended once, by **Verify** (`skills/flow/verify.md`). An exit 2 is a usage error or an unreadable input, corrected and `close` run again.
 
 **A pass over more than 10 frames runs as batches of at most 10, two at once.** For each surviving
 worktree with `mockups` declared, `prepare` counts the frames it judges — on an
@@ -193,7 +193,7 @@ dispatches the one verifier it prints, so two batches stay running until none is
 acts on a batch's `rest`, `redispatch` or `cure-environment` at once — the remainder or re-dispatch
 keeps its batch's place — and on `loop` or `judge` only once every batch of the pass has closed;
 the stage ends only then. On `judge`, every batch row still open is ended by its own key. One fix
-round transcribes every batch report that names a defect (the fix procedure, `skills/flow/fix.md`).
+round transcribes every batch report that names a defect (the fix procedure, `skills/flow/verify.md`).
 
 **An environment cure that changes what the stack serves — a served root switched, a worktree added
 to the set — voids every earlier pass**, so the next re-dispatch runs unscoped: its `prepare` is
@@ -217,7 +217,7 @@ naming the death.
 ## Steps 1–2
 
 What `flow-guard visual-verify-pass prepare` runs before any other step of **Visual verification**
-(`skills/flow/verify-and-handoff.md`), its header canonical:
+(`skills/flow/verify.md`), its header canonical:
 
 1. **Resolve the section — with the guard, not by eye.** `prepare` pipes each worktree's diff into
    `flow-guard check-visual-trigger <worktree>`; exit 2 with a `VISUAL-TRIGGER-NOT-CONFIGURED:` line on stderr
@@ -243,7 +243,7 @@ What `flow-guard visual-verify-pass prepare` runs before any other step of **Vis
 **The decision**, `skills/flow/plan-check-prompt.md`), `prepare` closes the stage `skipped` and prints
 `NEXT: skip — skipped at plan check — <reason>`, and every worktree surviving step 2 prints
 `Visual: skipped at plan check — <reason>`.
-`required`, `not configured` or no `visual` at all takes the load of **Visual verification** (`skills/flow/verify-and-handoff.md`), unchanged.
+`required`, `not configured` or no `visual` at all takes the load of **Visual verification** (`skills/flow/verify.md`), unchanged.
 
 ## Steps 3–13
 
@@ -282,7 +282,7 @@ to read the absolute path of
 `visual-verify-verifier.md` beside this file and run its steps 4 and 8–11 and its motion step as written against the stack step 5 left serving the
 worktree's build, starting, stopping and restarting nothing, committing and pushing nothing. The parent's prompt carries the bundle's path and
 the lines no script can resolve: the views touched; the change's motions, named as the paragraph below states; and the
-`moved:` frames and, in a scoped fix round, the `defects:` frames — every frame this round's defects name — when the fix procedure (`skills/flow/fix.md`) names them. The parent passes the same `defects:` frames to `prepare` as `--defects`, beside `--round-base`. With `--defects`, `prepare`'s preflight renders and reach-checks only the sidecars holding those frames.
+`moved:` frames and, in a scoped fix round, the `defects:` frames — every frame this round's defects name — when the fix procedure (`skills/flow/verify.md`) names them. The parent passes the same `defects:` frames to `prepare` as `--defects`, beside `--round-base`. With `--defects`, `prepare`'s preflight renders and reach-checks only the sidecars holding those frames.
 
 **`prepare` names the mockup sources in the bundle** — `mockup sources:`, then every HTML or CSS
 path `design.md` cites that exists in the tree, or `mockup sources: none` — and decodes a bundled
@@ -297,7 +297,7 @@ report, or the `visual-verification.md` beside `design.md`, reading `no mockup s
 <trigger> → <end state>` line per motion, or `motions: none`. A motion is every animation,
 transition, entrance, exit, slide or gesture `design.md` or `proposal.md` names, and every one
 the diff adds, changes or removes — a removed entrance included, since its frames are what prove
-it is gone. A scoped re-run names the subset the fix procedure (`skills/flow/fix.md`)
+it is gone. A scoped re-run names the subset the fix procedure (`skills/flow/verify.md`)
 states.
 
 **A flagged diff that draws nothing is named in the prompt, with the wire contract to check.** When
@@ -316,10 +316,10 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
    `## visual verification`'s `regression checkout` names and the set holds no worktree in it,
    `prepare` prints `STOP: kickoff <repo>` before it begins anything, and the parent runs that
    entry's recipe — the `flow-guard kickoff-worktree --from` call, then the regression
-   checkout's `setup` (`skills/flow/cross-repo-worktrees.md`) — adds the worktree to the set, and runs
+   checkout's `setup` (`skills/flow/implement.md`) — adds the worktree to the set, and runs
    `prepare` again. The recipe's merge-order record runs with
    it (**Isolate the workspace — additional worktrees**,
-   `skills/flow/cross-repo-worktrees.md`): a repository the canonical `link.md`'s `## Merge order`
+   `skills/flow/implement.md`): a repository the canonical `link.md`'s `## Merge order`
    omits is one run 1 never sequences and the self-review bundle never reads. **A change
    whose worktree records a flowBase gets a worktree in every `## apps` repository the set holds
    none in, the same way** — the same `STOP: kickoff <repo>`, the `flow-guard kickoff-worktree --from` call
@@ -370,7 +370,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
 
 5. **Probe before starting anything** — `prepare`, after step 3 and before the
    dispatch, as step 6 is. It probes the `--app` URL of each app `ui paths` matched, resolved for
-   this worktree per **What the id derives** (`skills/flow-contracts/workspace-isolation.md`) —
+   this worktree per **What the id derives** (`skills/flow-contracts/workspace.md`) —
    never the project's declared default. If nothing answers it prints `NEXT: start-stack`: start the
    stack from `start` when declared, else `## run`, with your own Bash call, record that this stage
    started it — needed at step 13 — and run `prepare --continue --started`.
@@ -382,7 +382,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
     first, then `git commit -m "<subject>" -m "Flow-Key: flow.visual-verify" --` those same paths — the add first because the
     stage's outputs are new untracked files, which a pathspec commit cannot pick up — carrying
     only what this stage wrote, never a bare `git commit`: the index of a main checkout
-    may carry a pre-staged foreign tree (**Branch backup**, `skills/flow-contracts/git-boundaries.md`). **Resolve the
+    may carry a pre-staged foreign tree (**Branch backup**, `skills/flow-contracts/workspace.md`). **Resolve the
     `regression checkout` root the same way every other declared app root in this file is
     resolved** — from `git worktree list` in that repository, or the change record's `worktrees`
     map, per **Roots in `## apps` are main checkouts** (`skills/flow-contracts/core.md`) <!-- refs-guard:allow -->
@@ -393,7 +393,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
     checkout is expected to be, and the section's validation reports a mismatch against
     its real `origin`, but that is an identity assertion, not an authorisation. A commit in a
     resolved worktree is on the change's own `spectre/<name>`, and integrate's push under **Branch
-    backup** (`skills/flow-contracts/git-boundaries.md`) carries it to the remote — no hand push is printed for it. When the commit landed in the main checkout, `close`
+    backup** (`skills/flow-contracts/workspace.md`) carries it to the remote — no hand push is printed for it. When the commit landed in the main checkout, `close`
     prints the push command as `PUSH:` for the handoff to give the operator, naming that checkout's
     current branch:
 
@@ -407,7 +407,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
     `full-app-suite.zip` (step 8) join the pathspec above, in the same checkout the capture spec
     lands in. Last, `close` prints `git -C <abs-worktree> rev-parse HEAD` as
     `ROUND-BASE: <worktree>=<sha>` — a later fix round's base (the fix procedure,
-    `skills/flow/fix.md`).
+    `skills/flow/verify.md`).
 13. **Stop the stack step 5 started** — the parent, once the verifier's report is in. A
     stack the operator already had running is left alone.
 
@@ -466,7 +466,7 @@ It is never the first answer, and colour, a missing or extra element, and copy g
 
 **Every blocking item but the pre-flight and a stack that could not be started
 is the branch's own defect, never a `## Question`:** it takes the fix procedure
-(`skills/flow/fix.md`). Those two are the environment's and end `flow.verify` as their
+(`skills/flow/verify.md`). Those two are the environment's and end `flow.verify` as their
 steps state.
 
 **A step-3 pre-flight failure ends `flow.verify`
@@ -500,7 +500,7 @@ the pass; the rest take the round's fix. An accepted line is judged once: its ve
 in the design repository and its sidecar line lands on the base. While any added line lacks an
 `accept`, `measure` leaves its rows flagged, so the pass never closes `NEXT: done` and the handoff
 is refused. The handoff lists each accepted line with its composite (**Accepted departures**,
-`skills/flow/verify-and-handoff.md`).
+`skills/flow/verify.md`).
 
 ## Signal → Action
 

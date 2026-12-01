@@ -14,7 +14,7 @@ import (
 // flow-guard close-task — the task-close step of skills/flow/implement.md: tick
 // every task a returning implementer committed. It never pushes: the branch is
 // pushed once at flow.implement's end, and before any stop inside it (Branch
-// backup, skills/flow-contracts/git-boundaries.md).
+// backup, skills/flow-contracts/workspace.md).
 //
 // Usage: flow-guard close-task <canonical-worktree> <name> <merge-base> <task-id>[:<sha|worktree=sha[,worktree=sha…]>]…
 //

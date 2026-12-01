@@ -59,5 +59,5 @@ every `flow.verify`, its PNGs zipped into `full-app-suite.zip` under the `screen
 committed where the capture specs are.
 
 **No push to a `regression checkout` is ever automatic.** A capture commit in the change's worktree
-of it goes up with integrate's push (**Branch backup**, `git-boundaries.md`); one in its main
+of it goes up with integrate's push (**Branch backup**, `workspace.md`); one in its main
 checkout leaves the push command in the handoff for the operator.

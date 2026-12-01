@@ -74,7 +74,7 @@ import (
 // record commit, which carries a capture's records and screenshots, never
 // code, and a commit whose `Flow-Key:` is the key of a `verifier` dispatch
 // row keyed `visual-verify…` — a visual verifier's capture commit
-// (skills/flow-contracts/git-boundaries.md, **Commits outside every task**;
+// (skills/flow-contracts/workspace.md, **Commits outside every task**;
 // kan-1102 self-review, F5). A `visual-verify-fix-…` key belongs to an
 // implementer or panel-fix row, so a fix round's code is still asked for a
 // fresh verify row. Only the worktree holding the plan reads it.
@@ -151,7 +151,7 @@ import (
 // before acting on the verdict: resolve the plan the way this guard does
 // (stats/internal/guard/plans/changeplan.go) and count column-0 `^- \[ \]` lines by hand;
 // run `flow record findings -change <name> -C <worktree>` and expect `[]`.
-// Both clean means the verdict was structural — record it (unfinished-work-gate.md's
+// Both clean means the verdict was structural — record it (verify.md's
 // false-positive course) rather than trusting it or silently overriding it.
 // Anything else means the verdict was right, and the courses it offers stand.
 
@@ -510,7 +510,7 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 			}
 			if newest != "" && newestAt > lastVerify {
 				core.Reason(env, "no-inline-verify")
-				reasons = append(reasons, "no completed inline verify row since "+newest+" — run Inline verify (skills/flow/verify-and-handoff.md) and record its row before landing — a re-run after a new commit takes a fresh `verify-<k>` key (the store keeps a reused key's first start)")
+				reasons = append(reasons, "no completed inline verify row since "+newest+" — run Inline verify (skills/flow/verify.md) and record its row before landing — a re-run after a new commit takes a fresh `verify-<k>` key (the store keeps a reused key's first start)")
 			}
 
 			// SIGNAL EIGHT — a live check that does not describe this code
@@ -536,7 +536,7 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 				}
 				if len(stale) > 0 {
 					core.Reason(env, "stale-live-check")
-					reasons = append(reasons, "no live check recorded at the code of "+strings.Join(stale, ", ")+" — run **Live check** (skills/flow/live-check.md) again and write each worktree's `HEAD: <sha>` line to "+planDir+"/live-verification.md")
+					reasons = append(reasons, "no live check recorded at the code of "+strings.Join(stale, ", ")+" — run **Live check** (skills/flow/verify.md) again and write each worktree's `HEAD: <sha>` line to "+planDir+"/live-verification.md")
 				}
 			}
 		}

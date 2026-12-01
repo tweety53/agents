@@ -31,11 +31,11 @@ func TestFlowAgentsCompactAtTheContextCeiling(t *testing.T) {
 	if strings.Contains(string(planner), "autoCompactWindow") {
 		t.Errorf("agents/flow-planner.md carries autoCompactWindow")
 	}
-	b, err := os.ReadFile(filepath.Join(root, "skills/flow/implementer-brief.md"))
+	b, err := os.ReadFile(filepath.Join(root, "skills/flow/worker-brief.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(b), "**AFTER A COMPACTION:**") {
-		t.Errorf("implementer-brief.md lacks **AFTER A COMPACTION:**")
+		t.Errorf("worker-brief.md lacks **AFTER A COMPACTION:**")
 	}
 }

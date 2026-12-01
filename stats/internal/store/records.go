@@ -2005,7 +2005,7 @@ func (s *Store) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string
 // stopped holding it. A begin under
 // minInlineWindow after the row's own is no such successor but a sibling
 // begun beside it -- the per-worktree inline verifier rows one Bash call
-// begins together (skills/flow/verify-and-handoff.md, **Recording.**) --
+// begins together (skills/flow/verify.md, **Recording.**) --
 // so it caps nothing; capping there left the earlier row a 30 ms window
 // and gave the sibling every record of the run. With no such begin the
 // window stays open.

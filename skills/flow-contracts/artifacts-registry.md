@@ -23,6 +23,6 @@ of the rule.
 | Mutation's throwaway worktree copy | review panel | `<worktree>-<slot>-<round>` | the panel, right after the slot closes |
 
 The workspace row exists only for a project declaring `## workspace isolation`; its resources and
-derivations are **What the id derives** (`workspace-isolation.md`). The claimed cache index is never
+derivations are **What the id derives** (`workspace.md`). The claimed cache index is never
 written into the state record and the project's `remove` command never touches it; guessing an index
 to sweep risks flushing another workspace's.

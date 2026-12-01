@@ -175,7 +175,7 @@ func (c *ic) prepare() error {
 		}
 	}
 	if ask {
-		return c.stop("unfinished-work", "load skills/flow/unfinished-work-gate.md: finish the unfinished work, asking nothing, then re-run prepare")
+		return c.stop("unfinished-work", "follow **Finish it — never a prompt** (skills/flow/verify.md): finish the unfinished work, asking nothing, then re-run prepare")
 	}
 	var moved []int
 	for i := range c.wt {

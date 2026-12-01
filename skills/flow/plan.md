@@ -51,7 +51,7 @@ flow-guard kickoff-worktree <project> <name> [<base>]
 It adds the worktree on `spectre/<name>` — tracking the remote branch when an earlier run pushed
 it, else a new branch from `origin/<default-branch>` — records it in the state, runs the project's
 `## worktree setup` commands and pushes the branch (**Branch backup**,
-`skills/flow-contracts/git-boundaries.md`). `<base>` is the run's `--base <branch>`
+`skills/flow-contracts/workspace.md`). `<base>` is the run's `--base <branch>`
 (`skills/flow/SKILL.md`), omitted when none was given. Exit 0 prints `worktree: <abs-worktree>` and
 `merge-base: <sha>`. Exit 1 or 2 ends the turn, naming the command and its output.
 

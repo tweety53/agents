@@ -268,7 +268,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `templates/` | The `CLAUDE.md` a project install copies in when it has none |
 | `experiments/` | Measurements behind design choices, e.g. `rag/` |
 | `docs/` | The detail pages linked above |
-| `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/cross-repo-worktrees.md`) |
+| `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 

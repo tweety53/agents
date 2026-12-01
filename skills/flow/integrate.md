@@ -2,7 +2,7 @@
 
 Loaded by `skills/flow/SKILL.md` on a **bare** invocation at `IN_PROGRESS` — no argument, or the change's name alone (**Change
 name resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — and by **Write
-`IN_PROGRESS`** (`skills/flow/verify-and-handoff.md`), which continues here in the same invocation
+`IN_PROGRESS`** (`skills/flow/verify.md`), which continues here in the same invocation
 when no open question is left.
 
 ## Deciding which run this is
@@ -46,7 +46,7 @@ that stopped once the stop is handled.
 `prepare` runs the unfinished-work gate, per **Run 1 —
 the branch is not merged** (`skills/flow-contracts/finish-contract-run1.md`).
 
-- **`STOP: unfinished-work`** → **Load `skills/flow/unfinished-work-gate.md`** — the run
+- **`STOP: unfinished-work`** → **Load `skills/flow/verify.md`** — the run
   finishes the unfinished work itself, asks nothing, and re-runs `prepare`, per its
   **Finish it — never a prompt**.
 
@@ -76,7 +76,7 @@ when one is usable — say so, open or closed-unmerged, before the operator answ
 
 ## 3. Commit the staged work
 
-**Load `skills/flow-contracts/git-boundaries-commit-chain.md`** before writing the subjects below.
+**Load `skills/flow-contracts/workspace.md`** before writing the subjects below.
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <what the implementation does>"...

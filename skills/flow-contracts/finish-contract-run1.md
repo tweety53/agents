@@ -89,13 +89,13 @@ is canonical for the inline-verify signal it folds in.
 | Verdict | Meaning |
 |---------|---------|
 | `CLEAR` | nothing outstanding — go straight to the landing question, with no extra prompt |
-| `OUTSTANDING` | finish the outstanding work and re-run the guard, per **Finish it — never a prompt** (`skills/flow/unfinished-work-gate.md`) |
+| `OUTSTANDING` | finish the outstanding work and re-run the guard, per **Finish it — never a prompt** (`skills/flow/verify.md`) |
 
 A missing verdict line is not a verdict. Treat it exactly as the preflight script's fourth outcome
 above: stop and ask the operator. The exit code is checked as well as the line, because a caller
 that greps for `CLEAR` in empty output finds nothing.
 
-**Load `skills/flow/unfinished-work-gate.md` only when** a worktree reported `OUTSTANDING` — finishing the work is there.
+**Load `skills/flow/verify.md` only when** a worktree reported `OUTSTANDING` — finishing the work is there.
 
 **The base-moved verdict is the preflight's second line, not a call of its own.** After a `RUN1`
 the preflight prints the base-moved `CLEAR`, `MOVED` or `REFUSE` line for the same worktree,
@@ -146,10 +146,10 @@ renders from it what the bundle needs (**Temporary artifacts registry**,
 artifact source stays in the state directory until run 2 removes it; run 1 copies nothing.
 
 The sequence itself — the guarded commits, the skipped-empty rule, the failure rule and the
-symlink case — is the chain **The guarded commit chain** (`git-boundaries-commit-chain.md`) gives.
+symlink case — is the chain **The guarded commit chain** (`workspace.md`) gives.
 
 **Push every worktree's `spectre/<name>` `--force-with-lease`**, in `## Merge order`, once the
-implementation commit lands — the reshape's push (**Branch backup**, `git-boundaries.md`).
+implementation commit lands — the reshape's push (**Branch backup**, `workspace.md`).
 
 ### The routes
 
@@ -157,8 +157,8 @@ Every route runs from the apply worktree; none touches the main checkout or any 
 
 | Route | Then |
 |-------|------|
-| **Open a pull request** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/git-boundaries.md`); open a PR via `gh` when usable for the host, else print the forge's create-PR URL and ask whether it was opened; record `prUrl`. The PR carries the code. A `prUrl` the change record already holds is that PR: the push updates it, and none is opened |
-| **Merge and push** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/git-boundaries.md`), then `git -C <apply-worktree> push origin HEAD:<base>`, `HEAD` being `spectre/<name>` there — a fast-forward, since the branch already sits on `origin/<base>`: the base had not moved, or **Sync the branch onto the base** rebased it there. A rejected push means the base moved after the sync: re-resolve the base with `flow-guard resolve-base-branch`, which fetches, re-run **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`) and push both once more; a second rejection stops and reports, leaving the change at `IN_PROGRESS`. The self-review pass then runs, and run 2 continues in the same invocation |
+| **Open a pull request** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/workspace.md`); open a PR via `gh` when usable for the host, else print the forge's create-PR URL and ask whether it was opened; record `prUrl`. The PR carries the code. A `prUrl` the change record already holds is that PR: the push updates it, and none is opened |
+| **Merge and push** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/workspace.md`), then `git -C <apply-worktree> push origin HEAD:<base>`, `HEAD` being `spectre/<name>` there — a fast-forward, since the branch already sits on `origin/<base>`: the base had not moved, or **Sync the branch onto the base** rebased it there. A rejected push means the base moved after the sync: re-resolve the base with `flow-guard resolve-base-branch`, which fetches, re-run **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`) and push both once more; a second rejection stops and reports, leaving the change at `IN_PROGRESS`. The self-review pass then runs, and run 2 continues in the same invocation |
 | **Handle it manually** | push the branch `--force-with-lease` only; say plainly what is left to do |
 
 Run 1 ends at `IN_PROGRESS`, and its handoff ends on `/flow <name>`
@@ -237,7 +237,7 @@ git -C "$REPO" worktree list --porcelain \
 ```
 
 **Never guess a path.** The kickoff creates every worktree at `<project>-worktrees/<name>`
-(**Git boundaries**, `skills/flow-contracts/git-boundaries.md`), but a worktree made by hand or by
+(**Git boundaries**, `skills/flow-contracts/workspace.md`), but a worktree made by hand or by
 an older run can sit anywhere, so the set is read, never composed.
 
 **Here, a resolved set that is still empty means the map was absent or empty *and* the scan found no

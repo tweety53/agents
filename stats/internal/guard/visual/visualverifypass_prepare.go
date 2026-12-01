@@ -24,7 +24,7 @@ import (
 )
 
 // prepare is `visual-verify-pass.sh prepare`: the stage's begin mark and
-// steps 1–3 of skills/flow/verify-and-handoff.md's **Visual verification**
+// steps 1–3 of skills/flow/verify.md's **Visual verification**
 // and skills/flow/visual-verify.md, in that order, each failing check
 // ending the stage before any verifier row begins.
 func (v *vvp) prepare() error {

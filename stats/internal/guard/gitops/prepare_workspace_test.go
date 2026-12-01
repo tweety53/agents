@@ -9,7 +9,7 @@ package gitops
 // violation text relayed in case 3 is the validator's own.
 //
 // Case 2's change name is kan-15-parallel-flow-task-lanes, the worked example
-// under "The workspace id" (skills/flow-contracts/workspace-isolation.md): id
+// under "The workspace id" (skills/flow-contracts/workspace.md): id
 // kan-15-fb13, id_underscored kan_15_fb13, offset 2760 — so the expected
 // values are the contract's, not this guard's own arithmetic.
 

@@ -89,7 +89,7 @@ func TestSyncBaseBehindStopsOnAMergeConflict(t *testing.T) {
 	}
 	before := g.Git(origin, "rev-parse", "feature/x")
 	r := runGuard("sync-base-behind", []string{wt}, core.Env{Getenv: os.Getenv})
-	if r.Rc != 1 || !strings.Contains(r.Stdout, "BASE-CONFLICT") || !strings.Contains(r.Stdout, "skills/flow/base-conflict.md") || g.Git(origin, "rev-parse", "feature/x") != before {
+	if r.Rc != 1 || !strings.Contains(r.Stdout, "BASE-CONFLICT") || !strings.Contains(r.Stdout, "skills/flow/implement.md") || g.Git(origin, "rev-parse", "feature/x") != before {
 		t.Fatalf("rc %d stdout %q stderr %q", r.Rc, r.Stdout, r.Err)
 	}
 }

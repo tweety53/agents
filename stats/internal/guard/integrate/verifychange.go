@@ -13,7 +13,7 @@ import (
 )
 
 // flow-guard verify-change — the mechanical half of /flow's **Verify** stage
-// (skills/flow/verify-and-handoff.md): the stage's begin mark, the worktree
+// (skills/flow/verify.md): the stage's begin mark, the worktree
 // set, the workspace check, the base check, both verify lists per worktree
 // with their dispatch rows, and the ledger render, sequenced through the
 // existing guards so the parent does only what needs judgement — a failing
@@ -25,7 +25,7 @@ import (
 //
 // --model and --effort are the parent's own session pair, written into each
 // list's `verifier` row. --key is the row's key, `verify` by default; a re-run
-// passes `verify-<k>` or a fix round's `verify-fix-<k>` (skills/flow/fix.md).
+// passes `verify-<k>` or a fix round's `verify-fix-<k>` (skills/flow/verify.md).
 // --harness and --session-token default as integrate-change's do (EnvHarness,
 // EnvToken).
 //
@@ -40,7 +40,7 @@ import (
 //  3. `prepare-workspace` per worktree: non-zero → STOP: prepare-workspace.
 //     Its stderr naming a `(cache index)` row → STOP: cache-index, unless
 //     --cache-index-claimed says the parent claimed it (**The cache index**,
-//     skills/flow-contracts/workspace-isolation.md).
+//     skills/flow-contracts/workspace.md).
 //  4. On the default key only — the run's first verify — `check-base-behind`
 //     over the set: exit 1 runs `sync-base-behind` over it, whose non-zero
 //     exit is STOP: base-sync; exit 2 prints `BASE-BEHIND-UNKNOWN: …` and goes on.
@@ -71,7 +71,7 @@ import (
 // usage, an unplain change name, or a state record that cannot be read. No
 // exit ends flow.verify: on success the stage stays open through visual
 // verification and the IN_PROGRESS write, and on a stop the fix procedure's
-// step 1 (skills/flow/fix.md) closes it `stopped`.
+// step 1 (skills/flow/verify.md) closes it `stopped`.
 //
 // Go, in flow-guard (stats/internal/guard/integrate/verifychange.go).
 func init() { core.Registry["verify-change"] = verifyChange }
@@ -94,7 +94,7 @@ func (c *ic) verify(args []string) error {
 		}
 	}
 	c.markBegin("flow.verify")
-	c.openStage = "" // a stop leaves flow.verify open: fix.md step 1 closes it
+	c.openStage = "" // a stop leaves flow.verify open: **The fix loop** step 1 (verify.md) closes it
 
 	if err := c.loadSet(); err != nil {
 		return err
@@ -119,7 +119,7 @@ func (c *ic) verify(args []string) error {
 			return c.stopAs("prepare-workspace-failed", "prepare-workspace", fmt.Sprintf("flow-guard prepare-workspace %s exited %d — relay its lines and stop before any list runs, the change record unwritten", w, rc))
 		}
 		if strings.Contains(errOut.String(), "(cache index)") && !claimed {
-			return c.stopAs("cache-index-unresolved", "cache-index", w+" declares a cache index row — claim it per **The cache index** (workspace-isolation.md), then run this driver again with --cache-index-claimed")
+			return c.stopAs("cache-index-unresolved", "cache-index", w+" declares a cache index row — claim it per **The cache index** (workspace.md), then run this driver again with --cache-index-claimed")
 		}
 	}
 
@@ -130,7 +130,7 @@ func (c *ic) verify(args []string) error {
 		case 1:
 			c.run("sync-base-behind", wts...)
 			if c.rc != 0 {
-				return c.stopAs("base-sync-failed", "base-sync", fmt.Sprintf("flow-guard sync-base-behind exited %d — on a conflict take skills/flow/base-conflict.md and run this driver again; else name its stderr in the handoff and stop", c.rc))
+				return c.stopAs("base-sync-failed", "base-sync", fmt.Sprintf("flow-guard sync-base-behind exited %d — on a conflict take **Base conflict** (skills/flow/implement.md) and run this driver again; else name its stderr in the handoff and stop", c.rc))
 			}
 		default:
 			c.say("BASE-BEHIND-UNKNOWN: check-base-behind could not answer — name its stderr in the handoff")
@@ -191,7 +191,7 @@ func (c *ic) verify(args []string) error {
 		}
 	}
 	if failed {
-		return c.stop("verify-failed", "a list exited non-zero, its VERIFY: line above: 1 — read its VERDICT: block and act per **Inline verify — a failing command** (verify-and-handoff.md); 4 — the store refused the row's begin, clear its cause and run this driver again; 5 — the load never dropped, run it again; 2 — its stderr names the cause. flow.verify stays open")
+		return c.stop("verify-failed", "a list exited non-zero, its VERIFY: line above: 1 — read its VERDICT: block and act per **A failing command.** (**Inline verify**, verify.md); 4 — the store refused the row's begin, clear its cause and run this driver again; 5 — the load never dropped, run it again; 2 — its stderr names the cause. flow.verify stays open")
 	}
 
 	render := c.cmd("/", "flow", "record", "render", "-C", c.main, "-change", c.name, "-kind", "ledger", "-repo", c.canon)
@@ -262,7 +262,7 @@ func (c *ic) parseVerify(args []string) (model, effort, key string, claimed bool
 // exercise: a `### Live check` under `## Verification`, or a stored design's
 // `## Live check`, ending at the next `##` or `###` heading, its first
 // non-blank line opening with none of the no-runtime forms (**Live check**,
-// verify-and-handoff.md).
+// verify.md).
 func vcLiveCheck(design string) bool {
 	b, err := os.ReadFile(design)
 	if err != nil {
