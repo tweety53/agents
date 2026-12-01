@@ -104,8 +104,7 @@ func runPolicy(ctx context.Context, args []string, getenv func(string) string, s
 			return struct{}{}, cl.Grant(ctx, *change, strings.Split(*roles, ","), revoke)
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "flow: policy %s: %v\n", args[0], err)
-			return 1
+			return storeFailed(stderr, "policy "+args[0], err)
 		}
 		fmt.Fprintf(stdout, "policy %s %s %s\n", args[0], *change, *roles)
 		return 0
@@ -129,8 +128,7 @@ func runPolicyGet(ctx context.Context, f storeConnFlags, stdout, stderr io.Write
 	}
 	b, rerr := os.ReadFile(cache)
 	if rerr != nil || !json.Valid(b) {
-		fmt.Fprintf(stderr, "flow: policy get: flowd unreachable (%v) and no usable cache at %s\n", err, cache)
-		return 1
+		return storeFailed(stderr, "policy get", fmt.Errorf("%w; no usable cache at %s", err, cache))
 	}
 	fmt.Fprintf(stderr, "flow: policy get: flowd unreachable (%v); answering from the cache at %s\n", err, cache)
 	fmt.Fprintf(stdout, "%s\n", strings.TrimSpace(string(b)))

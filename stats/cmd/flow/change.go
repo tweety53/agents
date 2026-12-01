@@ -160,7 +160,7 @@ func changeCallExit(err error, verb string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "flow: change %s: %v\n", verb, err)
 		return 1
 	default:
-		fmt.Fprintf(stderr, "flow: change %s: %v\n", verb, err)
+		storeUnreachable(stderr, err)
 		return 2
 	}
 }

@@ -314,8 +314,7 @@ func runSelfReviewFindings(ctx context.Context, args []string, getenv func(strin
 		return cl.ListSelfReviewFindings(ctx, projectKey, f.change)
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: self-review findings: %v\n", err)
-		return 1
+		return storeFailed(stderr, "self-review findings", err)
 	}
 	if rows == nil {
 		rows = []records.SelfReviewFinding{}
@@ -343,8 +342,7 @@ func runSelfReviewFindingGet(ctx context.Context, args []string, getenv func(str
 		return cl.GetSelfReviewFinding(ctx, projectKey, id)
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: self-review finding-get: %v\n", err)
-		return 1
+		return storeFailed(stderr, "self-review finding-get", err)
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
@@ -422,8 +420,7 @@ func runSelfReviewFindingImplement(ctx context.Context, args []string, getenv fu
 		return struct{}{}, cl.ReviewSelfReviewFinding(ctx, projectKey, id, "approved", "implemented in "+*commit)
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: self-review finding-implement: %v\n", err)
-		return 1
+		return storeFailed(stderr, "self-review finding-implement", err)
 	}
 	return 0
 }
@@ -481,8 +478,7 @@ func runSelfReviewSimilar(ctx context.Context, args []string, getenv func(string
 		return simRes{rows, mode, reason}, err
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: self-review similar: %v\n", err)
-		return 1
+		return storeFailed(stderr, "self-review similar", err)
 	}
 	rows := res.rows
 	if res.mode == "bm25-fallback" {

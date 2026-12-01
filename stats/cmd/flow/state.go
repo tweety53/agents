@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
@@ -115,9 +116,25 @@ var defaultTimeout = 2 * time.Second
 // line naming the cause and the start command, exit 1. Nothing is queued
 // for later -- flowd is a local daemon, every run's kickoff reads the state
 // first (skills/flow/SKILL.md, Reading the state), and a run that finds it
-// down stops there rather than writing past it.
+// down stops there rather than writing past it. Only a refused connection
+// proves nothing reached flowd; a timeout or a 5xx may follow a committed
+// write, so that line says to read it back before re-running.
 func storeUnreachable(stderr io.Writer, err error) int {
-	fmt.Fprintf(stderr, "⛔ flow: flowd unreachable -- nothing recorded (%v); start it with `make -C <agents repo>/stats restart` and re-run\n", err)
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		fmt.Fprintf(stderr, "⛔ flow: flowd unreachable -- nothing recorded (%v); start it with `make -C <agents repo>/stats restart` and re-run\n", err)
+	} else {
+		fmt.Fprintf(stderr, "⛔ flow: flowd unreachable -- outcome unknown, read it back before re-running (%v); if flowd is down, start it with `make -C <agents repo>/stats restart`\n", err)
+	}
+	return 1
+}
+
+// storeFailed reports a failed flowd call: an unavailable store as
+// storeUnreachable's line, any other error as `flow: <what>: <err>`; exit 1.
+func storeFailed(stderr io.Writer, what string, err error) int {
+	if errors.Is(err, client.ErrUnavailable) {
+		return storeUnreachable(stderr, err)
+	}
+	fmt.Fprintf(stderr, "flow: %s: %v\n", what, err)
 	return 1
 }
 

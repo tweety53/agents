@@ -190,6 +190,59 @@ func TestStateSetFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 	}
 }
 
+// TestStoreUnreachableWordsTheLineByCause: a refused connection reached no
+// flowd, so nothing was recorded; a 5xx (or a timeout) may follow a commit,
+// so the line says the outcome is unknown and to read it back before a
+// re-run rather than promising nothing landed.
+func TestStoreUnreachableWordsTheLineByCause(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	for _, tc := range []struct{ name, addr, want, not string }{
+		{"refused", deadPortAddr(t), "-- nothing recorded (", "outcome unknown"},
+		{"5xx", srv.URL, "-- outcome unknown, read it back before re-running (", "nothing recorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(),
+				[]string{"state", "set", "-addr", tc.addr, "-timeout", "300ms", "-C", repo, "kan-16"},
+				newTestEnv(t).get, strings.NewReader(`{"state":"STARTED"}`), &stdout, &stderr)
+			if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") ||
+				!strings.Contains(stderr.String(), tc.want) || strings.Contains(stderr.String(), tc.not) {
+				t.Errorf("exit %d, stderr %q; want exit 1 and the line carrying %q, not %q", code, stderr.String(), tc.want, tc.not)
+			}
+		})
+	}
+}
+
+// TestReadVerbsPrintTheUnreachableLine: the read verbs a stage calls fail a
+// dead flowd with the same one ⛔ line every write prints (core.md, An
+// unreachable flowd stops the run), not a bare client error.
+func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	addr := deadPortAddr(t)
+	for _, args := range [][]string{
+		{"record", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
+		{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"},
+		{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
+		{"policy", "get", "-addr", addr},
+	} {
+		t.Run(args[0]+" "+args[1], func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), args, newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
+			if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
+				t.Errorf("exit %d, stderr %q; want exit 1 and exactly the flowd-unreachable line", code, stderr.String())
+			}
+		})
+	}
+}
+
 // --- state set: F4 -- a non-object JSON body is a usage error, never storable ---
 
 // TestStateSetRejectsNullBody reproduces F4: a bare JSON `null` satisfies

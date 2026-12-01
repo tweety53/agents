@@ -1885,8 +1885,7 @@ func runRecordFindings(ctx context.Context, args []string, getenv func(string) s
 
 	findings, callErr := readFindings(ctx, f, projectKey)
 	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: findings: %v\n", callErr)
-		return 1
+		return storeFailed(stderr, "findings", callErr)
 	}
 
 	body, err := json.Marshal(findings)
@@ -2055,8 +2054,7 @@ func readNextRecord(ctx context.Context, name string, args []string, getenv func
 		return cl.GetRunRecord(ctx, projectKey, f.change)
 	})
 	if callErr != nil && !errors.Is(callErr, client.ErrNotFound) {
-		fmt.Fprintf(stderr, "flow: %s: %v\n", name, callErr)
-		return records.Run{}, 1, false
+		return records.Run{}, storeFailed(stderr, name, callErr), false
 	}
 	return run, 0, true
 }

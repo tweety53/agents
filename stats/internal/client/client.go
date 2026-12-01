@@ -717,20 +717,20 @@ func (c *Client) doHeader(req *http.Request) (body []byte, status int, fromDaemo
 	for err != nil && errors.Is(err, syscall.ECONNREFUSED) && restarting(req.URL.Port()) && (req.Body == nil || req.GetBody != nil) {
 		select {
 		case <-req.Context().Done():
-			return nil, 0, false, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+			return nil, 0, false, nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 		case <-time.After(retryInterval):
 		}
 		if req.GetBody != nil {
 			body, gerr := req.GetBody()
 			if gerr != nil {
-				return nil, 0, false, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+				return nil, 0, false, nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 			}
 			req.Body = body
 		}
 		resp, err = c.httpClient.Do(req)
 	}
 	if err != nil {
-		return nil, 0, false, nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, 0, false, nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
