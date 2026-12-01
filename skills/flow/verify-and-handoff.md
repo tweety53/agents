@@ -313,8 +313,10 @@ flow record dispatch end -C <canonical-worktree> -key <key> -session-token <its 
 **Record the `**Summary:**` bullets next**, per **Summary and live-stack line, before every handoff** (`skills/flow-contracts/pipeline.md`).
 
 **Accepted departures.** Each line a sign-off of the run ruled `accept` (**Departure sign-off**,
-`skills/flow/designer-brief.md`) is one of those bullets, `accepted departure: <ruled fields> —
-<composite>`, the composite its `departure-unjudged:` line named.
+`skills/flow/designer-brief.md`), and each `departure-accepted:` line of the closing visual pass's
+`## Verdict` — the lines an earlier run's sign-off accepted — is one of those bullets, once,
+`accepted departure: <ruled fields> — <composite>`, the composite its `departure-unjudged:` or
+`departure-accepted:` line named.
 
 **Every run writing `IN_PROGRESS` then runs the unfinished-work guard on itself**, a creating run
 as well as a fix run, once per worktree of the resolved
