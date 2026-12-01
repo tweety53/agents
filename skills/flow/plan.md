@@ -211,7 +211,7 @@ its condition holds.
 
 **Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
 **Design:** <absolute path of design.md>
-**Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>, then `· re-run: <clean | <n> findings | not run>` when the check re-ran>
+**Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>[ · re-run: <clean | <n> findings | not run> — only when the check re-ran]
 **Jira:** <the skip reason, or the line appended to the description — only when a Jira call failed or the run appended>
 
 Next:
