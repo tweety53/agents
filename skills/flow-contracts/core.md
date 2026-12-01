@@ -235,9 +235,11 @@ printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # the whole record
 
 ### An unreachable flowd stops the run
 
-With flowd unreachable, every `flow` call that needs the store prints one line,
-`⛔ flow: flowd unreachable -- nothing recorded (<cause>); start it with `make -C <agents repo>/stats restart` and re-run`,
-and exits 1 having recorded nothing. The run stops there: the operator restarts flowd and re-runs the command. Exit 1 is
+With flowd unreachable, every `flow` call that needs the store prints one line starting
+`⛔ flow: flowd unreachable` and exits 1. A refused connection says `nothing recorded`; a timeout or a
+5xx says `outcome unknown, read it back before re-running`, since the write may have landed — read
+it back with the matching read verb before re-running a write. The run stops there: the operator
+restarts flowd (`make -C <agents repo>/stats restart`) and re-runs the command. Exit 1 is
 also no such record, or a refused write; exit 2: usage.
 
 ## Project configuration

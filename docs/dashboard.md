@@ -3,7 +3,7 @@
 `flowd` on `127.0.0.1:4173` with PostgreSQL behind it is the store every `/flow*` command writes
 through the `flow` CLI: change state, stage runs and cost, findings, dispatches, decisions, and Jira
 transitions (off until the three `FLOWD_JIRA_*` variables are set). When the daemon is down, a `flow`
-write fails loudly — one `⛔ flow: flowd unreachable` line, exit 1, nothing recorded.
+write fails loudly — one `⛔ flow: flowd unreachable` line, exit 1.
 
 The web UI at http://127.0.0.1:4173 has the state board, stage leaderboard, trend, weekly and daily
 costs, reviewers, reviewer findings, role costs, self-review, confidence, flow guards, and per-run
