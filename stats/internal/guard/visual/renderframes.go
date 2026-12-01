@@ -504,3 +504,13 @@ func rfBlank(path string) bool {
 	}
 	return diff*200 < total
 }
+
+// designRepoRow parses the project's `design repo` row, `<clone> <remote>`,
+// the clone resolved against root.
+func designRepoRow(root string, cells map[string]string) (clone, remote string, ok bool) {
+	f := strings.Fields(strings.ReplaceAll(cells["design repo"], "`", ""))
+	if len(f) != 2 {
+		return "", "", false
+	}
+	return cellPath(root, f[0]), f[1], true
+}
