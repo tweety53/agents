@@ -180,6 +180,7 @@ func TestPairJudgeTakesThePick(t *testing.T) {
 		"implementer", "Writes the code for a group of tasks, tests first.",
 		"- opus/flow-low\n", "- opus/flow-medium\n", "- sonnet/flow-low",
 		"PAIR: <one candidate, verbatim>", "REASON: <one line>",
+		"The <round> in a panel-<round>-<slot> key or path is a session-wide counter, never how many fix rounds this work has had.",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, prompt)

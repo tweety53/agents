@@ -153,7 +153,7 @@ The dispatch's role is %s.%s
 
 The candidates, one per line:
 %s
-The user message is a digest of the dispatch's work. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration and test-only work sits at the cheap end; concurrency, data-model, platform-interop and performance-sensitive work sits at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial.
+The user message is a digest of the dispatch's work. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration and test-only work sits at the cheap end; concurrency, data-model, platform-interop and performance-sensitive work sits at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The <round> in a panel-<round>-<slot> key or path is a session-wide counter, never how many fix rounds this work has had.
 
 Pick the cheapest candidate that is near-certain to succeed on the first try.
 
