@@ -105,8 +105,8 @@ session token the dispatcher's (**Stage marks**, `skills/flow-contracts/pipeline
 whose begin needs a flag the Agent call cannot carry — an
 operator-asked row's `-request` — is still begun by its own
 site, and the hook then finds it open and writes nothing — except that an open row with no pair pick,
-begun under the same session token, has the begin re-sent over it when a saved `.pick` exists for
-its key, adding the pick and never a second row.
+begun under the same session token, has the begin re-sent over it when the hook has a pick for it
+(a saved `.pick`, the decision's pair, or a one-pair role), adding the pick and never a second row.
 
 **The hook writes the row's end too.** When a subagent stops, `flow-guard hook await-own-agents` runs
 `flow-guard end-dispatch-row`, which ends the row its prompt's `Key:` line names — its outcome and
