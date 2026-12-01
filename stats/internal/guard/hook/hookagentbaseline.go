@@ -161,6 +161,9 @@ var eabKeyRoles = []struct {
 	{regexp.MustCompile(`^panel-\d+-minor-fix$`), "minor-fix"},
 	{regexp.MustCompile(`^visual-verify(?:-[a-z0-9][a-z0-9-]*)?$`), "visual-verifier"},
 	{regexp.MustCompile(`^triage-\d+$`), "general"},
+	{regexp.MustCompile(`^base-conflict-\d+$`), "minor-fix"},
+	{regexp.MustCompile(`^designer-\d+$`), "designer"},
+	{regexp.MustCompile(`^plan-\d+$`), "planner"},
 	{regexp.MustCompile(`^operator-\d+(?:-[a-z0-9][a-z0-9-]*)?$`), "operator-asked"},
 }
 
