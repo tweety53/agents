@@ -415,12 +415,19 @@ func removeDeletedHooks(root *jsonObject, out io.Writer) bool {
 	}
 	changed := false
 	for _, event := range slices.Clone(hooks.keys) {
-		groups, _ := hooks.vals[event].([]any)
+		groups, isList := hooks.vals[event].([]any)
+		if !isList {
+			continue
+		}
 		kept := []any{}
 		for _, g := range groups {
 			group, ok := g.(*jsonObject)
+			if !ok {
+				kept = append(kept, g)
+				continue
+			}
 			entries, isList := group.vals["hooks"].([]any)
-			if !ok || !isList {
+			if !isList {
 				kept = append(kept, g)
 				continue
 			}
@@ -448,6 +455,9 @@ func removeDeletedHooks(root *jsonObject, out io.Writer) bool {
 	return changed
 }
 
+// deletedHookCommand is a flow-guard-hook registration's command, its hook name captured whole.
+var deletedHookCommand = regexp.MustCompile(`flow-guard-hook"? hook ([a-z0-9-]+)(?:[\s"';|&]|$)`)
+
 // deletedHookName is the removedHooks name entry's command runs, "" for any other entry.
 func deletedHookName(entry any) string {
 	o, ok := entry.(*jsonObject)
@@ -455,10 +465,8 @@ func deletedHookName(entry any) string {
 		return ""
 	}
 	cmd, _ := o.vals["command"].(string)
-	for _, name := range removedHooks {
-		if strings.Contains(cmd, "flow-guard-hook\" hook "+name+" ") {
-			return name
-		}
+	if m := deletedHookCommand.FindStringSubmatch(cmd); m != nil && slices.Contains(removedHooks, m[1]) {
+		return m[1]
 	}
 	return ""
 }

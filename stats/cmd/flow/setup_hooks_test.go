@@ -174,6 +174,31 @@ func TestRegisterHooksRemovesDeletedHooks(t *testing.T) {
 	assertAllRegistered(t, path)
 }
 
+// A group that is no object is left as it is, and a deleted
+// hook's command ending at its name, with no `|| true`, is still removed.
+func TestRegisterHooksRemovesDeletedHooksFromOddShapes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	in := `{"hooks": {
+    "PreToolUse": ["x", {"hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook await-own-agents"}]}]
+  }}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRegister(t, path); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	s := string(got)
+	if strings.Contains(s, "hook await-own-agents") {
+		t.Errorf("await-own-agents still registered:\n%s", s)
+	}
+	for _, want := range []string{`"x"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("user value %s lost:\n%s", want, s)
+		}
+	}
+}
+
 func TestRegisterHooksTwiceIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if _, err := runRegister(t, path); err != nil {
