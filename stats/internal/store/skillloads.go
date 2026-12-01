@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// skillloads.go backs the skill-load telemetry (0111_skill_loads.sql): the retired
-// flow-skill-load hook's write and the per-path counts `flow-guard prune-candidates` reads.
+// skillloads.go backs the skill-load telemetry (0111_skill_loads.sql): the per-path counts
+// `flow-guard prune-candidates` reads over the loads already stored.
 
 // SkillLoadCount is one path's loads in a window.
 type SkillLoadCount struct {
@@ -17,12 +17,9 @@ type SkillLoadCount struct {
 	First time.Time
 }
 
-// RecordSkillLoad records one load of path, repo-relative, by sessionID at loadedAt (now when zero).
-// An empty path is refused by the table's CHECK.
+// RecordSkillLoad records one load of path, repo-relative, by sessionID at loadedAt; nothing records
+// loads live, so it only seeds tests. An empty path is refused by the table's CHECK.
 func (s *Store) RecordSkillLoad(ctx context.Context, path, sessionID string, loadedAt time.Time) error {
-	if loadedAt.IsZero() {
-		loadedAt = time.Now()
-	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO skill_loads (path, session_id, loaded_at) VALUES ($1, $2, $3)`,
 		path, sessionID, loadedAt); err != nil {
 		return fmt.Errorf("store: record skill load: %w", err)
