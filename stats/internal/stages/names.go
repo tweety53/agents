@@ -16,12 +16,6 @@
 // drift -- exactly the property task 5's TestProjectKeyMatchesStateFileContract
 // already holds for the project-key recipe.
 //
-// Table is also the vocabulary's one SERVED source: Keys() hands the keys
-// to `flow stage keys`, so no served consumer of the vocabulary keeps a
-// copy that could drift from it. (Table itself
-// stays an exported slice deliberately -- the package's own external test
-// reads its rows from here.)
-//
 // A stage has two identifiers that deliberately do different jobs
 // (design.md, "a declared key, and a name that may change"):
 //
@@ -141,19 +135,6 @@ func init() {
 			byCommand[c] = append(byCommand[c], s)
 		}
 	}
-}
-
-// Keys returns every documented stage key, in Table's row order, on a
-// slice freshly allocated for the caller -- mutating the result never
-// reaches package state. This is the serving half of the vocabulary: the
-// `flow stage keys` subcommand prints it, so every served consumer reads
-// the same list this package validates marks against.
-func Keys() []string {
-	out := make([]string, len(Table))
-	for i, s := range Table {
-		out[i] = s.Key
-	}
-	return out
 }
 
 // ForCommand returns command's stage keys in Table order -- the order a run

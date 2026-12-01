@@ -1637,7 +1637,7 @@ func TestRecordRenderWritesTheChangeKeyedNameBesideNoLegacy(t *testing.T) {
 }
 
 // TestRecordRenderStopsLoudlyOnADaemonWithoutTheRoute pins the one
-// non-journalled read failure: the render route answering 404 can only
+// read failure that is not an unreachable store: the render route answering 404 can only
 // mean a daemon too old to carry it (a current daemon answers an unknown
 // change from the empty run and a missing ledger as the envelope), and a
 // local-render fallback there would put the record's content back under
@@ -2496,8 +2496,7 @@ func TestRecordFindingsWithNoRowsPrintsEmptyArray(t *testing.T) {
 }
 
 // TestRecordFindingsStoreUnreachableExitsNonZero pins the
-// new-findings-verb decision: unlike `record render`'s `journalled:`
-// fallback, a failed read has nothing to replay, so it must never report
+// new-findings-verb decision: a failed read must never report
 // success for a question it could not answer -- non-zero exit, and no
 // JSON array on stdout for a caller to misread as "no findings."
 func TestRecordFindingsStoreUnreachableExitsNonZero(t *testing.T) {
@@ -2678,7 +2677,7 @@ func TestRunRecordDispatchesEmptyChangePrintsEmptyArray(t *testing.T) {
 }
 
 // TestRunRecordDispatchesUnreachableStoreFails pins the findings verb's
-// read contract for its sibling: a failed read never journals and never
+// read contract for its sibling: a failed read never
 // reports success for a question it could not answer -- non-zero exit, and
 // no JSON array on stdout for a caller to misread as "no dispatches."
 func TestRunRecordDispatchesUnreachableStoreFails(t *testing.T) {
@@ -2737,8 +2736,8 @@ func TestRunRecordDispatchesNullDispatchesPrintsEmptyArray(t *testing.T) {
 // TestRunRecordDecisionRefusesBadBody pins the caller-mistake path `flow
 // record decision` shares with every other write verb: a body that is not
 // valid JSON, or no decision (no groups), is refused before the store is
-// ever contacted, exit 2, no
-// journal entry -- the validateFindingStatus posture the dispatch prompt
+// ever contacted, exit 2, nothing
+// written -- the validateFindingStatus posture the dispatch prompt
 // names.
 func TestRunRecordDecisionRefusesBadBody(t *testing.T) {
 	t.Parallel()
@@ -2991,8 +2990,8 @@ var roleLiteralRe = regexp.MustCompile(`(?:^|[^A-Za-z])-role\s+([a-z][a-z|-]*)`)
 // checked against the four accepted words before the store is ever
 // contacted, exactly as -role is in
 // TestRecordRejectsUnknownRoleWithoutContactingStore: a caller mistake
-// taking the never-block fallback path would journal a write a replay
-// could only ever be refused for a second time.
+// reaching the store would only ever be refused there; it is refused
+// before the store is contacted.
 func TestRunRecordDispatchBeginRejectsUnknownEffort(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -3190,8 +3189,7 @@ func TestRecordMutationCommand(t *testing.T) {
 }
 
 // TestRecordPassAndMutationMissingFlagsExitTwo pins that a missing required
-// field is refused before the store is contacted and leaves no journal
-// behind -- the same caller-mistake contract every other record write
+// field is refused before the store is contacted and writes nothing -- the same caller-mistake contract every other record write
 // carries.
 func TestRecordPassAndMutationMissingFlagsExitTwo(t *testing.T) {
 	t.Parallel()
@@ -3218,12 +3216,11 @@ func TestRecordPassAndMutationMissingFlagsExitTwo(t *testing.T) {
 
 // TestRecordPassAndMutationMissingFlagsRefuseWithoutChange pins KAN-590:
 // `flow record pass` and `flow record mutation` refuse a dropped -change
-// before the store is ever contacted -- non-zero exit, nothing recorded, no
-// journal -- so a dropped flag is a loud error rather than a mis-associated
+// before the store is ever contacted -- non-zero exit, nothing recorded --
+// so a dropped flag is a loud error rather than a mis-associated
 // pass-log row discovered later. The contacted stub is the load-bearing
 // half: were the identity flags ever swapped for the conn-only set, the
-// refusal would vanish and the call would reach the store (or, on a quiet
-// machine, journal), and either way this test must name the mechanism.
+// refusal would vanish and the call would reach the store, and either way this test must name the mechanism.
 func TestRecordPassAndMutationMissingFlagsRefuseWithoutChange(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3454,7 +3451,7 @@ func TestRecordFindingSendsCategory(t *testing.T) {
 // of the validator (F10, review panel round 0): a category on a
 // non-deferred status, and an unrecognised word, are refused with exit 2
 // before any network call -- a dead addr proves the refusal, since a fall
-// through to the write path would journal and exit 0.
+// through to the write path would print the flowd-unreachable line.
 func TestRecordVerbsValidateCategoryBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -3498,10 +3495,10 @@ func TestRecordVerbsValidateCategoryBeforeTheStore(t *testing.T) {
 // the CLI can see both -severity and -status in the same invocation, so a
 // deferral beside any severity but Minor is refused with exit 2 before any
 // network call -- a dead addr proves the refusal, since a fall through to
-// the write path would journal and exit 0 -- the same pre-store shape
+// the write path would print the flowd-unreachable line -- the same pre-store shape
 // validateFindingCategory gives the category rule. A Minor (either case)
-// passes the validator and falls through to the network path, journalling
-// as every unreachable write does.
+// passes the validator and falls through to the network path, failing
+// loudly as every unreachable write does.
 func TestRecordFindingRefusesADeferredNonMinorBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-508", "kan-508-ok")
@@ -3587,9 +3584,8 @@ func TestRecordFindingPatternFlag(t *testing.T) {
 // cache-read, cache-creation}, at least one pair, no duplicate key, every
 // value a non-negative integer. Each refusal below is a caller mistake,
 // refused with exit 2 before the store is ever contacted -- the
-// recordEfforts/recordCauses precedent -- and before anything is
-// journalled, since a replay of it could only ever be refused a second
-// time.
+// recordEfforts/recordCauses precedent -- and before the store is
+// contacted.
 func TestDispatchEndTokensParserRefusals(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -3965,8 +3961,8 @@ func TestRecordFindingRejectsMalformedRef(t *testing.T) {
 // place -- the renderer neutralises its colon, so the round loses the
 // structural row it meant to carry -- and `flow record pass` refuses it
 // before the store is contacted, naming the command that records it. The
-// -addr is a closed port, so a regressed refusal falls through to the
-// journal instead of reaching a live daemon.
+// -addr is a closed port, so a regressed refusal prints the
+// flowd-unreachable line instead of reaching a live daemon.
 func TestRecordPassRefusesMarkerNote(t *testing.T) {
 	t.Parallel()
 	for _, note := range []string{
@@ -3996,7 +3992,7 @@ func TestRecordPassRefusesMarkerNote(t *testing.T) {
 // one-word pass note is a placeholder -- kan-991's parent looped `-note "x"`
 // and landed two stray rows -- and `flow record pass` refuses it before the
 // store is contacted. The -addr is a closed port, so a regressed refusal
-// falls through to the journal instead of reaching a live daemon.
+// prints the flowd-unreachable line instead of reaching a live daemon.
 func TestRecordPassRefusesOneWordNote(t *testing.T) {
 	t.Parallel()
 	for _, note := range []string{"x", "  probe  "} {
@@ -4172,7 +4168,7 @@ func TestRecordDispatchBackfill(t *testing.T) {
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
@@ -4294,7 +4290,7 @@ func postBodies(t *testing.T) (*httptest.Server, *[]map[string]any) {
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
@@ -4463,7 +4459,7 @@ func TestRecordDispatchBackfillFloorsAPanelFixAtItsRoundsReviewers(t *testing.T)
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
 	}))
@@ -4527,7 +4523,7 @@ func TestRecordDispatchBackfillFloorsAFullSuiteFixAtThePanelsReviewers(t *testin
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
 	}))
@@ -5301,7 +5297,7 @@ func TestRecordDispatchBackfillFloorsAnInlineRowAtTheOtherInlineRows(t *testing.
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
@@ -5361,7 +5357,7 @@ func TestRecordDispatchBackfillInlineFloorsAtVisualVerify(t *testing.T) {
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
@@ -5564,7 +5560,7 @@ func recordServer(t *testing.T, record *string) (*httptest.Server, *[]map[string
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
 		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))

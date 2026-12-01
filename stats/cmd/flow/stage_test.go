@@ -758,12 +758,6 @@ func TestStageBeginJiraKeyAndChangeNameTogetherIsAUsageError(t *testing.T) {
 	}
 }
 
-// --- stage wrap: one call marks the pair around the work ---
-
-// --- stage wrap: the signal contract (fix-round 1's F8/F9/F10) ---
-
-// --- stage keys: serves the documented vocabulary ---
-
 // TestRunStageBeginWarnsOnSupersededRuns pins KAN-618's CLI surface: a
 // begin whose daemon answer names superseded runs still exits 0, but
 // warns on stderr naming what was closed -- the marking slip is caught

@@ -35,7 +35,7 @@ Exit codes: 0 done; 1 the store refused, or could not be reached (get:
 and no cache exists); 2 usage.
 `
 
-// storeConnFlags is the store connection common to `policy` and `pricing reprice`.
+// storeConnFlags is `flow policy`'s store connection.
 type storeConnFlags struct {
 	addr    string
 	timeout time.Duration

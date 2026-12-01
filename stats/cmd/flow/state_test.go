@@ -585,13 +585,10 @@ func TestMergeBaseRefusalNamesTheSortedFirstOffender(t *testing.T) {
 	}
 }
 
-// TestStateSetRefusalWritesNoFallback is why the check sits before the
-// project key is resolved: both fallback destinations -- the on-disk state
-// file and the journal -- are derived from that key, so returning first is
-// what guarantees the refusal wrote nothing. Journalling the bad value
-// instead would hide it until check-finish-preflight.sh refuses at the
-// finish gate, which is the failure this change removes rather than a
-// tolerable version of it.
+// TestStateSetRefusalWritesNoFallback pins that the check sits before the
+// project key is resolved, so a refused value never reaches the store: it
+// would otherwise hide until check-finish-preflight.sh refuses at the
+// finish gate.
 func TestStateSetRefusalWritesNoFallback(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)

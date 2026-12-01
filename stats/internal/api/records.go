@@ -108,8 +108,7 @@ type RecordStore interface {
 	RecordVerifyRun(ctx context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error)
 	// RetimeDispatch is flowd's dispatches/retime endpoint's write: a row's
 	// instants corrected with a required reason, the originals kept in its
-	// retimed audit (decision retime-jsonb-drop-old). It is never journalled,
-	// so it sits here rather than on RecordWriter.
+	// retimed audit (decision retime-jsonb-drop-old).
 	RetimeDispatch(ctx context.Context, projectKey, change string, in records.DispatchRetime) (records.Dispatch, error)
 	ListVerifyRuns(ctx context.Context, projectKey, change string) ([]records.VerifyRun, error)
 

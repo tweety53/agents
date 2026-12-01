@@ -184,7 +184,7 @@ func runRequest(addr, dir string, env testEnv, args ...string) (int, string, str
 
 // TestRecordRequestBeginEnd pins `flow record request begin|end`'s wire
 // and usage (KAN-1061): what each half posts, every usage error, and the
-// journal a dead store leaves.
+// loud failure a dead store gives.
 func TestRecordRequestBeginEnd(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)

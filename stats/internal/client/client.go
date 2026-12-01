@@ -1113,8 +1113,6 @@ func (c *Client) ListRequests(ctx context.Context, project, change string) ([]re
 	return out, nil
 }
 
-// --- guard hand-substitutions (KAN-417) ------------------------------------
-
 // RecordVerifyRun records one verify run for project/change.
 func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in records.VerifyRun) (records.VerifyRun, error) {
 	var out records.VerifyRun
@@ -1125,8 +1123,6 @@ func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in
 	}
 	return out, nil
 }
-
-// --- hazards (KAN-452) ----------------------------------------------------
 
 // findingStatusWireRequest is the body PATCH .../findings/{ref} carries:
 // the status a fix round rewrites, plus the deferral category that rides
