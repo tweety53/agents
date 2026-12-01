@@ -45,14 +45,14 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/verify.md`, **The fix loop** step 4 |
 | drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
 | departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
-| verifier, one per worktree or batch | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
+| verifier, one per worktree | `visual-verifier` | `visual-verify` (`-fix-<k>`) | `skills/flow/visual-verify.md`, **Loop** |
 | triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the test list** |
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
 a pair that role's **Allowed pairs** (**Model and effort**, `skills/flow-contracts/model-policy.md`)
 admit: picked by `flow-guard pair-judge <role> <digest-file>`, save `visual-verifier`, which runs
-on its fixed pair (**The verifier dispatch**, `skills/flow/visual-verify.md`). **Everything else is the parent's own Bash and Read work, never
+on its fixed pair. **Everything else is the parent's own Bash and Read work, never
 delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`, `flow-guard
 prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
 remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
@@ -209,9 +209,7 @@ two repositories). It works its tasks in plan order, one commit per task with it
 that cannot run stops the run** — never a hand substitute.
 
 **Every implementer prompt is this stub; its brief is `skills/flow/worker-brief.md`**, never
-carried in the prompt. `<skill-dir>` is this file's directory; `Visual close:` is present only when
-a task names a `ui paths` file (**The implementer's `Visual close:` line**,
-`skills/flow/visual-verify.md`):
+carried in the prompt. `<skill-dir>` is this file's directory:
 
 ```text
 Role: implementer
@@ -224,7 +222,6 @@ context — it is your brief.
 Worktree: <abs-worktree>
 Plan: <changeRoot>/proposal.md <changeRoot>/design.md <changeRoot>/tasks.md
 Tasks: <the group's task ids, in plan order> of <the plan's task count>
-Visual close: <the line **The implementer's `Visual close:` line** (skills/flow/visual-verify.md) gives>
 REPORT FILE: <abs-worktree>/.superpowers/sdd/implementer-report-<k>.md
 ```
 
@@ -234,7 +231,7 @@ before REPORT FILE (plus `LEDGER:` in **The fix loop**). Every fixer of every st
 
 **The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
 (**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries
-its visual tail (**The test list's visual tail**, `skills/flow/visual-verify.md`), once the group
+its visual tail (**During `flow.implement`**, `skills/flow/visual-verify.md`), once the group
 holding the plan's last task has passed `close-task` — the parent runs
 `flow-guard run-verify-list <worktree> test` (by hand in `## test` order only where that exits 3)
 for each worktree in this run's resolved set, one worktree after another, as **Inline verify**

@@ -6,16 +6,13 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/integrate"
-	"github.com/tweety53/agents/stats/internal/guard/visual"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // inProcessGuards are the guards that are no guard.Registry key: each runs only in process from
 // its one caller, and the tests reach it through runGuard by its former name.
 var inProcessGuards = map[string]core.Func{
-	"check-identical-baselines": visual.CheckIdenticalBaselines,   // visual-verify-pass measure
 	"check-main-checkout-drift": integrate.CheckMainCheckoutDrift, // integrate-change prepare
-	"check-ui-task-measured":    integrate.CheckUITaskMeasured,    // close-task, through utmJudge
 	"end-stale-dispatch-rows":   EndStaleDispatchRows,             // await-rows
 }
 

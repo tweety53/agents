@@ -761,7 +761,12 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // RetiredGuards names guards that no longer exist as flow-guard commands -- removed, or run in
 // process only and so recording no run: their past runs stay in guard_runs, and the
 // guard-health view leaves them out at read time, as it does a helper.
-var RetiredGuards = []string{"affected-specs", "capture-workers", "check-gated-verdicts", "check-open-requests", "end-dispatch-row", "end-stale-dispatch-rows", "parallel-groups", "recapture", "sweep-dispatch-rows"}
+var RetiredGuards = []string{
+	"affected-specs", "capture-workers", "check-gated-verdicts", "check-open-requests",
+	"compose-mockup-frames", "draft-departures", "end-dispatch-row", "end-stale-dispatch-rows",
+	"measure-visual-properties", "parallel-groups", "rebuild-full-app-suite-zip", "recapture",
+	"resolve-visual-screenshots", "sweep-dispatch-rows", "visual-verify-pass",
+}
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
 // Their non-zero exits are recorded in guard_runs as fires, but they refuse
@@ -773,23 +778,19 @@ var RetiredGuards = []string{"affected-specs", "capture-workers", "check-gated-v
 var GuardHelpers = []string{
 	"await-detached",
 	"close-task",
-	"compose-mockup-frames",
 	"hook",
 	"integrate-change",
 	"kickoff-worktree",
 	"live-store-copy",
-	"measure-visual-properties",
 	"pair-judge",
 	"plan-check",
 	"prune-candidates",
 	"prepare-workspace",
 	"project-get",
-	"rebuild-full-app-suite-zip",
 	"recover-guard-incident",
 	"refresh-main-checkout",
 	"remove-change-worktrees",
 	"resolve-base-branch",
-	"resolve-visual-screenshots",
 	"run-detached",
 	"run-reproducer",
 	"run-verify-list",
@@ -799,7 +800,7 @@ var GuardHelpers = []string{
 	"test-cost",
 	"throwaway-worktree",
 	"unchanged",
-	"visual-verify-pass",
+	"visual-capture",
 	"workspace",
 	"write-panel-diff",
 }

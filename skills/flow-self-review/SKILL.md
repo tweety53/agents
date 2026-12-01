@@ -96,7 +96,7 @@ Angle 3 reads the run's review-panel findings and its visual-verify findings, ea
 needs another alongside it. A Critical finding qualifies; an Important finding qualifies; a Minor
 finding qualifies only when the pass judges it genuinely useful, meaning it is in a class the
 prompts should handle and would recur. The verifier grades no severity: a visual-verify departure blocks the handoff
-(`skills/flow/visual-verify.md`, **Steps 3–13**), so it is judged as an Important. A finding qualifies only when its root cause is a generic
+(`skills/flow/visual-verify.md`), so it is judged as an Important. A finding qualifies only when its root cause is a generic
 gap in instructions:
 
 - **`implementer`** — a rule in the implementer instructions (`skills/flow/worker-brief.md`,
@@ -105,8 +105,7 @@ gap in instructions:
 - **`reviewer`** — either a **miss**, a defect raised only in a later round or by a later slot that
   a first-round reviewer instruction (`skills/flow/*-reviewer-prompt.md`) would have caught, or a **false positive**, a finding later
   disproved or withdrawn that cost a fix round for nothing. A visual-verify finding's reviewer
-  is the verifier: its miss or false positive targets `skills/flow/visual-verify-verifier.md` or
-  `skills/flow/visual-verify.md`.
+  is the verifier: its miss or false positive targets `skills/flow/visual-verify.md`.
 
 A **late-round miss** — a finding a slot first raises in round 1 or later on a hunk that same slot
 already reviewed, unchanged, in an earlier round — is traced to why the earlier rounds missed it,

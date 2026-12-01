@@ -96,10 +96,8 @@ file this table omits.
 | verify and handoff | `skills/flow/verify.md` | the panel closes clean | `skills/flow/SKILL.md` |
 | verify and handoff | `skills/flow-contracts/core.md` | always | `skills/flow/verify.md` |
 | verify and handoff | `skills/flow-contracts/workspace.md` | by section, the one each trigger names (before committing; a commit chain) | `skills/flow/verify.md` |
-| verify and handoff | `skills/flow/visual-verify.md` | the visual closing line is not `NEXT: skip` | `skills/flow/verify.md` |
-| verify and handoff | `skills/flow/visual-verify-verifier.md` | read by the visual verifier | `skills/flow/visual-verify.md` |
+| verify and handoff | `skills/flow/visual-verify.md` | `flow-guard check-visual-trigger` matches and not skipped | `skills/flow/verify.md` |
 | fix run (`IN_PROGRESS` with an argument) | `skills/flow/verify.md` | always | `skills/flow/SKILL.md` |
-| fix run | `skills/flow/fix-visual.md` | a visual fix | `skills/flow/verify.md` |
 | integrate (bare at `IN_PROGRESS`) | `skills/flow/integrate.md` | always | `skills/flow/SKILL.md` |
 | integrate | `skills/flow-contracts/finish-contract-run1.md` | a stop cites it | `skills/flow/integrate.md` |
 | integrate | `skills/flow/integrate-own-tooling.md` | the canonical repository is `<agents repo>` | `skills/flow/integrate.md` |

@@ -7,17 +7,12 @@
 never by merging its bytes and never by a stop** — a PNG under a `*-snapshots/` directory, or
 `full-app-suite.zip`, is a capture of a build, and only a build carrying both sides captures it
 honestly:
-1. Serve the change's own app worktrees (already synced onto the change's base) per visual-verify
-   steps 5–6 (`skills/flow/visual-verify.md`, **Steps 3–13**).
+1. Serve the change's own app worktrees (already synced onto the change's base) per
+   `skills/flow/visual-verify.md`.
 2. Run only the specs owning the named PNGs — the spec each `*-snapshots/` directory is
-   named for, and `full-app-suite.spec.ts` for the zip — through `capture` with `<spec>`
-   substituted and `--update-snapshots=all` appended (step 8 of
-   `skills/flow/visual-verify-verifier.md` states why), in the checkout the conflict is in.
-3. Rebuild `full-app-suite.zip` when it was named, with
-   `flow-guard rebuild-full-app-suite-zip <worktree> <screenshots root>` as step 8 of
-   `skills/flow/visual-verify-verifier.md` runs it: `<worktree>` is the project's own worktree (on a
-   cross-repo change the backend worktree, not the capture repository's checkout).
-4. `git add` every recaptured PNG and the zip, stop the stack if step 1 started it, then continue the
+   named for — through `capture` with `<spec>` substituted and `--update-snapshots=all` appended,
+   in the checkout the conflict is in.
+3. `git add` every recaptured PNG, stop the stack if step 1 started it, then continue the
    rebase as that bullet does.
 
 **A UI file whose piece-by-piece resolution has already cost a visual round is restored whole.**

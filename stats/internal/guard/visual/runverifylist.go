@@ -1974,3 +1974,35 @@ func rvlStdoutOnly(specs, outDir string) string {
 	q := "'" + strings.ReplaceAll(filepath.Join(outDir, "specs.stderr"), "'", `'\''`) + "'"
 	return "{ " + specs + "\n} 2>" + q
 }
+
+var vgFixSuffix = regexp.MustCompile(`^verify-(fix-)?[0-9]+(-|$)`)
+
+func vgShort(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+func rvsWorktreeOn(cmd *exec.Cmd, branch string) string {
+	out, _ := cmd.Output()
+	var w string
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(l, "worktree ") {
+			w = l[len("worktree "):]
+		}
+		if l == "branch refs/heads/"+branch {
+			return w
+		}
+	}
+	return ""
+}
+
+func siblingFrontend(canon string, siblings []string, bases map[string]string, matches func(string) bool) (root, base string) {
+	for _, s := range siblings {
+		if matches(s) {
+			return s, bases[s]
+		}
+	}
+	return canon, bases[canon]
+}

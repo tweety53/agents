@@ -80,8 +80,7 @@ lacks the variable hands the operator `FLOW_OPERATOR_FULL_SUITE=1 flow-guard run
 **A failing command.** `run-verify-list` re-runs a failing `test` command once and marks it
 `flaky`, `defect` or `undecided` in its `VERDICT:` block; an `undecided` one is triaged by one
 `general` agent (**The parent runs the test list**, `skills/flow/implement.md`), which answers
-`defect` or `environment`. A failing visual `verify` row re-runs narrowed (**Narrowed visual
-re-runs**, `skills/flow/fix-visual.md`). These are never environmental, whatever the re-run exits,
+`defect` or `environment`. These are never environmental, whatever the re-run exits,
 and take **The fix loop** — or, in a test of the flow tooling, stop the run `BLOCKED`:
 
 - output carrying `WARNING: DATA RACE` or `race detected during execution of test` (marked
@@ -137,18 +136,10 @@ ends after this check. The stack stays up for **Visual verification**.
 
 ## Visual verification
 
-```bash
-flow-guard visual-verify-pass prepare <canonical-worktree> <name> <key> \
-  --merge-base <worktree>=<sha> [--worktree <worktree>] [--since <worktree>=<sha>] \
-  [--round-base <worktree>=<sha>] [--defects <worktree>=<frame>[,<frame>…]] [--app <worktree>:<app-root>=<resolved-url>]
-```
-
-Run it in the parent's own Bash call; its header is canonical for every argument and closing line.
-`<key>` is `visual-verify`, or `visual-verify-fix-<k>` on a fix's re-run. `--worktree` names every
-other worktree of the set; `--app` takes a shell-held worktree braced, `"${W}:…"`. A fix run passes
-each worktree `--since <worktree>=<its fix-start sha>`, unless the change's newest verifier row
-(`role` `verifier`, key starting `visual-verify`) is not `completed`. **`NEXT: skip — <why>` closes
-the stage**; any other line loads `skills/flow/visual-verify.md` and is acted on there.
+Run `git -C <worktree> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <worktree>`
+(and with `--repo <repo-name>` for cross-repo diffs). If exit 0 and `decision.json` does not record
+`visual.verify: skipped`, load `skills/flow/visual-verify.md` and run its loop through
+`flow-guard visual-verdict <worktree> pass`. Otherwise skip visual verification.
 
 ## The fix loop
 
@@ -163,7 +154,7 @@ defect, never asked. The fixer at every site is a fresh one-shot (**Every fix is
 |---|---|---|
 | full-suite fix (`skills/flow/implement.md`) | the `VERDICT:` block's `failing:` lines and `full output:` paths | what failed, then the list once |
 | panel fix round (`skills/flow/review-panel-fix-round.md`) | each surviving finding's block, naming its slot's report | the delta re-run |
-| verify fix (steps below; a visual one with `skills/flow/fix-visual.md`) | the stage's final `## Report`, or the operator's message | step 3, then step 4 |
+| verify fix (steps below) | the stage's final `## Report`, or the operator's message | step 3, then step 4 |
 
 `<k>` is one more than the `fix-<k>.md` files in `<abs-worktree>/.superpowers/sdd/`. A fix run keeps
 the planning run's decision: no plan check, no `flow.plan` mark. One fix runs steps 1–4; a Critical
@@ -172,14 +163,10 @@ or Important finding of step 4 opens fix `<k+1>`.
 1. **Open the fix.** Write the instructions verbatim to `.superpowers/sdd/fix-<k>.md` beneath each
    worktree's **fix-start sha** (`git -C <worktree> rev-parse HEAD`). Close the failing row
    (`flow record dispatch end … -outcome blocked -cause test-failure`) and the open `flow.verify`
-   mark (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`). A visual fix
-   — one naming a mockup departure, a capture or a `ui paths` file — loads
-   `skills/flow/fix-visual.md` here, its **Measuring first** binding this step.
+   mark (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
 2. **Fix it test-first** under `flow.implement` (begun when none is open): one implementer, role
    `implementer`, key `fix-<k>-implementer`, its pair from `flow-guard pair-judge implementer <digest-file>`, the
-   implementer stub with a `FIX INPUT:` line naming `fix-<k>.md` (and `Measured:` when step 1 wrote
-   one); a visual fix's prompt also names **The visual fix implementer's brief**
-   (`skills/flow/fix-visual.md`). Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
+   implementer stub with a `FIX INPUT:` line naming `fix-<k>.md`. Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
    "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>" -- <the changed paths>`, no
    `Task-Id:` and no `close-task` (**Commits outside every task**,
    `skills/flow-contracts/workspace.md`), pushed per **Branch backup**
@@ -192,19 +179,13 @@ or Important finding of step 4 opens fix `<k+1>`.
    undrawn state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
 3. **Re-run the failing check** under `flow.verify`, under the keys `verify-fix-<k>` and
    `visual-verify-fix-<k>`. In-run: re-run the stage that reported the defect — when visual verify
-   failed (including mockups-root changes handled by `NEXT: compose-only`), re-run visual
-   verification (`visual-verify-fix-<k>`), running the lint/test list first when code changed since
-   its last green run. On a fix run: run the lint/test list, then visual verify only when the fix
-   touched `ui paths`. In either case, `verify` runs only in a worktree whose HEAD moved
-   or whose tests drive the stack of one that did. A visual re-run is scoped to the fix's own diff:
-   `--round-base` each worktree's HEAD after its previous verifier dispatch and `--defects` its
-   `defects:` frames; a worktree with an empty round diff is not dispatched, one with no round base
-   runs unscoped. `NEXT: compose-only` — a diff touching only the mockups root — dispatches no
-   verifier: the parent runs `flow-guard visual-verify-pass measure` on each changed frame's spec and
-   reads its flagged rows, a leftover opening the next fix. **A confirming re-run verifies a fresh
-   build** from the branch HEAD and re-runs the defect's exact scenario; a defect that build exposes
-   is reported as any stage-found defect. A scoped re-run with no fixable defect closes the check;
-   a `-full` run is the operator's to ask for.
+   failed, re-run visual verification (`skills/flow/visual-verify.md`), running the lint/test list
+   first when code changed since its last green run. On a fix run: run the lint/test list, then
+   visual verify only when the fix touched `ui paths`. In either case, `verify` runs only in a
+   worktree whose HEAD moved or whose tests drive the stack of one that did. **A confirming re-run
+   verifies a fresh build** from the branch HEAD and re-runs the defect's exact scenario; a defect
+   that build exposes is reported as any stage-found defect. A scoped re-run with no fixable defect
+   closes the check; a `-full` run is the operator's to ask for.
 4. **One reviewer** under `flow.review`: `flow-guard write-panel-diff late-fix <abs-worktree>
    <worktree> <fix-start sha> […]` writes `late-fix.diff`, `flow-guard diff-groups <abs-worktree>
    <abs-worktree>/.superpowers/sdd/late-fix.diff` groups it, and the `primary` slot reads it — role

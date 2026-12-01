@@ -391,3 +391,7 @@ func TestRfBlankFaintSkeleton(t *testing.T) {
 		t.Error("a uniform phone was not judged blank")
 	}
 }
+
+func vvEnv(dir string) core.Env {
+	return core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: dir}
+}

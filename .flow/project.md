@@ -14,7 +14,7 @@ halves live in the one repo and are covered below.
 | flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
 | flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
 
-**This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `check-unfinished-work`, `check-guard-calls`, `check-finish-preflight`, `recover-guard-incident`, `resolve-base-branch`, `check-visual-trigger`, `resolve-visual-screenshots`, `compose-mockup-frames`, `measure-visual-properties`, `check-foreign-staged`, `refresh-main-checkout`, `break-and-prove`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
+**This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `check-unfinished-work`, `check-guard-calls`, `check-finish-preflight`, `recover-guard-incident`, `resolve-base-branch`, `check-visual-trigger`, `visual-capture`, `visual-verdict`, `check-foreign-staged`, `refresh-main-checkout`, `break-and-prove`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
 
 **Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change — `check_guard_calls_test.go` for `flow-guard check-guard-calls` — and `flow-guard check-guard-calls`'s rule C fails lint while it is missing.
 
@@ -164,8 +164,6 @@ missing.
 # concurrent
 printf 'stats/web/src/App.tsx\n' | scripts/flow-guard check-visual-trigger .
 # concurrent
-scripts/flow-guard resolve-visual-screenshots . baseline.spec.ts
-# concurrent
 scripts/flow-guard check-guard-calls
 # concurrent
 cd stats && gofmt -l .
@@ -298,11 +296,6 @@ run-detail views, per `stats/web/tests/visual/baseline.spec.ts`, against the dis
 stack on `http://127.0.0.1:4174` — `## run`'s "This is the stack `flow.visual-verify` … starts and
 stops" paragraph is the answer to where that stage gets its stack from, and is not restated here. `ui paths` also names `skills/flow-contracts/model-policy.md`, which `stats/Makefile`'s `policy-copy` embeds into flowd for the Agent roles view.
 
-**The `--app` argument is `<worktree>:stats/web=http://127.0.0.1:4174`.** `flow-guard
-visual-verify-pass prepare` takes the app root
-`stats/web`, never `stats`: Go sources under `stats/` name the `flowd` default
-`http://127.0.0.1:4173`, so check 2 fails on `stats` by construction.
-
 **No `regression checkout` row** — this repository commits its own baselines to the change's own
 branch. **No `push to default
 branch` row** either, so nothing declared here can push anywhere.
@@ -339,12 +332,6 @@ changes when a Go source or the seed does, so a stack built before a Go-side fix
 describe tagged `@smoke`. The whole SPA suite, `<specs>` empty, runs only when the operator asks
 (**Inline verify**, `skills/flow/verify.md`).
 
-**`capture` rebuilds `full-app-suite.zip` after Playwright.** The row runs Playwright inside a shell
-function, so the arguments a caller appends — `--update-snapshots=all`, `-g '<titles>'` — still
-reach Playwright, and on its exit 0 runs `flow-guard rebuild-full-app-suite-zip` with the worktree and the
-`screenshots` root resolved absolute, so no recapture leaves the zip trailing its PNGs
-(group-allowed-pairs-roles self-review).
-
 | Setting | Value |
 |---------|-------|
 | `ui paths` | `stats/web/src/**`, `skills/flow-contracts/model-policy.md` |
@@ -355,6 +342,6 @@ reach Playwright, and on its exit 0 runs `flow-guard rebuild-full-app-suite-zip`
 | `setup` | `cd stats/web && npm install && npx playwright install chromium` |
 | `smoke` | `cd stats/web && npx playwright test --list` |
 | `verify` | `cd stats/web && { ../../scripts/flow-guard check-dev-stack-fresh ../.. \|\| make -C .. ui-test-up; } && npx playwright test <specs>` |
-| `capture` | `cd stats/web && { ../../scripts/flow-guard check-dev-stack-fresh ../.. \|\| make -C .. ui-test-up; } && capture() { npx playwright test "$@" && ../../scripts/flow-guard rebuild-full-app-suite-zip "$(cd ../.. && pwd)" "$PWD/tests/visual"; } && capture <spec> --update-snapshots` |
+| `capture` | `cd stats/web && { ../../scripts/flow-guard check-dev-stack-fresh ../.. \|\| make -C .. ui-test-up; } && npx playwright test <spec> --update-snapshots` |
 | `fingerprint` | `cd stats/web && npm run build && curl -sf http://127.0.0.1:4174/ \| cmp -s - ../internal/web/dist/index.html && python3 -c 'import sys; sys.exit(open(sys.argv[1], "rb").read() not in open(sys.argv[2], "rb").read())' ../../skills/flow-contracts/model-policy.md /tmp/flow-uitest-flowd && make -s --no-print-directory -C .. go-sources-hash \| cmp -s - /tmp/flow-uitest-go.sha256` |
 

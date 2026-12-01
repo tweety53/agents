@@ -300,7 +300,7 @@ A decider or reviewer that cannot answer never blocks the request: `review-decid
 `flow record pass -change <name> -round <round> -note 'request <n>: <id> not run — <reason>'`.
 
 **5. Land** (under the landing grant). Task-only captures are deleted and committed first
-(**A task-only capture**, step 8 of `skills/flow/visual-verify-verifier.md`). One call lands the request and marks `flow.land` around its
+(`skills/flow/visual-verify.md`). One call lands the request and marks `flow.land` around its
 push:
 
 ```bash

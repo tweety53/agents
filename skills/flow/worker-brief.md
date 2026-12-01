@@ -73,12 +73,10 @@ mode**. Re-read it after any compaction of your context.
 > that describe every behaviour, name, path, flag, exit code or UI tag your diff changes, and bring
 > each in line in the same commit. Every refusal or exit path the diff adds gets a test case.
 
-> **MEASURE A UI TASK BEFORE YOU REPORT:** when a file under the task's `**Files:**` matches the
-> project's `ui paths`, commit, then run
-> `flow-guard visual-verify-pass measure <canonical-worktree> <name> task-<task-id> <the task's capture spec>`
-> and fix every row it flags at its source, re-running until none is left; `flow-guard close-task`
-> refuses the task until then. A plan that adds the capture spec in a later task has that task
-> measure every earlier UI task's frame.
+> **CHECK A UI TASK BEFORE YOU REPORT:** when a file under the task's `**Files:**` matches the
+> project's `ui paths`, run `flow-guard visual-capture <worktree>` (or the task's capture spec)
+> and inspect its output against the cited mockups before closing the task, fixing departures at
+> their source.
 
 > **NO FRAME VALUE WITHOUT A MODEL:** a mockup frame's value — a setting, a count, a name, a date —
 > is drawn only where a model, store or API field holds it; otherwise report it as a departure or a

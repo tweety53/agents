@@ -514,3 +514,24 @@ func designRepoRow(root string, cells map[string]string) (clone, remote string, 
 	}
 	return cellPath(root, f[0]), f[1], true
 }
+
+// cellPath is a cell's path value, backticks dropped, resolved against w.
+func cellPath(w, cell string) string {
+	cell = strings.Trim(cell, "`")
+	if cell == "" || filepath.IsAbs(cell) {
+		return cell
+	}
+	return filepath.Join(w, cell)
+}
+
+// vvGitClean runs git without any inherited GIT_* variables.
+func vvGitClean(env core.Env, args ...string) *exec.Cmd {
+	cmd := core.EnvGit(env)(args...)
+	cmd.Env = []string{}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	return cmd
+}

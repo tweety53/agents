@@ -13,7 +13,7 @@ func ConditionalLoadSets(r string) []loadSet {
 	f, c := r+"/skills/flow/", r+"/skills/flow-contracts/"
 	return []loadSet{
 		{"fix run, sdd, fix round, optional slots, isolation, UI",
-			catSets(inDir(f, "fix-visual.md", "worker-brief.md", "review-panel-fix-round.md", "review-panel-optional-slots.md"),
+			catSets(inDir(f, "worker-brief.md", "review-panel-fix-round.md", "review-panel-optional-slots.md"),
 				inDir(c, "workspace.md"), inDir(f, "visual-verify.md"),
 				inDir(c, "project-configuration-visual.md"))},
 		{"finish contracts, registry, base moved, own tooling",
