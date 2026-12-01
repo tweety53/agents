@@ -10,8 +10,8 @@ import (
 // RecordJournalPath is a change's record journal, beside its state
 // directory entry. Nothing appends to it any more -- the CLI fails loudly
 // when flowd cannot be reached -- but a journal a CLI predating that left
-// behind is still counted by the Run timings view (internal/api), so a
-// write it never replayed shows up rather than vanishing.
+// behind is still counted by the Run timings view (internal/api), and
+// `flow setup global` names every such file, since nothing replays it.
 func RecordJournalPath(root, projectKey, name string) string {
 	return JournalFilePath(root, projectKey, name) + ".record"
 }

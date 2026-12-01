@@ -338,3 +338,41 @@ func TestInstallerSpinNoOpWhenNotTTY(t *testing.T) {
 		t.Fatalf("non-TTY spin wrote unexpected output: %q", buf.String())
 	}
 }
+
+// TestLegacyJournalsWarnNamesEachFile: `flow setup global` warns, naming
+// each file, while a pre-removal CLI's non-empty journal sits under the
+// state root -- nothing replays it any more -- and stays silent for an
+// empty one, a .setaside or a .lock.
+func TestLegacyJournalsWarnNamesEachFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "proj-1234abcd")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"kan-1.journal": "{}\n", "kan-1.journal.stage": "{}\n", "kan-2.journal.record": "{}\n",
+		"kan-3.journal": "", "kan-4.journal.setaside": "{}\n", "kan-5.journal.lock": "x",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stderr bytes.Buffer
+	warnLegacyJournals(root, &stderr)
+	got := stderr.String()
+	for _, want := range []string{"kan-1.journal\n", "kan-1.journal.stage\n", "kan-2.journal.record\n"} {
+		if !strings.Contains(got, filepath.Join(dir, want)) {
+			t.Errorf("warning %q does not name %s", got, want)
+		}
+	}
+	for _, not := range []string{"kan-3", "kan-4", "kan-5"} {
+		if strings.Contains(got, not) {
+			t.Errorf("warning %q names %s", got, not)
+		}
+	}
+	stderr.Reset()
+	warnLegacyJournals(t.TempDir(), &stderr)
+	if stderr.Len() != 0 {
+		t.Errorf("an empty state root warned: %q", stderr.String())
+	}
+}

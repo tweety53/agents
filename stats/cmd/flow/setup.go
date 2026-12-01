@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -29,6 +30,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tweety53/agents/stats/internal/fallback"
 )
 
 const (
@@ -138,6 +141,7 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 	case "global":
 		s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
 		s.installGlobal(getenv("HOME"), register)
+		warnLegacyJournals(fallback.StateRoot(getenv), stderr)
 	case "antigravity":
 		if register {
 			s.die("--register-hooks applies to global only: antigravity writes hooks.json directly")
@@ -167,6 +171,26 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		return 1
 	}
 	return 0
+}
+
+// warnLegacyJournals names every non-empty journal a CLI predating the
+// loud-failure change left under root: nothing replays them any more, so
+// their writes are lost unless the operator reads and re-records them.
+func warnLegacyJournals(root string, stderr io.Writer) {
+	var found []string
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.Contains(d.Name(), ".journal") ||
+			strings.HasSuffix(d.Name(), ".setaside") || strings.HasSuffix(d.Name(), ".lock") {
+			return nil
+		}
+		if fi, ierr := d.Info(); ierr == nil && fi.Size() > 0 {
+			found = append(found, path)
+		}
+		return nil
+	})
+	if len(found) > 0 {
+		fmt.Fprintf(stderr, "WARNING: %d legacy flow journal(s) hold writes nothing replays any more -- read each, re-record what it holds, then delete it:\n%s\n", len(found), strings.Join(found, "\n"))
+	}
 }
 
 // removeBootstrapBuild deletes the temporary directory setup.sh built this binary into — first
