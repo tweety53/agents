@@ -137,7 +137,8 @@ findings are split into sequential chunks of at most 10 — the cap that keeps o
 re-reading the whole branch across every finding — each chunk one panel-fix dispatch carrying its chunk of
 the combined list. **The chunks are the fewest the cap allows, and every chunk but the last holds exactly 10**, since each
 dispatch pays its own start-up: findings one chunk can hold are never split further by slice,
-repository or file. Never one dispatch per reviewer, per slot, or per finding — that split
+repository or file, save in a `no-progress-fixer` round, split as **Three failed rounds**
+(`skills/flow-contracts/pipeline.md`) states. Never one dispatch per reviewer, per slot, or per finding — that split
 fragments one diff into competing fixups against the same worktree. Chunks run in order, each
 launched with `run_in_background: true` and its completion awaited at the turn's end (Turn
 discipline, **4. Execute (SDD + TDD)**, `skills/flow/implement.md`) before the next chunk begins. `<round>` is the fix
