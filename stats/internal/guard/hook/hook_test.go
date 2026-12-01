@@ -120,6 +120,19 @@ func TestBlockUnsafeCommands(t *testing.T) {
 		{"worktree add relative", bash("git worktree add ../y -b y", linked), "is not a literal absolute path"},
 		{"worktree add variable", bash("git worktree add $WT -b y", linked), "is not a literal absolute path"},
 		{"worktree add absolute", bash("git worktree add -b y "+main+"-worktrees/y", linked), ""},
+		{"merge in main", bash("git merge topic", main), "is the main checkout"},
+		{"rebase in main", bash("git -C "+main+" rebase origin/x", linked), "is the main checkout"},
+		{"rm in main", bash("git rm a.go", main), "is the main checkout"},
+		{"mv in main", bash("git mv a.go b.go", main), "is the main checkout"},
+		{"clean in main", bash("git clean -fd", main), "is the main checkout"},
+		{"cherry-pick in main", bash("git cherry-pick abc", main), "is the main checkout"},
+		{"revert in main", bash("git revert abc", main), "is the main checkout"},
+		{"am in main", bash("git am p.patch", main), "is the main checkout"},
+		{"apply in main", bash("git apply p.patch", main), "is the main checkout"},
+		{"switch in main", bash("git switch -c z", main), "is the main checkout"},
+		{"merge-base in main is a read", bash("git merge-base HEAD origin/main", main), ""},
+		{"worktree add inside main", bash("git worktree add -b y "+main+"/sub", linked), "is inside the main checkout"},
+		{"continued line is one command", bash("git -C "+main+" \\\n  commit -m x", linked), "is the main checkout"},
 	} {
 		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
 		switch {

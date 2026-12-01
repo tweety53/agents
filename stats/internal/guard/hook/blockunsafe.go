@@ -18,14 +18,16 @@ import (
 // calls that reach across worktrees. It denies:
 //
 //   - Edit / Write / MultiEdit / NotebookEdit on a path inside such a checkout;
-//   - a Bash `git commit|add|reset|checkout|restore|stash` run there — in the call's cwd, after a
-//     `cd <dir>`, or with `git -C <dir>`;
+//   - a Bash `git commit|add|reset|checkout|restore|stash|merge|rebase|rm|mv|clean|cherry-pick|
+//     revert|am|apply|switch` run there — in the call's cwd, after a `cd <dir>`, or with
+//     `git -C <dir>` — matched as a whole word, so `merge-base` passes;
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
-//   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution.
+//   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
+//     lies inside a main checkout on any branch.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir; "default branch" is what
 // `origin/HEAD` points at, else main, master or develop. A Bash command is read as shell words,
-// heredoc bodies skipped; nothing else is modelled. ponytail: a word check, not a shell model — it
+// backslash-newline continuations joined and heredoc bodies skipped; nothing else is modelled. ponytail: a word check, not a shell model — it
 // misses `sh -c`, eval and subshells and may block a quoted look-alike; widen it when a miss shows
 // up in a repo's reflog.
 //
@@ -35,8 +37,9 @@ import (
 func init() { hooks["block-unsafe-commands"] = blockUnsafeCommands }
 
 var (
-	bucEditTools    = bucSet("Edit", "Write", "MultiEdit", "NotebookEdit")
-	bucMainVerbs    = bucSet("commit", "add", "reset", "checkout", "restore", "stash")
+	bucEditTools = bucSet("Edit", "Write", "MultiEdit", "NotebookEdit")
+	bucMainVerbs = bucSet("commit", "add", "reset", "checkout", "restore", "stash", "merge", "rebase", "rm", "mv",
+		"clean", "cherry-pick", "revert", "am", "apply", "switch")
 	bucStashVerbs   = bucSet("pop", "apply", "drop", "branch")
 	bucFallbackDefs = bucSet("main", "master", "develop")
 	bucHeredocRE    = regexp.MustCompile(`<<-?[ \t]*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
@@ -93,7 +96,7 @@ func recordCallerAgent(env core.Env, payload map[string]any) {
 // bucBashDenial is the reason command is refused, else "".
 func bucBashDenial(env core.Env, command, cwd string) string {
 	cur, delim := cwd, ""
-	for _, line := range strings.Split(command, "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(command, "\\\n", " "), "\n") {
 		if delim != "" {
 			if strings.TrimSpace(line) == delim {
 				delim = ""
@@ -141,6 +144,9 @@ func bucBashDenial(env core.Env, command, cwd string) string {
 						"path or a variable may resolve inside a main checkout. Use\n\n  git -C <main checkout> " +
 						"worktree add <main checkout>-worktrees/<name> -b <name> origin/<base>\n\nwith every path " +
 						"written out absolutely."
+				} else if top, _ := bucMainCheckout(env, t); top != "" {
+					return "Blocked: `git worktree add` target `" + t + "` is inside the main checkout " + top +
+						". Use\n\n  git -C " + top + " worktree add " + top + "-worktrees/<name> -b <name> origin/<base>"
 				}
 			case bucMainVerbs[verb]:
 				if deny := bucMainDenial(env, dir); deny != "" {
@@ -199,15 +205,35 @@ func bucResolve(env core.Env, path, cwd string) string {
 }
 
 // bucMainDenial is the reason path, lying in a main checkout on its default branch, is refused,
-// else "". A path that does not exist yet is judged by its nearest existing directory.
+// else "".
 func bucMainDenial(env core.Env, path string) string {
-	if path == "" {
+	top, git := bucMainCheckout(env, path)
+	if top == "" {
 		return ""
+	}
+	branch := git("branch", "--show-current")
+	def, ok := strings.CutPrefix(git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"), "origin/")
+	if branch == "" || ok && branch != def || !ok && !bucFallbackDefs[branch] {
+		return ""
+	}
+	return "Blocked: " + top + " is the main checkout of " + filepath.Base(top) + ", and it is on `" + branch +
+		"`, the default branch. Agents never edit, stage, commit, stash or reset there. Work in a worktree:\n\n" +
+		"  git -C " + top + " worktree add " + top + "-worktrees/<change> -b <change> origin/" + branch + "\n\n" +
+		"then edit, commit and push there. `git -C " + top + " pull --ff-only` and reads are allowed. If the " +
+		"user must act here, hand them the exact command to run with the `!` prefix."
+}
+
+// bucMainCheckout is the top of the main checkout path lies in, on any branch, and a git runner
+// there; "" when it lies in none — a linked worktree, or no repository. A path that does not exist
+// yet is judged by its nearest existing directory.
+func bucMainCheckout(env core.Env, path string) (string, func(...string) string) {
+	if path == "" {
+		return "", nil
 	}
 	d := path
 	for st, err := os.Stat(d); err != nil || !st.IsDir(); st, err = os.Stat(d) {
 		if filepath.Dir(d) == d {
-			return ""
+			return "", nil
 		}
 		d = filepath.Dir(d)
 	}
@@ -220,16 +246,7 @@ func bucMainDenial(env core.Env, path string) string {
 	}
 	top, gitDir := git("rev-parse", "--show-toplevel"), git("rev-parse", "--path-format=absolute", "--absolute-git-dir")
 	if top == "" || gitDir == "" || gitDir != git("rev-parse", "--path-format=absolute", "--git-common-dir") {
-		return "" // no checkout, or a linked worktree
+		return "", nil // no checkout, or a linked worktree
 	}
-	branch := git("branch", "--show-current")
-	def, ok := strings.CutPrefix(git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"), "origin/")
-	if branch == "" || ok && branch != def || !ok && !bucFallbackDefs[branch] {
-		return ""
-	}
-	return "Blocked: " + top + " is the main checkout of " + filepath.Base(top) + ", and it is on `" + branch +
-		"`, the default branch. Agents never edit, stage, commit, stash or reset there. Work in a worktree:\n\n" +
-		"  git -C " + top + " worktree add " + top + "-worktrees/<change> -b <change> origin/" + branch + "\n\n" +
-		"then edit, commit and push there. `git -C " + top + " pull --ff-only` and reads are allowed. If the " +
-		"user must act here, hand them the exact command to run with the `!` prefix."
+	return top, git
 }
