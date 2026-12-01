@@ -42,12 +42,6 @@
   "snippet": "# The fix procedure Loaded by `/flow` for every fix: the in-run fix a verify sta"
  },
  {
-  "question": "What does the step that picks how a reviewed plan is built and reviewed receive as input and what must its output look like?",
-  "kind": "any",
-  "file": "skills/flow/plan-check-decide-prompt.md",
-  "snippet": "# Plan check — decision only You decide how an already reviewed change is built "
- },
- {
   "question": "What should a run do when a design mockup conflicts with the implementation, or when a validation guard rejects evidence the run really has?",
   "kind": "any",
   "file": "skills/flow-contracts/operator-prompts-auto-resolution.md",

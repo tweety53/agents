@@ -18,7 +18,6 @@ func TestPlanCheckTriageScope(t *testing.T) {
 		"one fresh final planner",
 		"returns `QUESTIONS`",
 		"`Accepted: <finding> — <why>`",
-		"nothing is checked a second time",
 		"re-runs the check once",
 		"not triaged again",
 	} {

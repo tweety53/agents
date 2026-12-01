@@ -1,8 +1,8 @@
 package repotest
 
-// TestBrainstormAsksOnlyClassifiedQuestions pins KAN-1110's question
-// classifier: planning asks only the questions the operator would care about, and
-// every other ambiguity takes its recommended option under `## Auto-taken`.
+// TestBrainstormAsksOnlyClassifiedQuestions pins what planning asks: a question
+// only when no option can honestly be recommended or a wrong pick is costly to undo,
+// every other ambiguity taking its recommended option under `## Auto-taken`.
 
 import (
 	"strings"
@@ -15,7 +15,7 @@ func TestBrainstormAsksOnlyClassifiedQuestions(t *testing.T) {
 	for _, want := range []string{
 		"no option can honestly be recommended",
 		"a wrong pick is costly to undo once landed",
-		"## Auto-taken",
+		"otherwise take the recommended option and list it under `## Auto-taken`",
 		"Silence answers nothing",
 		"only the operator's answer closes a question",
 	} {

@@ -180,7 +180,7 @@ made-up fallback) and exit 2 stop the run with its stderr. The report's last lin
   `## Decisions` entry returns `QUESTIONS`, quoting it verbatim beside the options, relayed as a
   round; each finding still standing goes into `design.md`'s `## Decisions` as `Accepted: <finding> —
   <why>`, a contest naming the `path:line` it rests on. It re-runs `spectre validate` and returns
-  `PLAN-WRITTEN`; nothing is checked a second time.
+  `PLAN-WRITTEN`.
 - **`PLAN-CHECK-NOT-RUN`** — say so on the `**Plan check:**` line and go on, never as clean.
 
 **A changed `tasks.md` re-runs the check once**, whenever it changed after the check — triage or an
@@ -196,7 +196,7 @@ flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 
 **A plan the operator wants changed** — a message before `/flow <name>` runs — is written verbatim
 to the draft's `## Answers` and taken by a fresh final planner as a `QUESTIONS` return is; then
-re-decide and print the handoff again.
+the check re-runs once (**A changed `tasks.md` re-runs the check once**) and print the handoff again.
 
 ## The `STARTED` handoff block
 
@@ -211,7 +211,7 @@ its condition holds.
 
 **Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
 **Design:** <absolute path of design.md>
-**Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>
+**Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>, then `· re-run: <clean | <n> findings | not run>` when the check re-ran>
 **Jira:** <the skip reason, or the line appended to the description — only when a Jira call failed or the run appended>
 
 Next:
