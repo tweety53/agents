@@ -19,8 +19,8 @@ anything.
 
 **A worktree path is always absolute**, the main checkout's sibling — the same holds for any other
 repository's `-worktrees` sibling: `git -C <project> worktree add <project>-worktrees/<name> …` as a
-command of its own, every path written out. The `block-unsafe-commands` hook refuses any other form
-in a Bash command's own text; it does not read `sh -c` or `bash -c` strings, `eval`, here-strings, text piped to `sh`, programs
+command of its own, every path written out. The `block-unsafe-commands` hook refuses a relative or
+variable target in a Bash command's own text; it does not read `sh -c` or `bash -c` strings, `eval`, subshells, programs
 run by `python` or `node`, or scripts, so those forms are never used for it.
 
 **`<project>/spectre/changes/` — `link.md` included — is never staged or committed.** The implement

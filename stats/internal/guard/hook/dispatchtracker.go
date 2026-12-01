@@ -408,3 +408,16 @@ type dtBlock struct {
 		Skill string `json:"skill"`
 	} `json:"input"`
 }
+
+// realpath is p with every symlink resolved; a tail that does not exist is kept below its nearest
+// existing ancestor's resolved path.
+func realpath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(realpath(parent), filepath.Base(p))
+}

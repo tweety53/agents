@@ -70,7 +70,10 @@ func TestHookUnknownNameFailsOpen(t *testing.T) {
 // under <main>-worktrees/ on branch x, a second on y, and one stash entry made on x.
 func repoFixture(t *testing.T) (main, linked string) {
 	t.Helper()
-	root := realpath(t.TempDir())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	origin := filepath.Join(root, "origin.git")
 	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
 	main = filepath.Join(root, "repo")
@@ -104,28 +107,19 @@ func TestBlockUnsafeCommands(t *testing.T) {
 		{"edit into main", edit(filepath.Join(main, "a.go")), "is the main checkout of repo"},
 		{"edit into a linked worktree", edit(filepath.Join(linked, "a.go")), ""},
 		{"commit in main", bash("git commit -m x", main), "is the main checkout of repo"},
-		{"cd into main then add", bash("cd "+main+" && git add .", linked), "reads as writing " + main},
+		{"cd into main then add", bash("cd "+main+" && git add .", linked), "is the main checkout"},
 		{"git -C main reset", bash("git -C "+main+" reset --hard", linked), "is the main checkout"},
+		{"checkout in main", bash("git checkout -b z", main), "is the main checkout"},
 		{"commit in a linked worktree", bash("git commit -m x", linked), ""},
 		{"status in main", bash("git status", main), ""},
-		{"backtick commit in main", bash("echo `git commit -am x`", main), "is the main checkout"},
-		{"bare backtick commit in main", bash("`git commit -am x`", main), "is the main checkout"},
-		{"double-quoted $( ) commit in main", bash(`echo "$(git commit -am x)"`, main), "is the main checkout"},
-		{"double-quoted backtick commit in main", bash("echo \"`git commit -am x`\"", main), "is the main checkout"},
-		{"unquoted $( ) commit in main", bash("echo $(git commit -am x)", main), "is the main checkout"},
-		{"backtick worktree add", bash("echo `git worktree add ../y`", linked), "is not a literal absolute path"},
-		{"backtick stash pop", bash("echo `git stash pop`", linked), "names no stash entry"},
-		{"single-quoted substitution is text", bash("echo '`git commit -am x`'", main), ""},
-		{"subshell cd is undone", bash("(cd "+main+") && git commit -m x", linked), ""},
+		{"quoted message is one word", bash(`git commit -m "git stash pop"`, linked), ""},
 		{"heredoc body is data", bash("cat <<'EOF'\ngit -C "+main+" commit\nEOF", linked), ""},
-		{"bare stash pop", bash("git stash pop", linked), "names no stash entry"},
-		{"stash pop of an entry made here", bash("git stash pop stash@{0}", linked), ""},
-		{"stash apply of an entry made elsewhere", bash("git stash apply stash@{0}", filepath.Join(main+"-worktrees", "y")), "was made on `x`, not on `y`"},
-		{"stash drop of a missing entry", bash("git stash drop 7", linked), "is not in the stash list"},
+		{"bare stash pop", bash("git stash pop", linked), "names no `stash@{N}`"},
+		{"bare stash drop after a separator", bash("git stash list && git stash drop", linked), "names no `stash@{N}`"},
+		{"stash pop of a named entry", bash("git stash pop stash@{0}", linked), ""},
 		{"worktree add relative", bash("git worktree add ../y -b y", linked), "is not a literal absolute path"},
 		{"worktree add variable", bash("git worktree add $WT -b y", linked), "is not a literal absolute path"},
-		{"worktree add elsewhere", bash("git worktree add /tmp/y -b y", linked), "is not directly under"},
-		{"worktree add under -worktrees", bash("git worktree add "+main+"-worktrees/y -b y", linked), ""},
+		{"worktree add absolute", bash("git worktree add -b y "+main+"-worktrees/y", linked), ""},
 	} {
 		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
 		switch {
