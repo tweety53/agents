@@ -12,7 +12,7 @@ import (
 // GapVerdict is the gap judge's answer for one confidence gap: Keep when it names a missing pipeline capability
 // or process step that would help any change, and why.
 type GapVerdict struct {
-	Keep   bool   `json:"keep"`
+	Keep   *bool  `json:"keep"`
 	Reason string `json:"reason"`
 }
 
@@ -52,27 +52,33 @@ The input is a JSON array of the gaps. Answer with one JSON object and nothing e
 
 // JudgeGaps asks the pair-judge role's first base pair, through the call pair-judge and review-decide make, which of
 // gaps name a missing pipeline capability. verdicts holds one entry per gap, in order; a judge that cannot answer
-// — no policy, no pair, a failed or timed-out call, an unusable answer — returns nil verdicts and the cause, and
-// the caller admits every gap.
-func JudgeGaps(env core.Env, gaps []string) (verdicts []GapVerdict, cause string) {
+// — no policy, no pair, a failed or timed-out call, an unusable answer (a verdict without "keep" included) —
+// returns nil verdicts and the cause, and the caller admits every gap. spend is the call's
+// ` (judge <s>s[, $<cost>])` suffix, empty when no call ran.
+func JudgeGaps(env core.Env, gaps []string) (verdicts []GapVerdict, spend, cause string) {
 	rows, err := core.PolicyTable(env)
 	if err != nil {
-		return nil, err.Error()
+		return nil, "", err.Error()
 	}
 	in, _ := json.Marshal(gaps)
 	result, spend, cause := pjRun(env, rows, "pair-judge", gjPrompt, in, "", gjLimit)
 	if cause != "" {
-		return nil, cause
+		return nil, spend, cause
 	}
 	var a struct {
 		Verdicts []GapVerdict `json:"verdicts"`
 	}
 	i, j := strings.Index(result, "{"), strings.LastIndex(result, "}")
 	if i < 0 || j < i || json.Unmarshal([]byte(result[i:j+1]), &a) != nil {
-		return nil, "the answer is not a JSON object: " + result + spend
+		return nil, spend, "the answer is not a JSON object: " + result + spend
 	}
 	if len(a.Verdicts) != len(gaps) {
-		return nil, fmt.Sprintf("the answer holds %d verdicts for %d gaps%s", len(a.Verdicts), len(gaps), spend)
+		return nil, spend, fmt.Sprintf("the answer holds %d verdicts for %d gaps%s", len(a.Verdicts), len(gaps), spend)
 	}
-	return a.Verdicts, ""
+	for i, v := range a.Verdicts {
+		if v.Keep == nil {
+			return nil, spend, fmt.Sprintf("verdict %d carries no keep%s", i+1, spend)
+		}
+	}
+	return a.Verdicts, spend, ""
 }

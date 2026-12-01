@@ -112,7 +112,7 @@ func runConfidence(ctx context.Context, args []string, getenv func(string) strin
 			fmt.Fprint(stderr, "flow: confidence estimate refused: below 100 it takes at least one -gap and one -tag\n")
 			return 2
 		}
-		if len(in.Gaps) > 0 {
+		if in.Score < 100 {
 			in.Gaps = admittedGaps(core.Env{Getenv: getenv, Dir: f.dir}, in.Gaps, stdout, stderr)
 			if len(in.Gaps) == 0 {
 				in.Tags = nil
@@ -142,18 +142,19 @@ func runConfidence(ctx context.Context, args []string, getenv func(string) strin
 // admittedGaps is the gaps the gap judge keeps, each dropped one printed with the judge's reason; a judge that
 // cannot answer admits them all, with a warning, so filing never blocks a run.
 func admittedGaps(env core.Env, gaps []string, stdout, stderr io.Writer) []string {
-	verdicts, cause := plans.JudgeGaps(env, gaps)
+	verdicts, spend, cause := plans.JudgeGaps(env, gaps)
 	if verdicts == nil {
 		fmt.Fprintf(stderr, "⚠ flow: confidence gaps not judged, every gap admitted — %s\n", cause)
 		return gaps
 	}
 	var kept []string
 	for i, v := range verdicts {
-		if v.Keep {
+		if *v.Keep {
 			kept = append(kept, gaps[i])
 			continue
 		}
 		fmt.Fprintf(stdout, "dropped gap: %s — %s\n", gaps[i], v.Reason)
 	}
+	fmt.Fprintf(stdout, "gap judge: %d of %d gaps kept%s\n", len(kept), len(gaps), spend)
 	return kept
 }

@@ -67,11 +67,15 @@ func TestConfidenceRecordFilesOnlyAdmittedGaps(t *testing.T) {
 		name, answer, gaps, tags, stdout, stderr string
 	}{
 		{"one kept", `{"verdicts":[{"keep":true,"reason":"a missing guard"},{"keep":false,"reason":"one frame row"}]}`,
-			"no guard checks a capture is fresh", "capture-freshness", "dropped gap: NS9 row 4 is 3px low — one frame row\n", "--model sonnet --effort low"},
+			"no guard checks a capture is fresh", "capture-freshness", "dropped gap: NS9 row 4 is 3px low — one frame row\ngap judge: 1 of 2 gaps kept (judge ", "--model sonnet --effort low"},
 		{"all dropped", `{"verdicts":[{"keep":false,"reason":"r1"},{"keep":false,"reason":"r2"}]}`,
-			"", "", "dropped gap: no guard checks a capture is fresh — r1\ndropped gap: NS9 row 4 is 3px low — r2\n", `judge stdin: ["no guard checks a capture is fresh","NS9 row 4 is 3px low"]`},
+			"", "", "dropped gap: no guard checks a capture is fresh — r1\ndropped gap: NS9 row 4 is 3px low — r2\ngap judge: 0 of 2 gaps kept (judge ", `judge stdin: ["no guard checks a capture is fresh","NS9 row 4 is 3px low"]`},
 		{"wrong count", `{"verdicts":[{"keep":false,"reason":"r1"}]}`,
 			"no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted — the answer holds 1 verdicts for 2 gaps"},
+		{"verdict without keep", `{"verdicts":[{},{"keep":false,"reason":"r2"}]}`,
+			"no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted — verdict 1 carries no keep"},
+		{"null verdicts", `{"verdicts":[null,null]}`,
+			"no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted — verdict 1 carries no keep"},
 		{"no judge", "", "no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted"},
 	}
 	for _, c := range cases {
@@ -89,7 +93,7 @@ func TestConfidenceRecordFilesOnlyAdmittedGaps(t *testing.T) {
 			if code != 0 || got.Score != 70 || strings.Join(got.Gaps, "|") != c.gaps || strings.Join(got.Tags, "|") != c.tags {
 				t.Errorf("exit %d, filed %+v — want gaps %q, tags %q", code, got, c.gaps, c.tags)
 			}
-			if stdout != c.stdout || !strings.Contains(stderr, c.stderr) {
+			if !strings.HasPrefix(stdout, c.stdout) || (c.stdout == "") != (stdout == "") || !strings.Contains(stderr, c.stderr) {
 				t.Errorf("stdout %q stderr %q — want stdout %q, stderr holding %q", stdout, stderr, c.stdout, c.stderr)
 			}
 		})

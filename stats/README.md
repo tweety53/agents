@@ -270,7 +270,10 @@ flow stats trace -o /tmp/trace.json kan-1167-dispatch-recording-guard
 ## Confidence estimates
 
 `flow confidence record` files a below-100% estimate with its gaps and tags (`flow confidence tags`
-lists those in use). flowd serves them on `/api/v1/confidence/{project}/{change}`,
+lists those in use). Before filing, the `pair-judge` role's pair judges each gap: one that names no
+missing pipeline capability or process step is dropped and printed with the judge's reason, and an
+estimate with no gap left is kept with its score and no gap or tag, shown on the run page and outside
+To review. A judge that cannot answer keeps every gap, with a warning. flowd serves them on `/api/v1/confidence/{project}/{change}`,
 `/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's **Confidence** view
 approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
 
