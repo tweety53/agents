@@ -169,9 +169,7 @@ func (c *Client) PutChange(ctx context.Context, project, name string, body []byt
 
 // stateBoardEpoch is the "from" instant ListStateBoard's underlying query
 // asks for -- before any change this store could ever hold, since the
-// store starts empty (skills/flow-contracts/core.md, "The on-disk file is written, never
-// seeded"). It is
-// named as a constant, not merely inlined, so the period stays a real,
+// store starts empty. It is named as a constant, not merely inlined, so the period stays a real,
 // finite one rather than reading as "unbounded": GET
 // /api/v1/stats/state-board requires both "from" and "to" (design.md,
 // "every statistics view is period-parameterised... rather than filtered
