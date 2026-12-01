@@ -380,7 +380,9 @@ the request's executor fixes the findings, in `<wt-n>`.
    then re-runs, as `/flow`'s **Panel re-runs** state, the raising reviewers on role `panel-rerun`
    against `fix-round-<N>.diff` (`flow-guard write-panel-diff fix-round <N> <wt-n> <wt-n>
    <fix-base>`), each on the pair `flow-guard pair-judge` picks, until a round raises none; a round
-   of Minors alone releases the request once fixed.
+   of Minors alone releases the request once fixed. Each re-run's round `<N>` is again the number
+   `flow record next-round` prints, never one more than the request's last: with several requests
+   in flight another may hold that number.
 
 A decider or reviewer that cannot answer never blocks the request: `review-decide` falls back to
 `primary`, plus `security` on a path match, and a reviewer that fails twice is recorded
