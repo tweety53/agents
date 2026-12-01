@@ -261,6 +261,21 @@ func TestStageCompletedPrintsTheUnreachableLine(t *testing.T) {
 	}
 }
 
+// TestStateListAndResolveNameThemselvesOnAStrayArgument: the shared flag
+// parser names the verb it parsed for, so `state resolve x` never answers
+// as `state list`.
+func TestStateListAndResolveNameThemselvesOnAStrayArgument(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"list", "resolve"} {
+		var stdout, stderr bytes.Buffer
+		code := run(context.Background(), []string{"state", verb, "-addr", deadPortAddr(t), "x"},
+			newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
+		if want := "flow: state " + verb + " takes no positional arguments\n"; code != 2 || !strings.HasPrefix(stderr.String(), want) {
+			t.Errorf("state %s x: exit %d, stderr %q; want exit 2 starting %q", verb, code, stderr.String(), want)
+		}
+	}
+}
+
 // --- state set: F4 -- a non-object JSON body is a usage error, never storable ---
 
 // TestStateSetRejectsNullBody reproduces F4: a bare JSON `null` satisfies

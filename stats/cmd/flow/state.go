@@ -554,7 +554,7 @@ func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
 	if fset.NArg() != 0 {
-		return stateListFlags{}, fmt.Errorf("state list takes no positional arguments")
+		return stateListFlags{}, fmt.Errorf("%s takes no positional arguments", strings.TrimPrefix(fset.Name(), "flow "))
 	}
 	dir, err := resolveFlagDir(f.dir)
 	if err != nil {
