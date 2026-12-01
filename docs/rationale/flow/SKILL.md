@@ -851,9 +851,8 @@ It became **Fewest operator actions** in `core.md`, since retired (below).
 **Retired — every round count on a re-review or a re-verification.** The verify stages' five-round
 fix loop, the panel's escalation of a defect still open after two automatic rounds, and the
 verifier's single re-dispatch ("the second report is final; never a third verifier on the same
-HEAD") each converted a defect the run could still fix into a stop the operator had to clear. The last of them does worse: it forbids finishing a verification the verifier has simply not completed. What a cap guarded against — a loop that repeats the same failed fix — is now met
-by changing the approach on a round without progress (a fresh opus/high fixer carrying every
-earlier report, another reproduction) rather than by counting rounds. **Rejected — a remainder
+HEAD") each converted a defect the run could still fix into a stop the operator had to clear. The last of them does worse: it forbids finishing a verification the verifier has simply not completed. What a cap guarded against — a loop that repeats the same failed fix — is left to the
+model's judgement of when to change approach or stop, never to a round count. **Rejected — a remainder
 that stops the stage when it is itself incomplete.** It re-creates the cap one level down; an
 incomplete remainder is dispatched again.
 
