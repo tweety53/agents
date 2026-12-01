@@ -378,8 +378,9 @@ export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<str
       g.count += 1;
       g.cost += costs.get(id) ?? 0;
       const mv = [o?.modelVersion, o?.model].find((v): v is string => typeof v === "string" && v !== "");
-      // The effort rides in a flow agent's type (`flow-low`); an Explore agent's is not recorded.
-      const effort = /^flow-(?:planner-)?(low|medium|high|xhigh)$/.exec(String(o?.agent_type ?? ""))?.[1];
+      // The effort rides in a flow agent's type (`flow-low`); an Explore or flow-planner agent's is
+      // set on the call and not recorded.
+      const effort = /^flow-(low|medium|high|xhigh)$/.exec(String(o?.agent_type ?? ""))?.[1];
       const family = mv ? /^(?:claude-)?([a-z]+)/.exec(mv)?.[1] : undefined;
       const shown = effort ?? (role === "explorer" && family ? policyEffort(policy, "explorer", family) : undefined);
       const m = mv ? `${formatModel(mv)}${shown ? ` · ${shown}` : ""}` : "unknown";

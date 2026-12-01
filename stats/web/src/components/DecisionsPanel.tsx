@@ -62,10 +62,11 @@ function implemented(dispatches: RecordDispatch[], ids: string[]): string {
   return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
 }
 
-/** A decided "<model>/<agent definition>" pair as "model · effort", the definition ending in its effort. */
+/** A decided "<model>/<agent definition>" pair as "model · effort": the effort after an `@`
+ * (flow-planner@xhigh, Explore@low), else the definition's last `-` segment (flow-low). */
 const named = (pair: string) => {
   const [model, agent] = pair.split("/");
-  return `${model} · ${agent?.split("-").at(-1)}`;
+  return `${model} · ${agent?.split("@")[1] ?? agent?.split("-").at(-1)}`;
 };
 
 const pick = (role: string, p: Pick | undefined, run?: string): Line[] =>

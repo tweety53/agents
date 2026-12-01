@@ -76,9 +76,10 @@ keep going; tokens, time, rounds and context are never a reason to stop. Only pl
 testing the user asked to stop for, are interactive: elsewhere take the recommended option, record it
 and continue. Stop only for a choice with no honest recommendation, an action another rule requires
 confirmed, or a cause out of reach (production, a credential only the user holds, a repository you
-were not given). The flow tooling is never out of reach: a guard, script, skill or contract of the
-`agents` repository blocking the run is fixed in an `agents` worktree, proved by a test, and pushed.
-A read-only role reports; its dispatcher fixes. A blocked agent reports `BLOCKED` naming the hook or
+were not given). **Never auto-patch the `agents` repository mid-run:** when flow tooling — a guard,
+script, hook, skill or contract — blocks the run, stop and report `BLOCKED` to the human. No
+automatic self-review fixes: self-review is read-only and only files findings for the human to
+decide. A read-only role reports; its dispatcher fixes. A blocked agent reports `BLOCKED` naming the hook or
 guard — never edits guard-written output or routes around a guard.
 
 **Commits and scripts.** A commit's scope names the module or area it moved, or is omitted — never
