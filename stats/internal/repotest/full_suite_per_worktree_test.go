@@ -50,6 +50,7 @@ func TestImplementRendersCitedFrames(t *testing.T) {
 	for _, want := range []string{
 		"**Cited design frames are rendered here, before the first dispatch**",
 		"flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md",
+		"passing `design.md` only when the change carries one",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("skills/flow/implement.md section 2 lacks %q", want)

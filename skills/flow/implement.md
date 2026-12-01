@@ -264,8 +264,9 @@ run exactly as on the first.
 fix run included: rendered frames are never committed, so a worktree does not hold them until
 something renders them. For each worktree of the set whose `.flow/project.md` declares both
 `design repo` and `mockups` (`## visual verification`), run
-`flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md`, and run it
-again before the next dispatch after any step adds a frame citation to either file. A frame already
+`flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md`, passing
+`design.md` only when the change carries one (an unreadable file argument exits 2), and run it again
+before the next dispatch after any step adds a frame citation to either file. A frame already
 rendered is skipped. Its exit 1 or 2 is fixed before dispatching.
 
 ## 3. Fixing
