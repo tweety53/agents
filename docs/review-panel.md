@@ -2,8 +2,9 @@
 
 After the code is written, the whole branch is reviewed by a panel of reviewers, each a separate
 agent with one job, each running alone in its own fresh agent. The plan review picks the reviewers
-the change gives something to read and the model each runs on
-([Planning](planning.md#the-decision-how-it-is-built-and-reviewed)); `primary` is always in the
+the change gives something to read
+([Planning](planning.md#the-decision-how-it-is-built-and-reviewed)), and each reviewer's model is
+picked right before it starts ([Roles and models](roles-and-models.md)); `primary` is always in the
 panel. A project configures nothing by hand.
 
 ## Review panel setup

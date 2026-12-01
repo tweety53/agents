@@ -62,7 +62,7 @@ it, else a new branch from `origin/<default-branch>` — records it in the state
 
 1. **No worktree** — run the worktree step of **1. Kickoff**.
 2. **Design not approved** — `<sdd>/planner/draft.md`'s `## Answers` holds no explicit approve:
-   relay its open `## Questions` if unanswered, else dispatch the next design round.
+   relay its `## Questions` when `## Answers` is empty, else dispatch the next design round.
 3. **No recorded decision** (`flow record decisions -change <name>`) — a final planner keeping
    what `<changeRoot>` already holds, then **4. Plan check**.
 4. **Otherwise** — `skills/flow/implement.md`.
@@ -89,7 +89,8 @@ in place — it is the design's one running file:
   consequence, one marked recommended where one honestly is; the convergence confirm last;
 - `## Auto-taken` — `<decision id>: <chosen> — <over what>`, one line each;
 - `## Undrawn` — while a UI element is undrawn (**UI and mockups**);
-- `## Answers` — written by the parent alone.
+- `## Answers` — written by the parent alone; each round moves them, verbatim, into `### Settled`
+  and leaves `## Answers` empty, so a non-empty one is always the latest relay's.
 
 It asks the operator nothing.
 

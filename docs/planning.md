@@ -12,7 +12,7 @@ applies a fixed set of lenses and writes a report of problems.
 
 The planner then triages that report: a problem with one obvious fix is fixed in the plan, one
 whose fix would change a design decision comes back to you as a question, and one that still
-stands is written into the design's risks as accepted, with the reason. A plan changed this way is
+stands is written into the design's decisions as accepted, with the reason. A plan changed this way is
 re-decided once, never reviewed a second time.
 
 Canonical: [`skills/flow/plan-check-prompt.md`](../skills/flow/plan-check-prompt.md); the triage of
