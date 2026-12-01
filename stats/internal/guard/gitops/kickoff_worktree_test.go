@@ -3,7 +3,9 @@ package gitops
 import (
 	"bytes"
 	"fmt"
-	"net"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +19,8 @@ import (
 )
 
 // kwFlowBuilt is the real flow CLI, built once from this checkout: step 3's
-// `flow state add-worktree` runs against it, never a stand-in, pointed at a
-// dead port and a temp FLOW_STATE_DIR so it writes the on-disk fallback and
-// never reaches the dev store.
+// `flow state add-worktree` runs against it, never a stand-in, pointed at
+// kwStore so it never reaches the dev store.
 var kwFlowBuilt = sync.OnceValues(func() (string, error) {
 	dir := filepath.Join(guardtest.ExecFixtures.Dir, "flow-cli")
 	cmd := exec.Command("go", "build", "-o", dir+"/flow", "./cmd/flow")
@@ -97,20 +98,44 @@ func kwNoRepo(t *testing.T, withFlow bool) kwFx {
 			path = append(path, d)
 		}
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead := "http://" + ln.Addr().String()
-	_ = ln.Close()
+	store := kwStore(t)
 	fx.env = append(os.Environ(),
 		"PATH="+strings.Join(path, string(filepath.ListSeparator)),
 		"FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t),
-		"FLOW_ADDR="+dead, "FLOW_RECORDS_ADDR="+dead,
+		"FLOW_ADDR="+store, "FLOW_RECORDS_ADDR="+store,
 		"FLOW_STATE_DIR="+tmp+"/state",
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
 	return fx
+}
+
+// kwStore is a stand-in flowd holding change records in memory: a PUT keeps
+// the body under its path, a GET returns it or 404s.
+func kwStore(t *testing.T) string {
+	t.Helper()
+	var mu sync.Mutex
+	recs := map[string][]byte{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Flow-Daemon", "flowd/1")
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			b, _ := io.ReadAll(r.Body)
+			recs[r.URL.Path] = b
+			_, _ = w.Write(b)
+		case http.MethodGet:
+			if b, ok := recs[r.URL.Path]; ok {
+				_, _ = w.Write(b)
+				return
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // flow runs the real CLI under the fixture's environment.
