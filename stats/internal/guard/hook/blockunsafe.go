@@ -96,12 +96,18 @@ func recordCallerAgent(env core.Env, payload map[string]any) {
 // bucBashDenial is the reason command is refused, else "".
 func bucBashDenial(env core.Env, command, cwd string) string {
 	cur, delim := cwd, ""
-	for _, line := range strings.Split(strings.ReplaceAll(command, "\\\n", " "), "\n") {
+	lines := strings.Split(command, "\n")
+	for k := 0; k < len(lines); k++ {
+		line := lines[k]
 		if delim != "" {
 			if strings.TrimSpace(line) == delim {
 				delim = ""
 			}
 			continue
+		}
+		for bucContinues(line) && k+1 < len(lines) {
+			k++
+			line = line[:len(line)-1] + lines[k]
 		}
 		if m := bucHeredocRE.FindStringSubmatch(strings.ReplaceAll(line, "<<<", "")); m != nil {
 			delim = m[1]
@@ -157,6 +163,17 @@ func bucBashDenial(env core.Env, command, cwd string) string {
 		}
 	}
 	return ""
+}
+
+// bucContinues is whether line ends in a live backslash-newline continuation: an odd run of
+// trailing backslashes on a line with no comment. ponytail: any ` #` or leading `#` counts as a
+// comment, quoted ones too — such a line is then read alone, missing only a command split across it.
+func bucContinues(line string) bool {
+	if strings.HasPrefix(strings.TrimSpace(line), "#") || strings.Contains(line, " #") || strings.Contains(line, "\t#") {
+		return false
+	}
+	n := len(line) - len(strings.TrimRight(line, `\`))
+	return n%2 == 1
 }
 
 // bucNamesStashRef is whether args, up to the next command separator, name a `stash@{N}`.

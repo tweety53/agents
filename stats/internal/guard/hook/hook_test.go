@@ -133,6 +133,10 @@ func TestBlockUnsafeCommands(t *testing.T) {
 		{"merge-base in main is a read", bash("git merge-base HEAD origin/main", main), ""},
 		{"worktree add inside main", bash("git worktree add -b y "+main+"/sub", linked), "is inside the main checkout"},
 		{"continued line is one command", bash("git -C "+main+" \\\n  commit -m x", linked), "is the main checkout"},
+		{"heredoc body ending in a backslash", bash("cat <<'EOF'\nbody \\\nEOF\ngit commit -m x", main), "is the main checkout"},
+		{"comment ending in a backslash", bash("# note \\\ngit commit -m x", main), "is the main checkout"},
+		{"escaped backslash ends the line", bash("echo a\\\\\ngit commit -m x", main), "is the main checkout"},
+		{"word split by a continuation", bash("git com\\\nmit -m x", main), "is the main checkout"},
 	} {
 		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
 		switch {
