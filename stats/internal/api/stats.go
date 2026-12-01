@@ -1198,7 +1198,7 @@ type stageRunDTO struct {
 	RepoRoot   *string `json:"repoRoot,omitempty"`
 	Harness    string  `json:"harness"`
 	SessionID  *string `json:"sessionId,omitempty"`
-	// SessionToken is read by flow-guard hook enforce-agent-baseline to begin a dispatch row itself.
+	// SessionToken is the session token the session's dispatch rows are begun under.
 	SessionToken *string         `json:"sessionToken,omitempty"`
 	Command      string          `json:"command"`
 	Stage        string          `json:"stage"`

@@ -1,5 +1,5 @@
 // skillloads.go serves the skill-load telemetry (0111_skill_loads.sql): POST /api/v1/skill-loads,
-// the flow-skill-load hook's write, and GET /api/v1/skill-loads?from&to, the per-path counts
+// the retired flow-skill-load hook's write, and GET /api/v1/skill-loads?from&to, the per-path counts
 // `flow-guard prune-candidates` reads.
 package api
 

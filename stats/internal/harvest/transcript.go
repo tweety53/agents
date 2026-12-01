@@ -469,7 +469,7 @@ type AgentLaunch struct {
 	// LoopKey is the fix-loop dispatch key the launched prompt's own
 	// `Key:` line names (loopKeyPattern), empty for any other launch. A
 	// loop dispatch's begin is recorded by the PreToolUse hook
-	// (flow-guard hook enforce-loop-dispatch), never by a Bash command this
+	// (flow-guard hook dispatch-tracker), never by a Bash command this
 	// transcript carries, so no begin event exists to pair with: the key
 	// names the row instead (KAN-967).
 	LoopKey string
@@ -484,13 +484,13 @@ type AgentLaunch struct {
 	// belongs to.
 	Key string
 	// ToolUseID is the launching Agent call's id: a dispatch naming no key
-	// is begun under "agent-<id>" (flow-guard hook enforce-agent-baseline row_key).
+	// is begun under "agent-<id>" (flow-guard hook dispatch-tracker, dtKey).
 	ToolUseID string
 }
 
 // loopKeyPattern reads a fix-loop dispatch key off a launched prompt --
 // the `Key: pipeline-fix-<k>-...` or `Key: self-review-...` line
-// flow-guard hook enforce-loop-dispatch admits and records the row under.
+// flow-guard hook dispatch-tracker admits and records the row under.
 var loopKeyPattern = regexp.MustCompile(`(?m)^[ \t]*Key:[ \t]*((?:pipeline-fix|self-review)-\S+)[ \t]*$`)
 
 // loopKey returns the fix-loop key prompt names, or "".
@@ -629,7 +629,7 @@ func toolResultID(raw rawLine) string {
 var taskDescriptionRE = regexp.MustCompile(`^Tasks? (\d+(?:\+\d+)*)/\d+(?:\s|$)`)
 
 // promptKeyLineRE is a prompt's column-0 `Key:` line, the one
-// flow-guard hook enforce-agent-baseline's KEY_LINE begins the row under.
+// flow-guard hook dispatch-tracker begins the row under.
 var promptKeyLineRE = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
 
 // launchKey returns the dispatch key, or key prefix ending in "-", a

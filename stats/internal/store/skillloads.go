@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// skillloads.go backs the skill-load telemetry (0111_skill_loads.sql): the flow-skill-load
-// hook's write and the per-path counts `flow-guard prune-candidates` reads.
+// skillloads.go backs the skill-load telemetry (0111_skill_loads.sql): the retired
+// flow-skill-load hook's write and the per-path counts `flow-guard prune-candidates` reads.
 
 // SkillLoadCount is one path's loads in a window.
 type SkillLoadCount struct {
