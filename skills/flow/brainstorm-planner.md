@@ -102,9 +102,8 @@ its return) and dispatches them.
 
 **Never end your turn while one of your agents runs.** A turn that ends to wait for a hand-back
 loses your 5-minute prompt cache when the agent runs longer, and the hand-back then rewrites your
-whole context. Once your own work is done, end your turn: the `await-own-agents` SubagentStop hook
-waits for your agents itself, and returns to you when they finish, or every four minutes while one
-still runs (stop again to keep waiting). Read each hand-back; say in the round file when an agent
+whole context. Dispatch your agents in the foreground — no `run_in_background`, several in one
+message to run them side by side — so each call returns with its hand-back. Read each hand-back; say in the round file when an agent
 returned nothing.
 
 In `/flow` and `/flow-plan` the recommendation goes to the operator as part of the design, its

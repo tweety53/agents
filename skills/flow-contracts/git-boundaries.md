@@ -36,9 +36,9 @@ worktree inside it. The same holds for any other repository's `-worktrees` sibli
 `block-unsafe-commands` hook refuses a `git worktree add` in a Bash command's own text whose target
 is not a literal absolute path directly under the main checkout's `-worktrees/` of the repository
 the call runs in — a relative path, `~`, a shell variable or substitution, an option it does not
-know or a redirect before the target included — and any `git worktree add` inside quoted text on a
-line that also names a shell, `eval` or another code runner (a `bash -c` string, a here-string,
-text piped to `sh`). It does not read a script file or a `python`/`node` program the command runs. So a worktree is added as
+know or a redirect before the target included, inside a backtick or `$( … )` substitution as well.
+It does not read a `bash -c` or `eval` string, a here-string, text piped to `sh`, a script file or a
+`python`/`node` program the command runs. So a worktree is added as
 `git -C <project> worktree add <project>-worktrees/<name> …`, a command of its own, every path
 written out.
 
@@ -99,10 +99,9 @@ carries `Task-Id:` instead.
 
 ## Restoring a path with unstaged edits
 
-**A restore that would discard unstaged edits is denied.** `flow-guard hook block-unsafe-commands` denies
-a typed `git checkout … -- <path>` or `git restore <path>` in a linked worktree when a path it names
-carries unstaged edits: the restore reverts the file to its index state, and an uncommitted fix on
-it is lost with the flip a mutation proof made. Restore a flipped file
+**Never restore a path that carries unstaged edits.** A `git checkout … -- <path>` or
+`git restore <path>` reverts the file to its index state, and an uncommitted fix on it is lost with
+the flip a mutation proof made; no hook refuses it. Restore a flipped file
 with `flow-guard break-and-prove`, which restores from a pre-mutation byte
 snapshot (**Panel re-runs**, `skills/flow/review-panel.md`); `git restore --staged`, and a path
 with no unstaged edits, are restored as before.

@@ -66,8 +66,8 @@ A role with exactly one `base` pair needs no judge call: the hook asks for no `.
 call**: each pass-1 panel slot's dispatch (`panel-<round>-<id>[-<repo>]`, role
 `panel-reviewer`) on its slot's `pair`, read from `<abs-worktree>/.superpowers/sdd/decision.json`.
 The decider picks each from the role's base pairs, and `flow-guard plan-check` refuses a decision
-naming any other (its header, `stats/internal/guard/plans/plancheck.go`, is canonical for the field). The
-dispatch hook records the row with `-pair-pick decider: slot <id>`; a decided pair the role no
+naming any other (its header, `stats/internal/guard/plans/plancheck.go`, is canonical for the field). Its row
+carries no `-pair-pick`, since no `.pick` is written for it; a decided pair the role no
 longer admits, a decision carrying no pair, and every dispatch the decision does not name — an
 implementer, the `security` slot `plan-check` adds on a path match, a re-run, a fix, an operator-asked executor, a loop or
 self-review dispatch — take the pair judge's pick as above. On `/flow-interactive`, `flow-guard
@@ -165,7 +165,7 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 
 ### Choosing a role
 
-**Never invent a role name. Every `flow-*` dispatch's prompt carries a `Role: <id>` line naming a role above, on a pair that role admits** — `flow-guard hook enforce-agent-baseline` denies one that does not. A prompt with no `Role:` line whose `Key:` line has a shape exactly one site of the closed list (`skills/flow/implement.md`, **Dispatch sites**) dispatches is checked as that site's role; a shape two roles share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits takes `general`.
+**Never invent a role name. Every `flow-*` dispatch's prompt carries a `Role: <id>` line naming a role above, on a pair that role admits**. A prompt with no `Role:` line whose `Key:` line has a shape exactly one site of the closed list (`skills/flow/implement.md`, **Dispatch sites**) dispatches is checked as that site's role; a shape two roles share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits takes `general`.
 
 | Situation | Role |
 |---|---|
@@ -180,6 +180,5 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 **`<parent model>` and `<parent effort>` name the session's own pair, on every harness and in every
 inline row.** Where the session does not state one, `<parent model>` is `unknown (agent-defined)`.
 No dispatch runs at a model's built-in effort: its effort is its `flow-<effort>`
-type's, or the Agent call's `effort` on any other type (`flow-planner` included), and the dispatch
-hook (`flow-guard hook enforce-agent-baseline`) refuses a flow-session Agent call carrying neither.
+type's, or the Agent call's `effort` on any other type (`flow-planner` included).
 

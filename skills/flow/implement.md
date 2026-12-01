@@ -505,8 +505,7 @@ be acted on one at a time — a wave's implementers — acts on
 the ended key's return, and re-issues the wait on the keys still open. A child's completion notification arriving
 meanwhile is harmless. Once a key is `ENDED`, one `test -s` settles its
 report; an absent file takes that dispatch's no-report path (**The return**), and a child still
-`running` after its report exists is stopped with `TaskStop`, its row ended by hand — its own leftover
-background shell is already killed when it stops (`flow-guard hook await-own-agents`), so this is the rare child that stalled without one.
+`running` after its report exists is stopped with `TaskStop`, its row ended by hand.
 
 A finished
 phase is never a stop: the same turn loads the next phase's file and dispatches its first step.
