@@ -86,18 +86,6 @@ func (s *Store) Close() {
 	s.pool.Close()
 }
 
-// Ping reports whether the store's connection pool can currently reach the
-// database. internal/reconcile's Reconciler.Watch uses this to detect the
-// startup-down-then-up transition design.md calls "regains a database
-// connection" -- the trigger for an out-of-band replay beyond the one at
-// daemon startup.
-func (s *Store) Ping(ctx context.Context) error {
-	if err := s.pool.Ping(ctx); err != nil {
-		return fmt.Errorf("store: ping: %w", err)
-	}
-	return nil
-}
-
 // MaxConns reports the pool's configured connection cap. It exists so
 // storetest can pin the cap NewStore asks for; production callers have no
 // need for it.

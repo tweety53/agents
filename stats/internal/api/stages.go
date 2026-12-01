@@ -296,55 +296,6 @@ func validateSessionTokenShape(sessionToken string) error {
 // reports instead when nothing matches.
 var ErrNoOpenStageRun = errors.New("api: no open stage run for that change, command and stage")
 
-// IsDefinitiveMarkOutcome reports whether err represents ApplyBeginStageMark
-// or ApplyEndStageMark reaching a *definitive* answer -- success, or a
-// refusal that will not change on retry (an undocumented stage name, or no
-// open run left to end) -- as opposed to a transient failure (a dropped
-// connection, contention on attempt allocation, a context cancellation)
-// that a later retry might resolve differently.
-//
-// internal/reconcile's replay uses this, exactly as it uses
-// errors.Is(err, store.ErrMonotonicViolation) for a state journal entry,
-// to decide whether a journalled mark is safe to retire: a definitive
-// outcome is retired (design.md, "an entry is removed from the journal
-// only once the store has accepted or explicitly refused it"), and
-// anything else is left for the next replay.
-func IsDefinitiveMarkOutcome(err error) bool {
-	if err == nil {
-		return true
-	}
-	var unknownStage *stages.ErrUnknownStage
-	switch {
-	case errors.As(err, &unknownStage):
-		// The caller (or a journalled mark replaying against a README
-		// table that has since changed) named a stage this build of
-		// flowd does not document. That will not resolve itself by
-		// retrying the identical entry.
-		return true
-	case errors.Is(err, ErrInvalidSessionToken):
-		// A caller mistake -- an empty or shell-substitution sessionToken -- that
-		// retrying the identical journalled entry can never fix, exactly
-		// like an undocumented stage name above.
-		return true
-	case errors.Is(err, ErrInvalidMark):
-		// A caller mistake -- a jiraKey without a changeName outside
-		// plan.session -- that retrying the identical journalled entry can
-		// never fix either.
-		return true
-	case errors.Is(err, ErrNoOpenStageRun):
-		return true
-	case errors.Is(err, store.ErrInvalidMainCheckoutPath):
-		return true
-	case errors.Is(err, store.ErrInvalidState):
-		return true
-	default:
-		// Everything else -- ErrTooManyAttemptCollisions (transient
-		// contention), a dropped connection, a context cancellation, an
-		// unmapped store error -- is not known to be safe to retire.
-		return false
-	}
-}
-
 // decodeJSONBody reads r's body (capped at maxRequestBodyBytes) and
 // decodes it into v, rejecting unknown fields -- the same discipline
 // DecodeChangeBody already applies to a change's wire shape.

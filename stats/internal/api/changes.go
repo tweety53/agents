@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -186,59 +185,6 @@ func DecodeChangeBody(project, name string, body []byte) (store.Change, error) {
 		return store.Change{}, err
 	}
 	return c, nil
-}
-
-// IsDefinitiveChangeOutcome reports whether err represents a *definitive*
-// answer to a change write -- success, or a refusal that will not change on
-// retry -- as opposed to a transient failure (a dropped connection, a
-// context cancellation, an unmapped store error) that a later replay might
-// resolve differently. It is the change-record counterpart of
-// IsDefinitiveMarkOutcome (stages.go), which internal/reconcile's stage-mark
-// replay already uses for exactly this purpose; state replay is what this
-// function now gives the same treatment.
-//
-// store.ErrMonotonicViolation is definitive because it covers a genuinely
-// superseded write and a benign duplicate retry alike -- both leave the
-// record correct, with nothing left for that entry to do (see
-// internal/api/changes.go's put doc comment). store.ErrInvalidState,
-// store.ErrInvalidMainCheckoutPath and store.ErrInvalidMergeBase are
-// definitive for the same reason a journalled entry naming an undocumented
-// stage is: the entry's own content is what is wrong, and replaying it
-// again produces the identical refusal every time. store.ErrInvalidMergeBase
-// reaches this path only from a hand-edited or out-of-band-modified fallback
-// file -- `flow state set` refuses a malformed merge base before it can be
-// journalled at all -- and that is exactly the entry that would otherwise
-// block every entry queued behind it forever. store.ErrDuplicateRepoRoot is
-// included for the same symmetry -- a payload naming one repo root twice
-// would be equally unfixable by retrying -- though nothing on this path can
-// actually produce it today: DecodeChangeBody derives Repos from the
-// worktrees JSON object's own keys
-// (reposFromWorktrees), and Go map keys are already unique once unmarshalled,
-// so two identical repo roots can never reach PutChange this way.
-//
-// A body that fails to decode at all -- DecodeChangeBody itself erroring,
-// including the closed-schema DisallowUnknownFields case -- is definitive
-// for the identical reason: the bytes already in the journal will never
-// decode differently on a later replay, so a caller checking a decode error
-// alongside this function's result must treat that failure the same way.
-func IsDefinitiveChangeOutcome(err error) bool {
-	if err == nil {
-		return true
-	}
-	switch {
-	case errors.Is(err, store.ErrMonotonicViolation):
-		return true
-	case errors.Is(err, store.ErrInvalidState):
-		return true
-	case errors.Is(err, store.ErrInvalidMainCheckoutPath):
-		return true
-	case errors.Is(err, store.ErrInvalidMergeBase):
-		return true
-	case errors.Is(err, store.ErrDuplicateRepoRoot):
-		return true
-	default:
-		return false
-	}
 }
 
 // get serves GET /api/v1/changes/{project}/{name}.
