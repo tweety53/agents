@@ -7,20 +7,19 @@ the plan, and hand off. Loaded by `skills/flow/SKILL.md` on a creating run and o
 
 ## 1. Kickoff
 
-**Resolve the linked Jira issue first** — it decides the change name — per **Resolution (how
-`jiraIssue` is decided)** (`skills/flow-contracts/core.md`). This is the only phase that resolves
-a key. Then the name:
+**Resolve the linked Jira issue first** — a key in the arguments, else ask once, **none** a
+first-class answer — since it decides the change name. This is the only phase that resolves a key. Then the name:
 
 - **With a linked issue**, enumerate the candidate set (**Change name resolution**, `skills/flow-contracts/core.md`): exactly one candidate whose name starts with
   `<lowercased-key>-` is this change, resumed at its recorded state, announcing which; more than
   one is an **AskUserQuestion** listing each (name, state, last modified); none means the name is
-  `<lowercased-key>-<slug>` (**Change naming**, `skills/flow-contracts/core.md`).
+  `<lowercased-key>-<slug>` (**Jira integration**, `skills/flow-contracts/core.md`).
 - **Without one**, the descriptive slug alone, kebab-cased from the name or description given;
   with neither given, the candidate set restricted to changes with incomplete planning artifacts.
 
 A name already recorded at `STARTED` continues at **Resuming at `STARTED`** below.
 
-**Transition the issue to In Progress now** (**Transitions**, `skills/flow-contracts/core.md`). A
+**Transition the issue to In Progress now** (**Jira integration**, `skills/flow-contracts/core.md`). A
 failure is one skipped-with-reason line and planning continues.
 
 **Mark `flow.plan` begun and write `STARTED`** (**State file**, `skills/flow-contracts/core.md`):
@@ -118,7 +117,7 @@ asked, and the approval is never taken from it. A reported defect is confirmed o
 one already fixed is recorded with its fixing commit and planned no task. A design over about 15
 tasks or 25 frames asks which slices to split into; the answer narrows this change to the first
 slice, and each other slice is filed once planning ends as its own Story opening `Split from
-<KEY>` and moved to **Slice queue** (**Transitions**, `skills/flow-contracts/core.md`).
+<KEY>` and moved to **Slice queue** (**Jira integration**, `skills/flow-contracts/core.md`).
 
 **Relay.** The parent publishes the prototype with the Artifact tool when the round wrote or
 changed it, prints the round's `## Summary` verbatim and the round file's absolute path (the

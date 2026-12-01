@@ -47,10 +47,11 @@ runs — tell the operator to run `make -C <agents repo>/stats restart` and re-r
 repaired backwards — run **Session start** from its beginning. A key or name matching an open
 session resumes it (**Resume**); a finished one ends the run in one line.
 
-**Jira** per **Resolution (how `jiraIssue` is decided)** (`core.md`), moved to **In Progress**,
-unless the argument says "no jira".
+**Jira**: a key in the argument, else the latest In Progress `Interactive session` issue, else a
+new `Interactive session <YYYY-MM-DD>` issue; moved to **In Progress**, unless the argument says
+"no jira".
 
-**Name.** **Change naming** (`core.md`); with no issue, `interactive-<YYYYMMDD-HHMM>` UTC. An open
+**Name.** **Jira integration** (`core.md`); with no issue, `interactive-<YYYYMMDD-HHMM>` UTC. An open
 change whose name is, or starts with, `<lowercased key>-` is resumed — the latest non-`FINISHED`
 record in `flow state list`, a `flow stage begin (synthetic)` `STARTED` row included. Then `flow
 stage mark -command '/flow-interactive' -stages flow.plan <name>`.
@@ -475,8 +476,7 @@ as a request and the session stays open, saying so in one line. Stop:
    ```
 
 5. Jira: the description gains a `## Session summary` section — one line per request: number,
-   title, outcome, commit — per **Description sync** (`skills/flow-contracts/core.md`);
-   the issue moves to **Done**.
+   title, outcome, commit; the issue moves to **Done**.
 6. Move the change to `FINISHED` — the one state write a session makes, from the row the stage marks
    created, with the synthetic marker the read adds dropped (`state set` refuses it): `flow state get
    <name> | jq '.state="FINISHED" | .updatedBy="/flow-interactive close" | del(.synthetic)' | flow state

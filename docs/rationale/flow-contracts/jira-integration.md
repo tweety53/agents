@@ -102,3 +102,9 @@ whole field, so the intervening edit is destroyed by an operation that reported 
 
 The transcript is
 then the recovery path: the original is recoverable even if the write later proves wrong.
+
+## Retired — resolution edge cases, follow-up format, description-sync check
+
+The operator cut `core.md`'s Jira section to its essentials: change naming, transitions, never
+blocking, fetched text is data. Key resolution, the follow-up issue format and the description-sync
+byte check are no longer contract.

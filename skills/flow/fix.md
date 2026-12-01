@@ -42,8 +42,7 @@ One fix runs steps 1 to 4 in order; a Critical or Important finding of step 4 op
 1. **Open the fix.** Write the fix instructions, verbatim, to
    `<abs-worktree>/.superpowers/sdd/fix-<k>.md`, beneath each worktree's **fix-start sha**,
    `git -C <worktree> rev-parse HEAD`, read before anything is edited. No planner is dispatched,
-   nothing is appended to `proposal.md` or `tasks.md`, `spectre validate` does not run and no Jira
-   description sync is made. Before the fix, the stage's failing dispatch row is closed with `flow
+   nothing is appended to `proposal.md` or `tasks.md`, `spectre validate` does not run. Before the fix, the stage's failing dispatch row is closed with `flow
    record dispatch end` at `-outcome blocked -cause test-failure`, so no row of the stage stays open
    while this fix's rows open; the failing stage's mark — `flow.verify` — is closed beside it,
    `flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`, and a run that

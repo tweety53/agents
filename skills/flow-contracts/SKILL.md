@@ -1,6 +1,6 @@
 ---
 name: flow-contracts
-description: The flow pipeline itself plus its contract definitions — the three states and their transitions, the state file shape, project configuration, Jira integration, follow-up issues, and workspace isolation. Load the one file you need; each is canonical for its own contract. The reasoning behind them lives in docs/rationale/.
+description: The flow pipeline itself plus its contract definitions — the three states and their transitions, the state file shape, project configuration, Jira integration, and workspace isolation. Load the one file you need; each is canonical for its own contract. The reasoning behind them lives in docs/rationale/.
 allowed-tools: Bash(jq:*), Bash(git:*)
 license: MIT
 metadata:
