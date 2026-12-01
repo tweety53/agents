@@ -62,20 +62,40 @@ for what it does with them), each naming a span of a frame's rows by their top i
 frame's px (the `a` box `top` its matrix file carries):
 
 - `# departure <frame id> <top>-<bottom> <property>[,<property>…] <cause>` — a departure from
-  that frame the change accepts, such as one `design.md`'s `## Decisions` records; the cause is
-  the declaration the verifier cites, a decision's `**ID:**` where one records it. The properties
+  that frame the change accepts; the cause is what the verifier cites. The properties
   are the flagged keys the departure covers, as the frame line and manifest name them (an over
   row's `gap`, `ink.width`, `box.top`; a band's `gap_above`; `missing` or `extra` for a row that
   status gives). An entry is set aside only when every property it is flagged on is named; one
   flagged on any other property stays flagged whole, so a declaration never covers more than the
-  rows and properties it names. A decision attributing a delta to font or text rasterisation is
-  written as a line naming `ink.width` over its text rows alone (**A decision attributing a delta
-  to font or text rasterisation**, `skills/flow/visual-verify-verifier.md`).
+  rows and properties it names.
+  A line the sidecar on the change's base already carries stands as written. A line the change
+  adds or edits gives one cause of a closed set:
+  - `font` — font rasterisation, over `ink.width` alone, which only a text row carries (**A
+    decision attributing a delta to font or text rasterisation**,
+    `skills/flow/visual-verify-verifier.md`);
+  - `sample-data` — the capture shows other data than the frame's sample;
+  - `chrome <component>` — shipped chrome the frame does not draw, naming the component;
+  - `not-built <ticket>` — a part another ticket builds, naming that ticket;
+  - `frame-contradiction <decision ID>` — frames that contradict each other, naming the drift
+    decision that settles the value (**A size the frames, or the agents reading them, disagree
+    on**, `skills/flow/fix-visual.md`).
+
+  Any other cause is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and
+  applies none of the line. A measuring misread is no cause: it is a defect of `measure`, fixed
+  in the run (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`).
+  With `design repo` declared, an added line applies only once the designer has ruled its group —
+  its frame and cause — `accept` in the design repository's `departure-verdicts.txt`, one
+  `<accept|defect|stale> <frame id> <cause>` line per group (**Departure sign-off**,
+  `skills/flow/designer-brief.md`). Until then `measure` prints
+  `departure-unjudged: <frame id> <cause> — <composite>`, or
+  `departure-ruled: <frame id> <cause> — <defect|stale> — <composite>`, and the rows stay
+  flagged; an accepted group prints `departure-accepted: <frame id> <cause> — <composite>`.
+  A project with no `design repo` row has no sign-off.
   A span covering a row the frame does not flag is wider than the rows it declares and is
   refused: `measure` prints `departure-refused:` for it and applies none of it. A legitimately
   whole-screen departure — a shipped header, antialiasing on every text edge — writes the span
   as the literal `whole`. A multi-row span is refused whole as soon as any row under it is no
-  longer flagged, so after a fix moves rows it is re-drafted, never widened. `flow-guard draft-departures <manifest> <reason-id>` (its header,
+  longer flagged, so after a fix moves rows it is re-drafted, never widened. `flow-guard draft-departures <manifest> <cause>...` (its header,
   `stats/internal/guard/visual/draftdepartures.go`, is canonical) drafts one line per flagged
   row top from a `measure` manifest.
 - `# owns task-<id> <frame id> <top>-<bottom>` — the rows of that frame plan task `<id>` builds;

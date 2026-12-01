@@ -37,7 +37,8 @@
 
     **Frame departures:** a part of a capture that departs from the mockup frame or approved
     prototype it is compared with is an Important finding, unless a `## Decisions` entry of the
-    change or a sidecar `#` comment naming the sibling ticket that builds that part excuses it.
+    change or a sidecar `# departure` line `measure` applied (**The `mockups` sidecar**,
+    `skills/flow-contracts/project-configuration-visual.md`) excuses it.
     Its fix changes the app until the capture matches the frame, never a sidecar comment that
     names the departure.
 

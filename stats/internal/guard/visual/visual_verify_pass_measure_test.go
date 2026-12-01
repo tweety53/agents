@@ -591,7 +591,7 @@ func TestVisualVerifyPassMeasureReadsDepartureLines(t *testing.T) {
 	t.Parallel()
 	// frame-a's heading (frame top 20) sits 4px low in the capture: one band
 	// (gap_above, since_pair over) and one over row (gap, since_pair over).
-	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 15-35 gap,gap_above,since_pair heading-lower (design.md decision)\n")
+	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 15-35 gap,gap_above,since_pair frame-contradiction drift-heading\n")
 	rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
 	if rc != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", rc, stdout, stderr)
@@ -604,19 +604,19 @@ func TestVisualVerifyPassMeasureReadsDepartureLines(t *testing.T) {
 		t.Fatalf("departures %+v, want the heading's band and over row", p.Departures)
 	}
 	for _, d := range p.Departures {
-		if d["cause"] != "heading-lower (design.md decision)" || (d["list"] != "bands" && d["list"] != "over") {
+		if d["cause"] != "frame-contradiction drift-heading" || (d["list"] != "bands" && d["list"] != "over") {
 			t.Fatalf("departure %+v, want its cause and the list it left", d)
 		}
 	}
-	if !strings.Contains(stdout, "— over: none — departure: #1 (heading-lower (design.md decision))") {
+	if !strings.Contains(stdout, "— over: none — departure: #1 (frame-contradiction drift-heading)") {
 		t.Fatalf("frame line does not cite the declaration of the departure row: %q", stdout)
 	}
 
 	for _, sidecar := range []string{
 		// another span, another frame
-		"# departure frame-a 50-200 gap,gap_above,since_pair another part\n# departure frame-b 0-300 gap,gap_above,since_pair another frame\n",
+		"# departure frame-a 50-200 gap,gap_above,since_pair sample-data\n# departure frame-b 0-300 gap,gap_above,since_pair sample-data\n",
 		// the right span, but only some of the flagged properties: the rest is a real difference
-		"# departure frame-a 15-35 gap,gap_above text-rasterisation\n",
+		"# departure frame-a 15-35 gap,gap_above sample-data\n",
 		// a line naming no properties declares none
 		"# departure frame-a 15-35 the heading sits lower by design\n",
 	} {

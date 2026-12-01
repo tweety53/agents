@@ -1,7 +1,7 @@
 # The designer
 
 Loaded by the session that dispatches a `designer` (**Every visible element a task builds is
-drawn**, `skills/flow/brainstorm-ui.md`), never by a planner.
+drawn**, `skills/flow/brainstorm-ui.md`, or **Departure sign-off**, below), never by a planner.
 
 **Before asking anything, read `## Undrawn`** in the round
 file's design draft: non-empty, or a designer review open, the parent refuses to ask the
@@ -91,3 +91,25 @@ lands nothing. Where the review is not asked (below) the drawn frames stand and 
 runs once the plan is written.
 
 Where the confirm is not asked (`## decisions: recommended`) the review is not asked either: the drawn frames stand.
+
+**Departure sign-off.** Before the handoff, the `departure-unjudged:` lines `measure` printed for
+the change's added `# departure` lines (**The `mockups` sidecar**,
+`skills/flow-contracts/project-configuration-visual.md`) go to one `designer` dispatch, unasked —
+keyed, judged and typed as above, its prompt carrying the two agent-baseline sentences, the
+report-tersely line, `Role: designer`, those lines verbatim and the `<clone> <remote>`
+`flow-guard design-repo` printed. In its worktree of the clone (item 1) the designer reads each
+group's composite — the captured frame, the cropped mockup and the difference panel — and
+appends one line per group to `departure-verdicts.txt` at the clone's root:
+
+- `accept <frame id> <cause>` — the departure stands; the next `measure` applies the group's lines;
+- `defect <frame id> <cause>` — the app is wrong: the group goes to the round's fix
+  (`skills/flow/fix-visual.md`), its sidecar lines dropped;
+- `stale <frame id> <cause>` — the frame is out of date: the designer redraws it in the same
+  dispatch, as items 4–5 draw a frame, and the plan cites the redrawn frame at the new tag.
+
+It commits and tags as item 5 states, and the session lands the branch as **Landing the design
+branch** states. No operator review is asked. An accepted group is judged once: its verdict stays
+in the design repository and its sidecar line lands on the base. While any added group lacks an
+`accept`, its rows stay flagged, so the pass never closes `NEXT: done` and the handoff is refused.
+The handoff lists each accepted group, one line with its composite (**Accepted departures**,
+`skills/flow/verify-and-handoff.md`).

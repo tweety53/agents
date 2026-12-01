@@ -97,11 +97,15 @@ round's fix is written, each departure that stood in both previous rounds is che
 frame's sidecar comment and the recorded decisions (`design.md`'s `## Decisions`), with its
 measurement beside the declaration: one a declaration covers is closed as `expected` with the
 declaration cited, and a `# departure` sidecar line naming its rows' span, its flagged properties
-and the declaration as cause — drafted with `flow-guard draft-departures <manifest> <reason-id>`,
+and its cause from the closed set — drafted with `flow-guard draft-departures <manifest> <cause>...`,
 never a hand-written script or a hand-widened span (**The `mockups` sidecar**,
 `skills/flow-contracts/project-configuration-visual.md`) is committed with the round, so the next
-`measure` sets it aside; one the evidence does not bear out (a mis-measurement) is dropped, and neither
-opens a fixer round.
+`measure` sets it aside — with a `design repo`, once the designer accepts its group (**Departure
+sign-off**, `skills/flow/designer-brief.md`); a `defect` ruling sends the group to this round's
+fix, its line dropped. A departure no cause of the set covers is a defect this round fixes. One
+the evidence does not bear out (a mis-measurement) is no departure: the misread is a defect of
+`measure`, fixed in the run (**Pipeline defects found mid-run**,
+`skills/flow-contracts/pipeline.md`). Neither opens a fixer round.
 
 **A size the frames, or the agents reading them, disagree on is picked once, from a value a frame
 draws, and never reopened.** Where frames disagree on one element's size, position, spacing or

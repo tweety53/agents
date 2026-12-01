@@ -9,11 +9,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // vvmStep is one in-process guard run: its exit and stderr.
@@ -171,6 +173,16 @@ func (v *vvp) measure(args []string) error {
 		return v.writeManifest(sdd, vvDir, key, spec, prototype, m, failed)
 	}
 
+	// A `# departure` line the sidecar already carries on the change's base
+	// stands as written; a line the change adds or edits is vetted (vvmVet)
+	// against the closed set of causes and, with a design repo declared, the
+	// designer's verdicts.
+	baseBody := v.atBase(sidecar)
+	var verdicts map[string]string
+	if clone, _, ok := designRepoRow(w, v.cells(w)); ok {
+		verdicts = vvmVerdicts(clone)
+	}
+
 	// Each map line is one pair; a stale cropped frame from an earlier run
 	// must not stand in for one this compose did not write. The prototype map
 	// is shared by every spec: a line whose screenshot this spec does not
@@ -297,7 +309,7 @@ func (v *vvp) measure(args []string) error {
 			}
 		}
 		if parsed {
-			for _, r := range vvmSetAside(&p, mx.Matrix, preFold, body, key, tol) {
+			for _, r := range vvmSetAside(&p, mx.Matrix, preFold, body, baseBody, verdicts, key, tol) {
 				v.say("%s", r)
 			}
 			p.Unmeasurable = vvmUnmeasurable(mx.Matrix)
@@ -469,6 +481,7 @@ type vvmSpan struct {
 	keys        []string
 	cause       string
 	raw         string // the span as written
+	added       bool   // a departure line the sidecar on the change's base does not carry
 }
 
 // vvmSpans is the sidecar's `# departure <frame id> <top>-<bottom>
@@ -476,8 +489,14 @@ type vvmSpan struct {
 // <frame id> <top>-<bottom>` spans for key and frame. A departure's span may be
 // the literal `whole`, the frame's every row: the explicit override for a
 // legitimately whole-screen departure, which vvmSetAside never refuses. A line
-// whose span does not parse, or a departure with no cause, is no line.
-func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
+// whose span does not parse, or a departure with no cause, is no line. A
+// departure line is `added` when base, the sidecar on the change's base,
+// carries no line of the same fields.
+func vvmSpans(sidecar, base []byte, key, frame string) (departs, owns []vvmSpan) {
+	onBase := map[string]bool{}
+	for _, raw := range strings.Split(string(base), "\n") {
+		onBase[strings.Join(strings.Fields(raw), " ")] = true
+	}
 	span := func(s string) (vvmSpan, bool) {
 		if s == "whole" {
 			return vvmSpan{top: math.Inf(-1), bottom: math.Inf(1), raw: s}, true
@@ -492,7 +511,7 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 		switch {
 		case len(f) >= 6 && f[0] == "#" && f[1] == "departure" && f[2] == frame:
 			if s, ok := span(f[3]); ok {
-				s.keys, s.cause = strings.Split(f[4], ","), strings.Join(f[5:], " ")
+				s.keys, s.cause, s.added = strings.Split(f[4], ","), strings.Join(f[5:], " "), !onBase[strings.Join(f, " ")]
 				departs = append(departs, s)
 			}
 		case len(f) == 5 && f[0] == "#" && f[1] == "owns" && f[2] == key && f[3] == frame && f[4] != "whole":
@@ -519,10 +538,12 @@ func vvmSpans(sidecar []byte, key, frame string) (departs, owns []vvmSpan) {
 //
 //	departure-refused: <frame id> <span> — covers unflagged row #<n> (top <y>); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`
 //
-// line per refused span, for measure to print.
-func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar []byte, key string, tol float64) (refused []string) {
-	departs, owns := vvmSpans(sidecar, key, p.Frame)
+// line per refused span, for measure to print, followed by vvmVet's lines.
+func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar, base []byte, verdicts map[string]string, key string, tol float64) (refused []string) {
+	departs, owns := vvmSpans(sidecar, base, key, p.Frame)
 	departs, refused = vvmRefuseWide(p, matrix, preFold, departs)
+	departs, vetted := vvmVet(p, departs, verdicts)
+	refused = append(refused, vetted...)
 	if len(departs) == 0 && len(owns) == 0 {
 		return refused
 	}
@@ -556,6 +577,111 @@ func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar []b
 	p.Seams = sort(p.Seams, "seams", self)
 	p.Over = sort(p.Over, "over", func(e map[string]any) map[string]any { return vvmOverRow(matrix, e) })
 	return refused
+}
+
+// vvmCauses is the closed set of causes an added `# departure` line may give.
+const vvmCauses = "font, sample-data, chrome <component>, not-built <ticket>, frame-contradiction <decision ID>"
+
+// vvmCauseRefusal is why cause, declared over keys, is outside the closed set
+// (vvmCauses), or "" when it is inside: `font` (font rasterisation) covers
+// `ink.width` alone — only a text row carries ink (mvpKindProps), so the key
+// confines it to text rows; `sample-data` stands alone; `chrome` names the
+// shipped component; `not-built` the ticket that builds the part; and
+// `frame-contradiction` the drift decision that settles it.
+func vvmCauseRefusal(cause string, keys []string) string {
+	f := strings.Fields(cause)
+	switch {
+	case len(f) == 1 && f[0] == "font" && slices.Equal(keys, []string{"ink.width"}),
+		len(f) == 1 && f[0] == "sample-data",
+		len(f) >= 2 && f[0] == "chrome",
+		len(f) == 2 && f[0] == "not-built" && vvmTicket.MatchString(f[1]),
+		len(f) == 2 && f[0] == "frame-contradiction":
+		return ""
+	case len(f) == 1 && f[0] == "font":
+		return "cause `font` covers `ink.width` alone, not " + strings.Join(keys, ",")
+	}
+	return "cause '" + cause + "' is not one of " + vvmCauses
+}
+
+var vvmTicket = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[0-9]+$`)
+
+// vvmVet keeps every departure span its line on the change's base already
+// carries, and of the added ones (vvmSpan.added) each whose cause is in the
+// closed set (vvmCauseRefusal) and — with a design repo declared, verdicts
+// non-nil — whose group, its frame and cause, the designer ruled `accept`.
+// Every span it drops stays unapplied, so its rows stay flagged. Its lines,
+// one per dropped span and one per accepted group:
+//
+//	departure-refused: <frame id> <span> — <vvmCauseRefusal's reason>
+//	departure-unjudged: <frame id> <cause> — <composite>
+//	departure-ruled: <frame id> <cause> — <defect|stale> — <composite>
+//	departure-accepted: <frame id> <cause> — <composite>
+func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []vvmSpan, lines []string) {
+	said := map[string]bool{}
+	say := func(l string) {
+		if !said[l] {
+			said[l] = true
+			lines = append(lines, l)
+		}
+	}
+	for _, s := range departs {
+		if !s.added {
+			kept = append(kept, s)
+			continue
+		}
+		if why := vvmCauseRefusal(s.cause, s.keys); why != "" {
+			say(fmt.Sprintf("departure-refused: %s %s — %s", p.Frame, s.raw, why))
+			continue
+		}
+		if verdicts == nil {
+			kept = append(kept, s)
+			continue
+		}
+		switch v := verdicts[p.Frame+" "+strings.Join(strings.Fields(s.cause), " ")]; v {
+		case "accept":
+			say(fmt.Sprintf("departure-accepted: %s %s — %s", p.Frame, s.cause, p.Composite))
+			kept = append(kept, s)
+		case "":
+			say(fmt.Sprintf("departure-unjudged: %s %s — %s", p.Frame, s.cause, p.Composite))
+		default:
+			say(fmt.Sprintf("departure-ruled: %s %s — %s — %s", p.Frame, s.cause, v, p.Composite))
+		}
+	}
+	return kept, lines
+}
+
+// vvmVerdictsFile is the design repository's record of the designer's
+// rulings on departure groups, read from its clone.
+const vvmVerdictsFile = "departure-verdicts.txt"
+
+// vvmVerdicts is the clone's `<accept|defect|stale> <frame id> <cause>` lines
+// keyed `<frame id> <cause>`, the last line of a group winning; an absent
+// file is no verdicts, never nil, so every added group waits for one.
+func vvmVerdicts(clone string) map[string]string {
+	out := map[string]string{}
+	b, _ := os.ReadFile(filepath.Join(clone, vvmVerdictsFile))
+	for _, raw := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(raw); len(f) >= 3 && slices.Contains([]string{"accept", "defect", "stale"}, f[0]) {
+			out[f[1]+" "+strings.Join(f[2:], " ")] = f[0]
+		}
+	}
+	return out
+}
+
+// atBase is the file at path as the change's base holds it (gitops.DefaultBase
+// in path's checkout), or nil when the checkout has no base or the base no
+// such file — every departure line then counts as added.
+func (v *vvp) atBase(path string) []byte {
+	dir := filepath.Dir(path)
+	base, _, ok := gitops.DefaultBase(core.EnvGit(v.env), dir)
+	if !ok {
+		return nil
+	}
+	body, ok := v.git("-C", dir, "show", base+":./"+filepath.Base(path))
+	if !ok {
+		return nil
+	}
+	return []byte(body)
 }
 
 // vvmOverRow is the matrix row an over entry's 1-based `row` indexes, else nil.

@@ -333,12 +333,12 @@ func RecordedBase(git func(...string) *exec.Cmd, dir, branch string) string {
 	return strings.TrimRight(strings.ReplaceAll(rec, "\x00", ""), "\n")
 }
 
-// defaultBase is the merge base of HEAD with the change's base, resolved
+// DefaultBase is the merge base of HEAD with the change's base, resolved
 // offline — the base recorded on the current branch
 // (branch.<cur>.flowBase, resolve-base-branch.sh's first answer), else
 // origin/HEAD, else origin/main, else main — so close-task never fetches. On
 // the default branch itself the base is HEAD.
-func defaultBase(git func(...string) *exec.Cmd, root string) (sha, label string, ok bool) {
+func DefaultBase(git func(...string) *exec.Cmd, root string) (sha, label string, ok bool) {
 	var candidates []string
 	if cur, ok := core.Capture(git("-C", root, "branch", "--show-current")); ok && strings.TrimSpace(cur) != "" {
 		if rec := RecordedBase(git, root, strings.TrimSpace(cur)); rec != "" {

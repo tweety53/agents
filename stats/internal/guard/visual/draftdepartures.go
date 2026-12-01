@@ -17,7 +17,7 @@ import (
 // measure manifest's flagged rows, one line per row, never a span wider than
 // it (kan-1163 self-review, #2500).
 //
-// Usage: flow-guard draft-departures <manifest> <reason-id>
+// Usage: flow-guard draft-departures <manifest> <cause>...
 //
 // <manifest> is a `visual-verify-pass measure` manifest
 // (.superpowers/sdd/visual-manifest-<key>.json). For each pair, every flagged
@@ -25,26 +25,34 @@ import (
 // flagged band and seam (its frame-side top, else its capture-side one) is
 // grouped by (frame, top), and each group prints
 //
-//	# departure <frame id> <top>-<top> <property>[,<property>…] <reason-id>
+//	# departure <frame id> <top>-<top> <property>[,<property>…] <cause>
 //
 // its properties the union of the keys its entries are flagged on
 // (vvmFlaggedKeys at tolerance 0, so a band names every leaf that moved),
-// sorted by frame, then top. Rows measure already set aside and
+// sorted by frame, then top. <cause> is the remaining arguments joined by one
+// space and must be one of measure's closed set (vvmCauses); under `font` only
+// the rows flagged on `ink.width` alone are drafted. Rows measure already set aside and
 // `unmeasurable` rows are not drafted. The fixer pastes the lines it means to
 // declare into the `<spec>.mockups` sidecar; measure refuses a span covering
 // an unflagged row (vvmSetAside), so a hand-widened span stops working.
 //
-// Exit 0 with the lines (none when nothing is flagged); 2 on a usage error,
-// an unreadable or unparsable manifest — stdout empty, the cause on stderr.
+// Exit 0 with the lines (none when nothing is flagged); 2 on a usage error —
+// a cause outside the closed set included — an unreadable or unparsable manifest — stdout empty, the cause on stderr.
 func init() {
 	core.Registry["draft-departures"] = draftDepartures
 }
 
 func draftDepartures(args []string, env core.Env, stdout, stderr io.Writer) int {
 	const prog = "draft-departures"
-	if len(args) != 2 || strings.TrimSpace(args[1]) == "" || strings.ContainsAny(args[1], " \t\n") {
-		fmt.Fprintf(stderr, "%s: usage: flow-guard draft-departures <manifest> <reason-id>\n", prog)
+	if len(args) < 2 {
+		fmt.Fprintf(stderr, "%s: usage: flow-guard draft-departures <manifest> <cause>...\n", prog)
 		core.Reason(env, "usage")
+		return 2
+	}
+	cause := strings.Join(strings.Fields(strings.Join(args[1:], " ")), " ")
+	if why := vvmCauseRefusal(cause, []string{"ink.width"}); why != "" {
+		fmt.Fprintf(stderr, "%s: %s\n", prog, why)
+		core.Reason(env, "cause-outside-closed-set")
 		return 2
 	}
 	b, err := os.ReadFile(core.Abs(env, args[0]))
@@ -116,8 +124,11 @@ func draftDepartures(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Or(cmp.Compare(a.frame, b.frame), cmp.Compare(a.top, b.top)) })
 	for _, r := range rows {
+		if vvmCauseRefusal(cause, keys[r]) != "" {
+			continue
+		}
 		y := strconv.FormatFloat(r.top, 'f', -1, 64)
-		fmt.Fprintf(stdout, "# departure %s %s-%s %s %s\n", r.frame, y, y, strings.Join(keys[r], ","), args[1])
+		fmt.Fprintf(stdout, "# departure %s %s-%s %s %s\n", r.frame, y, y, strings.Join(keys[r], ","), cause)
 	}
 	return 0
 }

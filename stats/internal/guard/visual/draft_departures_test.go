@@ -21,13 +21,13 @@ func TestDraftDeparturesDraftsPerRowSpans(t *testing.T) {
 		t.Fatalf("measure: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
 	}
 	var out, errb bytes.Buffer
-	rc := core.Registry["draft-departures"]([]string{".superpowers/sdd/visual-manifest-visual-verify.json", "heading-lower"},
+	rc := core.Registry["draft-departures"]([]string{".superpowers/sdd/visual-manifest-visual-verify.json", "sample-data"},
 		core.Env{Getenv: os.Getenv, Dir: f.wt}, &out, &errb)
 	if rc != 0 {
 		t.Fatalf("draft: exit %d, stderr %q", rc, errb.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 1 || !strings.HasPrefix(lines[0], "# departure frame-a 20-20 ") || !strings.HasSuffix(lines[0], " heading-lower") {
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "# departure frame-a 20-20 ") || !strings.HasSuffix(lines[0], " sample-data") {
 		t.Fatalf("drafted %q, want one line spanning the heading's top alone", out.String())
 	}
 	g := vvmFixture(t, "a.png frame-a\n"+out.String())
@@ -48,7 +48,7 @@ func TestDraftDeparturesDraftsPerRowSpans(t *testing.T) {
 // flagged row under it stays flagged — unless the span is `whole`.
 func TestVisualVerifyPassMeasureRefusesWholeFrameDeparture(t *testing.T) {
 	t.Parallel()
-	const props = " gap,gap_above,since_pair,box.top,ink.top whole-screen\n"
+	const props = " gap,gap_above,since_pair,box.top,ink.top chrome AppHeader\n"
 	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 0-300"+props)
 	rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
 	if rc != 0 || !strings.Contains(stdout, "departure-refused: frame-a 0-300 — covers unflagged row #") {
@@ -84,15 +84,15 @@ func TestDraftedBandLineIsNotRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
-	if rc := core.Registry["draft-departures"]([]string{"m.json", "cause"}, core.Env{Getenv: os.Getenv, Dir: dir}, &out, &errb); rc != 0 {
+	if rc := core.Registry["draft-departures"]([]string{"m.json", "sample-data"}, core.Env{Getenv: os.Getenv, Dir: dir}, &out, &errb); rc != 0 {
 		t.Fatalf("draft: exit %d, stderr %q", rc, errb.String())
 	}
-	if got := out.String(); got != "# departure F 50-50 gap_above cause\n" {
+	if got := out.String(); got != "# departure F 50-50 gap_above sample-data\n" {
 		t.Fatalf("drafted %q", got)
 	}
 	p := vvmPair{Frame: "F", Bands: []any{band()}, Seams: []any{}, Over: []any{}}
 	matrix := []map[string]any{{"a": map[string]any{"top": 50.0}}, {"a": map[string]any{"top": 90.0}}}
-	if refused := vvmSetAside(&p, matrix, nil, out.Bytes(), "visual-verify", 1); len(refused) != 0 || len(p.Bands) != 0 || len(p.Departures) != 1 {
+	if refused := vvmSetAside(&p, matrix, nil, out.Bytes(), nil, nil, "visual-verify", 1); len(refused) != 0 || len(p.Bands) != 0 || len(p.Departures) != 1 {
 		t.Fatalf("refused %q, bands %v, departures %v; want the band set aside", refused, p.Bands, p.Departures)
 	}
 }

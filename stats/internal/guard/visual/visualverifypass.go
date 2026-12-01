@@ -346,7 +346,13 @@ import (
 //      neither is flagged. An entry flagged on a key no span over it names
 //      stays flagged whole. A departure span covering a matrix row the pair
 //      does not flag is refused — `departure-refused: …` printed (vvmSetAside),
-//      none of it applied — unless the span is the literal `whole`. A matrix row whose `a` or `b` box has
+//      none of it applied — unless the span is the literal `whole`. A
+//      departure line the sidecar on the change's base does not carry is
+//      vetted (vvmVet): a cause outside the closed set (vvmCauseRefusal) is
+//      refused the same way, and with `design repo` declared the line applies
+//      only once the clone's departure-verdicts.txt rules its group (frame,
+//      cause) `accept`, printing `departure-unjudged:`, `departure-ruled:` or
+//      `departure-accepted:` per group. A matrix row whose `a` or `b` box has
 //      a zero width or height (an empty rect, such as a row laid out past the
 //      bottom of a short box) is listed in `unmeasurable` as {row, reason:
 //      "empty rect"} and named on the frame line; it counts as flagged.
