@@ -462,8 +462,7 @@ const (
 // such survivor is cut into its own slices, one of at most vvpBatch frames
 // counting as a batch of one. An unscoped pass checks the change's list.
 // A scoped pass (--round-base) checks the frames its --defects name when it
-// names any, else every frame on the list that no passing recapture of the
-// round stands for — what its verifier still reads. The `spec` lines name only
+// names any, else every frame on the list. The `spec` lines name only
 // the specs whose sidecar lines it judges, never the rest of what the `specs`
 // row reaches. A slice's id is `s<i>of<n>`, `<repository name>-s<i>of<n>` in a
 // set of more than one worktree.
@@ -518,10 +517,6 @@ func (v *vvp) shard(survivors, sidecars []string) error {
 func (v *vvp) cutWorktree(w string, sidecars []string) ([]string, [][]string) {
 	scoped := len(v.roundBase) > 0
 	byDefects := scoped && len(v.defects[w]) > 0
-	var stand []string // specs a passing recapture of the round stands for: their frames are not read again
-	if scoped && !byDefects {
-		stand = rcCaptured(v.env, v.captureRoot(w), v.roundBase)
-	}
 	mock := v.cells(w)["mockups"]
 	if mock == "" {
 		return nil, nil
@@ -537,7 +532,7 @@ func (v *vvp) cutWorktree(w string, sidecars []string) ([]string, [][]string) {
 		body, _ := os.ReadFile(sc)
 		for _, f := range mockupsLines(body) {
 			spec := strings.TrimSuffix(sc, ".mockups")
-			if byDefects && !slices.Contains(v.defects[w], f[1]) || slices.Contains(stand, plans.AsSpecOut(v.captureRoot(w), spec)) {
+			if byDefects && !slices.Contains(v.defects[w], f[1]) {
 				continue
 			}
 			lines = append(lines, [3]string{spec, f[0], f[1]})
@@ -632,12 +627,6 @@ func vvpSlices(lines [][3]string, extra []string) [][]string {
 	return out
 }
 
-// taskCaptured is the specs of w's capture root a task's capture still
-// stands for (rcTaskCaptured), over every worktree with a merge base.
-func (v *vvp) taskCaptured(w string) []string {
-	return rcTaskCaptured(v.env, v.captureRoot(w), v.mergeBase)
-}
-
 // captureShards is step 9a's capture on a batched pass (decisions
 // prepare-captures-sharded, capture-failure-falls-back-serial): per capture
 // root of a sliced worktree, `setup`, then one `capture <spec>
@@ -676,11 +665,10 @@ func (v *vvp) captureShards(survivors []string) error {
 		}
 		done[root] = true
 		cells := v.cells(w)
-		// A spec a task's capture stands for is not taken again; with none
-		// left nothing runs -- an empty `<spec>` would be the whole suite.
-		stand := v.taskCaptured(w)
+		// With no spec under this root nothing runs -- an empty `<spec>`
+		// would be the whole suite.
 		mine := slices.DeleteFunc(slices.Clone(specs), func(s string) bool {
-			return !strings.HasPrefix(s, root+string(filepath.Separator)) || slices.Contains(stand, plans.AsSpecOut(root, s))
+			return !strings.HasPrefix(s, root+string(filepath.Separator))
 		})
 		var cmds []string
 		if c := strings.TrimSpace(cells["setup"]); c != "" && len(mine) > 0 {
@@ -1122,13 +1110,6 @@ func (v *vvp) bundle(key, w, stack, relay string, green []struct{ Key, DiffBase 
 	line("specs: %s", vvpOr(v.specsCommand(w)))
 	line("screenshots: %s", vvpOr(cellPath(v.captureRoot(w), cells["screenshots"])))
 	line("workers: %d", captureWorkers(runtime.NumCPU()))
-	if v.roundBase[w] != "" {
-		if c := rcCaptured(v.env, v.captureRoot(w), v.roundBase); len(c) > 0 {
-			line("captured: %s", strings.Join(c, " "))
-		}
-	} else if c := v.taskCaptured(w); len(c) > 0 {
-		line("captured: %s", strings.Join(c, " "))
-	}
 	if m := cells["mockups"]; m != "" {
 		line("own specs: %s", v.ownSpecs(w))
 		line("mockups: %s", cellPath(w, m))

@@ -102,8 +102,7 @@ import (
 //      declared counts F, the distinct frame ids of its capture specs'
 //      sidecar lines plus the declared frames no line maps (decision
 //      shard-every-worktree); a scoped pass (--round-base) counts
-//      the frames its --defects name instead, else every listed frame no
-//      passing round recapture (rcCaptured) stands for, and
+//      the frames its --defects name instead, else every listed frame, and
 //      each of its batches' round files carries only the defects in its own
 //      slice (KAN-1091). When any worktree's F is above 10 (vvpBatch) it
 //      writes one `spec <abs>` line per capture spec and, for every such
@@ -123,8 +122,8 @@ import (
 //  9a. on a stage with `slice` lines and a key with no shard segment
 //      (decision prepare-captures-sharded): unless a `captured` line is there,
 //      `setup` and one `capture <spec> --workers=<n> --retries=1
-//      --update-snapshots=all`, `<spec>` every `spec` line's path a task's
-//      capture does not stand for (rcTaskCaptured) space-joined, <n> the
+//      --update-snapshots=all`, `<spec>` every `spec` line's path under that
+//      capture root space-joined, <n> the
 //      capture worker count, run from the capture root (the flags follow the
 //      specs inside the row, so a row of any shape parses; a `capture` row
 //      must not carry its own `--update-snapshots`, a row's later flag wins in
@@ -141,14 +140,7 @@ import (
 //      survive, that sibling — and `<merge-base>` its merge base; kan-1083
 //      self-review, F3) and
 //      `screenshots` root (under the regression checkout's worktree when one
-//      is declared); on a row with no round base, `captured: <spec> <spec>…`
-//      naming the specs a task's capture still stands for (rcTaskCaptured,
-//      recapture.go, canonical) — the verifier's capture run leaves them
-//      out and every view is still read; on a row with a round base, `captured: <spec> <spec>…`
-//      when a flow-guard recapture receipt of every worktree given a
-//      --round-base records a pass of those specs on exactly the source
-//      files `<round base>..HEAD` holds there, each at HEAD's blob — the
-//      verifier's capture run leaves them out; `mockups:` preceded by `own specs: <spec> <spec>…` (or `none`) when declared — the specs of the change's own sidecars, the only ones the verifier's capture run takes; `mockup frame:` when declared; one `app:`
+//      is declared); `mockups:` preceded by `own specs: <spec> <spec>…` (or `none`) when declared — the specs of the change's own sidecars, the only ones the verifier's capture run takes; `mockup frame:` when declared; one `app:`
 //      line per --app URL; the `## run` commands; `stack:` (`found running` or
 //      `started by this stage`) and `verify: <key>@<short sha>`
 //      — this session's newest green inline verify row whose HEAD resolves in

@@ -12,7 +12,7 @@ import (
 // registration lost in a move — drops its names from guard.Registry and
 // fails here.
 var registryKeys = []string{
-	"affected-specs", "await-detached", "await-rows", "break-and-prove", "build-slot-prompt",
+	"await-detached", "await-rows", "break-and-prove", "build-slot-prompt",
 	"check-base-behind", "check-dev-stack-fresh", "check-finish-preflight", "check-fix-revert",
 	"check-guard-calls", "check-open-requests",
 	"check-panel-recorded", "check-unfinished-work", "check-verify-env", "check-visual-trigger",
@@ -20,7 +20,7 @@ var registryKeys = []string{
 	"implement-change", "integrate-change", "kickoff-worktree", "live-store-copy",
 	"measure-visual-properties", "merge-panel-findings", "pair-judge",
 	"plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
-	"prune-candidates", "rebuild-full-app-suite-zip", "recapture", "recover-guard-incident",
+	"prune-candidates", "rebuild-full-app-suite-zip", "recover-guard-incident",
 	"refresh-main-checkout", "remove-change-worktrees", "render-frames", "resolve-base-branch",
 	"resolve-visual-screenshots", "review-decide", "run-detached", "run-reproducer",
 	"run-verify-list", "smoke-keep", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",

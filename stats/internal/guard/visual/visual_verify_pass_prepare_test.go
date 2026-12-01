@@ -485,58 +485,6 @@ func TestVisualVerifyPassPrepareReadsThePair(t *testing.T) {
 	}
 }
 
-// vvpReceipt appends a passing flow-guard recapture receipt of spec to wt,
-// taken on path at blob.
-func vvpReceipt(t *testing.T, wt, spec, path, blob string) {
-	t.Helper()
-	file := filepath.Join(guardtest.GitC(t, wt, "rev-parse", "--absolute-git-dir"), "flow-recapture.jsonl")
-	old, _ := os.ReadFile(file)
-	guardtest.WriteFile(t, file, string(old)+`{"specs":["`+spec+`"],"exit":0,"blobs":{"`+path+`":"`+blob+`"}}`+"\n")
-}
-
-// TestVisualVerifyPassPrepareNamesCapturedSpecs pins the kan-1091 fix: a
-// scoped row's bundle names the specs the round's own recapture passed on
-// HEAD's sources, so the verifier's capture run does not repeat them -- and
-// names none a receipt on other sources would; an unscoped row names the
-// specs a task's capture still stands for (rcTaskCaptured).
-func TestVisualVerifyPassPrepareNamesCapturedSpecs(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	bundle := func(f *vvpFix) string {
-		b, _ := os.ReadFile(filepath.Join(f.wt, ".superpowers/sdd/verify-prompt-visual-verify.md"))
-		return string(b)
-	}
-	const line = "captured: tests/visual/home.spec.ts\n"
-	f := vvpFixture(t, "")
-	vvpReceipt(t, f.wt, "tests/visual/home.spec.ts", "src/ui/app.tsx", guardtest.GitC(t, f.wt, "rev-parse", "HEAD:src/ui/app.tsx"))
-	if rc, out, _ := f.prepare("--round-base", f.wt+"="+f.mb); rc != 0 || !strings.Contains(bundle(f), line) {
-		t.Errorf("a receipt on HEAD's sources: exit %d, bundle lacks %q\n%s\n%s", rc, line, out, bundle(f))
-	}
-	g := vvpFixture(t, "")
-	vvpReceipt(t, g.wt, "tests/visual/home.spec.ts", "src/ui/app.tsx", guardtest.GitC(t, g.wt, "rev-parse", g.mb+":src/ui/app.tsx"))
-	if rc, out, _ := g.prepare("--round-base", g.wt+"="+g.mb); rc != 0 || strings.Contains(bundle(g), "captured:") {
-		t.Errorf("a receipt on an earlier draft: exit %d, bundle names captured specs\n%s\n%s", rc, out, bundle(g))
-	}
-	// An unscoped row names the specs a task captured on its own commit and
-	// nothing has moved since; a later edit of the spec's source un-names it.
-	h := vvpFixture(t, "")
-	vvpReceipt(t, h.wt, "tests/visual/home.spec.ts", "src/ui/app.tsx", guardtest.GitC(t, h.wt, "rev-parse", "HEAD:src/ui/app.tsx"))
-	if rc, out, _ := h.prepare(); rc != 0 || !strings.Contains(bundle(h), line) {
-		t.Errorf("an unscoped row over a task's capture: exit %d, bundle lacks %q\n%s\n%s", rc, line, out, bundle(h))
-	}
-	k := vvpFixture(t, "")
-	vvpReceipt(t, k.wt, "tests/visual/home.spec.ts", "src/ui/app.tsx", guardtest.GitC(t, k.wt, "rev-parse", "HEAD:src/ui/app.tsx"))
-	guardtest.WriteFile(t, filepath.Join(k.wt, "tests/visual/home.spec.ts"), "test('home', () => {})\n")
-	guardtest.WriteFile(t, filepath.Join(k.wt, "tests/visual/home.spec.ts.sources"), "src/ui/app.tsx\n")
-	guardtest.WriteFile(t, filepath.Join(k.wt, "src/ui/app.tsx"), "export const later = 1\n")
-	guardtest.GitRun(t, k.wt, "add", "-A")
-	guardtest.GitRun(t, k.wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a later edit")
-	k.green()
-	if rc, out, _ := k.prepare(); rc != 0 || strings.Contains(bundle(k), "captured:") {
-		t.Errorf("a source edited after its task's capture: exit %d, the bundle still names it\n%s\n%s", rc, out, bundle(k))
-	}
-}
-
 func TestVisualVerifyPassPrepareBeginsRows(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
@@ -1337,8 +1285,8 @@ func TestVisualVerifyPassPrepareShards(t *testing.T) {
 		if rc, out, _ := g.prepare("--round-base", g.wt+"="+g.mb, "--defects", g.wt+"="+strings.Join(vvpFrames("F", 1, 10), ",")); rc != 0 || strings.Contains(g.stageFile(), "slice ") || len(vvpLines(out, "DISPATCH: ")) != 1 {
 			t.Fatalf("10 defects: exit %d\n%s", rc, out)
 		}
-		// No defects named: the scoped verifier still reads every frame no passing recapture
-		// stands for, so 25 frames and no receipt make three batches, each its own round file.
+		// No defects named: the scoped verifier reads every frame, so 25 frames make three
+		// batches, each its own round file.
 		h := vvpShardFixture(t, 25, "")
 		if rc, out, _ := h.prepare("--round-base", h.wt+"="+h.mb); rc != 0 || !strings.Contains(h.stageFile(), "slice s3of3 ") || len(vvpLines(out, "DISPATCH: ")) != 2 {
 			t.Fatalf("--round-base with no defects over 25 frames: exit %d\n%s", rc, out)

@@ -168,7 +168,7 @@ ledger and printed `STAGE: stopped` when any is `blocked`, else `STAGE: complete
 **A pass over more than 10 frames runs as batches of at most 10, two at once.** For each surviving
 worktree with `mockups` declared, `prepare` counts the frames it judges — on an
 unscoped pass the change's list, on a scoped pass the frames its `--defects` name, else every listed
-frame no passing recapture of the round stands for; within it a frame whose capture is
+frame; within it a frame whose capture is
 byte-identical to one a report judged on a line of its own is carried forward, `flow-guard
 visual-verify-pass`'s `measure` step 5 canonical. When any worktree's count is over 10, it cuts
 every such worktree's frames into slices of at most 10 (10 or fewer make one slice),

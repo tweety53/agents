@@ -107,8 +107,7 @@ One fix runs steps 1 to 4 in order; a Critical or Important finding of step 4 op
    12 of **Steps 3–13** (`skills/flow/visual-verify.md`) read after that worktree's previous
    verifier dispatch: its `motions:` names only the motions `git diff <round base>..HEAD` adds,
    changes or removes, plus every motion this fix's defects name. Its verifier still captures every
-   frame on the change's list — save the specs its bundle names on a `captured:` line, which the
-   fix's recapture passed on HEAD's sources (`flow-guard visual-verify-pass`'s header) — and judges
+   frame on the change's list and judges
    only the frames its prompt and step 9's `changed:` line name (`skills/flow/visual-verify-verifier.md`). Its `prepare` is passed each such worktree's
    `--round-base`, which the verifier row records, and `--defects <worktree>=<frame>[,<frame>…]`
    naming that worktree's `defects:` frames. A worktree whose round diff is empty is not dispatched; a

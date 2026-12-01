@@ -46,10 +46,8 @@ The fix never patches the
 changed screen alone to spare the others, and its steps carry two more.
 
 Every baseline the fix
-moves is recaptured: every spec `flow-guard affected-specs <worktree> <round base> <capture root>`
-prints for the fix's own diff where the capture root holds a `<spec>.sources` sidecar, else every
-spec `specs` prints for it — none when it prints
-nothing — plus every capture spec the fix's task names in its `**Tests:**` line — when it fixes a shared
+moves is recaptured: every spec `specs` prints for the fix's own diff — the declared smoke set when
+it prints nothing or no `specs` row is declared — plus every capture spec the fix's task names in its `**Tests:**` line — when it fixes a shared
 component, every spec whose frames show that component, named by the planner or the finding that
 raised the fix, never left for the diff to reveal — runs through one `capture` run with `--update-snapshots=all`
 appended (step 8, `skills/flow/visual-verify-verifier.md`), and every PNG whose bytes changed is
@@ -173,7 +171,7 @@ findings it fixes — `<spec>:<line>` of each test whose screenshot a `<spec>.mo
 to a finding's frame, Playwright's own location filter — plus, on a shared-source fix, the
 recapture list above, and the fix closes only on that run's exit 0 — a red capture is fixed in the
 same commit. Every other frame of the change's list is captured once, by step 3's `visual-verify`
-re-run. `flow-guard recapture` needs a `tasks.md` task a fix has none of, so it is not used.
+re-run.
 
 **A departure observed on a running clock closes on repeated running-clock passes.** When the
 departure was observed on a running clock — a live walk, a recorded frame sequence, any read the
