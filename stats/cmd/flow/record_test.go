@@ -5870,6 +5870,7 @@ func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/dispatches") {
 			posts++
 		}
+		w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
