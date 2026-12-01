@@ -56,7 +56,8 @@ func TestEnforceAgentBaselineBeginsUnderTheDispatchersToken(t *testing.T) {
 // A session started in one repository whose change lives in another (a /flow-interactive session
 // run from the agents checkout on a gymie change) begins its reviewers' rows under the change's
 // project -- the checkout whose `<main>-worktrees/` path the prompt names and whose key is the
-// stage run's -- with the slot its `panel-<round>-<slot>` key names and the stage run's request.
+// stage run's -- with no -slot (the store reads it off the
+// `panel-<round>-<slot>[-unread|-<repo>]` key) and the stage run's request.
 func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
@@ -93,10 +94,14 @@ func TestEnforceAgentBaselineBeginsACrossRepoReviewerUnderTheChangesProject(t *t
 			prompt: "Role: panel-reviewer\nread " + change + "-worktrees/" + wt + "/.superpowers/sdd/slot-prompt-0-primary.md\n"}
 		args, _, reason := e.beginRow()
 		got := strings.Join(args, " ")
-		for _, want := range []string{"-C " + real + " ", "-role reviewer ", "-key panel-0-primary ", "-slot primary", "-request " + request + " "} {
+		for _, want := range []string{"-C " + real + " ", "-role reviewer ", "-key panel-0-primary ", "-request " + request + " "} {
 			if reason != "" || !strings.Contains(got+" ", want) {
 				t.Errorf("%s: begin %q (deny %q), want %q", wt, got, reason, want)
 			}
+		}
+		// A -slot of "security-unread" is refused by the store, so the row would never be begun.
+		if slices.Contains(args, "-slot") {
+			t.Errorf("%s: begin %q names a -slot; the store derives it from the key", wt, args)
 		}
 	}
 }

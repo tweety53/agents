@@ -121,7 +121,6 @@ var (
 	eabRoleLine      = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	eabSingleTaskKey = regexp.MustCompile(`^task-(\d+)-`)
 	// eabSlotKey is a review-panel slot's `panel-<round>-<slot>` key.
-	eabSlotKey = regexp.MustCompile(`^panel-\d+-([a-z][a-z0-9+-]*)$`)
 	// eabWorktreesPath is a `<main>-worktrees/` path a prompt names, its main checkout captured.
 	eabWorktreesPath = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
 	eabFlowEffort    = regexp.MustCompile(`^flow-(?:planner-)?([a-z]+)$`)
@@ -452,9 +451,6 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 		"-model", strOr(e.in["model"], "unknown (agent-defined)"), "-effort", jsonStr(effort)}
 	if m := eabSingleTaskKey.FindStringSubmatch(key); m != nil {
 		args = append(args, "-task", m[1])
-	}
-	if m := eabSlotKey.FindStringSubmatch(key); m != nil && role == "reviewer" {
-		args = append(args, "-slot", m[1])
 	}
 	// A /flow-interactive request's worktree is `<change>-r<n>`: the one the prompt names is the
 	// request the dispatch works on, which with several in flight is not the newest stage run's.
