@@ -256,22 +256,13 @@ import (
 //   4. `departures:` above 0, or a `no sidecar line` frame-list gap alone:
 //      prints the `## Verdict` block (and the gap line), commits, and prints
 //      `NEXT: judge` — the row and the stage left open for **Blocking**.
-//   On `NEXT: loop` and `NEXT: judge` a key carrying `-fix-<k>` prints, right
-//   before its `NEXT:` line,
-//        ESCALATE: <why> — the next round is a No-progress escalation
-//   when <k> is 3 or more (`round <k> is the loop's third failed round or
-//   later`), or when its `departures:` exceed those of the report the newest
-//   visual-verify key opened a round with — the `**Opener:**` of the
-//   `In-run fix <j>` tasks of <changeRoot>/tasks.md, <j> from <k> down, its
-//   report in the row's worktree (`departures <opener's> → <this> since
-//   <opener key>`).
 //   5. otherwise the row ends `-outcome completed`, commits, ends the stage,
 //      and prints `NEXT: done`.
 // On the `loop`, `judge` and `done` paths (steps 3–5) a batch's close rewrites
 // <changeRoot>/visual-verification.md as the
 // `record-<id>.md` parts that exist, joined in the stage file's slice order by one blank
 // line (decision record-parts-merged-by-close), and, while a row named in
-// step 10's order has not begun, prints before any `ESCALATE:` line and its `NEXT:` line
+// step 10's order has not begun, prints before its `NEXT:` line
 //   BATCH: <the first row's key less its suffix><that row's suffix>
 // naming the first such row: the parent runs `prepare --continue <that key>`
 // with its --app, --round-base and --defects flags, which begins that one row

@@ -270,3 +270,34 @@ func policyFlowDir(t *testing.T) string {
 	writeStub(t, filepath.Join(dir, "flow"), "[ \"$1 $2\" = \"policy get\" ] && exec cat '"+fixture+"'\nPATH=${PATH#*:} exec flow \"$@\"\n")
 	return dir
 }
+
+// repoText is the text of a repository file, whitespace runs collapsed to one
+// space so a phrase matches across line wraps.
+func repoText(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+// section is the text of the "## <heading>" section of a Markdown file, up to
+// the next level-2 heading.
+func section(t *testing.T, rel, heading string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "\n## "+heading)
+	if i < 0 {
+		t.Fatalf("%s: no %q section", rel, "## "+heading)
+	}
+	s = s[i+1:]
+	if j := strings.Index(s[3:], "\n## "); j >= 0 {
+		s = s[:j+3]
+	}
+	return s
+}

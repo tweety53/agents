@@ -36,10 +36,7 @@ missing beside the script, whose steps then run by hand from
 `skills/flow-contracts/finish-contract-run1.md` and `skills/flow-contracts/finish-contract-run2.md`. The script's
 header (`flow-guard integrate-change`) is canonical for each subcommand's steps and
 the exit contract. A stop closes the stage mark it was in `stopped`; the parent re-runs the call
-that stopped once the stop is handled. Three stops in a row of one call take **Three failed
-rounds** (`skills/flow-contracts/core.md`), applied inline from every earlier `STOP:` line — only
-stops the parent can cure itself. A stop that exists to ask the operator — `STOP: main-checkout`,
-`STOP: base-mismatch` — is never counted toward it: it is asked as its bullet in **Stops** below says, every time.
+that stopped once the stop is handled.
 
 - **`NEXT:` naming `cleanup`** — every worktree returned `RUN2` → `skills/flow/cleanup.md` <!-- refs-guard:allow -->
 - **Any other `STOP:` line** → handled per **Stops** below.

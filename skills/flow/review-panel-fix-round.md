@@ -137,8 +137,7 @@ findings are split into sequential chunks of at most 10 — the cap that keeps o
 re-reading the whole branch across every finding — each chunk one panel-fix dispatch carrying its chunk of
 the combined list. **The chunks are the fewest the cap allows, and every chunk but the last holds exactly 10**, since each
 dispatch pays its own start-up: findings one chunk can hold are never split further by slice,
-repository or file, save in a `no-progress-fixer` round, split as **Three failed rounds**
-(`skills/flow-contracts/core.md`) states. Never one dispatch per reviewer, per slot, or per finding — that split
+repository or file. Never one dispatch per reviewer, per slot, or per finding — that split
 fragments one diff into competing fixups against the same worktree. Chunks run in order, each
 launched with `run_in_background: true` and its completion awaited at the turn's end (Turn
 discipline, **4. Execute (SDD + TDD)**, `skills/flow/implement.md`) before the next chunk begins. `<round>` is the fix
@@ -162,7 +161,7 @@ at a time, and does not ask:
   Important, and even where the fix reaches past the change's original scope. A Minor that reached
   this loop joins that round only beside a Critical or Important taking one; with none, the
   `minor-fix` subagent fixes it, as **Panel re-runs** (`skills/flow/review-panel.md`) fixes a
-  Minor-only round's Minors. Its rounds escalate as **The fix loop** (`skills/flow/fix.md`) states.
+  Minor-only round's Minors.
 - **A finding no change to the tree can resolve is withdrawn** — a verification-only ask, a proof
   that needs an environment the run does not have, a defect something already covers — recorded
   `-status 'withdrawn <reason>'`, the reason one clause naming that mechanism. A "something already covers" reason that claims a

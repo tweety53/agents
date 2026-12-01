@@ -65,45 +65,6 @@ evidence is forbidden.
 **A turn ends only at a gate, a block, or the run's final handoff.** The next step is taken in the
 same turn, never announced; a wait on background subagents is one `flow-guard await-rows` call.
 
-**A round without progress changes the approach.** Fix rounds, verifier re-dispatches and a guard or
-integrate call re-run after a stop repeat until their clean close or **The round ceiling**. A round
-ending on the same defect and evidence makes the next fix a fresh dispatch on the
-`no-progress-fixer` role (`Role: no-progress-fixer`), carrying every earlier round's report verbatim
-and the approach that failed.
-
-### Three failed rounds
-
-**Three failed rounds of one loop are a round without progress too, whatever their defects.** A
-failed round ends without the loop's clean close; the fix loop counts three failed rounds of one site of **The fix loop** (`skills/flow/fix.md`), a round as that site's row defines it. The fourth
-round is the `no-progress-fixer` dispatch above. It is never a stop and never an ask.
-One fixer carries one defect family; several families get fixers one after another, each
-committing its work before it reports. A fixer abandoned or replaced first has its row ended with
-`flow record dispatch end -change <name> -key <key> -outcome aborted`. A verify round whose backend
-is down (`flow-guard check-verify-env <url>...` exit 1) is no round: start the backend and run it.
-
-### The round ceiling
-
-**The round ceiling bounds a loop's rounds on one item, never the run.** After each failed round,
-the loop counts its failed rounds on the item: fewer than three, retry on the loop's own fixer; three
-or more, rethink (the escalation above); once the count reaches the first non-blank line of the
-project's `## fix round ceiling` (a positive integer, 6 when absent), defer. A deferral takes the item
-out of its loop and the run continues; the item is one narrative line and one `**Decisions:**` bullet:
-
-```text
-Deferred at the round ceiling: <the item> — <n> failed rounds; approaches tried: <each>; reports: <paths>
-```
-
-**A deferral waives no gate**: a red `lint` or `test` line, an unclosed `flow.verify` or an open
-Critical or Important finding still holds the landing, and the handoff carries the item.
-
-### Caps never stop the run
-
-**Every cap, ceiling, budget or count limit this pipeline names bounds an approach, never the
-run** — a dispatch's wall-clock ceiling, a read or git budget. Meeting one is a failed round of that
-approach: the next attempt differs (a smaller scope, a split dispatch, another route); where no
-different approach exists the work goes past the bound with the fact recorded. It is never a
-stop and never an ask, and it counts toward **Three failed rounds** above.
-
 ## Mid-run messages and unanswered asks
 
 **An operator message mid-run is not a stop**: answer it and continue. Only "stop", "pause" or
@@ -269,7 +230,6 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## workspace isolation` | Optional. Per-worktree resources (`project-configuration-isolation.md`, `workspace-isolation.md`). Absent: not isolated. |
 | `## visual verification` | Optional. UI paths, capture and verify commands (`project-configuration-visual.md`). Absent: the visual stage is not configured. |
 | `## security paths` | Optional. Comma-separated globs; a matching `**Files:**` or diff path adds the `security` review slot. |
-| `## fix round ceiling` | Optional. A positive integer, default 6 (**The round ceiling**). |
 | `## panel diff exclude` | Optional. A fenced list of pathspecs left out of the panel diff. |
 
 ### Where the agents repository is

@@ -114,7 +114,6 @@ share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits 
 | Situation | Role |
 |---|---|
 | A conflict or red check after a rebase or base sync, fixed outside any loop | `minor-fix` |
-| A fix loop that made no progress | `no-progress-fixer` |
 | Screenshot recapture, browser driving or a capture run | `visual-verifier` |
 | Triaging a failing test `flow-guard run-verify-list` marks `undecided` | `general` |
 | Anything else | `general` |

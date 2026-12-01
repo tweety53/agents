@@ -291,9 +291,3 @@ change's tests plus the smoke tail —
 and never the whole suite. A selection naming more than 40 spec files runs the specs the change edits plus that tail, and is never refused (A WIDE SELECTION, `flow-guard run-verify-list`'s header canonical). Each failing run prints its failures in two groups, the
 change's specs and the specs outside the `specs` row's output. A non-visual command keeps its own inline re-run.
 
-**Two consecutive verify rounds whose failures all fall outside the change's specs are a round
-without progress too** (**Fewest operator actions**, `skills/flow-contracts/core.md`). When two narrowed visual re-runs in a row fail only in specs outside the
-`specs` row's output, the next round takes one
-batched fixer on the `no-progress-fixer` role, carrying every earlier round's
-report (`skills/flow/fix.md`). When the diff touches shared rendering code every spec is
-in that output, so only the same-defect rule of **Fewest operator actions** applies.

@@ -22,11 +22,6 @@ fixed in the run: the run stops and reports `BLOCKED` (**Fewest operator actions
 `skills/flow/implement.md`), its work `skills/flow/fixer-brief.md`, the evidence named on its
 `FIX INPUT:` line and read verbatim (VERBATIM REPORT — THE FACT, there).
 
-**Fewest operator actions** (`skills/flow-contracts/core.md`)
-is canonical for a round that makes no progress, for **Three failed rounds** and for **The round ceiling** — a
-round being the **One round** column of the site's row: the fourth round after three failed ones
-is the fresh dispatch of **Three failed rounds**.
-
 **A fixable defect the verify stages find is fixed by this run, never handed to the operator as a
 question.** The fixable defects are a lint or test failure **Inline verify**
 (`skills/flow/verify-and-handoff.md`) routes here, and every item the **Blocking** paragraph of

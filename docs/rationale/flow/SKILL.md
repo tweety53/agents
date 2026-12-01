@@ -803,11 +803,8 @@ describe those rolls record why each was chosen then.
 The operator asked that no Decide step choose `high` for an implementer, an
 implementer group or a fixer: flow-eval's implementation runs showed `opus` at `medium`, and even
 at `low`, good enough for that work. A hard seam that used to take `high` there now takes
-`medium`; reviewers keep `high` only as panel-high-operator-gated (below) allows. The one `high` fix
-left is **Fewest operator actions**' no-progress escalation, as in the in-run fix
-loop, since a round that made no progress is the case a cheaper pair already lost. `flow record
-decision` refuses `high` on those three pairs, so a planner cannot drift back to it unnoticed; the
-escalation is a dispatch record, never a decision pair, and stays valid. The operator will watch
+`medium`; reviewers keep `high` only as panel-high-operator-gated (below) allows. `flow record
+decision` refuses `high` on those three pairs, so a planner cannot drift back to it unnoticed. The operator will watch
 fix and implementation quality after landing and revisit if it falls.
 
 ## brainstorm-planner.md — Model and effort, panel effort roll and operator-gated `high`
@@ -859,6 +856,10 @@ by changing the approach on a round without progress (a fresh opus/high fixer ca
 earlier report, another reproduction) rather than by counting rounds. **Rejected — a remainder
 that stops the stage when it is itself incomplete.** It re-creates the cap one level down; an
 incomplete remainder is dispatched again under the same no-progress rule.
+
+**Retired — the retry policy itself** (the no-progress rule, three failed rounds, the round ceiling,
+caps never stop the run, `## fix round ceiling`). The operator cut it: the model decides when to
+change approach or stop.
 
 **The verifier runs on opus at `low`, and no browser-driving rule moves it.** **Rejected — raising the verifier's effort to `medium`.**
 The operator kept it at `low`: completeness is enforced by the report guard, not by effort. **A

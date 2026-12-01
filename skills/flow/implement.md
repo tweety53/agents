@@ -66,8 +66,7 @@ These eleven rows are **every** Agent-tool dispatch the parent may make, across 
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>`, a line of its own, the id
 the **Role** column names — and runs on a pair that role's rows of **Allowed pairs**
-(`skills/flow-contracts/model-policy.md`) admit. A
-no-progress escalation carries `Role: no-progress-fixer`.
+(`skills/flow-contracts/model-policy.md`) admit.
 
 **Everything else in those sections is the parent's own Bash and Read work, never
 delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`,
@@ -136,7 +135,7 @@ nothing exists below these rows.
 `model:`) carries a `tools:` allowlist that omits
 `Agent`** — the NO DELEGATION paragraph is backed by a capability the dispatched agent
 structurally does not have, not by prompt text alone. This covers the panel reviewer
-and panel-fix rows. Every row takes the effort its role's pair names; the no-progress escalation of **Fewest operator actions** (`skills/flow-contracts/core.md`) is the `no-progress-fixer` role's.
+and panel-fix rows. Every row takes the effort its role's pair names.
 
 **The return.** Once `await-rows` reports a dispatch's key `ENDED` (**Turn discipline**), read its verdict from its final
 message and continue to the next stage.
@@ -412,7 +411,7 @@ says, once every pass-1 dispatch beside it has ended.
 
 After a fix the parent re-runs only what failed — a visual `verify` row narrowed as **Narrowed
 visual re-runs** states (`skills/flow/fix-visual.md`), any other failing test by name — and re-runs the
-list once, after the last fix, when those pass; its rounds escalate as **The fix loop** (`skills/flow/fix.md`) states. The commit
+list once, after the last fix, when those pass. The commit
 carries `-m "Flow-Key: full-suite-fix-<n>"` (**Commits outside every task**,
 `skills/flow-contracts/git-boundaries.md`).
 

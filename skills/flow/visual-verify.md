@@ -136,14 +136,10 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   names — `-rest`, then `-rest-<n>` from 2, before any `-<repository name>` suffix — and dispatch the
   remainder at once, its bundle carrying the incomplete report's path and the guards' verdict lines
   under `## Incomplete attempt`. A remainder completes its dispatch rather than adding one, so it
-  counts toward no re-dispatch and no fix round. No count ends these either; a remainder that leaves
-  the same steps undone on the same evidence takes **Fewest operator actions**
-  (`skills/flow-contracts/core.md`), as do three remainders of one dispatch that each close
-  `NEXT: rest` (**Three failed rounds**, there), and one whose blocker only the operator can cure ends your
+  counts toward no re-dispatch and no fix round. A remainder whose blocker only the operator can cure ends your
   turn with `## Question` naming that blocker and the undone steps.
 - `NEXT: redispatch <key>` — **a complete report carrying any non-zero exit is re-dispatched, and no
-  count ends the re-dispatches.** Three re-dispatches that each close `NEXT: redispatch` take
-  **Three failed rounds** (`skills/flow-contracts/core.md`). `close` closed the stage's first such report `-outcome blocked`;
+  count ends the re-dispatches.** `close` closed the stage's first such report `-outcome blocked`;
   run `prepare --continue` for the key it names — `visual-verify-<n>`, `<n>` counting from 2, under
   the same `-<repository name>` suffix rule — and dispatch again, its bundle carrying every earlier
   report's path under `## Previous attempt`, so the verifier can tell an environmental failure (a
@@ -152,9 +148,7 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   `environment` is cured by your own Bash calls — the start, install or build its output names —
   before `prepare --continue` for the key it names and the next re-dispatch; end your turn with
   `## Question` naming the failing command and its output, verbatim, only when the cure needs a
-  decision only the operator can make. Never run the failing command yourself to check it. A
-  re-dispatch whose report repeats the previous one's failure on the same evidence takes **Fewest
-  operator actions** (`skills/flow-contracts/core.md`).
+  decision only the operator can make. Never run the failing command yourself to check it.
 - `NEXT: loop` — from the second report on, a non-zero exit whose block cause is `test-failure` or
   `missing-fixture` takes the fix procedure (`skills/flow/fix.md`); `close` closed the row
   `blocked`.
@@ -166,14 +160,6 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   below); the rows of a line it rules `accept` no longer block. What blocks takes the fix procedure, whose step 1 closes both; when nothing does, end the row
   with `flow record dispatch end … -outcome completed`, for every worktree of the set, then render the ledger with `flow record render -change <name> -kind ledger`.
 - `NEXT: done` — every exit zero and no departure: `close` closed the row `-outcome completed`.
-
-**An `ESCALATE:` line above `NEXT: loop` or `NEXT: judge` makes the next round a No-progress
-escalation** (**Three failed rounds**, `skills/flow-contracts/core.md`).
-
-**A visual round whose report names more departures than the visual report that opened its round
-is a round without progress too.** The visual stage's `close` prints `ESCALATE:` for it and for
-every failed round from the third on (`flow-guard visual-verify-pass`'s header canonical), and the
-next round is the escalation of **Fewest operator actions** (`skills/flow-contracts/core.md`), never another dispatch on the base pair.
 
 **Except after `rest`, `redispatch` and `cure-environment`, `close` has run step 12** and printed
 `ROUND-BASE:`; and once the newest row of every surviving worktree, and of every batch index on a batched pass, is closed it has rendered the
@@ -526,7 +512,6 @@ An index; each row's cited section is canonical.
 | Signal | Action |
 |---|---|
 | `NEXT: rest`, `NEXT: redispatch`, `NEXT: cure-environment`, `NEXT: loop`, `NEXT: judge`, `NEXT: done` | **Recording** (**The verifier dispatch**) |
-| `ESCALATE:` above `NEXT: loop` or `NEXT: judge` | **Recording** (**The verifier dispatch**) |
 | `BATCH:` above a `NEXT:` line | **Recording** (**The verifier dispatch**) |
 | `NEXT: skip` | **Steps 1–2** |
 | `NEXT: start-stack`, `NEXT: dispatch`, `STOP: kickoff <repo>`, `STOP: verify-not-green` | **Steps 3–13** |
