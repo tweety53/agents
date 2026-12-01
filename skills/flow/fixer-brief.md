@@ -69,6 +69,11 @@ It reads `implementer-brief.md` and then this file in full first; every paragrap
 > computes — the same numbers the renderer will paint — and your report names why the pixel
 > output itself was not asserted.
 
+> **UNDRAWN:** a fix that needs a UI state, element or copy no cited frame draws never invents it
+> and never borrows the nearest drawn pattern: report that finding
+> `not-fixed: F<n> — undrawn: <what is missing>`, for the dispatcher to have it drawn (**An undrawn
+> state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
+
 > **ASYNC READ ORDER:** a fix that adds or moves a data read — a fetch, a query, a subscription —
 > states in the code's comment or your report which answer wins when two reads of it are in
 > flight (the latest request, never the latest arrival), and its test delivers the answers in the

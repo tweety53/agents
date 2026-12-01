@@ -184,6 +184,14 @@ at a time, and does not ask:
 > - **Withdraw it — I'll give the reason** — the reason is recorded on the finding's marker line
 > - **Stop the run and hand it back to me**
 
+**An undrawn state or copy is drawn first.** A fix or an automatic decision that needs a UI
+state, element or copy no cited frame draws takes no answer from the run: before the decision is
+taken or the fix goes out, the parent has it drawn — the designer (**The designer**,
+`skills/flow/designer-brief.md`), or, with no design repo, the prototype (**Every visible element a
+task builds is drawn**, `skills/flow/brainstorm-ui.md`) — and the fix binds to that frame. A
+fixer's `undrawn:` line takes the same step; its finding stays open for the next fix chunk and is
+never withdrawn for it.
+
 **Every automatic decision is recorded in the pass log** with `flow record pass -round <round>
 -note 'auto-decided F<n>: another round — <the defect>'` or `-note 'auto-decided F<n>: withdrawn —
 <reason>'`, so the handoff shows it. Only this loop records `withdrawn`: automatically with the
