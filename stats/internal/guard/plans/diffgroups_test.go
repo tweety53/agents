@@ -44,6 +44,7 @@ func TestBuildSlotPromptNamesDiffGroups(t *testing.T) {
 	_ = os.MkdirAll(sdd, 0o755)
 	_ = os.WriteFile(filepath.Join(sdd, "final-review.groups.md"), []byte("## x\n"), 0o644)
 	diff := filepath.Join(sdd, "final-review.diff")
+	_ = os.WriteFile(diff, []byte("diff --git a/x b/x\n"), 0o644)
 	r := runGuard("build-slot-prompt", []string{skill, wt, "1", "mutation", "-diff", diff, "-copies", "/w", "-panel", "mutation"}, core.Env{})
 	if r.Rc != 0 {
 		t.Fatalf("rc %d: %s", r.Rc, r.Out)

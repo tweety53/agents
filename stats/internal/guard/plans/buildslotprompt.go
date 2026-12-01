@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"io"
@@ -40,6 +41,8 @@ import (
 //
 // Every prompt carries a `**Diff groups:** <path>` line, and the diff's groups file
 // <diff minus .diff>.groups.md (the diff-groups guard's output) must sit beside it: without it, exit 2.
+// It then carries a `**Diff index**` block: per diff file, the line ranges of its section, each
+// readable in one Read (bspDiffIndex); an unreadable diff exits 2.
 //
 // Exit 0 written; 2 usage, two `+`-joined ids (a dispatch reviews one slot), an id with no
 // template, mutation without -copies, -unread with -repo, or a placeholder a template carries that
@@ -112,6 +115,13 @@ func buildSlotPrompt(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return 2
 	}
 	fmt.Fprintf(&b, "**Diff groups:** %s\n\n", groups)
+	index, err := bspDiffIndex(*fill["DIFF_PATH"])
+	if err != nil {
+		core.Reason(env, "diff-unreadable")
+		fmt.Fprintln(stderr, "build-slot-prompt: "+err.Error())
+		return 2
+	}
+	fmt.Fprintf(&b, "**Diff index** (diff line ranges per file, each one Read: offset = first, limit = last - first + 1):\n%s\n", index)
 	if *panel != "" {
 		fmt.Fprintf(&b, "PANEL SLOTS: %s\n\n", list(*panel))
 	}
@@ -245,5 +255,59 @@ func bspMutationBody(skillDir, diff, copies, tests string) (string, error) {
 			fmt.Fprintf(&b, "\n### %s\n\nRead by path.\n", p)
 		}
 	}
+	return b.String(), nil
+}
+
+// One Read call's safe budget: well under its 25k-token cap by bytes, under its 2000-line default.
+const (
+	bspIndexMaxBytes = 40000
+	bspIndexMaxLines = 1000
+)
+
+// bspDiffIndex lists, per file of the diff, the 1-based line ranges of its section (its
+// `diff --git` line to the line before the next), each range within bspIndexMax*; a single line
+// over the byte budget is a range of its own.
+func bspDiffIndex(diff string) (string, error) {
+	f, err := os.Open(diff)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var b strings.Builder
+	name, start, size, n := "", 0, 0, 0
+	var ranges []string
+	cut := func(end int) {
+		if name != "" && end >= start {
+			ranges = append(ranges, fmt.Sprintf("%d-%d", start, end))
+		}
+		start, size = end+1, 0
+	}
+	flush := func() {
+		cut(n)
+		if name != "" {
+			fmt.Fprintf(&b, "- %s: %s\n", name, strings.Join(ranges, ", "))
+		}
+		ranges = nil
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	for sc.Scan() {
+		l := sc.Text()
+		if strings.HasPrefix(l, "diff --git ") {
+			flush()
+			name, start = l, n+1
+			if i := strings.LastIndex(l, " b/"); i >= 0 {
+				name = l[i+3:]
+			}
+		} else if name != "" && size > 0 && (size+len(l)+1 > bspIndexMaxBytes || n+1-start >= bspIndexMaxLines) {
+			cut(n)
+		}
+		n++
+		size += len(l) + 1
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	flush()
 	return b.String(), nil
 }

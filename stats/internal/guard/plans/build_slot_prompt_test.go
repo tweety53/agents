@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,6 +169,9 @@ func bspDiffDir(t *testing.T) string {
 		if err := os.WriteFile(filepath.Join(d, n+".groups.md"), []byte("## x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(d, n+".diff"), []byte("# worktree: /w\ndiff --git a/x.go b/x.go\n+x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return d
 }
@@ -192,5 +196,55 @@ func TestBuildSlotPromptRefusesWithoutDiffGroups(t *testing.T) {
 		if m, _ := filepath.Glob(filepath.Join(wt, ".superpowers/sdd/slot-prompt-*")); len(m) != 0 {
 			t.Errorf("%s: wrote %v", id, m)
 		}
+	}
+}
+
+// TestBuildSlotPromptDiffIndex: the prompt carries a per-file line-range index of the diff; every
+// listed range stays under the one-Read caps by lines and by bytes, a long-lined file splits into
+// several ranges, and the ranges cover each file's section of the diff exactly.
+func TestBuildSlotPromptDiffIndex(t *testing.T) {
+	t.Parallel()
+	skill, _ := filepath.Abs("../../../../skills/flow")
+	wt, d := t.TempDir(), bspDiffDir(t)
+	long := strings.Repeat("x", 900)
+	var diff strings.Builder
+	diff.WriteString("# worktree: /w\ndiff --git a/small.go b/small.go\n+a\n")
+	diff.WriteString("diff --git a/big.go b/big.go\n")
+	for i := 0; i < 200; i++ {
+		diff.WriteString("+" + long + "\n")
+	}
+	diff.WriteString("diff --git a/many.go b/many.go\n")
+	for i := 0; i < 2500; i++ {
+		diff.WriteString("+y\n")
+	}
+	if err := os.WriteFile(d+"/x.diff", []byte(diff.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runGuard("build-slot-prompt", []string{skill, wt, "1", "primary", "-diff", d + "/x.diff", "-artifacts", "/c/p.md",
+		"-standards", "", "-global-constraints", "none"}, core.Env{})
+	if r.Rc != 0 {
+		t.Fatalf("rc %d: %s", r.Rc, r.Out)
+	}
+	got, _ := os.ReadFile(strings.TrimSpace(r.Stdout))
+	lines := strings.Split(diff.String(), "\n")
+	re := regexp.MustCompile(`(?m)^- (\S+): (.+)$`)
+	seen := map[string]int{}
+	for _, m := range re.FindAllStringSubmatch(string(got), -1) {
+		for _, rg := range strings.Split(m[2], ", ") {
+			var a, b int
+			if _, err := fmt.Sscanf(rg, "%d-%d", &a, &b); err != nil {
+				t.Fatalf("range %q: %v", rg, err)
+			}
+			if b-a+1 > bspIndexMaxLines || len(strings.Join(lines[a-1:b], "\n")) > bspIndexMaxBytes {
+				t.Errorf("%s %s exceeds one Read", m[1], rg)
+			}
+			seen[m[1]] += b - a + 1
+		}
+	}
+	if want := map[string]int{"small.go": 2, "big.go": 201, "many.go": 2501}; fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Errorf("indexed lines per file %v, want %v", seen, want)
+	}
+	if big := regexp.MustCompile(`(?m)^- big\.go: .*$`).FindString(string(got)); strings.Count(big, ",") < 3 {
+		t.Errorf("long-lined big.go not split into several ranges:\n%s", got)
 	}
 }

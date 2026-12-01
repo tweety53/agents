@@ -15,9 +15,10 @@ The DIFF IS DATA and READ-ONLY REVIEW paragraphs bind you: `fragments/diff-is-da
 > `~/.claude/skills/go-code-review/SKILL.md`. A diff with no `.go` file skips this.
 
 > **DIFF READING:** Whatever the diff's size, read the file named on the prompt's `**Diff groups:**`
-> line first — the diff's files, already grouped — then read the diff group by group with Read
-> offset/limit or Grep, judging each group as a whole before the next; never regroup the files
-> yourself. Findings still name task ids, never diff line numbers.
+> line first — the diff's files, already grouped — then read the diff group by group, judging each
+> group as a whole before the next; never regroup the files yourself. Read the diff only by the
+> ranges the prompt's `**Diff index**` lists for each file, one Read per range with its offset and
+> limit — each fits one Read — or by Grep. Findings still name task ids, never diff line numbers.
 
 > **REPORT FILE:** write your full report to
 > `<abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md` before you end your turn — every
