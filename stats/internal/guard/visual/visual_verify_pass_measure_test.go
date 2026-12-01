@@ -592,6 +592,7 @@ func TestVisualVerifyPassMeasureReadsDepartureLines(t *testing.T) {
 	// frame-a's heading (frame top 20) sits 4px low in the capture: one band
 	// (gap_above, since_pair over) and one over row (gap, since_pair over).
 	f := vvmFixture(t, "a.png frame-a\n# departure frame-a 15-35 gap,gap_above,since_pair frame-contradiction drift-heading\n")
+	guardtest.WriteFile(t, filepath.Join(f.changeRoot, "design.md"), "## Decisions\n\n**ID:** drift-heading\n")
 	rc, stdout, stderr := f.run(t, f.wt, "demo", "visual-verify", "tests/visual/app.spec.ts")
 	if rc != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", rc, stdout, stderr)

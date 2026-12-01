@@ -77,7 +77,7 @@ frame's px (the `a` box `top` its matrix file carries):
   - `chrome <component>` — shipped chrome the frame does not draw, naming the component;
   - `not-built <ticket>` — a part another ticket builds, naming that ticket;
   - `frame-contradiction <decision ID>` — frames that contradict each other, naming the drift
-    decision that settles the value (**A size the frames, or the agents reading them, disagree
+    decision that settles the value, an `**ID:**` line of the change's `design.md` (**A size the frames, or the agents reading them, disagree
     on**, `skills/flow/fix-visual.md`).
 
   Any other cause is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and

@@ -54,11 +54,22 @@ func TestMeasureVetsAddedDepartureCauses(t *testing.T) {
 	}
 
 	g := vvmFixture(t, "a.png frame-a\n"+vetProps+"frame-contradiction drift-heading\n")
+	guardtest.WriteFile(t, filepath.Join(g.changeRoot, "design.md"), "## Decisions\n\n**ID:** drift-heading\n")
 	if rc, stdout, stderr := g.run(t, g.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 || strings.Contains(stdout, "departure-") {
 		t.Fatalf("closed-set cause: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
 	}
 	if q := g.marked(t, "visual-verify"); len(q.Over) != 0 || len(q.Departures) == 0 {
 		t.Fatalf("a closed-set cause did not apply: %+v", q)
+	}
+
+	// A frame-contradiction naming no decision of design.md is refused.
+	d := vvmFixture(t, "a.png frame-a\n"+vetProps+"frame-contradiction drift-heading\n")
+	if rc, stdout, stderr := d.run(t, d.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 ||
+		!strings.Contains(stdout, "departure-refused: frame-a 15-35 — decision 'drift-heading' is no `**ID:**` line of design.md") {
+		t.Fatalf("undecided ID: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
+	}
+	if q := d.marked(t, "visual-verify"); len(q.Over) == 0 || len(q.Departures) != 0 {
+		t.Fatalf("an undecided ID set rows aside: %+v", q)
 	}
 
 	// On the base: committed and reachable from origin/main.

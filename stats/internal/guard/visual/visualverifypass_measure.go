@@ -177,10 +177,12 @@ func (v *vvp) measure(args []string) error {
 	// stands as written; a line the change adds or edits is vetted (vvmVet)
 	// against the closed set of causes and, with a design repo declared, the
 	// designer's verdicts.
-	baseBody := v.atBase(sidecar)
-	var verdicts map[string]string
+	vet := vvmVetting{base: v.atBase(sidecar)}
+	if b, err := os.ReadFile(filepath.Join(changeRoot, "design.md")); err == nil {
+		vet.design = string(b)
+	}
 	if clone, _, ok := designRepoRow(w, v.cells(w)); ok {
-		verdicts = vvmVerdicts(clone)
+		vet.verdicts = vvmVerdicts(clone)
 	}
 
 	// Each map line is one pair; a stale cropped frame from an earlier run
@@ -309,7 +311,7 @@ func (v *vvp) measure(args []string) error {
 			}
 		}
 		if parsed {
-			for _, r := range vvmSetAside(&p, mx.Matrix, preFold, body, baseBody, verdicts, key, tol) {
+			for _, r := range vvmSetAside(&p, mx.Matrix, preFold, body, vet, key, tol) {
 				v.say("%s", r)
 			}
 			p.Unmeasurable = vvmUnmeasurable(mx.Matrix)
@@ -539,10 +541,10 @@ func vvmSpans(sidecar, base []byte, key, frame string) (departs, owns []vvmSpan)
 //	departure-refused: <frame id> <span> — covers unflagged row #<n> (top <y>); declare the flagged rows alone (flow-guard draft-departures) or the span `whole`
 //
 // line per refused span, for measure to print, followed by vvmVet's lines.
-func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar, base []byte, verdicts map[string]string, key string, tol float64) (refused []string) {
-	departs, owns := vvmSpans(sidecar, base, key, p.Frame)
+func vvmSetAside(p *vvmPair, matrix []map[string]any, preFold []any, sidecar []byte, vet vvmVetting, key string, tol float64) (refused []string) {
+	departs, owns := vvmSpans(sidecar, vet.base, key, p.Frame)
 	departs, refused = vvmRefuseWide(p, matrix, preFold, departs)
-	departs, vetted := vvmVet(p, departs, verdicts)
+	departs, vetted := vvmVet(p, departs, vet)
 	refused = append(refused, vetted...)
 	if len(departs) == 0 && len(owns) == 0 {
 		return refused
@@ -605,9 +607,27 @@ func vvmCauseRefusal(cause string, keys []string) string {
 
 var vvmTicket = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[0-9]+$`)
 
+// vvmVetting is what vvmVet checks an added departure line against.
+type vvmVetting struct {
+	base     []byte            // the sidecar on the change's base
+	design   string            // the change's design.md, whose `**ID:**` lines a frame-contradiction names
+	verdicts map[string]string // the design repo's rulings (vvmVerdicts); nil with no design repo
+}
+
+// vvmDecided is whether design carries an `**ID:** <id>` line.
+func vvmDecided(design, id string) bool {
+	for _, l := range strings.Split(design, "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "**ID:**") && strings.TrimSpace(strings.TrimPrefix(t, "**ID:**")) == id {
+			return true
+		}
+	}
+	return false
+}
+
 // vvmVet keeps every departure span its line on the change's base already
 // carries, and of the added ones (vvmSpan.added) each whose cause is in the
-// closed set (vvmCauseRefusal) and — with a design repo declared, verdicts
+// closed set (vvmCauseRefusal), a frame-contradiction's naming a decision the
+// change's design.md records, and — with a design repo declared, verdicts
 // non-nil — whose line, its frame, span, properties and cause, the designer
 // ruled `accept`. Every span it drops stays unapplied, so its rows stay
 // flagged. Its lines, one per dropped span and one per accepted line:
@@ -616,7 +636,7 @@ var vvmTicket = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*-[0-9]+$`)
 //	departure-unjudged: <frame id> <span> <properties> <cause> — <composite>
 //	departure-ruled: <frame id> <span> <properties> <cause> — <defect|stale> — <composite>
 //	departure-accepted: <frame id> <span> <properties> <cause> — <composite>
-func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []vvmSpan, lines []string) {
+func vvmVet(p *vvmPair, departs []vvmSpan, vet vvmVetting) (kept []vvmSpan, lines []string) {
 	said := map[string]bool{}
 	say := func(l string) {
 		if !said[l] {
@@ -633,12 +653,16 @@ func vvmVet(p *vvmPair, departs []vvmSpan, verdicts map[string]string) (kept []v
 			say(fmt.Sprintf("departure-refused: %s %s — %s", p.Frame, s.raw, why))
 			continue
 		}
-		if verdicts == nil {
+		if f := strings.Fields(s.cause); f[0] == "frame-contradiction" && !vvmDecided(vet.design, f[1]) {
+			say(fmt.Sprintf("departure-refused: %s %s — decision '%s' is no `**ID:**` line of design.md", p.Frame, s.raw, f[1]))
+			continue
+		}
+		if vet.verdicts == nil {
 			kept = append(kept, s)
 			continue
 		}
 		line := strings.Join([]string{p.Frame, s.raw, strings.Join(s.keys, ","), strings.Join(strings.Fields(s.cause), " ")}, " ")
-		switch v := verdicts[line]; v {
+		switch v := vet.verdicts[line]; v {
 		case "accept":
 			say(fmt.Sprintf("departure-accepted: %s — %s", line, p.Composite))
 			kept = append(kept, s)

@@ -92,7 +92,7 @@ func TestDraftedBandLineIsNotRefused(t *testing.T) {
 	}
 	p := vvmPair{Frame: "F", Bands: []any{band()}, Seams: []any{}, Over: []any{}}
 	matrix := []map[string]any{{"a": map[string]any{"top": 50.0}}, {"a": map[string]any{"top": 90.0}}}
-	if refused := vvmSetAside(&p, matrix, nil, out.Bytes(), nil, nil, "visual-verify", 1); len(refused) != 0 || len(p.Bands) != 0 || len(p.Departures) != 1 {
+	if refused := vvmSetAside(&p, matrix, nil, out.Bytes(), vvmVetting{}, "visual-verify", 1); len(refused) != 0 || len(p.Bands) != 0 || len(p.Departures) != 1 {
 		t.Fatalf("refused %q, bands %v, departures %v; want the band set aside", refused, p.Bands, p.Departures)
 	}
 }
