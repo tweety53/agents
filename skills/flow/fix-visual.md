@@ -276,7 +276,7 @@ checkable line of code before any screenshot.
 -only <visual-failing.txt> <worktree> visual [<canonical worktree>]`, the `visual-failing.txt` file
 the failing run prints, run once with one retry, and one fixer gets every test that run fails and
 every test it prints as `flaky` in one batch. A flaky test is a failure the fixer fixes at its
-source (`rules/fix-determinism-at-the-source.mdc`), and never a reason to run the selection again.
+source (`rules/global.mdc`), and never a reason to run the selection again.
 
 Each fix round then re-runs that file the same way. Once a narrowed run is green and prints no
 `flaky` line, one plain run of the `test`

@@ -882,7 +882,7 @@ judgement the `sonnet` allowance does not cover. The live-verification record wa
 The operator: the only thing
 that matters is apps and tooling that work end to end, however many fix rounds or tooling fixes it
 takes, and the only interactive parts are planning and the manual testing they ask to stop for. The
-rule is **Work end to end — stop only to plan or to test by hand** (`rules/work-end-to-end.mdc`);
+rule is **Work end to end** (`rules/global.mdc`);
 **Fewest operator actions** (`skills/flow-contracts/pipeline.md`) and **What still stops** (`skills/flow-contracts/operator-prompts-auto-resolution.md`) carry it into
 `/flow`.
 

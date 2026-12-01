@@ -87,8 +87,8 @@ output.
 request verbatim — to `<abs-worktree>/.superpowers/sdd/planner/ticket.md`. A `/flow-plan` capture runs this section too, with the differences
 **Capturing a new change** (`skills/flow-plan/SKILL.md`) states.
 
-**Every planner dispatch is fresh and one-shot**, on `subagent_type: flow-planner-<effort>` with
-the `planner` role's pair (**Model and effort**, `skills/flow-contracts/model-policy.md`). Its prompt
+**Every planner dispatch is fresh and one-shot**, on `subagent_type: flow-planner`, `model` and
+`effort` set from the `planner` role's pair (**Model and effort**, `skills/flow-contracts/model-policy.md`). Its prompt
 carries the Role line, `Role: planner`, the two agent-baseline sentences, the
 report-tersely line, the **PLANNING DELEGATION** paragraph below, the change name and the absolute
 worktree.

@@ -10,7 +10,7 @@ It contains mandatory rules and an index of project-specific skills.
 ### Lint Fix Priority
 
 The fix-first lint policy is a **global rule**, installed into the managed block in
-`~/.claude/CLAUDE.md` from `<agents repo>/rules/lint-fix-priority.mdc`.
+`~/.claude/CLAUDE.md` from `<agents repo>/rules/global.mdc`.
 
 What is project-specific is which commands it means: `<project>/.flow/project.md`'s `## lint`
 section lists them.

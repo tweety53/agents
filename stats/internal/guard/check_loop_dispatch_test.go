@@ -134,7 +134,7 @@ func TestCheckLoopDispatch(t *testing.T) {
 		rc                    int
 		out, begin            string // begin "" asserts no begin call
 	}{
-		{name: "plan recorded", key: "pipeline-fix-6-plan", typ: "flow-planner-medium", model: "opus", branches: []string{lpBranch},
+		{name: "plan recorded", key: "pipeline-fix-6-plan", typ: "flow-planner@medium", model: "opus", branches: []string{lpBranch},
 			out: "LOOP-DISPATCH-OK", begin: "-change " + lpBranch + " -role planner -model opus -effort medium -key pipeline-fix-6-plan -session-token " + lpBranch},
 		{name: "fix recorded with no plan before it", key: "pipeline-fix-6-fix", typ: "flow-low", model: "opus", branches: []string{lpBranch},
 			out: "LOOP-DISPATCH-OK", begin: "-role implementer -model opus -effort low -key pipeline-fix-6-fix"},
@@ -144,12 +144,12 @@ func TestCheckLoopDispatch(t *testing.T) {
 			out: "LOOP-DISPATCH-OK", begin: "-effort xhigh"},
 		{name: "first review recorded on any effort", key: "pipeline-fix-6-review-1", typ: "flow-medium", model: "opus", branches: []string{lpBranch},
 			out: "LOOP-DISPATCH-OK", begin: "-role reviewer"},
-		{name: "no loop branch", key: "pipeline-fix-6-plan", typ: "flow-planner-medium", model: "opus", rc: 2, out: "not recorded: NOT-STARTED —"},
+		{name: "no loop branch", key: "pipeline-fix-6-plan", typ: "flow-planner@medium", model: "opus", rc: 2, out: "not recorded: NOT-STARTED —"},
 		{name: "an unknown suffix", key: "pipeline-fix-6-implementer", typ: "flow-low", model: "opus", branches: []string{lpBranch}, rc: 2, out: "not recorded: KEY —"},
 		{name: "no loop key", key: "panel-1-primary", typ: "flow-low", model: "opus", out: "LOOP-DISPATCH-NA"},
-		{name: "self-review on its own branch files under the change", key: "self-review-kan-1-demo-plan", typ: "flow-planner-medium", model: "opus",
+		{name: "self-review on its own branch files under the change", key: "self-review-kan-1-demo-plan", typ: "flow-planner@medium", model: "opus",
 			out: "LOOP-DISPATCH-OK", begin: "-change kan-1-demo -role planner"},
-		{name: "self-review loop files under its branch", key: "self-review-kan-1-demo-plan", typ: "flow-planner-medium", model: "opus", branches: []string{"self-review-kan-1-demo"},
+		{name: "self-review loop files under its branch", key: "self-review-kan-1-demo-plan", typ: "flow-planner@medium", model: "opus", branches: []string{"self-review-kan-1-demo"},
 			out: "LOOP-DISPATCH-OK", begin: "-change self-review-kan-1-demo -role planner -model opus -effort medium -key self-review-kan-1-demo-plan -session-token self-review-kan-1-demo"},
 		{name: "the pass is recorded under the change itself", key: "self-review-kan-1-demo-pass", typ: "flow-medium", model: "opus",
 			out: "LOOP-DISPATCH-OK", begin: "-change kan-1-demo -role reviewer -model opus -effort medium -key self-review-kan-1-demo-pass -session-token self-review-kan-1-demo"},

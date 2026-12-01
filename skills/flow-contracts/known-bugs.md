@@ -16,7 +16,7 @@ visual verification, an appended task for a verification change's sweep (**D. Ba
 Writing plans**, `skills/flow/brainstorm-planner.md`). It is never logged to a `<project>/KNOWN-BUGS.md`
 file, and never skipped, worked around or
 tolerance-widened (**Fix determinism at the source, never by widening tolerance**,
-`rules/fix-determinism-at-the-source.mdc`).
+`rules/global.mdc`).
 
 **A failing test suspected to pre-date the change is classified by its guard**, before anything
 else is done with it:

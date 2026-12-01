@@ -182,17 +182,16 @@ func TestGlobalInstallPopulatesSkillDirs(t *testing.T) {
 	g.assertNotContains("the managed CLAUDE.md does not inline the state-file write template",
 		filepath.Join(home, ".claude/CLAUDE.md"), `PROJECT_KEY="$(basename`)
 
-	// The commit-scope-is-the-module rule is an always-on rule like any other: its core excerpt
-	// renders into the managed block with a pointer to the installed full text, and the full
-	// text itself is a symlink into the repository at ~/.claude/rules/, same as
-	// build-the-simplest-thing.mdc and every other always-on rule checked above.
-	g.assertContains("the block carries the commit-scope rule's core excerpt", filepath.Join(home, ".claude/CLAUDE.md"),
-		"A commit's scope names the module or area inside the repository that the commit moved")
-	g.assertContains("the block points at the installed commit-scope rule", filepath.Join(home, ".claude/CLAUDE.md"),
-		"Full rule: `~/.claude/rules/commit-scope-is-the-module.md`.")
-	commitScope := filepath.Join(home, ".claude/rules/commit-scope-is-the-module.md")
-	g.assertExists("the commit-scope rule's full text is installed", commitScope)
-	g.assertSymlink("the installed commit-scope rule is a symlink into the repo", commitScope)
+	// The global rules are the one always-on rule: no core marker, so the managed block carries
+	// them whole with no `Full rule:` pointer, and the full text is still a symlink into the
+	// repository at ~/.claude/rules/global.md.
+	claudeMD := filepath.Join(home, ".claude/CLAUDE.md")
+	g.assertContains("the block carries the global rules' commit-scope rule", claudeMD,
+		"A commit's scope names the module or area it moved")
+	g.assertNotContains("the block names no per-rule full text", claudeMD, "Full rule: `~/.claude/rules/")
+	global := filepath.Join(home, ".claude/rules/global.md")
+	g.assertExists("the global rules' full text is installed", global)
+	g.assertSymlink("the installed global rules are a symlink into the repo", global)
 }
 
 func TestPreexistingSkillDirMovedOut(t *testing.T) {

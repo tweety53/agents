@@ -34,7 +34,7 @@ Of `proposal.md`, cost and timeline are not asked.
 - Does `proposal.md` say how this is done today, and what limits that?
 - Does `proposal.md` say what is new in this change?
 - Does the change treat the root cause, or a symptom of it?
-- Is each part needed now (`rules/build-the-simplest-thing.mdc`)? A part built for a need the
+- Is each part needed now (`rules/global.mdc`)? A part built for a need the
   artifacts do not state is a `finding` — never the cheap good practice that rule makes part of
   every requirement. A part that is needed but placed or built wrongly is
   **Design critic**'s.
@@ -55,7 +55,7 @@ Of `proposal.md`, cost and timeline are not asked.
 - Frames: two frames the plan cites disagree with each other (copy, label case, order) and the
   plan neither names the governing frame and why nor records the departure; picking one silently
   is a `finding`. Which frame wins where a spec is involved is decided by
-  `rules/design-mockups-are-specs.mdc` and the departure bullet of
+  `rules/global.mdc` and the departure bullet of
   `skills/flow-contracts/operator-prompts-auto-resolution.md`.
 - A claim in `design.md`'s `## Verification` that no task runs is a `finding`. Every promised
   capture, recording or measurement names the command that produces it and where its output goes.

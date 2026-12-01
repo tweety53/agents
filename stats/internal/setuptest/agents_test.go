@@ -9,7 +9,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// TestSetupAgents asserts setup.sh installs the flow-<effort> and flow-planner-<effort> agent
+// TestSetupAgents asserts setup.sh installs the flow-<effort> and flow-planner agent
 // definitions on `./setup.sh global`, run against a sandboxed HOME so it never touches the real
 // ~/.claude. Every symlink must exist under $HOME/.claude/agents/ and resolve; each flow-<effort>
 // frontmatter carries its own `effort:` line and no `model:` line — the Agent tool's
@@ -53,16 +53,15 @@ func TestSetupAgents(t *testing.T) {
 	}
 
 	found, _ := filepath.Glob(filepath.Join(agentsDir, "flow-*.md"))
-	g.assertEq("eight flow-* symlinks present under "+agentsDir, 8, len(found))
-	// The flow-planner-<effort> definitions alone carry Agent: the
-	// planners dispatch Explore and Plan agents (kan-1033).
-	for _, e := range []string{"low", "medium", "high", "xhigh"} {
-		b, err := os.ReadFile(filepath.Join(agentsDir, "flow-planner-"+e+".md"))
-		if err != nil || !toolsFork.Match(b) {
-			t.Errorf("flow-planner-%s.md missing or its 'tools:' allowlist lacks Agent (err %v)", e, err)
-		}
-		if !regexp.MustCompile(`(?m)^effort: ` + e + `$`).Match(b) {
-			t.Errorf("flow-planner-%s.md frontmatter missing 'effort: %s'", e, e)
-		}
+	g.assertEq("five flow-* symlinks present under "+agentsDir, 5, len(found))
+	// The one flow-planner definition alone carries Agent: the planner dispatches Explore and
+	// Plan agents (kan-1033). It names no effort: the dispatch sets `effort`, its pair being
+	// `<model>/flow-planner@<effort>`.
+	b, err := os.ReadFile(filepath.Join(agentsDir, "flow-planner.md"))
+	if err != nil || !toolsFork.Match(b) {
+		t.Errorf("flow-planner.md missing or its 'tools:' allowlist lacks Agent (err %v)", err)
+	}
+	if regexp.MustCompile(`(?m)^(effort|model): `).Match(b) {
+		t.Errorf("flow-planner.md frontmatter pins an effort or a model; both are set at dispatch")
 	}
 }

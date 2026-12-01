@@ -313,7 +313,7 @@ flow stage end   -command '/flow-interactive' -stage flow.implement -request <n>
 Run `flow-guard run-verify-list <wt-n> lint` — it runs every command of
 `## lint`'s fence, never the fence lines `flow-guard project-get` prints with them — and the `## test` commands scoped to what the
 request touched — the packages, modules or test files the diff names, plus smoke, never the whole list; the full suite,
-`flow-guard run-verify-list -full <wt-n> test`, runs only when the operator asked for it, under the operator's own `FLOW_OPERATOR_FULL_SUITE=1` (`~/.claude/rules/targeted-tests.md`; **Inline verify**, `skills/flow/verify-and-handoff.md`).
+`flow-guard run-verify-list -full <wt-n> test`, runs only when the operator asked for it, under the operator's own `FLOW_OPERATOR_FULL_SUITE=1` (`~/.claude/rules/global.md`; **Inline verify**, `skills/flow/verify-and-handoff.md`).
 
 When the diff names nothing those commands can scope to, none of them
 runs — the report states that empty-scope reason explicitly, the stated reason

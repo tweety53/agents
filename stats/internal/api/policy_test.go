@@ -161,8 +161,8 @@ func TestPolicyPutRoundTrip(t *testing.T) {
 	t.Parallel()
 	fe := &fakePolicy{}
 	ts := newPolicyTestServer(t, fe)
-	status, body := doJSON(t, http.MethodPut, ts.URL+"/api/v1/policy/roles/planner", `{"base":["opus/flow-planner-low"],"optin":["fable/flow-planner-xhigh"]}`)
-	if status != http.StatusOK || !strings.Contains(body, `"planner":{"base":["opus/flow-planner-low"],"optin":["fable/flow-planner-xhigh"]`) {
+	status, body := doJSON(t, http.MethodPut, ts.URL+"/api/v1/policy/roles/planner", `{"base":["opus/flow-planner@low"],"optin":["fable/flow-planner@xhigh"]}`)
+	if status != http.StatusOK || !strings.Contains(body, `"planner":{"base":["opus/flow-planner@low"],"optin":["fable/flow-planner@xhigh"]`) {
 		t.Fatalf("PUT planner = %d %s", status, body)
 	}
 	if status, got := doJSON(t, http.MethodGet, ts.URL+"/api/v1/policy", ""); status != http.StatusOK || got != body {
@@ -171,7 +171,7 @@ func TestPolicyPutRoundTrip(t *testing.T) {
 	if status, body = doJSON(t, http.MethodPut, ts.URL+"/api/v1/policy/roles/planner", `{"base":["opus"]}`); status != http.StatusBadRequest {
 		t.Fatalf("PUT malformed = %d %s, want 400", status, body)
 	}
-	if !reflect.DeepEqual(fe.pairs["planner"].Base, []string{"opus/flow-planner-low"}) {
+	if !reflect.DeepEqual(fe.pairs["planner"].Base, []string{"opus/flow-planner@low"}) {
 		t.Fatalf("a refused PUT changed planner: %+v", fe.pairs["planner"])
 	}
 }
@@ -182,8 +182,8 @@ func TestPolicyPostRoles(t *testing.T) {
 	t.Parallel()
 	fe := &fakePolicy{}
 	ts := newPolicyTestServer(t, fe)
-	status, body := doJSON(t, http.MethodPost, ts.URL+"/api/v1/policy/roles", `{"roles":{"planner":{"base":["opus/flow-planner-low","opus/flow-planner-high"],"optin":[]},"explorer":{"base":["opus/Explore@low"],"optin":[]}}}`)
-	if status != http.StatusOK || !strings.Contains(body, `"explorer":{"base":["opus/Explore@low"]`) || !strings.Contains(body, `"planner":{"base":["opus/flow-planner-low","opus/flow-planner-high"]`) {
+	status, body := doJSON(t, http.MethodPost, ts.URL+"/api/v1/policy/roles", `{"roles":{"planner":{"base":["opus/flow-planner@low","opus/flow-planner@high"],"optin":[]},"explorer":{"base":["opus/Explore@low"],"optin":[]}}}`)
+	if status != http.StatusOK || !strings.Contains(body, `"explorer":{"base":["opus/Explore@low"]`) || !strings.Contains(body, `"planner":{"base":["opus/flow-planner@low","opus/flow-planner@high"]`) {
 		t.Fatalf("POST roles = %d %s", status, body)
 	}
 	if len(fe.pairs["planner"].Base) != 2 || len(fe.pairs["explorer"].Base) != 1 {

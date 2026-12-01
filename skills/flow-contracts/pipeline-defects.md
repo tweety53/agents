@@ -23,7 +23,7 @@ project's own dev tooling (`<project>/.flow/project.md`, build scripts, dev-stac
 is made like any other. It is committed on the change's own branch in that repository's worktree,
 where it rides the run's route; a repository the change holds no worktree in takes a worktree off
 its default branch, landed by its own `## default landing route`. Production stays out of reach
-(`rules/never-touch-production.mdc`).
+(`rules/global.mdc`).
 
 **A design choice never makes a fix `big`** — the fixer weighs the options and
 takes the recommended one without asking, whether the choice is where a check lives, a name, a

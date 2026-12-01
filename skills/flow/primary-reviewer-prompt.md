@@ -55,7 +55,7 @@
     in a load run with a bounded worker count, at most 5 runs (PROOF RUNS, `skills/flow/implementer-brief.md`) — and that
     run failing with the fix's mechanism removed, or that the flake did not reproduce within those runs
     and the fix went straight to code on deeper analysis
-    (`~/.claude/rules/fix-determinism-at-the-source.md`). Report a fix that states neither, one
+    (`~/.claude/rules/global.md`). Report a fix that states neither, one
     proven by a load reproduction with no bounded worker count, and one
     that widens a tolerance, timeout, retry count or sleep.
 

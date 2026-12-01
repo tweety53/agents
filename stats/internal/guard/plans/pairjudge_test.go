@@ -45,7 +45,7 @@ func TestPairJudgeCandidates(t *testing.T) {
 		want   []string
 	}{
 		{"implementer keeps every base pair", pjPolicy(`"implementer":` + row), []string{"implementer"}, []string{"opus/flow-low", "opus/flow-medium", "opus/flow-high", "sonnet/flow-low", "opus/flow-xhigh"}},
-		{"planner keeps every base pair", pjPolicy(`"planner":{"base":["opus/flow-planner-medium","opus/flow-planner-max","sonnet/flow-planner-low"],"optin":[],"marked":[]}`), []string{"planner"}, []string{"opus/flow-planner-medium", "opus/flow-planner-max", "sonnet/flow-planner-low"}},
+		{"planner keeps every base pair", pjPolicy(`"planner":{"base":["opus/flow-planner@medium","opus/flow-planner@max","sonnet/flow-planner@low"],"optin":[],"marked":[]}`), []string{"planner"}, []string{"opus/flow-planner@medium", "opus/flow-planner@max", "sonnet/flow-planner@low"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -63,7 +63,7 @@ func TestPairJudgeCandidates(t *testing.T) {
 
 	for pair, want := range map[string]string{
 		"opus/flow-low":            "opus low judge r (judge ",
-		"opus/flow-planner-medium": "opus medium judge r (judge ",
+		"opus/flow-planner@medium": "opus medium judge r (judge ",
 		"sonnet/Explore@low":       "sonnet low judge r (judge ",
 	} {
 		t.Run("prints "+pair+" parsed", func(t *testing.T) {

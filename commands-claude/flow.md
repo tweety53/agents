@@ -1,15 +1,10 @@
 ---
 model: opus
-description: Single-command pipeline — brainstorm, implement behind the decided review panel, and integrate, pausing only at the human gates
+description: Single-command pipeline — plan, implement behind the decided review panel, and integrate, pausing only at the human gates
 ---
 
-Use the **flow** skill — installed globally, so let your harness resolve it by name rather than
-assuming a project-local path.
+Use the **flow** skill (installed globally; let the harness resolve it by name) and follow it exactly.
 
-Follow that skill exactly. Accepts **no state** (creates a change), **`STARTED`** (resumes a
-creating run that stopped before implementation), or **`IN_PROGRESS`**.
-
-**Input:** the change name or a description/Jira key to seed a new change, from `$ARGUMENTS` or the
-conversation — and nothing else, save `--base <branch>` on a creating run.
-Report any argument that is not a change name, description, or fix instruction rather than ignoring
-it.
+**Input:** a change name, fix instructions, or a description or Jira key to seed a new change, from
+`$ARGUMENTS` or the conversation — plus `--base <branch>` on a creating run, and nothing else. Report
+any other argument rather than ignoring it.

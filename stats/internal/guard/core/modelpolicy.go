@@ -56,7 +56,7 @@ func PolicyTable(env Env) (map[string][]PolicyRow, error) {
 }
 
 // policyPair spells a dispatch as the table does: `<model>/<type>`, or
-// `<model>/<type>@<effort>` when the effort is passed apart (Explore, Plan).
+// `<model>/<type>@<effort>` when the effort is passed apart (flow-planner, Explore, Plan).
 func policyPair(typ, model, effort string) string {
 	if effort != "" {
 		return model + "/" + typ + "@" + effort

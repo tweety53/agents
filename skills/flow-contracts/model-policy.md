@@ -75,8 +75,8 @@ review-decide` writes each request reviewer's pair as that dispatch's `.pick`
 (`stats/internal/guard/plans/reviewdecide.go`), recorded as `-pair-pick decider: slot <id>: <reason>`.
 
 A pair is a model and an agent type joined by `/`: `opus/flow-low` dispatches
-`subagent_type: flow-low` on `model: opus`; `opus/flow-planner-medium` is `flow-planner-medium` on
-`opus`; `opus/Explore@low` is `subagent_type: Explore` with `effort: low`. Every dispatch has a
+`subagent_type: flow-low` on `model: opus`; `opus/flow-planner@medium` is `subagent_type: flow-planner` with
+`effort: medium` on `opus`; `opus/Explore@low` is `subagent_type: Explore` with `effort: low`. Every dispatch has a
 role from **Allowed pairs** (below). A plain-language session instruction overrides the pair it names
 for this run only (**Model policy**, above).
 
@@ -84,8 +84,8 @@ for this run only (**Model policy**, above).
 
 **flowd's store is canonical for which `{model, effort}` every flow dispatch may run on**: each role's pairs live there, read with `flow policy get` and edited by hand in the
 Agent roles view; the tables below name the roles only. A dispatch names its role with a
-`Role: <role id>` line; a pair is `<model>` and `<subagent_type>` joined by `/`, an Explore or Plan
-pair adding `@<effort>`. Any well-formed pair is accepted — which models a role may use is the
+`Role: <role id>` line; a pair is `<model>` and `<subagent_type>` joined by `/`, a `flow-planner`,
+Explore or Plan pair adding `@<effort>`, set as the call's `effort`. Any well-formed pair is accepted — which models a role may use is the
 operator's call, made in the editor. A role's pairs come in two tiers:
 
 - **base** — always admitted.
@@ -179,7 +179,7 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 
 **`<parent model>` and `<parent effort>` name the session's own pair, on every harness and in every
 inline row.** Where the session does not state one, `<parent model>` is `unknown (agent-defined)`.
-No dispatch runs at a model's built-in effort: its effort is its `flow-<effort>` /
-`flow-planner-<effort>` type's, or the Agent call's `effort` on any other type, and the dispatch
+No dispatch runs at a model's built-in effort: its effort is its `flow-<effort>`
+type's, or the Agent call's `effort` on any other type (`flow-planner` included), and the dispatch
 hook (`flow-guard hook enforce-agent-baseline`) refuses a flow-session Agent call carrying neither.
 

@@ -18,7 +18,7 @@ const decision = {
     rerun_dispatch: { model: "sonnet", effort: "low", reason: "re-run reads a delta" },
   },
   extra_dispatch: { model: "sonnet", effort: "low", slots: ["test-sanity", "performance"], reason: "roll 17" },
-  overrides: [{ from: "opus/flow-planner-medium", to: "opus/flow-planner-xhigh", pairs: ["planner"], instruction: "xhigh effort is advised for planning" }],
+  overrides: [{ from: "opus/flow-planner@medium", to: "opus/flow-planner@xhigh", pairs: ["planner"], instruction: "xhigh effort is advised for planning" }],
 };
 
 describe("DecisionsPanel", () => {
@@ -67,7 +67,7 @@ describe("DecisionsPanel", () => {
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Implementeropus · high"]);
   });
   it("ignores an override whose pairs is prose, not a list", () => {
-    render(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: [{ pairs: "planner → opus/flow-planner-xhigh", instruction: "use xhigh planner" }] }} />);
+    render(<DecisionsPanel decision={{ implementer: { model: "opus", effort: "high", reason: "seam" }, overrides: [{ pairs: "planner → opus/flow-planner@xhigh", instruction: "use xhigh planner" }] }} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Implementeropus · high"]);
   });
 

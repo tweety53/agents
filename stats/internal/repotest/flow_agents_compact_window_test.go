@@ -24,18 +24,12 @@ func TestFlowAgentsCompactAtTheContextCeiling(t *testing.T) {
 			t.Errorf("%s lacks the frontmatter line autoCompactWindow: 200000", rel)
 		}
 	}
-	planners, _ := filepath.Glob(filepath.Join(root, "agents", "flow-planner-*.md"))
-	if len(planners) == 0 {
-		t.Fatal("no agents/flow-planner-*.md found")
+	planner, err := os.ReadFile(filepath.Join(root, "agents", "flow-planner.md"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, p := range planners {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(b), "autoCompactWindow") {
-			t.Errorf("%s carries autoCompactWindow", p)
-		}
+	if strings.Contains(string(planner), "autoCompactWindow") {
+		t.Errorf("agents/flow-planner.md carries autoCompactWindow")
 	}
 	b, err := os.ReadFile(filepath.Join(root, "skills/flow/implementer-brief.md"))
 	if err != nil {

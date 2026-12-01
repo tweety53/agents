@@ -548,7 +548,7 @@ func pfVerify(env core.Env, pe pfEnv, wt string, stdout, stderr io.Writer) int {
 			default:
 				// A WIDE SELECTION narrows here as in run-verify-list: an
 				// unprompted run is the targeted specs plus smoke, never the
-				// whole suite (rules/targeted-tests.mdc).
+				// whole suite (rules/global.mdc).
 				tokens, smokeApart := nar.Narrow(env, dir, paths, func(c string) (string, bool) {
 					rc, out := gitops.Stdout(env, dir, "bash", "-c", c)
 					return out, rc == 0

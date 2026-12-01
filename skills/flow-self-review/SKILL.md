@@ -131,7 +131,7 @@ fixed in step 3 unless it is `big`, and suggested under its angle when it is. A 
 `flow-prompt-tuning`, `flow-cost`, `flow-automation`, `flow-simplify` or `flow-cut` finding is never fixed in the run: it is suggested, in step 4. An observation with nothing to fix is reported and recorded `noted`, never
 filed. **An observation that names
 an action the run can take is a fixable finding, never `noted`**, unless the action is `big`, reaches production
-(`rules/never-touch-production.mdc`) or deletes what cannot be restored. **The pass covers
+(`rules/global.mdc`) or deletes what cannot be restored. **The pass covers
 the pipeline and the project's own dev tooling — build scripts, dev-stack and test-harness
 config, guards — and nothing else.** A finding about the project's own product code is out of
 scope: it is never filed, and goes to a fix run instead — a pass inside a run stops

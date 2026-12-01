@@ -46,7 +46,7 @@ runs that `verify` after the list, against the canonical worktree's stack, under
 rules of **One stack for the verification tasks** (`skills/flow/implement.md`).
 A worktree of the same name under another `*-worktrees` directory is a sibling even with no state
 record, so a request's frontend diff reaches the tail; the `verify` row never runs with `<specs>`
-filled in by hand (`~/.claude/rules/targeted-tests.md`).
+filled in by hand (`~/.claude/rules/global.md`).
 The section's `setup` row runs before the list when the toolchain is missing. A failure a product defect caused
 is fixed in the test list's fix round; a capture the change moved on purpose — one whose difference
 the diff makes as design.md or the task's `**Files:**` intend — is re-recorded in it: its
@@ -478,7 +478,7 @@ when all of these hold:** a fix round has already tried to close it at its sourc
 why no easy fix exists, such as a font's glyph metrics; `visual-verification.md` carries it beside
 the frame with its measured value and that reason; and the handoff's `**Decisions:**` lines name it.
 `measure` applies the `tolerance` row itself (`skills/flow-contracts/project-configuration-visual.md`); `visual-verification.md` cites `<changeRoot>/visual-verification/within-tolerance.md` as its appendix.
-It is never the first answer, and colour, a missing or extra element, and copy get no tolerance (the operator states this approximation as the requirement, the one widening `rules/fix-determinism-at-the-source.mdc` admits).
+It is never the first answer, and colour, a missing or extra element, and copy get no tolerance (the operator states this approximation as the requirement, the one widening `rules/global.mdc` admits).
 **`measure` folds a uniform offset before any model reads the `over` rows**: a frame whose paired rows all sit one dy from the mockup is one row, with the pair's `shift` carrying `uniform: true` — every other row is judged relative to that offset. Folding widens no tolerance. The offset row blocks like any other unless it is identical on every frame of the spec and `visual-verification.md` records its own cause beside it.
 
 **Every blocking item but the pre-flight and a stack that could not be started

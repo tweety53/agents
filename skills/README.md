@@ -11,10 +11,9 @@ on demand, beside the document it would be copying, exactly as `README.md` is. W
 three-line digest is the layer that is loaded into a session before anything reads the pipeline: the
 always-on rule, and a project's own `CLAUDE.md`.
 
-See also: `flow-manual-review.mdc` — authored at `rules/flow-manual-review.mdc` in this repo,
-installed by `setup.sh global` to `~/.claude/rules/` and inlined into the managed block in
-`~/.claude/CLAUDE.md`. It is a **stub**: the pipeline itself lives in
-`skills/flow-contracts/pipeline.md`, loaded on demand by `/flow`.
+The always-on rules, `rules/global.mdc`, are installed by `setup.sh global` to `~/.claude/rules/`
+and inlined into the managed block in `~/.claude/CLAUDE.md`; they carry no pipeline. The pipeline
+lives in `skills/flow-contracts/pipeline.md`, which the `/flow` skill loads first.
 
 `<name>` is **optional** on `/flow` — if omitted, the sole active
 change relevant to that state is used automatically; if there are multiple, you're

@@ -265,7 +265,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 | `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
 | `commands-claude/` | Slash-command wrappers for `/flow`, `/flow-interactive` and `/flow-plan`. Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
-| `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner-*` |
+| `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
@@ -279,7 +279,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 ## Developing this repository
 
 From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. Tests are
-targeted plus smoke, always; a full suite runs only when you ask (`rules/targeted-tests.mdc`). The
+targeted plus smoke, always; a full suite runs only when you ask (`rules/global.mdc`). The
 smoke set and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it. Edits to existing
 skills, commands and hooks are live (symlinks); an always-on rule needs the re-run.

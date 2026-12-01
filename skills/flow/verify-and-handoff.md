@@ -129,7 +129,7 @@ is in its environment. The operator sets that variable; a session or a subagent 
 asks. A session asked for the full suite whose environment
 lacks it hands the operator the command — `FLOW_OPERATOR_FULL_SUITE=1 flow-guard
 run-verify-list -full <worktree> test` — and goes on with the default list. Every other run is
-targeted plus smoke, a hand-typed command included (`~/.claude/rules/targeted-tests.md`).
+targeted plus smoke, a hand-typed command included (`~/.claude/rules/global.md`).
 
 **Inline verify — a failing command.** A non-zero exit from any `## test` command earns **one**
 re-run by `flow-guard run-verify-list` itself, which marks the command `flaky`, `defect` or
@@ -139,7 +139,7 @@ runs the test list**, `skills/flow/implement.md`), which answers `defect` or `en
 (`skills/flow/fix-visual.md`). Output carrying `WARNING: DATA RACE`
 or `race detected during execution of test` is never that case: the command takes the fix procedure
 whatever its re-run exits, since a race that passes once is still a race
-(`rules/fix-determinism-at-the-source.mdc`), and `flow-guard run-verify-list` marks its block with
+(`rules/global.mdc`), and `flow-guard run-verify-list` marks its block with
 `data race — never environmental`. A failure the run traced to nondeterminism in code or a test — an unwaited kill, a read racing an exit, a zombie read as alive — is never that case either: it takes the fix procedure whatever its re-run exits, or, for a test of the flow tooling, an in-run pipeline fix (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`). `flow-guard integrate-change commit` refuses a narrative line that leaves a failing or flaky test open. A second non-zero exit from the same
 command is the branch's own defect and takes the fix procedure (`skills/flow/fix.md`) once
 the whole list has run, its first run's `result files:` and `full output:` paths named in the
@@ -160,7 +160,7 @@ data race, while the one-minute load average (`uptime`) exceeds the machine's co
 every `test` or `visual` list until flowd grants it one of its heavy-run slots (THE HEAVY SLOT,
 its header canonical) — its exit 5, no slot having freed, is re-run the same way. A
 timeout on a run started at or under the core count is the branch's own defect and takes the fix procedure. No
-timeout is raised to absorb the load (`rules/fix-determinism-at-the-source.mdc`).
+timeout is raised to absorb the load (`rules/global.mdc`).
 
 **Recording.** One `dispatches` row per worktree the list runs for, `-role verifier -key verify -model <model>
 -effort <effort> -agent-id inline`, suffixed `-<repository name>` when this

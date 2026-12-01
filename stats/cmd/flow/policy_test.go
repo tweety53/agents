@@ -29,7 +29,7 @@ func TestPolicyGetCachesAndFallsBack(t *testing.T) {
 	env := newTestEnv(t)
 	state := t.TempDir()
 	env["FLOW_STATE_DIR"] = state
-	const policy = `{"planner":{"base":["opus/flow-planner-low"],"optin":["fable/flow-planner-xhigh"],"marked":[]}}`
+	const policy = `{"planner":{"base":["opus/flow-planner@low"],"optin":["fable/flow-planner@xhigh"],"marked":[]}}`
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/policy" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)

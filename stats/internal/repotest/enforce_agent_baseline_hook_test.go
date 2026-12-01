@@ -545,7 +545,7 @@ func TestEnforceAgentBaselineHookBeginKeyFromKeyLine(t *testing.T) {
 			map[string]string{"-key": "fix-2-implementer", "-role": "implementer", "-effort": "low"}, true},
 		{"fix reviewer", "fix-2-review (review the fix)", "Role: panel-reviewer\nKey: fix-2-review\nreview", "flow-medium",
 			map[string]string{"-key": "fix-2-review", "-role": "reviewer", "-effort": "medium"}, true},
-		{"retired short planner key", "plan-short-2 design round", "Role: planner-short\nplan", "flow-planner-low", nil, false},
+		{"retired short planner key", "plan-short-2 design round", "Role: planner-short\nplan", "flow-low", nil, false},
 		{"ad-hoc key", "fix-visual-4 frame copy", "Role: panel-fix\nKey: fix-visual-4\nfix", "flow-low",
 			map[string]string{"-key": "fix-visual-4", "-role": "panel-fix", "-effort": "low"}, true},
 		{"minor fix", "panel-2-minor-fix (Minors)", "Role: minor-fix\nKey: panel-2-minor-fix\nfix", "flow-low",
@@ -888,13 +888,13 @@ func TestEnforceAgentBaselineHookDerivesTheRoleFromItsKey(t *testing.T) {
 // pair is admitted, and a `flow policy get` that fails admits every dispatch.
 func TestEnforceAgentBaselineHookRoleCheckReadsItsOwnPolicy(t *testing.T) {
 	t.Parallel()
-	const policy = `{"planner":{"base":["opus/flow-planner-low"],"optin":["fable/flow-planner-low"]}}`
+	const policy = `{"planner":{"base":["opus/flow-planner@low"],"optin":["fable/flow-planner@low"]}}`
 	cases := []struct {
 		name, flowBody, role, model, agent string
 		deny                               bool
 	}{
-		{"optin pair", "printf '%s' '" + policy + "'\n", "planner", "fable", "flow-planner-low", false},
-		{"pair outside both lists", "printf '%s' '" + policy + "'\n", "planner", "sonnet", "flow-planner-low", true},
+		{"optin pair", "printf '%s' '" + policy + "'\n", "planner", "fable", "flow-planner", false},
+		{"pair outside both lists", "printf '%s' '" + policy + "'\n", "planner", "sonnet", "flow-planner", true},
 		{"policy unreachable", "exit 1\n", "executor", "sonnet", "flow-medium", false},
 	}
 	for _, c := range cases {
@@ -903,7 +903,11 @@ func TestEnforceAgentBaselineHookRoleCheckReadsItsOwnPolicy(t *testing.T) {
 			bin := t.TempDir()
 			writeStub(t, filepath.Join(bin, "flow"), c.flowBody)
 			cmd := exec.Command(filepath.Join(repoRoot(t), "scripts", "flow-guard"), "hook", "enforce-agent-baseline")
-			cmd.Stdin = strings.NewReader(string(roleCheckPayload(t, c.role, c.model, c.agent)))
+			payload := string(roleCheckPayload(t, c.role, c.model, c.agent))
+			if c.agent == "flow-planner" {
+				payload = strings.Replace(payload, `"model":`, `"effort":"low","model":`, 1)
+			}
+			cmd.Stdin = strings.NewReader(payload)
 			cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "FLOW_HOOK_UNBOUNDED=1", "FLOW_HOOK_INCIDENT_CMD=true", "FLOW_ADDR=http://127.0.0.1:1", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.Output()
 			if err != nil {
@@ -975,7 +979,7 @@ func TestEnforceAgentBaselineHookBeginsUnkeyedAgents(t *testing.T) {
 }
 
 // TestEnforceAgentBaselineHookDeniesAnEffortlessType: in a flow session a dispatch whose
-// subagent_type carries no effort (anything but flow-<effort> / flow-planner-<effort>) and whose
+// subagent_type carries no effort (anything but flow-<effort>) and whose
 // call sets no `effort` is denied, so no row is ever begun at the model's built-in effort. The
 // role check being off does not lift it.
 func TestEnforceAgentBaselineHookDeniesAnEffortlessType(t *testing.T) {
@@ -990,7 +994,8 @@ func TestEnforceAgentBaselineHookDeniesAnEffortlessType(t *testing.T) {
 		{"no type", "", "", true},
 		{"Explore with an effort", "Explore", "low", false},
 		{"flow type", "flow-low", "", false},
-		{"flow-planner type", "flow-planner-medium", "", false},
+		{"flow-planner without an effort", "flow-planner", "", true},
+		{"flow-planner with an effort", "flow-planner", "medium", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

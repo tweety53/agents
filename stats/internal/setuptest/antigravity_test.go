@@ -20,11 +20,11 @@ func TestAntigravityInstallsSkillsRulesAndHooksOnly(t *testing.T) {
 
 	agDir := filepath.Join(home, ".gemini/config")
 	g.assertSymlink("flow skill linked", filepath.Join(agDir, "skills/flow"))
-	g.assertSymlink("be-brief full rule linked", filepath.Join(agDir, "rules-full/be-brief.md"))
+	g.assertSymlink("global rules linked", filepath.Join(agDir, "rules-full/global.md"))
 	g.assertSymlink("agent-baseline linked", filepath.Join(agDir, "rules-full/agent-baseline.md"))
 	g.assertExecutable("flow-guard-hook built", filepath.Join(agDir, "hooks/flow-guard-hook"))
 	g.assertFileExists("AGENTS.md written", filepath.Join(agDir, "AGENTS.md"))
-	g.assertContains("AGENTS.md points Full rule at rules-full", filepath.Join(agDir, "AGENTS.md"), "~/.gemini/config/rules-full/")
+	g.assertContains("AGENTS.md carries the global rules whole", filepath.Join(agDir, "AGENTS.md"), "**Never touch production.**")
 	g.assertFileExists("hooks.json written", filepath.Join(agDir, "hooks.json"))
 
 	b, err := os.ReadFile(filepath.Join(agDir, "hooks.json"))

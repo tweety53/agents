@@ -19,6 +19,7 @@ package repotest
 //	 9. a Key line with trailing text                   -> allow, checker never run
 //	10. a pipeline-fix key with a non-numeric <k>       -> allow, checker never run
 //	11. a payload carrying a cwd                        -> the checker runs in it
+//	12. a flow-planner call with an effort              -> the checker got <type>@<effort>
 
 import (
 	"encoding/json"
@@ -120,6 +121,17 @@ func TestEnforceLoopDispatchHook(t *testing.T) {
 			}
 		})
 	}
+	t.Run("12 a planner's call effort rides on its type", func(t *testing.T) {
+		t.Parallel()
+		s := newLoopStub(t, "0")
+		stdin := `{"tool_name":"Agent","tool_input":{"prompt":"` + strings.ReplaceAll(pointer, "\n", `\n`) +
+			`Key: pipeline-fix-6-plan\nPlan it.","subagent_type":"flow-planner","effort":"medium","model":"opus"}}`
+		hook(t, s.check, stdin)
+		b, _ := os.ReadFile(s.log)
+		if got := strings.ReplaceAll(string(b), "\n", " "); got != repo+" pipeline-fix-6-plan flow-planner@medium opus  " {
+			t.Errorf("checker args: %s", got)
+		}
+	})
 	t.Run("11 checker ran in the payload's cwd", func(t *testing.T) {
 		t.Parallel()
 		s := newLoopStub(t, "0")

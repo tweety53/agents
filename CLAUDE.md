@@ -10,7 +10,7 @@ It contains mandatory rules and an index of project-specific skills.
 ### Lint Fix Priority
 
 The fix-first lint policy is a **global rule**, installed into the managed block in
-`~/.claude/CLAUDE.md` from `<agents repo>/rules/lint-fix-priority.mdc`.
+`~/.claude/CLAUDE.md` from `<agents repo>/rules/global.mdc`.
 
 What is project-specific is which commands it means. Full list in `<project>/.flow/project.md`'s `## lint`
 section — named here so this file states them rather than leaving a placeholder:
@@ -57,7 +57,7 @@ Every new script, and any new logic added to an existing one, is Go in `flow-gua
 `<id>` a kebab-case name of the verdict, never of its subject (`untasked`, not `fresh`) —
 `TestEveryExitSiteRecordsAReason` and `TestReasonIDsNameTheReason` (`stats/internal/guard/`) fail
 on a missing or subject-named id. `setup.sh` and `scripts/flow-guard` are the only bash files in
-this repository and stay that way; no guard checks it. The full rule is `rules/no-bash-scripts.mdc`.
+this repository and stay that way; no guard checks it. The full rule is `rules/global.mdc`.
 
 ---
 

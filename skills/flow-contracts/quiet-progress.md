@@ -6,7 +6,7 @@ the project's `## progress` key turns the mode on.
 **With the mode on, the run writes no status prose of its own on a routine event** — dispatching a
 subagent, a subagent returning clean, sending a subagent a decision, waiting on a background agent,
 a guard passing, a commit landing. This suspends the per-unit and what-I-am-on lines of the
-"Keep the user posted" paragraph of `rules/be-brief.mdc` for the run, and nothing else in that
+status-line sentence of **Be brief** in `rules/global.mdc` for the run, and nothing else in that
 rule: a turn still ends only where it says.
 
 **It likewise writes nothing for** a bookkeeping note about a plan-field correction ("Q2
@@ -23,7 +23,7 @@ text at all.
 - one line per auto-resolution taken, naming the question and the option (**Auto-resolution**,
   `skills/flow-contracts/operator-prompts.md`);
 - the handoff block;
-- everything on the **Never compress** list of `rules/be-brief.mdc`, in full.
+- everything on the **Never compress** list of `rules/global.mdc`, in full.
 
 **Progress visibility** (`skills/flow-contracts/pipeline.md`) is unaffected: the flow-task-list mod's view, and the equivalent block
 a harness without it prints, are not the run's status prose.

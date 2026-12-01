@@ -16,7 +16,7 @@ repository's worktree counts once it is ticked. Work no subagent carries — bra
 shows on the main agent's own `main` row, always first on the band, as `main: <label>`, `in progress` while the
 main turn runs and `waiting` between turns while a subagent still runs, and never numbered as a task.
 Its label is the top-level unit the main agent is on, never a subtask or a Bash command: the latest
-open unit of its own status lines (`rules/be-brief.mdc`) naming a task of the running change's plan,
+open unit of its own status lines (`rules/global.mdc`) naming a task of the running change's plan,
 else the stage key the run's latest `flow stage begin` named, else the latest open unit of its own
 status lines, else none. A status-line unit is the main agent's own when no subagent row shares its key — its
 name before any `(`, `:` or ` —`, a trailing ` review` dropped — or names one of its task numbers; a

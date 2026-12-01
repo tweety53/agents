@@ -16,7 +16,7 @@ import (
 // The contract below moved here from the header of the deleted
 // scripts/check-loop-dispatch.sh shim (KAN-1058).
 //
-// flow-guard check-loop-dispatch <agents-repo> <key> <subagent_type> <model> [<role-id>] — open
+// flow-guard check-loop-dispatch <agents-repo> <key> <subagent_type>[@<effort>] <model> [<role-id>] — open
 // the row of one dispatch of a pipeline-fix or self-review fix loop, <role-id> its
 // prompt's `Role:` line, recorded as the row's -policy-role when given
 // (flow-guard hook enforce-loop-dispatch runs it on every Agent/Task call whose
@@ -89,9 +89,13 @@ type Loop struct {
 	Change, Token, prefix, Main string
 }
 
-// lpEffort is the effort a subagent_type names (flow-low, flow-planner-medium), "default" for any other.
+// lpEffort is the effort a subagent_type names (flow-low) or carries as `<type>@<effort>`
+// (flow-planner@medium, the hook appending the call's effort), "default" for any other.
 func lpEffort(typ string) string {
-	effort := strings.TrimPrefix(strings.TrimPrefix(typ, "flow-"), "planner-")
+	effort := strings.TrimPrefix(typ, "flow-")
+	if _, e, ok := strings.Cut(typ, "@"); ok {
+		effort = e
+	}
 	if !slices.Contains([]string{"low", "medium", "high", "xhigh", "max"}, effort) {
 		return "default"
 	}

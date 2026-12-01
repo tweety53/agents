@@ -133,7 +133,7 @@ takes. Where a phase file says such a failure stops the run, asks, or ends its t
 prompt's recommended option is itself a stop — the stop holds only for a cause out of the run's
 reach (**What still stops**, `skills/flow-contracts/operator-prompts-auto-resolution.md`);
 otherwise this paragraph wins, as **Work end to end — stop only to plan or to test by hand**
-(`rules/work-end-to-end.mdc`) requires.
+(`rules/global.mdc`) requires.
 
 **A turn ends only at a gate, a block, or the run's final handoff.** Between any two steps of a
 phase — findings recorded and the fix round not yet made, a fix committed and its re-review not
@@ -414,7 +414,7 @@ Next:
   again.
 - **A red check is fixed, never handed off.** Every lint, guard, test or build the run executes
   that comes back red — the change's own failure or one already red on the base — is fixed in
-  that run, at its root cause (a flake per `rules/fix-determinism-at-the-source.mdc`), before the
+  that run, at its root cause (a flake per `rules/global.mdc`), before the
   handoff prints. The handoff never asks whether to fix it. Only a fix outside the run's reach —
   production, a repository the run was not given — is reported, with the evidence.
 - **Only what the operator must act on.** Do not restate the plan, enumerate completed internal
@@ -486,7 +486,7 @@ of those is a defect, not a brief artifact.
 - the review panel record's marker blocks and its findings table.
 
 This narrows the "code, commits, docs and specs stay full" carve-out the be-brief rule
-(`rules/be-brief.mdc`) states — for the artifacts named above, and for no other file.
+(`rules/global.mdc`) states — for the artifacts named above, and for no other file.
 
 **No length guard and no byte budget measures a change artifact.**
 

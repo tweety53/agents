@@ -74,7 +74,7 @@ reported BLOCKED, naming it.
    fixed at its source, and the capture is never run again for it. A project's page limit for
    ad-hoc probes does not bind the capture suite. A capture whose
    PNG differs between that count and `--workers=1` is nondeterministic, and is fixed at its source
-   (`rules/fix-determinism-at-the-source.mdc`), never tolerated. **Every capture asserts the view is on
+   (`rules/global.mdc`), never tolerated. **Every capture asserts the view is on
    screen before it is taken** — gymie-playwright's `expectRoom` — so a missed navigation fails the
    capture instead of becoming its baseline.
 

@@ -36,7 +36,7 @@ import (
 //
 // The candidates (decision judge-candidates-capped) are the role's base
 // pairs, read with `flow policy get` (PolicyTable), in row order, each parsed into model and effort --
-// `opus/flow-low`, `opus/flow-planner-medium`, `sonnet/Explore@low` -- an
+// `opus/flow-low`, `opus/flow-planner@medium`, `sonnet/Explore@low` -- an
 // unparseable pair dropped. Which pairs a role admits is its row's alone: no
 // model or effort is filtered here. Marked and opt-in pairs are never
 // candidates.
@@ -131,7 +131,7 @@ func init() {
 }
 
 var (
-	pjPairShape = regexp.MustCompile(`^([^/]+)/(?:[A-Za-z]+@|[a-z-]*-)(low|medium|high|xhigh|max)$`)
+	pjPairShape = regexp.MustCompile(`^([^/]+)/(?:[A-Za-z-]+@|[a-z-]*-)(low|medium|high|xhigh|max)$`)
 	pjSpace     = regexp.MustCompile(`\s+`)
 	pjPick      = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
 	pjWhy       = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)

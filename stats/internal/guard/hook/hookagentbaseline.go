@@ -126,7 +126,7 @@ var (
 	// eabSlotKey is a review-panel slot's `panel-<round>-<slot>` key.
 	// eabWorktreesPath is a `<main>-worktrees/` path a prompt names, its main checkout captured.
 	eabWorktreesPath = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
-	eabFlowEffort    = regexp.MustCompile(`^flow-(?:planner-)?([a-z]+)$`)
+	eabFlowEffort    = regexp.MustCompile(`^flow-(low|medium|high|xhigh|max)$`)
 )
 
 // eabPathEnd ends a worktree path a prompt names: periods ending a sentence, then a character no
@@ -278,7 +278,7 @@ func (e *eab) loopKeyLineReason() (id, reason string) {
 }
 
 // effortReason denies a flow-session dispatch that would run at the model's built-in effort: a
-// subagent_type that is not `flow-<effort>` / `flow-planner-<effort>`, with no `effort` on the
+// subagent_type that is not `flow-<effort>`, with no `effort` on the
 // call. Every flow dispatch runs on a pair its role admits, and every pair names an effort.
 func (e *eab) effortReason() (id, reason string) {
 	agent := strOr(e.in["subagent_type"], "")
@@ -292,7 +292,7 @@ func (e *eab) effortReason() (id, reason string) {
 		"sets none, so it would run at the model's built-in effort.\n\n" +
 		"Run `flow-guard pair-judge <role> <prompt file>` and re-send on the pair it prints " +
 		"(`skills/flow-contracts/model-policy.md`, **Model and effort**): a `flow-<effort>` type, or " +
-		"an `Explore`/`Plan` type with the pair's `effort` set on the call."
+		"a `flow-planner`/`Explore`/`Plan` type with the pair's `effort` set on the call."
 }
 
 // policy is `flow policy get`'s answer, nil when it cannot be read.
@@ -343,7 +343,11 @@ func (e *eab) rolePairReason() (id, reason string) {
 			admitted = append(admitted, jsonStr(p))
 		}
 	}
+	// A type that names no effort carries it on the call: its pair is `<model>/<type>@<effort>`.
 	pair := strOr(e.in["model"], "<no model>") + "/" + e.typ
+	if eff := strOr(e.in["effort"], ""); eff != "" && !eabFlowEffort.MatchString(e.typ) {
+		pair += "@" + eff
+	}
 	if slices.Contains(admitted, pair) {
 		return "", ""
 	}
@@ -353,7 +357,7 @@ func (e *eab) rolePairReason() (id, reason string) {
 	}
 	return "pair-not-admitted", "`" + role + "` does not admit `" + pair + "`.\n\n" +
 		"Admitted pairs: " + list + ".\n" +
-		"Re-send with `model` and `subagent_type` set to one of them."
+		"Re-send with `model` and `subagent_type` (and `effort`, for a `<type>@<effort>` pair) set to one of them."
 }
 
 // beginKey is the row key a dispatch is begun under: the prompt's column-0 `Key:` line of any

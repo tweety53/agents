@@ -1,9 +1,9 @@
 package repotest
 
-// The always-on rule layer has two hand-kept indexes and one size budget:
-// rules/agent-baseline.md's table must name every always-on rule, the
-// flow-contracts SKILL.md index must name every contract file, and the core
-// text every session's prompt carries must stay under a ceiling.
+// The always-on rule layer is one file, rules/global.mdc, with a self-contained
+// summary for dispatched agents, rules/agent-baseline.md; the flow-contracts
+// SKILL.md index must name every contract file, and the text every session's
+// prompt carries must stay under a ceiling.
 
 import (
 	"os"
@@ -14,10 +14,9 @@ import (
 )
 
 // coreBytesCeiling sits a little above the rendered core of the always-on rules;
-// raise it only together with a reason the global prompt must grow. 15900:
-// targeted-tests.mdc, the operator's "targeted + smoke, always" rule, which
-// binds every session and so must ride in the global prompt.
-const coreBytesCeiling = 15900
+// raise it only together with a reason the global prompt must grow. 7600: the
+// sixteen rules merged into rules/global.mdc, rendered whole.
+const coreBytesCeiling = 7600
 
 var alwaysApplyRe = regexp.MustCompile(`(?m)^alwaysApply:[ \t]*true[ \t]*$`)
 
@@ -51,12 +50,23 @@ func alwaysOnRules(t *testing.T) map[string]string {
 	return out
 }
 
-func TestAgentBaselineNamesEveryAlwaysOnRule(t *testing.T) {
+// TestAgentBaselineIsSelfContained: rules/global.mdc is the one always-on rule, and the
+// agent baseline a dispatched agent reads points at no other rule file -- it states the rules
+// itself, so an install that links only it leaves no agent one hop short of a rule.
+func TestAgentBaselineIsSelfContained(t *testing.T) {
 	t.Parallel()
+	rules := alwaysOnRules(t)
+	if _, ok := rules["global"]; !ok || len(rules) != 1 {
+		names := make([]string, 0, len(rules))
+		for n := range rules {
+			names = append(names, n)
+		}
+		t.Errorf("always-on rules = %q, want only global", names)
+	}
 	baseline := repoText(t, "rules/agent-baseline.md")
-	for name := range alwaysOnRules(t) {
-		if want := "| `~/.claude/rules/" + name + ".md` |"; !strings.Contains(baseline, want) {
-			t.Errorf("rules/agent-baseline.md's table has no row pointing at %s", want)
+	for _, m := range regexp.MustCompile("~/\\.claude/rules/([a-z0-9-]+)\\.md").FindAllStringSubmatch(baseline, -1) {
+		if m[1] != "agent-baseline" {
+			t.Errorf("rules/agent-baseline.md points at %s; it must state its rules itself", m[0])
 		}
 	}
 }

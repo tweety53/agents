@@ -7,8 +7,8 @@ passage came from.
 
 ## SKILL.md — preamble
 
-> flow's pipeline and its contract definitions, split out of `rules/flow-manual-review.mdc` so the
-> always-on rule layer carries only the trigger, without being asked to load anything.
+> flow's pipeline and its contract definitions, split out of the always-on rule layer so that
+> layer carries no pipeline at all, without being asked to load anything.
 
 ## SKILL.md — Index
 

@@ -8,7 +8,7 @@ handoff — `skills/flow/implement.md`, `skills/flow/review-panel.md`,
 `skills/flow/visual-verify.md`, `skills/flow/verify-and-handoff.md`, `skills/flow/integrate.md`,
 `skills/flow/cleanup.md` and the self-review pass (`skills/flow-self-review/SKILL.md`) — every fix
 run (`/flow <fix instructions>`, or a plain message run as a fix), and the prompts that open a run. The operator asked for this for every flow run
-(**Work end to end — stop only to plan or to test by hand**, `rules/work-end-to-end.mdc`): a
+(**Work end to end**, `rules/global.mdc`): a
 question they would answer with the recommended option costs them a stop for nothing.
 
 It holds for a call site's own prompt and for any question the run frames itself in those phases —
@@ -18,7 +18,7 @@ cause is a shared style, token or component, whose fix moves other screens' base
 question an implementer's report carries, a pivot (`skills/flow/implement.md`).
 A pivot is auto-resolved although it alters approved scope: the operator asked that a recommended
 option be taken even when it reopens an earlier choice of theirs. Frame it with the option the
-pipeline's own rules favour marked recommended (for a mockup departure, matching the mockup, per `rules/design-mockups-are-specs.mdc`),
+pipeline's own rules favour marked recommended (for a mockup departure, matching the mockup, per `rules/global.mdc`),
 and take that option. A pivot's recommended option is the smallest change that still meets the
 requirement.
 
@@ -61,10 +61,10 @@ cases is a stop for nothing:
   `git rev-list --count origin/<base>..origin/<the branch it tracks>` above 0 — develop or main
   holding commits the base lacks — syncs the base first. `flow-guard check-base-behind` makes that count for every worktree of the change and `flow-guard sync-base-behind` syncs them (**Verify**, `skills/flow/verify-and-handoff.md`). Pushing the synced base is not asked (below).
   **Never merge the tracked branch into a change branch**: the change branch then carries the tracked branch's commits as its own, and integrate's reshape folds them into the change's squash — the base is what gets synced.
-- **A departure from the mockup:** match the mockup (`rules/design-mockups-are-specs.mdc`). An element
+- **A departure from the mockup:** match the mockup (`rules/global.mdc`). An element
   the mockup does not draw stays only when the screen cannot work without it. Record that reason
   with the frame. A written spec that disagrees with the mockup is no reason to keep the departure
-  (**Mockup over spec**, `rules/design-mockups-are-specs.mdc`): the run builds the mockup and
+  (**Mockup over spec**, `rules/global.mdc`): the run builds the mockup and
   records the spec's difference as a departure. Frames that contradict a `## Decisions` entry the operator stated — "use the shipped component",
   say — lose to the mockup: the run builds the frames and never stops or asks. It shows that once
   during the run, as one short line in the run's status channel naming the decision ID, the frame
@@ -132,7 +132,7 @@ Every auto-resolution:
 
 These are asked, or stop with `## Question`, exactly as their call sites state — and nothing else
 past planning is (**Work end to end — stop only to plan or to test by hand**,
-`rules/work-end-to-end.mdc`):
+`rules/global.mdc`):
 
 - **Planning.** Brainstorm and design questions, the convergence-and-approval confirm, the plan
   review gate, every `/flow-plan` prompt. The operator scoped
@@ -153,7 +153,7 @@ past planning is (**Work end to end — stop only to plan or to test by hand**,
   the flow tooling itself: a guard, script, skill or contract of the `agents` repository that blocks
   the run — two guards that contradict, a check that refuses correct work — is fixed in an `agents`
   worktree with a test that fails without the fix, pushed to `main`, and the run continues; that push
-  is not asked (`rules/work-end-to-end.mdc`). Nor is a permission classifier that blocks a
+  is not asked (`rules/global.mdc`). Nor is a permission classifier that blocks a
   subagent's edit: where the edit is legitimate — local, reversible, derived from real
   measurements — the parent makes it itself.
 - **Outward-facing or irreversible actions.** Push, merge, opening a PR, deleting, and

@@ -140,7 +140,7 @@ export const line = (row: Row, plan: number[], run = '', width = 0, now = 0): st
   return `${p.lead}${p.run ? `${p.run} ` : ''}${p.mark} ${p.text} — ${p.state}${p.stats}`
 }
 
-// A be-brief status line, "<emoji> <unit> — <state>" (rules/be-brief.mdc), at the start of its line; text after
+// A be-brief status line, "<emoji> <unit> — <state>" (rules/global.mdc), at the start of its line; text after
 // the state word (". Two new failing specs.", " again") is read past, a word running on from it ("fixing") is not.
 const STATUS = /^[✅🔄🔍⏳⛔]\uFE0F? (.+) — (done|in progress|in review|pending|blocked)(?![\p{L}\p{N}])/gmu
 

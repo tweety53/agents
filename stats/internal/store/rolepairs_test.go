@@ -15,7 +15,8 @@ import (
 // 0085 dropped the marked escalation pairs for the no-progress-fixer role,
 // 0102 added the designer role, 0109 merged the self-review and pipeline-fix
 // loop roles into the loop-* roles, on the self-review rows' pairs, 0119
-// dropped the gated per-task review's two roles.
+// dropped the gated per-task review's two roles, 0125 moved the planner effort from its
+// type (flow-planner-<effort>) onto the call (flow-planner@<effort>).
 func TestRolePairsSeedMatchesTable(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -26,7 +27,7 @@ func TestRolePairsSeedMatchesTable(t *testing.T) {
 	want := map[string]store.RolePolicy{
 		"explorer":          {Base: []string{"opus/Explore@low", "opus/Explore@medium"}, Optin: []string{}},
 		"plan-designer":     {Base: []string{"opus/Plan@low", "opus/Plan@medium", "opus/Plan@high", "opus/Plan@xhigh", "fable/Plan@xhigh", "fable/Plan@high", "fable/Plan@medium"}, Optin: []string{}},
-		"planner":           {Base: []string{"opus/flow-planner-medium", "opus/flow-planner-low", "opus/flow-planner-high", "opus/flow-planner-xhigh", "fable/flow-planner-xhigh", "fable/flow-planner-high", "fable/flow-planner-medium"}, Optin: []string{}},
+		"planner":           {Base: []string{"opus/flow-planner@medium", "opus/flow-planner@low", "opus/flow-planner@high", "opus/flow-planner@xhigh", "fable/flow-planner@xhigh", "fable/flow-planner@high", "fable/flow-planner@medium"}, Optin: []string{}},
 		"implementer":       {Base: []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-low", "sonnet/flow-medium"}, Optin: []string{}},
 		"panel-fix":         {Base: []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-low", "sonnet/flow-medium"}, Optin: []string{}},
 		"minor-fix":         {Base: []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-low", "sonnet/flow-medium"}, Optin: []string{}},
@@ -38,7 +39,7 @@ func TestRolePairsSeedMatchesTable(t *testing.T) {
 		"visual-verifier":   {Base: []string{"opus/flow-low"}, Optin: []string{}},
 		"general":           {Base: []string{"sonnet/flow-low"}, Optin: []string{}},
 		"self-review-pass":  {Base: []string{"opus/flow-medium"}, Optin: []string{}},
-		"loop-plan":         {Base: []string{"opus/flow-planner-medium", "opus/flow-planner-low"}, Optin: []string{}},
+		"loop-plan":         {Base: []string{"opus/flow-planner@medium", "opus/flow-planner@low"}, Optin: []string{}},
 		"loop-fix":          {Base: []string{"opus/flow-medium", "sonnet/flow-medium"}, Optin: []string{}},
 		"loop-review-1":     {Base: []string{"opus/flow-medium", "opus/flow-low"}, Optin: []string{}},
 		"loop-review-r":     {Base: []string{"sonnet/flow-low"}, Optin: []string{}},

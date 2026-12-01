@@ -17,7 +17,7 @@ verdict.
 - A missing inline verify is run and recorded — never recorded after
   the fact for work that did not run.
 - A live check recorded before the newest code commit is run again (`skills/flow/live-check.md`).
-- A verify failure is fixed at its source, held to `~/.claude/rules/fix-determinism-at-the-source.md`
+- A verify failure is fixed at its source, held to `~/.claude/rules/global.md`
   when it does not fail every run.
 
 **An item no change to the tree can finish** is recorded as a guard false positive per **A verdict the operator calls

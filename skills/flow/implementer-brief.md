@@ -159,7 +159,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > '<name>'` for vitest — once for RED, once for GREEN, and again only after a source edit. Never
 > run the module or repository suite mid-task: the `## test` list runs once per worktree at
 > the last bundle, and again in `flow.verify`. A plan step that asks for the module or repository
-> suite is run as this task's targeted tests instead (`~/.claude/rules/targeted-tests.md`). Pipe a
+> suite is run as this task's targeted tests instead (`~/.claude/rules/global.md`). Pipe a
 > test run's output through `tail` so a green run costs lines of context, not a build log.
 
 > **A PASS CONDITION IS MET BEFORE YOU REPORT:** a plan step whose command must be green, or each
@@ -184,7 +184,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > a load reproduction (backend or frontend) is allowed only
 > with an explicit bounded worker count: Gradle `--max-workers`/`maxParallelForks` and `-Xmx`,
 > Playwright `--workers`, vitest `--maxWorkers`, at most 5 runs — and the fix then shows the
-> check failing with the mechanism removed (`~/.claude/rules/fix-determinism-at-the-source.md`). Or
+> check failing with the mechanism removed (`~/.claude/rules/global.md`). Or
 > the flake does not reproduce within those runs and goes straight to code: no further reproduction
 > loops; fix it on deeper analysis of the code and the failing run's saved artifacts, and the commit
 > body says so — that alone waives the mechanism-removed run. Your report states which, with the

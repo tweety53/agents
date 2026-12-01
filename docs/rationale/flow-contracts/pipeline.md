@@ -6,8 +6,8 @@ This file is the reasoning behind `skills/flow-contracts/pipeline.md`.
 ## States
 
 Moved verbatim from the contract's preamble, where it followed **Load this file when running
-`/flow`.**: It is split out of `rules/flow-manual-review.mdc` so the always-on rule layer carries
-only the trigger, not the whole state machine — the same reason the other contract files beside it
+`/flow`.**: It was split out of the always-on rule layer so that layer carries
+no trigger at all, not the whole state machine — the same reason the other contract files beside it
 were split out.
 
 This is why no `*-done` command exists — there would

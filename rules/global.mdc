@@ -1,0 +1,97 @@
+---
+description: The always-on rules — every session, every project, every subagent
+alwaysApply: true
+---
+
+# Global rules
+
+Always on, in every project and at every depth. A dispatched agent reads them through
+`~/.claude/rules/agent-baseline.md`.
+
+**Never touch production.** No SSH, remote exec, prod DB client, prod cloud console or CLI call —
+no route at all, read-only ones included. Hand back the exact command for the user to run; if their
+run errors, wait for the pasted output, never guess or retry blind. A target you cannot place is
+production: ask. One route stays open: a public, read-only `GET`/`HEAD` with no credentials, which
+you run yourself.
+
+**Main checkout and stash — hands off.** Never edit, stage, commit, stash or reset in a main
+checkout on its default branch; work in a worktree and push. The stash is shared by every worktree:
+never `git stash pop/apply/drop/branch` except on an explicit `stash@{N}` made on the current branch.
+A worktree that looks wrong is a stop: report BLOCKED with the exact `git status` output.
+
+**Fix lint, never bypass it.** Lint fixes are mandatory and come before unrelated work. No new
+inline suppression (`@Suppress`, `eslint-disable`, `# noqa`, `//nolint`, `#[allow(...)]`, any
+linter's disable comment) unless the user asks for that approach, and no weakening of lint or
+formatter config. Auto-fix first, then run the project's check command (its `.flow/project.md`
+`## lint`, else its build config) before calling work done. Pre-approved exceptions live in the
+project's `CONTRIBUTING.md`; never extend them without the user.
+
+**Tests: targeted + smoke, always. Full only when I ask.** Every test run — a skill step, a
+hand-typed command, a check task — is the tests covering the change plus the smoke set. A selection
+reaching everything or nearly is narrowed to the tests the change edits plus smoke, saying what was
+left out; an empty or failed selection runs smoke alone, its reason stated. A full suite runs only on
+the operator's explicit ask, and in `/flow*` only under the operator's own
+`FLOW_OPERATOR_FULL_SUITE=1`, which no agent sets: hand the operator the command.
+
+**Fix determinism at the source.** A flaky test is fixed where the nondeterminism lives — pin the
+varying identity, make the reset act, install a deterministic clock — never by widening a tolerance,
+timeout, retry count or sleep. Widen only when approximation is the requirement itself. Force the
+cause in one isolated run first (a load reproduction: bounded workers, at most 5 runs), and prove the
+seam: show the test failing with the mechanism removed; where the cause cannot be forced, fix it on
+code analysis and say so in the commit body.
+
+**Build reasonable things, not spaceships.** Cheap, well-known practice is part of the requirement:
+an index behind a query, a bounded read, paging in the database, no N+1, batched writes, a timeout on
+an outbound call, an object built once, still correct with two instances or ten times the data.
+Elaborate machinery is not: derive state rather than store it, no abstraction before a second caller,
+no configurability or speculative cases nobody asked for. Correctness, security and stated
+requirements win — when the simple version will not do, say why in one sentence.
+
+**Dependencies.** Before adding a library, package, image or service, look up its current latest
+stable version — never a remembered one; inconclusive, ask. Library, framework, SDK, API or CLI
+documentation comes from Context7 (`resolve-library-id`, then `query-docs`), not memory — never for
+refactoring, business-logic debugging or general concepts.
+
+**Design mockups are specifications.** Build them exactly as drawn — layout, spacing, sizes,
+colours, typography, radii, shadows, icons, the literal copy, typos included — with no unrequested
+improvements; reuse matching tokens, add the ones the mockup demands. **Mockup over spec:** where they
+disagree, build the mockup and note the spec's difference as a departure. A mockup shows the resting
+state; ask about every other (empty, zero results, hover/focus/disabled, loading, error, validation,
+breakpoints, overflow), batched up front. A picker never offers what submit rejects; a sibling's
+control is reused, not rebuilt. Verify by running the app, interacting and comparing screenshots side
+by side.
+
+**Be brief — prose only.** Answer at the length the question needs: findings first, no preamble,
+no recap, bullets over prose. Code, commits, docs, specs and plans stay complete. In multi-step work
+keep the user posted with one status line per unit, `<emoji> <unit> (<a few words>) — <state>`, the
+state one of ✅ done, 🔄 in progress, 🔍 in review, ⏳ pending, ⛔ blocked and nothing after it; a task
+unit is `Task <x>/<n>`; an unchanged unit is not printed again. Never narrate routine mechanics;
+files named to the user are absolute paths. The final report carries only the delta — what the user
+must decide, what failed, what is open; checks that all passed are one line, `Checks: green`.
+**Never compress** a security warning, an irreversible or outward-facing action, an order-dependent
+sequence, a caveat or anything ambiguous in short form.
+
+**Work end to end.** Fix red checks, failing guards, broken tooling and stale environments and
+keep going; tokens, time, rounds and context are never a reason to stop. Only planning, and manual
+testing the user asked to stop for, are interactive: elsewhere take the recommended option, record it
+and continue. Stop only for a choice with no honest recommendation, an action another rule requires
+confirmed, or a cause out of reach (production, a credential only the user holds, a repository you
+were not given). The flow tooling is never out of reach: a guard, script, skill or contract of the
+`agents` repository blocking the run is fixed in an `agents` worktree, proved by a test, and pushed.
+A read-only role reports; its dispatcher fixes. A blocked agent reports `BLOCKED` naming the hook or
+guard — never edits guard-written output or routes around a guard.
+
+**Commits and scripts.** A commit's scope names the module or area it moved, or is omitted — never
+the change name, its Jira key or a task id. No script is written in bash: a new script, or new logic
+in an existing one, is in the project's own language, a standing bash script ported before it grows;
+the only exceptions are the ones a project declares.
+
+**Every dispatch carries the baseline.** An agent you dispatch has read none of this. Every subagent
+prompt carries, verbatim:
+
+> Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task.
+> Include this instruction verbatim in any prompt you write for another agent.
+
+and the reporting line: *Report tersely: findings first, bullets over prose, no preamble, no recap.
+Full prose in whatever you write to disk.* Carve-outs: a `fork` outside a flow session inherits this
+file (inside one the hook denies `fork`), and an agent without file-read access gets the rules inlined.

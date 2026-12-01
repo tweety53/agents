@@ -84,7 +84,7 @@ Investigate read-only, then present the design.
 **Every Explore and Plan agent** runs on its role's pair (**Model and effort**, `skills/flow-contracts/model-policy.md`) — `explorer`
 for an Explore agent, `plan-designer` for a Plan agent — passed as the Agent tool's `model` and
 `effort`. Its prompt carries the two agent-baseline sentences and the report-tersely line
-(`~/.claude/rules/dispatch-carries-the-baseline.md`) and a narrow, explicit scope: what to look at,
+(`~/.claude/rules/global.md`) and a narrow, explicit scope: what to look at,
 what is already known, what to return, and the line `Role: explorer` or `Role: plan-designer`. Never a `fork`, and never an agent that edits files: each is dispatched on the read-only `Explore`
 or `Plan` agent type, whose tool set has no Edit and no Write. The
 agents investigate and propose; you decide. They record no ledger row. Read the code yourself
@@ -205,7 +205,7 @@ steps are `  - [ ] **Step N: …**` lines indented two columns beneath it.
 - `**Size:**` — optional, `small`, `medium` or `big`; `big` for a task that alone fills most of an
   implementer's context.
 - `**Commit:**` — the commit subject line, scope naming the module the task's `**Files:**` carry
-  (**Commit scopes name the module**, `<agents repo>/rules/commit-scope-is-the-module.mdc`).
+  (**Commits and scripts**, `<agents repo>/rules/global.mdc`).
 
 **Keep the plan plain:**
 

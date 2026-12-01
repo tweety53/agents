@@ -12,7 +12,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// A re-install after a skill or command is DELETED from the source tree must remove the stale
+// A re-install after a skill, command, rule or agent is DELETED from the source tree must remove the stale
 // symlink it left behind. Installs iterate the current source tree only, so without a prune
 // every deletion leaves a dangling link at every destination forever — and a stale command
 // link still matches the harness's command glob, so a deleted command goes on being offered
@@ -32,11 +32,15 @@ func TestReinstallPrunesDeletedSourceLinks(t *testing.T) {
 	home := g.newHome()
 	g.seedFile(filepath.Join(fx, "skills/doomed-skill/SKILL.md"), 0o644, "---\nname: doomed-skill\n---\nbody\n")
 	g.seedFile(filepath.Join(fx, "commands-claude/doomed.md"), 0o644, "---\nname: /doomed\n---\nbody\n")
+	g.seedFile(filepath.Join(fx, "rules/doomed-rule.mdc"), 0o644, "---\nalwaysApply: true\n---\nBODY-DOOMED-RULE\n")
+	g.seedFile(filepath.Join(fx, "agents/doomed-agent.md"), 0o644, "---\nname: doomed-agent\n---\nbody\n")
 
 	g.runSetup(fx, home, "global", "")
 	g.assertRCZero("first install succeeds", g.rc, g.log)
 	g.assertSymlink("the doomed skill is installed", filepath.Join(home, ".claude/skills/doomed-skill"))
 	g.assertSymlink("the doomed command is installed", filepath.Join(home, ".claude/commands/doomed.md"))
+	g.assertSymlink("the doomed rule is installed", filepath.Join(home, ".claude/rules/doomed-rule.md"))
+	g.assertSymlink("the doomed agent is installed", filepath.Join(home, ".claude/agents/doomed-agent.md"))
 
 	// Two things of the user's own, sitting alongside — both must survive the prune.
 	commands := filepath.Join(home, ".claude/commands")
@@ -54,13 +58,18 @@ func TestReinstallPrunesDeletedSourceLinks(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(fx, "skills/doomed-skill")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(fx, "commands-claude/doomed.md")); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"commands-claude/doomed.md", "rules/doomed-rule.mdc", "agents/doomed-agent.md"} {
+		if err := os.Remove(filepath.Join(fx, f)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	g.runSetup(fx, home, "global", "")
 	g.assertRCZero("re-install after deletion succeeds", g.rc, g.log)
 	g.assertAbsent("the stale skill link is pruned", filepath.Join(home, ".claude/skills/doomed-skill"))
 	g.assertAbsent("the stale command link is pruned", filepath.Join(commands, "doomed.md"))
+	g.assertAbsent("the stale rule link is pruned", filepath.Join(home, ".claude/rules/doomed-rule.md"))
+	g.assertNotContains("the deleted rule leaves the managed block", filepath.Join(home, ".claude/CLAUDE.md"), "BODY-DOOMED-RULE")
+	g.assertAbsent("the stale agent link is pruned", filepath.Join(home, ".claude/agents/doomed-agent.md"))
 	g.assertFileExists("a real file the user put there is NOT pruned", filepath.Join(commands, "my-own-note.md"))
 	g.assertSymlink("a user's own BROKEN symlink outside this repo is NOT pruned", filepath.Join(commands, "user-own-broken.md"))
 	g.assertSymlink("a still-live skill link survives the prune", filepath.Join(home, ".claude/skills/demo-skill"))

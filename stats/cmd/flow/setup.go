@@ -899,7 +899,7 @@ func (s *installer) projectLintCommands(project, rule string) string {
 // `## standards` entries — into a managed block in <project>/CLAUDE.md. Opt-in rules are installed
 // nowhere by path (the Kotlin standard's globs would match every Kotlin repo on the machine), so this
 // generated block is how a project loads one. Only a bare `.mdc` filename of the shared library is
-// rendered (rules/flow-manual-review.mdc's resolution table); an always-on rule is listed and
+// rendered (skills/flow-contracts/project-configuration-standards.md); an always-on rule is listed and
 // dropped, since it already reaches every session through the global block.
 func (s *installer) installProjectStandards(project string) {
 	projectMD := filepath.Join(project, ".flow/project.md")
@@ -1087,8 +1087,8 @@ func (s *installer) claudeCodeGlobalSummary(home string) {
 		"   Agents   → "+home+"/.claude/agents/",
 		"   Scripts  → "+home+"/.local/bin/",
 		"   Rules    → the managed block in "+home+"/.claude/CLAUDE.md",
-		"              Full texts → "+home+"/.claude/rules/, which the core excerpts in the",
-		"              managed block point at. Same source, one link each, no copies.",
+		"              Full texts → "+home+"/.claude/rules/ (global.md, agent-baseline.md).",
+		"              Same source, one link each, no copies.",
 		"   Hooks    → "+home+"/.claude/hooks/ — installed, but registered only if",
 		"              settings.json already names them (see any warning above).",
 		"   Subagents inherit NO rules. Every dispatch must carry the two-sentence pointer to",
