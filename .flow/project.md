@@ -76,14 +76,10 @@ forbids any agent action touching it at all.
 ## test
 
 ```bash
-# suite: guard-tests
-scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...; }
-# suite: stats-go
-scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && make -s web-dist && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/'); }
-# suite: stats-spa
+scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...; }
+scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && make -s web-dist && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/'); }
 # inputs: stats/web/ stats/Makefile
 scripts/flow-guard unchanged stats/web/ stats/Makefile || { cd stats && make -s web-dist && cd web && npm test; }
-# suite: flow-task-list
 # inputs: mods/flow-task-list/
 scripts/flow-guard unchanged mods/flow-task-list/ || claude plugin test mods/flow-task-list
 ```
@@ -96,7 +92,7 @@ suite starves another.
 Each suite runs only when the branch changed, since its merge-base on `origin/main`, a path it
 reads (`scripts/flow-guard unchanged`): a change to `docs/` or `spectre/` alone runs no suite, and one to
 `stats/web/` alone runs only the SPA's. A suite its guard skipped prints the guard's line in the
-`## Report` and records no suite row.
+`## Report`.
 
 **This list is the smoke set — the default run.** Both Go lines run under `-short`, and three kinds
 of test run in it:
@@ -132,11 +128,10 @@ part of a `/flow` run. A command it fails that the default list passed at the sa
 `escaped the default list — it passed at <sha>` in its block: the fix tags the failing test core,
 or a cheaper sibling proving the same behaviour, by the rubric above.
 
-**Re-profiling is `flow suite list -tests guard-tests` and `flow suite list -tests stats-go`
-after a default run**: every non-skipped top-level test's cost, recorded with the run, heaviest
+**Re-profiling is a Go line's `go test` command with `-json` added, piped into
+`scripts/flow-guard test-cost -min 1`**: every non-skipped top-level test's cost, heaviest
 first, read against the 1 s heavy mark and the 2 s ceiling — a test at 2 s or more is cut below it,
-or its doc comment records why its cost is the operation it proves. A hand profile is still the
-line's command piped into `scripts/flow-guard test-cost -min 1`. A marked test is skipped and so
+or its doc comment records why its cost is the operation it proves. A marked test is skipped and so
 not printed; what prints is the core set plus whatever grew heavy — each new row meets the rubric
 and is tagged, or gains the `smoke.Heavy(t)` call.
 
@@ -153,27 +148,15 @@ Only the SPA and `flow-task-list` lines declare `# inputs:` (`skills/flow-contra
 tests read files across the whole repository — `stats/internal/guard`'s tests
 open `skills/`, `scripts/` and `setup.sh` through `../../../`, a subpackage's through one `../` more — so both always run.
 
-The `flow-task-list` suite runs the mod's tests on the harness's own runner: `claude plugin test <dir>` runs every `*.test.ts` and `*.test.tsx` under `<dir>` in an environment like the one the mod's hooks run in and supplies the `claude-code/testing` module they import, which nothing else in this repository resolves.
+The `flow-task-list` line runs the mod's tests on the harness's own runner: `claude plugin test <dir>` runs every `*.test.ts` and `*.test.tsx` under `<dir>` in an environment like the one the mod's hooks run in and supplies the `claude-code/testing` module they import, which nothing else in this repository resolves.
 
-The `guard-tests` suite is `go test` over `stats/internal/guard/` and its subpackages — every guard's tests, a new one
+The first Go line is `go test` over `stats/internal/guard/` and its subpackages — every guard's tests, a new one
 picked up with no edit here; the tests that exec a guard build `flow-guard` once per package run
 into a temp `FLOW_GUARD_CACHE_DIR`, never the operator's cache. Each package's `TestMain` (`guardtest.Main`) fails the run when it leaves the
-repository's `git status` changed — a test or reproducer writing into the checkout. The `stats-go` line excludes
-`internal/guard` and its subpackages, which `guard-tests` runs, so each package runs once per verify. A new `check-*` guard lands with its Go test in the same change — plans declare it and
+repository's `git status` changed — a test or reproducer writing into the checkout. The second Go line excludes
+`internal/guard` and its subpackages, which the first runs, so each package runs once per verify. A new `check-*` guard lands with its Go test in the same change — plans declare it and
 review panels look for it, and `flow-guard check-guard-calls`'s rule C fails `## lint` while it is
 missing.
-
-**Measured runtime: recorded per run in the flow store — query it with `flow suite list`.** The
-canonical suites are `guard-tests` (`go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...`), `stats-go`
-(`go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/')`), `stats-spa` (`stats/web` `npm test`) and `flow-task-list` (`claude plugin test mods/flow-task-list`); each row carries the
-machine that ran it, and the per-(suite, host) summary line is the median of the last 10 passing
-runs. Both Go lines print test2json, which `flow suite record` turns back into plain output and
-folds into the run's per-test costs. Whether the whole `## test` list still fits inside this harness's default tool timeout in one
-invocation is answered by those recorded figures, not by a number pasted here. Each command a `# suite:` line names is
-recorded so on every `flow-guard run-verify-list <worktree> test` that runs it, and as `<name>-full`
-— the visual row as `visual-full` — on a `-full` run, so no median mixes the two; record any other run with
-`flow suite record -suite <name> -- <command>` — a store that cannot be reached costs one warning
-line and never changes the suite's own exit code.
 
 ## lint
 
@@ -222,10 +205,8 @@ case of `## workspace isolation` below, which is what the main checkout resolves
 | the default `flow` database inside it | the dev workspace's own storage |
 
 Not `docker compose down`, not `launchctl unload`, not a `kill` on the daemon's pid, and not to make
-a later step succeed. Stopping any of them mid-run silently degrades the rest of that run's writes to
-the on-disk journal and takes the store away from every other session on this machine; restarting
-afterwards does not repair it, because whatever fell through to the journal while it was down stays
-there.
+a later step succeed. Stopping any of them mid-run fails every later `flow` write of that run with
+exit 1 and takes the store away from every other session on this machine.
 
 **The one sanctioned restart is the one a landing runs.** After a landing that moved `stats/`,
 `scripts/flow-guard refresh-main-checkout` runs `make -C <main>/stats
@@ -290,11 +271,11 @@ recommended
 | `url` | `FLOW_RECORDS_ADDR` | `http://127.0.0.1:4173` | `http://127.0.0.1:4173` |
 
 **The `FLOW_RECORDS_ADDR` row is deliberately not isolated, and its token-free workspace cell is
-the statement of that.** The record family (`flow record`, `flow stage`, `flow state`, `flow policy`, `flow jira`, `flow self-review finding`, `flow self-review findings`, `flow self-review bundle`, `flow confidence record`, `flow confidence tags`, `flow suite record`, `flow suite list`, `flow change save`, `flow change file`, `flow interactive land`) resolves
-its store address from it, so an apply worktree's dispatch, finding and suite-runtime rows land in the
+the statement of that.** The record family (`flow record`, `flow stage`, `flow state`, `flow policy`, `flow self-review finding`, `flow self-review findings`, `flow self-review bundle`, `flow change save`, `flow change file`, `flow interactive land`) resolves
+its store address from it, so an apply worktree's dispatch and finding rows land in the
 persistent store the main checkout serves, and a deferred self-review bundle still finds them
 after `scripts/flow-guard workspace remove` has dropped the `database` row's resource; stage marks, state
-rows, settings and Jira transitions must outlive the worktree's daemon as the records do. The cell could not use the `database` word: that row is
+rows and settings must outlive the worktree's daemon as the records do. The cell could not use the `database` word: that row is
 taken, and cleanup removes what it names — the persistent store must never be a removal target.
 
 | Command | Runs |

@@ -62,7 +62,7 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	fset.SetOutput(stderr)
 	var addr string
 	registerRecordsAddrFlag(fset, &addr, getenv)
-	timeout := fset.Duration("timeout", defaultTimeout, "store request timeout before falling back")
+	timeout := fset.Duration("timeout", defaultTimeout, "store request timeout")
 	wt := fset.String("C", "", "the request's worktree (default: cwd)")
 	change := fset.String("change", "", "the change name (default: the change the worktree carries)")
 	n := fset.Int("n", 0, "the request's number in the session, a positive integer (required)")

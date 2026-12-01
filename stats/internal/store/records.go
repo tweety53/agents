@@ -88,12 +88,6 @@ var ErrFindingPatternInvalid = errors.New("store: finding pattern normalizes to 
 // dispatch under the given session token and key.
 var ErrDispatchNotFound = errors.New("store: dispatch not found")
 
-// ErrDispatchEndSuperseded is returned by EndDispatch for a replayed end
-// (records.DispatchEnd.JournalledAt) onto a row an end was written to after
-// the journal recorded it: applying it would overwrite that end's commit and
-// outcome with older ones.
-var ErrDispatchEndSuperseded = errors.New("store: dispatch end superseded by a later end")
-
 // ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
 // non-empty agent id is a placeholder word or a malformed shape -- refused
 // at write time rather than stored (KAN-560). The refusal exists because
@@ -152,7 +146,7 @@ var ErrInlineCommitMissing = errors.New("store: inline task dispatch closed with
 // so the harvester's window misses the work entirely. It covers every row,
 // inline or not (kan-1083 self-review, F13: row 9825 was not inline at its
 // end), and keeps its name for its HTTP and reconcile mappings; its message's
-// remedy is flow record dispatch retime with the real instants.
+// remedy is flowd's dispatches/retime endpoint with the real instants.
 var ErrInlineBegunAfterCommit = errors.New("store: inline dispatch begun after its commit")
 
 // minInlineWindow is the shortest window an inline row may close with.
@@ -841,7 +835,7 @@ func insertDispatch(ctx context.Context, q interface {
 //
 // A closed row keeps its end: a second end -- the run's re-point after an
 // autosquash -- updates its commit and outcome only, and a closed row's end
-// moves only through flow record dispatch retime (kan-1046 self-review, 1a).
+// moves only through flowd's dispatches/retime endpoint (kan-1046 self-review, 1a).
 func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	// Held as a string, never a []byte: pgx binds a []byte as bytea, and a
 	// bytea reaching the statement's tokens cast reads as NULL -- the
@@ -878,20 +872,12 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	}
 	var agentID *string
 	var startedAt time.Time
-	var endWrittenAt *time.Time
 	readErr := s.pool.QueryRow(ctx, `
-		SELECT d.agent_id, d.started_at, d.end_written_at
+		SELECT d.agent_id, d.started_at
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
 		WHERE c.project_key = $1 AND c.name = $2
 		  AND d.session_token = $3 AND d.dispatch_key = $4`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt, &endWrittenAt)
-	// end_written_at, not ended_at: a re-point leaves a closed row's ended_at
-	// where it was, so only the write stamp orders a replayed re-point
-	// against a later live one. A ReEnd is ApplyDispatchEndAt's restamp
-	// following the end it just wrote, never judged against that write.
-	if readErr == nil && !in.JournalledAt.IsZero() && !in.ReEnd && endWrittenAt != nil && endWrittenAt.After(in.JournalledAt) {
-		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q end written %s, replayed end journalled %s", ErrDispatchEndSuperseded, projectKey, change, in.Key, endWrittenAt.UTC().Format(time.RFC3339Nano), in.JournalledAt.UTC().Format(time.RFC3339Nano))
-	}
+		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt)
 	// An inline end carrying a derived start moves an inline row begun
 	// late back to it, before any window check reads the start (kan-1044
 	// self-review, F1-b).
@@ -915,7 +901,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	// recorded after the work it opens (kan-1083 self-review, F13: row 9825
 	// was not inline at its end, and nothing refused it).
 	if readErr == nil && in.CommitAt != nil && in.CommitAt.Before(startedAt.Truncate(time.Second)) {
-		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, its commit made %s -- record begin when the work starts, or correct it with flow record dispatch retime and the real instants", ErrInlineBegunAfterCommit, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339), in.CommitAt.UTC().Format(time.RFC3339))
+		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, its commit made %s -- record begin when the work starts, or correct it with flowd's dispatches/retime endpoint and the real instants", ErrInlineBegunAfterCommit, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339), in.CommitAt.UTC().Format(time.RFC3339))
 	}
 	if in.Outcome == "completed" {
 		err := readErr

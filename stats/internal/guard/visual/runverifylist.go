@@ -55,11 +55,8 @@
 //
 // THE LIST is every non-blank, non-`#` line inside a ```bash fence of
 // `project-get.sh <worktree> <list>`'s output, in the order printed; A `# inputs: <pathspec>...`
-// line of the `test` list declares what the one command below it reads, and a
-// `# suite: <name>` line names the one command below it as that suite: it runs
-// under `flow suite record -C <worktree> -suite <name> --`, so its runtime
-// reaches the store `flow suite list` reads, and runs bare when no `flow` is
-// on PATH; every other `#` line is a comment. A line holding a `<word>`
+// line of the `test` list declares what the one command below it reads;
+// every other `#` line is a comment. A line holding a `<word>`
 // placeholder — `./gradlew verifyChange :<module>:test --tests '<selectors>'`
 // — is a template, not a command: the shell reads `<module>` as a redirect,
 // so the list is refused before anything runs (kan-983 self-review). Each command runs from
@@ -174,10 +171,8 @@
 // <worktree> once neither green file skipped it. On the guard's exit 0 the
 // command prints
 //   - `<command>` — skipped, <the guard's line>
-// runs no child, records no suite row, joins neither green file as passed,
-// and counts as skipped for the row's outcome (decision
-// skipped-suite-records-no-row: the skipped suite was stored as a passing run
-// of a fraction of a second). Any other shape -- a command substitution among
+// runs no child, joins neither green file as passed, and counts as skipped
+// for the row's outcome. Any other shape -- a command substitution among
 // the pathspecs included -- and any other exit runs the command as before.
 //
 // THE FULL SUITE (decisions full-is-the-list-unskipped,
@@ -188,8 +183,7 @@
 // `FLOW_VERIFY_FULL=1` after every inherited entry, so `flow-guard unchanged`
 // answers 1 and each suite runs. Neither green file skips a command and A
 // SKIPPED SUITE's check is not run, while both files are written as on any
-// run. A suite is recorded as
-// `<name>-full` and the visual row as `visual-full`. The visual `verify` row
+// run. The visual `verify` row
 // runs whenever the cell is declared, `<specs>` emptied and the `specs` row
 // not run, whatever the diff, the green sha and decision.json say, from the
 // `regression checkout` resolved as on any run. A failing command the green
@@ -273,8 +267,7 @@
 // and the visual verify's test counts from its Playwright summary -- passed,
 // failed, flaky and interrupted as run, failed and interrupted as failed, flaky
 // as `-flaky` (verify_runs' flaky column), 0 where the row did not run. With no `flow` on PATH or a store that refuses
-// the row is lost, silently: it never blocks the list. `flow record runs
-// -change <name>` reads the rows back.
+// the row is lost, silently: it never blocks the list.
 //
 // OUTPUT, one block per command in list order, stdout and stderr together:
 //   - `<command>` — exit <n>
@@ -400,13 +393,6 @@ import (
 // row, and a sibling killed before its end leaves it open for the parent to
 // end by hand (kan-1086 self-review, F3).
 //
-// A `# suite: <name>` line in the `test` list names the one command below it
-// as that suite: it runs under `flow suite record -C <worktree> -suite <name>
-// --`, so its runtime reaches the store `flow suite list` reads; with no flow
-// on PATH it runs bare. A plain run of the visual `verify` row runs under
-// `flow suite record -C <worktree> -suite visual --` the same way; a
-// narrowed run never does.
-//
 // A `test` list ends with the `## visual verification` `verify` row, run once
 // after every other command, when the worktree's diff from its base branch
 // touches a `ui paths` glob and decision.json does not record `visual.verify`
@@ -432,8 +418,7 @@ import (
 // `FLOW_VERIFY_FULL=1` after every inherited entry, so `flow-guard unchanged`
 // answers 1 and each suite runs. Neither green file skips a command and A
 // SKIPPED SUITE's check is not run, while both files are written as on any
-// run. A suite is recorded as
-// `<name>-full` and the visual row as `visual-full`. The visual `verify` row
+// run. The visual `verify` row
 // runs whenever the cell is declared, `<specs>` emptied and the `specs` row
 // not run, whatever the diff, the green sha and decision.json say, from the
 // `regression checkout` resolved as on any run. A failing command the green
@@ -463,7 +448,7 @@ import (
 // word of letters, digits and `_ . / : ! @ % + = , -` or one single-quoted
 // string holding no quote) has that guard run in process; on its exit 0 the
 // command prints `- <command in backticks> — skipped, <the guard's line>`,
-// runs no child, records no suite row, joins neither green file as passed and
+// runs no child, joins neither green file as passed and
 // counts as skipped for the row's outcome. Any other shape, and any other
 // exit, runs as before.
 //
@@ -525,7 +510,6 @@ func init() {
 var (
 	rvlFenceOpen = regexp.MustCompile("^```bash[[:space:]]*$")
 	rvlInputs    = regexp.MustCompile(`^[[:space:]]*# inputs:(.*)$`)
-	rvlSuite     = regexp.MustCompile(`^[[:space:]]*# suite:[[:space:]]*([A-Za-z0-9._-]+)[[:space:]]*$`)
 	rvlConcur    = regexp.MustCompile(`^[[:space:]]*# concurrent[[:space:]]*$`)
 	rvlTemplate  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_-]*>`)
 	// rvlGuarded is a `## test` line's leading `flow-guard unchanged
@@ -561,7 +545,7 @@ func rvlOneCommand(rest string) bool {
 // GuardSkip runs a command's leading `flow-guard unchanged <pathspecs> ||`
 // in process, from wt, and answers the guard's skip line when it exits 0 --
 // "" for a command of any other shape or any other exit, which runs as
-// before (decision skipped-suite-records-no-row).
+// before.
 func GuardSkip(env core.Env, wt, cmd string) string {
 	m := rvlGuarded.FindStringSubmatch(cmd)
 	if m == nil || !rvlOneCommand(cmd[len(m[0]):]) {
@@ -1115,10 +1099,9 @@ func rvlKeepPlaywrightResults(dir, dst string, since time.Time) string {
 // rvlParse reads a verify list out of `project-get <worktree> <list>`'s
 // output: every non-blank, non-`#` line inside a ```bash fence, in order.
 // inputs[i] is the pathspec list the `# inputs:` line above cmds[i] named,
-// suites[i] the `# suite:` line's name, concurrent[i] whether a `# concurrent`
-// line stood above it.
-func rvlParse(body string) (cmds, inputs, suites []string, concurrent []bool) {
-	pending, suite, fenced, conc := "", "", false, false
+// concurrent[i] whether a `# concurrent` line stood above it.
+func rvlParse(body string) (cmds, inputs []string, concurrent []bool) {
+	pending, fenced, conc := "", false, false
 	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
 		switch {
 		case rvlFenceOpen.MatchString(line):
@@ -1136,10 +1119,6 @@ func rvlParse(body string) (cmds, inputs, suites []string, concurrent []bool) {
 			pending = m[1]
 			continue
 		}
-		if m := rvlSuite.FindStringSubmatch(line); m != nil {
-			suite = m[1]
-			continue
-		}
 		if rvlConcur.MatchString(line) {
 			conc = true
 			continue
@@ -1149,11 +1128,10 @@ func rvlParse(body string) (cmds, inputs, suites []string, concurrent []bool) {
 		}
 		cmds = append(cmds, line)
 		inputs = append(inputs, pending)
-		suites = append(suites, suite)
 		concurrent = append(concurrent, conc)
-		pending, suite, conc = "", "", false
+		pending, conc = "", false
 	}
-	return cmds, inputs, suites, concurrent
+	return cmds, inputs, concurrent
 }
 
 func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
@@ -1387,7 +1365,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 	}
 
-	cmds, inputs, suites, concurrent := rvlParse(string(body))
+	cmds, inputs, concurrent := rvlParse(string(body))
 	for _, c := range cmds {
 		if rvlTemplate.MatchString(c) {
 			fmt.Fprintf(stderr, "run-verify-list: %s line is a template, not a command — move it out of the fence: %s\n", list, c)
@@ -1590,11 +1568,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		case list == "test" && !full && func() bool { guardSkip[i] = GuardSkip(env, abs(wt), c); return guardSkip[i] != "" }():
 			skip[i] = true
 		case list == "test":
-			if flow, ok := core.LookPath(env, "flow"); ok && suites[i] != "" {
-				argvs = append(argvs, append([]string{flow, "suite", "record", "-C", abs(wt), "-suite", suites[i] + suffixFull, "--"}, append(bashC[:len(bashC):len(bashC)], c)...))
-			} else {
-				argvs = append(argvs, append(bashC[:len(bashC):len(bashC)], c))
-			}
+			argvs = append(argvs, append(bashC[:len(bashC):len(bashC)], c))
 		case concurrent[i]:
 			group = append(group, i)
 		default:
@@ -1789,12 +1763,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			case list == "test" && !full && sibSame && slices.Contains(greenAt, cmd):
 				fmt.Fprintf(stdout, "- `%s` — skipped, passed at %s\n", cmd, headSHA)
 			default:
-				// A plain run's runtime reaches the store as suite `visual`; a
-				// narrowed one is not that suite (decision suite-records-scope).
 				argv := []string{"bash", "-c", cmd}
-				if flow, ok := core.LookPath(env, "flow"); ok && mode == "plain" {
-					argv = append([]string{flow, "suite", "record", "-C", abs(wt), "-suite", "visual" + suffixFull, "--"}, argv...)
-				}
 				results := rgtRun(context.Background(), [][]string{argv}, 1, outDir, dir, cmdEnv)
 				name, round := list+"-visual", 0
 				if results[0].rc != 0 && keep != "" {

@@ -1,12 +1,7 @@
 // Command flow's tasks.go implements `flow tasks tick` and `flow tasks
-// count`. tick is the CLI surface over tickTask (tick.go, task 1) and,
-// unlike state.go/stage.go/settings.go, never talks to flowd's HTTP store:
-// ticking a task is a filesystem edit inside a change's own worktree, so
-// -C names that worktree's root directly rather than a point git resolves
-// a project key from. count does talk to the store -- it records one
-// observation of the plan's task count -- so its -C does both jobs: it
-// locates the plan and resolves the project key, exactly as `flow suite
-// record`'s -C does.
+// files`, the CLI surface over tickTask (tick.go) and the Files: field
+// edit. Neither talks to flowd: both are filesystem edits inside a
+// change's own worktree, so -C names that worktree's root directly.
 package main
 
 import (
@@ -21,14 +16,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 const tasksUsage = `usage: flow tasks tick [-C dir] <change> <task-id>
-       flow tasks count [-C dir] [-addr url] [-timeout dur] <change>
        flow tasks files [-C dir] <change> <task-id> add|remove <path>...
 
 tasks tick flips one task's own checkbox and every step checkbox in its
@@ -51,14 +42,6 @@ plan unchanged, a <path> the field does not name.
 
 Both refuse (exit 1), before reading the plan, a <path> that is empty or
 carries whitespace or a newline.
-
-tasks count counts the plan's column-0 task checkbox lines and records
-the figure as one observation of the change's plan-growth series
-(KAN-415), together with the plan's count of "Correction (YYYY-MM-DD):"
-paragraphs (KAN-1067). Lines inside fenced blocks count toward neither. The store
-never gates the caller -- an unrecorded observation is one warning line
-and changes no exit code, exactly as ` + "`flow suite record`" + `
-treats a runtime figure.
 `
 
 func runTasks(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -69,8 +52,6 @@ func runTasks(ctx context.Context, args []string, getenv func(string) string, st
 	switch args[0] {
 	case "tick":
 		return runTasksTick(ctx, args[1:], stdout, stderr)
-	case "count":
-		return runTasksCount(ctx, args[1:], getenv, stdout, stderr)
 	case "files":
 		return runTasksFiles(args[1:], stdout, stderr)
 	default:
@@ -265,80 +246,5 @@ func runTasksFiles(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "files of task %s: %s\n", pos[1], strings.Join(pos[3:], " "))
-	return 0
-}
-
-// correctionPattern matches a plan-correction paragraph's opening line,
-// "Correction (2026-10-29): ...", at any indent -- a Correction sits
-// inside the task entry it amends (KAN-1067).
-var correctionPattern = regexp.MustCompile(`^\s*Correction \(\d{4}-\d{2}-\d{2}\):`)
-
-// runTasksCount implements `flow tasks count`: the plan's column-0 task
-// checkbox lines and its Correction paragraphs are counted and both
-// figures recorded as one observation against the change. The store
-// never gates the caller -- an unreachable store is one warning line and
-// exit 0, the `flow suite record` rule --
-// so a /flow stage that counts its plan never fails because flowd is
-// down. The only non-zero exits are caller mistakes: usage (2), a change
-// name that fails the containment allowlist (2), and a plan that cannot
-// be read (1).
-func runTasksCount(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow tasks count", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerConnFlags(fset, &f, getenv)
-	pos, err := parseInterspersed(fset, args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	if len(pos) != 1 {
-		fmt.Fprintln(stderr, "flow: expected exactly one argument, the change name")
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	change := pos[0]
-
-	resolvedDir := f.dir
-	if resolvedDir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return 1
-		}
-		resolvedDir = wd
-	}
-
-	path, err := planPath(resolvedDir, change)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-
-	plan, err := os.ReadFile(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: read %s: %v\n", path, err)
-		return 1
-	}
-	total := countPlanLines(plan, taskLinePattern)
-	corrections := countPlanLines(plan, correctionPattern)
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.TaskCount, error) {
-		return cl.RecordTaskCount(ctx, projectKey, change, records.TaskCount{TotalTasks: total, Corrections: corrections})
-	})
-	if callErr == nil {
-		fmt.Fprintf(stdout, "recorded: task-count %d (total %d)\n", out.ID, out.TotalTasks)
-	} else {
-		fmt.Fprintf(stderr, "⚠ flow: task count not recorded (plan holds %d tasks): %v\n", total, callErr)
-	}
 	return 0
 }

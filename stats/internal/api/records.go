@@ -106,7 +106,7 @@ type RecordStore interface {
 
 	// RecordVerifyRun and ListVerifyRuns are a change's verify-run cost log.
 	RecordVerifyRun(ctx context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error)
-	// RetimeDispatch is `flow record dispatch retime`'s write: a row's
+	// RetimeDispatch is flowd's dispatches/retime endpoint's write: a row's
 	// instants corrected with a required reason, the originals kept in its
 	// retimed audit (decision retime-jsonb-drop-old). It is never journalled,
 	// so it sits here rather than on RecordWriter.
@@ -303,13 +303,10 @@ func ApplyDispatchEnd(ctx context.Context, rw RecordWriter, projectKey, change s
 }
 
 // ApplyDispatchEndAt closes a row as ApplyDispatchEnd does, then, when the
-// end instant was the daemon's or the CLI's own stamp (no -ended-at, or one
-// the CLI journalled as its attempt instant), re-closes it at its agent's
-// last transcript write (agentEndOf). The live handler and journal replay
-// both call it, so a journalled end lands where a live one would
-// (kan-1040's self-review).
+// end instant was the daemon's own stamp (no -ended-at), re-closes it at
+// its agent's last transcript write (agentEndOf).
 func ApplyDispatchEndAt(ctx context.Context, rs RecordStore, project, change string, in records.DispatchEnd, agentEnd func(agentID string) (time.Time, bool)) (records.Dispatch, error) {
-	stamped := in.EndedAt.IsZero() || in.EndedAtJournalled
+	stamped := in.EndedAt.IsZero()
 	out, err := ApplyDispatchEnd(ctx, rs, project, change, in)
 	if at, ok := agentEndOf(out, err, stamped, agentEnd); ok {
 		in.EndedAt = at
@@ -600,7 +597,7 @@ func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // retimeDispatchRow is POST /api/v1/records/{project}/{change}/dispatches/retime:
-// `flow record dispatch retime`'s correction of a row's instants. A missing
+// flowd's dispatches/retime endpoint's correction of a row's instants. A missing
 // reason or inverted instants are 400, an id this change does not hold 404.
 func (h *recordHandler) retimeDispatchRow(w http.ResponseWriter, r *http.Request) {
 	project, change := r.PathValue("project"), r.PathValue("change")

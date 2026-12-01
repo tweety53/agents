@@ -93,7 +93,7 @@ func runRecordRequestBegin(ctx context.Context, args []string, getenv func(strin
 	if callErr == nil {
 		fmt.Fprintf(stdout, "recorded: request %d\n", *n)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "request-begin", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "request-begin", stderr)
 }
 
 // runRecordRequestEnd implements `flow record request end`: a request's
@@ -150,9 +150,7 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 	// A request may land in another repository of the operator's: -C then
 	// names that repository's worktree, where the git and lint checks run,
 	// while the request's stage runs and row live under the project flowd
-	// knows the change under. With flowd unreachable that project is
-	// unknown, and a -C repository holding no <change> branch is not the
-	// change's own: journalling under its key would lose the end on replay.
+	// knows the change under.
 	found, findErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]client.StateChange, error) {
 		return cl.FindState(ctx, f.change)
 	})
@@ -160,9 +158,8 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 	if findErr == nil && len(found) == 1 {
 		projectKey = found[0].ProjectKey
 	}
-	if errors.Is(findErr, client.ErrUnavailable) && exec.Command("git", "-C", f.dir, "rev-parse", "-q", "--verify", "refs/heads/"+f.change).Run() != nil {
-		fmt.Fprintf(stderr, "flow: record request end refused: store unreachable and %s holds no %s branch — the change's project cannot be resolved; end it once flowd answers\n", f.dir, f.change)
-		return 1
+	if errors.Is(findErr, client.ErrUnavailable) {
+		return storeUnreachable(stderr, findErr)
 	}
 	if *outcome == "landed" {
 		if code := gateLandedRequest(ctx, f, projectKey, *n, *commit, *base, stderr, getenv); code != 0 {
@@ -177,7 +174,7 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 	if callErr == nil {
 		fmt.Fprintf(stdout, "recorded: request %d %s\n", *n, *outcome)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "request-end", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "request-end", stderr)
 }
 
 // gateLandedRequest is design.md's Request-end guard, run in-process before
@@ -193,8 +190,7 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 // check-visual-trigger matches base..commit's files -- that same run
 // carrying a metrics.screenshot that
 // names a file modified between the run's begin and end; no duration is
-// evidence. A store that cannot be reached
-// skips the stage-run read, with one ⚠ line. 0 passes; 1
+// evidence. 0 passes; 1
 // refuses with one line naming the failed check.
 func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey string, n int, commit, base string, stderr io.Writer, getenv func(string) string) int {
 	refuse := func(format string, a ...any) int {
@@ -266,8 +262,7 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 
 	verify, err := latestRequestRun(ctx, f, projectKey, n, "flow.verify")
 	if errors.Is(err, client.ErrUnavailable) && !errors.Is(err, client.ErrDaemonAnswered) {
-		fmt.Fprintf(stderr, "⚠ flow: store unreachable — skipped request %d's verify read; the git checks passed\n", n)
-		return 0
+		return storeUnreachable(stderr, err)
 	}
 	if err != nil {
 		return refuse("read request %d's verify runs: %v", n, err)

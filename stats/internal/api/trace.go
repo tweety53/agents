@@ -17,7 +17,7 @@ type TraceStore interface {
 }
 
 // WithTrace registers GET /api/v1/stats/trace?project=P&change=C against
-// s: the timed rows `flow stats trace` turns into a Chrome trace.
+// s: the timed rows of one change.
 func WithTrace(s TraceStore) Option {
 	return func(o *serverOptions) { o.trace = s }
 }

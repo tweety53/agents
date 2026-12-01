@@ -18,7 +18,7 @@ var ErrConfidenceEstimateInvalid = errors.New("store: invalid confidence estimat
 var confidenceTag = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // validateConfidenceEstimate is the boundary: a score of 1-100; below 100 non-blank gaps and kebab-case tags,
-// both or neither (neither when the gap judge of `flow confidence record` dropped every gap), at 100 neither (it
+// both or neither (neither when a gap judge dropped every gap), at 100 neither (it
 // has nothing to close); a
 // plan row with a disposition and no task, an implement row with a task and
 // no disposition.

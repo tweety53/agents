@@ -191,8 +191,7 @@ that migration were never stored. The stats SPA's
 
 ## Bottlenecks
 
-`flow stats bottlenecks [-last N] [-project key] [-json]` reads
-`GET /api/v1/stats/bottlenecks?last=N[&project=]` and ranks where the last N changes (default 20,
+`GET /api/v1/stats/bottlenecks?last=N[&project=]` ranks where the last N changes (default 20,
 ordered by their latest stage run) spent wall-clock time, from rows already recorded: ended
 `stage_runs` by stage key, ended `dispatches` by role and by `dispatch_class(role)`, `guard_runs` by
 guard (claimed by worktree as the per-run page claims them) — a run's work, `duration_ms` less
@@ -211,31 +210,17 @@ each run counts its one session's transcript once, so overlapping runs each coun
 share, as their durations do on the `stage` rows) — as `llm` and `human` by those names and `tool`
 by tool. A stage run or dispatch with outcome `aborted` adds to no dimension — not its stage,
 role or time split — and the response's `abortedRows`/`abortedMs` count what was left out, printed
-as one line after the wall clock; the wall clock still spans them. Each
-dimension prints its top 10 — name, runs, total, share of the changes' summed wall clock (first
-stage-run start to last end), p50, p95 — then one line of the top 5 time sinks across dimensions,
-role class left out. Dimensions overlap, so shares do not add up across them. Ranking only; no UI.
+beside the wall clock; the wall clock still spans them. Each dimension reports name, runs, total,
+share of the changes' summed wall clock (first stage-run start to last end), p50 and p95.
+Dimensions overlap, so shares do not add up across them. Ranking only; no UI; the `flow stats`
+CLI that printed it is removed.
 
 ## Trace
 
-`flow stats trace [-project key] [-no-transcripts] [-o file] <change>` prints one change as
-[Chrome Trace Event Format](https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU)
-JSON, one event per line, from `GET /api/v1/stats/trace?project=P&change=C`: the change's
-`stage_runs`, `requests`, `dispatches`, `guard_runs` (claimed by worktree, as **Bottlenecks** claims
-them) and `verify_runs` (a guard or verify run starts at its recorded end less its duration). The
-change is one process (`process_name` `<project>/<change>`); its threads are lanes, top to bottom —
-`request`, `stage`, one per dispatch named `<role> <dispatch key>` (`#<seq>` without a key), that
-dispatch's `<lane> tools`, `guard`, `guard wait` (a guard run that waited, from its start for the
-length of its `wait_ms`), `guard bootstrap` (ending at the run's start), `verify` — each named by `thread_name` and ordered by
-`thread_sort_index`. Every row is a complete event (`"ph":"X"`, `ts`/`dur` in microseconds from the
-change's first row, its start in `otherData.t0`); a row overlapping the previous one in its lane
-spills into `<lane> (2)`, … A row still open ends at the trace's last instant with `"open": true` in
-its args. Tool calls come from each dispatch's own subagent transcript, found as the harvester finds
-it (`~/.claude/projects/*/*/subagents/agent-<id>.jsonl`, `FLOW_TRANSCRIPTS_DIR` overriding the root):
-one span per `tool_use` to its `tool_result`, named by tool and a short form of its input (`Bash: go
-test ./...`; its args carry that input in full, every line, as `command`), kept inside its dispatch — a call started outside it is dropped, one running past its
-end cut there; `-no-transcripts` leaves the tool spans out. Every stage run and dispatch row carries
-the time split flowd stored for it: its args carry `llmMs`, `toolMs` (`toolMsBy` per tool, Bash by
+`GET /api/v1/stats/trace?project=P&change=C` returns one change's `stage_runs`, `requests`,
+`dispatches`, `guard_runs` (claimed by worktree, as **Bottlenecks** claims them) and `verify_runs`
+(the `flow stats trace` CLI that rendered it as Chrome trace JSON is removed). Every stage run and dispatch row carries
+the time split flowd stored for it: `llmMs`, `toolMs` (`toolMsBy` per tool, Bash by
 command word) and `humanMs`. The rule (`harvest.TimeSplit`): each gap between two consecutive
 timestamped transcript lines belongs to the line that ends it — an assistant line ends LLM time, and
 so does a compaction summary (`isCompactSummary`) for its `compact_boundary`'s `durationMs`, the idle
@@ -260,20 +245,10 @@ An ended dispatch gets its agent transcript's split at once; an ended stage run 
 has a line at or past its end, or 15 minutes after it. Each row is computed once; a retime or
 restamp of either instant clears it for the next tick to recompute. An open row has no split.
 
-To look at it, write it to a file and drop that file on <https://ui.perfetto.dev> (or load it in
-`chrome://tracing`):
-
-```bash
-flow stats trace -o /tmp/trace.json kan-1167-dispatch-recording-guard
-```
-
 ## Confidence estimates
 
-`flow confidence record` files a below-100% estimate with its gaps and tags (`flow confidence tags`
-lists those in use). Before filing, the `pair-judge` role's pair judges each gap: one that names no
-missing pipeline capability or process step is dropped and printed with the judge's reason, and an
-estimate with no gap left is kept with its score and no gap or tag, shown on the run page and outside
-To review. A judge that cannot answer keeps every gap, with a warning. flowd serves them on `/api/v1/confidence/{project}/{change}`,
+Nothing files estimates any more: the `flow confidence` CLI and the implementer's filing step are
+removed. Estimates filed before that stay readable; flowd serves them on `/api/v1/confidence/{project}/{change}`,
 `/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's **Confidence** view
 approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
 
@@ -283,14 +258,10 @@ The daemon can perform the pipeline's Jira status transitions itself: the
 four-position forward-only table (To Do, In Progress, In Review, Done) with
 retries against a transient Atlassian outage, so a landing run is not
 stranded by one failing call. The mechanism lives in
-`internal/jira`; flowd serves it at `POST /api/v1/jira/transition`, and the
-`flow` CLI drives it:
+`internal/jira`; flowd serves it at `POST /api/v1/jira/transition` (the `flow jira` CLI that drove
+it is removed).
 
-```bash
-flow jira transition KAN-571 "In Review"
-```
-
-`<target>` is a position name in any of its usual spellings — `In Review`
+The target is a position name in any of its usual spellings — `In Review`
 and `Code Review` resolve alike. An issue already at or past the target is
 a success reported as `already <status> (no transition)`; nothing ever
 moves backward, and a status matching no position is refused with its name
@@ -338,12 +309,12 @@ the cache-creation split reaches the metrics bag in the first place.
 A dispatch is priced at the rate of the model its transcript says served
 it (`signals.served_models`, the key with the most turns), never the alias
 it was given. To price stage runs harvested before a pricing change again,
-run `flow pricing reprice -since <YYYY-MM-DD>`: it prints how many runs
+`POST /api/v1/pricing/reprice` with `{"since": "<YYYY-MM-DD>"}`: it answers how many runs
 priced and how many were skipped for want of tokens or a rate.
 
 Each dispatch row is also priced at its served model's rate in effect at
 its start, set on its own `metrics.cost_usd` and repriced by
-`flow pricing reprice`. Readers show it as a breakdown only, never added to
+the same endpoint. Readers show it as a breakdown only, never added to
 a stage total, since the stage run's `models.<m>` already holds those
 tokens.
 
@@ -396,9 +367,9 @@ minutes after it should have flushed, across every change. On Claude Code `sessi
 `CLAUDE_CODE_SESSION_ID` and is present before the first harvest
 cycle; only `metrics` waits on the harvester.
 
-A dispatch row begun late is corrected with `flow record dispatch retime`, which requires
-`-reason`; the row's first original instants are kept in its `retimed` column across later
-retimes, beside the latest reason. There is no `flowd` verb for it.
+A dispatch row begun late is corrected through flowd's `POST
+/api/v1/records/{project}/{change}/dispatches/retime`, which requires a reason; the row's first
+original instants are kept in its `retimed` column across later retimes, beside the latest reason.
 
 ## Running the daemon at login
 
@@ -441,9 +412,8 @@ launchctl unload ~/Library/LaunchAgents/com.tweety53.flowd.plist
 ```
 
 Unloading stops the daemon without removing the binary or the Postgres
-stack; every `flow` CLI call falls back to the on-disk journal while it
-is down, per the never-block guarantee, and replays automatically the
-next time the daemon starts.
+stack; every `flow` CLI call that needs the store exits 1 with one
+`⛔ flow: flowd unreachable` line while it is down, recording nothing.
 
 To update the binary after pulling new code, rebuild it with the same two
 commands from step 2 above, then either `launchctl kickstart -k` the

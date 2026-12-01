@@ -15,10 +15,6 @@ whose fix would change a design decision comes back to you as a question, and on
 stands is written into the design's risks as accepted, with the reason. A plan changed this way is
 re-decided once, never reviewed a second time.
 
-Each implementer files a confidence estimate — 1–100%, and what would move it to 100% —
-for its own tasks before its first edit and continues without asking. The **Confidence**
-view of the dashboard lists every filed estimate by tag.
-
 Canonical: [`skills/flow/plan-check-prompt.md`](../skills/flow/plan-check-prompt.md); the triage of
 the report is **4. Plan check** in [`skills/flow/plan.md`](../skills/flow/plan.md).
 

@@ -125,7 +125,6 @@ case "$1 $2" in
   "record decisions") echo '[]' ;;
   "record passes") echo '[{"id":1,"round":0,"note":"roster: full"}]' ;;
   "change save") echo "$*" >>"$W/saves.log"; [ -f "$W/fail-save" ] && { echo "missing: tasks.md"; exit 1; }; : ;;
-  "workspace-id "*) echo demo-id ;;
   *) : ;;
 esac
 `

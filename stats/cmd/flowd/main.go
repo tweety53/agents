@@ -36,7 +36,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/modelpolicy/embedded"
 	"github.com/tweety53/agents/stats/internal/pidfile"
-	"github.com/tweety53/agents/stats/internal/reconcile"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 	"github.com/tweety53/agents/stats/internal/sweep"
@@ -54,26 +53,17 @@ var roleCostsSince = time.Date(2026, 11, 20, 15, 15, 0, 0, time.UTC)
 const shutdownGrace = 15 * time.Second
 
 // harvestInterval is how often the transcript watcher scans
-// ~/.claude/projects (or FLOW_TRANSCRIPTS_DIR) for new bytes. Like
-// reconnectPingInterval below, this is off the pipeline's hot path --
+// ~/.claude/projects (or FLOW_TRANSCRIPTS_DIR) for new bytes. This is
+// off the pipeline's hot path --
 // nothing a CLI command does waits on it -- so it favors a short enough
 // interval that token figures show up in the statistics views soon after
 // a stage runs, without polling the filesystem tree aggressively enough
 // to matter.
 const harvestInterval = 5 * time.Second
 
-// reconnectPingInterval is how often Reconciler.Watch pings the store and,
-// on every ping that succeeds, replays the journal -- the replay beyond the
-// one this daemon already runs once at startup. It is not on the pipeline's
-// own hot path (nothing here blocks a CLI request), so it favors an interval
-// short enough that an outage's journal entries land in the store soon
-// after the database or the daemon's HTTP surface comes back, without
-// polling aggressively enough to matter against a local Postgres instance.
-const reconnectPingInterval = 10 * time.Second
-
 // sweepInterval is how often the abandoned-stage sweeper scans for stage
 // runs whose session has gone silent. Off the pipeline's hot path, like
-// harvestInterval and reconnectPingInterval above, so it favors an
+// harvestInterval above, so it favors an
 // interval short enough that an abandoned stage shows up in the
 // rework-rate view soon after its timeout elapses, without adding
 // meaningful load to a local Postgres instance.
@@ -280,8 +270,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	// Task 23: publish the real pricing rates before anything might call
-	// Price -- the reconciler's replay and the watcher's own harvest loop
-	// both start below, and either could touch a stage run whose cost
+	// Price -- the watcher's harvest loop starts below, and it could touch a stage run whose cost
 	// depends on these rows already existing. SeedPricing's ON CONFLICT
 	// upsert (store.Store.PutPricing) makes this a no-op on every
 	// subsequent startup, so seeding unconditionally on every run is
@@ -346,24 +335,9 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	// Task 6: replay the write-ahead journal now, at startup -- store.Open
-	// above has already confirmed connectivity via its own ping, so this
-	// is exactly the "at startup" half of design.md's "Availability and
-	// reconciliation". The "on reconnect" half is Watch, started below, which
-	// replays on every healthy ping.
-	// A workspace daemon skips both halves: the journal is shared, and an
-	// entry replayed into its throwaway database leaves the journal and is
-	// dropped with that database at cleanup (KAN-913).
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
-	if replaysSharedJournal(cfg.DSN) {
-		reconciler := reconcile.New(st, st, st, fallback.StateRoot(os.Getenv), logger)
-		reconciler.AgentEnd = agentEnd
-		startupResult, startupErr := reconciler.Run(ctx)
-		logReconcileResult(logger, "startup", startupResult, startupErr)
-		go reconciler.Watch(watchCtx, st.Ping, reconnectPingInterval, func(result reconcile.Result, err error) {
-			logReconcileResult(logger, "watch", result, err)
-		})
+	if isDevWorkspaceDB(cfg.DSN) {
 		// The hook-runs and guard-runs files lie under the same shared
 		// state root: only the dev workspace's daemon collects them.
 		go runIngest(watchCtx, "hook-runs", records.HookRunsPath(os.Getenv), func(ctx context.Context, path string) error {
@@ -372,8 +346,6 @@ func run(logger *slog.Logger) error {
 		go runIngest(watchCtx, "guard-runs", records.GuardRunsPath(os.Getenv), func(ctx context.Context, path string) error {
 			return ingestGuardRuns(ctx, path, st.RecordGuardRuns)
 		}, harvestInterval, logger)
-	} else {
-		logger.Info("flowd journal replay skipped: not the dev workspace's flow database")
 	}
 
 	// Task 9: harvest session transcripts and attribute their usage to
@@ -620,11 +592,11 @@ var (
 	_ harvest.Deps = (*store.Store)(nil)
 )
 
-// replaysSharedJournal reports whether dsn names the dev workspace's own
-// `flow` database, the one store the shared journal under
-// fallback.StateRoot(os.Getenv) is replayed into. A workspace database
-// (flow_<id>, .flow/project.md's ## workspace isolation) never is.
-func replaysSharedJournal(dsn string) bool {
+// isDevWorkspaceDB reports whether dsn names the dev workspace's own
+// `flow` database, the one store the shared hook-runs and guard-runs files
+// under fallback.StateRoot(os.Getenv) are ingested into. A workspace
+// database (flow_<id>, .flow/project.md's ## workspace isolation) never is.
+func isDevWorkspaceDB(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && u.Path == "/flow"
 }
@@ -637,23 +609,6 @@ func replaysSharedJournal(dsn string) bool {
 func seedsWorkspaceProject(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && strings.HasPrefix(u.Path, "/flow_") && !strings.HasSuffix(u.Path, "_uitest")
-}
-
-// logReconcileResult reports one Reconciler.Run outcome. A replay failure
-// is deliberately not fatal to the daemon -- reconcile.Reconciler.Run
-// already leaves anything it could not resolve safely in the journal for
-// the next trigger (startup, a Watch tick, or `flow journal flush`) to pick
-// up, so logging and continuing is correct here, not a swallowed error.
-func logReconcileResult(logger *slog.Logger, trigger string, result reconcile.Result, err error) {
-	if err != nil {
-		logger.Error("flowd journal replay failed", "trigger", trigger, "error", err,
-			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused, "setAside", result.SetAside)
-		return
-	}
-	if result.Applied > 0 || result.Refused > 0 || result.SetAside > 0 {
-		logger.Info("flowd journal replay", "trigger", trigger,
-			"journals", result.Journals, "applied", result.Applied, "refused", result.Refused, "setAside", result.SetAside)
-	}
 }
 
 // originRemote is the daemon working directory's `git remote get-url

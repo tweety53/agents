@@ -43,7 +43,7 @@
     names the departure.
 
     **Open gaps:** read `## Open gaps` of each `implementer-report-*.md` present in [DIFF_PATH]'s
-    directory (list with `find`; there may be none). Each gap that **CONFIDENCE ONCE GREEN** (`skills/flow/implementer-brief.md`) says
+    directory (list with `find`; there may be none). Each gap that **OPEN GAPS ONCE GREEN** (`skills/flow/implementer-brief.md`) says
     is never a gap is an Important finding.
 
     **Soundness:** review it as a senior engineer would. The bar this project holds that a

@@ -111,8 +111,8 @@ func (e testEnv) stateRoot() string { return e["FLOW_STATE_DIR"] }
 // newTestEnv is a test environment whose FLOW_STATE_DIR is a fresh temp
 // directory, so the test never touches the real state tree or another
 // test's. FLOW_RECORDS_ADDR and FLOW_ADDR are pinned empty (read as unset):
-// a worktree's environment exports them, and get's process fallback would
-// otherwise leak that export into every test -- a test that wants one sets it.
+// a worktree's environment exports them, and get's process-environment read
+// would otherwise leak that export into every test -- a test that wants one sets it.
 func newTestEnv(t *testing.T) testEnv {
 	t.Helper()
 	return testEnv{"FLOW_STATE_DIR": t.TempDir(), "FLOW_RECORDS_ADDR": "", "FLOW_ADDR": "", "CLAUDE_CODE_SESSION_ID": "", "FLOW_CALLER_AGENT": ""}
@@ -153,9 +153,8 @@ func genuineDaemon(handler http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// countWarningLines counts non-empty lines in s. The exit-0 fallback
-// guarantee requires exactly one -- not zero (silently swallowed), not a
-// stack trace's worth.
+// countLines counts non-empty lines in s: a loud failure is exactly one
+// line -- not zero (silently swallowed), not a stack trace's worth.
 func countLines(s string) int {
 	s = strings.TrimRight(s, "\n")
 	if s == "" {
@@ -164,103 +163,13 @@ func countLines(s string) int {
 	return len(strings.Split(s, "\n"))
 }
 
-// --- state set: the fallback / never-block guarantee, one failure mode at a time ---
+// --- state set: a dead flowd fails loudly ---
 
-func TestStateSetFallsBackOnDeadPort(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (dead port must never block); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-}
-
-func TestStateSetFallsBackOnTimeout(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(300 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "20ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a slow daemon must never block); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-}
-
-func TestStateSetFallsBackOnNon2xxThatIsNotRefusal(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a 500 is not a refusal); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-}
-
-func TestStateSetFallsBackOnMalformedResponse(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`this is not json`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a malformed response must fall back); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-}
-
-func TestStateSetFallbackExitsZero(t *testing.T) {
+// TestStateSetFailsLoudlyWhenStoreUnreachable pins the one outcome an
+// unreachable store has: exit 1, exactly one ⛔ line naming flowd, and
+// nothing written under the state root.
+// smoke: core — flow state set against a dead flowd fails loudly
+func TestStateSetFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
@@ -268,59 +177,16 @@ func TestStateSetFallbackExitsZero(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),
 		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
+		env.get, strings.NewReader(`{"state":"STARTED"}`), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want exactly 0", code)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1; stderr:\n%s", code, stderr.String())
 	}
-}
-
-// smoke: core — the state write's fallback to the state file and the journal
-func TestStateSetFallbackWritesStateFileAndJournalEntry(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	// No updatedAt on the way in: the CLI owns that field and stamps it
-	// itself (stampUpdatedAt), so what the fallback records is the body
-	// the CLI actually wrote, not the caller's bytes verbatim.
-	body := `{"state":"IN_PROGRESS","updatedBy":"/flow"}`
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(body),
-		&stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0", code)
+	if countLines(stderr.String()) != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") {
+		t.Errorf("stderr = %q, want exactly the flowd-unreachable line", stderr.String())
 	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-
-	stateBody, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadStateFile: %v", err)
-	}
-	want := []byte(`{"state":"IN_PROGRESS","updatedBy":"/flow","updatedAt":"` + updatedAtOf(t, stateBody) + `"}`)
-	if !jsonEqual(t, stateBody, want) {
-		t.Errorf("on-disk state file = %s, want %s", stateBody, want)
-	}
-
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("len(journal entries) = %d, want 1", len(entries))
-	}
-	if !jsonEqual(t, entries[0].Body, want) {
-		t.Errorf("journal entry body = %s, want %s", entries[0].Body, want)
-	}
-	if entries[0].Project != projectKey || entries[0].Name != "kan-16" {
-		t.Errorf("journal entry identity = %s/%s, want %s/kan-16", entries[0].Project, entries[0].Name, projectKey)
+	if entries, err := os.ReadDir(env.stateRoot()); err != nil || len(entries) != 0 {
+		t.Errorf("state root holds %d entries (err %v), want nothing written", len(entries), err)
 	}
 }
 
@@ -329,10 +195,8 @@ func TestStateSetFallbackWritesStateFileAndJournalEntry(t *testing.T) {
 // TestStateSetRejectsNullBody reproduces F4: a bare JSON `null` satisfies
 // json.Valid, previously reached withMainCheckoutPath, and panicked
 // assigning into the nil map that null decodes into. The panic was
-// recovered (never-block held, exit 0), but the literal `null` was then
-// written to both the state file and the journal as if it were a real
-// record. It must instead be rejected before either write, as a usage
-// error -- neither the state file nor the journal may exist afterward.
+// recovered, but the literal `null` was then written as if it were a real
+// record. It must instead be rejected as a usage error.
 func TestStateSetRejectsNullBody(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -346,21 +210,6 @@ func TestStateSetRejectsNullBody(t *testing.T) {
 
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2 (a null body is a usage error); stderr:\n%s", code, stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if _, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")); err == nil {
-		t.Error("a null body was written to the state file -- it must be rejected before either write")
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("journal has %d entries, want 0 -- a null body must never be journaled", len(entries))
 	}
 }
 
@@ -408,78 +257,12 @@ func TestMonotonicRefusalIsNotAFallback(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("exit code = 0, want non-zero: a refusal is not a fallback trigger, it is the store correctly answering \"no\"")
 	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if _, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")); err == nil {
-		t.Error("state file was written on a refusal -- a refusal must not take the fallback path")
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("journal has %d entries, want 0 -- a refusal must not be journaled", len(entries))
-	}
 	if strings.Contains(stderr.String(), "unreachable") {
 		t.Errorf("stderr reports the refusal as unreachable, which conflates the two: %s", stderr.String())
 	}
 }
 
 // --- state set: F1 -- a look-alike 409 from a non-daemon server must fall back ---
-
-// TestStateSetTreatsForeignServer409AsFallback is the CLI-level
-// reproduction of F1: pointing `-addr` at a bare server that answers every
-// PUT with 409 -- no flowd behind it, no DaemonHeader on the response --
-// previously made the CLI trust it as a genuine monotonic refusal and
-// exit 1, stopping the pipeline with no store involved at all. It must
-// instead take the fallback path: state file and journal written, exactly
-// one warning line, exit 0.
-func TestStateSetTreatsForeignServer409AsFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A bare foreign server: no Flow-Daemon header, ever -- the
-		// generic shape of "something is listening on this port, and it
-		// happens to answer 409" that F1 was found against.
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`Conflict`))
-	}))
-	defer srv.Close()
-
-	body := `{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(body),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a look-alike 409 must fall back, not block); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if _, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")); err != nil {
-		t.Errorf("state file was not written on the fallback path: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Errorf("journal has %d entries, want 1 -- a look-alike 409 must be journaled like any other unreachable-store write", len(entries))
-	}
-}
 
 // --- state set: succeeds against a real running fake store ---
 
@@ -524,17 +307,6 @@ func TestStateSetSucceedsAgainstReachableStore(t *testing.T) {
 	}
 	if got["state"] != "IN_PROGRESS" {
 		t.Errorf("request body state = %v, want IN_PROGRESS", got["state"])
-	}
-
-	// The successful path must not also write the fallback -- the store
-	// accepted the write, so there is nothing to fall back to and no
-	// journal entry to retire.
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if _, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")); err == nil {
-		t.Error("state file was written on a successful store write -- the fallback path must be untouched")
 	}
 }
 
@@ -604,68 +376,6 @@ func TestStateSetStampsUpdatedAtOverBodyValue(t *testing.T) {
 	}
 	if at.Before(before) {
 		t.Errorf("stamped updatedAt = %s, want an instant read during this run (at or after %s)", at, before)
-	}
-}
-
-// TestStateSetStampsSameInstantIntoRequestAndJournal pins that one read of
-// the clock reaches every destination a single `state set` writes to. The
-// fake store captures the request body and only then answers 500, so the
-// same invocation goes on to take the fallback path and write both the
-// on-disk state file and the journal entry -- the one arrangement in
-// which all three destinations are produced by a single run. A journal
-// entry carrying a different instant from the request it retries would be
-// replayed under the wrong clock read, and could lose to the very write it
-// was recorded behind.
-func TestStateSetStampsSameInstantIntoRequestAndJournal(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2020-01-01T00:00:00Z"}`),
-		&stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a 500 is not a refusal); stderr:\n%s", code, stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	stateBody, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadStateFile: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("len(journal entries) = %d, want 1", len(entries))
-	}
-
-	request := updatedAtOf(t, gotBody)
-	if request == "2020-01-01T00:00:00Z" {
-		t.Fatalf("updatedAt = %s -- the caller's value must not survive into any destination", request)
-	}
-	if onDisk := updatedAtOf(t, stateBody); onDisk != request {
-		t.Errorf("state file updatedAt = %s, request updatedAt = %s -- one write must carry one instant", onDisk, request)
-	}
-	if journalled := updatedAtOf(t, entries[0].Body); journalled != request {
-		t.Errorf("journal entry updatedAt = %s, request updatedAt = %s -- a replay must reissue the instant its write happened at", journalled, request)
 	}
 }
 
@@ -843,100 +553,9 @@ func TestStateSetRefusalWritesNoFallback(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2: an unreachable store does not turn a caller mistake into a fallback; stderr:\n%s", code, stderr.String())
 	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if _, err := fallback.ReadStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")); err == nil {
-		t.Error("a malformed merge base reached the state file -- the refusal must write nothing")
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("journal has %d entries, want 0 -- a malformed merge base must never be journaled", len(entries))
-	}
 }
 
 // --- state get: falls back and says so ---
-
-func TestStateGetFallsBackAndSaysSo(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	diskBody := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16"), diskBody); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a get must never block either); stderr:\n%s", code, stderr.String())
-	}
-	if !jsonEqual(t, stdout.Bytes(), diskBody) {
-		t.Errorf("stdout = %s, want the on-disk record %s", stdout.Bytes(), diskBody)
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-	if !strings.Contains(strings.ToLower(stderr.String()), "fallback") && !strings.Contains(strings.ToLower(stderr.String()), "unreachable") {
-		t.Errorf("stderr does not say the value came from the fallback: %q", stderr.String())
-	}
-}
-
-// TestStateGetTreatsForeignServer404AsFallback is the CLI-level
-// reproduction of F1 on the read path: pointing `-addr` at a bare server
-// that answers every GET with 404 -- no flowd behind it -- previously
-// made the CLI report "no such change" and exit 1, skipping the on-disk
-// fallback read entirely even with a valid local record present. It must
-// instead take the fallback path and return the on-disk record.
-func TestStateGetTreatsForeignServer404AsFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	diskBody := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16"), diskBody); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A bare foreign server: no Flow-Daemon header, ever.
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`Not Found`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a look-alike 404 must fall back, not block); stderr:\n%s", code, stderr.String())
-	}
-	if !jsonEqual(t, stdout.Bytes(), diskBody) {
-		t.Errorf("stdout = %s, want the on-disk record %s (the fallback read, skipped by the pre-F1 bug)", stdout.Bytes(), diskBody)
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-}
 
 // smoke: core — flow state get against a reachable store
 func TestStateGetSucceedsAgainstReachableStore(t *testing.T) {
@@ -1179,49 +798,6 @@ func TestStateGetNoPrefixMatchIsOrdinaryMiss(t *testing.T) {
 	}
 }
 
-func TestStateGetPrefixRetryNeverReadsFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	// A fallback file for the full slugged name exists on disk, but the
-	// exact-name GET is a genuine 404 (ErrNotFound, not ErrUnavailable)
-	// and the board listing this retry needs fails -- the retry must not
-	// substitute the fallback directory for a live board, per its own
-	// doc comment: a degraded, partial candidate set is worse than the
-	// plain miss it would otherwise replace. The result is the ordinary
-	// miss, never the fallback file's contents.
-	diskBody := []byte(`{"state":"STARTED","updatedAt":"2026-09-19T20:22:00Z"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-574-step-1-frontend-calendar-marks"), diskBody); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/api/v1/stats/state-board") {
-			w.WriteHeader(http.StatusInternalServerError) // board listing fails
-			return
-		}
-		w.WriteHeader(http.StatusNotFound) // exact-name GET: a genuine miss
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1 (a failed board retry falls through to the ordinary miss, never the fallback file); stdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty -- the prefix retry must not substitute the on-disk fallback record for a live board it could not read", stdout.String())
-	}
-}
-
 // --- state list ---
 //
 // `state list` is F1's fix: skills/flow-status/SKILL.md and
@@ -1231,19 +807,14 @@ func TestStateGetPrefixRetryNeverReadsFallback(t *testing.T) {
 // ErrUnavailable classification and the request timeout the CLI's other
 // state commands already have (see internal/client's own ListStateBoard
 // tests for the header-mutation proof at the client layer). These tests
-// cover the CLI layer on top of that: the never-block guarantee, the
-// distinct fallback source and completeness reported to the caller, and
-// that an unreadable fallback file is named rather than dropped.
+// cover the CLI layer on top of that.
 
 type stateListOutputForTest struct {
-	Source   string `json:"source"`
-	Complete bool   `json:"complete"`
-	Records  []struct {
-		Name       string `json:"name"`
-		State      string `json:"state"`
-		UpdatedAt  string `json:"updatedAt"`
-		UpdatedBy  string `json:"updatedBy"`
-		Unreadable bool   `json:"unreadable"`
+	Records []struct {
+		Name      string `json:"name"`
+		State     string `json:"state"`
+		UpdatedAt string `json:"updatedAt"`
+		UpdatedBy string `json:"updatedBy"`
 	} `json:"records"`
 }
 
@@ -1281,74 +852,8 @@ func TestStateListSucceedsAgainstReachableStore(t *testing.T) {
 		t.Errorf("stderr = %q, want empty when the store answers cleanly", stderr.String())
 	}
 	out := decodeStateListOutput(t, stdout.Bytes())
-	if out.Source != "store" {
-		t.Errorf("source = %q, want %q", out.Source, "store")
-	}
-	if !out.Complete {
-		t.Errorf("complete = false, want true when the store answered")
-	}
 	if len(out.Records) != 1 || out.Records[0].Name != "kan-1" || out.Records[0].State != "STARTED" {
 		t.Errorf("records = %+v", out.Records)
-	}
-}
-
-func TestStateListFallbackExitsZeroAndWarnsOnce(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a dead port must never block); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-	out := decodeStateListOutput(t, stdout.Bytes())
-	if out.Source != "fallback" {
-		t.Errorf("source = %q, want %q", out.Source, "fallback")
-	}
-	if out.Complete {
-		t.Errorf("complete = true, want false when the store could not be reached -- the fallback directory is never a full list")
-	}
-}
-
-func TestStateListFallbackReportsLocalRecords(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	seeded := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z","updatedBy":"/flow"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-9"), seeded); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateListOutput(t, stdout.Bytes())
-	if out.Source != "fallback" || out.Complete {
-		t.Fatalf("source/complete = %q/%v, want fallback/false", out.Source, out.Complete)
-	}
-	if len(out.Records) != 1 {
-		t.Fatalf("records = %+v, want exactly one", out.Records)
-	}
-	r := out.Records[0]
-	if r.Name != "kan-9" || r.State != "IN_PROGRESS" || r.UpdatedBy != "/flow" || r.Unreadable {
-		t.Errorf("records[0] = %+v", r)
 	}
 }
 
@@ -1356,13 +861,10 @@ func TestStateListFallbackReportsLocalRecords(t *testing.T) {
 
 // stateResolveOutputForTest mirrors stateResolveOutput's JSON shape.
 type stateResolveOutputForTest struct {
-	Source     string `json:"source"`
-	Complete   bool   `json:"complete"`
 	Candidates []struct {
 		Name  string `json:"name"`
 		State string `json:"state"`
 	} `json:"candidates"`
-	Unreadable []string `json:"unreadable"`
 }
 
 func decodeStateResolveOutput(t *testing.T, raw []byte) stateResolveOutputForTest {
@@ -1434,102 +936,12 @@ func TestStateResolveStoreDropsFinished(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 	out := decodeStateResolveOutput(t, stdout.Bytes())
-	if out.Source != "store" || !out.Complete {
-		t.Fatalf("source/complete = %q/%v, want store/true", out.Source, out.Complete)
-	}
 	names := candidateNames(out)
 	if !containsName(names, "kan-1") {
 		t.Errorf("candidates = %v, want kan-1 present", names)
 	}
 	if containsName(names, "kan-2") {
 		t.Errorf("candidates = %v, want kan-2 (FINISHED) dropped", names)
-	}
-}
-
-func TestStateResolveFallbackUnionsChangesDir(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	changesDirFixture(t, repo)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	seeded := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z","updatedBy":"/flow"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-9"), seeded); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "resolve", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateResolveOutput(t, stdout.Bytes())
-	if out.Source != "fallback" || out.Complete {
-		t.Fatalf("source/complete = %q/%v, want fallback/false", out.Source, out.Complete)
-	}
-	names := candidateNames(out)
-	for _, want := range []string{"kan-a", "kan-9"} {
-		if !containsName(names, want) {
-			t.Errorf("candidates = %v, want %q present", names, want)
-		}
-	}
-	for _, unwanted := range []string{"other", "kan-z"} {
-		if containsName(names, unwanted) {
-			t.Errorf("candidates = %v, want %q (no change directory in its own worktree) absent", names, unwanted)
-		}
-	}
-}
-
-// TestStateResolveFallbackDropsLanded pins the fallback's one removal: a
-// FINISHED record no worktree's change directory holds is a landed change
-// -- cleanup removed its worktree -- and leaves the candidate list.
-func TestStateResolveFallbackDropsLanded(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	changesDirFixture(t, repo)
-	seedFallbackRecord(t, repo, "kan-c", "FINISHED", env)
-
-	names := candidateNames(resolveFallback(t, repo, env))
-	if containsName(names, "kan-c") {
-		t.Errorf("candidates = %v, want kan-c (FINISHED, no live directory) dropped", names)
-	}
-	if !containsName(names, "kan-a") {
-		t.Errorf("candidates = %v, want kan-a (live directory) present", names)
-	}
-}
-
-// TestStateResolveFallbackKeepsInProgressWithoutDir pins that a change
-// without a change directory is kept unless FINISHED: a change whose
-// worktree is not on this machine still waits, IN_PROGRESS, on its run.
-func TestStateResolveFallbackKeepsInProgressWithoutDir(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	changesDirFixture(t, repo)
-	seedFallbackRecord(t, repo, "kan-c", "IN_PROGRESS", env)
-
-	if names := candidateNames(resolveFallback(t, repo, env)); !containsName(names, "kan-c") {
-		t.Errorf("candidates = %v, want kan-c (IN_PROGRESS, no live directory) present", names)
-	}
-}
-
-// seedFallbackRecord writes change's fallback state record in state.
-func seedFallbackRecord(t *testing.T, repo, change, state string, env testEnv) {
-	t.Helper()
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	seeded := []byte(`{"state":"` + state + `","updatedAt":"2026-08-13T09:00:00Z","updatedBy":"/flow"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, change), seeded); err != nil {
-		t.Fatalf("seed state file: %v", err)
 	}
 }
 
@@ -1547,41 +959,6 @@ func resolveFallback(t *testing.T, repo string, env testEnv) stateResolveOutputF
 	return decodeStateResolveOutput(t, stdout.Bytes())
 }
 
-// TestStateResolveFallbackNamesUnreadable is state resolve's own version
-// of the never-rebuild-by-inference rule TestStateListFallbackReportsUnreadableFileByName
-// already covers for `state list`: an unparseable fallback file must
-// still be named in "unreadable", never silently dropped from the
-// candidate set.
-func TestStateResolveFallbackNamesUnreadable(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-corrupt"), []byte(`not json at all`)); err != nil {
-		t.Fatalf("seed corrupt state file: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "resolve", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateResolveOutput(t, stdout.Bytes())
-	if len(out.Unreadable) != 1 || out.Unreadable[0] != "kan-corrupt" {
-		t.Errorf("unreadable = %v, want exactly [kan-corrupt]", out.Unreadable)
-	}
-	if containsName(candidateNames(out), "kan-corrupt") {
-		t.Errorf("candidates = %v, want kan-corrupt absent (it belongs in unreadable, not candidates)", candidateNames(out))
-	}
-}
-
 func TestStateResolveTakesNoPositionalArguments(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -1594,79 +971,6 @@ func TestStateResolveTakesNoPositionalArguments(t *testing.T) {
 
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage error)", code)
-	}
-}
-
-// TestStateListFallbackReportsUnreadableFileByName is this command's own
-// version of the CLI-wide "an unreadable record is named, never rebuilt by
-// inference" rule (skills/flow-status/SKILL.md, skills/flow-contracts/
-// core.md): a fallback file that does not even parse as JSON must
-// still appear in the list, marked unreadable, rather than silently
-// vanish from an enumeration that is already degraded.
-func TestStateListFallbackReportsUnreadableFileByName(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-corrupt"), []byte(`not json at all`)); err != nil {
-		t.Fatalf("seed corrupt state file: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateListOutput(t, stdout.Bytes())
-	if len(out.Records) != 1 {
-		t.Fatalf("records = %+v, want exactly one (named, never silently omitted)", out.Records)
-	}
-	if out.Records[0].Name != "kan-corrupt" || !out.Records[0].Unreadable {
-		t.Errorf("records[0] = %+v, want name=kan-corrupt unreadable=true", out.Records[0])
-	}
-}
-
-// TestStateListTreatsForeignServerAsFallback is F1's CLI-level
-// reproduction for `state list`, parallel to
-// TestStateGetTreatsForeignServer404AsFallback: a bare look-alike server
-// with no flowd behind it, answering 200 with a plausible board body,
-// must still be treated as unreachable rather than trusted as a complete
-// list.
-func TestStateListTreatsForeignServerAsFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// No Flow-Daemon header -- not a real flowd.
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[{"name":"forged","state":"FINISHED"}]}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateListOutput(t, stdout.Bytes())
-	if out.Source != "fallback" {
-		t.Errorf("source = %q, want %q (a look-alike 200 must not be trusted)", out.Source, "fallback")
-	}
-	for _, r := range out.Records {
-		if r.Name == "forged" {
-			t.Errorf("the look-alike server's row leaked into the fallback list: %+v", r)
-		}
 	}
 }
 
@@ -1762,16 +1066,13 @@ func readAll(r *http.Request) ([]byte, error) {
 // --- state find: the cross-project record lookup ---
 
 type stateFindOutputForTest struct {
-	Source   string `json:"source"`
-	Complete bool   `json:"complete"`
-	Records  []struct {
+	Records []struct {
 		ProjectKey string          `json:"projectKey"`
 		Name       string          `json:"name"`
 		State      string          `json:"state"`
 		Worktrees  json.RawMessage `json:"worktrees"`
 		UpdatedAt  string          `json:"updatedAt"`
 		UpdatedBy  string          `json:"updatedBy"`
-		Unreadable bool            `json:"unreadable"`
 	} `json:"records"`
 }
 
@@ -1810,9 +1111,6 @@ func TestStateFindPrintsRecords(t *testing.T) {
 		t.Errorf("stderr = %q, want empty when the store answers cleanly", stderr.String())
 	}
 	out := decodeStateFindOutput(t, stdout.Bytes())
-	if out.Source != "store" || !out.Complete {
-		t.Errorf("source/complete = %q/%v, want store/true", out.Source, out.Complete)
-	}
 	if len(out.Records) != 2 {
 		t.Fatalf("records = %+v, want 2", out.Records)
 	}
@@ -1821,49 +1119,6 @@ func TestStateFindPrintsRecords(t *testing.T) {
 	}
 	if string(out.Records[0].Worktrees) == "" {
 		t.Errorf("records[0].Worktrees empty — the field the state-record resolution reads")
-	}
-}
-
-func TestStateFindFallsBackToDiskAcrossProjects(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	seeded := []byte(`{"state":"IN_PROGRESS","worktrees":{},"updatedAt":"2026-09-10T09:00:00Z","updatedBy":"/flow"}`)
-	for _, pk := range []string{projectKey, "other-project-12345678"} {
-		if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), pk, "kan-9"), seeded); err != nil {
-			t.Fatalf("seed state file for %s: %v", pk, err)
-		}
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "find", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-9"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a dead port must never block); stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateFindOutput(t, stdout.Bytes())
-	if out.Source != "fallback" || out.Complete {
-		t.Fatalf("source/complete = %q/%v, want fallback/false", out.Source, out.Complete)
-	}
-	if len(out.Records) != 2 {
-		t.Fatalf("records = %+v, want one per project directory holding the name", out.Records)
-	}
-	seen := map[string]bool{}
-	for _, r := range out.Records {
-		seen[r.ProjectKey] = true
-		if r.Name != "kan-9" || r.State != "IN_PROGRESS" {
-			t.Errorf("record = %+v", r)
-		}
-	}
-	if !seen[projectKey] || !seen["other-project-12345678"] {
-		t.Errorf("fallback scan missed a project: seen=%v", seen)
 	}
 }
 
@@ -2018,21 +1273,6 @@ func TestNoteAddrUsageNamesTheDecidingVariable(t *testing.T) {
 			t.Errorf("stderr = %q, want empty", stderr.String())
 		}
 	})
-}
-
-func TestRiderVerbsRegisterTheRunAddress(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["FLOW_ADDR"] = "http://127.0.0.1:4299"
-	env["FLOW_RECORDS_ADDR"] = "http://127.0.0.1:4173"
-
-	var f recordIdentityFlags
-	fset := flag.NewFlagSet("hazard", flag.ContinueOnError)
-	registerConnFlags(fset, &f, env.get)
-
-	if f.addr != "http://127.0.0.1:4299" {
-		t.Fatalf("rider -addr default = %q, want the run address %q", f.addr, "http://127.0.0.1:4299")
-	}
 }
 
 // --- state dir: the one resolvable place for the state directory ---
@@ -2279,41 +1519,6 @@ func TestStateAddWorktreePreservesPeersAndState(t *testing.T) {
 	}
 }
 
-func TestStateAddWorktreeFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	statePath := fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16")
-	if err := fallback.WriteStateFile(statePath, []byte(`{"state":"STARTED","updatedBy":"/flow","worktrees":{"/abs/peer":"`+awPeer+`"}}`)); err != nil {
-		t.Fatal(err)
-	}
-
-	code, _, stderr := awRun(t, deadPortAddr(t), repo, env, "kan-16", "/abs/wt", awSha)
-	if code != 0 {
-		t.Fatalf("code=%d stderr=%q", code, stderr)
-	}
-	if want := "⚠ flow: store unreachable — read local fallback\n⚠ flow: store unreachable — wrote local journal\n"; stderr != want {
-		t.Errorf("stderr = %q, want %q", stderr, want)
-	}
-	body, err := fallback.ReadStateFile(statePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := awDecode(t, body)
-	w := awWorktrees(t, m)
-	if string(m["state"]) != `"STARTED"` || len(w) != 2 || *w["/abs/peer"] != awPeer || *w["/abs/wt"] != awSha {
-		t.Errorf("fallback record = %s", body)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil || len(entries) != 1 || !jsonEqual(t, entries[0].Body, body) {
-		t.Errorf("journal = %v, err %v", entries, err)
-	}
-}
-
 func TestStateAddWorktreeRefusals(t *testing.T) {
 	t.Parallel()
 	synthetic := []byte(`{"state":"STARTED","updatedBy":"` + stages.SyntheticChangeUpdatedBy + `"}`)
@@ -2365,25 +1570,22 @@ func TestStateGetAcceptsFlagsAfterTheName(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
 	diskBody := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z"}`)
-	if err := fallback.WriteStateFile(fallback.StateFilePath(env.stateRoot(), projectKey, "kan-16"), diskBody); err != nil {
-		t.Fatalf("seed state file: %v", err)
-	}
+	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(diskBody)
+	}))
+	defer srv.Close()
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),
-		[]string{"state", "get", "kan-16", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
+		[]string{"state", "get", "kan-16", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 	if !jsonEqual(t, stdout.Bytes(), diskBody) {
-		t.Errorf("stdout = %s, want the on-disk record %s", stdout.Bytes(), diskBody)
+		t.Errorf("stdout = %s, want the stored record %s", stdout.Bytes(), diskBody)
 	}
 }
 
@@ -2401,7 +1603,7 @@ func TestStateResolvesTheRecordsAddress(t *testing.T) {
 	}))
 	defer srv.Close()
 	env["FLOW_RECORDS_ADDR"] = srv.URL
-	env["FLOW_ADDR"] = deadPortURL(t)
+	env["FLOW_ADDR"] = deadPortAddr(t)
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),

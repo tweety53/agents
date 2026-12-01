@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TraceSpan is one timed row of a change as `flow stats trace` draws it:
+// TraceSpan is one timed row of a change as the trace endpoint serves it:
 // Kind is request, stage, dispatch, guard or verify; Lane the track it
 // belongs on; End nil while the row is still open; Split a stage run's or
 // dispatch's stored time split (0115_time_splits.sql), nil where none is.

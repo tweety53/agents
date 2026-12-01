@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // flow-guard implement-change — the mechanical opening of /flow's implement
@@ -33,8 +34,7 @@ import (
 //  4. `check-base-behind` over the set: exit 1 runs `sync-base-behind` over
 //     it, whose non-zero exit is STOP: base-sync; exit 2 prints
 //     `BASE-BEHIND-UNKNOWN: …` and goes on.
-//  5. `flow workspace-id <name>`, printed as `WORKSPACE-ID: <id>`; a failed
-//     call is a warning on stderr.
+//  5. gitops.WorkspaceID(<name>), printed as `WORKSPACE-ID: <id>`.
 //  6. `spectre list --json`, this change's done and total, printed as
 //     `TASKS: <done>/<total>`: total 0, or no entry → STOP: no-plan; done ==
 //     total ends flow.implement `completed` and prints `NEXT: review-panel`;
@@ -111,11 +111,7 @@ func (c *ic) implementPrepare(args []string) error {
 		c.say("BASE-BEHIND-UNKNOWN: check-base-behind could not answer — name its stderr in the handoff")
 	}
 
-	if id, rc := c.capture(c.cmd(c.canon, "flow", "workspace-id", c.name)); rc == 0 {
-		c.say("WORKSPACE-ID: " + id)
-	} else {
-		fmt.Fprintf(c.stderr, "implement-change: warning: flow workspace-id %s exited %d\n", c.name, rc)
-	}
+	c.say("WORKSPACE-ID: " + gitops.WorkspaceID(c.name))
 
 	list, _ := c.capture(c.cmd(c.canon, "spectre", "list", "--json"))
 	var parsed struct {

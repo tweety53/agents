@@ -26,31 +26,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// recordJournalEntries reads the record journal for repo's project key and
-// the named change, and reports whether the file exists at all. A caller
-// mistake must leave no file behind, and ReadJournalEntries returning an
-// empty slice for an absent file would make "refused before writing" and
-// "wrote an empty journal" indistinguishable.
-func recordJournalEntries(t *testing.T, repo, change string, env testEnv) (entries []fallback.Entry, exists bool) {
-	t.Helper()
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	path := fallback.JournalFilePath(env.stateRoot(), projectKey, change) + ".record"
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, false
-		}
-		t.Fatalf("stat record journal: %v", err)
-	}
-	got, err := fallback.ReadJournalEntries(path)
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	return got, true
-}
-
 // --- a successful write prints one line and exits 0 ---
 
 // TestRecordWritePrintsOneLineAndExitsZero pins what each write
@@ -253,15 +228,14 @@ func TestRecordWritePrintsOneLineAndExitsZero(t *testing.T) {
 	})
 }
 
-// --- a record write never blocks ---
+// --- a record write fails loudly when flowd is down ---
 
-// TestRecordWriteFallsBackToJournalAndExitsZero is the never-block
-// guarantee, and the single case in this file that must not be allowed to
-// regress into a non-zero exit: a store that cannot be reached journals
-// the intent, prints exactly one warning line and exits 0, so the work the
-// record describes proceeds unaffected.
-// smoke: core — a record write never blocks: it journals and exits 0
-func TestRecordWriteFallsBackToJournalAndExitsZero(t *testing.T) {
+// TestRecordWriteFailsLoudlyWhenStoreUnreachable pins the one failure path:
+// a store that cannot be reached prints exactly one ⛔ line naming flowd
+// as unreachable and exits 1, and nothing is written anywhere -- no state
+// directory entry appears for a later replay.
+// smoke: core — a record write against a dead flowd exits 1 with one loud line
+func TestRecordWriteFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -316,186 +290,27 @@ func TestRecordWriteFallsBackToJournalAndExitsZero(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 			}
 			if got := countLines(stderr.String()); got != 1 {
 				t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
 			}
-			if !strings.Contains(stderr.String(), "store unreachable") {
-				t.Errorf("stderr = %q, want it to name the store as unreachable", stderr.String())
+			if !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") {
+				t.Errorf("stderr = %q, want the ⛔ flowd-unreachable line", stderr.String())
 			}
-
-			entries, exists := recordJournalEntries(t, repo, "kan-258", env)
-			if !exists {
-				t.Fatalf("no record journal was written")
-			}
-			if len(entries) != 1 {
-				t.Fatalf("len(record journal entries) = %d, want 1", len(entries))
-			}
-			var body struct {
-				Kind    string          `json:"kind"`
-				Request json.RawMessage `json:"request"`
-			}
-			if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-				t.Fatalf("decode journalled body: %v", err)
-			}
-			if body.Kind != tc.kind {
-				t.Errorf("journalled kind = %q, want %q", body.Kind, tc.kind)
-			}
-			if len(body.Request) == 0 {
-				t.Errorf("journalled body carried no request: %s", entries[0].Body)
-			}
-
-			// The record journal is its own file, never the state
-			// journal or the stage journal: internal/reconcile decodes
-			// each file's entries as a different shape, so a record body
-			// landing in either would break replay for every entry after
-			// it.
-			projectKey, _, err := fallback.ProjectKey(repo)
-			if err != nil {
-				t.Fatalf("ProjectKey: %v", err)
-			}
-			for _, other := range []struct{ what, path string }{
-				{"state journal", fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-258")},
-				{"stage journal", fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-258") + ".stage"},
-			} {
-				otherEntries, err := fallback.ReadJournalEntries(other.path)
-				if err != nil {
-					t.Fatalf("ReadJournalEntries (%s): %v", other.what, err)
-				}
-				if len(otherEntries) != 0 {
-					t.Errorf("%s has %d entries, want 0 -- a record write must land in its own journal file", other.what, len(otherEntries))
-				}
+			if entries, _ := os.ReadDir(env.stateRoot()); len(entries) != 0 {
+				t.Errorf("state root holds %d entries, want none -- nothing is queued for later", len(entries))
 			}
 		})
 	}
 }
 
-// --- caller mistakes exit 2 and journal nothing ---
+// --- caller mistakes exit 2 ---
 
-// TestRecordDispatchEndJournalMarksTheAttemptInstant pins the CLI side of
-// the replay fix: an end the store could not reach, with no -ended-at, marks
-// its journalled request endedAtJournalled so the replay closes the row at
-// the attempt instant; an explicit -ended-at is a real end and carries no
-// mark.
-func TestRecordDispatchEndJournalMarksTheAttemptInstant(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		extra []string
-		want  bool
-	}{
-		{"no ended-at", nil, true},
-		{"ended-at", []string{"-ended-at", "2026-01-02T03:04:05Z"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-			args := []string{"record", "dispatch", "end", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-258", "-key", "task-6-implementer", "-session-token", "mf-record-journal-mark",
-				"-commit", "abc1234000000000000000000000000000000000", "-outcome", "completed"}
-			args = append(args, tc.extra...)
-			var stdout, stderr bytes.Buffer
-			if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-			}
-			entries, exists := recordJournalEntries(t, repo, "kan-258", env)
-			if !exists || len(entries) != 1 {
-				t.Fatalf("record journal entries = %v (exists=%v), want 1", entries, exists)
-			}
-			var body struct {
-				Kind    string `json:"kind"`
-				Request struct {
-					EndedAtJournalled bool `json:"endedAtJournalled"`
-				} `json:"request"`
-			}
-			if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-				t.Fatalf("decode journalled body: %v", err)
-			}
-			if body.Kind != "dispatch-end" {
-				t.Fatalf("journalled kind = %q, want dispatch-end", body.Kind)
-			}
-			if body.Request.EndedAtJournalled != tc.want {
-				t.Errorf("journalled endedAtJournalled = %v, want %v", body.Request.EndedAtJournalled, tc.want)
-			}
-		})
-	}
-}
-
-// TestRecordDispatchJournalCarriesTheAttemptInstant pins the replay
-// override's source: a begin or end the store could not reach stamps the
-// instant its attempt was made into the journalled request, so the replay
-// restores that instant instead of dating the dispatch to the replay
-// (KAN-324). The live request carries nothing -- the daemon stamps its own
-// clock -- so the journal is the only place this CLI ever supplies an
-// instant.
-func TestRecordDispatchJournalCarriesTheAttemptInstant(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		args  []string
-		field string
-	}{
-		{"begin", []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-change", "kan-258", "-task", "6",
-			"-role", "implementer", "-model", "opus", "-key", "task-6-implementer",
-			"-session-token", "mf-record-journal-instant"}, "startedAt"},
-		{"end", []string{"record", "dispatch", "end", "-change", "kan-258", "-key", "task-6-implementer",
-			"-session-token", "mf-record-journal-instant", "-commit", "abc1234000000000000000000000000000000000",
-			"-outcome", "completed"}, "endedAt"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			verbLen := 0
-			for verbLen < len(tc.args) && !strings.HasPrefix(tc.args[verbLen], "-") {
-				verbLen++
-			}
-			args := append([]string{}, tc.args[:verbLen]...)
-			args = append(args, "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo)
-			args = append(args, tc.args[verbLen:]...)
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
-			}
-
-			entries, exists := recordJournalEntries(t, repo, "kan-258", env)
-			if !exists || len(entries) != 1 {
-				t.Fatalf("record journal entries = %v (exists=%v), want 1", entries, exists)
-			}
-			var body struct {
-				Kind    string          `json:"kind"`
-				Request json.RawMessage `json:"request"`
-			}
-			if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-				t.Fatalf("decode journalled body: %v", err)
-			}
-			var sent map[string]any
-			if err := json.Unmarshal(body.Request, &sent); err != nil {
-				t.Fatalf("decode journalled request: %v", err)
-			}
-			raw, _ := sent[tc.field].(string)
-			stamped, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				t.Fatalf("journalled %s = %q, want an RFC 3339 instant the replay can restore", tc.field, raw)
-			}
-			if time.Since(stamped) > time.Minute {
-				t.Errorf("journalled %s = %s, want the attempt instant (within a minute of the call)", tc.field, stamped)
-			}
-		})
-	}
-}
-
-// TestRecordMissingRequiredFlagExitsTwoWithoutJournalling pins the other
-// half of the never-block split: a caller mistake is not a store failure,
-// so it exits 2 and leaves no journal entry to replay. Journalling it
-// would queue a write that can never succeed.
-func TestRecordMissingRequiredFlagExitsTwoWithoutJournalling(t *testing.T) {
+// TestRecordMissingRequiredFlagExitsTwo pins that a caller mistake is not a
+// store failure: it exits 2 before the store is contacted.
+func TestRecordMissingRequiredFlagExitsTwo(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -534,9 +349,6 @@ func TestRecordMissingRequiredFlagExitsTwoWithoutJournalling(t *testing.T) {
 
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2 (a caller mistake); stderr:\n%s", code, stderr.String())
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Errorf("a caller mistake wrote a record journal -- a replay of it could never succeed")
 			}
 		})
 	}
@@ -607,9 +419,6 @@ func TestRecordRejectsUnknownRoleWithoutContactingStore(t *testing.T) {
 		if !strings.Contains(stderr.String(), role) {
 			t.Errorf("stderr does not name the accepted role %q:\n%s", role, stderr.String())
 		}
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("an unrecognised role wrote a record journal")
 	}
 }
 
@@ -804,9 +613,6 @@ func TestRecordRejectsSessionTokenSubstitution(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "command substitution") {
 		t.Errorf("stderr does not say why the token was refused:\n%s", stderr.String())
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("a refused session token wrote a record journal")
 	}
 }
 
@@ -1137,16 +943,13 @@ func causeEndRun(t *testing.T, env testEnv, extra ...string) (int, bytes.Buffer,
 func TestDispatchEndCauseRequired(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
-	code, _, stderr, contacted, repo := causeEndRun(t, env, "-outcome", "blocked")
+	code, _, stderr, contacted, _ := causeEndRun(t, env, "-outcome", "blocked")
 
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
 	}
 	if contacted {
 		t.Error("the store was contacted for a blocked outcome with no cause -- it must be refused first")
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-510", env); exists {
-		t.Error("a refused end wrote a record journal")
 	}
 }
 
@@ -1738,9 +1541,6 @@ func TestRecordRenderRefusesAChangeNameOutsideTheAllowlist(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, "docs")); !os.IsNotExist(err) {
 		t.Errorf("a refused render created %s", filepath.Join(repo, "docs"))
 	}
-	if _, exists := recordJournalEntries(t, repo, "../escape", env); exists {
-		t.Errorf("a caller mistake journalled an entry; a replay of it could never succeed")
-	}
 }
 
 // TestRecordRenderRefusesADestinationOutsideTheRepo pins the second path
@@ -1866,7 +1666,7 @@ func TestRecordRenderStopsLoudlyOnADaemonWithoutTheRoute(t *testing.T) {
 	if !strings.Contains(stderr.String(), "render route") {
 		t.Errorf("stderr = %q, want it to name the render route the daemon lacks", stderr.String())
 	}
-	if strings.Contains(stdout.String(), "rendered:") || strings.Contains(stdout.String(), "MISSING:") || strings.Contains(stdout.String(), "journalled:") {
+	if strings.Contains(stdout.String(), "rendered:") || strings.Contains(stdout.String(), "MISSING:") {
 		t.Errorf("stdout = %q, want no outcome line at all -- a stop writes nothing and reports nothing rendered", stdout.String())
 	}
 	ledgers, err := filepath.Glob(filepath.Join(repo, ".superpowers", "sdd", "ledgers", "*"))
@@ -1885,15 +1685,11 @@ func TestRecordRenderStopsLoudlyOnADaemonWithoutTheRoute(t *testing.T) {
 	}
 }
 
-// TestRecordRenderJournalsEveryKindWhenOneKindFails pins the mixed
-// outcome the panel caught: a daemon that answers the ledger and dies on
-// the panel must leave NOTHING on disk and report `journalled:` for every
-// kind -- a half-answer that wrote the earlier kind's file under a stderr
-// line claiming nothing was rendered is the contradiction this verb's
-// outcome table cannot carry. Every kind is fetched before any file is
-// written, so the fetch that failed takes the whole run to the
-// journalled path with the earlier kind's body still in memory only.
-func TestRecordRenderJournalsEveryKindWhenOneKindFails(t *testing.T) {
+// TestRecordRenderWritesNothingWhenOneKindFails pins the mixed outcome: a
+// daemon that answers the ledger and dies on the panel must leave NOTHING
+// on disk and fail loudly -- every kind is fetched before any file is
+// written, so the earlier kind's body stays in memory only.
+func TestRecordRenderWritesNothingWhenOneKindFails(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
@@ -1915,13 +1711,8 @@ func TestRecordRenderJournalsEveryKindWhenOneKindFails(t *testing.T) {
 			"-change", "demo", "-kind", "all", "-repo", repo},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 -- an unreachable store journals, it does not fail; stderr:\n%s", code, stderr.String())
-	}
-	for _, kind := range []string{"ledger", "panel"} {
-		if !strings.Contains(stdout.String(), "journalled: "+kind+"\n") {
-			t.Errorf("stdout = %q, want journalled: %s among the outcome lines", stdout.String(), kind)
-		}
+	if code != 1 || !strings.Contains(stderr.String(), "flowd unreachable") {
+		t.Fatalf("exit code = %d, want 1 with the flowd-unreachable line; stderr:\n%s", code, stderr.String())
 	}
 	if strings.Contains(stdout.String(), "rendered:") || strings.Contains(stdout.String(), "MISSING:") {
 		t.Errorf("stdout = %q, want no rendered:/MISSING: line -- nothing was written", stdout.String())
@@ -1932,198 +1723,6 @@ func TestRecordRenderJournalsEveryKindWhenOneKindFails(t *testing.T) {
 	}
 	if len(written) != 0 {
 		t.Errorf("the half-answer wrote %v; stderr's nothing-rendered line must stay true", written)
-	}
-}
-
-// --- journal-count ---
-
-// recordJournalFilePath is where the record journal for repo's project key
-// and the named change lives. The test derives it the same way
-// recordJournalEntries does, rather than through the CLI, so a subcommand
-// whose whole job is to stop callers hand-deriving this path is not itself
-// verified by asking it where it looked.
-func recordJournalFilePath(t *testing.T, repo, change string, env testEnv) string {
-	t.Helper()
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	return fallback.JournalFilePath(env.stateRoot(), projectKey, change) + ".record"
-}
-
-// TestRecordJournalCountAbsentJournalCountsZero pins the ordinary case,
-// which is the one that has to be right most often: every write reached
-// the store and no journal was ever created. An absent file is 0, not an
-// error, because the handoff line this count feeds prints on a clean run
-// exactly as it prints on a degraded one -- a line printed only when
-// something went wrong is indistinguishable from a line nobody printed.
-func TestRecordJournalCountAbsentJournalCountsZero(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "journal-count", "-change", "kan-258", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := stdout.String(); got != "0\n" {
-		t.Errorf("stdout = %q, want %q", got, "0\n")
-	}
-}
-
-// TestRecordJournalCountIgnoresPartialTrailingLine is why the count is not
-// `wc -l`.
-//
-// internal/reconcile's splitCompleteLines already draws this line for
-// replay: fallback.AppendJournalEntry writes an entry and its newline in
-// one Write, so the only way bytes can trail the last newline is a process
-// that died mid-syscall, and that span is never parsed and never retired.
-// A count that disagreed would report one more pending write than a replay
-// will ever apply -- at a gate whose whole job is to be believable.
-func TestRecordJournalCountIgnoresPartialTrailingLine(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	path := recordJournalFilePath(t, repo, "kan-258", env)
-	for _, body := range []string{`{"kind":"dispatch"}`, `{"kind":"finding"}`} {
-		if err := fallback.AppendJournalEntry(path, projectKey, "kan-258", []byte(body), time.Now()); err != nil {
-			t.Fatalf("AppendJournalEntry: %v", err)
-		}
-	}
-	// The partial third: a line the kernel accepted only part of before
-	// the writing process died, so it carries no terminating newline and
-	// can never complete itself on a later run.
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatalf("open journal: %v", err)
-	}
-	if _, err := f.WriteString(`{"projectKey":"` + projectKey + `","name":"kan-2`); err != nil {
-		t.Fatalf("write partial line: %v", err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("close journal: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "journal-count", "-change", "kan-258", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := stdout.String(); got != "2\n" {
-		t.Errorf("stdout = %q, want %q -- a partial trailing line is not an entry", got, "2\n")
-	}
-}
-
-// TestRecordJournalCountPrintsUnknownWhenItCannotCount is the never-block
-// guarantee in the one shape this subcommand can break it.
-//
-// This command exists to make a handoff line honest. A count it cannot
-// produce must therefore say so and get out of the way -- `unknown`, exit
-// 0 -- rather than becoming the reason the handoff does not print at all.
-// A non-zero exit here would put the gate's own output behind a filesystem
-// the run has no other reason to care about.
-func TestRecordJournalCountPrintsUnknownWhenItCannotCount(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	// A directory where the journal file belongs: every read of it fails,
-	// on every platform and whatever the test runs as -- unlike a mode
-	// stripped to 0000, which root reads regardless.
-	path := recordJournalFilePath(t, repo, "kan-258", env)
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatalf("mkdir over journal path: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "journal-count", "-change", "kan-258", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 -- an uncountable journal must never block the handoff; stderr:\n%s", code, stderr.String())
-	}
-	if got := stdout.String(); got != "unknown\n" {
-		t.Errorf("stdout = %q, want %q", got, "unknown\n")
-	}
-}
-
-// --- cost-status ------------------------------------------------------
-
-// TestCostStatusPrintsOneLine pins cost-status's success shape: one line
-// on stdout naming how many of the change's dispatches are unattributed
-// and, where the count is non-zero, why -- the reason wording the ledger
-// (internal/records) already renders, one `<reason>: <count>` clause per
-// reason present. Unlike journal-count this verb DOES contact the store,
-// because only the store can answer the question: it exists to state a
-// figure journal-count has no way to derive.
-func TestCostStatusPrintsOneLine(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotPath, gotMethod string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotMethod = r.URL.Path, r.Method
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"unattributed":2,"reasons":{"session never bound":2}}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "cost-status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if gotMethod != http.MethodGet {
-		t.Errorf("cost-status sent a %s request; it only reads", gotMethod)
-	}
-	if !strings.HasSuffix(gotPath, "/kan-258/cost-status") {
-		t.Errorf("request path = %s, want it to end in /kan-258/cost-status", gotPath)
-	}
-	want := "2 unattributed — session never bound: 2\n"
-	if got := stdout.String(); got != want {
-		t.Errorf("stdout = %q, want %q", got, want)
-	}
-}
-
-// TestCostStatusNeverBlocks pins the one guarantee cost-status exists
-// for: it must never itself become the reason a handoff does not print
-// the figure it names. An unreachable store -- a daemon not yet started,
-// a stale addr -- prints the literal `unknown` and exits 0, exactly the
-// contract journal-count carries for the filesystem it reads instead.
-func TestCostStatusNeverBlocks(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "cost-status", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-change", "kan-258"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 -- cost-status must never block a handoff; stderr:\n%s", code, stderr.String())
-	}
-	if got := stdout.String(); got != "unknown\n" {
-		t.Errorf("stdout = %q, want %q", got, "unknown\n")
 	}
 }
 
@@ -2201,75 +1800,12 @@ func TestRecordDispatchBeginPrintsTheAllocatedSeqAndEndClosesIt(t *testing.T) {
 			t.Errorf("end body %s = %v, want %q", field, sent[field], want)
 		}
 	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("a clean pair wrote a record journal")
-	}
 }
 
-// TestRecordDispatchEndJournalsAKeyTheStoreDoesNotKnowYet pins the one
-// place this verb treats a 404 as retryable rather than definitive.
-//
-// Everywhere else a 404 means a caller's typo: the store answered, a replay
-// would be refused identically forever, and journalling it would queue a
-// write that can never succeed. "No dispatch under this key" has a second,
-// entirely ordinary cause -- the begin that would have created the row was
-// itself journalled and is still queued ahead of this entry -- and refusing
-// it would lose the end and leave the window that begin opened open
-// forever, which is the defect the end call exists to prevent.
-func TestRecordDispatchEndJournalsAKeyTheStoreDoesNotKnowYet(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var beginOut, beginErr bytes.Buffer
-	if code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-agent-id", "none", "-change", "kan-258", "-task", "6", "-role", "implementer", "-model", "opus",
-			"-key", "task-6-implementer", "-session-token", "mf-record-end-404"},
-		env.get, strings.NewReader(""), &beginOut, &beginErr); code != 0 {
-		t.Fatalf("journalled begin exit = %d; stderr:\n%s", code, beginErr.String())
-	}
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"store: dispatch not found"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-key", "task-6-implementer", "-session-token", "mf-record-end-404",
-			"-outcome", "completed"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 -- a dispatch end whose begin has not landed yet must never block; stderr:\n%s", code, stderr.String())
-	}
-	entries, exists := recordJournalEntries(t, repo, "kan-258", env)
-	if !exists {
-		t.Fatal("no record journal was written -- the end would be lost and its window left open forever")
-	}
-	if len(entries) != 2 {
-		t.Fatalf("len(record journal entries) = %d, want 2 (the begin, then the end)", len(entries))
-	}
-	var body struct {
-		Kind string `json:"kind"`
-	}
-	if err := json.Unmarshal(entries[1].Body, &body); err != nil {
-		t.Fatalf("decode journalled body: %v", err)
-	}
-	if body.Kind != "dispatch-end" {
-		t.Errorf("journalled kind = %q, want dispatch-end", body.Kind)
-	}
-}
-
-// TestRecordDispatchEndRefusesA404WithNoQueuedBegin: a 404 from a reachable
-// store with no journalled begin for the key and session token is a caller
-// mistake (kan-929: an end sent with another run's token warned "store
-// unreachable" and journalled an entry that 404s on every replay). It is
-// reported, names the status, journals nothing and exits non-zero.
-func TestRecordDispatchEndRefusesA404WithNoQueuedBegin(t *testing.T) {
+// TestRecordDispatchEndRefusesA404: a 404 from a reachable store for the
+// key and session token is a caller mistake, reported as a refusal -- never
+// as an unreachable store -- with a non-zero exit.
+func TestRecordDispatchEndRefusesA404(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
 	env := newTestEnv(t)
@@ -2290,11 +1826,8 @@ func TestRecordDispatchEndRefusesA404WithNoQueuedBegin(t *testing.T) {
 	if code == 0 {
 		t.Fatalf("exit code = 0, want non-zero for a refused end; stderr:\n%s", stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "404") || strings.Contains(stderr.String(), "store unreachable") {
-		t.Errorf("stderr = %q, want the 404 named and no unreachable warning", stderr.String())
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("a refused end was journalled -- it would 404 on every replay")
+	if !strings.Contains(stderr.String(), "dispatch not found") || strings.Contains(stderr.String(), "flowd unreachable") {
+		t.Errorf("stderr = %q, want the store's not-found named and no unreachable warning", stderr.String())
 	}
 }
 
@@ -2320,9 +1853,6 @@ func TestRecordFindingStillRefusesAnUnknownRef(t *testing.T) {
 
 	if code == 0 {
 		t.Fatalf("exit code = 0, want non-zero -- a ref naming nothing is refused identically forever")
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("a refused ref wrote a record journal -- a replay of it could never succeed")
 	}
 }
 
@@ -2365,9 +1895,6 @@ func TestRecordFindingRejectsUnknownStatus(t *testing.T) {
 			t.Errorf("stderr does not name the accepted vocabulary %q:\n%s", want, stderr.String())
 		}
 	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("an unrecognised status wrote a record journal")
-	}
 }
 
 // TestRecordFindingRejectsWithdrawnWithNoReason pins that a bare "withdrawn"
@@ -2405,21 +1932,18 @@ func TestRecordFindingRejectsWithdrawnWithNoReason(t *testing.T) {
 			if !strings.Contains(stderr.String(), "withdrawn") {
 				t.Errorf("stderr does not name the accepted vocabulary:\n%s", stderr.String())
 			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Error("a reasonless withdrawn status wrote a record journal")
-			}
 		})
 	}
 }
 
 // --- KAN-451: guard verdicts and incidents ---
 
-// TestRecordVerdictWritesAndFallsBackToJournal pins `flow record verdict`'s
-// two outcomes: a reachable store gets a POST body carrying every flag and
-// a non-zero recordedAt, the identical never-block fallback every other
-// record write shares.
-// smoke: core — flow record verdict, stored or journalled
-func TestRecordVerdictWritesAndFallsBackToJournal(t *testing.T) {
+// TestRecordVerdictWritesOrFailsLoudly pins `flow record verdict`'s two
+// outcomes: a reachable store gets a POST body carrying every flag and a
+// non-zero recordedAt; a dead one exits 1 with the flowd-unreachable line
+// every other record write shares.
+// smoke: core — flow record verdict, stored or refused loudly
+func TestRecordVerdictWritesOrFailsLoudly(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	t.Run("writes the verdict", func(t *testing.T) {
@@ -2472,7 +1996,7 @@ func TestRecordVerdictWritesAndFallsBackToJournal(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to the journal", func(t *testing.T) {
+	t.Run("a dead flowd fails loudly", func(t *testing.T) {
 		repo := gitRepo(t)
 		env["FLOW_STATE_DIR"] = t.TempDir()
 
@@ -2483,38 +2007,23 @@ func TestRecordVerdictWritesAndFallsBackToJournal(t *testing.T) {
 				"-verdict", "OUTSTANDING: /wt/kan-451 -- one item unchecked"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 		}
-		if !strings.Contains(stderr.String(), "store unreachable") {
-			t.Errorf("stderr = %q, want it to name the store as unreachable", stderr.String())
-		}
-
-		entries, exists := recordJournalEntries(t, repo, "kan-451", env)
-		if !exists || len(entries) != 1 {
-			t.Fatalf("record journal entries = %d (exists=%v), want exactly 1", len(entries), exists)
-		}
-		var body struct {
-			Kind string `json:"kind"`
-		}
-		if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		if body.Kind != "verdict" {
-			t.Errorf("journalled kind = %q, want verdict", body.Kind)
+		if !strings.Contains(stderr.String(), "flowd unreachable") {
+			t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 		}
 	})
 }
 
-// TestRecordVerdictFalsePositiveRefusesNoVerdictAndJournalsUnreachable pins
-// `flow record verdict false-positive`'s three outcomes: a 404 (no verdict
-// recorded yet) is a definitive refusal, an unreachable store journals for
-// replay, and an empty -reason is a caller mistake refused before the store
-// is ever contacted.
-func TestRecordVerdictFalsePositiveRefusesNoVerdictAndJournalsUnreachable(t *testing.T) {
+// TestRecordVerdictFalsePositiveRefusals pins `flow record verdict
+// false-positive`'s three outcomes: a 404 (no verdict recorded yet) is a
+// definitive refusal, an unreachable store fails loudly, and an empty
+// -reason is a caller mistake refused before the store is ever contacted.
+func TestRecordVerdictFalsePositiveRefusals(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
-	t.Run("404 refuses without journalling", func(t *testing.T) {
+	t.Run("404 refuses", func(t *testing.T) {
 		repo := gitRepo(t)
 		env := newTestEnv(t)
 
@@ -2533,12 +2042,9 @@ func TestRecordVerdictFalsePositiveRefusesNoVerdictAndJournalsUnreachable(t *tes
 		if code == 0 {
 			t.Fatalf("exit code = 0, want non-zero for a 404; stdout:\n%s", stdout.String())
 		}
-		if _, exists := recordJournalEntries(t, repo, "kan-451", env); exists {
-			t.Error("a 404 (definitive refusal) wrote a record journal")
-		}
 	})
 
-	t.Run("dead port journals for replay", func(t *testing.T) {
+	t.Run("a dead flowd fails loudly", func(t *testing.T) {
 		repo := gitRepo(t)
 		env["FLOW_STATE_DIR"] = t.TempDir()
 
@@ -2548,21 +2054,11 @@ func TestRecordVerdictFalsePositiveRefusesNoVerdictAndJournalsUnreachable(t *tes
 				"-change", "kan-451", "-guard", "check-unfinished-work", "-reason", "verified structural"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 		}
-		entries, exists := recordJournalEntries(t, repo, "kan-451", env)
-		if !exists || len(entries) != 1 {
-			t.Fatalf("record journal entries = %d (exists=%v), want exactly 1", len(entries), exists)
-		}
-		var body struct {
-			Kind string `json:"kind"`
-		}
-		if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		if body.Kind != "verdict-false-positive" {
-			t.Errorf("journalled kind = %q, want verdict-false-positive", body.Kind)
+		if !strings.Contains(stderr.String(), "flowd unreachable") {
+			t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 		}
 	})
 
@@ -2752,30 +2248,6 @@ func TestRecordIncidentRejectsNegativeMinutesWithoutContactingStore(t *testing.T
 	})
 }
 
-// TestRecordIncidentsPrintsArray pins the second read verb's contract --
-// identical to `verdicts`' own.
-func TestRecordIncidentsPrintsArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	body := `[{"id":1,"guard":"check-unfinished-work","symptom":"s","recovery":"r","minutesLost":5,"occurredAt":"2026-01-02T03:04:05Z"}]`
-	srv := httptest.NewServer(runRecordDaemon(t, body))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "incidents", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := strings.TrimRight(stdout.String(), "\n"); got != body {
-		t.Errorf("stdout = %q, want the array verbatim %q", got, body)
-	}
-}
-
 // TestRecordFindingAcceptsWellFormedStatusAndReproducer is the control
 // case: a well-formed status still reaches the fake server, with a
 // reproducer of any shape or none -- a finding states how to see the defect,
@@ -2855,9 +2327,6 @@ func TestRecordStatusRejectsUnknownStatus(t *testing.T) {
 			t.Errorf("stderr does not name the accepted vocabulary %q:\n%s", want, stderr.String())
 		}
 	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("an unrecognised status wrote a record journal")
-	}
 }
 
 // TestRecordStatusRejectsWithdrawnWithNoReason pins that `record status`
@@ -2890,9 +2359,6 @@ func TestRecordStatusRejectsWithdrawnWithNoReason(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), "withdrawn") {
 				t.Errorf("stderr does not name the accepted vocabulary:\n%s", stderr.String())
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Error("a reasonless withdrawn status wrote a record journal")
 			}
 		})
 	}
@@ -2944,9 +2410,6 @@ func TestRecordStatusRefusesAGreenWithdrawalWithNoRun(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), "exit") {
 				t.Errorf("stderr does not ask for the run's exit:\n%s", stderr.String())
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Error("a refused green withdrawal wrote a record journal")
 			}
 		})
 	}
@@ -3308,16 +2771,13 @@ func TestRunRecordDecisionRefusesBadBody(t *testing.T) {
 		if contacted {
 			t.Errorf("%s: the store was contacted for a body that is no decision -- it must be refused first", body)
 		}
-		if _, exists := recordJournalEntries(t, repo, "kan-472", env); exists {
-			t.Errorf("%s: a caller mistake wrote a record journal", body)
-		}
 	}
 }
 
-// TestRunRecordDecisionJournalsWhenUnreachable pins the never-block
-// fallback every other write verb already carries: an unreachable store
-// journals the decision under kind "decision" and still exits 0.
-func TestRunRecordDecisionJournalsWhenUnreachable(t *testing.T) {
+// TestRunRecordDecisionFailsLoudlyWhenUnreachable pins the loud failure
+// every write verb carries: an unreachable store exits 1 with the
+// flowd-unreachable line.
+func TestRunRecordDecisionFailsLoudlyWhenUnreachable(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
@@ -3334,35 +2794,11 @@ func TestRunRecordDecisionJournalsWhenUnreachable(t *testing.T) {
 			"-change", "kan-472", "-session-token", "mf-abc123", "-file", file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "store unreachable") {
-		t.Errorf("stderr = %q, want it to name the store as unreachable", stderr.String())
-	}
-
-	entries, exists := recordJournalEntries(t, repo, "kan-472", env)
-	if !exists || len(entries) != 1 {
-		t.Fatalf("record journal entries = %d (exists=%v), want exactly 1", len(entries), exists)
-	}
-	var got struct {
-		Kind    string `json:"kind"`
-		Request struct {
-			SessionToken string          `json:"sessionToken"`
-			Decision     json.RawMessage `json:"decision"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(entries[0].Body, &got); err != nil {
-		t.Fatalf("decode journalled body: %v", err)
-	}
-	if got.Kind != "decision" {
-		t.Errorf("journalled kind = %q, want decision", got.Kind)
-	}
-	if got.Request.SessionToken != "mf-abc123" {
-		t.Errorf("journalled sessionToken = %q, want mf-abc123", got.Request.SessionToken)
-	}
-	if string(got.Request.Decision) != body {
-		t.Errorf("journalled decision = %s, want %s", got.Request.Decision, body)
+	if !strings.Contains(stderr.String(), "flowd unreachable") {
+		t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 	}
 }
 
@@ -3440,7 +2876,7 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 			env.get, strings.NewReader(""), &stdout, &stderr)
 
 		if code == 0 {
-			t.Fatalf("exit code = 0, want non-zero -- a read has nothing to journal; stdout:\n%s", stdout.String())
+			t.Fatalf("exit code = 0, want non-zero for a failed read; stdout:\n%s", stdout.String())
 		}
 	})
 }
@@ -3484,61 +2920,6 @@ func TestRecordUsageNamesEveryRole(t *testing.T) {
 }
 
 // --- record roles: serves the dispatch-role vocabulary ---
-
-// TestRunRecordRolesPrintsServedVocabulary pins `flow record roles` to the
-// served source: stdout is exactly recordRoles, one role per line, with a
-// clean exit and no store contact. It is the dispatch-role vocabulary's
-// `flow stage keys` (stage_test.go): the answer a caller about to type
-// -role reads instead of guessing the set and paying a refused call per
-// guess (KAN-595), and the output any consumer of the vocabulary reads
-// rather than keeping a transcription of its own.
-func TestRunRecordRolesPrintsServedVocabulary(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "roles"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-	}
-	want := ""
-	for _, role := range recordRoles {
-		want += role + "\n"
-	}
-	if want == "" {
-		t.Fatal("recordRoles is empty -- the served vocabulary vanished")
-	}
-	if stdout.String() != want {
-		t.Errorf("stdout = %q, want the served roles one per line %q", stdout.String(), want)
-	}
-}
-
-// TestRunRecordRolesRejectsPositionalArgument pins the exit-2 contract the
-// sibling `flow stage keys` holds: an unexpected positional argument is a
-// usage error reported on stderr, never silently ignored input.
-func TestRunRecordRolesRejectsPositionalArgument(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "roles", "unexpected-arg"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (usage error)", code)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty on a usage error", stdout.String())
-	}
-	if want := "flow: record roles takes no positional arguments"; !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to carry %q", stderr.String(), want)
-	}
-}
 
 // TestSkillDocRolesAreAllServed pins the skills' documented `-role` call
 // sites to the served set, one direction deliberately: every role literal a
@@ -3642,9 +3023,6 @@ func TestRunRecordDispatchBeginRejectsUnknownEffort(t *testing.T) {
 		if !strings.Contains(stderr.String(), effort) {
 			t.Errorf("stderr does not name the accepted effort %q:\n%s", effort, stderr.String())
 		}
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("an unrecognised effort wrote a record journal")
 	}
 }
 
@@ -3826,16 +3204,13 @@ func TestRecordPassAndMutationMissingFlagsExitTwo(t *testing.T) {
 		{"mutation without test", []string{"record", "mutation", "-change", "kan-258", "-path", "p", "-mutated", "none"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
+			_ = recordRepo(t, "kan-258")
 			env := newTestEnv(t)
 
 			var stdout, stderr bytes.Buffer
 			code := run(context.Background(), tc.args, env.get, strings.NewReader(""), &stdout, &stderr)
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2", code)
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Errorf("a caller mistake left a record journal behind")
 			}
 		})
 	}
@@ -3884,13 +3259,6 @@ func TestRecordPassAndMutationMissingFlagsRefuseWithoutChange(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), "-change is required") {
 				t.Errorf("stderr does not name the missing flag:\n%s", stderr.String())
-			}
-			// The refused call names no change, so a write that somehow
-			// fell through to the never-block path would journal under the
-			// empty change -- assert that file's absence, not a named
-			// change's, or the assertion guards nothing.
-			if _, exists := recordJournalEntries(t, repo, "", env); exists {
-				t.Errorf("a record with no -change left a journal behind")
 			}
 		})
 	}
@@ -4037,51 +3405,6 @@ func TestValidateFindingCategory(t *testing.T) {
 	}
 }
 
-// TestRecordStatusJournalsCategory pins the journal half of the category
-// (F8, review panel round 0): the journalled status request is the whole
-// call, category included, so a replay of a categorised deferral re-lands
-// the category instead of clearing it.
-func TestRecordStatusJournalsCategory(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "status", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-change", "kan-258", "-ref", "F2",
-			"-status", "deferred doc wording only", "-category", "doc-only"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
-	}
-
-	entries, exists := recordJournalEntries(t, repo, "kan-258", env)
-	if !exists {
-		t.Fatalf("no record journal was written")
-	}
-	if len(entries) != 1 {
-		t.Fatalf("len(record journal entries) = %d, want 1", len(entries))
-	}
-	var body struct {
-		Kind    string          `json:"kind"`
-		Request json.RawMessage `json:"request"`
-	}
-	if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-		t.Fatalf("decode journalled body: %v", err)
-	}
-	if body.Kind != "status" {
-		t.Fatalf("journalled kind = %q, want status", body.Kind)
-	}
-	var req recordStatusRequest
-	if err := json.Unmarshal(body.Request, &req); err != nil {
-		t.Fatalf("decode journalled status request: %v", err)
-	}
-	if req.Category != "doc-only" {
-		t.Errorf("journalled category = %q, want doc-only -- a replay without it would clear the deferral's word", req.Category)
-	}
-}
-
 // TestRecordFindingSendsCategory pins the finding verb's wire half (F9,
 // review panel round 0): -category reaches the daemon's POST body, so a
 // finding recorded already-deferred lands with its category in one write.
@@ -4166,10 +3489,6 @@ func TestRecordVerbsValidateCategoryBeforeTheStore(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2 (the validator must refuse before the store is contacted); stderr:\n%s", code, stderr.String())
 			}
-			entries, _ := recordJournalEntries(t, repo, "kan-258", env)
-			if len(entries) != 0 {
-				t.Fatalf("a refused write was journalled anyway: %d entries", len(entries))
-			}
 		})
 	}
 }
@@ -4202,10 +3521,6 @@ func TestRecordFindingRefusesADeferredNonMinorBeforeTheStore(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2 (the validator must refuse before the store is contacted); stderr:\n%s", code, stderr.String())
 			}
-			entries, _ := recordJournalEntries(t, repo, "kan-508", env)
-			if len(entries) != 0 {
-				t.Fatalf("a refused write was journalled anyway: %d entries", len(entries))
-			}
 		})
 	}
 	for _, tc := range []struct{ name, severity string }{
@@ -4224,322 +3539,6 @@ func TestRecordFindingRefusesADeferredNonMinorBeforeTheStore(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestRecordSubstitutionCommand pins `flow record substitution`'s three
-// outcomes: a live store records the row with a CLI-stamped recordedAt, a
-// dead store falls back to the journal under kind "substitution", and a
-// -shape outside the closed vocabulary is a caller mistake refused before
-// the store is ever contacted.
-func TestRecordSubstitutionCommand(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	t.Run("writes the substitution", func(t *testing.T) {
-		repo := gitRepo(t)
-		env := newTestEnv(t)
-
-		var gotPath string
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotPath = r.URL.Path
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1,"guard":"gather-dispatch-context","shape":"cross-repo","substitution":"composed the dispatch bundle by hand","recordedAt":"2026-01-02T03:04:05Z"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitution", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-417", "-guard", "gather-dispatch-context", "-shape", "cross-repo",
-				"-substitution", "composed the dispatch bundle by hand"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if !strings.HasSuffix(gotPath, "/kan-417/substitutions") {
-			t.Errorf("request path = %s, want it to end in /kan-417/substitutions", gotPath)
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		if sent["guard"] != "gather-dispatch-context" {
-			t.Errorf("guard = %v, want gather-dispatch-context", sent["guard"])
-		}
-		if sent["shape"] != "cross-repo" {
-			t.Errorf("shape = %v, want cross-repo", sent["shape"])
-		}
-		if sent["substitution"] != "composed the dispatch bundle by hand" {
-			t.Errorf("substitution = %v, want the verbatim substitution", sent["substitution"])
-		}
-		if v, ok := sent["recordedAt"]; !ok || v == "" || v == "0001-01-01T00:00:00Z" {
-			t.Errorf("recordedAt = %v, want a non-zero instant the CLI stamped", v)
-		}
-	})
-
-	t.Run("falls back to the journal", func(t *testing.T) {
-		repo := gitRepo(t)
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitution", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-417", "-guard", "check-task-commit-fields", "-shape", "cross-repo",
-				"-substitution", "checked every commit message by hand"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "store unreachable") {
-			t.Errorf("stderr = %q, want it to name the store as unreachable", stderr.String())
-		}
-
-		entries, exists := recordJournalEntries(t, repo, "kan-417", env)
-		if !exists || len(entries) != 1 {
-			t.Fatalf("record journal entries = %d (exists=%v), want exactly 1", len(entries), exists)
-		}
-		var body struct {
-			Kind string `json:"kind"`
-		}
-		if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		if body.Kind != "substitution" {
-			t.Errorf("journalled kind = %q, want substitution", body.Kind)
-		}
-	})
-
-	t.Run("refuses a shape outside the closed set", func(t *testing.T) {
-		repo := gitRepo(t)
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitution", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-417", "-guard", "gather-dispatch-context", "-shape", "all",
-				"-substitution", "s"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 2 {
-			t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "-shape") {
-			t.Errorf("stderr = %q, want it to name -shape as the offender", stderr.String())
-		}
-		if _, exists := recordJournalEntries(t, repo, "kan-417", env); exists {
-			t.Errorf("a refused caller mistake was journalled")
-		}
-	})
-}
-
-// TestRecordVerifyRunCommand pins `flow record run`: a live store gets the
-// row and prints "recorded: run", a missing required flag is refused with
-// exit 2, and `flow record runs` prints the change's array verbatim.
-func TestRecordVerifyRunCommand(t *testing.T) {
-	t.Parallel()
-	t.Run("writes the run", func(t *testing.T) {
-		repo := gitRepo(t)
-		env := newTestEnv(t)
-
-		var gotPath string
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotPath = r.URL.Path
-			gotBody, _ = readAll(r)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "run", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-9", "-kind", "run-verify-list", "-label", "test",
-				"-seconds", "17", "-tests", "40", "-failed", "2", "-exit", "1"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := stdout.String(); got != "recorded: run\n" {
-			t.Errorf("stdout = %q, want %q", got, "recorded: run\n")
-		}
-		if !strings.HasSuffix(gotPath, "/kan-9/runs") {
-			t.Errorf("request path = %s, want it to end in /kan-9/runs", gotPath)
-		}
-		var sent records.VerifyRun
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v", err)
-		}
-		if sent.Kind != "run-verify-list" || sent.Label != "test" || sent.Seconds != 17 || sent.Tests != 40 || sent.Failed != 2 || sent.ExitCode != 1 || sent.RecordedAt.IsZero() {
-			t.Errorf("sent = %+v, want every flag carried and recordedAt stamped", sent)
-		}
-	})
-
-	for _, tc := range []struct {
-		name, offender string
-		args           []string
-	}{
-		{"missing -seconds", "-seconds", []string{"-kind", "recapture", "-label", "visual"}},
-		{"missing -label", "-label", []string{"-kind", "recapture", "-seconds", "3"}},
-		{"bad -kind", "kind", []string{"-kind", "visual", "-label", "visual", "-seconds", "3"}},
-	} {
-		t.Run("refuses "+tc.name, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-			env["FLOW_STATE_DIR"] = t.TempDir()
-
-			var stdout, stderr bytes.Buffer
-			args := append([]string{"record", "run", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "-change", "kan-9"}, tc.args...)
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), tc.offender) {
-				t.Errorf("stderr = %q, want it to name %s", stderr.String(), tc.offender)
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-9", env); exists {
-				t.Errorf("a refused caller mistake was journalled")
-			}
-		})
-	}
-
-	t.Run("runs prints the array", func(t *testing.T) {
-		repo := gitRepo(t)
-		env := newTestEnv(t)
-
-		body := `[{"id":1,"kind":"recapture","label":"visual","seconds":3,"tests":5,"failed":0,"exitCode":0,"recordedAt":"2026-01-02T03:04:05Z"}]`
-		var gotPath string
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotPath = r.URL.Path
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(body))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "runs", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-9"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if !strings.HasSuffix(gotPath, "/kan-9/runs") {
-			t.Errorf("request path = %s, want it to end in /kan-9/runs", gotPath)
-		}
-		if got := strings.TrimRight(stdout.String(), "\n"); got != body {
-			t.Errorf("stdout = %q, want %q", got, body)
-		}
-	})
-}
-
-// TestRecordSubstitutionsReadback pins `flow record substitutions`' read
-// contract: the array verbatim, newest first as the daemon answers it, []
-// for no rows, and a loud non-zero failure on an unreachable store.
-func TestRecordSubstitutionsReadback(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	t.Run("prints the array verbatim", func(t *testing.T) {
-		repo := gitRepo(t)
-		env := newTestEnv(t)
-
-		body := `[{"id":1,"change":"kan-417","guard":"gather-dispatch-context","shape":"cross-repo","substitution":"composed by hand","recordedAt":"2026-01-02T03:04:05Z"}]`
-		var gotQuery string
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotQuery = r.URL.RawQuery
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(body))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitutions", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-guard", "gather-dispatch-context", "-shape", "cross-repo"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := strings.TrimRight(stdout.String(), "\n"); got != body {
-			t.Errorf("stdout = %q, want the array verbatim %q", got, body)
-		}
-		if !strings.Contains(gotQuery, "guard=gather-dispatch-context") {
-			t.Errorf("query = %q, want guard=gather-dispatch-context", gotQuery)
-		}
-		if !strings.Contains(gotQuery, "shape=cross-repo") {
-			t.Errorf("query = %q, want shape=cross-repo", gotQuery)
-		}
-	})
-
-	t.Run("empty for no rows", func(t *testing.T) {
-		repo := gitRepo(t)
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[]`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitutions", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := strings.TrimRight(stdout.String(), "\n"); got != "[]" {
-			t.Fatalf("stdout = %q, want exactly []", got)
-		}
-	})
-
-	t.Run("refuses a shape outside the closed set", func(t *testing.T) {
-		repo := gitRepo(t)
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitutions", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-shape", "all"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 2 {
-			t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "-shape") {
-			t.Errorf("stderr = %q, want it to name -shape as the offender", stderr.String())
-		}
-	})
-
-	t.Run("dead port fails loudly", func(t *testing.T) {
-		repo := gitRepo(t)
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "substitutions", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code == 0 {
-			t.Fatalf("exit code = 0, want non-zero; stdout:\n%s stderr:\n%s", stdout.String(), stderr.String())
-		}
-		if strings.Contains(stdout.String(), "[") {
-			t.Errorf("stdout = %q, want no JSON array when the store is unreachable", stdout.String())
-		}
-		if stderr.Len() == 0 {
-			t.Error("stderr is empty, want it to report the unreachable store")
-		}
-	})
 }
 
 // TestRecordFindingPatternFlag pins the write path's new flag: `-pattern`
@@ -4581,158 +3580,6 @@ func TestRecordFindingPatternFlag(t *testing.T) {
 	}
 }
 
-// TestRecordFindingPatternsVerb pins the registry summary read: a project's
-// patterns as a JSON array on stdout, exit 0, with no -change flag at all --
-// the verdicts-and-incidents project scope, since a pattern's recurrence
-// spans changes.
-func TestRecordFindingPatternsVerb(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v1/finding-patterns/") {
-			t.Errorf("request = %s %s, want GET /api/v1/finding-patterns/<project>", r.Method, r.URL.Path)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`[{"pattern":"restyled-row-loses-its-handler","occurrences":3,"changes":2,
-			"firstSeen":"2026-09-01T09:00:00Z","lastSeen":"2026-09-12T09:00:00Z"}]`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding-patterns", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var got []struct {
-		Pattern     string `json:"pattern"`
-		Occurrences int    `json:"occurrences"`
-		Changes     int    `json:"changes"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout as JSON array: %v\nstdout:\n%s", err, stdout.String())
-	}
-	if len(got) != 1 || got[0].Pattern != "restyled-row-loses-its-handler" || got[0].Occurrences != 3 || got[0].Changes != 2 {
-		t.Errorf("patterns = %+v, want one restyled-row row at 3 occurrences in 2 changes", got)
-	}
-}
-
-// TestRecordFindingPatternVerb pins the detail read: `-name` required (exit
-// 2 without it, the caller-mistake contract), the pattern escaped into the
-// path, and a pattern nothing carries printed as exactly "[]" with exit 0.
-func TestRecordFindingPatternVerb(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var requested string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		requested = r.URL.EscapedPath()
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`[{"change":"kan-1","ref":"F1","severity":"major","status":"open",
-			"note":"the restyled row lost its handler","recordedAt":"2026-09-01T09:00:00Z"}]`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding-pattern", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-name", "Restyled Row"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.HasPrefix(requested, "/api/v1/finding-patterns/") || !strings.HasSuffix(requested, "/Restyled%20Row") {
-		t.Errorf("requested %q, want the project-scoped registry path ending in the escaped pattern", requested)
-	}
-	var got []struct {
-		Change string `json:"change"`
-		Ref    string `json:"ref"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout as JSON array: %v\nstdout:\n%s", err, stdout.String())
-	}
-	if len(got) != 1 || got[0].Change != "kan-1" || got[0].Ref != "F1" {
-		t.Errorf("occurrences = %+v, want one kan-1/F1 row", got)
-	}
-
-	// The caller mistake: no -name, usage on stderr, exit 2.
-	stdout.Reset()
-	stderr.Reset()
-	code = run(context.Background(),
-		[]string{"record", "finding-pattern", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("missing -name exit code = %d, want 2", code)
-	}
-	if !strings.Contains(stderr.String(), "-name is required") {
-		t.Errorf("stderr = %q, want it to name -name as required", stderr.String())
-	}
-}
-
-// TestRecordFindingPatternsEmptyRegistryPrintsEmptyArray pins the guard the
-// daemon's null body rides on (KAN-416 panel F5): the store answers an
-// unlabeled project with a JSON null, and the CLI must print exactly []
-// regardless -- a caller scripting against this verb must never see null
-// where the documented contract says an empty array.
-func TestRecordFindingPatternsEmptyRegistryPrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`null`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding-patterns", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := strings.TrimRight(stdout.String(), "\n"); got != "[]" {
-		t.Fatalf("stdout = %q, want exactly []", got)
-	}
-}
-
-// TestRecordFindingPatternEmptyDetailPrintsEmptyArray pins the detail
-// verb's nil-guard (KAN-416 panel round-1 F10): the daemon answers a
-// pattern nothing carries with a JSON null, and this verb — like its
-// plural sibling — must print exactly [].
-func TestRecordFindingPatternEmptyDetailPrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`null`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding-pattern", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-name", "pattern-nobody-labeled"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := strings.TrimRight(stdout.String(), "\n"); got != "[]" {
-		t.Fatalf("stdout = %q, want exactly []", got)
-	}
-}
-
 // --- write-time validation: an inline dispatch's reported tokens (KAN-525) ---
 
 // TestDispatchEndTokensParserRefusals pins the closed grammar -tokens
@@ -4757,16 +3604,13 @@ func TestDispatchEndTokensParserRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			code, _, stderr, contacted, repo := causeEndRun(t, env, "-tokens", tc.value)
+			code, _, stderr, contacted, _ := causeEndRun(t, env, "-tokens", tc.value)
 
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
 			}
 			if contacted {
 				t.Error("the store was contacted for an unparseable -tokens value -- it must be refused first")
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-510", env); exists {
-				t.Error("a refused -tokens value wrote a record journal")
 			}
 			if !strings.Contains(stderr.String(), "-tokens") {
 				t.Errorf("stderr does not name -tokens:\n%s", stderr.String())
@@ -4942,10 +3786,10 @@ func TestRunRecordSummary(t *testing.T) {
 	}
 }
 
-// TestRunRecordSummaryJournalsWhenStoreDown pins the never-block fallback
-// every other write verb carries: an unreachable store journals the
-// summary under kind "summary" and still exits 0.
-func TestRunRecordSummaryJournalsWhenStoreDown(t *testing.T) {
+// TestRunRecordSummaryFailsLoudlyWhenStoreDown pins the loud failure every
+// write verb carries: an unreachable store exits 1 with the
+// flowd-unreachable line.
+func TestRunRecordSummaryFailsLoudlyWhenStoreDown(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
@@ -4961,241 +3805,11 @@ func TestRunRecordSummaryJournalsWhenStoreDown(t *testing.T) {
 			"-change", "kan-598", "-file", file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a dead store must never block); stderr:\n%s", code, stderr.String())
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "store unreachable") {
-		t.Errorf("stderr = %q, want it to name the store as unreachable", stderr.String())
-	}
-
-	entries, exists := recordJournalEntries(t, repo, "kan-598", env)
-	if !exists || len(entries) != 1 {
-		t.Fatalf("record journal entries = %d (exists=%v), want exactly 1", len(entries), exists)
-	}
-	var got struct {
-		Kind    string `json:"kind"`
-		Request struct {
-			Summary string `json:"summary"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(entries[0].Body, &got); err != nil {
-		t.Fatalf("decode journalled body: %v", err)
-	}
-	if got.Kind != "summary" {
-		t.Errorf("journalled kind = %q, want summary", got.Kind)
-	}
-	if got.Request.Summary != "what changed and why" {
-		t.Errorf("journalled summary = %q, want the file's text verbatim", got.Request.Summary)
-	}
-}
-
-// --- handoff-lines ------------------------------------------------------
-
-// handoffDaemon serves the two reads `record handoff-lines` makes: the cost
-// status, and a stage-runs listing with no runs. Any other request fails the
-// test.
-func handoffDaemon(t *testing.T) http.HandlerFunc {
-	t.Helper()
-	return handoffDaemonWithStageRuns(t, `{"stageRuns":[]}`)
-}
-
-// handoffDaemonWithStageRuns is handoffDaemon answering the stage-runs
-// listing with stageRuns; an empty stageRuns answers it 500.
-func handoffDaemonWithStageRuns(t *testing.T, stageRuns string) http.HandlerFunc {
-	t.Helper()
-	return genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("handoff-lines sent a %s request; it only reads", r.Method)
-		}
-		if r.URL.Path == "/api/v1/stage-runs" {
-			if stageRuns == "" {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(stageRuns))
-			return
-		}
-		if !strings.HasSuffix(r.URL.Path, "/cost-status") {
-			t.Errorf("handoff-lines requested %s; it reads cost-status only", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"unattributed":0,"reasons":{}}`))
-	})
-}
-
-// writeRecordJournal writes n complete entries into the record journal of
-// dir's project for change, the file journal-count counts.
-func writeRecordJournal(t *testing.T, dir, change string, n int, env testEnv) string {
-	t.Helper()
-	key, _, err := fallback.ProjectKey(dir)
-	if err != nil {
-		t.Fatalf("project key: %v", err)
-	}
-	path := recordJournalPath(key, change, env.get)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(strings.Repeat("{\"kind\":\"finding\"}\n", n)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func runHandoffLines(t *testing.T, env testEnv, args ...string) (int, string, string) {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), append([]string{"record", "handoff-lines", "-timeout", "500ms"}, args...),
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	return code, stdout.String(), stderr.String()
-}
-
-// TestRecordHandoffLinesFormat pins the block the verb prints: the three
-// Records spellings and the Costs line, nothing else.
-func TestRecordHandoffLinesFormat(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name    string
-		journal int // -1: make the journal unreadable
-		want    string
-	}{
-		{"clean", 0, "**Records:** all writes reached the store\n**Costs:** 0 unattributed\n**Stages:** 0 open\n"},
-		{"journalled", 2, "**Records:** 2 write(s) journalled — the store was unreachable\n**Costs:** 0 unattributed\n**Stages:** 0 open\n"},
-		{"uncountable", -1, "**Records:** unknown — the journal could not be counted\n**Costs:** 0 unattributed\n**Stages:** 0 open\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-			if tc.journal > 0 {
-				writeRecordJournal(t, repo, "demo", tc.journal, env)
-			}
-			if tc.journal < 0 {
-				path := writeRecordJournal(t, repo, "demo", 0, env)
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(path, 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			srv := httptest.NewServer(handoffDaemon(t))
-			defer srv.Close()
-
-			code, out, errOut := runHandoffLines(t, env, "-addr", srv.URL, "-C", repo, "-change", "demo")
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, errOut)
-			}
-			if out != tc.want {
-				t.Errorf("stdout =\n%s\nwant\n%s", out, tc.want)
-			}
-		})
-	}
-}
-
-// TestHandoffLinesNamesOpenStageRuns pins the **Stages:** line: the change's
-// stage runs still open, in start order, so a handoff names a stage whose end
-// was never marked; an unreadable listing is "unknown", never "0 open".
-func TestHandoffLinesNamesOpenStageRuns(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name      string
-		stageRuns string
-		want      string
-	}{
-		{"one open", `{"stageRuns":[` +
-			`{"stageRunId":41,"stage":"flow.verify","startedAt":"2026-11-18T10:05:00Z"},` +
-			`{"stageRunId":40,"stage":"flow.implement","startedAt":"2026-11-18T10:00:00Z","endedAt":"2026-11-18T10:04:00Z","outcome":"done"}]}`,
-			"**Stages:** 1 open — flow.verify (run 41)"},
-		{"two open in start order", `{"stageRuns":[` +
-			`{"stageRunId":43,"stage":"flow.verify","startedAt":"2026-11-18T10:05:00Z"},` +
-			`{"stageRunId":42,"stage":"flow.implement","startedAt":"2026-11-18T10:00:00Z"}]}`,
-			"**Stages:** 2 open — flow.implement (run 42), flow.verify (run 43)"},
-		{"none open", `{"stageRuns":[` +
-			`{"stageRunId":40,"stage":"flow.implement","startedAt":"2026-11-18T10:00:00Z","endedAt":"2026-11-18T10:04:00Z","outcome":"done"}]}`,
-			"**Stages:** 0 open"},
-		{"unreachable", "", "**Stages:** unknown — the stage runs could not be read"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-			srv := httptest.NewServer(handoffDaemonWithStageRuns(t, tc.stageRuns))
-			defer srv.Close()
-
-			code, out, errOut := runHandoffLines(t, env, "-addr", srv.URL, "-C", repo, "-change", "demo")
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, errOut)
-			}
-			lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-			if len(lines) != 3 || lines[2] != tc.want {
-				t.Errorf("stdout =\n%s\nwant third line %q", out, tc.want)
-			}
-		})
-	}
-}
-
-// TestRecordHandoffLinesDedupByProject pins the aggregation: the journal is
-// keyed per project, so two worktrees of one project are counted once, never
-// double-counted.
-func TestRecordHandoffLinesDedupByProject(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	wt := filepath.Join(t.TempDir(), "wt")
-	if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-q", "--detach", wt).CombinedOutput(); err != nil {
-		t.Fatalf("git worktree add: %v\n%s", err, out)
-	}
-	writeRecordJournal(t, repo, "demo", 3, env)
-
-	srv := httptest.NewServer(handoffDaemon(t))
-	defer srv.Close()
-
-	code, out, errOut := runHandoffLines(t, env, "-addr", srv.URL, "-C", repo, "-change", "demo", "-worktree", wt)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, errOut)
-	}
-	want := "**Records:** 3 write(s) journalled — the store was unreachable\n**Costs:** 0 unattributed\n**Stages:** 0 open\n"
-	if out != want {
-		t.Errorf("stdout =\n%s\nwant\n%s", out, want)
-	}
-}
-
-// TestRecordHandoffLinesReadsNoFindings pins that the verb makes no findings
-// read: a records endpoint that fails is never hit, and both lines print.
-func TestRecordHandoffLinesReadsNoFindings(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	recordReads := 0
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/cost-status") {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"unattributed":0,"reasons":{}}`))
-			return
-		}
-		if r.URL.Path == "/api/v1/stage-runs" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"stageRuns":[]}`))
-			return
-		}
-		recordReads++
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	code, out, errOut := runHandoffLines(t, env, "-addr", srv.URL, "-C", repo, "-change", "demo")
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, errOut)
-	}
-	want := "**Records:** all writes reached the store\n**Costs:** 0 unattributed\n**Stages:** 0 open\n"
-	if out != want {
-		t.Errorf("stdout =\n%s\nwant\n%s", out, want)
-	}
-	if recordReads != 0 {
-		t.Errorf("records endpoint hit %d time(s), want 0 -- handoff-lines reads no findings", recordReads)
+	if !strings.Contains(stderr.String(), "flowd unreachable") {
+		t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 	}
 }
 
@@ -5240,49 +3854,6 @@ func TestRunRecordNextRound(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run(context.Background(),
 			[]string{"record", "next-round", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo, "-change", "demo"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code == 0 || stdout.Len() != 0 {
-			t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout.String())
-		}
-	})
-}
-
-// TestRunRecordPasses pins `flow record passes`: the change's pass rows as
-// one JSON array, `[]` for a change the store has never heard of, and
-// nothing on stdout with a non-zero exit when the store cannot be read --
-// check-unfinished-work's signal five reads it.
-func TestRunRecordPasses(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "demo")
-	env := newTestEnv(t)
-	for _, tc := range []struct {
-		name, body string
-		status     int
-		want       string
-	}{
-		{"pass rows", `{"change":"demo","dispatches":[],"passes":[{"id":1,"round":0,"note":"roster: full"}]}`, http.StatusOK, `[{"id":1,"round":0,"note":"roster: full"}]`},
-		{"no pass rows", `{"change":"demo","dispatches":[]}`, http.StatusOK, `[]`},
-		{"unknown change", ``, http.StatusNotFound, `[]`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "passes", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "demo"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 0 || strings.TrimSpace(stdout.String()) != tc.want {
-				t.Fatalf("exit %d stdout %q, want 0 and %s; stderr:\n%s", code, stdout.String(), tc.want, stderr.String())
-			}
-		})
-	}
-	t.Run("unreachable store prints nothing", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "passes", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo, "-change", "demo"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 		if code == 0 || stdout.Len() != 0 {
 			t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout.String())
@@ -5417,9 +3988,6 @@ func TestRecordPassRefusesMarkerNote(t *testing.T) {
 			if !strings.Contains(stderr.String(), "flow record mutation") || !strings.Contains(stderr.String(), "flow record finding") {
 				t.Errorf("stderr = %q, want it to name flow record mutation and flow record finding", stderr.String())
 			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Errorf("a refused marker note left a record journal behind")
-			}
 		})
 	}
 }
@@ -5446,9 +4014,6 @@ func TestRecordPassRefusesOneWordNote(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), "is one word") {
 				t.Errorf("stderr = %q, want it to say the note is one word", stderr.String())
-			}
-			if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-				t.Errorf("a refused one-word note left a record journal behind")
 			}
 		})
 	}
@@ -5606,7 +4171,9 @@ func TestRecordDispatchBackfill(t *testing.T) {
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
-		w.WriteHeader(http.StatusOK)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
 	defer srv.Close()
@@ -5726,7 +4293,9 @@ func postBodies(t *testing.T) (*httptest.Server, *[]map[string]any) {
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
-		w.WriteHeader(http.StatusOK)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -5893,6 +4462,9 @@ func TestRecordDispatchBackfillFloorsAPanelFixAtItsRoundsReviewers(t *testing.T)
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -5954,6 +4526,9 @@ func TestRecordDispatchBackfillFloorsAFullSuiteFixAtThePanelsReviewers(t *testin
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -6006,9 +4581,6 @@ func TestRecordDispatchBeginRequiresEffort(t *testing.T) {
 	}
 	if contacted {
 		t.Error("the store was contacted for a begin with no -effort -- it must be refused first")
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("a begin with no -effort wrote a record journal")
 	}
 
 	stdout.Reset()
@@ -6728,6 +5300,9 @@ func TestRecordDispatchBackfillFloorsAnInlineRowAtTheOtherInlineRows(t *testing.
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -6785,6 +5360,9 @@ func TestRecordDispatchBackfillInlineFloorsAtVisualVerify(t *testing.T) {
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -6830,6 +5408,9 @@ func reportsDaemonKeyed(t *testing.T, lateKey, mutationEnd string) (*httptest.Se
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -6877,9 +5458,6 @@ func TestRecordMutationRefusesAfterReReviewBegan(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "panel round 1's re-review began") {
 		t.Errorf("round 1: stderr %q does not name panel round 1", stderr.String())
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Errorf("round 1: wrote a record journal")
 	}
 	stderr.Reset()
 	if code := run(context.Background(), args("2"), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 1 {
@@ -6985,6 +5563,9 @@ func recordServer(t *testing.T, record *string) (*httptest.Server, *[]map[string
 		var b map[string]any
 		_ = json.Unmarshal(raw, &b)
 		bodies = append(bodies, b)
+		if !strings.HasSuffix(r.URL.Path, "/end") {
+			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store\'s does
+		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -7389,61 +5970,6 @@ func TestRecordDispatchBackfillIgnoresUnreadRowsInThePanelFixFloor(t *testing.T)
 	var stdout, stderr bytes.Buffer
 	if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
-}
-
-// TestRecordDispatchRetimeCommand pins `flow record dispatch retime`: it posts
-// the row id, both instants, the commit and the reason to the retime route,
-// prints the row's seq, refuses a missing -reason before any request, and is
-// never journalled when the store is unreachable.
-func TestRecordDispatchRetimeCommand(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var gotPath string
-	var got records.DispatchRetime
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		_ = json.NewEncoder(w).Encode(records.Dispatch{Seq: 4})
-	}))
-	defer srv.Close()
-
-	args := []string{"record", "dispatch", "retime", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-id", "8623", "-started-at", "2026-11-18T10:00:00Z",
-		"-ended-at", "2026-11-18T10:05:00Z", "-commit", "abc1234abc1234abc1234abc1234abc1234abc12"}
-
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 2 {
-		t.Fatalf("missing -reason: exit = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "-reason") || gotPath != "" {
-		t.Errorf("missing -reason: stderr = %q, path = %q; want -reason named and no request", stderr.String(), gotPath)
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	ok := append(slices.Clone(args), "-reason", "inline row began after its commit")
-	if code := run(context.Background(), ok, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.HasSuffix(gotPath, "/dispatches/retime") || got.ID != 8623 || got.Reason != "inline row began after its commit" ||
-		got.CommitSHA != "abc1234abc1234abc1234abc1234abc1234abc12" || !got.StartedAt.Equal(time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)) {
-		t.Errorf("request = %s %+v", gotPath, got)
-	}
-	if stdout.String() != "updated: dispatch 4\n" {
-		t.Errorf("stdout = %q", stdout.String())
-	}
-
-	srv.Close()
-	stdout.Reset()
-	stderr.Reset()
-	if code := run(context.Background(), ok, env.get, strings.NewReader(""), &stdout, &stderr); code != 1 {
-		t.Fatalf("unreachable: exit = %d, want 1; stderr:\n%s", code, stderr.String())
-	}
-	if _, exists := recordJournalEntries(t, repo, "kan-258", env); exists {
-		t.Error("an unreachable retime was journalled")
 	}
 }
 

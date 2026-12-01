@@ -1,6 +1,5 @@
 // Package testcost folds a `go test -json` (test2json) stream into the cost of each top-level
-// test — the one rule `flow-guard test-cost` prints and `flow suite record` stores (decision
-// testcost-shared-package).
+// test — the rule `flow-guard test-cost` prints.
 //
 // A top-level test (no `/` in its name) costs its own Elapsed plus the Elapsed of every
 // descendant, at any depth, that paused — a parallel subtest runs after its parent reported, so

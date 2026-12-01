@@ -17,7 +17,7 @@ package repotest
 //  2. Exactly one `-addr` registration under stats/cmd/flow resolves
 //     FLOW_RECORDS_ADDR, and it is the one inside registerRecordsAddrFlag.
 //  3. The files holding registerRecordConnFlags or registerRecordsAddrFlag
-//     call sites (kan-1038: stage, state, settings and jira register their
+//     call sites (kan-1038: stage, state and settings register their
 //     -addr alone through the latter) are exactly the
 //     files the declared commands map to — the CLI's own dispatch
 //     convention: the command's subcommand word, hyphens dropped, is the
@@ -37,7 +37,7 @@ package repotest
 //     and never a third resolver — so every store-touching command honors
 //     FLOW_ADDR, and only the record family consults FLOW_RECORDS_ADDR.
 //
-// THE SEVEN CASES run the assertion against the real root and the unmutated
+// THE CASES run the assertion against the real root and the unmutated
 // copy (both must pass) and against one drift mutation each (every one must
 // fail). The mutation cases make the test self-pinning: an assertion loosened
 // into vacuity stops failing the mutations. Sources are read only; the real
@@ -310,7 +310,7 @@ func TestFlowAddrDeclaration(t *testing.T) {
 
 	cases := []struct{ name, file, old, repl, want string }{
 		// a verb outside the record family joins the record seam
-		{"mutate-record-seam-outside-family", "stats/cmd/flow/hazard.go", "registerConnFlags(", "registerRecordConnFlags(", "call-site files"},
+		{"mutate-record-seam-outside-family", "stats/cmd/flow/tasks.go", `fset := flag.NewFlagSet("flow tasks tick", flag.ContinueOnError)`, `fset := flag.NewFlagSet("flow tasks tick", flag.ContinueOnError); registerRecordsAddrFlag(fset, nil, nil)`, "call-site files"},
 		// registerRecordsAddrFlag stops resolving FLOW_RECORDS_ADDR
 		{"mutate-record-seam-default", "stats/cmd/flow/record.go", `"addr", resolveRecordsAddr(getenv)`, `"addr", resolveDefaultAddr(getenv)`, "FLOW_RECORDS_ADDR -addr registration"},
 		// a record-family verb falls back to the FLOW_ADDR-only seam
@@ -319,11 +319,6 @@ func TestFlowAddrDeclaration(t *testing.T) {
 		// one source file); the closing paren stays, so the case fails
 		// through assertion 3's set comparison, not the sentence parse
 		{"mutate-declaration-drops-verb", ".flow/project.md", ", `flow self-review finding`, `flow self-review findings`, `flow self-review bundle`", "", "call-site files"},
-		// `flow suite` (declared so its runtime rows outlive a worktree)
-		// falls back to the FLOW_ADDR-only seam
-		{"mutate-family-suite-switches-seam", "stats/cmd/flow/suite.go", "registerRecordConnFlags(fset, &f, getenv)", "registerConnFlags(fset, &f, getenv)", "call-site files"},
-		// a registration takes a hardcoded default
-		{"mutate-literal-addr-registration", "stats/cmd/flow/record.go", `"addr", resolveDefaultAddr(getenv)`, `"addr", "http://127.0.0.1:9999"`, "take a resolver default"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

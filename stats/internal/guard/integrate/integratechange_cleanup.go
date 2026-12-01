@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 var (
@@ -130,10 +131,7 @@ func (c *ic) cleanup() error {
 			return c.stopAs("worktree-removal-failed", "worktree-cleanup", fmt.Sprintf("remove-change-worktrees exit %d for %s — report its lines; every worktree it refused is left alone", c.rc, m))
 		}
 	}
-	id, rc := c.capture(c.cmd("/", "flow", "workspace-id", c.name))
-	if rc != 0 {
-		id = ""
-	}
+	id := gitops.WorkspaceID(c.name)
 	for _, m := range c.mains {
 		row, _ := c.removeWorkspace(m, id)
 		if row == "" {

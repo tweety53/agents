@@ -404,7 +404,7 @@ const pcSecondReport = "**F1** [finding] tasks.md:3 — closes with: plan — a 
 
 // TestPlanCheckReadsNoConfidence: a report's Execution confidence section is
 // report text only — no confidence.json is written and stdout names no
-// confidence; implementers file estimates with `flow confidence record`.
+// confidence.
 func TestPlanCheckReadsNoConfidence(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)

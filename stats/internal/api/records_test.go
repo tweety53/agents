@@ -937,7 +937,7 @@ func TestRecordDispatchRouteStampsAZeroStartedAt(t *testing.T) {
 	}
 }
 
-// TestRetimeDispatchRoute pins `flow record dispatch retime`'s route: a
+// TestRetimeDispatchRoute pins flowd's dispatches/retime endpoint's route: a
 // retime answers 200 with the row, its retimed audit set; a missing reason
 // is 400; an unknown id is 404.
 func TestRetimeDispatchRoute(t *testing.T) {

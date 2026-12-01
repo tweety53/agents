@@ -18,7 +18,7 @@ type BottlenecksStore interface {
 }
 
 // WithBottlenecks registers GET /api/v1/stats/bottlenecks?last=N&project=P
-// against s: the wall-clock ranking `flow stats bottlenecks` prints.
+// against s: the wall-clock ranking of the last N changes.
 func WithBottlenecks(s BottlenecksStore) Option {
 	return func(o *serverOptions) { o.bottlenecks = s }
 }

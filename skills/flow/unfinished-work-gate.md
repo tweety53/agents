@@ -40,5 +40,6 @@ every worktree's verdict under the canonical project (THE STORE CALLS ANCHOR AT 
 `flow-guard check-unfinished-work`), and the command flags that project's newest verdict for the
 change — a satellite's `-C` names a project holding none, and the store refuses it.
 
-A write that falls back to the journal is one warning line and the run continues.
+A write against an unreachable flowd stops the run (**An unreachable flowd stops the run**,
+`skills/flow-contracts/core.md`).
 

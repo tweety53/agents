@@ -41,7 +41,9 @@ request's worktree; the stop's carry no `-request`.
 ## Session start
 
 **Session start comes first, whatever the argument says**: the first call is `flow state list`, and
-nothing is answered or edited before the `flow.plan` mark and the request row. A late start is never
+nothing is answered or edited before the `flow.plan` mark and the request row. That first call is
+the health check: its `⛔ flow: flowd unreachable` line ends the session before anything else
+runs — tell the operator to run `make -C <agents repo>/stats restart` and re-run. A late start is never
 repaired backwards — run **Session start** from its beginning. A key or name matching an open
 session resumes it (**Resume**); a finished one ends the run in one line.
 
@@ -417,10 +419,10 @@ Every end names the agent's id, an aborted row's included, so its tokens are mea
    or exit 2 with `VISUAL-TRIGGER-NOT-CONFIGURED`, requires nothing. Exit 2 with
    `VISUAL-TRIGGER-CANNOT-ANSWER` refuses, quoting its cause. That run's `-screenshot` must name a
    file whose modification time falls between its begin and its end (step 7).
-4. With the store unreachable, checks 1–3's git work still runs; the stage-run reads are skipped
-   with one `⚠` line, and the write is journalled like every record verb.
+4. With the store unreachable, the end exits 1 with the flowd-unreachable line and records nothing
+   (**An unreachable flowd stops the run**, `skills/flow-contracts/core.md`).
 
-Exit codes, those of every record verb: 0 written or journalled; 1 refused, one line naming the
+Exit codes, those of every record verb: 0 written; 1 refused or flowd unreachable, one line naming the
 failed check; 2 usage. `-commit` and `-base` are required with `landed` and refused with
 `answered` and `dropped`; `-reason` is required with `dropped` and refused otherwise; an `-outcome` outside the three is a usage error. A refusal is fixed —
 land the commit, run the verify and the UI check and end each `completed` — and the end re-run, never worked around. The coordinator never repairs a refusal itself: a `flow record request end` refusal (verify or UI-check evidence, lint-green, ancestry) is sent back to the executor that ran the request — per **Reuse** in **Operator-asked subagents**, a fresh dispatch's brief being the refusal text — and the end is re-run on its new report.

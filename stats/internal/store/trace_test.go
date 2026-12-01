@@ -14,7 +14,7 @@ import (
 
 // TestTraceSpansOfOneChange seeds one change's stage runs, request,
 // dispatches, guard runs and verify runs next to another change's, and pins
-// the spans `flow stats trace` draws: only the asked change's rows (guard
+// the spans the trace endpoint serves: only the asked change's rows (guard
 // runs claimed by worktree), a guard or verify run's start derived from its
 // recorded end minus its duration, an open run's end left nil, ordered by
 // kind, then start; a stored time split rides on its row, a JSON null

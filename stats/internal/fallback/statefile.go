@@ -1,15 +1,13 @@
-// Package fallback implements the CLI's non-blocking escape hatch: the
-// on-disk state file and its journal, and the project-key resolution that
-// makes both address the same record from a worktree and from its main
-// checkout. Nothing here talks HTTP -- internal/client owns that -- so this
-// package is exactly what a store outage leaves the CLI with.
+// Package fallback holds the project-key resolution every flow CLI call,
+// guard and flowd use to address a project's records from a worktree and
+// from its main checkout alike, and the state root they share. Nothing
+// here talks HTTP -- internal/client owns that.
 package fallback
 
 import (
 	"crypto/sha1" // reproduces docs/state-file-internals.md's own key-derivation formula verbatim (`shasum`'s default algorithm) -- not a security use.
 	"encoding/hex"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -30,13 +28,6 @@ func StateRoot(getenv func(string) string) string {
 		return v
 	}
 	return DefaultStateRoot
-}
-
-// StateFilePath returns the on-disk path, under the state root root
-// (StateRoot), for the state file recording projectKey/name, per
-// docs/state-file-internals.md.
-func StateFilePath(root, projectKey, name string) string {
-	return filepath.Join(root, projectKey, name+".json")
 }
 
 // JournalFilePath returns the path of the journal beside the state file
@@ -106,58 +97,4 @@ func ProjectKey(dir string) (key, mainCheckout string, err error) {
 func CheckoutKey(mainCheckout string) string {
 	sum := sha1.Sum([]byte(mainCheckout))
 	return filepath.Base(mainCheckout) + "-" + hex.EncodeToString(sum[:])[:8]
-}
-
-// ListStateFileNames returns the basenames (minus ".json") of every state
-// file directly under projectKey's state directory beneath root -- the on-disk
-// fallback records a failed `state set` left behind (skills/flow-contracts/core.md, "The
-// store starts empty"), never a second live source. A project with no
-// directory yet -- nothing has ever fallen back for it -- is not an
-// error: it returns a nil slice, exactly like a project with nothing
-// recorded, so a caller does not have to special-case "never written" from
-// "written and empty".
-func ListStateFileNames(root, projectKey string) ([]string, error) {
-	dir := filepath.Join(root, projectKey)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("fallback: list state directory %s: %w", dir, err)
-	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok {
-			names = append(names, name)
-		}
-	}
-	return names, nil
-}
-
-// ReadStateFile returns the raw bytes of the on-disk state file at path,
-// exactly as last written -- the CLI never parses or reshapes this content,
-// per the state-file contract's own "never rebuilt by inference" rule.
-func ReadStateFile(path string) ([]byte, error) {
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("fallback: read state file %s: %w", path, err)
-	}
-	return body, nil
-}
-
-// WriteStateFile writes body to path verbatim, creating its parent
-// directory if needed. body is the whole record exactly as the caller
-// supplied it to `state set` -- this function performs no field-level
-// merge, matching the contract's own whole-object write rule.
-func WriteStateFile(path string, body []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("fallback: create state directory for %s: %w", path, err)
-	}
-	if err := os.WriteFile(path, body, 0o644); err != nil {
-		return fmt.Errorf("fallback: write state file %s: %w", path, err)
-	}
-	return nil
 }

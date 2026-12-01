@@ -940,7 +940,8 @@ rule is **Work end to end** (`rules/global.mdc`);
 - *Two-slot bundles and the every-slot panel removed* — a bundled reviewer splits its attention between two angles and its findings need attributing back to a role; a reviewer given nothing to read in the change still costs a dispatch. Each picked reviewer now runs alone on its own pair, and the decider picks only the reviewers the change gives something to read.
 - *`security` by judgment, with the path match as evidence* — a path list alone misses a security-related change outside it and runs the reviewer on every change when it is always on; the decider judges, and a `## security paths` match still adds it mechanically.
 
-### implementer-brief.md — CONFIDENCE ONCE GREEN, brainstorm-planner.md — full-page captures
+### implementer-brief.md — OPEN GAPS ONCE GREEN, brainstorm-planner.md — full-page captures
 
-- *Only a finished group is estimated* — a `PARTIAL` implementer's estimate goes stale once a fixer closes what it left open.
+- *Only a finished group lists its gaps* — a `PARTIAL` implementer's gaps go stale once a fixer closes what it left open.
+- *Confidence estimates removed* — a filed score was never acted on, and its tag vocabulary, gap judge and review queue cost more to keep than the `## Open gaps` list a reviewer already reads.
 - *how its fixture reaches that state* — a cited state no fixture can reach otherwise surfaces only at implementation.

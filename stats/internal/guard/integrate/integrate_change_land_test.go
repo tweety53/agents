@@ -3,6 +3,7 @@ package integrate
 import (
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
@@ -103,7 +104,7 @@ to_land "orphan_sweep: "
 sut land "$WORK/a" demo
 sut cleanup "$WORK/a" demo
 check "orphan_sweep: the change's own workspace is removed" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-REMOVED: $WORK/a"'
-check "orphan_sweep: each orphan id goes through the remove command" '[ "$(cat "$WORK/removed.log")" = "$(printf "demo-id\norph-1\norph-bad")" ]'
+check "orphan_sweep: each orphan id goes through the remove command" '[ "$(cat "$WORK/removed.log")" = "$(printf "` + gitops.WorkspaceID("demo") + `\norph-1\norph-bad")" ]'
 check "orphan_sweep: a removed orphan is reported" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ORPHAN-REMOVED: orph-1"'
 check "orphan_sweep: a failed orphan removal is reported and cleanup still finishes" \
   'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ORPHAN-REMOVE-FAILED: orph-bad — exit 1" && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'`},

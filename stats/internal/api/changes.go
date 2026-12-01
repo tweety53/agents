@@ -159,22 +159,14 @@ func reposFromWorktrees(worktrees json.RawMessage) ([]store.Repo, error) {
 	return repos, nil
 }
 
-// DecodeChangeBody decodes body -- the wire JSON shape a PUT request and a
-// task 6 journal entry both carry (a journal entry's Body is, by
-// construction, exactly the bytes `state set` sent as a PUT body -- see
-// fallback.Entry's own doc comment) -- into a store.Change for
-// project/name, deriving its repository set from the decoded worktrees
-// field via reposFromWorktrees.
-//
-// This is the single decode path both put and internal/reconcile's journal
-// replay use, so the two can never silently drift on what counts as a
-// well-formed change body -- a body the live PUT handler would accept is
-// exactly a body replay accepts, and vice versa.
+// DecodeChangeBody decodes body -- a PUT request's wire JSON -- into a
+// store.Change for project/name, deriving its repository set from the
+// decoded worktrees field via reposFromWorktrees.
 func DecodeChangeBody(project, name string, body []byte) (store.Change, error) {
 	var in struct {
 		changeDTO
-		// LegacyReviewBeforeLanding is the key an old journal entry may
-		// still carry; it is accepted and never read.
+		// LegacyReviewBeforeLanding is the key an old CLI may still
+		// send; it is accepted and never read.
 		LegacyReviewBeforeLanding json.RawMessage `json:"reviewBeforeLanding,omitempty"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))

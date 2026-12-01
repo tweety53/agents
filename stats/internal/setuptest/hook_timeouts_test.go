@@ -13,7 +13,7 @@ import (
 // own bounded waits stays well under it: a harness that times a hook out
 // kills it, so the hook must give up first.
 func TestDispatchHookWaitsStayUnderItsTimeout(t *testing.T) {
-	setup, err := os.ReadFile("../../cmd/flow/setup_hooks.go")
+	setup, err := os.ReadFile("../../cmd/flow/setup.go")
 	if err != nil {
 		t.Fatal(err)
 	}

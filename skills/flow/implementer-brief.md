@@ -31,38 +31,23 @@ this file in full first: its prompt is a stub naming this file, never these para
 > wrote and undid before committing is never what its subject or body describes (**Revert and
 > back-out commits**, `skills/flow-contracts/git-boundaries.md`).
 
-> **CONFIDENCE ONCE GREEN:** Only a finished group is estimated: a `BLOCKED` or `PARTIAL` report files
-> nothing. A group is not finished while a guard it runs exits non-zero or its measure carries a
-> flagged row (**MEASURE A UI TASK BEFORE YOU REPORT**): fix it, or report `BLOCKED` naming the
-> guard — never `DONE` carrying it as a gap, whatever the number. Once the group is finished, before your commit, whoever finishes it — its
-> implementer, or a fixer closing what its implementer's report left open — files one estimate, never
-> acted on. Answer for the tasks of this dispatch: how confident are you,
-> 1–100%, that you executed them as the plan writes them, and what would move you to 100% — one gap
-> per capability the pipeline lacks, each naming what would close it. Then run `flow confidence tags`, reuse a
-> printed tag only when it names the same kind of gap — a near fit hides two unrelated gaps under one
-> name — and write a new lowercase kebab-case tag only when none does (a tag names the kind of gap,
-> never the change), and file it, its gaps only those **Confidence estimates**
-> (`skills/flow-contracts/core.md`) admits:
->
-> ```bash
-> flow confidence record -C <abs-worktree> -change <name> -stage implement -task '<the ids of the group, e.g. 2+3>' \
->   -score <n> -gap '<one gap, in full>' [-gap …] -tag <tag> [-tag …]
-> ```
->
-> `<name>` is the last path element of your `Plan:` line's change directory. At 100% pass `-score
-> 100` with the first three flags and no `-gap` or `-tag`: it is kept as a plain 100%. An estimate
-> below 90% reaches the operator's review list; one of 90% or more, or one whose every gap the
-> record's judge dropped, is stored and shown beside your group only. **Whatever the number, continue** — a low estimate is never a question, never a `BLOCKED`
-> and never a reason to change the plan; a gap that is a question only the operator can settle still
-> goes through **REPORT, DON'T DECIDE**, as it would unestimated. A question your report carries names
+> **OPEN GAPS ONCE GREEN:** A group is not finished while a guard it runs exits non-zero or its
+> measure carries a flagged row (**MEASURE A UI TASK BEFORE YOU REPORT**): fix it, or report
+> `BLOCKED` naming the guard — never `DONE` carrying it as a gap. Once the group is finished, before
+> your commit, whoever finishes it — its implementer, or a fixer closing what its implementer's
+> report left open — answers for the tasks of this dispatch what would make it certain it executed
+> them as the plan writes them: one gap per capability the pipeline lacks, each naming what would
+> close it, listed under `## Open gaps` of your REPORT FILE. **Whatever the gaps, continue** — a gap
+> is never a question, never a `BLOCKED` and never a reason to change the plan; a gap that is a
+> question only the operator can settle still goes through **REPORT, DON'T DECIDE**. A question your
+> report carries names
 > only a choice **What still stops** (`skills/flow-contracts/core.md`)
 > lets a run stop for: a red guard, an open flag or a failed check is your next step, never a
-> question. A warning or a non-zero exit of
-> either command is noted in your REPORT FILE and does not stop you. **A gap that reading code settles
+> question. **A gap that reading code settles
 > is settled by reading it — "unread" is never a gap.** **A gap a command inside your tasks can settle is settled by running it** — a test, a
 > query against real data, a build — and is never left to stand as a gap; name that file or command in your REPORT FILE. A
 > scenario no test covers is closed by writing the test inside your task. **A gap is never one of
-> these, whatever the number:** existing code that contradicts a recorded decision or the plan (the
+> these:** existing code that contradicts a recorded decision or the plan (the
 > plan's decision is applied, or the task reports BLOCKED — **REPORT, DON'T DECIDE**; "kept existing"
 > is a silent decision), a test you wrote and have not run (run it; if it cannot run here the
 > task is `BLOCKED` naming the command and why, never `DONE`), and a seam you left inert — a default
@@ -71,7 +56,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > condition you added that no test fails without (write the test, delete the guard, watch it fail,
 > restore it), and work a later task of the plan
 > names — a capture run, a wiring step — which your REPORT FILE carries as `owned by Task <n>` and your
-> estimate leaves out. Below 100, a gap there is one no command or file read in your tasks could
+> gaps leave out. A gap left under `## Open gaps` is one no command or file read in your tasks could
 > settle, the REPORT FILE saying why. Any other fixer skips this paragraph.
 
 > **REQUIRED SUB-SKILL:** Read and follow superpowers:test-driven-development from its file — on
@@ -216,13 +201,12 @@ this file in full first: its prompt is a stub naming this file, never these para
 > **REPORT FILE:** write your report to
 > `<abs-worktree>/.superpowers/sdd/implementer-report-<k>.md` as your **last** act — after your
 > commit and your final test run — carrying each commit's sha, the failing RED output you saw and, under
-> `## Open gaps`, each `-gap` of your estimate verbatim. The report opens with this
+> `## Open gaps`, each gap of **OPEN GAPS ONCE GREEN**. The report opens with this
 > summary head, and your final message is the head alone — the dispatcher reads the head alone
 > and never opens the report body:
 >
 > ```text
 > status: DONE | BLOCKED
-> confidence: <n>% — filed
 > commit: <task-id> <full sha>
 > fixed: F<n> <full sha>
 > not-fixed: F<n> — <reason>
@@ -230,7 +214,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > report: <this report file's absolute path>
 > ```
 >
-> `status:` and `report:` appear once, and so does `confidence:` — the CONFIDENCE ONCE GREEN estimate you made, `filed` after your `flow confidence record` call, at 100% too (omitted by a `BLOCKED` or `PARTIAL` head and by a fixer that turned no group green); a `DONE` implementer head without it says the estimate was skipped; every other line once per item — a `commit:` per
+> `status:` and `report:` appear once; every other line once per item — a `commit:` per
 > task, its sha a `<worktree>=<sha>[,<worktree>=<sha>…]` map on a change spanning repositories, a
 > `fixed:` or `not-fixed:` per finding a FIX INPUT names — and not at all when there is none.
 

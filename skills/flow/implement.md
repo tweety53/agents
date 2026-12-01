@@ -155,7 +155,7 @@ flow-guard implement-change prepare <main-checkout> <name>
 
 Its header (`stats/internal/guard/integrate/implementchange.go`) is canonical for every step it runs — the
 `flow.implement` `begin` mark, the resolved worktree set, `spectre validate`, the base check,
-`flow workspace-id`, and `spectre list --json`'s count — and for its `NEXT:` and `STOP:` lines.
+the workspace id, and `spectre list --json`'s count — and for its `NEXT:` and `STOP:` lines.
 `NEXT: execute` continues below; `NEXT: review-panel` is the every-task-checked case below.
 
 Exit `0` from `validate` is the only exit that proceeds. Exit `1` names findings in this change's
@@ -219,7 +219,7 @@ additional worktree.
 On a fix run whose state record's `worktrees` map is not empty, that map is this run's resolved
 set — no `flow state add-worktree` call repeats an entry it holds, the worktree-resolution
 contract below is not loaded, and `## apps` is read only when an appended task's `**Files:**` name
-a path outside every recorded worktree's repository. `flow workspace-id` and both stage marks run
+a path outside every recorded worktree's repository. The workspace id and both stage marks run
 as on any run.
 
 **Load `skills/flow-contracts/core.md`** — it derives this run's resolved worktree
@@ -318,8 +318,8 @@ definition carries the effort, the dispatch carries the model. Name it explicitl
 omission. A slot whose model the dispatcher cannot
 read records the literal `unknown (agent-defined)` and never a guess.
 
-**A record write never blocks.** An unreachable store journals the intent, prints one warning line,
-and exits 0 — never branch on this command's exit code as a signal about the record.
+**A record write against an unreachable store stops the run** (**An unreachable flowd stops the
+run**, `skills/flow-contracts/core.md`).
 
 **A dispatch's damage is saved for later analysis.** When a dispatched child does what its brief
 should have prevented — damage found behind a clean report included — the parent records it, and

@@ -127,7 +127,7 @@ type Dispatch struct {
 	EndedAt      *time.Time      `json:"endedAt,omitempty"`
 	Metrics      json.RawMessage `json:"metrics,omitempty"`
 	Notes        string          `json:"notes,omitempty"`
-	// Retimed is the audit `flow record dispatch retime` leaves; nil on a
+	// Retimed is the audit flowd's dispatches/retime endpoint leaves; nil on a
 	// row never retimed.
 	Retimed *Retime `json:"retimed,omitempty"`
 	// TimeSplit is the agent transcript's harvest.TimeSplit inside the
@@ -146,7 +146,7 @@ type Retime struct {
 	EndedAt   *time.Time `json:"endedAt"`
 }
 
-// DispatchRetime is one `flow record dispatch retime` request: row ID's new
+// DispatchRetime is one flowd's dispatches/retime endpoint request: row ID's new
 // instants, an optional commit (empty keeps the stored one) and the
 // required reason.
 type DispatchRetime struct {
@@ -230,22 +230,10 @@ type DispatchEnd struct {
 	DiffBase string `json:"diffBase,omitempty"`
 	// CommitAt is the commit's committer time, as the CLI read it.
 	CommitAt *time.Time `json:"commitAt,omitempty"`
-	// EndedAtJournalled says the CLI stamped EndedAt with its attempt
-	// instant because the store was unreachable, so the daemon treats it
-	// as its own stamp and may take the agent's last write instead
-	// (kan-1040's self-review).
-	EndedAtJournalled bool `json:"endedAtJournalled,omitempty"`
 	// ReEnd lets EndDispatch overwrite a closed row's ended_at. Only
 	// api.ApplyDispatchEndAt sets it, on its transcript restamp; no HTTP
-	// body or journal line can (kan-1044 self-review, F1-a).
+	// body can (kan-1044 self-review, F1-a).
 	ReEnd bool `json:"-"`
-	// JournalledAt is set only by internal/reconcile on an end it replays
-	// from the journal, to the instant the journal recorded its original
-	// attempt (fallback.Entry.RecordedAt); non-zero marks the replay. The
-	// store refuses it with ErrDispatchEndSuperseded where an end was
-	// written onto the row after that instant, so an old entry never
-	// overwrites newer data.
-	JournalledAt time.Time `json:"-"`
 	// StartedAt is an inline row's start the CLI derived from the commits,
 	// as the back-fill does; the store moves an inline row's start to it
 	// when it is earlier, never later (kan-1044 self-review, F1-b).
@@ -527,8 +515,8 @@ type Hazard struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// SuiteRun is one timed suite execution on one machine, recorded by
-// `flow suite record`. ExitCode is the child's own exit status, so a
+// SuiteRun is one timed suite execution on one machine, posted to flowd's
+// suite-runs endpoint (the `flow suite` CLI that posted it is removed). ExitCode is the child's own exit status, so a
 // failed run's duration can be stored without ever presenting itself as a
 // runtime figure: the reader's summary counts passing runs only.
 type SuiteRun struct {
@@ -538,13 +526,12 @@ type SuiteRun struct {
 	DurationMs int64     `json:"durationMs"`
 	ExitCode   int       `json:"exitCode"`
 	RanAt      time.Time `json:"ranAt"`
-	// Tests is the run's per-test costs (KAN-1124), sent by `flow suite
-	// record` and read back by `flow suite list -tests`; empty for a run
+	// Tests is the run's per-test costs (KAN-1124); empty for a run
 	// whose output carried no `go test -json` event, and on every row the
 	// summary reads return.
 	Tests []SuiteRunTest `json:"tests,omitempty"`
-	// MainCheckoutPath is the recording checkout's main checkout, sent by
-	// `flow suite record` so the store registers a project no change ever
+	// MainCheckoutPath is the recording checkout's main checkout, sent so
+	// the store registers a project no change ever
 	// created; empty on every read.
 	MainCheckoutPath string `json:"mainCheckoutPath,omitempty"`
 }

@@ -385,45 +385,6 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 	}
 }
 
-// A `# suite:` line runs the command below it under `flow suite record`, so
-// its runtime reaches the store; no `flow` on PATH runs it bare.
-func TestRunVerifyListRecordsSuiteRuntimes(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/usr/bin/env bash\necho \"$*\" >> "+log+"\nif [ \"$1 $2\" = \"suite record\" ]; then\n  while [ \"$1\" != -- ]; do shift; done\n  shift\n  exec \"$@\"\nfi\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n# suite: demo-suite\necho one\necho two\n```\n")
-	run := func(path string) (int, string) {
-		environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+path)
-		getenv := func(k string) string {
-			for i := len(environ) - 1; i >= 0; i-- {
-				if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-					return v
-				}
-			}
-			return ""
-		}
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{wt, "test"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-		return rc, o.String()
-	}
-	rc, out := run(dir + ":" + os.Getenv("PATH"))
-	calls, _ := os.ReadFile(log)
-	if rc != 0 || !strings.Contains(out, "- `echo one` — exit 0\n  one\n") || !strings.Contains(out, "- `echo two` — exit 0\n  two\n") {
-		t.Errorf("with flow: exit %d, output:\n%s", rc, out)
-	}
-	if want := "suite record -C " + wt + " -suite demo-suite -- bash -c echo one\n"; string(calls) != want {
-		t.Errorf("flow calls %q, want %q", calls, want)
-	}
-	if rc, out := run("/usr/bin:/bin"); rc != 0 || !strings.Contains(out, "  one\n") {
-		t.Errorf("without flow: exit %d, output:\n%s", rc, out)
-	}
-}
-
 // TestRunVerifyListStopsOnARefusedBegin pins kan-1032's self-review: a begin
 // the store refuses stops the list, exit 4, before any command; a failed end
 // never changes the exit code.
@@ -857,7 +818,7 @@ func rvlVisualRun(t *testing.T, list, verify, file, decision, specs string, noOr
 
 // rvlRunIn runs run-verify-list with args from dir, path prepended to PATH
 // when set, and returns its exit code and stdout+stderr. PATH never holds
-// the real `flow`, whose `suite record` would write to the dev store: a test
+// the real `flow`, whose record calls would write to the dev store: a test
 // wanting one passes its stub's directory as path.
 func rvlRunIn(t *testing.T, dir, path string, args ...string) (int, string) {
 	t.Helper()
@@ -1211,15 +1172,18 @@ func TestProjectTestListRunsGoSuitesOnACoreShare(t *testing.T) {
 	}
 	fence, _, _ = strings.Cut(fence, "```")
 	lines := strings.Split(fence, "\n")
-	for _, suite := range []string{"guard-tests", "stats-go"} {
-		i := slices.Index(lines, "# suite: "+suite)
-		if i < 0 || i+1 >= len(lines) {
-			t.Errorf("`## test` has no `# suite: %s` marker with a command beneath it", suite)
+	goLines := 0
+	for _, line := range lines {
+		if !strings.Contains(line, "go test ") {
 			continue
 		}
-		if !strings.Contains(lines[i+1], share) {
-			t.Errorf("suite %s runs without the core share %q: %s", suite, share, lines[i+1])
+		goLines++
+		if !strings.Contains(line, share) {
+			t.Errorf("a Go line runs without the core share %q: %s", share, line)
 		}
+	}
+	if goLines != 2 {
+		t.Errorf("`## test` holds %d Go lines, want 2", goLines)
 	}
 }
 
@@ -1730,16 +1694,14 @@ func TestRunVerifyListKeepsTheTestListsRunStartCleanup(t *testing.T) {
 
 // rvlFlowStub writes a `flow` stub into a new directory and returns it with
 // its call log: every call appends its argv to the log; `state get` prints
-// the file state, exiting stateRC; `suite record` runs the command after
-// `--`; anything else exits 0.
+// the file state, exiting stateRC; anything else exits 0.
 func rvlFlowStub(t *testing.T, state string, stateRC int) (dir, log string) {
 	t.Helper()
 	dir = t.TempDir()
 	log = filepath.Join(dir, "calls")
 	guardtest.WriteFile(t, filepath.Join(dir, "state.json"), state)
 	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/usr/bin/env bash\necho \"$*\" >> "+log+"\n"+
-		"if [ \"$1 $2\" = \"state get\" ]; then cat "+filepath.Join(dir, "state.json")+"; exit "+strconv.Itoa(stateRC)+"; fi\n"+
-		"if [ \"$1 $2\" = \"suite record\" ]; then\n  while [ \"$1\" != -- ]; do shift; done\n  shift\n  exec \"$@\"\nfi\n")
+		"if [ \"$1 $2\" = \"state get\" ]; then cat "+filepath.Join(dir, "state.json")+"; exit "+strconv.Itoa(stateRC)+"; fi\n")
 	return dir, log
 }
 
@@ -1910,42 +1872,11 @@ func TestRunVerifyListRunsSpecsFromANamedSiblingFrontend(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListRecordsTheVisualSuiteOnPlainRuns pins decision
-// suite-records-scope: a plain run of the visual `verify` row, alone or as a
-// `test` list's tail, runs under `flow suite record -suite visual`; a
-// narrowed run never does, and with no `flow` the row runs bare.
-func TestRunVerifyListRecordsTheVisualSuiteOnPlainRuns(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	wt, _ := rvlVisualSetup(t, "echo VISUAL-RAN <specs>", "web/src/a.tsx", "", "", false, false, false)
-	list := rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "tests/c.spec.ts:4\n")
-	for _, tc := range []struct {
-		args   []string
-		record bool
-	}{
-		{[]string{wt, "visual"}, true},
-		{[]string{wt, "test"}, true},
-		{[]string{"-only", list, wt, "visual"}, false},
-	} {
-		stub, log := rvlFlowStub(t, "{}", 0)
-		rc, out := rvlRunIn(t, wt, stub, tc.args...)
-		calls, _ := os.ReadFile(log)
-		if got := strings.Contains(string(calls), "suite record -C "+wt+" -suite visual -- bash -c echo VISUAL-RAN"); rc != 0 || got != tc.record || !strings.Contains(out, "  VISUAL-RAN") {
-			t.Errorf("%v: exit %d, recorded %v, want %v; flow calls %q\n%s", tc.args, rc, got, tc.record, calls, out)
-		}
-	}
-	if rc, out := rvlRunIn(t, wt, "", wt, "visual"); rc != 0 || !strings.Contains(out, "  VISUAL-RAN") {
-		t.Errorf("without flow: exit %d\n%s", rc, out)
-	}
-}
-
-// TestRunVerifyListRecordsNoRowForAGuardSkippedSuite pins
-// skipped-suite-records-no-row: a `flow-guard unchanged <pathspecs> ||` line
-// the guard skips runs in process, prints a skip line and records no suite
-// row; a line of another shape, or whose `||` is followed by more than one
+// TestRunVerifyListSkipsAGuardSkippedLine pins that a `flow-guard unchanged
+// <pathspecs> ||` line the guard skips runs in process and prints a skip
+// line; a line of another shape, or whose `||` is followed by more than one
 // command, runs as before.
-func TestRunVerifyListRecordsNoRowForAGuardSkippedSuite(t *testing.T) {
+func TestRunVerifyListSkipsAGuardSkippedLine(t *testing.T) {
 	t.Parallel()
 	// fixture: the base commit holds the list, origin/main; one commit adds docs/a.md.
 	fixture := func(t *testing.T, list string) (repo, base string) {
@@ -1965,14 +1896,14 @@ func TestRunVerifyListRecordsNoRowForAGuardSkippedSuite(t *testing.T) {
 		rvlGit(t, repo, "commit", "-q", "-m", "docs")
 		return repo, base
 	}
-	const quiet = "# suite: quiet\nflow-guard unchanged . ':!docs/' || { echo QUIET-RAN; }\n"
-	t.Run("only the guard-skipped line records no row", func(t *testing.T) {
+	const quiet = "flow-guard unchanged . ':!docs/' || { echo QUIET-RAN; }\n"
+	t.Run("only the guard-skipped line is skipped", func(t *testing.T) {
 		t.Parallel()
 		repo, base := fixture(t, quiet+
-			"# suite: loud\nflow-guard unchanged docs/ || { echo LOUD-RAN; }\n"+
-			"# suite: odd\nflow-guard unchanged $(echo src/) || { echo ODD-RAN; }\n"+
-			"# suite: chain\nflow-guard unchanged . ':!docs' || echo A && echo CHAIN-RAN\n")
-		stub, flowLog := rvlFlowStub(t, "", 1)
+			"flow-guard unchanged docs/ || { echo LOUD-RAN; }\n"+
+			"flow-guard unchanged $(echo src/) || { echo ODD-RAN; }\n"+
+			"flow-guard unchanged . ':!docs' || echo A && echo CHAIN-RAN\n")
+		stub, _ := rvlFlowStub(t, "", 1)
 		guardLog := filepath.Join(stub, "guard-calls")
 		guardtest.WriteExec(t, filepath.Join(stub, "flow-guard"), "#!/usr/bin/env bash\necho \"$*\" >> "+guardLog+"\nexit 1\n")
 
@@ -1987,10 +1918,6 @@ func TestRunVerifyListRecordsNoRowForAGuardSkippedSuite(t *testing.T) {
 			if !strings.Contains(out, c) {
 				t.Errorf("output lacks %q:\n%s", c, out)
 			}
-		}
-		calls, _ := os.ReadFile(flowLog)
-		if !strings.Contains(string(calls), "-suite loud ") || !strings.Contains(string(calls), "-suite odd ") || !strings.Contains(string(calls), "-suite chain ") || strings.Contains(string(calls), "-suite quiet ") {
-			t.Errorf("suite record calls want loud and odd, not quiet:\n%s", calls)
 		}
 		if g, _ := os.ReadFile(guardLog); strings.Contains(string(g), ":!docs/") {
 			t.Errorf("the quiet suite's guard ran as a child:\n%s", g)
@@ -2033,7 +1960,7 @@ func rvlFullRepo(t *testing.T, list string) string {
 func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
-	repo := rvlFullRepo(t, "# suite: quiet\n"+guardtest.GuardBinary(t)+" unchanged . || { echo QUIET-RAN; }\n# suite: plain\necho \"FULL=$FLOW_VERIFY_FULL\"\n")
+	repo := rvlFullRepo(t, guardtest.GuardBinary(t)+" unchanged . || { echo QUIET-RAN; }\necho \"FULL=$FLOW_VERIFY_FULL\"\n")
 	stub, log := rvlFlowStub(t, "", 1)
 	rc, out := rvlRunIn(t, repo, stub, repo, "test")
 	if rc != 0 || !strings.Contains(out, "— suite skipped") || strings.Contains(out, "  QUIET-RAN\n") || !strings.Contains(out, "  FULL=\n") {
@@ -2047,13 +1974,10 @@ func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 		t.Errorf("-full run: exit %d, want 0, nothing skipped, QUIET-RAN and FULL=1:\n%s", rc, out)
 	}
 	calls, _ := os.ReadFile(log)
-	for _, want := range []string{"-suite quiet-full ", "-suite plain-full ", "dispatch begin", "-role verifier", "-outcome completed"} {
+	for _, want := range []string{"-label test-full ", "dispatch begin", "-role verifier", "-outcome completed"} {
 		if !strings.Contains(string(calls), want) {
 			t.Errorf("flow log lacks %q:\n%s", want, calls)
 		}
-	}
-	if strings.Contains(string(calls), "-suite quiet --") || strings.Contains(string(calls), "-suite plain --") {
-		t.Errorf("-full recorded a default row:\n%s", calls)
 	}
 	rc, out = rvlRunIn(t, repo, stub, repo, "test")
 	if want := " — skipped, no input changed since " + head + " passed the list\n"; rc != 0 || strings.Count(out, want) != 2 {
@@ -2107,9 +2031,8 @@ func TestRunVerifyListFullRunsTheVisualSuiteWhole(t *testing.T) {
 	for _, list := range []string{"visual", "test"} {
 		os.Remove(log)
 		rc, out := rvlRunEnv(t, wt, stub, rvlOperator, "-full", wt, list)
-		calls, _ := os.ReadFile(log)
-		if rc != 0 || !strings.Contains(out, "VISUAL []") || strings.Contains(out, "SPECS-ROW-RAN") || !strings.Contains(string(calls), "-suite visual-full ") {
-			t.Errorf("-full %s: exit %d, want the whole suite run as visual-full:\n%s\nflow log:\n%s", list, rc, out, calls)
+		if rc != 0 || !strings.Contains(out, "VISUAL []") || strings.Contains(out, "SPECS-ROW-RAN") {
+			t.Errorf("-full %s: exit %d, want the whole suite run:\n%s", list, rc, out)
 		}
 	}
 }

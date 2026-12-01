@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -346,54 +344,6 @@ func TestFlagVerdictDistinguishesNoVerdictFromAnUnreachableStore(t *testing.T) {
 	}
 }
 
-// TestListVerdictsAndIncidentsReadArrays pins that both list reads decode
-// the JSON array the daemon answers with, and that a change the daemon has
-// never heard of -- an unrelated failure a project-scoped list route cannot
-// even ask about -- is not conflated with a transport failure: only the
-// daemon-header check and the response's own status decide ErrUnavailable
-// here, since neither route resolves a change at all.
-func TestListVerdictsAndIncidentsReadArrays(t *testing.T) {
-	verdicts := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/verdicts/proj" {
-			t.Errorf("request = %s %s, want GET /api/v1/verdicts/proj", r.Method, r.URL.Path)
-		}
-		if got := r.URL.Query().Get("guard"); got != "check-unfinished-work" {
-			t.Errorf("guard query = %q, want check-unfinished-work", got)
-		}
-		if got := r.URL.Query().Get("falsePositive"); got != "true" {
-			t.Errorf("falsePositive query = %q, want true", got)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`[{"id":1,"guard":"check-unfinished-work","worktree":"/wt/kan-1","verdict":"OUTSTANDING","recordedAt":"2026-09-05T09:00:00Z","falsePositive":true}]`))
-	}))
-	defer verdicts.Close()
-
-	gotVerdicts, err := client.New(verdicts.URL, verdicts.Client()).ListVerdicts(context.Background(), "proj", "check-unfinished-work", true)
-	if err != nil {
-		t.Fatalf("ListVerdicts: %v", err)
-	}
-	if len(gotVerdicts) != 1 || gotVerdicts[0].ID != 1 {
-		t.Errorf("verdicts = %+v, want one row with id 1", gotVerdicts)
-	}
-
-	incidents := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/incidents/proj" {
-			t.Errorf("request = %s %s, want GET /api/v1/incidents/proj", r.Method, r.URL.Path)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`[]`))
-	}))
-	defer incidents.Close()
-
-	gotIncidents, err := client.New(incidents.URL, incidents.Client()).ListIncidents(context.Background(), "proj")
-	if err != nil {
-		t.Fatalf("ListIncidents: %v", err)
-	}
-	if len(gotIncidents) != 0 {
-		t.Errorf("incidents = %+v, want an empty slice for an empty array", gotIncidents)
-	}
-}
-
 // TestClientRecordDecisionRoundTrip drives RecordDecision and ListDecisions
 // against one server that actually stores what it is posted -- a genuine
 // round trip, not a client reading back a canned response -- so a mismatch
@@ -501,163 +451,6 @@ func minimalSubstitution() records.Substitution {
 	}
 }
 
-// TestClientVerifyRunRoundTrip pins that RecordVerifyRun POSTs to
-// .../runs and ListVerifyRuns GETs the same path back.
-func TestClientVerifyRunRoundTrip(t *testing.T) {
-	var stored []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/records/proj/kan-1/runs" {
-			t.Errorf("path = %s, want /api/v1/records/proj/kan-1/runs", r.URL.Path)
-		}
-		switch r.Method {
-		case http.MethodPost:
-			body, _ := io.ReadAll(r.Body)
-			stored = body
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write(body)
-		case http.MethodGet:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("[" + string(stored) + "]"))
-		}
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	in := records.VerifyRun{Kind: "run-verify-list", Label: "test", Seconds: 9, Tests: 4, Failed: 1, ExitCode: 1}
-	if _, err := c.RecordVerifyRun(context.Background(), "proj", "kan-1", in); err != nil {
-		t.Fatalf("RecordVerifyRun: %v", err)
-	}
-	got, err := c.ListVerifyRuns(context.Background(), "proj", "kan-1")
-	if err != nil {
-		t.Fatalf("ListVerifyRuns: %v", err)
-	}
-	if len(got) != 1 || got[0] != in {
-		t.Errorf("ListVerifyRuns = %+v, want [%+v]", got, in)
-	}
-}
-
-// TestClientRecordSubstitution pins that a 201 is read as success and that
-// the row the daemon allocated -- its id -- comes back to the caller rather
-// than being discarded with the response body.
-func TestClientRecordSubstitution(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/records/proj/kan-1/substitutions" {
-			t.Errorf("request = %s %s, want POST /api/v1/records/proj/kan-1/substitutions", r.Method, r.URL.Path)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":7,"guard":"gather-dispatch-context","shape":"cross-repo","substitution":"composed the dispatch bundle by hand","recordedAt":"2026-09-13T10:00:00Z"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	got, err := c.RecordSubstitution(context.Background(), "proj", "kan-1", minimalSubstitution())
-	if err != nil {
-		t.Fatalf("RecordSubstitution: %v", err)
-	}
-	if got.ID != 7 || got.Change != "" {
-		t.Errorf("recorded substitution = %+v, want id 7 as the daemon allocated it", got)
-	}
-}
-
-// TestClientListSubstitutions pins that the list read forwards guard and
-// shape as the query string, decodes the JSON array the daemon answers
-// with, and never classifies an answer as ErrNotFound -- this route names
-// no change, so only a transport failure is ErrUnavailable.
-func TestClientListSubstitutions(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/substitutions/proj" {
-			t.Errorf("request = %s %s, want GET /api/v1/substitutions/proj", r.Method, r.URL.Path)
-		}
-		if got := r.URL.Query().Get("guard"); got != "gather-dispatch-context" {
-			t.Errorf("guard query = %q, want gather-dispatch-context", got)
-		}
-		if got := r.URL.Query().Get("shape"); got != "cross-repo" {
-			t.Errorf("shape query = %q, want cross-repo", got)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`[{"id":2,"change":"kan-1","guard":"gather-dispatch-context","shape":"cross-repo","substitution":"composed by hand","recordedAt":"2026-09-13T10:00:00Z"}]`))
-	}))
-	defer srv.Close()
-
-	got, err := client.New(srv.URL, srv.Client()).ListSubstitutions(context.Background(), "proj", "gather-dispatch-context", "cross-repo")
-	if err != nil {
-		t.Fatalf("ListSubstitutions: %v", err)
-	}
-	if len(got) != 1 || got[0].ID != 2 || got[0].Change != "kan-1" {
-		t.Errorf("substitutions = %+v, want one row with id 2 and change kan-1", got)
-	}
-}
-
-// TestClientFindingPatterns pins both registry reads: the summary call hits
-// the project-scoped route, the detail call appends the escaped pattern,
-// and both decode the rows the daemon answers -- so a panel querying
-// recurrence through the CLI reaches the same JSON the registry serves.
-func TestClientFindingPatterns(t *testing.T) {
-	var gotPath string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.EscapedPath()
-		switch r.URL.EscapedPath() {
-		case "/api/v1/finding-patterns/proj":
-			_, _ = w.Write([]byte(`[{"pattern":"restyled-row-loses-its-handler","occurrences":3,"changes":2,
-				"firstSeen":"2026-09-01T09:00:00Z","lastSeen":"2026-09-12T09:00:00Z"}]`))
-		case "/api/v1/finding-patterns/proj/Restyled%20Row":
-			_, _ = w.Write([]byte(`[{"change":"kan-1","ref":"F1","severity":"major","status":"open",
-				"note":"the restyled row lost its handler","recordedAt":"2026-09-01T09:00:00Z"}]`))
-		default:
-			t.Errorf("unexpected path %q", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-
-	summaries, err := c.ListFindingPatterns(context.Background(), "proj")
-	if err != nil {
-		t.Fatalf("ListFindingPatterns: %v", err)
-	}
-	if len(summaries) != 1 || summaries[0].Pattern != "restyled-row-loses-its-handler" || summaries[0].Occurrences != 3 {
-		t.Errorf("summaries = %+v, want one row for the restyled-row pattern with 3 occurrences", summaries)
-	}
-
-	occurrences, err := c.ListFindingPatternOccurrences(context.Background(), "proj", "Restyled Row")
-	if err != nil {
-		t.Fatalf("ListFindingPatternOccurrences: %v", err)
-	}
-	if gotPath != "/api/v1/finding-patterns/proj/Restyled%20Row" {
-		t.Errorf("detail call hit %q, want the escaped pattern path", gotPath)
-	}
-	if len(occurrences) != 1 || occurrences[0].Change != "kan-1" || occurrences[0].Ref != "F1" {
-		t.Errorf("occurrences = %+v, want one kan-1/F1 row", occurrences)
-	}
-}
-
-// TestListFindingPatternOccurrencesEscapesReservedCharacters pins the path
-// escaping (KAN-416 panel F4): a pattern carrying a reserved character must
-// arrive percent-encoded, not truncated at the first one -- an unescaped
-// "row?detail" reaches the daemon as pattern "row", silently answering for
-// the wrong pattern with exit 0.
-func TestListFindingPatternOccurrencesEscapesReservedCharacters(t *testing.T) {
-	var escaped string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		escaped = r.URL.EscapedPath()
-		_, _ = w.Write([]byte(`[]`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	out, err := c.ListFindingPatternOccurrences(context.Background(), "proj", "row?detail")
-	if err != nil {
-		t.Fatalf("ListFindingPatternOccurrences: %v", err)
-	}
-	if len(out) != 0 {
-		t.Errorf("occurrences = %+v, want an empty list", out)
-	}
-	if escaped == "" || !strings.HasSuffix(escaped, "/row%3Fdetail") {
-		t.Errorf("daemon saw %q, want the path ending in the percent-encoded pattern /row%%3Fdetail", escaped)
-	}
-}
-
 // TestClientPostChangeSummary pins the summary write's client shape: POST
 // to the change's summary URL carrying the summary verbatim, decoding the
 // recorded row, and reporting created from the 201/200 split the route
@@ -711,5 +504,33 @@ func TestClientPostChangeSummary(t *testing.T) {
 	}
 	if len(bodies) != 2 || bodies[1] != "fix run's summary" {
 		t.Errorf("wire bodies = %q, want both writes carried their own summary verbatim", bodies)
+	}
+}
+
+// TestListVerdictsReadsArray pins that the verdict list read decodes the
+// JSON array the daemon answers with, passing guard and falsePositive as
+// query parameters.
+func TestListVerdictsReadsArray(t *testing.T) {
+	verdicts := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/verdicts/proj" {
+			t.Errorf("request = %s %s, want GET /api/v1/verdicts/proj", r.Method, r.URL.Path)
+		}
+		if got := r.URL.Query().Get("guard"); got != "check-unfinished-work" {
+			t.Errorf("guard query = %q, want check-unfinished-work", got)
+		}
+		if got := r.URL.Query().Get("falsePositive"); got != "true" {
+			t.Errorf("falsePositive query = %q, want true", got)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"id":1,"guard":"check-unfinished-work","worktree":"/wt/kan-1","verdict":"OUTSTANDING","recordedAt":"2026-09-05T09:00:00Z","falsePositive":true}]`))
+	}))
+	defer verdicts.Close()
+
+	gotVerdicts, err := client.New(verdicts.URL, verdicts.Client()).ListVerdicts(context.Background(), "proj", "check-unfinished-work", true)
+	if err != nil {
+		t.Fatalf("ListVerdicts: %v", err)
+	}
+	if len(gotVerdicts) != 1 || gotVerdicts[0].ID != 1 {
+		t.Errorf("verdicts = %+v, want one row with id 1", gotVerdicts)
 	}
 }

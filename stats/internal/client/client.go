@@ -801,27 +801,12 @@ func (c *Client) RecordDispatch(ctx context.Context, project, change string, in 
 // while the dispatch is still running; this one exists so the window closes
 // (records.DispatchEnd carries the whole reasoning).
 //
-// A key the change holds no dispatch under is ErrNotFound (404). That is
-// the one record answer the CLI journals rather than reports, because it is
-// genuinely retryable here: the `begin` this call closes may still be
-// sitting in the same journal ahead of it. See RecordDispatch's doc comment
-// for how every other outcome is classified.
+// A key the change holds no dispatch under is ErrNotFound (404), which the
+// CLI reports as a refusal. See RecordDispatch's doc comment for how every
+// other outcome is classified.
 func (c *Client) EndDispatch(ctx context.Context, project, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	var out records.Dispatch
 	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/dispatches/end", in,
-		map[int]bool{http.StatusOK: true}, &out)
-	if err != nil {
-		return records.Dispatch{}, err
-	}
-	return out, nil
-}
-
-// RetimeDispatch corrects a dispatch row's instants through
-// `POST .../dispatches/retime` -- `flow record dispatch retime`. It is never
-// journalled: a correction is the operator's act, retried by hand.
-func (c *Client) RetimeDispatch(ctx context.Context, project, change string, in records.DispatchRetime) (records.Dispatch, error) {
-	var out records.Dispatch
-	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/dispatches/retime", in,
 		map[int]bool{http.StatusOK: true}, &out)
 	if err != nil {
 		return records.Dispatch{}, err
@@ -888,30 +873,6 @@ func (c *Client) GetRunRecord(ctx context.Context, project, change string) (reco
 	var out records.Run
 	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
 		return records.Run{}, err
-	}
-	return out, nil
-}
-
-// GetCostStatus fetches project/change's cost-status: how many of its
-// dispatches carry no cost figure yet, and why. Unlike `flow record
-// journal-count`, this genuinely contacts the store -- only the store can
-// answer a question about what it holds -- so it is classified exactly as
-// GetRunRecord's own read is, ErrNotFound (404, no such change) or
-// ErrUnavailable for everything else, transport failures and a response
-// missing the daemon header included.
-func (c *Client) GetCostStatus(ctx context.Context, project, change string) (records.CostStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.recordsURL(project, change)+"/cost-status", nil)
-	if err != nil {
-		return records.CostStatus{}, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return records.CostStatus{}, err
-	}
-	var out records.CostStatus
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return records.CostStatus{}, err
 	}
 	return out, nil
 }
@@ -1098,56 +1059,6 @@ func (c *Client) ListVerdicts(ctx context.Context, project, guard string, falseP
 	return out, nil
 }
 
-// findingPatternsURL is KAN-416's registry endpoint -- project scoped
-// rather than change scoped, per verdictsURL's own reasoning: a pattern's
-// recurrence spans every change on the project, which is the whole fact
-// the registry exists to state.
-func (c *Client) findingPatternsURL(project string) string {
-	return c.baseURL + "/api/v1/finding-patterns/" + url.PathEscape(project)
-}
-
-// ListFindingPatterns fetches project's finding-pattern registry summary:
-// one row per labeled pattern with its recurrence facts. See GetRunRecord's
-// own doc comment for how a non-200 outcome is classified -- this route
-// names no change, so it can answer only ErrUnavailable, never ErrNotFound.
-func (c *Client) ListFindingPatterns(ctx context.Context, project string) ([]records.FindingPatternSummary, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.findingPatternsURL(project), nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.FindingPatternSummary
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// ListFindingPatternOccurrences fetches every finding behind one pattern,
-// oldest labeling first. The pattern is path-escaped here and forwarded
-// verbatim by the daemon -- the store normalizes the name, the same rule
-// its write path applies, so the caller need not guess the canonical
-// spelling.
-func (c *Client) ListFindingPatternOccurrences(ctx context.Context, project, pattern string) ([]records.FindingPatternOccurrence, error) {
-	u := c.findingPatternsURL(project) + "/" + url.PathEscape(pattern)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.FindingPatternOccurrence
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // RecordIncident records one per-project incident -- a guard, what went
 // wrong, the recovery taken and how many minutes it cost -- and returns the
 // row the daemon stored, carrying the id it allocated.
@@ -1157,25 +1068,6 @@ func (c *Client) RecordIncident(ctx context.Context, project string, in records.
 		map[int]bool{http.StatusCreated: true}, &out)
 	if err != nil {
 		return records.Incident{}, err
-	}
-	return out, nil
-}
-
-// ListIncidents fetches project's incidents, newest first. See
-// ListVerdicts' own doc comment for why this route can answer only
-// ErrUnavailable, never ErrNotFound.
-func (c *Client) ListIncidents(ctx context.Context, project string) ([]records.Incident, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.incidentsURL(project), nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.Incident
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
 	}
 	return out, nil
 }
@@ -1223,56 +1115,6 @@ func (c *Client) ListRequests(ctx context.Context, project, change string) ([]re
 
 // --- guard hand-substitutions (KAN-417) ------------------------------------
 
-// substitutionsURL is the project-scoped guard-substitutions collection, the
-// verdicts pair's URL shape with "substitutions" in place of "verdicts".
-func (c *Client) substitutionsURL(project string) string {
-	return c.baseURL + "/api/v1/substitutions/" + url.PathEscape(project)
-}
-
-// RecordSubstitution records one guard hand-substitution for project/change
-// and returns the row the daemon stored, carrying the id it allocated.
-func (c *Client) RecordSubstitution(ctx context.Context, project, change string, in records.Substitution) (records.Substitution, error) {
-	var out records.Substitution
-	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/substitutions", in,
-		map[int]bool{http.StatusCreated: true}, &out)
-	if err != nil {
-		return records.Substitution{}, err
-	}
-	return out, nil
-}
-
-// ListSubstitutions fetches project's guard substitutions, newest first.
-// guard == "" means every guard; shape == "" means every topology. See
-// ListVerdicts' own doc comment for why this route can answer only
-// ErrUnavailable, never ErrNotFound.
-func (c *Client) ListSubstitutions(ctx context.Context, project, guard, shape string) ([]records.Substitution, error) {
-	q := url.Values{}
-	if guard != "" {
-		q.Set("guard", guard)
-	}
-	if shape != "" {
-		q.Set("shape", shape)
-	}
-	u := c.substitutionsURL(project)
-	if len(q) > 0 {
-		u += "?" + q.Encode()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.Substitution
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // RecordVerifyRun records one verify run for project/change.
 func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in records.VerifyRun) (records.VerifyRun, error) {
 	var out records.VerifyRun
@@ -1284,86 +1126,7 @@ func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in
 	return out, nil
 }
 
-// ListVerifyRuns reads project/change's verify runs, oldest first.
-func (c *Client) ListVerifyRuns(ctx context.Context, project, change string) ([]records.VerifyRun, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.recordsURL(project, change)+"/runs", nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.VerifyRun
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // --- hazards (KAN-452) ----------------------------------------------------
-
-// hazardsURL is the project-scoped hazards collection, the incidents pair's
-// URL shape with "hazards" in place of "incidents".
-func (c *Client) hazardsURL(project string) string {
-	return c.baseURL + "/api/v1/hazards/" + url.PathEscape(project)
-}
-
-// AddHazard records one proactive, per-project hazard. A 409 -- the
-// unique constraint refusing a re-add of a name the project already holds
-// -- comes back as ErrRecordRejected, which classifyRecordWrite reports and
-// never journals: a replay of it would be refused identically.
-func (c *Client) AddHazard(ctx context.Context, project string, h records.Hazard) (records.Hazard, error) {
-	var out records.Hazard
-	_, err := c.writeRecord(ctx, http.MethodPost, c.hazardsURL(project), h,
-		map[int]bool{http.StatusCreated: true}, &out)
-	if err != nil {
-		return records.Hazard{}, err
-	}
-	return out, nil
-}
-
-// ListHazards reads a project's hazards, newest first. shape, when
-// non-empty, filters to applies IN ('all', shape) exactly as the store
-// documents; includeInactive lifts the active filter for the -all view.
-func (c *Client) ListHazards(ctx context.Context, project, shape string, includeInactive bool) ([]records.Hazard, error) {
-	listURL := c.hazardsURL(project)
-	q := url.Values{}
-	if shape != "" {
-		q.Set("shape", shape)
-	}
-	if includeInactive {
-		q.Set("all", "true")
-	}
-	if len(q) > 0 {
-		listURL += "?" + q.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.Hazard
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// RetireHazard sets active=false on the named hazard and returns the row.
-// A 404 -- no such name -- is ErrNotFound, reported and never journalled.
-func (c *Client) RetireHazard(ctx context.Context, project, name string) (records.Hazard, error) {
-	var out records.Hazard
-	_, err := c.writeRecord(ctx, http.MethodPatch, c.hazardsURL(project)+"/"+url.PathEscape(name), nil,
-		map[int]bool{http.StatusOK: true}, &out)
-	if err != nil {
-		return records.Hazard{}, err
-	}
-	return out, nil
-}
 
 // findingStatusWireRequest is the body PATCH .../findings/{ref} carries:
 // the status a fix round rewrites, plus the deferral category that rides

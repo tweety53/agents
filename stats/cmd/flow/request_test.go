@@ -248,12 +248,8 @@ func TestRecordRequestBeginEnd(t *testing.T) {
 
 	dead := deadPortAddr(t)
 	code, _, stderr = runRequest(dead, fx.peer, env, "begin", "-change", fx.name, "-n", "2", "-title", "Queued")
-	if code != 0 || !strings.Contains(stderr, "wrote local journal") {
-		t.Fatalf("begin on a dead store exit=%d stderr=%q, want 0 with the journal warning", code, stderr)
-	}
-	entries, err := fallback.ReadJournalEntries(recordJournalPath(mustProjectKey(t, fx.peer), fx.name, env.get))
-	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Body), `"kind":"request-begin"`) {
-		t.Fatalf("journal entries = %v (%v), want one request-begin", entries, err)
+	if code != 1 || !strings.Contains(stderr, "flowd unreachable") {
+		t.Fatalf("begin on a dead store exit=%d stderr=%q, want 1 with the flowd-unreachable line", code, stderr)
 	}
 }
 
@@ -335,24 +331,10 @@ func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
 		}
 	})
 	t.Run("the store down", func(t *testing.T) {
-		dead := deadPortAddr(t)
 		fx.stamp(t, ui)
-		code, _, stderr := runRequest(dead, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", unpushed, "-base", docs)
-		if code != 1 || !strings.Contains(stderr, "origin/main") {
-			t.Errorf("an unpushed commit on a dead store: exit=%d stderr=%q, want 1", code, stderr)
-		}
-		code, _, stderr = runRequest(dead, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", ui, "-base", docs)
-		if code != 0 || !strings.Contains(stderr, "wrote local journal") {
-			t.Fatalf("a UI end on a dead store: exit=%d stderr=%q, want 0 journalled", code, stderr)
-		}
-		warn := 0
-		for _, line := range strings.Split(stderr, "\n") {
-			if strings.HasPrefix(line, "⚠") && strings.Contains(line, "verify read") {
-				warn++
-			}
-		}
-		if warn != 1 {
-			t.Errorf("stderr = %q, want one ⚠ line naming the skipped verify read", stderr)
+		code, _, stderr := runRequest(deadPortAddr(t), fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", ui, "-base", docs)
+		if code != 1 || !strings.Contains(stderr, "flowd unreachable") {
+			t.Fatalf("a UI end on a dead store: exit=%d stderr=%q, want 1 with the flowd-unreachable line", code, stderr)
 		}
 	})
 	t.Run("no visual verification section", func(t *testing.T) {
@@ -712,9 +694,8 @@ func TestRecordRequestEndReadsTheChangesProject(t *testing.T) {
 
 // TestRecordRequestEndRefusesAnUnresolvedOtherRepository pins the dead-store
 // half of a request landed in another repository: with flowd unreachable the
-// change's project cannot be resolved, and a -C repository that holds no
-// <change> branch is not the change's own, so the end is refused rather than
-// journalled under that repository's project, where its replay would be lost.
+// change's project cannot be resolved, so the end fails loudly with exit 1
+// and nothing is written anywhere.
 func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
@@ -726,10 +707,7 @@ func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 	fx.git("branch", "-q", "-m", fx.name, fx.name+"-rec")
 
 	code, _, stderr := runRequest(deadPortAddr(t), fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
-	if code != 1 || !strings.Contains(stderr, "project") {
-		t.Fatalf("exit=%d stderr=%q, want 1 naming the unresolved project", code, stderr)
-	}
-	if entries, _ := fallback.ReadJournalEntries(recordJournalPath(mustProjectKey(t, fx.peer), fx.name, env.get)); len(entries) != 0 {
-		t.Errorf("journal entries = %d, want none", len(entries))
+	if code != 1 || !strings.Contains(stderr, "flowd unreachable") {
+		t.Fatalf("exit=%d stderr=%q, want 1 with the flowd-unreachable line", code, stderr)
 	}
 }

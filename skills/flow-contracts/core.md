@@ -119,11 +119,6 @@ Every dispatch carries the NO DELEGATION paragraph (`skills/flow/implement.md`) 
 tool; the parent alone dispatches and runs every loop. **Only the parent waits**: a subagent does
 one job, writes its result to disk and exits; follow-up is a fresh dispatch, never a resumed child.
 
-## Confidence estimates
-
-Below 100%, whoever turns a task group green files it (`flow confidence record`, tags from `flow
-confidence tags`); each `-gap` names a missing pipeline capability, never a thing of the change.
-
 ## Progress
 
 **Every dispatch's description is its board row** — `Task <x>/<n> (<few words>)`, no emoji
@@ -238,11 +233,12 @@ printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # the whole record
 - **Every write carries the record forward**: `state get`, re-emit every field you do not own,
   `state set` — an omitted field is cleared. A backward write is refused (exit 1).
 
-### The pipeline never blocks
+### An unreachable flowd stops the run
 
-With flowd unreachable, `state get` prints the on-disk fallback and `state set` journals; both warn
-and exit 0. Exit 1: no such record, or a refused write; exit 2: usage. Never write the fallback or
-journal yourself.
+With flowd unreachable, every `flow` call that needs the store prints one line,
+`⛔ flow: flowd unreachable -- nothing recorded (<cause>); start it with `make -C <agents repo>/stats restart` and re-run`,
+and exits 1 having recorded nothing. The run stops there: the operator restarts flowd and re-runs the command. Exit 1 is
+also no such record, or a refused write; exit 2: usage.
 
 ## Project configuration
 
@@ -257,7 +253,7 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## run` | How to start the stack and each service locally. |
 | `## stop` | Optional. Fenced commands, run in order from the worktree, that stop the stack before the implement phase starts it. Absent: nothing is stopped. |
 | `## credentials` | Local-development sign-in credentials only, and what seeds them. |
-| `## test` | The test list (smoke by default). `flow-guard run-verify-list -full <worktree> test` exports `FLOW_VERIFY_FULL=1`: the full suite, run only when the operator asks. `# inputs:` and `# suite:` annotate the command below. |
+| `## test` | The test list (smoke by default). `flow-guard run-verify-list -full <worktree> test` exports `FLOW_VERIFY_FULL=1`: the full suite, run only when the operator asks. `# inputs:` annotates the command below. |
 | `## worktree setup` | Optional. Fenced commands run once per new worktree, from its root, before anything else touches it. |
 | `## lint` | The lint commands, auto-fix first, run in order; consecutive commands under `# concurrent` run at once and must rewrite nothing another reads. |
 | `## standards` | The files the principles reviewer receives (`project-configuration-standards.md`). Absent: none. |
@@ -335,8 +331,7 @@ and print `⚠ Jira: description sync skipped`. Every append is named in the han
 
 ## Change name resolution
 
-Candidates come from `flow state resolve -C <main-checkout>` only (report its `"source"` and
-`"unreadable"` records); `FINISHED` is never one. One match is used, several are asked, none falls
+Candidates come from `flow state resolve -C <main-checkout>` only; `FINISHED` is never one. One match is used, several are asked, none falls
 back to the command's no-change handling.
 
 ## A change's directory

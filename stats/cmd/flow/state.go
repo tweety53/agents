@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,8 +28,7 @@ import (
 // sharing a package.
 const defaultAddr = "http://127.0.0.1:4173"
 
-// resolveDefaultAddr returns the value registerConnFlags's -addr
-// registration takes as its default, and resolveRecordsAddr's fallback:
+// resolveDefaultAddr returns resolveRecordsAddr's fallback:
 // FLOW_ADDR when it is set to a non-empty value, defaultAddr otherwise -- mirroring
 // how internal/config.FromEnv already treats an empty environment
 // variable as unset.
@@ -48,8 +46,8 @@ func resolveDefaultAddr(getenv func(string) string) string {
 }
 
 // resolveRecordsAddr returns the value the record family's -addr flag
-// registrations (registerRecordConnFlags, which `flow self-review bundle`,
-// `flow suite record`/`list` share) take as their default: FLOW_RECORDS_ADDR when it is set to a
+// registrations (registerRecordConnFlags, which `flow self-review bundle`
+// shares) take as their default: FLOW_RECORDS_ADDR when it is set to a
 // non-empty value, then FLOW_ADDR, then defaultAddr -- the same
 // empty-means-unset reading resolveDefaultAddr applies.
 //
@@ -108,13 +106,20 @@ func noteAddrUsage(fset *flag.FlagSet, stderr io.Writer, addr string, getenv fun
 	}
 }
 
-// defaultTimeout bounds how long `state get`/`state set` waits for the
-// store before taking the fallback path. It is short on purpose: every
-// second spent waiting on a store that turns out to be down is a second
-// added to every `/flow` command's runtime, and the whole point of the
-// fallback is that the pipeline must not feel an outage. A var only so a
-// test can shorten it (shortDefaultTimeout in state_test.go).
+// defaultTimeout bounds how long a call waits for the store. flowd is a
+// local daemon, so a short bound is ample. A var only so a test can
+// shorten it (shortDefaultTimeout in state_test.go).
 var defaultTimeout = 2 * time.Second
+
+// storeUnreachable reports a flowd that could not answer a call: one loud
+// line naming the cause and the start command, exit 1. Nothing is queued
+// for later -- flowd is a local daemon, every run's kickoff reads the state
+// first (skills/flow/SKILL.md, Reading the state), and a run that finds it
+// down stops there rather than writing past it.
+func storeUnreachable(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "⛔ flow: flowd unreachable -- nothing recorded (%v); start it with `make -C <agents repo>/stats restart` and re-run\n", err)
+	return 1
+}
 
 // maxStdinBytes caps how much `state set` reads from stdin -- the same cap
 // the daemon itself enforces on a PUT body (internal/api.maxRequestBodyBytes),
@@ -139,48 +144,33 @@ the slug. Exactly one match prints that change's record, same as an exact hit.
 Zero matches is the ordinary "no state recorded" miss (exit 1). More than one
 match is reported as ambiguous, one candidate per line with its state, and
 exits 2 -- the caller must name the change exactly rather than have one
-silently guessed. This retry never runs against the fallback path: a
-degraded, partial candidate set is worse than the plain "no state" miss it
-would otherwise replace.
+silently guessed.
 state set reads the change's whole state as JSON from stdin.
 state add-worktree records one worktree in the change's record: it reads the
-record (exact name; the on-disk fallback when the store is unreachable), sets
-worktrees[<abs-path>] to <merge-base>, keeps every other field and every peer
-worktree -- state is never touched -- and writes it back as state set does.
-It exits 2 on a relative path or a merge base that is not a 40-character
-lowercase hex sha, and 1 when no record, or only a stage mark's synthetic
-record, exists yet -- writing nothing in either case.
-state find prints every project's record for one change name -- records
-are keyed by project and name together, so the answer is an array of
-matching records, never one. On any store failure it falls back to
-scanning the local on-disk fallback directory across every project --
-necessarily partial, since that directory only ever holds records a
-failed write left behind -- prints one warning line, and still exits 0.
-It carries the same "source"/"complete" fields as state list, with
-"records" naming each matching record's projectKey, name, state,
-worktrees, updatedAt and updatedBy.
-state list enumerates every change the store holds for the resolved
-project. On any store failure it falls back to what the local on-disk
-fallback directory holds -- necessarily partial, since that directory
-only ever holds records a failed write left behind -- prints one warning
-line, and still exits 0. It prints one JSON object to stdout, carrying
-"source" ("store" or "fallback") and "complete" (false whenever the
-fallback was used), so a partial list is never mistaken for a full one.
+record (exact name), sets worktrees[<abs-path>] to <merge-base>, keeps every
+other field and every peer worktree -- state is never touched -- and writes
+it back as state set does. It exits 2 on a relative path or a merge base
+that is not a 40-character lowercase hex sha, and 1 when no record, or only
+a stage mark's synthetic record, exists yet -- writing nothing in either
+case.
+state find prints every project's record for one change name as
+{"records":[...]} -- records are keyed by project and name together, so
+the answer is an array, never one -- each naming its projectKey, name,
+state, worktrees, updatedAt and updatedBy.
+state list prints every change the store holds for the resolved project
+as {"records":[...]}.
 state resolve prints the change-name candidate set a caller resolves a
-bare change name against. Source "store": every board row whose state is
-not FINISHED. Source "fallback": the union of every readable fallback
-record's name and every <name> whose
-<main-checkout>-worktrees/<name>/spectre/changes/<name>/ is on disk, minus
-any FINISHED record no such directory holds -- a landed change, its
-worktree removed by cleanup. It carries the same
-"source"/"complete" fields as state list, plus "candidates" and
-"unreadable" (both always arrays, never null).
+bare change name against, {"candidates":[...]}: every board row whose
+state is not FINISHED.
 state dir prints the resolved project's state directory as one line --
 the same project key state get/state set resolve (-C dir, default: cwd),
 with no store contact anywhere on the path. It is the one resolvable
 place for that path: a caller passes what it prints to guards and
 scripts rather than deriving the location by hand
 (skills/flow-contracts/core.md).
+
+Every verb but dir is one HTTP request to flowd: a flowd that cannot be
+reached exits 1 with one loud line, and nothing is written anywhere else.
 `
 
 func runState(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -277,7 +267,7 @@ func parseStateFlagsN(fset *flag.FlagSet, args []string, getenv func(string) str
 	fset.SetOutput(stderr)
 	f := stateFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
+	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	registerDirFlag(fset, &f.dir)
 	pos, err := parseInterspersed(fset, args)
 	if err != nil {
@@ -334,12 +324,8 @@ func markSyntheticIfNeeded(body []byte) []byte {
 }
 
 // runStateGet implements `flow state get <name>`. It prints the store's
-// record to stdout on success. On any store failure -- unreachable daemon,
-// timeout, malformed response, any non-2xx status other than a legitimate
-// 404 -- it reads the on-disk fallback record instead, says so on stderr in
-// exactly one line, and still exits 0: a `state get` must never block the
-// pipeline any more than a `state set` may (design.md, "The pipeline never
-// blocks on this subsystem", is not scoped to writes).
+// record to stdout on success; a flowd that cannot answer exits 1
+// (storeUnreachable).
 //
 // An exact-name miss (client.ErrNotFound) is not immediately reported: see
 // resolvePrefixCandidate for the one retry this command makes before
@@ -388,27 +374,14 @@ func runStateGet(ctx context.Context, args []string, getenv func(string) string,
 		fmt.Fprintf(stderr, "flow: no state recorded for %s/%s\n", projectKey, f.name)
 		return 1
 	default:
-		// Every other outcome -- ErrUnavailable, or a panic recovered
-		// inside getChange -- is a reason to fall back, never a reason to
-		// block. Exactly one warning line, then the on-disk record if one
-		// exists (silently nothing if it does not: there is nothing more
-		// honest to print, and a missing fallback file is not a second
-		// error on top of the one just reported).
-		fmt.Fprintln(stderr, "⚠ flow: store unreachable — read local fallback")
-		statePath := fallback.StateFilePath(fallback.StateRoot(getenv), projectKey, f.name)
-		if diskBody, readErr := fallback.ReadStateFile(statePath); readErr == nil {
-			_, _ = stdout.Write(markSyntheticIfNeeded(diskBody))
-		}
-		return 0
+		return storeUnreachable(stderr, getErr)
 	}
 }
 
 // runStateSet implements `flow state set <name>`, reading the whole
 // record as JSON from stdin. A successful write to the store exits 0
 // silently. A monotonic refusal (the store was reached and correctly said
-// no) is reported and exits non-zero. Every other failure mode takes the
-// fallback: write the on-disk state file, append the journal entry, print
-// exactly one warning line, exit 0.
+// no) is reported and exits non-zero, and so is a flowd that cannot answer.
 func runStateSet(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, _, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state set", flag.ContinueOnError)
 	f, err := parseStateFlags(fset, args, getenv, stderr)
@@ -438,21 +411,17 @@ func runStateSet(ctx context.Context, args []string, getenv func(string) string,
 }
 
 // writeState is state set's write tail, shared with state add-worktree:
-// stamp, validate, put, and on a store that cannot answer the on-disk file
-// plus the journal entry.
+// stamp, validate, put.
 func writeState(ctx context.Context, f stateFlags, body []byte, stderr io.Writer, getenv func(string) string) int {
-	// Stamp before anything reads body: the store request, the on-disk
-	// fallback file and the journal entry are all derived from this
-	// variable further down, so one clock read reaches all three.
+	// Stamp before anything reads body, so the one clock read is what
+	// reaches the store.
 	body, err := stampUpdatedAt(body)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: stamp updatedAt: %v\n", err)
 		return 1
 	}
 
-	// Before the project key is resolved, and therefore before either
-	// fallback destination exists to be written to -- see
-	// validateWorktreeMergeBases for why the refusal must write nothing.
+	// Before anything is written -- see validateWorktreeMergeBases.
 	if err := validateWorktreeMergeBases(body); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
@@ -472,16 +441,7 @@ func writeState(ctx context.Context, f stateFlags, body []byte, stderr io.Writer
 		fmt.Fprintf(stderr, "flow: state set refused: %v\n", putErr)
 		return 1
 	default:
-		// ErrUnavailable, or a panic recovered inside putChange: the store
-		// could not be reached to answer at all, so the write is not lost
-		// -- it is recorded locally and journaled for task 6's reconciler,
-		// and the pipeline is never made to wait on it.
-		statePath := fallback.StateFilePath(fallback.StateRoot(getenv), projectKey, f.name)
-		journalPath := fallback.JournalFilePath(fallback.StateRoot(getenv), projectKey, f.name)
-		_ = fallback.WriteStateFile(statePath, body)
-		_ = fallback.AppendJournalEntry(journalPath, projectKey, f.name, body, time.Now())
-		fmt.Fprintln(stderr, "⚠ flow: store unreachable — wrote local journal")
-		return 0
+		return storeUnreachable(stderr, putErr)
 	}
 }
 
@@ -526,8 +486,7 @@ func runStateAddWorktree(ctx context.Context, args []string, getenv func(string)
 	case errors.Is(getErr, client.ErrNotFound):
 		body = nil
 	default:
-		fmt.Fprintln(stderr, "⚠ flow: store unreachable — read local fallback")
-		body, _ = fallback.ReadStateFile(fallback.StateFilePath(fallback.StateRoot(getenv), projectKey, f.name))
+		return storeUnreachable(stderr, getErr)
 	}
 	var record map[string]json.RawMessage
 	if len(body) == 0 || json.Unmarshal(body, &record) != nil || record == nil {
@@ -570,7 +529,7 @@ func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	fset.SetOutput(stderr)
 	f := stateListFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
+	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	registerDirFlag(fset, &f.dir)
 	if err := fset.Parse(args); err != nil {
 		return stateListFlags{}, err
@@ -587,43 +546,22 @@ func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	return f, nil
 }
 
-// stateListRecord is one row of `state list`'s output -- the fields common
-// to both of its sources: a store answer (client.StateBoardRow, unpacked
-// field for field) and a parsed fallback file. Unreadable is set only for
-// a fallback-directory entry whose file could not be read or did not
-// parse as JSON -- the fallback path's own version of the CLI-wide rule
-// that an unreadable record is named, not silently dropped (see
-// runFallbackStateList below).
+// stateListRecord is one row of `state list`'s output, a store board row.
 type stateListRecord struct {
-	Name       string `json:"name"`
-	State      string `json:"state,omitempty"`
-	UpdatedAt  string `json:"updatedAt,omitempty"`
-	UpdatedBy  string `json:"updatedBy,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Name      string `json:"name"`
+	State     string `json:"state,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	UpdatedBy string `json:"updatedBy,omitempty"`
 }
 
 // stateListOutput is the one JSON object `state list` prints to stdout.
-// Source and Complete are what let a caller (skills/flow-status/SKILL.md,
-// skills/flow-contracts/core.md's Change name resolution) tell a
-// live enumeration apart from a degraded one without parsing stderr:
-// Complete is true only for Source == "store" -- the fallback directory
-// can never be presented as a full list, because it holds only the
-// records a failed write left behind, never every change the project has
-// ever had.
 type stateListOutput struct {
-	Source   string            `json:"source"`
-	Complete bool              `json:"complete"`
-	Records  []stateListRecord `json:"records"`
+	Records []stateListRecord `json:"records"`
 }
 
-// runStateList implements `flow state list`. On success it prints every
-// change the store holds for the resolved project, source "store",
-// complete true. On any store failure -- unreachable daemon, timeout, a
-// non-2xx response, a response missing the daemon header -- it prints one
-// warning line, then whatever the local on-disk fallback directory holds,
-// source "fallback", complete false, and still exits 0: an enumeration
-// must never block the pipeline any more than a single record's read or
-// write may.
+// runStateList implements `flow state list`: every change the store holds
+// for the resolved project. A flowd that cannot answer exits 1
+// (storeUnreachable).
 func runStateList(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state list", flag.ContinueOnError)
 	f, err := parseStateListFlags(fset, args, getenv, stderr)
@@ -644,27 +582,10 @@ func runStateList(ctx context.Context, args []string, getenv func(string) string
 
 	rows, listErr := listStateBoard(ctx, f.addr, f.timeout, projectKey)
 	if listErr == nil {
-		return writeStateListOutput(stdout, stderr, stateListOutput{
-			Source:   "store",
-			Complete: true,
-			Records:  toStateListRecords(rows),
-		})
+		return writeStateListOutput(stdout, stderr, stateListOutput{Records: toStateListRecords(rows)})
 	}
 
-	// Every outcome other than a clean store answer -- ErrUnavailable, or a
-	// panic recovered inside listStateBoard -- takes the fallback: the
-	// local directory, reported as exactly what it is, never dressed up as
-	// a complete list.
-	fmt.Fprintln(stderr, "⚠ flow: store unreachable — listing local fallback files (partial: only failed writes are recorded there)")
-	records, fbErr := fallbackStateListRecords(projectKey, getenv)
-	if fbErr != nil {
-		fmt.Fprintf(stderr, "flow: state list: read local fallback directory: %v\n", fbErr)
-	}
-	return writeStateListOutput(stdout, stderr, stateListOutput{
-		Source:   "fallback",
-		Complete: false,
-		Records:  records,
-	})
+	return storeUnreachable(stderr, listErr)
 }
 
 // writeStateListOutput encodes out as one line of JSON to stdout. A
@@ -685,11 +606,8 @@ func writeStateListOutput(stdout, stderr io.Writer, out stateListOutput) int {
 // --- state find ---
 
 // stateFindRecord is one record of `state find`'s output: the fields the
-// state-record plan resolution (stats/internal/guard/plans/changeplan.go) reads --
-// projectKey and worktrees above all -- plus Unreadable for a fallback
-// file that exists but cannot be read or parsed. An unreadable record is
-// named, never silently dropped, exactly as state list's own fallback
-// records are.
+// state-record plan resolution (stats/internal/guard/plans/changeplan.go)
+// reads -- projectKey and worktrees above all.
 type stateFindRecord struct {
 	ProjectKey string          `json:"projectKey"`
 	Name       string          `json:"name"`
@@ -697,16 +615,11 @@ type stateFindRecord struct {
 	Worktrees  json.RawMessage `json:"worktrees,omitempty"`
 	UpdatedAt  string          `json:"updatedAt,omitempty"`
 	UpdatedBy  string          `json:"updatedBy,omitempty"`
-	Unreadable bool            `json:"unreadable,omitempty"`
 }
 
 // stateFindOutput is the one JSON object `state find` prints to stdout.
-// Source and Complete mean exactly what state list's own pair mean:
-// Complete is true only for Source == "store".
 type stateFindOutput struct {
-	Source   string            `json:"source"`
-	Complete bool              `json:"complete"`
-	Records  []stateFindRecord `json:"records"`
+	Records []stateFindRecord `json:"records"`
 }
 
 // parseStateFindFlags mirrors parseStateListFlags but requires exactly one
@@ -715,7 +628,7 @@ func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	fset.SetOutput(stderr)
 	f := stateListFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
+	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	registerDirFlag(fset, &f.dir)
 	if err := fset.Parse(args); err != nil {
 		return stateListFlags{}, "", err
@@ -735,11 +648,7 @@ func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 // runStateFind implements `flow state find <name>`: every project's record
 // for one change name, the cross-project lookup the guards' last-resort
 // plan resolution reads. Records are keyed by project and name together,
-// so the answer is an array, never one row. On success it prints source
-// "store", complete true. On any store failure it prints one warning line,
-// then whatever the on-disk fallback directory holds for that name across
-// every project, source "fallback", complete false, and still exits 0 --
-// exactly as state list's own fallback does.
+// so the answer is an array, never one row.
 func runStateFind(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state find", flag.ContinueOnError)
 	f, name, err := parseStateFindFlags(fset, args, getenv, stderr)
@@ -754,27 +663,10 @@ func runStateFind(ctx context.Context, args []string, getenv func(string) string
 
 	records, findErr := findState(ctx, f.addr, f.timeout, name)
 	if findErr == nil {
-		return writeStateFindOutput(stdout, stderr, stateFindOutput{
-			Source:   "store",
-			Complete: true,
-			Records:  toStateFindRecords(records),
-		})
+		return writeStateFindOutput(stdout, stderr, stateFindOutput{Records: toStateFindRecords(records)})
 	}
 
-	// Every outcome other than a clean store answer -- ErrUnavailable, or
-	// a panic recovered inside findState -- takes the fallback: the local
-	// directory across every project, reported as exactly what it is,
-	// never dressed up as a complete answer.
-	fmt.Fprintln(stderr, "⚠ flow: store unreachable — scanning local fallback files across projects (partial: only failed writes are recorded there)")
-	fallbackRecords, fbErr := fallbackStateFindRecords(name, getenv)
-	if fbErr != nil {
-		fmt.Fprintf(stderr, "flow: state find: read local fallback directory: %v\n", fbErr)
-	}
-	return writeStateFindOutput(stdout, stderr, stateFindOutput{
-		Source:   "fallback",
-		Complete: false,
-		Records:  fallbackRecords,
-	})
+	return storeUnreachable(stderr, findErr)
 }
 
 // toStateFindRecords unpacks the client's decoded records into the
@@ -826,76 +718,15 @@ func findState(ctx context.Context, addr string, timeout time.Duration, name str
 	return cl.FindState(reqCtx, name)
 }
 
-// fallbackStateFindRecords scans every project directory under the state
-// root (fallback.StateRoot) for <name>.json and returns whatever it can
-// parse from each. A file that cannot be read or does not parse is still
-// reported -- Unreadable: true -- never silently dropped. The scan is
-// necessarily partial: the fallback directory holds only the records a
-// failed write left behind, which is why the output it feeds is never
-// marked complete.
-func fallbackStateFindRecords(name string, getenv func(string) string) ([]stateFindRecord, error) {
-	entries, err := os.ReadDir(fallback.StateRoot(getenv))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []stateFindRecord{}, nil
-		}
-		return nil, err
-	}
-	records := []stateFindRecord{}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		projectKey := entry.Name()
-		body, readErr := fallback.ReadStateFile(fallback.StateFilePath(fallback.StateRoot(getenv), projectKey, name))
-		if readErr != nil {
-			continue
-		}
-		var parsed struct {
-			State     string          `json:"state"`
-			Worktrees json.RawMessage `json:"worktrees"`
-			UpdatedAt string          `json:"updatedAt"`
-			UpdatedBy string          `json:"updatedBy"`
-		}
-		if jsonErr := json.Unmarshal(body, &parsed); jsonErr != nil {
-			records = append(records, stateFindRecord{ProjectKey: projectKey, Name: name, Unreadable: true})
-			continue
-		}
-		records = append(records, stateFindRecord{
-			ProjectKey: projectKey,
-			Name:       name,
-			State:      parsed.State,
-			Worktrees:  parsed.Worktrees,
-			UpdatedAt:  parsed.UpdatedAt,
-			UpdatedBy:  parsed.UpdatedBy,
-		})
-	}
-	return records, nil
-}
-
 // stateResolveOutput is the one JSON object `state resolve` prints to
-// stdout. Source and Complete mean exactly what state list's own pair
-// mean; Candidates is the change-name candidate set a caller resolves a
-// bare name against, and Unreadable names every fallback record that
-// could not be read or parsed -- both always present as arrays, never
-// null, so a caller can range over them without a nil check.
+// stdout: the change-name candidate set a caller resolves a bare name
+// against, always an array, never null.
 type stateResolveOutput struct {
-	Source     string            `json:"source"`
-	Complete   bool              `json:"complete"`
 	Candidates []stateListRecord `json:"candidates"`
-	Unreadable []string          `json:"unreadable"`
 }
 
-// runStateResolve implements `flow state resolve`. It shares its
-// connection flags and store/fallback boundary with `state list`
-// (parseStateListFlags, listStateBoard, fallbackStateListRecords) and
-// differs only in what it does with the rows once it has them:
-// resolveCandidates drops FINISHED rows on the store path, and unions the
-// fallback records with the changes whose worktree holds their directory
-// (minus FINISHED records no such directory holds) on the fallback path. Never blocks: a store failure
-// falls back exactly as state list's does, and a changes-directory read
-// error is reported on stderr while the fallback candidates still print,
-// exit 0.
+// runStateResolve implements `flow state resolve`: `state list`'s rows,
+// FINISHED dropped (resolveCandidates).
 func runStateResolve(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state resolve", flag.ContinueOnError)
 	f, err := parseStateListFlags(fset, args, getenv, stderr)
@@ -908,7 +739,7 @@ func runStateResolve(ctx context.Context, args []string, getenv func(string) str
 		return 2
 	}
 
-	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := fallback.ProjectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -916,92 +747,30 @@ func runStateResolve(ctx context.Context, args []string, getenv func(string) str
 
 	rows, listErr := listStateBoard(ctx, f.addr, f.timeout, projectKey)
 	if listErr == nil {
-		cands, unreadable, _ := resolveCandidates(toStateListRecords(rows), "", true)
-		return writeStateResolveOutput(stdout, stderr, stateResolveOutput{
-			Source:     "store",
-			Complete:   true,
-			Candidates: cands,
-			Unreadable: unreadable,
-		})
+		return writeStateResolveOutput(stdout, stderr, stateResolveOutput{Candidates: resolveCandidates(toStateListRecords(rows))})
 	}
 
-	// Every outcome other than a clean store answer takes the fallback,
-	// exactly as runStateList's own fallback branch does.
-	fmt.Fprintln(stderr, "⚠ flow: store unreachable — listing local fallback files (partial: only failed writes are recorded there)")
-	records, fbErr := fallbackStateListRecords(projectKey, getenv)
-	if fbErr != nil {
-		fmt.Fprintf(stderr, "flow: state resolve: read local fallback directory: %v\n", fbErr)
-	}
-	worktreesDir := mainCheckout + "-worktrees"
-	cands, unreadable, dirErr := resolveCandidates(records, worktreesDir, false)
-	if dirErr != nil {
-		fmt.Fprintf(stderr, "flow: state resolve: read %s: %v\n", worktreesDir, dirErr)
-	}
-	return writeStateResolveOutput(stdout, stderr, stateResolveOutput{
-		Source:     "fallback",
-		Complete:   false,
-		Candidates: cands,
-		Unreadable: unreadable,
-	})
+	return storeUnreachable(stderr, listErr)
 }
 
-// resolveCandidates turns rows (either the store's board rows or the
-// fallback directory's parsed records) into the change-name candidate
-// set. fromStore selects which rule applies: on the store path a
-// FINISHED row is dropped and worktreesDir is never consulted; on the
-// fallback path every <name> under worktreesDir whose worktree holds
-// spectre/changes/<name>/ is unioned in (any name already seen skipped),
-// then a FINISHED record no such directory holds is removed: cleanup
-// removed its worktree, so such a record is a landed change. Any other
-// record without a directory stays -- the change directory is gitignored
-// (KAN-1073), so only a change's own worktree ever holds it.
-func resolveCandidates(rows []stateListRecord, worktreesDir string, fromStore bool) (cands []stateListRecord, unreadable []string, err error) {
+// resolveCandidates turns the store's board rows into the change-name
+// candidate set: every name once, FINISHED rows dropped.
+func resolveCandidates(rows []stateListRecord) (cands []stateListRecord) {
 	seen := map[string]bool{}
 	for _, r := range rows {
-		switch {
-		case r.Unreadable:
-			unreadable = append(unreadable, r.Name)
-		case fromStore && r.State == "FINISHED":
-		case !seen[r.Name]:
+		if r.State != "FINISHED" && !seen[r.Name] {
 			seen[r.Name] = true
 			cands = append(cands, r)
 		}
 	}
-	if fromStore {
-		return cands, unreadable, nil
-	}
-
-	live := func(name string) bool {
-		fi, statErr := os.Stat(filepath.Join(worktreesDir, name, "spectre", "changes", name))
-		return statErr == nil && fi.IsDir()
-	}
-	entries, err := os.ReadDir(worktreesDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	for _, e := range entries {
-		if !seen[e.Name()] && live(e.Name()) {
-			seen[e.Name()] = true
-			cands = append(cands, stateListRecord{Name: e.Name()})
-		}
-	}
-	cands = slices.DeleteFunc(cands, func(r stateListRecord) bool {
-		return r.State == "FINISHED" && !live(r.Name)
-	})
-	return cands, unreadable, err
+	return cands
 }
 
 // writeStateResolveOutput encodes out as one line of JSON to stdout,
-// mirroring writeStateListOutput -- with the one addition that
-// Candidates/Unreadable are normalised to empty slices first, so the
-// printed JSON always carries "candidates":[] and "unreadable":[] rather
-// than "null" when either is empty.
+// Candidates normalised to an empty slice so the JSON never carries null.
 func writeStateResolveOutput(stdout, stderr io.Writer, out stateResolveOutput) int {
 	if out.Candidates == nil {
 		out.Candidates = []stateListRecord{}
-	}
-	if out.Unreadable == nil {
-		out.Unreadable = []string{}
 	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
@@ -1022,41 +791,6 @@ func toStateListRecords(rows []client.StateBoardRow) []stateListRecord {
 		records[i] = stateListRecord{Name: r.Name, State: r.State, UpdatedAt: r.UpdatedAt, UpdatedBy: r.UpdatedBy}
 	}
 	return records
-}
-
-// fallbackStateListRecords scans the local on-disk fallback directory for
-// projectKey (fallback.ListStateFileNames) and returns whatever it can
-// parse from each file. A file that cannot be read or does not parse as a
-// JSON object with the expected fields is still reported -- name and
-// Unreadable: true -- never silently dropped from the list, per this
-// command's own never-rebuild-by-inference rule (the same one `state get`
-// and skills/flow-status/SKILL.md already follow for a single record).
-func fallbackStateListRecords(projectKey string, getenv func(string) string) ([]stateListRecord, error) {
-	names, err := fallback.ListStateFileNames(fallback.StateRoot(getenv), projectKey)
-	if err != nil {
-		return nil, err
-	}
-	records := make([]stateListRecord, 0, len(names))
-	for _, name := range names {
-		body, readErr := fallback.ReadStateFile(fallback.StateFilePath(fallback.StateRoot(getenv), projectKey, name))
-		if readErr != nil {
-			records = append(records, stateListRecord{Name: name, Unreadable: true})
-			continue
-		}
-		var parsed struct {
-			State     string `json:"state"`
-			UpdatedAt string `json:"updatedAt"`
-			UpdatedBy string `json:"updatedBy"`
-		}
-		if jsonErr := json.Unmarshal(body, &parsed); jsonErr != nil {
-			records = append(records, stateListRecord{Name: name, Unreadable: true})
-			continue
-		}
-		records = append(records, stateListRecord{
-			Name: name, State: parsed.State, UpdatedAt: parsed.UpdatedAt, UpdatedBy: parsed.UpdatedBy,
-		})
-	}
-	return records, nil
 }
 
 // listStateBoard calls the store's GET /api/v1/stats/state-board endpoint
@@ -1085,13 +819,8 @@ func listStateBoard(ctx context.Context, addr string, timeout time.Duration, pro
 // map[string]json.RawMessage (encoding/json's documented behaviour for
 // null into a map -- not a decode error), and previously reached
 // withMainCheckoutPath, which then panicked assigning into that nil map.
-// The panic was recovered, so the never-block guarantee still held and the
-// process still exited 0 -- but the literal bytes `null` were then written
-// to both the state file and the journal as if they were a real record,
-// which a later `state get` or task 6's replay would hand back to the
-// daemon as an all-zero write. Rejecting a non-object body here, before
-// either the store call or the fallback write, is what stops that record
-// from ever being treated as storable in the first place.
+// Rejecting a non-object body here, before the store call, is what stops
+// that record from ever being treated as storable.
 func isJSONObject(body []byte) bool {
 	var v any
 	if err := json.Unmarshal(body, &v); err != nil {
@@ -1125,9 +854,8 @@ func isJSONObject(body []byte) bool {
 // caller can print every candidate rather than guess.
 //
 // A board it cannot list -- store unreachable, timeout, any other failure
-// -- returns "", false, nil: this retry only runs against a live board,
-// never the on-disk fallback directory. A degraded, necessarily partial
-// candidate set could silently resolve a bare key to the wrong change, or
+// -- returns "", false, nil: this retry only runs against a live board.
+// A guessed candidate set could silently resolve a bare key to the wrong change, or
 // falsely claim zero matches when the true board holds more than one --
 // either is worse than the plain "no state" miss this retry would
 // otherwise replace, so a listStateBoard failure here is silent and the
@@ -1158,8 +886,7 @@ func resolvePrefixCandidate(ctx context.Context, addr string, timeout time.Durat
 
 // getChange calls the store's GET endpoint under addr/timeout, recovering
 // from any panic in the client path and reporting it as
-// client.ErrUnavailable -- a panic is exactly the kind of failure the
-// never-block guarantee has to survive too, not just a clean error return.
+// client.ErrUnavailable.
 func getChange(ctx context.Context, addr string, timeout time.Duration, projectKey, name string) (body []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -1177,7 +904,7 @@ func getChange(ctx context.Context, addr string, timeout time.Duration, projectK
 // putChange calls the store's PUT endpoint under addr/timeout, injecting
 // mainCheckoutPath so the store can bootstrap the project row on its first
 // write. Its recover covers two distinct things, both correctly folded
-// into the same ErrUnavailable fallback signal: a panic in the client
+// into the same ErrUnavailable signal: a panic in the client
 // path proper (the same guarantee getChange's recover provides), and a
 // panic inside withMainCheckoutPath's own body encoding, e.g. a JSON value
 // that decodes without error but is not a map -- runStateSet's
@@ -1209,7 +936,7 @@ func putChange(ctx context.Context, addr string, timeout time.Duration, projectK
 //
 // The field is CLI-owned (skills/flow-contracts/core.md): a
 // caller supplies it or not, and either way this value is the one that
-// reaches the store, the on-disk fallback file and the journal entry.
+// reaches the store.
 // That single ownership is the whole fix for KAN-284. The store orders a
 // same-state write by this instant, and it was being fed two clocks at
 // two precisions -- a skill's `date -u +%Y-%m-%dT%H:%M:%SZ`, truncated to
@@ -1226,7 +953,7 @@ func putChange(ctx context.Context, addr string, timeout time.Duration, projectK
 // check below is the same second, cheap guard withMainCheckoutPath
 // carries, and matters slightly more here: this call site sits outside
 // putChange's recover, so a nil-map assignment would take the process
-// down rather than degrade to the fallback.
+// down.
 func stampUpdatedAt(body []byte) ([]byte, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -1274,16 +1001,10 @@ var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // recorded* (skills/flow-contracts/core.md), which is what a
 // worktree registered before its base is known carries.
 //
-// Its caller in runStateSet exits 2 rather than taking the never-block
-// fallback path, and calls it before fallback.ProjectKey: both fallback
-// destinations -- the on-disk state file and the journal -- are derived
-// from the project key, so returning before it is resolved is what makes
-// "writes nothing" a property of the control flow rather than a promise.
-// The fallback exists for a store outage; a malformed merge base is a
-// caller mistake, and journalling it would hide the bad value until
-// flow-guard check-finish-preflight refuses at the finish gate -- KAN-265's
-// failure, which this check exists to stop at the point the value is
-// written.
+// Its caller in runStateSet exits 2 before anything is written: a
+// malformed merge base is a caller mistake that would otherwise surface
+// only when flow-guard check-finish-preflight refuses at the finish gate
+// (KAN-265).
 //
 // The paths are sorted so that a body carrying several bad values names
 // the same one on every run. Decoding into *string is what separates a

@@ -5,7 +5,7 @@ This file is the reasoning behind `skills/flow-contracts/core.md`.
 
 ## state-file.md — The name
 
-**"State file" is this contract's name, not a live artifact any command still opens.** The name survives because an on-disk JSON file — at the path below — still exists, but only as the CLI's fallback record and the write-ahead journal's payload shape, per **The pipeline never blocks** (`skills/flow-contracts/core.md`).
+**"State file" is this contract's name, not a live artifact any command opens.** The record lives in flowd's store alone.
 
 ## state-file.md — Physical path resolution
 
@@ -29,17 +29,18 @@ writing-plans runs, and `tasks.md` is never left a thin scaffold.
 human ran the apps, so nothing could honestly confirm that a human reviewed the work. And a fix
 never moves the state, so there is no origin state for a fix to return to.
 
-## state-file.md — The on-disk file is written, never seeded
+## state-file.md — Nothing is seeded
 
-The on-disk fallback file is written only by the CLI's own fallback path. No command reads a JSON
-file it did not write there, and nothing is imported into the store from history. A change with no
-record in the store has none until a command writes one.
+Nothing is imported into the store from history. A change with no record in the store has none
+until a command writes one.
 
-## state-file.md — The pipeline never blocks
+## state-file.md — An unreachable flowd stops the run
 
-This is deliberately broader than the Jira contract's "never a gate", because a state write
-happens at the end of every command: an outage that stopped the write would strand a change at an
-unwritten state with the work already done.
+The CLI once journalled every write it could not deliver and flowd replayed the journal later. A
+loud exit 1 replaced it: flowd runs on the same machine and restarts in seconds, while the journal,
+its replay engine and the reconciliation of replayed ends against live rows cost more code than
+every other record path, and a journalled write was invisible to every read until replay — a run
+continued on state nobody could see.
 
 ## state-file.md — A record that omits a legacy field
 

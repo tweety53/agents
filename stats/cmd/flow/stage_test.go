@@ -11,16 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
-	"time"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/smoke"
-	"github.com/tweety53/agents/stats/internal/stages"
 )
 
 // --- stage begin: records identity and instant ---
@@ -635,13 +630,11 @@ func TestStageEndOmitsMetricsWhenNoFlagsGiven(t *testing.T) {
 	}
 }
 
-// --- a mark never blocks ---
+// --- a mark fails loudly when flowd is down ---
 
-// TestStageMarkFallsBackAndExitsZero pins the never-block guarantee for
-// both `stage begin` and `stage end`: a dead store must never stop the
-// pipeline, and the intent must be journalled somewhere durable rather
-// than silently dropped.
-func TestStageMarkFallsBackAndExitsZero(t *testing.T) {
+// TestStageMarkFailsLoudlyWhenStoreUnreachable pins `stage begin` and
+// `stage end` against a dead flowd: one ⛔ line, exit 1, nothing written.
+func TestStageMarkFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 	t.Parallel()
 	t.Run("begin", func(t *testing.T) {
 		repo := gitRepo(t)
@@ -653,30 +646,14 @@ func TestStageMarkFallsBackAndExitsZero(t *testing.T) {
 				"-command", "/flow", "-stage", "flow.implement", "-session-token", "mf-session-token-fallback-begin-20261024T000000Z", "kan-16"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0 (dead port must never block); stderr:\n%s", code, stderr.String())
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "flowd unreachable") {
+			t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 		}
 		if got := countLines(stderr.String()); got != 1 {
 			t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-		}
-
-		projectKey, _, err := fallback.ProjectKey(repo)
-		if err != nil {
-			t.Fatalf("ProjectKey: %v", err)
-		}
-		entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16") + ".stage")
-		if err != nil {
-			t.Fatalf("ReadJournalEntries: %v", err)
-		}
-		if len(entries) != 1 {
-			t.Fatalf("len(stage journal entries) = %d, want 1", len(entries))
-		}
-		var body map[string]any
-		if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		if body["kind"] != "begin" {
-			t.Errorf(`journalled kind = %v, want "begin"`, body["kind"])
 		}
 	})
 
@@ -690,74 +667,23 @@ func TestStageMarkFallsBackAndExitsZero(t *testing.T) {
 				"-command", "/flow", "-stage", "flow.implement", "-outcome", "completed", "kan-16"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0 (dead port must never block); stderr:\n%s", code, stderr.String())
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "flowd unreachable") {
+			t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 		}
 		if got := countLines(stderr.String()); got != 1 {
 			t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
 		}
-
-		projectKey, _, err := fallback.ProjectKey(repo)
-		if err != nil {
-			t.Fatalf("ProjectKey: %v", err)
-		}
-		entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16") + ".stage")
-		if err != nil {
-			t.Fatalf("ReadJournalEntries: %v", err)
-		}
-		if len(entries) != 1 {
-			t.Fatalf("len(stage journal entries) = %d, want 1", len(entries))
-		}
-		var body map[string]any
-		if err := json.Unmarshal(entries[0].Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		if body["kind"] != "end" {
-			t.Errorf(`journalled kind = %v, want "end"`, body["kind"])
-		}
 	})
-}
-
-// TestStageMarkFallbackDoesNotTouchStateJournal pins that a stage mark's
-// fallback lands in its own journal file, never in the state journal
-// `state set` uses: internal/reconcile's replay (task 6) decodes every
-// entry in that file as a whole change PUT body with
-// DisallowUnknownFields, so a stage-mark body landing there would corrupt
-// replay for every entry after it.
-func TestStageMarkFallbackDoesNotTouchStateJournal(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "begin", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-command", "/flow", "-stage", "flow.implement", "-session-token", "mf-session-token-fallback-journal-20261024T000000Z", "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	stateEntries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-16"))
-	if err != nil {
-		t.Fatalf("ReadJournalEntries (state journal): %v", err)
-	}
-	if len(stateEntries) != 0 {
-		t.Errorf("state journal has %d entries, want 0 -- a stage mark must land in its own journal file", len(stateEntries))
-	}
 }
 
 // TestStageEndNoOpenRunNamesMissingBegin pins the KAN-700 diagnosis: a
 // stage end the store answers with "no open stage run" (HTTP 404 -- the
 // store was reached and answered definitively) names the missing begin
-// instead of printing the store-unreachable fallback a real outage gets.
-// The answer is definitive, so nothing is journalled either: replaying an
-// end for a run that never opened can only fail the same way again, which
-// is exactly the wasted journal round trip KAN-573 paid for. It exits 1:
+// instead of printing the flowd-unreachable line a real outage gets. It
+// exits 1:
 // an end that closes nothing is not a success, and a zero exit let the
 // slip go unnoticed (KAN-1132 design.md, gap 2).
 func TestStageEndNoOpenRunNamesMissingBegin(t *testing.T) {
@@ -787,102 +713,8 @@ func TestStageEndNoOpenRunNamesMissingBegin(t *testing.T) {
 	if !strings.Contains(stderr.String(), "no open stage run for kan-700-demo/flow.review — was `stage begin` recorded?") {
 		t.Errorf("stderr = %q, want the missing-begin diagnosis", stderr.String())
 	}
-	if strings.Contains(stderr.String(), "store unreachable") {
+	if strings.Contains(stderr.String(), "flowd unreachable") {
 		t.Errorf("stderr = %q, want no store-unreachable line -- the store was reached and answered", stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-700-demo") + ".stage")
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("stage journal has %d entries, want 0 -- a definitive no-open-run answer is never journalled", len(entries))
-	}
-}
-
-// TestRunStageWrapEndNoOpenRunNamesMissingBegin pins the same KAN-700
-// diagnosis on `stage wrap`'s end half: begin opened a run, the store then
-// answers the end mark with no-open-stage-run, and the wrapper must print
-// that diagnosis -- never the outage fallback -- while still exiting with
-// the child's own code and journaling nothing.
-func TestRunStageWrapEndNoOpenRunNamesMissingBegin(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/stages/end" {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("api: no open stage run for that change, command and stage"))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.plan", "-harness", "test-harness",
-			"-session-token", "ff-session-token-wrap-noopen-20261024T000000Z", "kan-700-demo",
-			"--", "sh", "-c", "true"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (the child's own exit code); stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "no open stage run for kan-700-demo/flow.plan — was `stage begin` recorded?") {
-		t.Errorf("stderr = %q, want the missing-begin diagnosis", stderr.String())
-	}
-	if strings.Contains(stderr.String(), "store unreachable") {
-		t.Errorf("stderr = %q, want no store-unreachable line -- the store was reached and answered", stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-700-demo") + ".stage")
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("stage journal has %d entries, want 0 -- a definitive no-open-run answer is never journalled", len(entries))
-	}
-}
-
-// TestStageMarkJournalWarningNamesWhereTheRealCauseSurfaces pins the
-// second half of KAN-700: a genuine outage still journals, and its one
-// warning line tells the operator where the real cause surfaces -- a
-// replay that fails prints the actual API error on `flow journal flush`'s
-// stderr, which is how KAN-573's misdiagnosed mark was finally explained.
-func TestStageMarkJournalWarningNamesWhereTheRealCauseSurfaces(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "end", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-command", "/flow", "-stage", "flow.implement", "-outcome", "completed", "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (dead port must never block); stderr:\n%s", code, stderr.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "wrote local journal") {
-		t.Errorf("stderr = %q, want the journal-fallback line", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "flow journal flush's stderr carries the real cause") {
-		t.Errorf("stderr = %q, want the pointer to flow journal flush's stderr", stderr.String())
 	}
 }
 
@@ -928,467 +760,9 @@ func TestStageBeginJiraKeyAndChangeNameTogetherIsAUsageError(t *testing.T) {
 
 // --- stage wrap: one call marks the pair around the work ---
 
-// TestRunStageWrapRunsChildAndMarksPair pins the wrapper's happy path: the
-// begin mark is sent before the child runs, the child's stdout reaches the
-// wrapper's, and the end mark carries outcome "completed". The wrapper
-// exits with the child's exit code -- it records the work, it never alters
-// it.
-func TestRunStageWrapRunsChildAndMarksPair(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var mu sync.Mutex
-	var paths []string
-	var arrivals []time.Time
-	bodies := map[string][]byte{}
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		paths = append(paths, r.URL.Path)
-		arrivals = append(arrivals, time.Now())
-		b, err := readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		bodies[r.URL.Path] = b
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.plan", "-harness", "test-harness",
-			"-session-token", "ff-session-token-wrap-happy-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "sleep 0.2; echo wrapped-output"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (the child's own exit code); stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "wrapped-output") {
-		t.Errorf("stdout = %q, want it to carry the child's output", stdout.String())
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(paths) != 2 || paths[0] != "/api/v1/stages/begin" || paths[1] != "/api/v1/stages/end" {
-		t.Fatalf("request paths = %v, want begin then end, exactly once each", paths)
-	}
-	// The plan pins "StartedAt before the child and EndedAt after it": the
-	// child sleeps 200ms between the two marks, so the gap between the
-	// marks' arrivals at the store proves the pair bracketed the work
-	// rather than both firing after it.
-	if gap := arrivals[1].Sub(arrivals[0]); gap < 200*time.Millisecond {
-		t.Errorf("gap between begin and end arrivals = %v, want >= 200ms -- the marks must bracket the child, not bookend it", gap)
-	}
-
-	var beginReq map[string]any
-	if err := json.Unmarshal(bodies["/api/v1/stages/begin"], &beginReq); err != nil {
-		t.Fatalf("decode begin body: %v\nbody: %s", err, bodies["/api/v1/stages/begin"])
-	}
-	if beginReq["changeName"] != "kan-323" {
-		t.Errorf("begin changeName = %v, want kan-323", beginReq["changeName"])
-	}
-	if beginReq["stage"] != "flow.plan" {
-		t.Errorf("begin stage = %v, want flow.plan", beginReq["stage"])
-	}
-	if beginReq["sessionToken"] != "ff-session-token-wrap-happy-20261024T000000Z" {
-		t.Errorf("begin sessionToken = %v, want ff-session-token-wrap-happy-20261024T000000Z", beginReq["sessionToken"])
-	}
-	if beginReq["startedAt"] == nil || beginReq["startedAt"] == "" {
-		t.Errorf("begin startedAt was not sent: %s", bodies["/api/v1/stages/begin"])
-	}
-
-	var endReq map[string]any
-	if err := json.Unmarshal(bodies["/api/v1/stages/end"], &endReq); err != nil {
-		t.Fatalf("decode end body: %v\nbody: %s", err, bodies["/api/v1/stages/end"])
-	}
-	if endReq["outcome"] != "completed" {
-		t.Errorf("end outcome = %v, want completed for a child exiting 0", endReq["outcome"])
-	}
-	if endReq["endedAt"] == nil || endReq["endedAt"] == "" {
-		t.Errorf("end endedAt was not sent: %s", bodies["/api/v1/stages/end"])
-	}
-}
-
-// TestRunStageWrapChildFailureMarksFailedOutcome pins that a child exiting
-// non-zero is recorded with outcome "failed" and that the wrapper exits
-// with the child's own code, not 0 and not the store's.
-func TestRunStageWrapChildFailureMarksFailedOutcome(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotOutcome string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/stages/end" {
-			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Errorf("decode end body: %v", err)
-			}
-			gotOutcome, _ = body["outcome"].(string)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.verify",
-			"-session-token", "ff-session-token-wrap-fail-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "exit 3"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 3 {
-		t.Fatalf("exit code = %d, want 3 (the child's own exit code); stderr:\n%s", code, stderr.String())
-	}
-	if gotOutcome != "failed" {
-		t.Errorf("end outcome = %q, want failed for a child exiting non-zero", gotOutcome)
-	}
-}
-
-// TestRunStageWrapStoreUnreachableStillRunsChild pins the never-block
-// guarantee for the wrapper: a dead store journals both marks, prints the
-// one warning line, and the child still runs -- the wrapper's exit code is
-// the child's, never the store failure's.
-func TestRunStageWrapStoreUnreachableStillRunsChild(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "wrap", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.plan",
-			"-session-token", "ff-session-token-wrap-dead-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "echo wrapped-anyway"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (the child's own exit code, dead store must never block); stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "wrapped-anyway") {
-		t.Errorf("stdout = %q, want the child to have run", stdout.String())
-	}
-	if got := countLines(stderr.String()); got != 2 {
-		t.Errorf("stderr line count = %d, want exactly 2 (one warning per half):\n%s", got, stderr.String())
-	}
-
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-323") + ".stage")
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 2 {
-		t.Fatalf("len(stage journal entries) = %d, want 2 (begin and end)", len(entries))
-	}
-	var beginBody, endBody map[string]any
-	if err := json.Unmarshal(entries[0].Body, &beginBody); err != nil {
-		t.Fatalf("decode journalled begin: %v", err)
-	}
-	if err := json.Unmarshal(entries[1].Body, &endBody); err != nil {
-		t.Fatalf("decode journalled end: %v", err)
-	}
-	if beginBody["kind"] != "begin" || endBody["kind"] != "end" {
-		t.Errorf(`journalled kinds = (%v, %v), want (begin, end)`, beginBody["kind"], endBody["kind"])
-	}
-}
-
-// TestRunStageWrapUsageErrorsRunNoChild pins that every caller mistake --
-// no "--" separator, an empty child after it -- exits 2 with the usage text and never runs the child.
-func TestRunStageWrapUsageErrorsRunNoChild(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{"no separator", []string{
-			"-command", "/flow-fast", "-stage", "flow.plan",
-			"-session-token", "ff-session-token-wrap-nosep-20261024T000000Z", "kan-323",
-			"sh", "-c", "echo should-not-run"}},
-		{"empty child", []string{
-			"-command", "/flow-fast", "-stage", "flow.plan",
-			"-session-token", "ff-session-token-wrap-empty-20261024T000000Z", "kan-323", "--"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{}`))
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				append([]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, tc.args...),
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2 (a usage error); stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a usage error -- it must be rejected before any network call")
-			}
-			if strings.Contains(stdout.String(), "should-not-run") {
-				t.Error("the child ran on a usage error -- it must never run")
-			}
-			if stderr.Len() == 0 {
-				t.Error("stderr is empty, want the usage text")
-			}
-		})
-	}
-}
-
-// TestRunStageWrapUndocumentedStageRunsNoChild pins that an undocumented
-// stage key is refused exactly as `stage begin` refuses it -- a caller
-// defect, not a store outage -- and the child never runs behind it.
-func TestRunStageWrapUndocumentedStageRunsNoChild(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "a stage nobody documented",
-			"-session-token", "ff-session-token-wrap-undoc-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "echo should-not-run"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (an undocumented stage is a usage error); stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an undocumented stage key -- it must be rejected before any network call")
-	}
-	if strings.Contains(stdout.String(), "should-not-run") {
-		t.Error("the child ran behind an undocumented stage key -- it must never run")
-	}
-}
-
 // --- stage wrap: the signal contract (fix-round 1's F8/F9/F10) ---
 
-// TestRunStageWrapContextCancelTerminatesChildAndExits143 pins F1's fix in
-// its unit-testable half: a cancelled ctx tears the child down (the child
-// here sleeps far past the test) and the wrapper exits 143, the shell's
-// 128+SIGTERM convention for its own termination -- with the end mark still
-// recorded, on the fresh context, as failed.
-func TestRunStageWrapContextCancelTerminatesChildAndExits143(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotOutcome string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/stages/end" {
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			gotOutcome, _ = body["outcome"].(string)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		cancel()
-	}()
-	var stdout, stderr bytes.Buffer
-	code := run(ctx,
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.plan",
-			"-session-token", "ff-session-token-wrap-cancel-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "sleep 30"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 143 {
-		t.Fatalf("exit code = %d, want 143 (128+SIGTERM, the wrapper's own termination convention); stderr:\n%s", code, stderr.String())
-	}
-	if gotOutcome != "failed" {
-		t.Errorf("end outcome = %q, want failed -- the end mark must be recorded even when the wrapper itself was cancelled", gotOutcome)
-	}
-}
-
-// TestRunStageWrapContextCancelForceKillsChildIgnoringTerm pins F9's fix:
-// a child that ignores SIGTERM does not hang the wrapper -- WaitDelay
-// force-kills it after the same bound every store call carries, and the
-// invocation ends with the end mark recorded. The child's TERM-ignoring
-// grandchild (a background sleep) dies with it: the kill reaches the whole
-// process group, so no survivor outlives the cancelled wrap. WaitDelay is
-// shortened with defaultTimeout (shortDefaultTimeout), so the test is
-// sequential.
-func TestRunStageWrapContextCancelForceKillsChildIgnoringTerm(t *testing.T) {
-	shortDefaultTimeout(t)
-	repo := gitRepo(t)
-	pidfile := t.TempDir() + "/grandchild.pid"
-	env := newTestEnv(t)
-
-	endSeen := make(chan struct{})
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/stages/end" {
-			close(endSeen)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		cancel()
-	}()
-	var stdout, stderr bytes.Buffer
-	code := run(ctx,
-		[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stage", "flow.verify",
-			"-session-token", "ff-session-token-wrap-stubborn-20261024T000000Z", "kan-323",
-			"--", "sh", "-c", "trap \"\" TERM; sleep 30 & echo $! >\"$0\"; wait", pidfile},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 143 {
-		t.Fatalf("exit code = %d, want 143; stderr:\n%s", code, stderr.String())
-	}
-	raw, err := os.ReadFile(pidfile)
-	if err != nil {
-		t.Fatalf("read grandchild pid: %v", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatalf("parse grandchild pid %q: %v", raw, err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-	deadline := time.Now().Add(2 * time.Second)
-	for syscall.Kill(pid, 0) == nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("grandchild %d still alive 2s after the wrap was cancelled", pid)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	select {
-	case <-endSeen:
-	case <-time.After(2 * time.Second):
-		t.Error("the end mark was never recorded -- the wrapper must still close the stage run it opened")
-	}
-}
-
-// TestRunStageWrapChildKilledBySignalExitsConventional128PlusSig pins F2's
-// 128+signal mapping for a child that dies to its own signal, both
-// spellings of the convention.
-func TestRunStageWrapChildKilledBySignalExitsConventional128PlusSig(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		kill string
-		want int
-	}{
-		{"kill -TERM $$", 143},
-		{"kill -INT $$", 130},
-	}
-	for _, tc := range cases {
-		t.Run(tc.kill, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"stage", "wrap", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-					"-command", "/flow-fast", "-stage", "flow.plan",
-					"-session-token", "ff-session-token-wrap-sigchild-20261024T000000Z", "kan-323",
-					"--", "sh", "-c", tc.kill},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != tc.want {
-				t.Fatalf("exit code = %d, want %d; stderr:\n%s", code, tc.want, stderr.String())
-			}
-		})
-	}
-}
-
 // --- stage keys: serves the documented vocabulary ---
-
-// TestStageKeysSubcommandPrintsServedKeys pins `flow stage keys` to the
-// served source: stdout is exactly stages.Keys(), one key per line, with a
-// clean exit and no store contact: the stage-key vocabulary's one served
-// source.
-func TestStageKeysSubcommandPrintsServedKeys(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "keys"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-	}
-	want := ""
-	for _, key := range stages.Keys() {
-		want += key + "\n"
-	}
-	if want == "" {
-		t.Fatal("stages.Keys() is empty -- the served vocabulary vanished")
-	}
-	if stdout.String() != want {
-		t.Errorf("stdout = %q, want the served keys one per line %q", stdout.String(), want)
-	}
-}
-
-// TestStageKeysTakesNoPositionalArguments pins the exit-2 contract the
-// sibling `flow state list` holds: an unexpected positional argument is a
-// usage error reported on stderr, never silently ignored input.
-func TestStageKeysTakesNoPositionalArguments(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "keys", "unexpected-arg"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (usage error)", code)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty on a usage error", stdout.String())
-	}
-	if want := "flow: stage keys: takes no positional arguments"; !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to carry %q", stderr.String(), want)
-	}
-}
 
 // TestRunStageBeginWarnsOnSupersededRuns pins KAN-618's CLI surface: a
 // begin whose daemon answer names superseded runs still exits 0, but
@@ -1602,10 +976,9 @@ func TestStageEndSendsTheCallerToken(t *testing.T) {
 	}
 }
 
-// TestStageMarkJournalFallback pins the never-block guarantee `stage
-// begin`/`stage end` hold, carried by `stage mark`: a dead store journals
-// every half of every key, in order, into the stage journal, and exits 0.
-func TestStageMarkJournalFallback(t *testing.T) {
+// TestStageMarkFailsLoudlyOnADeadStore pins `stage mark` against a dead
+// flowd: it fails loudly with exit 1 rather than marking nothing silently.
+func TestStageMarkFailsLoudlyOnADeadStore(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
@@ -1617,33 +990,11 @@ func TestStageMarkJournalFallback(t *testing.T) {
 			"-session-token", "ff-session-token-mark-dead-20261024T000000Z", "kan-860"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (dead port must never block); stderr:\n%s", code, stderr.String())
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
 	}
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-860") + ".stage")
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	var got []string
-	for _, e := range entries {
-		var body struct {
-			Kind    string `json:"kind"`
-			Request struct {
-				Stage string `json:"stage"`
-			} `json:"request"`
-		}
-		if err := json.Unmarshal(e.Body, &body); err != nil {
-			t.Fatalf("decode journalled body: %v", err)
-		}
-		got = append(got, body.Kind+" "+body.Request.Stage)
-	}
-	want := "begin flow.plan,end flow.plan,begin flow.implement,end flow.implement"
-	if strings.Join(got, ",") != want {
-		t.Errorf("journalled marks = %v, want %s", got, want)
+	if !strings.Contains(stderr.String(), "flowd unreachable") {
+		t.Errorf("stderr = %q, want the flowd-unreachable line", stderr.String())
 	}
 }
 
@@ -1797,7 +1148,7 @@ func TestStageResolvesTheRecordsAddress(t *testing.T) {
 	}))
 	defer srv.Close()
 	env["FLOW_RECORDS_ADDR"] = srv.URL
-	env["FLOW_ADDR"] = deadPortURL(t)
+	env["FLOW_ADDR"] = deadPortAddr(t)
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),
@@ -1907,8 +1258,7 @@ func TestStageHelpPrintsTheUsage(t *testing.T) {
 }
 
 // TestStageEndWithNoOpenRunExitsOne pins that an end the store answers with
-// "no open stage run" exits 1 with the one-line missing-begin diagnosis and
-// journals nothing.
+// "no open stage run" exits 1 with the one-line missing-begin diagnosis.
 func TestStageEndWithNoOpenRunExitsOne(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -1927,17 +1277,6 @@ func TestStageEndWithNoOpenRunExitsOne(t *testing.T) {
 	want := "⚠ flow: no open stage run for kan-1132-demo/flow.plan — was `stage begin` recorded?\n"
 	if code != 1 || stderr.String() != want {
 		t.Fatalf("exit %d, stderr %q; want exit 1 and exactly %q", code, stderr.String(), want)
-	}
-	projectKey, _, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatalf("ProjectKey: %v", err)
-	}
-	entries, err := fallback.ReadJournalEntries(fallback.JournalFilePath(env.stateRoot(), projectKey, "kan-1132-demo") + ".stage")
-	if err != nil {
-		t.Fatalf("ReadJournalEntries: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("stage journal has %d entries, want 0", len(entries))
 	}
 }
 

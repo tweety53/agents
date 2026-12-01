@@ -238,10 +238,10 @@ func TestCommitBaseFromRemote(t *testing.T) {
 	}
 }
 
-// TestReplaysSharedJournalOnlyIntoTheFlowDatabase pins KAN-913: a
-// workspace daemon's own flow_<id> database never replays the shared
-// journal, while the dev workspace's flow database still does.
-func TestReplaysSharedJournalOnlyIntoTheFlowDatabase(t *testing.T) {
+// TestIsDevWorkspaceDBOnlyForTheFlowDatabase pins KAN-913: a workspace
+// daemon's own flow_<id> database never ingests the shared runs files,
+// while the dev workspace's flow database still does.
+func TestIsDevWorkspaceDBOnlyForTheFlowDatabase(t *testing.T) {
 	cases := map[string]bool{
 		config.DefaultDSN: true,
 		"postgres://flow:flow@localhost:5433/flow_kan_9_x?sslmode=disable":   false,
@@ -250,8 +250,8 @@ func TestReplaysSharedJournalOnlyIntoTheFlowDatabase(t *testing.T) {
 		"host=localhost port=5433 dbname=flow user=flow":                     false,
 	}
 	for dsn, want := range cases {
-		if got := replaysSharedJournal(dsn); got != want {
-			t.Errorf("replaysSharedJournal(%q) = %v, want %v", dsn, got, want)
+		if got := isDevWorkspaceDB(dsn); got != want {
+			t.Errorf("isDevWorkspaceDB(%q) = %v, want %v", dsn, got, want)
 		}
 	}
 }

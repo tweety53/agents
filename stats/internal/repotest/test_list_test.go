@@ -8,31 +8,14 @@ import (
 )
 
 // TestTestListRunsTheGuardPackageOnce pins kan-1038's f9-guard-once: the
-// guard package runs once per verify, in the `guard-tests` suite's go test
-// (under -race only in the full suite, kan-1124), and the `stats-go` line of
+// guard package runs once per verify, in the guard line's go test (under
+// -race only in the full suite, kan-1124), and the module Go line of
 // .flow/project.md filters it out of the module's package list rather than
 // running the bare ./... pattern.
 func TestTestListRunsTheGuardPackageOnce(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".flow/project.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, ok := strings.Cut(string(b), "\n## test\n")
-	if !ok {
-		t.Fatal(".flow/project.md has no ## test section")
-	}
-	section, _, _ = strings.Cut(section, "\n```\n")
-	suites := map[string]string{}
-	var suite string
-	for _, l := range strings.Split(section, "\n") {
-		if name, ok := strings.CutPrefix(l, "# suite: "); ok {
-			suite = name
-		} else if suite != "" && strings.Contains(l, "go test") {
-			suites[suite] = l
-		}
-	}
-	if g := suites["guard-tests"]; !strings.Contains(g, "go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...") {
-		t.Errorf("## test guard-tests line %q does not run go test -json -short over ./internal/guard/...", g)
+	suites := testListCommands(t)
+	if g := suites["guard-tests"]; !strings.Contains(g, "go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...") {
+		t.Errorf("## test guard line %q does not run go test -short over ./internal/guard/...", g)
 	}
 	goLine := suites["stats-go"]
 	if !strings.Contains(goLine, "$(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/')") || strings.Contains(goLine, "go test ./...") {
@@ -42,7 +25,7 @@ func TestTestListRunsTheGuardPackageOnce(t *testing.T) {
 
 // TestTestListRunsTheModTests pins the kan-1104 self-review's F12: the
 // `flow-task-list` mod's tests run in the `## test` list, on the harness's own
-// runner, as a suite of their own declaring the mod's directory as its inputs.
+// runner, as a line of their own declaring the mod's directory as its inputs.
 func TestTestListRunsTheModTests(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".flow/project.md"))
 	if err != nil {
@@ -53,8 +36,7 @@ func TestTestListRunsTheModTests(t *testing.T) {
 		t.Fatal(".flow/project.md has no ## test section")
 	}
 	section, _, _ = strings.Cut(section, "\n```\n")
-	want := "# suite: flow-task-list\n" +
-		"# inputs: mods/flow-task-list/\n" +
+	want := "# inputs: mods/flow-task-list/\n" +
 		"scripts/flow-guard unchanged mods/flow-task-list/ || claude plugin test mods/flow-task-list\n"
 	if !strings.Contains(section+"\n", want) {
 		t.Errorf("## test fence lacks the flow-task-list suite:\n%s", want)
@@ -70,7 +52,7 @@ func TestTestListRunsTheSmokeSet(t *testing.T) {
 	keep := "keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/" +
 		" scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/" +
 		" setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/"
-	ordered := []string{keep, ") && cd stats && ", `FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=`, " -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 "}
+	ordered := []string{keep, ") && cd stats && ", `FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=`, " ${FLOW_VERIFY_FULL:+-race} -short -count=1 "}
 	for _, name := range []string{"guard-tests", "stats-go"} {
 		line, at := suites[name], 0
 		for _, part := range ordered {
@@ -90,15 +72,14 @@ func TestTestListRunsTheSmokeSet(t *testing.T) {
 }
 
 // TestTestListRacesOnlyUnderFull pins kan-1124's race-full-only-switch: both
-// Go lines of `## test` stream test2json for flow suite record's per-test
-// costs and run -race only when run-verify-list -full exports
+// Go lines of `## test` run -race only when run-verify-list -full exports
 // FLOW_VERIFY_FULL, so a default verify never pays for the race detector.
 func TestTestListRacesOnlyUnderFull(t *testing.T) {
 	suites := testListCommands(t)
 	for _, name := range []string{"guard-tests", "stats-go"} {
 		line := suites[name]
-		if !strings.Contains(line, "go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1 ") {
-			t.Errorf("## test %s line %q does not run go test -json ${FLOW_VERIFY_FULL:+-race} -short -count=1", name, line)
+		if !strings.Contains(line, "go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ") {
+			t.Errorf("## test %s line %q does not run go test ${FLOW_VERIFY_FULL:+-race} -short -count=1", name, line)
 		}
 		if strings.Contains(line, " -race ") {
 			t.Errorf("## test %s line %q runs -race on a default verify", name, line)
@@ -106,8 +87,9 @@ func TestTestListRacesOnlyUnderFull(t *testing.T) {
 	}
 }
 
-// testListCommands maps each `# suite:` of .flow/project.md's `## test` fence
-// to its command line.
+// testListCommands maps each command line of .flow/project.md's `## test`
+// fence to a name by what it runs: guard-tests (the guard packages),
+// stats-go (the rest of the module), stats-spa and flow-task-list.
 func testListCommands(t *testing.T) map[string]string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".flow/project.md"))
@@ -119,13 +101,18 @@ func testListCommands(t *testing.T) map[string]string {
 		t.Fatal(".flow/project.md has no ## test section")
 	}
 	section, _, _ = strings.Cut(section, "\n```\n")
+	marks := []struct{ name, mark string }{
+		{"guard-tests", "./internal/guard/...;"},
+		{"stats-go", "$(go list ./..."},
+		{"stats-spa", "npm test"},
+		{"flow-task-list", "claude plugin test"},
+	}
 	suites := map[string]string{}
-	var suite string
 	for _, l := range strings.Split(section, "\n") {
-		if name, ok := strings.CutPrefix(l, "# suite: "); ok {
-			suite = name
-		} else if suite != "" && !strings.HasPrefix(l, "#") && l != "" {
-			suites[suite] = l
+		for _, m := range marks {
+			if !strings.HasPrefix(l, "#") && strings.Contains(l, m.mark) {
+				suites[m.name] = l
+			}
 		}
 	}
 	return suites

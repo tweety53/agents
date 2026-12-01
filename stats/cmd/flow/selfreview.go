@@ -58,9 +58,8 @@ fix it, the definition of done, its evidence -- required for suggested, a
 -blast-radius is the finding's file count, omitted when none was counted;
 -severity is the finding's grade, required for fixed and suggested and omitted for declined and noted when none was given;
 
-This is a write that never blocks: a store that cannot be reached, or
-that fails the write for any reason but a refusal, is one warning line on
-stderr and exit 0, with no journal. A store
+A store that cannot be reached, or that fails the write for any reason
+but a refusal, exits 1 with one loud line. A store
 refusal (a disposition outside the closed set, a ref that does not fit it)
 is the caller's mistake and exits 2 with the store's message, as does a
 missing required flag or a negative -blast-radius.
@@ -296,8 +295,7 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 		fmt.Fprintf(stderr, "flow: self-review finding refused: %v\n", err)
 		return 2
 	default:
-		fmt.Fprintf(stderr, "⚠ flow: self-review finding not recorded — the store could not take it: %v\n", err)
-		return 0
+		return storeUnreachable(stderr, err)
 	}
 }
 

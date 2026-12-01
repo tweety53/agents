@@ -20,7 +20,7 @@ func TestRunReadsTheEnvironmentItIsGiven(t *testing.T) {
 	t.Setenv("FLOW_STATE_DIR", t.TempDir())
 	t.Setenv("FLOW_RECORDS_ADDR", "http://127.0.0.1:1")
 	root := t.TempDir()
-	dead := deadPortURL(t)
+	dead := deadPortAddr(t)
 	env := map[string]string{"FLOW_STATE_DIR": root, "FLOW_RECORDS_ADDR": dead}
 	getenv := func(k string) string { return env[k] }
 
@@ -38,8 +38,8 @@ func TestRunReadsTheEnvironmentItIsGiven(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(context.Background(), []string{"suite", "list", "-C", repo, "-timeout", "500ms"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 1 {
-		t.Errorf("suite list against the given dead store exit = %d, want 1; stderr:\n%s", code, stderr.String())
+	if code := run(context.Background(), []string{"state", "get", "-C", repo, "-timeout", "500ms", "kan-1"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Errorf("state get against the given dead store exit = %d, want 1; stderr:\n%s", code, stderr.String())
 	}
 	if want := "flow: using FLOW_RECORDS_ADDR=" + dead; !strings.Contains(stderr.String(), want) {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)

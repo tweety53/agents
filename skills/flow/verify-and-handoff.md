@@ -209,8 +209,8 @@ writes one copy, not one per worktree.
 
 Read the outcome word the driver relays, not the exit code. `rendered: <dest>` is ordinary. **`MISSING: ledger — no
 rows for <name>` means this run recorded no dispatch at all**, reported plainly here rather than
-discovered later. **`flow record render` outcomes**: `rendered: <dest>` — proceed; `MISSING: <kind>` and
-`journalled: <kind>` (exit 0) — report the kind and proceed; a non-zero exit — report its message,
+discovered later. **`flow record render` outcomes**: `rendered: <dest>` — proceed; `MISSING: <kind>`
+(exit 0) — report the kind and proceed; a non-zero exit — report its message,
 attempt the remaining kinds, proceed. Never silent, never a stop; the handoff names what was and was
 not rendered.
 

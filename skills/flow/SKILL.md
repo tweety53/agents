@@ -42,7 +42,9 @@ flow state get <name-or-best-guess> -C <repo-root>
 
 Run it as its own Bash call, never chained to another command. **No state** is exit 1 with
 `flow: no state recorded for <project>/<name>` on stderr; an exit 1 without that line is a failure
-to report, never a creating run.
+to report, never a creating run. **This call is the health check**: its `⛔ flow: flowd
+unreachable` line stops the run before anything else runs — tell the operator to run
+`make -C <agents repo>/stats restart` and re-run `/flow`.
 
 - **No state** as above, or exit 0 with `"synthetic": true` — a creating run:
   `skills/flow/plan.md`. It ends at the plan gate with a `/clear` handoff, and the next

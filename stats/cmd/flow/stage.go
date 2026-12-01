@@ -9,12 +9,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/caller"
@@ -41,12 +38,8 @@ const stageUsage = `usage: flow stage begin [-addr url] [-timeout dur] [-C dir] 
        flow stage end [-addr url] [-timeout dur] [-C dir] [-request n]
                         -command cmd -stage key -outcome outcome
                         [-fix-rounds n] [-panel-rounds n] [-findings json] [-reason line] [-screenshot path] [<change> | -change name | -jira-key KEY]
-       flow stage wrap [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id]
-                        -command cmd -stage key [-session-token token] [<change> | -change name | -jira-key KEY]
-                        -- <work command and args...>
        flow stage mark [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id]
                         -command cmd -stages key,key,... [-session-token token] [<change> | -change name | -jira-key KEY]
-       flow stage keys
        flow stage completed [-addr url] [-timeout dur] [-C dir] -stage key <change>
 
 -stage takes a stage KEY, not its prose name -- one of README.md's "The steps a run marks"
@@ -57,9 +50,6 @@ stage completed answers whether the store holds a run of -stage for
 <change> that ended completed: exit 0 yes, 1 no, 2 the store cannot be
 reached or a usage mistake (KAN-1073: integrate's land step checks
 flow.self-review this way).
-
-stage keys prints every documented stage key, one per line, from this
-checkout's own internal/stages table -- the vocabulary's one served source.
 
 -request tags a begin with the /flow-interactive request it works on: a
 positive integer, refused (exit 2) with any other -command. A begin closes
@@ -105,12 +95,8 @@ func runStage(ctx context.Context, args []string, getenv func(string) string, st
 		return runStageBegin(ctx, args[1:], getenv, stderr)
 	case "end":
 		return runStageEnd(ctx, args[1:], getenv, stderr)
-	case "wrap":
-		return runStageWrap(ctx, args[1:], getenv, stdin, stdout, stderr)
 	case "mark":
 		return runStageMark(ctx, args[1:], getenv, stderr)
-	case "keys":
-		return runStageKeys(args[1:], stdout, stderr)
 	case "completed":
 		return runStageCompleted(ctx, args[1:], getenv, stderr)
 	case "-h", "-help", "--help":
@@ -149,7 +135,7 @@ type stageIdentityFlags struct {
 
 func registerStageIdentityFlags(fset *flag.FlagSet, f *stageIdentityFlags, getenv func(string) string) {
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
+	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	fset.StringVar(&f.dir, "C", "", "resolve the project key as if run from this directory (default: cwd)")
 	fset.StringVar(&f.command, "command", "", "the flow command this stage belongs to, e.g. /flow")
 	fset.StringVar(&f.stage, "stage", "", "the stage key, exactly as README.md's Level 1 table's Key column documents it -- never its prose name")
@@ -236,8 +222,7 @@ var sessionTokenShellVarPattern = regexp.MustCompile(`\$[A-Za-z_]`)
 //
 // This is the CLI-side half of the check; internal/api's
 // validateSessionTokenShape is the server-side half, run again on every mark
-// (including one replayed from the journal, which never passes back
-// through this function) as defence in depth, exactly as stages.Validate
+// as defence in depth, exactly as stages.Validate
 // is checked in both places for an undocumented stage key.
 //
 // A KNOWN, UNCLOSEABLE GAP (tasks.md task 1b): this check, and its
@@ -292,62 +277,20 @@ func validateSessionToken(sessionToken string) error {
 
 // defaultSessionToken is the token a mark given no -session-token carries:
 // the calling agent's (internal/caller) under a harness session, else the
-// change name (or the -jira-key mark's journal name) and the mark's UTC time
+// change name (or the -jira-key mark's name) and the mark's UTC time
 // to the second.
 func defaultSessionToken(f stageIdentityFlags, getenv func(string) string) string {
 	if t := caller.Token(getenv); t != "" {
 		return t
 	}
-	return journalName(f) + "-" + time.Now().UTC().Format("20060102T150405Z")
-}
-
-// stageJournalPath is where a stage mark's fallback intent is journalled:
-// beside the change's state file and its own state journal
-// (fallback.JournalFilePath), but under a distinct filename. This is
-// deliberate, not an oversight: a stage mark's journal entry is not a
-// whole-object state write, and internal/reconcile's replay
-// (already shipped in task 6) interprets every entry in
-// fallback.JournalFilePath's file as exactly that -- a change PUT body,
-// decoded with DisallowUnknownFields. Mixing a stage-mark body into that
-// same file would make every entry after it fail to decode on replay.
-// Using a sibling file instead means this reuses fallback's own
-// AppendJournalEntry/ReadJournalEntries (the exact functions `state set`'s
-// fallback already reuses -- see this file's own doc comments) without
-// touching, or risking, the state journal's replay contract.
-func stageJournalPath(projectKey, name string, getenv func(string) string) string {
-	return fallback.JournalFilePath(fallback.StateRoot(getenv), projectKey, name) + ".stage"
-}
-
-// stageMarkJournalBody is what gets journalled for a stage mark that could
-// not reach the store: the mark's own kind ("begin" or "end") alongside
-// the exact wire request that would have been sent, so a future
-// reconciler has everything it needs to replay it without this file
-// needing a second encoding.
-type stageMarkJournalBody struct {
-	Kind    string `json:"kind"`
-	Request any    `json:"request"`
-}
-
-// journalStageMark appends kind/req to the stage mark journal for
-// projectKey/name and prints the one warning line every fallback path
-// prints. Errors from the journal write itself are deliberately
-// swallowed, exactly as runStateSet's fallback swallows
-// WriteStateFile/AppendJournalEntry errors: there is nothing further to
-// fall back to, and the guarantee this exists to uphold is "never block",
-// not "never lose telemetry".
-func journalStageMark(projectKey, name, kind string, req any, stderr io.Writer, getenv func(string) string) {
-	body, err := json.Marshal(stageMarkJournalBody{Kind: kind, Request: req})
-	if err == nil {
-		_ = fallback.AppendJournalEntry(stageJournalPath(projectKey, name, getenv), projectKey, name, body, time.Now())
-	}
-	fmt.Fprintln(stderr, "⚠ flow: store unreachable — wrote local journal (flow journal flush's stderr carries the real cause)")
+	return markName(f) + "-" + time.Now().UTC().Format("20060102T150405Z")
 }
 
 // warnNoOpenStageRun prints the KAN-700 diagnosis on a stage end the store
 // answered with no open stage run: the store was reached and gave a
 // definitive answer, so the failure is a bookkeeping slip -- the begin was
 // never recorded, or another session closed the run -- and the message
-// names it instead of the store-unreachable fallback an outage gets.
+// names it instead of the store-unreachable line an outage gets.
 func warnNoOpenStageRun(stderr io.Writer, name, stage string) {
 	fmt.Fprintf(stderr, "⚠ flow: no open stage run for %s/%s — was `stage begin` recorded?\n", name, stage)
 }
@@ -356,16 +299,8 @@ func warnNoOpenStageRun(stderr io.Writer, name, stage string) {
 // key against internal/stages' documented table -- README.md's Level 1
 // table, transcribed there -- before ever contacting the store: an
 // undocumented stage key is a defect in the caller, not a store failure,
-// so it is reported and exits 2 (a usage error), never taking the
-// never-block fallback path a store failure would.
-//
-// A successful begin, and every store failure, exit 0: a mark must never
-// block the pipeline any more than `state set` may (design.md, "The
-// pipeline never blocks on this subsystem"). On any failure other than a
-// successful store answer or a caller mistake, the mark is journalled
-// (journalStageMark, built on fallback.AppendJournalEntry -- the exact
-// function `state set`'s fallback already uses, not a second
-// implementation) and one warning line is printed.
+// so it is reported and exits 2 (a usage error). A refusal exits 1, and so
+// does a flowd that cannot be reached (storeUnreachable).
 func runStageBegin(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage begin", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
@@ -446,18 +381,17 @@ func runStageBegin(ctx context.Context, args []string, getenv func(string) strin
 	case beginErr == nil:
 		warnSupersededRuns(stderr, result)
 		return 0
-	case errors.Is(beginErr, client.ErrUndocumentedStage), errors.Is(beginErr, client.ErrStageMarkRejected):
+	case errors.Is(beginErr, client.ErrUndocumentedStage), errors.Is(beginErr, client.ErrStageMarkRejected), errors.Is(beginErr, client.ErrRefused):
 		// The store was reached and answered "no" -- either the same
 		// mistake this CLI's own stages.Validate call above should have
 		// already caught (ErrUndocumentedStage), or some other rejection
 		// of the request (ErrStageMarkRejected, e.g. a missing required
 		// field). Report it and exit non-zero either way: this is the
-		// store answering correctly, not a reason to fall back.
+		// store answering correctly.
 		fmt.Fprintf(stderr, "flow: stage begin refused: %v\n", beginErr)
 		return 1
 	default:
-		journalStageMark(projectKey, journalName(f), "begin", req, stderr, getenv)
-		return 0
+		return storeUnreachable(stderr, beginErr)
 	}
 }
 
@@ -479,12 +413,10 @@ func requestFromFlag(fset *flag.FlagSet, command string, n int) (*int, error) {
 	return &n, nil
 }
 
-// journalName returns the name a stage mark's journal path is keyed by:
-// f.name when set, else a synthetic "plan-<jira key, lowercased>" name for
-// a -jira-key mark, which carries no change name of its own --
-// journalStageMark's own doc comment requires a non-empty name for the
-// journal path.
-func journalName(f stageIdentityFlags) string {
+// markName returns the name a stage mark is reported under: f.name when
+// set, else a synthetic "plan-<jira key, lowercased>" name for a -jira-key
+// mark, which carries no change name of its own.
+func markName(f stageIdentityFlags) string {
 	if f.name != "" {
 		return f.name
 	}
@@ -513,8 +445,7 @@ func warnSupersededRuns(stderr io.Writer, result client.BeginStageResult) {
 
 // beginStage calls the store's stage-begin endpoint under addr/timeout,
 // recovering from any panic in the client path and reporting it as
-// client.ErrUnavailable -- the never-block guarantee has to survive a
-// panic exactly as runStateSet's putChange already does.
+// client.ErrUnavailable.
 func beginStage(ctx context.Context, addr string, timeout time.Duration, req client.BeginStageRequest) (result client.BeginStageResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -533,8 +464,8 @@ func beginStage(ctx context.Context, addr string, timeout time.Duration, req cli
 // itself -- the daemon finds the currently open run for
 // (project, change, command, stage), exactly as design.md's own example
 // (`flow stage end --change ... --outcome completed`) never names one
-// either. Its never-block and fallback behaviour mirror runStageBegin's,
-// save one: a definitive "no open stage run" answer exits 1.
+// either. Its exits mirror runStageBegin's; a definitive "no open stage
+// run" answer exits 1 too.
 func runStageEnd(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage end", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
@@ -627,25 +558,19 @@ func runStageEnd(ctx context.Context, args []string, getenv func(string) string,
 	switch {
 	case endErr == nil:
 		return 0
-	case errors.Is(endErr, client.ErrUndocumentedStage), errors.Is(endErr, client.ErrStageMarkRejected):
+	case errors.Is(endErr, client.ErrUndocumentedStage), errors.Is(endErr, client.ErrStageMarkRejected), errors.Is(endErr, client.ErrRefused):
 		fmt.Fprintf(stderr, "flow: stage end refused: %v\n", endErr)
 		return 1
 	case errors.Is(endErr, client.ErrNotFound):
 		// The store was reached and answered definitively: no open
 		// stage run matches. That is a bookkeeping slip, not an
-		// outage -- name the missing begin, and journal nothing:
-		// replaying an end for a run that never opened can only fail
-		// the same way again (KAN-700).
+		// outage -- name the missing begin (KAN-700).
 		// It exits 1: an end that closes nothing is not a success, and
 		// a zero exit let the slip go unnoticed (KAN-1132).
-		warnNoOpenStageRun(stderr, journalName(f), f.stage)
+		warnNoOpenStageRun(stderr, markName(f), f.stage)
 		return 1
 	default:
-		// ErrUnavailable or ErrRefused: neither may block the
-		// pipeline. (ErrNotFound no longer lands here -- a definitive
-		// no-open-run answer names the missing begin above.)
-		journalStageMark(projectKey, journalName(f), "end", req, stderr, getenv)
-		return 0
+		return storeUnreachable(stderr, endErr)
 	}
 }
 
@@ -726,252 +651,13 @@ func endStage(ctx context.Context, addr string, timeout time.Duration, req clien
 	return cl.EndStage(reqCtx, req)
 }
 
-// runStageKeys implements `flow stage keys`: the served stage-key
-// vocabulary, one key per line, exit 0. It is deliberately pure local
-// output -- no store contact, no project resolution, no flags -- so it
-// prints the checked-out tree's own internal/stages table, never a
-// daemon's and never an installed binary's.
-// An unexpected positional argument is the one usage error it reports:
-// the same exit-2 contract `flow state list` holds, so a mistyped
-// invocation fails loudly instead of printing a vocabulary nobody asked
-// for.
-func runStageKeys(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		stageErr(stderr, "keys", errors.New("takes no positional arguments"))
-		return 2
-	}
-	for _, key := range stages.Keys() {
-		fmt.Fprintln(stdout, key)
-	}
-	return 0
-}
-
-// runStageWrap implements `flow stage wrap`: one call that marks begin,
-// runs the work named after `--`, and marks end -- so a missing `end`
-// becomes impossible rather than merely detectable (KAN-323).
-//
-// The never-block guarantee shapes every store interaction here: a store
-// failure on either half journals and warns and the work still runs, and
-// the wrapper's exit code is the child's own in every post-child path --
-// the wrapper records the work, it never alters it. Caller mistakes
-// (usage errors, an undocumented stage key) are the one exception, exactly
-// as runStageBegin already draws the line: exit non-zero before anything
-// runs, so the defect is surfaced rather than swallowed by a fallback.
-func runStageWrap(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// The terminating signal is observed as it arrives, from the first
-	// line of the wrapper (F8, F11): signal.Notify multicasts to every
-	// registered channel, so this one receives the signal main's
-	// NotifyContext consumed in parallel. The residual blind window is
-	// the process's own startup up to this registration -- microseconds
-	// of runtime initialisation, not the parse-and-begin work below --
-	// and a signal inside it exits 143 rather than the signal-specific
-	// 130/143 convention.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, handledSignals...)
-	defer signal.Stop(sigCh)
-
-	sep := -1
-	for i, a := range args {
-		if a == "--" {
-			sep = i
-			break
-		}
-	}
-	if sep < 0 {
-		stageErr(stderr, "wrap", errors.New(`requires "--" followed by the work command to run`))
-		return 2
-	}
-	childArgs := args[sep+1:]
-	if len(childArgs) == 0 {
-		stageErr(stderr, "wrap", errors.New(`requires a work command after "--"`))
-		return 2
-	}
-
-	fset := flag.NewFlagSet("flow stage wrap", flag.ContinueOnError)
-	fset.SetOutput(io.Discard)
-	var f stageIdentityFlags
-	registerStageIdentityFlags(fset, &f, getenv)
-	harnessFlag := fset.String("harness", "", "the harness running this mark (default: $FLOW_HARNESS, else \"claude-code\" under CLAUDECODE=1, else \"unknown\")")
-	sessionFlag := fset.String("session", "", "the harness session id, if known; defaults to CLAUDE_CODE_SESSION_ID when set")
-	sessionTokenFlag := fset.String("session-token", "", "a literal, unique token this run generates once and passes unchanged on every mark it makes (optional: defaults to <change>-<UTC start time>)")
-	pos, err := parseInterspersed(fset, args[:sep])
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(stderr, stageUsage)
-			return 0
-		}
-		stageErr(stderr, "wrap", err)
-		return 2
-	}
-	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if err := finishStageIdentityFlags(fset, pos, &f); err != nil {
-		stageErr(stderr, "wrap", err)
-		return 2
-	}
-	if *sessionTokenFlag == "" {
-		*sessionTokenFlag = defaultSessionToken(f, getenv)
-	}
-	if err := validateSessionToken(*sessionTokenFlag); err != nil {
-		stageErr(stderr, "wrap", err)
-		return 2
-	}
-
-	if err := stages.Validate(stages.Command(f.command), f.stage); err != nil {
-		stageErr(stderr, "wrap", err)
-		return 2
-	}
-
-	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	var sessionID *string
-	switch {
-	case *sessionFlag != "":
-		sessionID = sessionFlag
-	default:
-		sessionID = sessionIDFromEnv(getenv)
-	}
-	beginReq := client.BeginStageRequest{
-		ProjectKey:       projectKey,
-		MainCheckoutPath: mainCheckout,
-		ChangeName:       f.name,
-		Harness:          resolveHarness(*harnessFlag, getenv),
-		SessionID:        sessionID,
-		SessionToken:     *sessionTokenFlag,
-		Command:          f.command,
-		Stage:            f.stage,
-		StartedAt:        time.Now(),
-		JiraKey:          f.jiraKey,
-	}
-
-	// A store refusal on begin is a caller defect -- the same one
-	// runStageBegin exits 1 for -- and the child is not run behind it: the
-	// marks name a stage run that would never close cleanly. Any other
-	// failure journals and the work still runs.
-	_, beginErr := beginStage(ctx, f.addr, f.timeout, beginReq)
-	switch {
-	case beginErr == nil:
-	case errors.Is(beginErr, client.ErrUndocumentedStage), errors.Is(beginErr, client.ErrStageMarkRejected):
-		fmt.Fprintf(stderr, "flow: stage wrap refused: %v\n", beginErr)
-		return 1
-	default:
-		journalStageMark(projectKey, journalName(f), "begin", beginReq, stderr, getenv)
-	}
-
-	// The argv after -- is the caller's own work command, the whole point
-	// of the subcommand: it runs directly, never shell-interpolated.
-	// CommandContext ties the child to the ctx main derives from
-	// signal.NotifyContext (F1): a SIGINT/SIGTERM to the wrapper cancels
-	// ctx, whose Cancel forwards SIGTERM to the child, so a harness
-	// timeout-kill terminates the whole invocation instead of hanging
-	// until the child finishes on its own. WaitDelay bounds that
-	// teardown (F9): a child ignoring SIGTERM is force-killed after
-	// defaultTimeout, the same bound every store call here already
-	// carries, so Run cannot block on a stubborn child indefinitely.
-	// The child leads its own process group and both signals go to the
-	// group: a shell child's background grandchild ignoring SIGTERM would
-	// otherwise outlive the wrap. The group SIGKILL fires only on a
-	// cancelled ctx -- a child exiting normally keeps whatever background
-	// work it deliberately left running.
-	cmd := exec.CommandContext(ctx, childArgs[0], childArgs[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = defaultTimeout
-	cmd.Stdin = stdin
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	childErr := cmd.Run()
-	if ctx.Err() != nil && cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	exitCode := 0
-	switch {
-	case childErr == nil:
-	case errors.As(childErr, new(*exec.ExitError)):
-		if ws, ok := childErr.(*exec.ExitError).Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			// A signal-killed child has no exit code; the shell
-			// convention stands in for one: 128+signal (F2), never
-			// the raw -1 an unsigned byte would surface as 255.
-			exitCode = 128 + int(ws.Signal())
-		} else {
-			exitCode = childErr.(*exec.ExitError).ExitCode()
-		}
-	default:
-		// The child never started (no such command, no permission):
-		// 127 is the convention a shell uses for the same failure. A
-		// cancellation is not a spawn failure -- the wrapper was
-		// signalled, the ctx.Err() branch below reports that with the
-		// 128+signal convention, and printing a run-the-work error
-		// would misread it (F11).
-		if ctx.Err() == nil {
-			fmt.Fprintf(stderr, "flow: stage wrap: run the work: %v\n", childErr)
-			exitCode = 127
-		}
-	}
-	if ctx.Err() != nil {
-		// The wrapper itself was signalled. The child has been torn down
-		// above; the wrapper must not outlive the signal that ended it,
-		// and its own exit code follows the same 128+signal convention:
-		// 130 for SIGINT, 143 for SIGTERM, 143 when no signal of the two
-		// was observed (only signals cancel main's ctx in practice).
-		exitCode = 143
-		select {
-		case s := <-sigCh:
-			if s == os.Interrupt {
-				exitCode = 130
-			}
-		default:
-		}
-	}
-
-	endReq := client.EndStageRequest{
-		ProjectKey:   projectKey,
-		ChangeName:   f.name,
-		Command:      f.command,
-		Stage:        f.stage,
-		EndedAt:      time.Now(),
-		Outcome:      stages.OutcomeCompleted,
-		JiraKey:      f.jiraKey,
-		SessionToken: *sessionTokenFlag,
-	}
-	if exitCode != 0 {
-		endReq.Outcome = "failed"
-	}
-
-	// Past this line the work has run, so no store failure may alter its
-	// reported result: the exit code below is the child's, whatever the
-	// end half does. A refusal is printed and swallowed here (unlike
-	// runStageEnd's own exit 1) because the work's result outranks the
-	// mark's rejection once the work is already done. The end call runs
-	// on a fresh context -- a ctx cancelled by the signal that killed
-	// the child must not force the one mark that records the work's
-	// actual outcome into the journal; -timeout still bounds it.
-	_, endErr := endStage(context.Background(), f.addr, f.timeout, endReq)
-	switch {
-	case endErr == nil:
-	case errors.Is(endErr, client.ErrUndocumentedStage), errors.Is(endErr, client.ErrStageMarkRejected):
-		fmt.Fprintf(stderr, "flow: stage end refused: %v\n", endErr)
-	case errors.Is(endErr, client.ErrNotFound):
-		// A definitive no-open-run answer names the missing begin
-		// (KAN-700), exactly as runStageEnd's own case does, and
-		// journals nothing.
-		warnNoOpenStageRun(stderr, journalName(f), f.stage)
-	default:
-		journalStageMark(projectKey, journalName(f), "end", endReq, stderr, getenv)
-	}
-	return exitCode
-}
-
 // runStageMark implements `flow stage mark`: for each -stages key in order,
 // a `stage begin` then a `stage end -outcome completed` -- the marks of a
 // stage the caller has nothing to run for. Every key is validated before
 // any store call, so one bad key leaves no earlier key half-marked; every
 // other flag is checked by the first begin, still before any store call.
 // Each half runs through runStageBegin/runStageEnd themselves, so the
-// journal fallback, the never-block exits and the refusals are theirs; the
+// exits and the refusals are theirs; the
 // first nonzero exit stops the run and is returned.
 func runStageMark(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage mark", flag.ContinueOnError)

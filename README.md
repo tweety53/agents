@@ -136,8 +136,6 @@ flowchart TD
 - **Self-review after every change.** Once a change lands, the pipeline reviews its own run: what
   went wrong, what went well, and which instruction would have saved a fix round. It fixes nothing:
   at most three high-impact findings wait for you to approve or decline. [Self-review](docs/self-review.md)
-- **A confidence estimate you can act on.** Each implementer says how sure it is;
-  every estimate below 100% waits in a review queue. [Dashboard](docs/dashboard.md)
 - **A run never patches its own tooling.** A run blocked by a defect in the flow tooling stops and
   reports `BLOCKED`; the fix is a change of its own.
   [Self-review](docs/self-review.md#defects-in-the-flow-tooling-found-mid-run)

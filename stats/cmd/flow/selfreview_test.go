@@ -228,11 +228,11 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 	}
 
 	code, stdout, stderr := finding("http://127.0.0.1:1", full...)
-	if code != 0 {
-		t.Fatalf("unreachable store: exit %d, want 0 (stderr %q)", code, stderr)
+	if code != 1 {
+		t.Fatalf("unreachable store: exit %d, want 1 (stderr %q)", code, stderr)
 	}
-	if lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], "⚠ flow: self-review finding not recorded") {
-		t.Errorf("unreachable store stderr = %q, want exactly one warning line", stderr)
+	if lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], "⛔ flow: flowd unreachable") {
+		t.Errorf("unreachable store stderr = %q, want exactly the flowd-unreachable line", stderr)
 	}
 	if stdout != "" {
 		t.Errorf("unreachable store stdout = %q, want nothing", stdout)

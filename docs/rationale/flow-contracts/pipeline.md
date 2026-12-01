@@ -124,12 +124,8 @@ concrete token in its place — `<literal-token>` above means "invent a short, u
 here, once, and reuse it", not "leave this placeholder in the invocation" and not "invent a new one
 at every mark".
 
-On any store failure the CLI
-journals the intent, prints one warning line, and exits 0 — the same never-block guarantee **State
-file** (`skills/flow-contracts/core.md`) already states for `state set`. Do not branch on
-`flow stage`'s exit code as a signal about the stage itself: a mark that could not reach the store
-still exits 0, so there is nothing to react to, and treating its output as a stage failure would make
-the mark exactly the block it is required not to be.
+On any store failure the CLI prints the one flowd-unreachable line and exits 1 — **An unreachable
+flowd stops the run** (`skills/flow-contracts/core.md`).
 
 Moved verbatim from the contract's stage-key sentence, after the README citation: — that table is
 restated nowhere here, on purpose: a second copy is exactly what its own README-parsing test

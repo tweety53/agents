@@ -3,6 +3,7 @@ package integrate
 import (
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
@@ -29,7 +30,7 @@ check "exits 0" '[ "$RC" -eq 0 ]'
 check "begins flow.implement" 'grep -q "stage begin .*-stage flow.implement" "$WORK/stages.log"'
 check "ends no stage" '! grep -q "stage end" "$WORK/stages.log"'
 check "validates in the canonical worktree" 'grep -qx "$WORK/a-worktrees/demo validate demo" "$WORK/spectre.log"'
-check "prints the workspace id" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ID: demo-id"'
+check "prints the workspace id" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ID: ` + gitops.WorkspaceID("demo") + `"'
 check "prints this change's tasks" 'printf "%s\n" "$OUT" | grep -qx "TASKS: 2/3"'
 check "runs the base check" 'printf "%s\n" "$OUT" | grep -q "^BASE-CURRENT: "'
 check "ends on NEXT: execute" '[ "$(printf "%s\n" "$OUT" | tail -1)" = "NEXT: execute" ]'`},

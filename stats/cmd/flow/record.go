@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -42,17 +41,10 @@ import (
 // on a fixed model (design.md's verifier-role-recorded). It is checked
 // here, before the store is ever contacted, for exactly the reason
 // `stage begin` checks its stage key against internal/stages first: an
-// unrecognised role is a defect in the caller, and a caller mistake taking
-// the never-block fallback path would journal a write that a replay could
-// only ever be refused for a second time.
-//
-// The set is served, the way a stage key is: `flow record roles` prints it
-// one role per line, and TestSkillDocRolesAreAllServed pins the `-role`
-// call sites the skills document to it, so the vocabulary a run authors
-// dispatch calls from cannot drift from the set enforced here (KAN-595).
-// It still lives here rather than behind a package of its own: this
-// comment, the usage text's -role line and the served printing are one
-// place, and the store's rows are the only other copy.
+// unrecognised role is a defect in the caller, refused before any network
+// call. TestSkillDocRolesAreAllServed pins the `-role` call sites the
+// skills document to it, so the vocabulary a run authors dispatch calls
+// from cannot drift from the set enforced here (KAN-595).
 //
 // explorer is an Explore subagent a /flow planning session dispatches during
 // flow.plan; a Plan subagent there records planner (kan-1033,
@@ -80,8 +72,7 @@ func validateCommitSHA(flagName, sha string) error {
 // dispatch can carry, plus `default` -- the literal that means no effort was
 // set for this dispatch. Checked before the store is ever contacted, for
 // the same reason recordRoles is: an unrecognised effort is a caller
-// mistake, and letting it fall through to the never-block fallback would
-// journal a write a replay could only ever be refused for a second time.
+// mistake.
 var recordEfforts = []string{"low", "medium", "high", "default", "xhigh", "max"}
 
 // recordCauses is the closed set `-cause` accepts on a dispatch end closed
@@ -148,17 +139,6 @@ func parseTokenReport(value string) (*records.TokenReport, error) {
 	return report, nil
 }
 
-// recordShapes is the closed set `-shape` accepts on `flow record
-// substitution`: the pipeline's own topology vocabulary for a change --
-// the same words flow-guard gather-dispatch-context's eighth argument validates and
-// Hazard.Applies composes with. `all` is deliberately absent: it is a
-// bundle-composition wildcard, never a shape a change has. Checked before
-// the store is ever contacted, the recordEfforts precedent -- an
-// unrecognised shape is a caller mistake, and letting it fall through to
-// the never-block fallback would journal a write a replay could only ever
-// be refused for a second time.
-var recordShapes = []string{"single-repo", "cross-repo"}
-
 // greenClaimRe and runExitRe judge a withdrawal's reason: see validateFindingStatus.
 var (
 	greenClaimRe = regexp.MustCompile(`(?i)\b(green|pass(es|ed|ing)?)\b`)
@@ -215,9 +195,7 @@ var findingCategories = []string{"doc-only", "pre-existing", "cosmetic", "covera
 // validateFindingCategory judges a finding's -category before the store is
 // contacted, the way validateFindingStatus judges -status: the word must
 // come from the closed set -- an unrecognised one is a defect in the
-// caller, and letting it fall through to the never-block fallback would
-// journal a write a replay could only ever be refused for a second time --
-// and it is legal only beside a deferred status, the store's own
+// caller -- and it is legal only beside a deferred status, the store's own
 // ErrCategoryNotDeferred rule mirrored here so the caller mistake is
 // refused before any network call rather than after one.
 func validateFindingCategory(category, status string) error {
@@ -239,8 +217,7 @@ func validateFindingCategory(category, status string) error {
 // raise verb, where -severity and -status ride the same invocation: the
 // store refuses a deferral beside any severity but Minor -- the update
 // path's own rule, ErrDeferredNotMinor -- and this mirrors it here so the
-// caller mistake is refused before any network call rather than
-// journalled for a replay the store can only refuse a second time, the
+// caller mistake is refused before any network call, the
 // same pre-store shape validateFindingCategory gives the category rule.
 // Severity matches case-insensitively, the store's own rule. `record
 // status` cannot run this check: it names no severity, the row's own
@@ -286,9 +263,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              [-diff-base sha[,sha...]] -started-at instant -ended-at instant
                              -key key -session-token token [-commit sha]
                              -outcome outcome [-cause cause] [-tokens k=v,...]
-       flow record dispatch retime [-addr url] [-timeout dur] [-C dir]
-                             -change name -id row -started-at instant -ended-at instant
-                             [-commit sha] -reason text
        flow record finding  [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> [-round n] -slot name
                              -severity sev [-location loc] -status status
@@ -306,12 +280,7 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              [-category cat]
        flow record findings [-addr url] [-timeout dur] [-C dir]
                              -change name
-       flow record finding-patterns [-addr url] [-timeout dur] [-C dir]
-       flow record finding-pattern  [-addr url] [-timeout dur] [-C dir]
-                             -name pattern
        flow record dispatches [-addr url] [-timeout dur] [-C dir]
-                             -change name
-       flow record passes   [-addr url] [-timeout dur] [-C dir]
                              -change name
        flow record next-round [-addr url] [-timeout dur] [-C dir]
                              -change name
@@ -326,32 +295,19 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
        flow record incident [-addr url] [-timeout dur] [-C dir]
                              -guard guard -symptom text -recovery text
                              -minutes-lost n [-change name]
-       flow record incidents [-addr url] [-timeout dur] [-C dir]
-       flow record substitution [-addr url] [-timeout dur] [-C dir]
-                             -change name -guard guard
-                             -shape single-repo|cross-repo -substitution text
-       flow record substitutions [-addr url] [-timeout dur] [-C dir]
-                             [-guard guard] [-shape single-repo|cross-repo]
        flow record run      [-addr url] [-timeout dur] [-C dir]
                              -change name -kind run-verify-list|recapture
                              -label text -seconds n [-tests n] [-failed n] [-exit n]
-       flow record runs     [-addr url] [-timeout dur] [-C dir] -change name
        flow record render   [-addr url] [-timeout dur] [-C dir]
                              -change name -kind ledger|panel|all -repo dir
-       flow record journal-count [-C dir] -change name
-       flow record cost-status [-addr url] [-timeout dur] [-C dir] -change name
-       flow record handoff-lines [-addr url] [-timeout dur] [-C dir] -change name
-                             [-worktree dir ...]
        flow record decision  [-addr url] [-timeout dur] [-C dir]
                              -change name -session-token token -file path
        flow record decisions [-addr url] [-timeout dur] [-C dir]
                              -change name
        flow record summary   [-addr url] [-timeout dur] [-C dir]
                              -change name -file path
-       flow record roles
        flow record pass     [-addr url] [-timeout dur] [-C dir]
                              -change name [-round n] -note text
-       flow record mutations [-addr url] [-timeout dur] [-C dir] -change name
        flow record mutation [-addr url] [-timeout dur] [-C dir]
                              -change name [-round n] -path path
                              -mutated what -test test
@@ -365,282 +321,108 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
 holding -C when that checkout carries the change's directory. An explicit
 -change always wins.
 
-A record write never blocks: on any store failure the intent is journalled,
-one warning line is printed, and the command exits 0. A caller must never
-branch on this command's exit code as a signal about the record.
+Every call is one HTTP request to flowd. A store that answers with a
+refusal (400/404) exits 1 naming it; a flowd that cannot be reached exits 1
+with one loud line and nothing is queued for later. Exit 2 is a caller
+mistake -- a missing required flag, an unrecognised -role, a
+-session-token carrying a shell substitution, a value that does not parse
+-- judged before the store is contacted.
 
 Every subcommand here, and the self-review bundle command, resolves its
 store address from FLOW_RECORDS_ADDR when it is set, then FLOW_ADDR: the run
-record must outlive an apply worktree, so a project's workspace isolation
-table may point it at a different daemon than the one carrying the run's
-stage marks. An explicit -addr still wins.
+record must outlive an apply worktree. An explicit -addr still wins.
 
-pass and mutation carry the review panel's pass log (KAN-331) -- the
-pass-by-pass metadata lines and the fix round's fix-mutation: proof lines
-that the review-panel contract used to have the agent write by hand into
-.superpowers/sdd/final-review-panel.md, a worktree-lifetime file run 2's
-cleanup destroyed. They are rows now: the parent records each line with one
-call as the fact arises, "flow record render -kind panel" renders them into
-the committed panel record, and the hand-written file is retired. -round is
-0 for the initial panel's entries and 1..n for a fix round's; mutation's
-three fields are the contract line's own -- on the exemption form, -mutated
-carries "none" and -test the reason.
+pass and mutation carry the review panel's pass log (KAN-331); "flow record
+render -kind panel" renders them into the committed panel record. -round is
+0 for the initial panel's entries and 1..n for a fix round's; on
+mutation's exemption form, -mutated carries "none" and -test the reason.
 
 request begin and request end record one /flow-interactive request
 (KAN-1061), each an upsert by -change and -n: begin needs -title or
 -brainstorm-reason, and an omitted one leaves the stored value. end
 -outcome landed requires -commit and -base (answered and dropped take
-neither; dropped alone takes -reason, and requires it) and is refused (exit 1), before anything is written, unless the
-change's checkout -- the one carrying .superpowers/sdd/<change>/ -- has
--commit on origin/<base> and -base an ancestor of -commit, and, when
-check-visual-trigger matches the files of -base..-commit, the request's
-latest flow.verify run carrying -screenshot ended completed. With the store
-unreachable the git checks still run, the stage-run read is skipped with one
-warning line, and the write is journalled. Exit 0 written or journalled, 1
-refused, 2 usage.
+neither; dropped alone takes -reason, and requires it) and is refused (exit
+1), before anything is written, unless the change's checkout -- the one
+carrying .superpowers/sdd/<change>/ -- has -commit on origin/<base> and
+-base an ancestor of -commit, and, when check-visual-trigger matches the
+files of -base..-commit, the request's latest flow.verify run carrying
+-screenshot ended completed.
 
-next-round prints the panel round a run opens next for a change: one more
-than the highest -round any pass, finding, mutation or panel reviewer
-dispatch row of it carries, or 0 when it has none. The round comes from the store, never from a session's
-memory, so a later run never reuses a round an earlier run recorded under.
-A failed read exits 1 and prints no number.
+next-round prints the panel round a run opens next: one more than the
+highest -round any pass, finding, mutation or panel reviewer dispatch row
+of the change carries, or 0. next-ref prints the finding reference a run
+records its first finding under: F<n>, n one more than the highest held,
+or F1. Both come from the store, so a later run never reuses an earlier
+run's round or overwrites its findings.
 
-next-ref prints the finding reference a run records its first finding
-under: F<n>, n one more than the highest F<n> any finding row of the change
-carries, or F1 when it has none. A ref is unique per change and a finding
-recorded under a ref already held rewrites that row, so a later run that
-numbered from F1 again would overwrite an earlier run's findings. A failed
-read exits 1 and prints nothing.
+findings, dispatches, verdicts and decisions print the change's rows (the
+project's, for verdicts) as a JSON array on stdout. A change the store has
+never heard of prints exactly "[]" and exits 0; a store that cannot answer
+exits non-zero, never a silent empty array.
 
-journal-count prints how many of those journalled writes are still pending
-for a change -- one decimal count on stdout, and "unknown" where no count
-could be produced. It never blocks either, and for a sharper reason: it
-exists so a handoff can state the number honestly, so it must never itself
-become the reason the handoff does not print. It takes no -addr, because it
-reads the local journal and never contacts the store.
+verdict writes a guard's whole verdict line, verbatim, on one change;
+verdict false-positive is an operator's judgment that the most recent
+verdict a named guard reached for that change was wrong, refused when the
+pair holds none.
 
-cost-status prints, on one stdout line, how many of a change's dispatches
-carry no cost figure and why: "N unattributed" when N is zero, and
-"N unattributed — <reason>: <count>[, <reason>: <count>...]" (reasons sorted
-alphabetically, for a deterministic line) when N is greater than zero.
-Unlike journal-count it DOES contact the store -- only the store can answer
-what it holds -- but it carries the identical never-block guarantee for the
-identical reason: on any failure to reach or read the store it prints
-"unknown" and exits 0, rather than putting a handoff's own output behind a
-store that has no other reason to be up.
+run records one verify run of a change -- a run-verify-list or a recapture
+-- with its wall-clock -seconds, the -tests it ran, the -failed count and
+its -exit code.
 
-handoff-lines prints the verify handoff's record lines, block-ready:
-"**Records:**" and "**Costs:**". It reads no findings. -C is the canonical
-worktree; each -worktree adds another affected one. Worktrees of one project
-are counted once. Costs is the canonical worktree's cost-status line. It
-never blocks: a journal it cannot count prints its "unknown" spelling, and it
-exits 0.
+incident records a guard actually costing time: what went wrong, the
+recovery taken and how many minutes it cost. The project is the key, so
+-change is optional.
 
-findings prints one change's findings as a JSON array on stdout -- ref,
-status, and reproducer among the fields -- for a guard to query instead of
-parsing the Markdown render writes. A change the store has never heard of
-prints exactly "[]" and exits 0: no rows is a fact, not a failure. Unlike
-every write above, a failed read never journals and never exits 0 -- there
-is nothing to replay, so a store findings could not reach is reported to
-stderr and exits non-zero rather than printing a JSON array a caller could
-mistake for "no findings."
+decision carries one run's ` + "`## Decision`" + ` block, read from -file (a path,
+or "-" for stdin), so a resumed run recovers the roster and model a stopped
+run already chose; one row per -session-token, last write wins.
 
-dispatches prints one change's dispatch rows as a JSON array on stdout --
-seq order, every role and session token -- for a guard to filter and count
-itself instead of deriving the same facts from prose. A change the store
-has never heard of prints exactly "[]" and exits 0, and a store it cannot
-reach is reported to stderr and exits non-zero, never a silent empty
-array: a guard counting rows from this verb would otherwise pass every
-round an outage left it blind to.
-
-finding-patterns and finding-pattern query the finding-pattern registry
-(KAN-416), so a panel can ask how often a defect pattern has recurred
-instead of trusting a reviewer's recall of it. finding-patterns prints the
-project's patterns as a JSON array -- pattern, occurrences, changes,
-firstSeen, lastSeen -- most-recurring first; finding-pattern prints one
-pattern's occurrences as a JSON array, oldest labeling first, each row the
-change, ref, severity, status and note of a past finding. Both read a
-project rather than a change -- no -change flag, the verdicts and
-incidents contract -- and both carry findings' read contract, verbatim: a
-pattern nothing carries prints "[]" and exits 0, a store that cannot be
-reached exits non-zero and prints no array. finding-pattern's -name is
-normalized by the store exactly as the write path normalizes it, so any
-spelling of a pattern finds its rows; the -pattern flag on finding is
-normalized by the same rule.
-
-verdict, verdict false-positive and verdicts are a guard's own record of
-what it found: verdict writes the guard's whole verdict line, verbatim, on
-one change; verdict false-positive is an operator's judgment that the most
-recent verdict a named guard reached for that change was wrong, naming no
-verdict id -- "the latest one for this change and guard" is always the row
-meant; verdicts reads a project's guard verdicts back as a JSON array,
-newest first, restricted by -guard or -false-positive where given, findings'
-own read contract, verbatim. Both writes journal on store failure like
-every other write; a (change, guard) pair verdict false-positive holds no
-verdict for is refused outright rather than journalled, since a replay of
-it could never succeed.
-
-substitution and substitutions are a conductor's record of a guard it
-could not run (KAN-417): substitution stores which guard failed, on which
-project topology (-shape, the pipeline's own single-repo/cross-repo
-vocabulary) and what substitution was used, journalling on store failure
-like every other write; substitutions reads a project's guard
-substitutions back as a JSON array, newest first, restricted by -guard or
--shape where given, findings' own read contract, verbatim. -shape is
-checked against the closed set before the store is ever contacted, the
-recordEfforts precedent -- a write outside it is a caller mistake, and
-letting it journal would only ever be refused a second time on replay.
-
-run records one verify run of a change -- a run-verify-list or a
-recapture -- with its wall-clock -seconds, the -tests it ran, the -failed
-count and its -exit code, journalling on store failure like every other
-write; runs reads a change's verify runs back as a JSON array, oldest
-first.
-
-incident and incidents are a project's log of a guard actually costing
-time: incident records what went wrong, the recovery taken and how many
-minutes it cost, journalling on store failure like every other write;
-incidents reads them back as a JSON array, newest first. Both take no
--change identity flag -- the project is the key, since an incident can be
-recorded against a project with no change in flight, or after one has
-archived -- so incident offers -change only optionally. -minutes-lost must
-parse as a non-negative integer, checked before the store is ever
-contacted.
-
-decision and decisions carry one run's dynamic decision -- the whole
-` + "`## Decision`" + ` block a plan return appends -- so a resumed run can recover
-the roster and model a stopped run already chose instead of re-rolling.
-decision reads its whole body from -file (a path, or "-" to read it from
-stdin), validates -session-token and the body as JSON before the store is
-ever contacted, journals on store failure like every other write, and
-prints "recorded: decision <id>" on success -- one word, since a decision
-recorded twice under the same -session-token replaces the row rather than
-appending a second one. decisions prints a change's recorded decisions as a
-JSON array, newest first, findings' own read contract, verbatim.
-
-summary records a change's summary (KAN-598) -- the run's handoff report
-stating what changed and why, what was verified and how, and what was
-deliberately left out -- stored verbatim as the Markdown the run wrote, and
-served by "flow self-review bundle" as the bundle's first source, so a
-deferred self-review pass reads the change's own statement from the store.
-One row per change, last write wins: a fix run's summary replaces the
-earlier one, and the printed "recorded: summary <id>" names the row that
-now holds it. The body is plain Markdown text, read from -file (a path, or
-"-" to read it from stdin), validated non-empty before the store is ever
-contacted, and journals on store failure like every other write. Unlike
-decision there is no -session-token: the per-change uniqueness alone makes
-the write idempotent under replay.
-
-roles prints every dispatch role -role accepts, one per line, from
-recordRoles -- the vocabulary's one served source, exactly as "flow stage
-keys" serves the stage keys. It is pure local output -- no store contact,
-no project resolution, no flags -- so a caller about to type -role reads
-the accepted set instead of guessing it and paying a refused call per
-guess (KAN-595), and any consumer of the vocabulary pins against this
-output rather than keeping a transcription of its own.
-
-The only non-zero exits are caller mistakes -- a missing required flag, an
-unrecognised -role, a -session-token carrying a shell substitution, or a
--minutes-lost that does not parse as a non-negative integer -- a write the
-store was reached for and refused, and a read (findings, dispatches,
-verdicts, incidents, finding-patterns, finding-pattern) the store could
-not answer.
+summary records a change's handoff summary (KAN-598), verbatim Markdown
+from -file, served by "flow self-review bundle" as the bundle's first
+source; one row per change, last write wins.
 
 A dispatch is recorded in TWO calls. "begin" writes the row as the
 dispatch starts; "end" closes it as the dispatch finishes. Both are
 required: the harvester commits its transcript offset every few seconds
 and never re-reads past it, so a row that appears only at close is
-invisible to every harvest tick the dispatch ran through -- that usage is
-dropped or credited to an unrelated earlier dispatch -- and a row never
-closed leaves an open window that goes on claiming its successors' tokens.
-A dispatch recorded only after it finished is a back-fill, and is ONE
-"backfill" call: begin's flags and end's together, with -started-at,
--ended-at and -outcome required, so the row carries the dispatch's real
-instants rather than the moment it was recorded. It validates both
-instants before writing either half, then runs begin and end.
+invisible to every harvest tick the dispatch ran through, and a row never
+closed goes on claiming its successors' tokens. A dispatch recorded only
+after it finished is ONE "backfill" call: begin's flags and end's
+together, with -started-at, -ended-at and -outcome required.
 
--key names the dispatch within its run. It is what "end" closes, and what
-makes "begin" idempotent: a write whose response was lost is journalled
-and replayed carrying the identical key, so it updates the row the first
-attempt inserted instead of inserting a second row for one dispatch. Write
-it as a literal, unique among the dispatches of one -session-token.
+-key names the dispatch within its run: it is what "end" closes, and what
+makes "begin" idempotent. Write it as a literal, unique among the
+dispatches of one -session-token.
 
 -role is one of: implementer, reviewer, panel-fix, red-partner, planner, conductor, verifier, explorer.
 Any role of the roles table (flow policy get) is accepted too, and the row is stored under its roles-table role.
-"flow record roles" prints that set, one per line.
 
--agent-id is the harness's own identifier for the subagent that was
-dispatched. "begin" accepts it as recorded intent the daemon never
-overwrites, but no longer requires it (KAN-322): the daemon reads the
-identifier the launch returned out of the parent transcript's own tool
-result and fills the row's empty agent_id with it, so the hand-typed call
-KAN-212 predicted would be forgotten is no longer an obligation. Pass it
-explicitly to pin the id; pass the literal "none" to record that the
-harness exposes none. A dispatch recorded without any
-id -- "none" or a launch the daemon has not seen -- is ordinary, not
-degraded, and its cost is attributed by the dispatch's own time window
-instead. Giving the real id is what lets two slots dispatched at once be
-costed separately, since their windows overlap. It may be given
-on "end" as well: on Claude Code the harness reports it at launch, so
-"begin" normally carries it. Given on "end", it overwrites
-whatever "begin" recorded; omitted on "end", it leaves that value
-untouched -- an "end" that omits it never clears an identifier already
-recorded.
+-agent-id is the harness's identifier for the dispatched subagent. It is
+optional (KAN-322): the daemon fills an empty one from the parent
+transcript. "none" records that the harness exposes none. Given on "end",
+it overwrites what "begin" recorded; omitted, it leaves it untouched.
 
 -cause is why an end closed "-outcome blocked", one of: environment,
-test-failure, missing-fixture. It is required with -outcome blocked and
-refused with any other outcome -- a cause its outcome does not explain,
-or a block whose reason survives only as prose in a verify report, are the
-same defect (KAN-510): "three environment-caused blocks in one run" must
-be a query the store answers, not a footnote in one run's ledger.
-
--cause-detail is free text beside -cause (run-verify-list passes the red
-verify's log path); it is refused without -cause and is never grouped on.
+test-failure, missing-fixture; required with -outcome blocked and refused
+with any other (KAN-510). -cause-detail is free text beside it, refused
+without -cause.
 
 -tokens reports the token usage of a same-session (inline) dispatch
-(KAN-525). Where the harness writes a transcript, the harvester credits a
-row begun with -agent-id inline with the parent's main-thread usage inside
-its window; on a harness that writes none, a dispatch that ran in the
-parent session itself -- an inline implementer, an inline verifier -- would
-otherwise read "not measured" in the ledger and in every cost summary
-forever. A report replaces whatever the harvester had credited by the
-time the end lands; main-thread records inside the window that are
-harvested after it still add on top. Where CLAUDE_CODE_SESSION_ID is set
-the harvester reads that transcript, so -tokens is refused there -- and the
-daemon refuses it for any session token begun on a harness whose
-transcript it harvests (claude-code), whatever the caller's
-environment holds; a begin and commit made in one call is recorded with
-"flow record dispatch backfill -agent-id inline -commit <sha>". The value
-is comma-separated key=value pairs; the keys are input, output, cache-read
-and cache-creation, and every value is a non-negative integer. Any
-malformed value is a caller mistake refused before the store is ever
-contacted. The store writes the report into the row's metrics bag under
-"tokens.main" and stamps the row "reported", so the ledger renders the
-figures with a caller-reported qualifier and cost-status counts the
-dispatch as measured -- measured by the caller's own statement, which is
-exactly what makes it coverage of the whole run rather than of the
-dispatched third of it.
+(KAN-525) as comma-separated key=value pairs -- input, output, cache-read,
+cache-creation, each a non-negative integer. It is refused where
+CLAUDE_CODE_SESSION_ID is set, and by the daemon for any session token
+begun on a harness whose transcript it harvests.
 
--session-token must be a literal, unique token this command writes -- never
-a shell substitution ("$(...)", a backtick, or "$VAR"): the transcript
-records the command text before the shell expands it, so a substitution
-would be recorded identically by every caller and identify nothing. See
-validateSessionToken (stage.go) for the whole of that reasoning, including
-the shape no check at this layer can catch.
+-session-token must be a literal, unique token -- never a shell
+substitution ("$(...)", a backtick, or "$VAR"): the transcript records the
+command text before the shell expands it (validateSessionToken, stage.go).
 
-A dispatch's start and end instants are NOT caller inputs. The daemon
-stamps startedAt when it writes the begin row and endedAt when it closes
-it, at its own clock -- the clock the transcript attribution shares -- so
-a hand-typed approximation of the time can never gate an attribution
-again (KAN-324). A journalled write that is replayed later still carries
-its original instant: the CLI stamps the attempt instant into the
-journalled request, and the daemon keeps a supplied instant as the replay
-override rather than re-stamping it.
+A dispatch's start and end instants are stamped by the daemon at its own
+clock (KAN-324); -started-at and -ended-at override them only for a row
+recorded after the fact.
 `
 
-// runRecord implements `flow record`. Every subcommand but `render` and
-// `journal-count` writes a record and shares the never-block fallback;
-// `render` alone reads one back and turns it into Markdown.
+// runRecord implements `flow record`.
 func runRecord(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, recordUsage)
@@ -654,16 +436,8 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordFinding(ctx, args[1:], getenv, stdout, stderr)
 	case "findings":
 		return runRecordFindings(ctx, args[1:], getenv, stdout, stderr)
-	case "finding-patterns":
-		return runRecordFindingPatterns(ctx, args[1:], getenv, stdout, stderr)
-	case "finding-pattern":
-		return runRecordFindingPattern(ctx, args[1:], getenv, stdout, stderr)
 	case "dispatches":
 		return runRecordDispatches(ctx, args[1:], getenv, stdout, stderr)
-	case "passes":
-		return runRecordPasses(ctx, args[1:], getenv, stdout, stderr)
-	case "mutations":
-		return runRecordMutations(ctx, args[1:], getenv, stdout, stderr)
 	case "next-round":
 		return runRecordNextRound(ctx, args[1:], getenv, stdout, stderr)
 	case "next-ref":
@@ -672,36 +446,20 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordVerdict(ctx, args[1:], getenv, stdout, stderr)
 	case "verdicts":
 		return runRecordVerdicts(ctx, args[1:], getenv, stdout, stderr)
-	case "substitution":
-		return runRecordSubstitution(ctx, args[1:], getenv, stdout, stderr)
-	case "substitutions":
-		return runRecordSubstitutions(ctx, args[1:], getenv, stdout, stderr)
 	case "run":
 		return runRecordVerifyRun(ctx, args[1:], getenv, stdout, stderr)
-	case "runs":
-		return runRecordVerifyRuns(ctx, args[1:], getenv, stdout, stderr)
 	case "incident":
 		return runRecordIncident(ctx, args[1:], getenv, stdout, stderr)
-	case "incidents":
-		return runRecordIncidents(ctx, args[1:], getenv, stdout, stderr)
 	case "status":
 		return runRecordStatus(ctx, args[1:], getenv, stdout, stderr)
 	case "render":
 		return runRecordRender(ctx, args[1:], getenv, stdout, stderr)
-	case "journal-count":
-		return runRecordJournalCount(args[1:], getenv, stdout, stderr)
-	case "cost-status":
-		return runRecordCostStatus(ctx, args[1:], getenv, stdout, stderr)
-	case "handoff-lines":
-		return runRecordHandoffLines(ctx, args[1:], getenv, stdout, stderr)
 	case "decision":
 		return runRecordDecision(ctx, args[1:], getenv, stdin, stdout, stderr)
 	case "decisions":
 		return runRecordDecisions(ctx, args[1:], getenv, stdout, stderr)
 	case "summary":
 		return runRecordSummary(ctx, args[1:], getenv, stdin, stdout, stderr)
-	case "roles":
-		return runRecordRoles(args[1:], stdout, stderr)
 	case "pass":
 		return runRecordPass(ctx, args[1:], getenv, stdout, stderr)
 	case "mutation":
@@ -715,32 +473,10 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 	}
 }
 
-// runRecordRoles implements `flow record roles`: the served dispatch-role
-// vocabulary, one role per line, exit 0. It is deliberately pure local
-// output -- no store contact, no project resolution, no flags -- the same
-// contract `flow stage keys` (stage.go) holds for the stage keys, and for
-// the same reason: a caller about to type -role reads the accepted set
-// here instead of guessing it and paying a refused call per guess
-// (KAN-595), and any consumer of the vocabulary pins against this output
-// rather than a transcription of its own. An unexpected positional
-// argument is the one usage error it reports: the same exit-2 contract
-// `flow stage keys` holds.
-func runRecordRoles(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 {
-		fmt.Fprintf(stderr, "flow: record roles takes no positional arguments\n")
-		fmt.Fprint(stderr, recordUsage)
-		return 2
-	}
-	for _, role := range recordRoles {
-		fmt.Fprintln(stdout, role)
-	}
-	return 0
-}
-
 // roleAccepted is whether role may be recorded: a coarse name of recordRoles,
 // or a role of flowd's roles table. A daemon that cannot answer leaves the
 // roles table unread, and a well-formed role name then passes (the write
-// journals like any other).
+// reports the outage itself).
 func roleAccepted(ctx context.Context, f recordIdentityFlags, role string) bool {
 	if slices.Contains(recordRoles, role) {
 		return true
@@ -785,18 +521,15 @@ type recordIdentityFlags struct {
 // The -addr default is resolveRecordsAddr(getenv), and this registration is the
 // one place that decision is wired: the record family's rows must outlive an
 // apply worktree, so this is the only flag set that resolves
-// FLOW_RECORDS_ADDR. `flow self-review bundle` and
-// `flow suite record`/`list` register through here too, for the same reason:
-// suite runtimes are medianed across runs, so a worktree's rows must reach
-// the persistent store. `flow stage`, `flow state`, `flow policy` and
-// `flow jira` are record-family members too (kan-1038): stage marks, state
-// rows and Jira transitions must outlive the worktree's daemon,
-// so they register their -addr through registerRecordsAddrFlag. Every
-// verb outside the record family -- hazard, spec, tasks -- registers
-// registerConnFlags instead, whose address follows FLOW_ADDR alone.
+// FLOW_RECORDS_ADDR. `flow self-review bundle` registers through here too,
+// for the same reason. `flow stage`, `flow state` and `flow policy` are
+// record-family members too (kan-1038): stage marks and state rows must
+// outlive the worktree's daemon,
+// so they register their -addr through registerRecordsAddrFlag. A verb
+// outside the record family (tasks) talks to no store.
 func registerRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags, getenv func(string) string) {
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
+	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	fset.StringVar(&f.dir, "C", "", "resolve the project key as if run from this directory (default: cwd)")
 }
 
@@ -804,17 +537,6 @@ func registerRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags, getenv 
 // resolver as an -addr default; every record-family flag set calls it.
 func registerRecordsAddrFlag(fset *flag.FlagSet, p *string, getenv func(string) string) {
 	fset.StringVar(p, "addr", resolveRecordsAddr(getenv), "flowd base URL")
-}
-
-// registerConnFlags is registerRecordConnFlags for every store-touching
-// verb outside the record family: the same three flags, with -addr
-// resolved from FLOW_ADDR alone. Hazard, spec and tasks telemetry
-// lives and dies with the run that produced it, so it follows the run's
-// daemon; only the record family outlives the workspace.
-func registerConnFlags(fset *flag.FlagSet, f *recordIdentityFlags, getenv func(string) string) {
-	fset.StringVar(&f.addr, "addr", resolveDefaultAddr(getenv), "flowd base URL")
-	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout before falling back")
-	fset.StringVar(&f.dir, "C", "", "resolve the project key as if run from this directory (default: cwd)")
 }
 
 func registerRecordIdentityFlags(fset *flag.FlagSet, f *recordIdentityFlags, getenv func(string) string) {
@@ -920,56 +642,8 @@ func requireRecordFlags(stderr io.Writer, pairs ...[2]string) bool {
 	return true
 }
 
-// recordJournalPath is where a record write's fallback intent is
-// journalled: beside the change's state file and its state journal
-// (fallback.JournalFilePath), under a third distinct filename, exactly as
-// stageJournalPath takes a second.
-//
-// The three files are deliberately not one. internal/reconcile decodes
-// each one's entries as a different shape -- the state journal's as a
-// whole change PUT body with DisallowUnknownFields, the stage journal's as
-// a stage mark -- so a record body appended to either would make every
-// entry after it fail to decode on replay. Using a third sibling file
-// instead reuses fallback's own AppendJournalEntry unchanged, without
-// touching either existing replay contract.
-//
-// flowd counts the same file through fallback.RecordJournalPath, so the
-// path is built in one place.
-func recordJournalPath(projectKey, name string, getenv func(string) string) string {
-	return fallback.RecordJournalPath(fallback.StateRoot(getenv), projectKey, name)
-}
-
-// recordJournalBody is what gets journalled for a record write that could
-// not reach the store: the write's own kind ("dispatch", "dispatch-end",
-// "finding", "status", "verdict", "verdict-false-positive", "incident",
-// "substitution", "run", "decision", "pass", "mutation", "suite", "request-begin" or
-// "request-end") alongside the exact
-// wire request that would have been sent, so the reconciler has everything
-// it needs to replay it without this file needing a second encoding. It is
-// the same shape stageMarkJournalBody carries, for the same reason.
-type recordJournalBody struct {
-	Kind    string `json:"kind"`
-	Request any    `json:"request"`
-}
-
-// journalRecordWrite appends kind/req to the record journal for
-// projectKey/name and prints the one warning line every fallback path
-// prints. Errors from the journal write itself are deliberately swallowed,
-// exactly as journalStageMark swallows them: there is nothing further to
-// fall back to, and the guarantee this exists to uphold is "never block",
-// not "never lose telemetry".
-func journalRecordWrite(projectKey, name, kind string, req any, stderr io.Writer, getenv func(string) string) {
-	body, err := json.Marshal(recordJournalBody{Kind: kind, Request: req})
-	if err == nil {
-		_ = fallback.AppendJournalEntry(recordJournalPath(projectKey, name, getenv), projectKey, name, body, time.Now())
-	}
-	fmt.Fprintln(stderr, "⚠ flow: store unreachable — wrote local journal")
-}
-
 // callRecord runs one client call under addr/timeout, recovering from any
-// panic in the client path and reporting it as client.ErrUnavailable --
-// the never-block guarantee has to survive a panic exactly as beginStage's
-// own recovery makes it survive one.
+// panic in the client path and reporting it as client.ErrUnavailable.
 //
 // It is generic over the call's result so the three write subcommands
 // share one copy of the timeout, the client construction and the recovery,
@@ -992,18 +666,13 @@ func callRecord[T any](ctx context.Context, addr string, timeout time.Duration, 
 }
 
 // classifyRecordWrite turns one record call's error into this command's
-// exit code, journalling the intent when -- and only when -- the store
-// could not be reached.
-//
-// The split is the delta spec's: client.ErrRecordRejected (the daemon
-// answered 400) and client.ErrNotFound (it answered 404) are the store
-// answering correctly, so they are reported and exit non-zero. A replay of
-// either would be refused identically, which is precisely why journalling
-// them would be worse than not recording them at all: it would queue a
-// write that can never succeed, forever. Everything else -- a dead port, a
-// timeout, a look-alike server on the configured port, a 500 -- is a store
-// that could not be reached, which journals, warns once and exits 0.
-func classifyRecordWrite(err error, projectKey, change, kind string, req any, stderr io.Writer, getenv func(string) string) int {
+// exit code. client.ErrRecordRejected (the daemon answered 400) and
+// client.ErrNotFound (it answered 404) are the store answering, so they are
+// reported as a refusal; everything else -- a dead port, a timeout, a
+// look-alike server on the configured port, a 500 -- is a flowd that could
+// not answer, reported loudly by storeUnreachable. Both exit 1; nothing is
+// queued for later.
+func classifyRecordWrite(err error, kind string, stderr io.Writer) int {
 	switch {
 	case err == nil:
 		return 0
@@ -1011,8 +680,7 @@ func classifyRecordWrite(err error, projectKey, change, kind string, req any, st
 		fmt.Fprintf(stderr, "flow: record %s refused: %v\n", kind, err)
 		return 1
 	default:
-		journalRecordWrite(projectKey, change, kind, req, stderr, getenv)
-		return 0
+		return storeUnreachable(stderr, err)
 	}
 }
 
@@ -1033,8 +701,6 @@ func runRecordDispatchVerb(ctx context.Context, args []string, getenv func(strin
 		return runRecordDispatchEnd(ctx, args[1:], getenv, stdout, stderr)
 	case "backfill":
 		return runRecordDispatchBackfill(ctx, args[1:], getenv, stdout, stderr)
-	case "retime":
-		return runRecordDispatchRetime(ctx, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record dispatch command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)
@@ -1107,9 +773,8 @@ func validAgentIDFlag(id string) bool {
 //
 // -key is required, and is the one flag whose value the caller invents. It
 // names this dispatch within its run, so that `end` can close a row whose
-// seq the caller may never have seen -- a begin that fell back to the
-// journal returned no seq at all -- and so that a replayed begin collides
-// with the row it already wrote rather than inserting a second one.
+// seq the caller never saw, and so that a repeated begin collides with the
+// row it already wrote rather than inserting a second one.
 func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch begin", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1181,12 +846,8 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		return 1
 	}
 
-	// StartedAt is sent as nothing at all: the daemon stamps it at the
-	// moment it writes the row. A write that journals stamps the attempt
-	// instant taken BEFORE the call, so the replay restores the instant the
-	// original attempt was made rather than dating the dispatch to the
-	// replay.
-	attemptAt := time.Now()
+	// StartedAt is sent as nothing at all unless backfilled: the daemon
+	// stamps it at the moment it writes the row.
 	sessionID := ""
 	if v := sessionIDFromEnv(getenv); v != nil {
 		sessionID = *v
@@ -1213,19 +874,13 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
 		return cl.RecordDispatch(ctx, projectKey, f.change, in)
 	})
-	if callErr != nil && in.StartedAt.IsZero() {
-		in.StartedAt = attemptAt
-	}
 	if callErr == nil {
 		// The seq is the store's own allocation, and the identifier a
 		// rendered record and a finding's -dispatch-seq name this
-		// dispatch by, so it is what the caller is told. A write that
-		// fell back to the journal prints no seq, because none was
-		// allocated -- which is exactly why `end` closes the row by -key
-		// and not by seq.
+		// dispatch by, so it is what the caller is told.
 		fmt.Fprintf(stdout, "recorded: dispatch %d\n", out.Seq)
 	}
-	code := classifyRecordWrite(callErr, projectKey, f.change, "dispatch", in, stderr, getenv)
+	code := classifyRecordWrite(callErr, "dispatch", stderr)
 	if code == 0 && *startedAt == "" && *agentID != "inline" {
 		printLaunchLines(stdout, f.dir, f.change, *role, *key)
 	}
@@ -1362,10 +1017,7 @@ func inlineDerivedWindow(ctx context.Context, f recordIdentityFlags, projectKey,
 // indefinitely.
 //
 // It names its row by -key and -session-token rather than by seq for the
-// reason `begin` gives: a begin that fell back to the journal allocated no
-// seq, so a caller may hold none, and an end that could not name its row
-// would leave the window open -- the exact failure this call exists to
-// prevent.
+// reason `begin` gives.
 func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch end", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1435,12 +1087,8 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		return 1
 	}
 
-	// EndedAt is sent as nothing at all: the daemon stamps it at the
-	// moment it closes the row. A write that journals stamps the attempt
-	// instant taken BEFORE the call, so the replay closes the window at
-	// the instant the original attempt was made rather than dating the
-	// close to the replay.
-	attemptAt := time.Now()
+	// EndedAt is sent as nothing at all unless backfilled: the daemon
+	// stamps it at the moment it closes the row.
 	var commitAt *time.Time
 	if *commit != "" {
 		t, ok := commitTime(*commit, []string{f.dir})
@@ -1490,14 +1138,10 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
 		return cl.EndDispatch(ctx, projectKey, f.change, in)
 	})
-	if callErr != nil && in.EndedAt.IsZero() {
-		in.EndedAt = attemptAt
-		in.EndedAtJournalled = true
-	}
 	if callErr == nil {
 		fmt.Fprintf(stdout, "updated: dispatch %d\n", out.Seq)
 	}
-	return classifyDispatchEnd(callErr, projectKey, f.change, in, stderr, getenv)
+	return classifyRecordWrite(callErr, "dispatch-end", stderr)
 }
 
 // recordModelFamilyRe matches every Claude model spelling: the family, with
@@ -1522,75 +1166,6 @@ func recordModelAlias(model string) string {
 		}
 	}
 	return model
-}
-
-// runRecordDispatchRetime implements `flow record dispatch retime`: it
-// corrects one dispatch row's instants (and optionally its commit), keeping
-// the first original instants and the reason in the row's retimed audit.
-// It is never journalled: an unreachable store exits 1 and the operator
-// retries by hand.
-func runRecordDispatchRetime(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record dispatch retime", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	id := fset.String("id", "", "the dispatch row id")
-	startedAt := fset.String("started-at", "", "corrected start instant")
-	endedAt := fset.String("ended-at", "", "corrected end instant")
-	commit := fset.String("commit", "", "corrected commit sha")
-	reason := fset.String("reason", "", "why the row is retimed")
-	if err := fset.Parse(args); err != nil || fset.NArg() != 0 {
-		return 2
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-id", *id},
-		[2]string{"-started-at", *startedAt},
-		[2]string{"-ended-at", *endedAt},
-		[2]string{"-reason", strings.TrimSpace(*reason)},
-	) {
-		return 2
-	}
-	if err := finishRecordConnFlags(fset, &f); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-	rowID, err := strconv.ParseInt(*id, 10, 64)
-	if err != nil || rowID <= 0 {
-		fmt.Fprintf(stderr, "flow: -id %q is not a dispatch row id\n", *id)
-		return 2
-	}
-	started, ok := parseBackfillInstant("-started-at", *startedAt, stderr)
-	if !ok {
-		return 2
-	}
-	ended, ok := parseBackfillInstant("-ended-at", *endedAt, stderr)
-	if !ok {
-		return 2
-	}
-	if started.After(ended) {
-		fmt.Fprintf(stderr, "flow: -started-at %s is later than -ended-at %s\n", *startedAt, *endedAt)
-		return 2
-	}
-	if err := validateCommitSHA("-commit", *commit); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-	d, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
-		return cl.RetimeDispatch(ctx, projectKey, f.change, records.DispatchRetime{
-			ID: rowID, StartedAt: started, EndedAt: ended, CommitSHA: *commit, Reason: *reason,
-		})
-	})
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: retime dispatch %d: %v\n", rowID, err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "updated: dispatch %d\n", d.Seq)
-	return 0
 }
 
 // runRecordDispatchBackfill implements `flow record dispatch backfill`: a
@@ -1767,8 +1342,8 @@ func checkDispatchEndFields(outcome, cause, tokens string, stderr io.Writer, get
 // instant, which the daemon stamps at its own clock (KAN-324); anything
 // else must be RFC 3339. The flags exist for a back-fill -- a row recorded
 // after its dispatch ran, whose daemon-stamped instants would all read the
-// back-fill's own moment (kan-982: five rows at 17:47:20Z) -- and the
-// daemon keeps a supplied instant exactly as it keeps a journal replay's.
+// back-fill's own moment (kan-982: five rows at 17:47:20Z); the daemon
+// keeps a supplied instant.
 func parseBackfillInstant(flagName, v string, stderr io.Writer) (time.Time, bool) {
 	if v == "" {
 		return time.Time{}, true
@@ -1779,57 +1354,6 @@ func parseBackfillInstant(flagName, v string, stderr io.Writer) (time.Time, bool
 		return time.Time{}, false
 	}
 	return t, true
-}
-
-// classifyDispatchEnd is classifyRecordWrite with ONE exception, and the
-// exception is the whole reason it exists: a 404 from this route is
-// journalled rather than reported -- when, and only when, the record
-// journal already queues the `begin` carrying this key and session token.
-//
-// Everywhere else in this verb a 404 is definitive -- a finding ref naming
-// nothing is a typo, and a replay of it would be refused identically
-// forever. Here it is not. "No dispatch under this key" has a second,
-// entirely ordinary cause: the `begin` that would have created the row was
-// itself journalled, and is still sitting in the same journal file ahead of
-// this entry. internal/reconcile replays a record journal strictly in file
-// order, so replaying the begin and then this end is exactly what resolves
-// it. Reporting the 404 instead would exit non-zero, journal nothing, and
-// leave the window that begin opened open forever -- reintroducing, by a
-// narrower route, the very defect the end call was added to fix.
-//
-// With no such begin queued, the 404 is the store answering correctly that
-// no row carries this key and session token -- a caller mistake, such as an
-// end sent with another run's token (kan-929). Journalling it would warn
-// "store unreachable" about a reachable store and queue an entry that 404s
-// on every replay, so it is reported and exits non-zero like any refusal.
-func classifyDispatchEnd(err error, projectKey, change string, in records.DispatchEnd, stderr io.Writer, getenv func(string) string) int {
-	if errors.Is(err, client.ErrNotFound) {
-		if beginQueued(projectKey, change, in.Key, in.SessionToken, getenv) {
-			journalRecordWrite(projectKey, change, "dispatch-end", in, stderr, getenv)
-			return 0
-		}
-		fmt.Fprintf(stderr, "flow: record dispatch-end refused: the store answered 404 -- no dispatch row under key %q with session token %q, and no journalled begin for it: %v\n", in.Key, in.SessionToken, err)
-		return 1
-	}
-	return classifyRecordWrite(err, projectKey, change, "dispatch-end", in, stderr, getenv)
-}
-
-// beginQueued reports whether the record journal for projectKey/change
-// holds a `dispatch` begin with this key and session token, still waiting
-// for replay. An unreadable journal reads as none.
-func beginQueued(projectKey, change, key, sessionToken string, getenv func(string) string) bool {
-	entries, _ := fallback.ReadJournalEntries(recordJournalPath(projectKey, change, getenv))
-	for _, e := range entries {
-		var body struct {
-			Kind    string           `json:"kind"`
-			Request records.Dispatch `json:"request"`
-		}
-		if json.Unmarshal(e.Body, &body) == nil && body.Kind == "dispatch" &&
-			body.Request.Key == key && body.Request.SessionToken == sessionToken {
-			return true
-		}
-	}
-	return false
 }
 
 // splitFromFlag takes `-from <file>` (or `-from=<file>`) out of a `flow
@@ -2175,7 +1699,7 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 			fmt.Fprintf(stdout, "updated: %s\n", *ref)
 		}
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "finding", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "finding", stderr)
 }
 
 // runRecordStatus implements `flow record status`: the one column a fix
@@ -2213,311 +1737,13 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 		return 1
 	}
 
-	// The journalled request is the whole call, ref included: the URL
-	// carries the ref on the wire, so a body carrying only the status
-	// would be a replay with nothing to apply it to.
-	in := recordStatusRequest{Ref: *ref, Status: *status, Category: *category}
 	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
 		return struct{}{}, cl.SetFindingStatus(ctx, projectKey, f.change, *ref, *status, *category)
 	})
 	if callErr == nil {
 		fmt.Fprintf(stdout, "updated: %s\n", *ref)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "status", in, stderr, getenv)
-}
-
-// runRecordJournalCount implements `flow record journal-count`: how many
-// of a change's record writes are still sitting in the journal because the
-// store could not be reached.
-//
-// IT EXISTS SO THAT A CONTRACT DOES NOT HAVE TO SPELL A PATH. The
-// IN_PROGRESS handoff has to state that number whether or not anything was
-// journalled -- a line printed only on a bad run is indistinguishable from
-// a line nobody printed -- and without this subcommand the only way to
-// produce it was to hand-derive
-// <state-dir>/<project-key>/<name>.journal.record, which is exactly the
-// recipe the state-file contract moved into this CLI so that skills stop
-// running it by hand.
-//
-// IT TAKES NO -addr AND NO -timeout. It reads the local journal and never
-// contacts the store, so offering a store address would suggest the count
-// means something about what the store holds, which it does not: it counts
-// what has NOT reached the store.
-//
-// IT NEVER BLOCKS, and the reasoning is one step sharper than the write
-// path's. A write journals so the work it describes can proceed; this
-// command's whole purpose is to make one handoff line honest, so a count
-// it cannot produce says `unknown` and gets out of the way rather than
-// putting the gate's own output behind a filesystem the run has no other
-// reason to care about. Exit 0 for every such case; the only non-zero exit
-// is a caller mistake, which the shared identity flags already report.
-func runRecordJournalCount(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record journal-count", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	fset.StringVar(&f.dir, "C", "", "resolve the project key as if run from this directory (default: cwd)")
-	fset.StringVar(&f.change, "change", "", "the change whose pending record writes are counted (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintln(stdout, recordJournalCountUnknown)
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 0
-	}
-
-	path := recordJournalPath(projectKey, f.change, getenv)
-	n, err := fallback.CountJournalEntries(path)
-	if err != nil {
-		fmt.Fprintln(stdout, recordJournalCountUnknown)
-		fmt.Fprintf(stderr, "flow: count %s: %v\n", path, err)
-		return 0
-	}
-	fmt.Fprintln(stdout, n)
-	return 0
-}
-
-// recordJournalCountUnknown is the one word this subcommand prints instead
-// of a number. It is deliberately not "0": zero pending writes is the
-// clean run, and reporting a failed count as one would turn a filesystem
-// problem into a claim that everything reached the store.
-const recordJournalCountUnknown = "unknown"
-
-// costStatusUnknown is the one word runRecordCostStatus prints instead of
-// a figure, on the identical reasoning recordJournalCountUnknown carries:
-// zero unattributed dispatches is the clean, ordinary answer, and reporting
-// a failure to reach or read the store as that same clean answer would
-// turn a store problem into a claim that every dispatch is costed.
-const costStatusUnknown = "unknown"
-
-// runRecordCostStatus implements `flow record cost-status`: how many of
-// a change's dispatches carry no cost figure, and why, read from the
-// store.
-//
-// UNLIKE journal-count, THIS VERB CAN CONTACT THE STORE. journal-count
-// answers a question about the local filesystem and never does; this one
-// takes the same -addr/-timeout every writing subcommand takes and reaches
-// for the store when it gets far enough to need one -- but it does not
-// always get that far: fallback.ProjectKey is resolved first, and its
-// failure prints costStatusUnknown and returns before the store is ever
-// contacted, exactly as if the store itself had failed to answer.
-//
-// IT NEVER BLOCKS, for the identical reason journal-count does not: it
-// exists so a handoff can state a change's cost honestly, so it must never
-// itself become the reason the handoff does not print. Any failure --
-// a project key that cannot be resolved, an unreachable daemon, a malformed
-// response, a change the store has never heard of -- prints
-// costStatusUnknown and exits 0, on the single exit path below. The only
-// non-zero exit is a caller mistake, which the shared identity flags
-// already report.
-func runRecordCostStatus(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record cost-status", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintln(stdout, costStatusUnknown)
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 0
-	}
-
-	line, callErr := readCostStatusLine(ctx, f, projectKey)
-	if callErr != nil {
-		fmt.Fprintln(stdout, costStatusUnknown)
-		fmt.Fprintf(stderr, "flow: cost-status: %v\n", callErr)
-		return 0
-	}
-	fmt.Fprintln(stdout, line)
-	return 0
-}
-
-// readCostStatusLine reads projectKey's cost status for f.change from the
-// store and renders it with formatCostStatusLine -- shared by cost-status
-// and handoff-lines so both print the same line.
-func readCostStatusLine(ctx context.Context, f recordIdentityFlags, projectKey string) (string, error) {
-	cs, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.CostStatus, error) {
-		return cl.GetCostStatus(ctx, projectKey, f.change)
-	})
-	if err != nil {
-		return "", err
-	}
-	return formatCostStatusLine(cs), nil
-}
-
-// formatCostStatusLine renders cs as the one line cost-status prints.
-//
-// N == 0 renders `0 unattributed`, with no trailing clause: there is
-// nothing to name a reason for, and a dash into an empty list would read
-// as a line that lost its second half.
-//
-// N > 0 renders `N unattributed — <reason>: <count>[, <reason>: <count>...]`,
-// one clause per reason cs.Reasons carries, SORTED ALPHABETICALLY BY REASON
-// STRING. cs.Reasons is a Go map, whose iteration order is randomised by
-// design, and this line can carry two reasons at once (a session that
-// never bound and a dispatch ambiguity both stamp dispatches under the same
-// change); printing it in whatever order the map happened to yield would
-// make the same underlying figures read as a different line on every run,
-// which is exactly the non-determinism a handoff line must not have.
-func formatCostStatusLine(cs records.CostStatus) string {
-	if cs.Unattributed == 0 {
-		return fmt.Sprintf("%d unattributed", cs.Unattributed)
-	}
-	reasons := make([]string, 0, len(cs.Reasons))
-	for reason := range cs.Reasons {
-		reasons = append(reasons, reason)
-	}
-	sort.Strings(reasons)
-	clauses := make([]string, len(reasons))
-	for i, reason := range reasons {
-		clauses[i] = fmt.Sprintf("%s: %d", reason, cs.Reasons[reason])
-	}
-	return fmt.Sprintf("%d unattributed — %s", cs.Unattributed, strings.Join(clauses, ", "))
-}
-
-// Handoff-line spellings. A count that could not be produced is never
-// rendered as zero: that would turn a failure into a clean-run claim.
-const (
-	handoffRecordsClean      = "all writes reached the store"
-	handoffRecordsJournalled = "%d write(s) journalled — the store was unreachable"
-	handoffRecordsUnknown    = "unknown — the journal could not be counted"
-)
-
-// runRecordHandoffLines implements `flow record handoff-lines`: the
-// handoff's Records, Costs and Stages lines, from journal-count's and
-// cost-status's own helpers and the change's stage-run listing.
-//
-// The journal is keyed per project, so the canonical worktree (-C) and every
-// -worktree are deduplicated by fallback.ProjectKey before it is counted --
-// two worktrees of one project count once.
-//
-// IT NEVER BLOCKS, like journal-count and cost-status: every failure prints
-// its "unknown" spelling, the diagnostic goes to stderr, and it exits 0.
-// The only non-zero exit is a caller mistake.
-func runRecordHandoffLines(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record handoff-lines", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	var worktrees []string
-	fset.Func("worktree", "another affected worktree (repeatable)", func(v string) error {
-		worktrees = append(worktrees, v)
-		return nil
-	})
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	var keys []string
-	keysOK := true
-	canonicalKey := ""
-	for i, dir := range append([]string{f.dir}, worktrees...) {
-		key, _, err := fallback.ProjectKey(dir)
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-			keysOK = false
-			continue
-		}
-		if i == 0 {
-			canonicalKey = key
-		}
-		if !slices.Contains(keys, key) {
-			keys = append(keys, key)
-		}
-	}
-
-	recordsLine := handoffRecordsUnknown
-	if keysOK {
-		total := 0
-		for _, key := range keys {
-			path := recordJournalPath(key, f.change, getenv)
-			n, err := fallback.CountJournalEntries(path)
-			if err != nil {
-				fmt.Fprintf(stderr, "flow: count %s: %v\n", path, err)
-				total = -1
-				break
-			}
-			total += n
-		}
-		switch {
-		case total == 0:
-			recordsLine = handoffRecordsClean
-		case total > 0:
-			recordsLine = fmt.Sprintf(handoffRecordsJournalled, total)
-		}
-	}
-
-	costs := costStatusUnknown
-	if canonicalKey != "" {
-		line, err := readCostStatusLine(ctx, f, canonicalKey)
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: cost-status: %v\n", err)
-		} else {
-			costs = line
-		}
-	}
-
-	fmt.Fprintf(stdout, "**Records:** %s\n", recordsLine)
-	fmt.Fprintf(stdout, "**Costs:** %s\n", costs)
-
-	stages := handoffStagesUnknown
-	if canonicalKey != "" {
-		line, err := readOpenStagesLine(ctx, f, canonicalKey)
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: stage runs: %v\n", err)
-		} else {
-			stages = line
-		}
-	}
-	fmt.Fprintf(stdout, "**Stages:** %s\n", stages)
-	return 0
-}
-
-// handoffStagesUnknown is the **Stages:** line when the listing could not be
-// read -- never "0 open", which would claim every stage was ended.
-const handoffStagesUnknown = "unknown — the stage runs could not be read"
-
-// readOpenStagesLine renders the change's stage runs still open as
-// `0 open` or `<n> open — <stage> (run <id>), …` in start order.
-func readOpenStagesLine(ctx context.Context, f recordIdentityFlags, projectKey string) (string, error) {
-	rows, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]client.StageRunRow, error) {
-		return cl.ListStageRuns(ctx, projectKey, f.change, "", "")
-	})
-	if err != nil {
-		return "", err
-	}
-	var open []string
-	slices.SortStableFunc(rows, func(a, b client.StageRunRow) int { return strings.Compare(a.StartedAt, b.StartedAt) })
-	for _, r := range rows {
-		if r.EndedAt == nil {
-			open = append(open, fmt.Sprintf("%s (run %d)", r.Stage, r.ID))
-		}
-	}
-	if len(open) == 0 {
-		return "0 open", nil
-	}
-	return fmt.Sprintf("%d open — %s", len(open), strings.Join(open, ", ")), nil
-}
-
-// recordStatusRequest is the journalled form of a status write. The wire
-// PATCH carries the ref in its URL and the status -- plus the deferral
-// category that rides beside a deferred one -- in its body, so this type
-// exists to keep all three in the journal entry -- a replay resolves the
-// route from what it reads, never from a path this file would have to
-// encode a second time.
-type recordStatusRequest struct {
-	Ref      string `json:"ref"`
-	Status   string `json:"status"`
-	Category string `json:"category,omitempty"`
+	return classifyRecordWrite(callErr, "status", stderr)
 }
 
 // runRecordRender implements `flow record render`: the read half of this
@@ -2532,42 +1758,22 @@ type recordStatusRequest struct {
 // reads them, and this verb's job is to carry the result to disk without
 // constructing any of it.
 //
-// It reports ONE OUTCOME WORD PER KIND, and the three that exit 0 are
-// three different facts rather than three shades of success:
+// It reports one outcome word per kind, both exit 0:
 //
 //	rendered: <dest>   there was a record to write, and it was written
 //	MISSING: ledger    the store holds no dispatch rows for the change
-//	journalled: <kind> the store could not be reached; nothing was written
 //
 // MISSING arrives inside the envelope -- the daemon applied
 // records.RenderKind's ledger/panel asymmetry -- and a panel always
 // renders, because a panel that raised no finding has to SAY so.
 //
-// EVERY KIND IS FETCHED BEFORE ANY FILE IS WRITTEN, so a run the store
-// cannot answer for every one of its kinds reports `journalled:` for all
-// of them and writes nothing -- the outcome word's own "nothing was
-// written" stays literally true of a partial answer.
-//
-// `journalled:` is the odd one, and deliberately so: there is nothing to
-// journal for a READ. The word records that the render did not happen and
-// why, in the vocabulary the write subcommands already use, rather than
-// writing an empty record that a reader could not tell from a real one.
-// Non-zero keeps its single existing meaning -- a write attempted and
-// refused or failed, or a read the daemon could not truthfully answer --
-// so a caller branching on the exit status never reads an empty record as
-// a failure. The one read-only case that joins it is the render route's
-// own 404: a current daemon never answers one (an unknown change is
-// answered from the empty run, a missing ledger as the envelope), so a
-// 404 can only mean a daemon too old to carry the route at all. Rendering
-// locally there would put the record's content back under this binary's
-// vintage -- the exact failure this move exists to remove -- so the skew
-// stops the run with nothing written instead.
-//
-// THE DESTINATIONS ARE RESOLVED BEFORE THE STORE IS CONTACTED. A refused
-// change name or a destination outside the repository is a caller
-// mistake, and judging it after the fetch would let an unreachable store
-// turn it into the exit-0 `journalled:` path -- the failure direction
-// records.Destination's own protections exist to remove.
+// Every kind is fetched before any file is written, so a flowd that cannot
+// answer for every kind leaves nothing written (storeUnreachable, exit 1).
+// A 404 from the render route can only mean a daemon too old to carry it;
+// rendering locally there would put the record's content back under this
+// binary's vintage, so the skew stops the run with nothing written instead.
+// The destinations are resolved before the store is contacted, so a caller
+// mistake is judged as one whatever the store's state.
 func runRecordRender(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record render", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -2617,20 +1823,11 @@ func runRecordRender(ctx context.Context, args []string, getenv func(string) str
 		case callErr == nil:
 			fetched[k] = out
 		case errors.Is(callErr, client.ErrNotFound):
-			// The render route answered 404 -- see the outcome table above
-			// for why this is a stop and never a local fallback. The cause
-			// is named here rather than passed through %v: ErrNotFound's
-			// sentinel text says "change not found", and the change is not
-			// what is missing -- the route is.
 			fmt.Fprintf(stderr, "flow: render %s: the daemon answered 404 — it carries no render route\n", k)
 			fmt.Fprintln(stderr, "⚠ flow: the daemon predates the render route — upgrade it; nothing rendered")
 			return 1
 		default:
-			for _, rest := range kinds {
-				fmt.Fprintf(stdout, "journalled: %s\n", rest)
-			}
-			fmt.Fprintln(stderr, "⚠ flow: store unreachable — nothing rendered")
-			return 0
+			return storeUnreachable(stderr, callErr)
 		}
 	}
 
@@ -2667,13 +1864,8 @@ func runRecordRender(ctx context.Context, args []string, getenv func(string) str
 // this verb needs ref/status/reproducer, not dispatch rows it has no use
 // for and no reason to be coupled to.
 //
-// Unlike every write subcommand, a failed call here never journals: the
-// never-block guarantee exists so a write is not lost, but a read has
-// nothing to replay -- journalling a GET would queue a call that produces
-// no new information the second time either. So a store the call could not
-// reach is reported to stderr and this exits non-zero, exactly the
-// opposite of `record render`'s fallback, which prints "journalled:" and
-// exits 0. A caller must never be told "no findings" for a question this
+// A store the call could not reach is reported to stderr and this exits
+// non-zero: a caller must never be told "no findings" for a question this
 // command could not actually answer.
 func runRecordFindings(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record findings", flag.ContinueOnError)
@@ -2724,135 +1916,19 @@ func readFindings(ctx context.Context, f recordIdentityFlags, projectKey string)
 	return run.Findings, nil
 }
 
-// runRecordFindingPatterns implements `flow record finding-patterns`: the
-// finding-pattern registry's summary rows, one per pattern labeled anywhere
-// in the project with its recurrence facts -- the query that answers "is
-// this a fourth instance" from rows instead of a reviewer's memory.
-// Project-scoped like `verdicts` and `incidents`, and findings' read
-// contract, verbatim: no rows prints "[]", an unreachable store prints
-// nothing and exits non-zero.
-func runRecordFindingPatterns(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record finding-patterns", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.FindingPatternSummary, error) {
-		return cl.ListFindingPatterns(ctx, projectKey)
-	})
-	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: finding-patterns: %v\n", callErr)
-		return 1
-	}
-	if out == nil {
-		out = []records.FindingPatternSummary{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode finding-patterns: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
-}
-
-// runRecordFindingPattern implements `flow record finding-pattern`: one
-// pattern's occurrences, oldest labeling first -- the recurrence evidence
-// behind one summary row, each row a past finding's identity on its
-// change. -name carries no validation beyond presence, on purpose: the
-// store normalizes it exactly as the write path normalizes it, so any
-// spelling of a pattern finds its rows, and a name nothing carries is an
-// empty array rather than an error.
-func runRecordFindingPattern(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record finding-pattern", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	name := fset.String("name", "", "the pattern to look up (required)")
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr, [2]string{"-name", *name}) {
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.FindingPatternOccurrence, error) {
-		return cl.ListFindingPatternOccurrences(ctx, projectKey, *name)
-	})
-	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: finding-pattern: %v\n", callErr)
-		return 1
-	}
-	if out == nil {
-		out = []records.FindingPatternOccurrence{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode finding-pattern: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
-}
-
 // runRecordDispatches implements `flow record dispatches`: the findings
 // verb's read contract over dispatch rows, so a guard can count one run's
 // dispatches instead of trusting prose. Like `findings`, it
 // marshals Run.Dispatches ALONE -- a guard consuming this verb needs
-// key/role/sessionToken, not findings it has no use for -- and it shares
-// the same journalling asymmetry: a read has nothing to replay, so a store
-// the call could not reach is reported to stderr and exits non-zero,
-// never rendered as an empty array a caller could mistake for "no
-// dispatches."
+// key/role/sessionToken, not findings it has no use for -- and a store the
+// call could not reach exits non-zero, never rendered as an empty array a
+// caller could mistake for "no dispatches."
 func runRecordDispatches(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	return runRecordRunRows(ctx, "dispatches", args, getenv, stdout, stderr, func(r records.Run) any {
 		if r.Dispatches == nil {
 			return []records.Dispatch{}
 		}
 		return r.Dispatches
-	})
-}
-
-// runRecordPasses implements `flow record passes`: the change's pass-log
-// rows as one JSON array, `dispatches`' twin -- the read
-// check-unfinished-work needs to tell a panel round that recorded no pass
-// row (kan-939 self-review).
-func runRecordPasses(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	return runRecordRunRows(ctx, "passes", args, getenv, stdout, stderr, func(r records.Run) any {
-		if r.Passes == nil {
-			return []records.Pass{}
-		}
-		return r.Passes
-	})
-}
-
-// runRecordMutations implements `flow record mutations`: the change's
-// fix-mutation rows as one JSON array, `passes`' twin -- the read
-// check-unfinished-work needs to tell a fix round that recorded no
-// fix-mutation row.
-func runRecordMutations(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	return runRecordRunRows(ctx, "mutations", args, getenv, stdout, stderr, func(r records.Run) any {
-		if r.Mutations == nil {
-			return []records.Mutation{}
-		}
-		return r.Mutations
 	})
 }
 
@@ -2986,17 +2062,13 @@ func readNextRecord(ctx context.Context, name string, args []string, getenv func
 }
 
 // runRecordVerdict implements `flow record verdict`: one guard's verdict on
-// one change, journalled on any store failure exactly as every other record
-// write is. It dispatches its own "false-positive" sub-verb the way
+// one change. It dispatches its own "false-positive" sub-verb the way
 // runRecordDispatchVerb splits "begin"/"end" -- `flow record verdict
 // false-positive` is a distinct write with its own flags, not a variant of
 // this one's.
 //
-// RecordedAt is stamped here, from time.Now(), rather than left to the
-// store: the CLI is the one caller that knows when the guard actually
-// reached this verdict, and a journalled write replayed minutes or hours
-// later must not report the replay's own instant as the moment the guard
-// ran.
+// RecordedAt is stamped here, from time.Now(): the CLI is the one caller
+// that knows when the guard actually reached this verdict.
 func runRecordVerdict(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "false-positive" {
 		return runRecordVerdictFalsePositive(ctx, args[1:], getenv, stdout, stderr)
@@ -3039,7 +2111,7 @@ func runRecordVerdict(ctx context.Context, args []string, getenv func(string) st
 	if callErr == nil {
 		fmt.Fprintln(stdout, "recorded: verdict")
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "verdict", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "verdict", stderr)
 }
 
 // runRecordVerdictFalsePositive implements `flow record verdict
@@ -3049,10 +2121,8 @@ func runRecordVerdict(ctx context.Context, args []string, getenv func(string) st
 // this change and guard" is always the row meant.
 //
 // A (change, guard) pair the store holds no verdict for is ErrNotFound
-// (404), classified by classifyRecordWrite as a definitive refusal --
-// reported and exited non-zero, never journalled -- for the identical
-// reason a finding ref naming nothing is: a replay of it would be refused
-// identically forever.
+// (404), classified by classifyRecordWrite as a refusal and exited
+// non-zero.
 func runRecordVerdictFalsePositive(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record verdict false-positive", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -3081,7 +2151,7 @@ func runRecordVerdictFalsePositive(ctx context.Context, args []string, getenv fu
 	if callErr == nil {
 		fmt.Fprintln(stdout, "updated: verdict")
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "verdict-false-positive", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "verdict-false-positive", stderr)
 }
 
 // runRecordVerdicts implements `flow record verdicts`: a project's guard
@@ -3126,64 +2196,8 @@ func runRecordVerdicts(ctx context.Context, args []string, getenv func(string) s
 	return 0
 }
 
-// runRecordSubstitution implements `flow record substitution`: one guard
-// hand-substitution on one change (KAN-417) -- which guard could not be
-// run, on which project topology, and what substitution was used --
-// journalled on any store failure exactly as every other record write is.
-//
-// RecordedAt is stamped here, from time.Now(), rather than left to the
-// store, for the same reason runRecordVerdict stamps it: the CLI is the
-// one caller that knows when the substitution actually happened, and a
-// journalled write replayed minutes or hours later must not report the
-// replay's own instant as that moment.
-func runRecordSubstitution(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record substitution", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	guard := fset.String("guard", "", "the guard that could not be run (required)")
-	shape := fset.String("shape", "", "the project topology the guard failed on -- one of: "+strings.Join(recordShapes, ", ")+" (required)")
-	substitution := fset.String("substitution", "", "what was used in the guard's place, verbatim (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-guard", *guard},
-		[2]string{"-shape", *shape},
-		[2]string{"-substitution", *substitution},
-	) {
-		return 2
-	}
-	if !slices.Contains(recordShapes, *shape) {
-		fmt.Fprintf(stderr, "flow: -shape %q is not one of: %s\n", *shape, strings.Join(recordShapes, ", "))
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in := records.Substitution{
-		Guard:        *guard,
-		Shape:        *shape,
-		Substitution: *substitution,
-		RecordedAt:   time.Now(),
-	}
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Substitution, error) {
-		return cl.RecordSubstitution(ctx, projectKey, f.change, in)
-	})
-	if callErr == nil {
-		fmt.Fprintln(stdout, "recorded: substitution")
-	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "substitution", in, stderr, getenv)
-}
-
 // runRecordVerifyRun implements `flow record run`: one verify run of a
-// change, stamped time.Now() before the call so a journalled write replays
-// with the moment the run ended.
+// change, stamped time.Now() before the call.
 func runRecordVerifyRun(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record run", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -3220,8 +2234,7 @@ func runRecordVerifyRun(ctx context.Context, args []string, getenv func(string) 
 		}
 		in.Flaky = flaky
 	}
-	// A write the API would refuse is a caller mistake: refuse it here
-	// rather than journal a replay that can never succeed.
+	// A write the API would refuse is a caller mistake: refuse it here.
 	if err := api.ValidateVerifyRun(in); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
@@ -3240,89 +2253,7 @@ func runRecordVerifyRun(ctx context.Context, args []string, getenv func(string) 
 	if callErr == nil {
 		fmt.Fprintln(stdout, "recorded: run")
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "run", in, stderr, getenv)
-}
-
-// runRecordVerifyRuns implements `flow record runs`: a change's verify
-// runs, oldest first, as a JSON array ([] when none).
-func runRecordVerifyRuns(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record runs", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.VerifyRun, error) {
-		return cl.ListVerifyRuns(ctx, projectKey, f.change)
-	})
-	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: runs: %v\n", callErr)
-		return 1
-	}
-	if out == nil {
-		out = []records.VerifyRun{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode runs: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
-}
-
-// runRecordSubstitutions implements `flow record substitutions`: a
-// project's guard substitutions, newest first, as a JSON array --
-// `findings`' own read contract, verbatim (see runRecordFindings' doc
-// comment for the whole of it). It takes no -change, exactly as `verdicts`
-// takes none: the read is scoped to {project} alone, since a substitution
-// list spans every change on the project.
-func runRecordSubstitutions(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record substitutions", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	guard := fset.String("guard", "", "restrict to one guard; empty means every guard")
-	shape := fset.String("shape", "", "restrict to one topology; empty means every topology")
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if *shape != "" && !slices.Contains(recordShapes, *shape) {
-		fmt.Fprintf(stderr, "flow: -shape %q is not one of: %s\n", *shape, strings.Join(recordShapes, ", "))
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Substitution, error) {
-		return cl.ListSubstitutions(ctx, projectKey, *guard, *shape)
-	})
-	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: substitutions: %v\n", callErr)
-		return 1
-	}
-	if out == nil {
-		out = []records.Substitution{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode substitutions: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
+	return classifyRecordWrite(callErr, "run", stderr)
 }
 
 // runRecordIncident implements `flow record incident`: a per-project record
@@ -3383,45 +2314,7 @@ func runRecordIncident(ctx context.Context, args []string, getenv func(string) s
 	if callErr == nil {
 		fmt.Fprintln(stdout, "recorded: incident")
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "incident", in, stderr, getenv)
-}
-
-// runRecordIncidents implements `flow record incidents`: a project's
-// incidents, newest first, as a JSON array -- `verdicts`' own read
-// contract, verbatim.
-func runRecordIncidents(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record incidents", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Incident, error) {
-		return cl.ListIncidents(ctx, projectKey)
-	})
-	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: incidents: %v\n", callErr)
-		return 1
-	}
-	if out == nil {
-		out = []records.Incident{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode incidents: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
+	return classifyRecordWrite(callErr, "incident", stderr)
 }
 
 // runRecordDecision implements `flow record decision`: one run's dynamic
@@ -3482,7 +2375,7 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 		return 1
 	}
 
-	if _, err := parseDecision(body); err != nil {
+	if err := parseDecision(body); err != nil {
 		fmt.Fprintf(stderr, "flow: -file: %v\n", err)
 		return 2
 	}
@@ -3494,7 +2387,7 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 	if callErr == nil {
 		fmt.Fprintf(stdout, "recorded: decision %d\n", out.ID)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "decision", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "decision", stderr)
 }
 
 // runRecordSummary implements `flow record summary`: a change's summary --
@@ -3557,7 +2450,7 @@ func runRecordSummary(ctx context.Context, args []string, getenv func(string) st
 	if callErr == nil {
 		fmt.Fprintf(stdout, "recorded: summary %d\n", out.ID)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "summary", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "summary", stderr)
 }
 
 // runRecordDecisions implements `flow record decisions`: a change's
@@ -3670,7 +2563,7 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 	if callErr == nil {
 		fmt.Fprintf(stdout, "recorded: pass %d\n", out.ID)
 	}
-	return classifyRecordWrite(callErr, projectKey, f.change, "pass", in, stderr, getenv)
+	return classifyRecordWrite(callErr, "pass", stderr)
 }
 
 // runRecordMutation implements `flow record mutation`: one fix-mutation:
@@ -3755,7 +2648,7 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 		if callErr == nil {
 			fmt.Fprintf(stdout, "recorded: mutation %d\n", out.ID)
 		}
-		if code := classifyRecordWrite(callErr, projectKey, f.change, "mutation", in, stderr, getenv); code != 0 || *late == "" || !began {
+		if code := classifyRecordWrite(callErr, "mutation", stderr); code != 0 || *late == "" || !began {
 			return code
 		}
 	} else if !began {
@@ -3770,7 +2663,7 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 	if passErr == nil {
 		fmt.Fprintf(stdout, "recorded: pass %d\n", pout.ID)
 	}
-	return classifyRecordWrite(passErr, projectKey, f.change, "pass", note, stderr, getenv)
+	return classifyRecordWrite(passErr, "pass", stderr)
 }
 
 // resolveRenderKinds turns -kind into the kinds to render. "all" renders
@@ -4070,4 +2963,46 @@ func panelFixKeyOK(key string, stderr io.Writer) bool {
 	}
 	fmt.Fprintf(stderr, "flow: -key %q: panel-fix-<round> counts fix rounds from 1 — the fix after panel-0 is panel-fix-1 (skills/flow/review-panel-fix-round.md)\n", key)
 	return false
+}
+
+// parseDecision checks only what a consumer of a recorded decision.json
+// reads: every group names its tasks (an implementer dispatch per group),
+// every panel entry is one slot or a kept decision's two-slot bundle, and
+// visual.verify is one of its three words.
+func parseDecision(body []byte) error {
+	var d struct {
+		Groups []struct {
+			Tasks []string `json:"tasks"`
+		} `json:"groups"`
+		Panel []struct {
+			Slots []string `json:"slots"`
+		} `json:"panel"`
+		Visual *struct {
+			Verify string `json:"verify"`
+		} `json:"visual"`
+	}
+	if err := json.Unmarshal(body, &d); err != nil {
+		return fmt.Errorf("not a decision: %v", err)
+	}
+	if len(d.Groups) == 0 {
+		return errors.New("groups is empty: every task belongs to one group")
+	}
+	for i, g := range d.Groups {
+		if strings.TrimSpace(strings.Join(g.Tasks, "")) == "" {
+			return fmt.Errorf("groups[%d] names no tasks", i)
+		}
+	}
+	for i, b := range d.Panel {
+		if len(b.Slots) < 1 || len(b.Slots) > 2 {
+			return fmt.Errorf("panel[%d] holds %d slots, want one or two", i, len(b.Slots))
+		}
+	}
+	if d.Visual == nil || !slices.Contains([]string{"required", "skipped", "not configured"}, d.Visual.Verify) {
+		got := ""
+		if d.Visual != nil {
+			got = d.Visual.Verify
+		}
+		return fmt.Errorf("visual.verify %q is not one of required, skipped, not configured", got)
+	}
+	return nil
 }
