@@ -15,7 +15,7 @@ bucket inside the shared object store.
 change name and from nothing else. It is **deterministic** — the same change name always yields the
 same id, in this session and in one a week later — so two sessions that never communicate cannot
 produce the same id for two different changes, or two different ids for one change. It is
-**never recorded in the state file** and never negotiated: there is no registry, no lock, and no
+**never recorded in the change record** and never negotiated: there is no registry, no lock, and no
 allocation step that a second session could lose a race to.
 
 **Every step is defined over the change name's UTF-8 bytes, and nothing in it is defined over

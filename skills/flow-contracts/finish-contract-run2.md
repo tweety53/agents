@@ -73,7 +73,7 @@ bare `/flow` is the only command that loads this file whole.
 ### Worktree cleanup
 
 Which worktrees those are, and the `git worktree list --porcelain` scan that finds them when
-the state file's map is absent or empty, are **Resolving a change's worktrees**
+the change record's map is absent or empty, are **Resolving a change's worktrees**
 (`skills/flow-contracts/finish-contract-run1.md`).
 
 Once per repository, from outside every worktree in the set:

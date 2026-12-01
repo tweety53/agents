@@ -86,7 +86,6 @@ clear, never a reason to print `Not done` and end the turn.
 
 ## Guardrails
 
-- **Never** `git add` the state file, and never move it into the change directory.
 
 ## Signal → Action
 

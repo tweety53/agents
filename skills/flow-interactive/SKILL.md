@@ -1,6 +1,6 @@
 ---
 name: flow-interactive
-description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the panel the decider picks (primary plus at most one reviewer, or none), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no spectre artifacts or state file. Use for /flow-interactive.
+description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the panel the decider picks (primary plus at most one reviewer, or none), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no spectre artifacts. Use for /flow-interactive.
 allowed-tools: Bash(flow:*)
 license: MIT
 ---
@@ -10,7 +10,7 @@ session worktree, and a stream of **requests** (`flow record request` rows), eac
 base on its own from its own worktree, every stage mark for it carrying `-request <n>`. The main
 session is the **coordinator**: it looks, records, dispatches and reports, nothing else; a code
 request is executed by one `operator-asked` subagent (**3. Execute**), up to three at once, and
-reviewed before it lands (**4b. Review**). No spectre artifacts, plan, `decision.json` or state file.
+reviewed before it lands (**4b. Review**). No spectre artifacts, plan or `decision.json`.
 
 **Announce at start:** "Using flow-interactive for change `<name>`."
 
@@ -22,7 +22,7 @@ branch.<branch>.flowBase <base>`), else `origin/HEAD`'s; later `flow-guard resol
 **Guardrails, the whole list.** Never git stash pop/apply/drop; a worktree that looks wrong stops
 the run `BLOCKED` with the exact `git status` output. Dispatch only a request's executor, its
 reviewers, the self-review pass (`skills/flow-self-review/SKILL.md`) and a subagent the operator
-asks for (**Operator-asked subagents**). Never write `<project>/spectre/` or a state file. Push to no
+asks for (**Operator-asked subagents**). Never write `<project>/spectre/`. Push to no
 branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. A request worktree gets its own
 workspace isolation (`skills/flow-contracts/workspace-isolation.md`), removed with it. Blocking flow
 tooling is never patched mid-session: report `BLOCKED` (**The flow tooling is never patched mid-run**, `core.md`).

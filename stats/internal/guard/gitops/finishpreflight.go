@@ -33,7 +33,7 @@ import (
 // branch whose work is staged and never committed — the normal IN_PROGRESS
 // state, since /flow's implement phase may not commit before a PR exists. Run 2 would then
 // archive the change and `git worktree remove --force` the worktree holding all
-// of it. Comparing HEAD with the merge base RECORDED IN THE STATE FILE catches
+// of it. Comparing HEAD with the merge base RECORDED IN THE CHANGE RECORD catches
 // it; counting commits ahead of the base branch does NOT, because a genuinely
 // merged branch is also zero ahead once its commit joins the base branch.
 //
@@ -97,7 +97,7 @@ func checkFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 		return 0
 	}
 
-	// Every ref this guard did not choose itself arrives from a state file
+	// Every ref this guard did not choose itself arrives from a change record
 	// and is passed after --end-of-options, so a value beginning with `-` is
 	// read as a ref and rejected rather than parsed as a git option.
 	headSHA, ok := core.Capture(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"))

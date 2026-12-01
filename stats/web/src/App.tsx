@@ -6,8 +6,8 @@
 // (engineering-principles.md) for a change this size.
 //
 // The live state board is the default route (task 13's own requirement:
-// "it is the view that replaces reading a state file, so it is what opens
-// first") -- an empty or unrecognised hash both resolve to it.
+// it is the view that replaces reading the record by hand, so it is what
+// opens first) -- an empty or unrecognised hash both resolve to it.
 import { useEffect, useState, type ReactElement } from "react";
 import { VIEW_NAMES, type ViewName } from "./api";
 import { AgentRoles } from "./views/AgentRoles";

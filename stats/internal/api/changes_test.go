@@ -526,7 +526,7 @@ func TestGetChangeUnknownReturns404(t *testing.T) {
 
 // TestPutChangeRejectsUnknownField asserts a PUT body naming a field
 // outside changeDTO's vocabulary is refused with 400 and a message naming
-// the field -- the request-body half of the state file contract's
+// the field -- the request-body half of the change record contract's
 // closed-schema rule, enforced by dec.DisallowUnknownFields() in put().
 // Mutation check performed by hand: removing that call from put() makes
 // this test fail (the request instead succeeds, PutChange is called, and

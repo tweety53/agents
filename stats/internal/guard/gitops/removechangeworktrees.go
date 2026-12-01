@@ -68,7 +68,7 @@ import (
 //
 // Exit 0 every check passed and every removal succeeded (whatever the REMOTE-*
 // line says — it is reported); 1 the save gate or a check failed — nothing
-// removed — or a removal failed — its entry stays in the state file's
+// removed — or a removal failed — its entry stays in the change record's
 // `worktrees`; 2 cannot answer, with NOTHING on stdout: a usage error, a name
 // that is not a plain change name, a <repo> that is not a git repository, its
 // worktree list unreadable, or flowd unreachable at the save gate.

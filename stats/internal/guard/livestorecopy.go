@@ -289,7 +289,7 @@ func (lw *lscLockedWriter) Write(p []byte) (int, error) {
 	return lw.w.Write(p)
 }
 
-// read is the trimmed content of the state file f, `$(cat "$dir/f")`.
+// read is the trimmed content of the file f under l.dir, `$(cat "$dir/f")`.
 func (l *lsc) read(f string) string {
 	b, err := os.ReadFile(l.dir + "/" + f)
 	l.check(err)

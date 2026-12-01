@@ -28,7 +28,7 @@ func GetJSON(env Env, path string, bound time.Duration) (any, error) {
 	return v, dec.Decode(&v)
 }
 
-// ProjectKey is the store's project key for a main checkout: stats/internal/fallback/statefile.go
+// ProjectKey is the store's project key for a main checkout: stats/internal/fallback/projectkey.go
 // ProjectKey. "" for "".
 func ProjectKey(main string) string {
 	if main == "" {

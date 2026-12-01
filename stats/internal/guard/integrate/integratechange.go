@@ -88,7 +88,7 @@ type ic struct {
 // agent's token, internal/caller) for its stage
 // marks; a mark the store cannot take is a warning on stderr, never a stop.
 //
-// prepare  resolves the worktree set (the state file's `worktrees` map, else
+// prepare  resolves the worktree set (the change record's `worktrees` map, else
 //
 //	the porcelain scan of <main-checkout>), runs
 //	check-main-checkout-drift per distinct main checkout,

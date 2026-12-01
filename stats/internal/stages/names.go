@@ -13,8 +13,7 @@
 // (names_test.go) re-derives the same table mechanically from README.md at
 // test time and fails if this package disagrees with it, so the database's
 // vocabulary and the documentation stay one list rather than two that can
-// drift -- exactly the property task 5's TestProjectKeyMatchesStateFileContract
-// already holds for the project-key recipe.
+// drift.
 //
 // A stage has two identifiers that deliberately do different jobs
 // (design.md, "a declared key, and a name that may change"):

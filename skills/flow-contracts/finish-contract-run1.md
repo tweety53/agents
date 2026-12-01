@@ -77,7 +77,7 @@ bringing it forward.
 `flow-guard check-unfinished-work <worktree> <change-name> [canonical-worktree] [<worktree>=<merge-base>]...` prints one verdict line and
 exits 0 whenever it reached a verdict. It exits 2 with **no** verdict line when it cannot read the
 worktree. Run it once per worktree in the set found by **Resolving a change's worktrees** below —
-never a raw read of the state file's `worktrees` map, for the same reason the preflight verdict
+never a raw read of the change record's `worktrees` map, for the same reason the preflight verdict
 above does not read it raw. Pass `[canonical-worktree]` on every call in the run: the one member of
 the resolved set whose own change directory (**A change's directory**,
 `skills/flow-contracts/core.md`) holds `tasks.md`.
@@ -101,7 +101,7 @@ that greps for `CLEAR` in empty output finds nothing.
 the preflight prints the base-moved `CLEAR`, `MOVED` or `REFUSE` line for the same worktree,
 the three verdicts and the exit contract being the header's of `stats/internal/guard/gitops/basemoved.go`
 rather than a copy of them here; `<base-ref>` is composed as `origin/$BASE`, exactly as
-above, and `<recorded-merge-base>` is the merge base recorded in the state file's `worktrees` map
+above, and `<recorded-merge-base>` is the merge base recorded in the change record's `worktrees` map
 for that worktree. A `MOVED` verdict is relayed with the guard's hand-verification procedure
 alongside it, per **Hand-verifying a guard verdict** (`skills/flow-contracts/core.md`). Every
 worktree's verdict is reported, and none is prompted: a `MOVED` verdict, overlapping or not, is
@@ -122,7 +122,7 @@ route, so nothing about the single-repository path changes.
 
 **Before any route commits, reshape the branch.** `flow-guard integrate-change commit` runs
 `git -C <abs-worktree> reset --soft <recorded-merge-base>`, where `<recorded-merge-base>` is the
-merge base recorded in the state file's `worktrees` map for this worktree — the same merge base
+merge base recorded in the change record's `worktrees` map for this worktree — the same merge base
 **Resolving a change's worktrees** and the finish-preflight verdict above both reference — **or
 `<rebased-merge-base>`, for a worktree **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`) rebased
 or whose base-moved `CLEAR` named `merge base now <sha>`**: every commit the run made on the branch — task and fixup commits alike — folds
@@ -157,7 +157,7 @@ Every route runs from the apply worktree; none touches the main checkout or any 
 
 | Route | Then |
 |-------|------|
-| **Open a pull request** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/git-boundaries.md`); open a PR via `gh` when usable for the host, else print the forge's create-PR URL and ask whether it was opened; record `prUrl`. The PR carries the code. A `prUrl` the state file already records is that PR: the push updates it, and none is opened |
+| **Open a pull request** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/git-boundaries.md`); open a PR via `gh` when usable for the host, else print the forge's create-PR URL and ask whether it was opened; record `prUrl`. The PR carries the code. A `prUrl` the change record already holds is that PR: the push updates it, and none is opened |
 | **Merge and push** | push `--force-with-lease` (**Branch backup**, `skills/flow-contracts/git-boundaries.md`), then `git -C <apply-worktree> push origin HEAD:<base>`, `HEAD` being `spectre/<name>` there — a fast-forward, since the branch already sits on `origin/<base>`: the base had not moved, or **Sync the branch onto the base** rebased it there. A rejected push means the base moved after the sync: re-resolve the base with `flow-guard resolve-base-branch`, which fetches, re-run **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`) and push both once more; a second rejection stops and reports, leaving the change at `IN_PROGRESS`. The self-review pass then runs, and run 2 continues in the same invocation |
 | **Handle it manually** | push the branch `--force-with-lease` only; say plainly what is left to do |
 
@@ -228,7 +228,7 @@ that needed conflict resolution runs the whole `## lint` and `## test` lists, an
 The scan that finds the worktrees carrying a change's branch. The preflight verdict, the unfinished-work gate, and run
 2's removal all resolve the set through this same procedure.
 
-The set of worktrees is the **keys of the state file's `worktrees` map**. When that is absent or
+The set of worktrees is the **keys of the change record's `worktrees` map**. When that is absent or
 empty, scan each affected repository:
 
 ```bash

@@ -98,7 +98,7 @@ func (c *Client) changeURL(project, name string) string {
 }
 
 // GetChange fetches the raw JSON body the store holds for project/name --
-// the same wire shape the state file contract describes, passed through
+// the same wire shape the change record contract describes, passed through
 // unmodified so the caller can write it straight to disk or stdout. On any
 // outcome other than the store answering 200 with a well-formed JSON body,
 // or 404, it returns an error wrapping ErrUnavailable or ErrNotFound. A

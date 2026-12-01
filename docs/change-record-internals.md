@@ -1,6 +1,6 @@
-# State file — internals
+# The change record — internals
 
-How the CLI and daemon behind **State file** (`skills/flow-contracts/core.md`) keep the record: the project key, the transport field and write ordering. The CLI keeps no local copy: with flowd unreachable every `flow` write exits 1 and records nothing.
+How the CLI and daemon behind **The change record** (`skills/flow-contracts/core.md`) keep the record: the project key, the transport field and write ordering. The CLI keeps no local copy: with flowd unreachable every `flow` write exits 1 and records nothing.
 
 ## The project key
 

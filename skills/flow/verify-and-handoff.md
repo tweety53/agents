@@ -33,7 +33,7 @@ to stdout. Exit 0 means the printed lines are what to carry forward into `## lin
 below (nothing printed means the project declares no `## workspace isolation` section). A non-zero
 exit is the dropped-row case (exit 1, relay the script's own lines verbatim and stop) or the
 cannot-answer case (exit 2, stop the same way) — stop **before** `## lint` and `## test`, without
-writing the state file: the driver's `STOP: prepare-workspace`.
+writing the change record: the driver's `STOP: prepare-workspace`.
 
 **Load `skills/flow-contracts/workspace-isolation.md` by section, only the one each trigger
 needs** — `grep -n` for its heading plus `sed -n` for that section, never the whole file: **The
@@ -275,7 +275,7 @@ file records a `prUrl`, a PR is already open, so this run also commits whatever 
 edited at the human gate, and pushes
 everything to the PR branch; otherwise this step commits nothing more.
 
-**Load `skills/flow-contracts/git-boundaries-commit-chain.md`** only when the state file records a
+**Load `skills/flow-contracts/git-boundaries-commit-chain.md`** only when the change record holds a
 `prUrl`.
 
 On that path only — and in this order — run
@@ -342,14 +342,13 @@ exit 2 is reported and stops the run at the state it read.
 The guard finds a
 code commit no later completed `verify` row covers unfinished, so an unrecorded inline verify stops this run too.
 
-Write the state file: `IN_PROGRESS` from `STARTED`, otherwise **the state exactly as read**.
+Write the change record: `IN_PROGRESS` from `STARTED`, otherwise **the state exactly as read**.
 `worktrees` should already carry one absolute-path key per affected worktree and its merge base,
 so this step re-reads the current record and
 confirms every resolved worktree is present rather than reconstructing the map from scratch;
 add any entry still missing (a worktree added after the last incremental write) before
 proceeding. Carry `artifactUrl` (always `null` under `/flow`), `jiraIssue` and `prUrl`
 forward verbatim, and any legacy `planningEffort` or `models` an older record holds.
-The state file lives outside the repo — never `git add` it.
 
 ```bash
 flow stage end -command '/flow' -stage flow.verify -outcome completed <name>

@@ -18,7 +18,7 @@ records.
 
 ## SKILL.md — preamble
 
-> one state file, the same three states, content reorganized by topic rather than by the old
+> one change record, the same three states, content reorganized by topic rather than by the old
 > start/do/finish boundary. This file is the router: it
 
 ## SKILL.md — Guardrails
@@ -555,7 +555,7 @@ A subagent's prompt cache lives five minutes, so a child woken later re-writes i
 
 **The `flow-<effort>` family (`agents/flow-low.md`, `agents/flow-medium.md`, `agents/flow-high.md` — three definitions, one per effort, each carrying `effort:` and no `model:`, since the Agent tool's dispatch-time `model` parameter overrides a definition's `model`) carries a `tools:` allowlist that omits `Agent`** — the NO DELEGATION paragraph is backed by a capability the dispatched agent structurally does not have, not by prompt text alone.
 
-**A dispatch whose agent dies is closed with `-outcome aborted`, reported, and not retried**: print `/flow <name>` for the operator — a re-run resumes from whatever was left (checkbox state, the state file's worktrees, findings in the store) through this file's own re-entry rules, and the operator should see the death rather than have it hidden by a second dispatch.
+**A dispatch whose agent dies is closed with `-outcome aborted`, reported, and not retried**: print `/flow <name>` for the operator — a re-run resumes from whatever was left (checkbox state, the change record's worktrees, findings in the store) through this file's own re-entry rules, and the operator should see the death rather than have it hidden by a second dispatch.
 
 ### implement.md — 1. Load context and validate the plan
 
@@ -762,7 +762,7 @@ so the dispatcher must substitute `[PRINCIPLES_PATH]` with the **absolute** path
 
 ### integrate.md — 3. Commit the staged work (reshape)
 
-Moved verbatim from the paragraph after the reshape call, where it followed "never the state file's now-stale pre-rebase value for that worktree."; the duplicate `reset --soft` sentence after it was cut, **Run 1 — the branch is not merged** (`skills/flow-contracts/finish-contract-run1.md`) being canonical for it:
+Moved verbatim from the paragraph after the reshape call, where it followed "never the change record's now-stale pre-rebase value for that worktree."; the duplicate `reset --soft` sentence after it was cut, **Run 1 — the branch is not merged** (`skills/flow-contracts/finish-contract-run1.md`) being canonical for it:
 
 This folds every commit since the merge base back into the index, uncommitted; using the
 stale value here would also collapse in the upstream commits the rebase just brought in, silently

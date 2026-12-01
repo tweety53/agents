@@ -146,7 +146,7 @@ a stage began under.
 
 ## Handoff output
 
-Every invocation re-enters from the state file and the change's own artifacts, so the
+Every invocation re-enters from the change record and the change's own artifacts, so the
 next run needs nothing this session carries — while a run started in this session re-reads all of
 it on every turn.
 
@@ -230,7 +230,7 @@ defined; the two call sites point here rather than each describing them.
 
 ### Worktree cleanup
 
-## State file
+## The change record
 
 ## Project configuration
 

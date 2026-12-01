@@ -175,7 +175,7 @@ func TestGlobalInstallPopulatesSkillDirs(t *testing.T) {
 	// always-on rule.
 	g.assertExists("flow-contracts installs into .claude/skills", filepath.Join(home, ".claude/skills/flow-contracts/SKILL.md"))
 	g.assertExists("flow-contracts installs core.md", filepath.Join(home, ".claude/skills/flow-contracts/core.md"))
-	g.assertNotContains("the managed CLAUDE.md does not inline the state-file write template",
+	g.assertNotContains("the managed CLAUDE.md does not inline the project-key derivation",
 		filepath.Join(home, ".claude/CLAUDE.md"), `PROJECT_KEY="$(basename`)
 
 	// The global rules are the one always-on rule: no core marker, so the managed block carries

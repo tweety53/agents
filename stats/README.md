@@ -1,7 +1,7 @@
 # stats
 
-The flow stats app: a PostgreSQL-backed Go service that replaces the
-per-machine JSON state file, records per-stage telemetry, and serves both the
+The flow stats app: a PostgreSQL-backed Go service that keeps each
+change's record, records per-stage telemetry, and serves both the
 live pipeline state and aggregated statistics through a browser interface.
 
 Design notes live in the source: each package's doc comment states the requirement it serves.

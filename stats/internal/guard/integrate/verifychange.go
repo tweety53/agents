@@ -116,7 +116,7 @@ func (c *ic) verify(args []string) error {
 		out, rc := c.capture(cmd)
 		if rc != 0 {
 			fmt.Fprintln(c.stdout, out)
-			return c.stopAs("prepare-workspace-failed", "prepare-workspace", fmt.Sprintf("flow-guard prepare-workspace %s exited %d — relay its lines and stop before any list runs, the state file unwritten", w, rc))
+			return c.stopAs("prepare-workspace-failed", "prepare-workspace", fmt.Sprintf("flow-guard prepare-workspace %s exited %d — relay its lines and stop before any list runs, the change record unwritten", w, rc))
 		}
 		if strings.Contains(errOut.String(), "(cache index)") && !claimed {
 			return c.stopAs("cache-index-unresolved", "cache-index", w+" declares a cache index row — claim it per **The cache index** (workspace-isolation.md), then run this driver again with --cache-index-claimed")

@@ -975,7 +975,7 @@ export async function fetchModels(params: ModelsParams, init?: RequestInit): Pro
   return getJSON<ModelsResponse>(`/api/v1/models?${qs.toString()}`, init);
 }
 
-/** PUT /api/v1/changes/{project}/{name} -- sends the whole record, per the state file contract's write rule. */
+/** PUT /api/v1/changes/{project}/{name} -- sends the whole record, per the change record contract's write rule. */
 export async function putChange(
   project: string,
   name: string,

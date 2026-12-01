@@ -387,7 +387,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
     only what this stage wrote, never a bare `git commit`: the index of a main checkout
     may carry a pre-staged foreign tree (**Branch backup**, `skills/flow-contracts/git-boundaries.md`). **Resolve the
     `regression checkout` root the same way every other declared app root in this file is
-    resolved** — from `git worktree list` in that repository, or the state file's `worktrees`
+    resolved** — from `git worktree list` in that repository, or the change record's `worktrees`
     map, per **Roots in `## apps` are main checkouts** (`skills/flow-contracts/core.md`) <!-- refs-guard:allow -->
     — never the main checkout while a worktree for it holds the change's work. A `regression
     checkout` not also declared in `## apps` has no worktree to resolve and this step commits to

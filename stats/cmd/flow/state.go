@@ -1054,7 +1054,7 @@ func validateWorktreeMergeBases(body []byte) error {
 
 // withMainCheckoutPath returns body with a "mainCheckoutPath" field added,
 // leaving every field body already carries untouched. This field is
-// transport-only: it is never part of the on-disk state file's shape (see
+// transport-only: it is never part of the change record's shape (see
 // skills/flow-contracts/core.md), which is exactly why it is
 // injected into the wire request here rather than being something the
 // caller of `state set` has to know to include.

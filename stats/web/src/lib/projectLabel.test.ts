@@ -1,5 +1,5 @@
 // projectLabel derives a project's display name from its key by stripping
-// the documented `-[0-9a-f]{8}` suffix (State file,
+// the documented `-[0-9a-f]{8}` suffix (The change record,
 // skills/flow-contracts/core.md). The whole risk is the fallback:
 // a key that does not end in that exact shape must come back unchanged,
 // since the helper's input is whatever the server put in projectKey and it

@@ -25,7 +25,7 @@ and the base-moved check performs no fetch of its own.
 
 - **Clean** (exit 0, `REBASED: <worktree> — onto <sha>`): the merge base carried forward for the
   rest of **this run** becomes that `<sha>` — `<rebased-merge-base>`, a this-run-only value
-  never written to the state file, which every later reader of this worktree's recorded merge
+  never written to the change record, which every later reader of this worktree's recorded merge
   base in this run means instead — most concretely the reshape in **Run 1 — the branch is not merged**
   (`skills/flow-contracts/finish-contract-run1.md`). Then
   proceed to the landing question. Between the two, the rebased tree runs the project's whole

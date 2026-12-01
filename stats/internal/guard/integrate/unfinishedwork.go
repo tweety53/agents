@@ -328,7 +328,7 @@ func checkUnfinishedWork(args []string, env core.Env, stdout, stderr io.Writer) 
 	// THE STORE ANCHOR (KAN-260). The change's records live under the project
 	// of the repo that ran /flow -- the repo where the plan lives -- and the
 	// project key derives from -C's git common dir
-	// (stats/internal/fallback/statefile.go's ProjectKey), so a run in a
+	// (stats/internal/fallback/projectkey.go's ProjectKey), so a run in a
 	// second repo's worktree reading -C <worktree> would query the SECOND
 	// repo's project: a false `[]` on this verdict line, and a verdict
 	// recorded where the canonical project's tools never look. Every store

@@ -33,7 +33,7 @@ Sections **1**, **2** and **4** below, `skills/flow/review-panel.md` and
 `skills/flow/verify-and-handoff.md` are **the parent's own work** — no resumed subagent runs
 `flow.implement` through `flow.verify` on its behalf; the running session does it
 itself. Every "you" in those files addresses the parent. On a fix run,
-the parent resolves the worktree from the state file's `worktrees` map and continues at
+the parent resolves the worktree from the change record's `worktrees` map and continues at
 `skills/flow/fix.md` (section **3** below) on the same session.
 
 Read the decision JSON
@@ -142,7 +142,7 @@ message and continue to the next stage.
 
 **A dispatch whose agent dies is ended `aborted` by the hook, reported, and not retried**: print
 `/flow <name>` for the operator — a re-run resumes from whatever was left (checkbox state, the
-state file's worktrees, findings in the store) through this file's own re-entry rules.
+change record's worktrees, findings in the store) through this file's own re-entry rules.
 
 ## 1. Load context and validate the plan
 
@@ -194,7 +194,7 @@ Extract the **Global constraints** verbatim from `design.md` for the reviewers.
 Resume `<project>-worktrees/<name>`, created at kickoff. Never implement on the
 default branch without explicit consent.
 
-**Persist each worktree's merge base and absolute path to the state file as soon as the worktree
+**Persist each worktree's merge base and absolute path to the change record as soon as the worktree
 exists — never defer this to the end of the run.** A run that stops, is interrupted, or is
 resumed after a context compaction anywhere between here and `flow.verify`
 (`skills/flow/verify-and-handoff.md`) must not leave the state record looking like a creating run

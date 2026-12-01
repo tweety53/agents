@@ -90,7 +90,7 @@ import (
 //
 // CONTAINMENT applies to every name concatenated into a path in this
 // function: the change name (the caller's own argument, from a
-// pull-request-editable state file), and the peer name and canonical change
+// caller's own record), and the peer name and canonical change
 // id (both read out of link.md, itself a pull-request-editable file this
 // function parses). All three are checked against
 // check-unfinished-work.sh's own allowlist — start with a letter or digit,

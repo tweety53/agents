@@ -1,7 +1,7 @@
 # The guarded commit chain
 
 Loaded by `/flow`'s integrate run 1 (**3. Commit the staged work**, `skills/flow/integrate.md`) and
-by its implement phase only when the state file records a `prUrl` (**Stage, excluding the planning
+by its implement phase only when the change record holds a `prUrl` (**Stage, excluding the planning
 paths**, `skills/flow/verify-and-handoff.md`). **Git boundaries** (`skills/flow-contracts/git-boundaries.md`)
 is canonical for every other git boundary.
 

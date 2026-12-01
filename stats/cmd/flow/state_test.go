@@ -489,7 +489,7 @@ func TestStateSetStampIsFinerThanSecondPrecision(t *testing.T) {
 
 // TestStateSetAcceptsShaAndNullMergeBases pins the two values the
 // `worktrees` map is allowed to carry. `null` is not a lenient case left
-// to be tightened later: the state file contract defines it as *no merge
+// to be tightened later: the change record contract defines it as *no merge
 // base recorded*, which is what a worktree registered before its base is
 // known carries, so a check that rejected it would refuse writes the
 // pipeline makes on purpose.
@@ -1360,7 +1360,7 @@ func TestNoteAddrUsageNamesTheDecidingVariable(t *testing.T) {
 
 // --- state dir: the one resolvable place for the state directory ---
 
-// contractProjectKey derives the project key from the state-file contract's
+// contractProjectKey derives the project key from the change-record contract's
 // own formula -- basename of the main checkout plus the first 8 hex of its
 // sha1 -- computed here from first principles, never by calling
 // fallback.ProjectKey, the function under test: a derivation that drifts

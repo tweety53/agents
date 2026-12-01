@@ -25,8 +25,8 @@ type changeHandler struct {
 }
 
 // changeDTO is the wire representation of a store.Change: the JSON shape
-// GET and PUT exchange. Field names match the state file contract's own
-// vocabulary (design.md: "changes carries the current state file field for
+// GET and PUT exchange. Field names match the change record contract's own
+// vocabulary (design.md: "changes carries the current change record field for
 // field, which is what makes the contract rewrite mechanical").
 type changeDTO struct {
 	ProjectKey     string          `json:"projectKey"`
@@ -90,7 +90,7 @@ func toDTO(c store.Change) changeDTO {
 //
 // c.Repos is deliberately left unset here: put derives it from c.Worktrees
 // via reposFromWorktrees immediately before writing, rather than trusting
-// dto.Repos. worktrees is already the state file contract's own record of
+// dto.Repos. worktrees is already the change record contract's own record of
 // every affected repository (per skills/flow-contracts/core.md,
 // "Multi-repo shape") -- a second, independently-supplied repos field on
 // the wire would be a second copy of the same fact, free to disagree with
@@ -125,7 +125,7 @@ func (dto changeDTO) toChange(projectKey, name string) (store.Change, error) {
 
 // reposFromWorktrees derives the repository set PutChange writes
 // transactionally alongside the change row (task 2.1) from worktrees --
-// the state file contract's own `{"<absolute worktree path>": "<merge
+// the change record contract's own `{"<absolute worktree path>": "<merge
 // base or null>"}` map. Each entry becomes one store.Repo, keyed by the
 // worktree path exactly as change_repos already keys a multi-repo change's
 // rows (design.md's data model; store.Change.Repos' own doc comment).
@@ -204,7 +204,7 @@ func (h *changeHandler) get(w http.ResponseWriter, r *http.Request) {
 // put serves PUT /api/v1/changes/{project}/{name}. It sends the whole
 // record to the store -- store.Change.PutChange already renders every
 // field, so a field this handler leaves at its zero value overwrites
-// whatever was stored, exactly as the state file contract's whole-object
+// whatever was stored, exactly as the change record contract's whole-object
 // write rule requires.
 //
 // A client-side timeout on this call is not knowable to the client -- the

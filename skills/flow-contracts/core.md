@@ -124,7 +124,7 @@ conventions is relayed with its guard header's hand-verification paragraph befor
 chosen; verification never rewrites the verdict. A confirmed false positive is recorded with `flow
 record verdict false-positive` and the operator's reason.
 
-## State file
+## The change record
 
 A change's record lives in flowd's store, keyed by project and change name; no command reads the
 database or a JSON file directly:

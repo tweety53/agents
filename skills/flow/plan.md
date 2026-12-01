@@ -22,7 +22,7 @@ A name already recorded at `STARTED` continues at **Resuming at `STARTED`** belo
 **Transition the issue to In Progress now** (**Jira integration**, `skills/flow-contracts/core.md`). A
 failure is one skipped-with-reason line and planning continues.
 
-**Mark `flow.plan` begun and write `STARTED`** (**State file**, `skills/flow-contracts/core.md`):
+**Mark `flow.plan` begun and write `STARTED`** (**The change record**, `skills/flow-contracts/core.md`):
 
 ```bash
 flow stage begin -command '/flow' -stage flow.plan <name>

@@ -20,7 +20,7 @@ or branch, and dispatches no fixer or reviewer: its whole output is at most thre
 findings filed through `flow self-review` (step 3), and every other finding recorded `noted`.
 
 **This is not a pipeline stage.** It takes one change name, writes no
-per-change state file, and marks no `flow stage` call.
+change record, and marks no `flow stage` call.
 
 **No flags.** The only argument is the change name.
 

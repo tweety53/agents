@@ -27,7 +27,7 @@ artifact no row accounts for is a defect in the registry; the row exists for tha
 honest `Removed by` cell is the whole of what it buys. The index is the one workspace value that is
 **not** a function of the change name — it is claimed by probing, for the reasons under
 **The cache index** (`skills/flow-contracts/workspace-isolation.md`) — and it is not written into
-the state file either. So by the time run 2 runs, nothing on the machine can say which index this
+the change record either. So by the time run 2 runs, nothing on the machine can say which index this
 change held: there is no derivation to repeat and no record to read, and a run that swept an index
 it guessed would flush another workspace's. The project's `remove` command does not touch it for the
 same reason, which
@@ -48,5 +48,5 @@ command to list or flush its stale indices; that is the project's tooling, and t
 claim it — the `Removed by` cell stays `nothing in this pipeline` either way.
 
 The terminal
-state file keeps `artifactUrl` indefinitely, so deleting the only source that could republish that
+change record keeps `artifactUrl` indefinitely, so deleting the only source that could republish that
 URL would leave it advertised and unrepublishable.
