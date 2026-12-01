@@ -109,6 +109,7 @@ file this table omits.
 | review panel | `skills/flow/slot-brief.md` | read by every panel slot | `flow-guard build-slot-prompt` |
 | review panel | `skills/flow/review-panel-optional-slots.md` | a round dispatching `mutation` | `skills/flow/review-panel.md` |
 | review panel | `skills/flow/review-panel-fix-round.md` | a round recorded a Critical or Important | `skills/flow/review-panel.md` |
+| review panel | `skills/flow/designer-brief.md` | a fix needs an undrawn state or copy and the project has a design repo | `skills/flow/review-panel-fix-round.md` |
 | verify and handoff | `skills/flow/verify-and-handoff.md` | the panel closes clean | `skills/flow/SKILL.md` |
 | verify and handoff | `skills/flow-contracts/worktree-resolution.md` | always | `skills/flow/verify-and-handoff.md` |
 | verify and handoff | `skills/flow-contracts/workspace-isolation.md` | by section, the one each trigger names | `skills/flow/verify-and-handoff.md` |

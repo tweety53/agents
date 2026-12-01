@@ -387,7 +387,9 @@ commit per worktree at the branch tip —
 `git -C <worktree> commit -m "fix(<module>): review Minors" -m "Flow-Key: flow.review-panel" -- <the changed paths>`, the scope
 naming the module the edits moved. On its return the parent pushes that commit per **Branch
 backup** (`skills/flow-contracts/git-boundaries.md`), ends the row with it as `-commit`, and
-records each finding `flow record status -change <name> -ref F<n> -status fixed`. `flow.verify`'s lint and tests,
+records each finding `flow record status -change <name> -ref F<n> -status fixed` — save one its
+report marks `undrawn:`, which takes **An undrawn state or copy is drawn first**
+(`skills/flow/review-panel-fix-round.md`). `flow.verify`'s lint and tests,
 which run after this stage, are that fix's verification.
 
 **A Minor is never deferred, and it names a defect only
