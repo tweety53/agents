@@ -51,8 +51,8 @@ this file in full first: its prompt is a stub naming this file, never these para
 >
 > `<name>` is the last path element of your `Plan:` line's change directory. At 100% pass `-score
 > 100` with the first three flags and no `-gap` or `-tag`: it is kept as a plain 100%. An estimate
-> below 90% reaches the operator's review list; one of 90% or more is stored and shown beside your
-> group only. **Whatever the number, continue** — a low estimate is never a question, never a `BLOCKED`
+> below 90% reaches the operator's review list; one of 90% or more, or one whose every gap the
+> record's judge dropped, is stored and shown beside your group only. **Whatever the number, continue** — a low estimate is never a question, never a `BLOCKED`
 > and never a reason to change the plan; a gap that is a question only the operator can settle still
 > goes through **REPORT, DON'T DECIDE**, as it would unestimated. A question your report carries names
 > only a choice **What still stops** (`skills/flow-contracts/operator-prompts-auto-resolution.md`)

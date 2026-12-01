@@ -17,8 +17,9 @@ var ErrConfidenceEstimateInvalid = errors.New("store: invalid confidence estimat
 
 var confidenceTag = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// validateConfidenceEstimate is the boundary: a score of 1-100; below 100 at least one non-blank gap and one
-// kebab-case tag, at 100 neither (it has nothing to close); a
+// validateConfidenceEstimate is the boundary: a score of 1-100; below 100 non-blank gaps and kebab-case tags,
+// both or neither (neither when the gap judge of `flow confidence record` dropped every gap), at 100 neither (it
+// has nothing to close); a
 // plan row with a disposition and no task, an implement row with a task and
 // no disposition.
 func validateConfidenceEstimate(e records.ConfidenceEstimate) error {
@@ -34,16 +35,13 @@ func validateConfidenceEstimate(e records.ConfidenceEstimate) error {
 	if e.Score == 100 && (len(e.Gaps) > 0 || len(e.Tags) > 0) {
 		return bad("a 100%% estimate carries no gap and no tag")
 	}
-	if e.Score < 100 && len(e.Gaps) == 0 {
-		return bad("at least one gap is required")
+	if (len(e.Gaps) == 0) != (len(e.Tags) == 0) {
+		return bad("gaps and tags come together: %d gaps, %d tags", len(e.Gaps), len(e.Tags))
 	}
 	for _, g := range e.Gaps {
 		if strings.TrimSpace(g) == "" {
 			return bad("a gap is blank")
 		}
-	}
-	if e.Score < 100 && len(e.Tags) == 0 {
-		return bad("at least one tag is required")
 	}
 	for _, t := range e.Tags {
 		if !confidenceTag.MatchString(t) {
@@ -154,9 +152,9 @@ type ConfidencePage struct {
 	ToReview, Approved, Declined int
 }
 
-// lowEnough is which estimates reach To review: every plan estimate below 100%, an implement one only below 90%.
-// The rest stay stored, shown on the run page and kept under Approved and Declined as before.
-const lowEnough = `(stage = 'plan' OR score < 90)`
+// lowEnough is which estimates reach To review: one with a gap left, every plan estimate below 100%, an implement
+// one only below 90%. The rest stay stored, shown on the run page and kept under Approved and Declined as before.
+const lowEnough = `(cardinality(gaps) > 0 AND (stage = 'plan' OR score < 90))`
 
 // ConfidenceEstimatesPage reads one page of the estimates across all
 // projects carrying the review status, newest first. Only limit rows are read.

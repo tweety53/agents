@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
+	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/plans"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -29,7 +31,11 @@ Files one confidence estimate (KAN-1130): how confident the caller is, 1-100,
 that the plan is executed as written, each -gap in full. A gap names a missing
 pipeline capability, never a particular thing: a frame, a row, a plan line, a
 file of the change is fixed in the task or asked, never filed
-(skills/flow-contracts/pipeline.md). Only a finished group is estimated: one
+(skills/flow-contracts/pipeline.md). Before filing, a cheap model (the pair-judge
+role's pair) judges each -gap against that rule: a gap it drops is printed,
+"dropped gap: <gap> — <reason>", and not filed; an estimate with no gap left is
+kept with its score and no gap or tag, outside the review list. A judge that
+cannot answer admits every gap, with a warning. Only a finished group is estimated: one
 with a guard exiting non-zero, a flagged measure row, or a BLOCKED or PARTIAL
 report files nothing. -stage plan takes -disposition: raised when the operator had
 the gaps closed, later when they were deferred. -stage implement takes -task,
@@ -102,6 +108,16 @@ func runConfidence(ctx context.Context, args []string, getenv func(string) strin
 		if code >= 0 {
 			return code
 		}
+		if in.Score < 100 && (len(in.Gaps) == 0 || len(in.Tags) == 0) {
+			fmt.Fprint(stderr, "flow: confidence estimate refused: below 100 it takes at least one -gap and one -tag\n")
+			return 2
+		}
+		if len(in.Gaps) > 0 {
+			in.Gaps = admittedGaps(core.Env{Getenv: getenv, Dir: f.dir}, in.Gaps, stdout, stderr)
+			if len(in.Gaps) == 0 {
+				in.Tags = nil
+			}
+		}
 		projectKey = changeProject(ctx, f.addr, f.timeout, f.change, projectKey)
 		_, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.ConfidenceEstimate, error) {
 			return cl.RecordConfidenceEstimate(ctx, projectKey, f.change, in)
@@ -121,4 +137,23 @@ func runConfidence(ctx context.Context, args []string, getenv func(string) strin
 		fmt.Fprint(stderr, confidenceUsage)
 		return 2
 	}
+}
+
+// admittedGaps is the gaps the gap judge keeps, each dropped one printed with the judge's reason; a judge that
+// cannot answer admits them all, with a warning, so filing never blocks a run.
+func admittedGaps(env core.Env, gaps []string, stdout, stderr io.Writer) []string {
+	verdicts, cause := plans.JudgeGaps(env, gaps)
+	if verdicts == nil {
+		fmt.Fprintf(stderr, "⚠ flow: confidence gaps not judged, every gap admitted — %s\n", cause)
+		return gaps
+	}
+	var kept []string
+	for i, v := range verdicts {
+		if v.Keep {
+			kept = append(kept, gaps[i])
+			continue
+		}
+		fmt.Fprintf(stdout, "dropped gap: %s — %s\n", gaps[i], v.Reason)
+	}
+	return kept
 }

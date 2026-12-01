@@ -273,7 +273,10 @@ whoever turns a task group green (**CONFIDENCE ONCE GREEN**, `skills/flow/implem
 process step the pipeline or its tooling lacks, whose presence would move the score to 100 for any
 change ("no guard compares the capture against the frame"). A gap about one particular thing of the
 change at hand — a frame, a row, a plan line, a file, a fixture — is never filed: it is asked to the
-operator at the plan gate, or fixed in the task.
+operator at the plan gate, or fixed in the task. `flow confidence record` holds every `-gap` to this
+rule before filing: the `pair-judge` role's pair judges each one, a gap it drops is printed with its
+reason and not filed, and an estimate with no gap left is kept with its score, outside the review
+list. A judge that cannot answer admits every gap, with a warning, so filing never blocks a run.
 
 ## Wrong state for this command
 

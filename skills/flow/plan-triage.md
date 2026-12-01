@@ -31,11 +31,13 @@ then files the estimate with `-disposition raised`.
 a printed tag that fits it, and write a new lowercase kebab-case tag only when none does — a tag
 names the kind of gap (`unchecked-premise`, `missing-fixture`), never the change. Which gaps are
 filed is **A gap names a missing capability, never a particular thing**
-(`skills/flow-contracts/pipeline.md`). Then, once:
+(`skills/flow-contracts/pipeline.md`): a `gaps` entry is a finding about this plan, already fixed,
+so it is never copied in verbatim — the `-gap` names the capability whose absence let it through.
+Then, once:
 
 ```bash
 flow confidence record -change <name> -stage plan -score <score> -disposition raised \
-  -gap '<one entry of gaps, verbatim>' [-gap …] -tag <tag> [-tag …]
+  -gap '<the missing capability, in full>' [-gap …] -tag <tag> [-tag …]
 ```
 
 `<score>` is `confidence.json`'s, the cold reader's number: it is never re-estimated after the

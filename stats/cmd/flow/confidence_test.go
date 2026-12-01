@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,14 +16,84 @@ import (
 
 // confidenceRun drives `flow confidence <args>` against a daemon answering
 // with handler and returns the exit code and both streams.
+// The gap judge is absent, so every gap is admitted with a warning.
 func confidenceRun(t *testing.T, handler http.HandlerFunc, args ...string) (int, string, string) {
 	t.Helper()
+	return confidenceRunJudged(t, "", handler, args...)
+}
+
+// confidenceRunJudged is confidenceRun with a gap judge printing answer, the model's result text, and the
+// pair-judge role on sonnet/flow-low; an empty answer is a judge that cannot run.
+func confidenceRunJudged(t *testing.T, answer string, handler http.HandlerFunc, args ...string) (int, string, string) {
+	t.Helper()
+	bin := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("flow", `[ "$1 $2" = "policy get" ] && { printf '%s\n' '{"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}}'; exit 0; }`+"\nexit 1\n")
+	env := newTestEnv(t)
+	env["PATH"] = bin + string(os.PathListSeparator) + os.Getenv("PATH")
+	env["FLOW_PAIR_JUDGE_CMD"] = filepath.Join(bin, "absent")
+	if answer != "" {
+		res, _ := json.Marshal(map[string]string{"result": answer})
+		write("judge", "printf '%s ' \"$@\" > "+filepath.Join(bin, "argv")+"\ncat > "+filepath.Join(bin, "stdin")+"\nprintf '%s' '"+string(res)+"'\n")
+		env["FLOW_PAIR_JUDGE_CMD"] = filepath.Join(bin, "judge")
+	}
 	srv := httptest.NewServer(genuineDaemon(handler))
 	t.Cleanup(srv.Close)
 	var stdout, stderr strings.Builder
 	argv := append([]string{"confidence", args[0], "-addr", srv.URL, "-timeout", "500ms"}, args[1:]...)
-	code := run(context.Background(), argv, newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), argv, env.get, strings.NewReader(""), &stdout, &stderr)
+	if answer != "" {
+		for _, f := range []string{"argv", "stdin"} {
+			b, _ := os.ReadFile(filepath.Join(bin, f))
+			stderr.WriteString("\njudge " + f + ": " + string(b))
+		}
+	}
 	return code, stdout.String(), stderr.String()
+}
+
+// TestConfidenceRecordFilesOnlyAdmittedGaps: the pair-judge role's pair judges every -gap; a dropped gap is
+// printed with its reason and not filed, a kept one is filed with the tags; with every gap dropped the score is
+// filed with no gap and no tag; a judge that cannot run admits every gap, with a warning.
+func TestConfidenceRecordFilesOnlyAdmittedGaps(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	args := []string{"record", "-C", repo, "-change", "kan-1", "-stage", "implement", "-task", "2", "-score", "70",
+		"-gap", "no guard checks a capture is fresh", "-gap", "NS9 row 4 is 3px low", "-tag", "capture-freshness"}
+	cases := []struct {
+		name, answer, gaps, tags, stdout, stderr string
+	}{
+		{"one kept", `{"verdicts":[{"keep":true,"reason":"a missing guard"},{"keep":false,"reason":"one frame row"}]}`,
+			"no guard checks a capture is fresh", "capture-freshness", "dropped gap: NS9 row 4 is 3px low — one frame row\n", "--model sonnet --effort low"},
+		{"all dropped", `{"verdicts":[{"keep":false,"reason":"r1"},{"keep":false,"reason":"r2"}]}`,
+			"", "", "dropped gap: no guard checks a capture is fresh — r1\ndropped gap: NS9 row 4 is 3px low — r2\n", `judge stdin: ["no guard checks a capture is fresh","NS9 row 4 is 3px low"]`},
+		{"wrong count", `{"verdicts":[{"keep":false,"reason":"r1"}]}`,
+			"no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted — the answer holds 1 verdicts for 2 gaps"},
+		{"no judge", "", "no guard checks a capture is fresh|NS9 row 4 is 3px low", "capture-freshness", "", "every gap admitted"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var got records.ConfidenceEstimate
+			code, stdout, stderr := confidenceRunJudged(t, c.answer, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/api/v1/confidence/") {
+					b, _ := io.ReadAll(r.Body)
+					_ = json.Unmarshal(b, &got)
+				}
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":1}`))
+			}, args...)
+			if code != 0 || got.Score != 70 || strings.Join(got.Gaps, "|") != c.gaps || strings.Join(got.Tags, "|") != c.tags {
+				t.Errorf("exit %d, filed %+v — want gaps %q, tags %q", code, got, c.gaps, c.tags)
+			}
+			if stdout != c.stdout || !strings.Contains(stderr, c.stderr) {
+				t.Errorf("stdout %q stderr %q — want stdout %q, stderr holding %q", stdout, stderr, c.stdout, c.stderr)
+			}
+		})
+	}
 }
 
 // TestConfidenceRecordPostsTheEstimate: every flag reaches the store's route
@@ -81,6 +153,11 @@ func TestConfidenceRecordExits(t *testing.T) {
 	}
 	if code, _, _ := confidenceRun(t, answer(http.StatusCreated), "record", "-C", repo, "-stage", "plan", "-score", "70"); code != 2 {
 		t.Errorf("no -change: exit %d, want 2", code)
+	}
+	calls = 0
+	if code, _, stderr := confidenceRun(t, answer(http.StatusCreated), "record", "-C", repo, "-change", "kan-1", "-stage", "plan",
+		"-disposition", "later", "-tag", "t", "-score", "70"); code != 2 || calls != 0 || !strings.Contains(stderr, "at least one -gap") {
+		t.Errorf("below 100, no -gap: exit %d, %d calls, stderr %q — want exit 2 and nothing sent", code, calls, stderr)
 	}
 }
 

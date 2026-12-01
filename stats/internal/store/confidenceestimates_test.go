@@ -142,9 +142,9 @@ func TestConfidenceEstimateRefusals(t *testing.T) {
 		"score 101":                func(e *records.ConfidenceEstimate) { e.Score = 101 },
 		"100 with a gap":           func(e *records.ConfidenceEstimate) { e.Score = 100 },
 		"score 0":                  func(e *records.ConfidenceEstimate) { e.Score = 0 },
-		"no gap":                   func(e *records.ConfidenceEstimate) { e.Gaps = nil },
+		"a tag and no gap":         func(e *records.ConfidenceEstimate) { e.Gaps = nil },
 		"blank gap":                func(e *records.ConfidenceEstimate) { e.Gaps = []string{" "} },
-		"no tag":                   func(e *records.ConfidenceEstimate) { e.Tags = nil },
+		"a gap and no tag":         func(e *records.ConfidenceEstimate) { e.Tags = nil },
 		"tag not kebab":            func(e *records.ConfidenceEstimate) { e.Tags = []string{"Missing Fixture"} },
 		"unknown stage":            func(e *records.ConfidenceEstimate) { e.Stage = "review" },
 		"implement without task":   func(e *records.ConfidenceEstimate) { e.Task = "" },
@@ -206,6 +206,35 @@ func TestConfidenceHundredIsKeptOutsideTheReviewList(t *testing.T) {
 	}
 	got, err := st.ConfidenceEstimatesForChange(ctx, projectKey, "kan-100")
 	if err != nil || len(got) != 1 || got[0].Score != 100 || len(got[0].Gaps) != 0 {
+		t.Fatalf("for change: %+v, %v", got, err)
+	}
+	after, err := st.ConfidenceEstimatesPage(ctx, "to-review", 100, 0)
+	if err != nil || after.ToReview != before.ToReview || after.Total != before.Total {
+		t.Errorf("the review list changed: before %+v after %+v (%v)", before.ToReview, after.ToReview, err)
+	}
+}
+
+// TestConfidenceGaplessEstimateIsKeptOutsideTheReviewList: an estimate below 100% whose every gap the gap judge
+// dropped — no gap and no tag — is stored with its score and read back for its change, and no review list or
+// count holds it.
+func TestConfidenceGaplessEstimateIsKeptOutsideTheReviewList(t *testing.T) {
+	t.Parallel()
+	st, _, projectKey := newHazardStore(t)
+	ctx := context.Background()
+	before, err := st.ConfidenceEstimatesPage(ctx, "to-review", 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []records.ConfidenceEstimate{
+		{Change: "kan-judged", Stage: "plan", Score: 60, Disposition: "later"},
+		{Change: "kan-judged", Stage: "implement", Task: "2", Score: 70},
+	} {
+		if _, err := st.RecordConfidenceEstimate(ctx, projectKey, e); err != nil {
+			t.Fatalf("a gapless %s estimate: %v", e.Stage, err)
+		}
+	}
+	got, err := st.ConfidenceEstimatesForChange(ctx, projectKey, "kan-judged")
+	if err != nil || len(got) != 2 || got[0].Score != 60 || got[1].Score != 70 {
 		t.Fatalf("for change: %+v, %v", got, err)
 	}
 	after, err := st.ConfidenceEstimatesPage(ctx, "to-review", 100, 0)
