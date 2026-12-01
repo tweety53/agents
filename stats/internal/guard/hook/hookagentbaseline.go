@@ -392,7 +392,7 @@ func (e *eab) rowKey(roleID string) string {
 // beginRow is the begin argv to write once every deny check has passed, or a deny reason when a
 // judged role's dispatch has no saved pair-judge pick, no pair the decision names for it (DecidedPair,
 // plancheck.go) and its role more than one base pair, or
-// neither: a row already open, a dispatch with no key or no mapped role, or an unanswered store.
+// neither: a row already open (bar one lacking only its pick), a dispatch with no key or no mapped role, or an unanswered store.
 func (e *eab) beginRow() (args []string, id, reason string) {
 	if eabLoopKeyLine.MatchString(e.prompt) || e.loopWord() != "" {
 		return nil, "", ""
@@ -441,11 +441,22 @@ func (e *eab) beginRow() (args []string, id, reason string) {
 	if json.Unmarshal(out, &rows) != nil || rows == nil {
 		return nil, "", ""
 	}
+	// A row begun by hand before the launch carries no pick: the begin is re-sent over it, under
+	// the same token, only to add one -- never a second row, never a deny.
+	open := false
 	for _, r := range rows {
 		if m, ok := r.(map[string]any); ok && !isTruthy(m["outcome"]) && m["key"] == key {
-			return nil, "", ""
+			if isTruthy(m["pairPick"]) || m["sessionToken"] != token {
+				return nil, "", ""
+			}
+			open = true
 		}
 	}
+	defer func() {
+		if open && (reason != "" || !slices.Contains(args, "-pair-pick")) {
+			args, id, reason = nil, "", ""
+		}
+	}()
 	effort := e.in["effort"]
 	if m := eabFlowEffort.FindStringSubmatch(strOr(e.in["subagent_type"], "")); m != nil {
 		effort = m[1]

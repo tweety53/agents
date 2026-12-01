@@ -232,3 +232,55 @@ func TestEnforceAgentBaselineTakesAStoreStageRunAsAFlowSession(t *testing.T) {
 		}
 	}
 }
+
+// A row begun by hand before the launch carries no pick; the hook re-sends the begin under the
+// same token to add the saved one, and leaves any other open row alone.
+func TestEnforceAgentBaselineAddsThePickToAHandBegunRow(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"stageRuns":[{"changeName":"c1","sessionToken":"mf-t2"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
+	real, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picks := filepath.Join(real+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge")
+	if err := os.MkdirAll(picks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		row, pick string
+		begin     bool
+	}{
+		"hand-begun":     {`"sessionToken":"cc-s1-main"`, "opus low judge why\n", true},
+		"no saved pick":  {`"sessionToken":"cc-s1-main"`, "", false},
+		"already picked": {`"sessionToken":"cc-s1-main","pairPick":"judge: why"`, "opus low judge why\n", false},
+		"another token":  {`"sessionToken":"other"`, "opus low judge why\n", false},
+	} {
+		bin := filepath.Join(t.TempDir(), "flow")
+		guardtest.WriteExec(t, bin, "#!/usr/bin/env bash\necho '[{\"key\":\"task-1-implementer\","+c.row+"}]'\n")
+		if err := os.WriteFile(filepath.Join(picks, "task-1-implementer.pick"), []byte(c.pick), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env := core.Env{Getenv: func(k string) string {
+			switch k {
+			case "FLOW_ADDR":
+				return srv.URL
+			case "PATH":
+				return filepath.Dir(bin) + ":" + os.Getenv("PATH")
+			}
+			return ""
+		}, Dir: tmp}
+		yes := true
+		e := &eab{env: env, payload: map[string]any{"cwd": repo, "session_id": "s1"}, sessionID: "s1", cwd: repo, typ: "flow-low",
+			session: &yes, run: &yes, in: map[string]any{"model": "opus"}, prompt: "Role: implementer\nKey: task-1-implementer\n"}
+		args, _, reason := e.beginRow()
+		if got := slices.Contains(args, "-pair-pick"); reason != "" || got != c.begin || (!c.begin && args != nil) {
+			t.Errorf("%s: begin %q (deny %q), want begin %v", name, args, reason, c.begin)
+		}
+	}
+}
