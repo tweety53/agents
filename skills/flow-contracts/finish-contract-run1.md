@@ -62,7 +62,7 @@ repository's switch never waits on another's question. On any other `DRIFT-BRANC
 `STOP: main-checkout`, leaving the change where its state has it with nothing staged, committed,
 pushed, reset or stashed by the run; the operator commits, stashes or resets the residue
 themselves and re-runs. The relay includes the guard's own hand-verification procedure per
-**Hand-verifying a guard verdict** (`skills/flow-contracts/pipeline.md`). **An exit 2 with no
+**Hand-verifying a guard verdict** (`skills/flow-contracts/core.md`). **An exit 2 with no
 verdict** — a checkout whose branch, default branch or status cannot be read — stops the
 same way, an inability never reading as `DRIFT-CLEAN`. A checkout clean but behind its default
 branch is ordinary not-pulled state and never a finding here; run 2's refresh step owns
@@ -80,7 +80,7 @@ worktree. Run it once per worktree in the set found by **Resolving a change's wo
 never a raw read of the state file's `worktrees` map, for the same reason the preflight verdict
 above does not read it raw. Pass `[canonical-worktree]` on every call in the run: the one member of
 the resolved set whose own change directory (**A change's directory**,
-`skills/flow-contracts/pipeline.md`) holds `tasks.md`.
+`skills/flow-contracts/core.md`) holds `tasks.md`.
 Pass every worktree of the resolved set as `<worktree>=<merge-base>`, its merge base `git -C <worktree> merge-base HEAD origin/<base>`, on every call.
 A call passing none gets its own worktree's range derived the same way, from the base
 `flow-guard resolve-base-branch` names; the guard's header (`flow-guard check-unfinished-work`)
@@ -103,7 +103,7 @@ the three verdicts and the exit contract being the header's of `stats/internal/g
 rather than a copy of them here; `<base-ref>` is composed as `origin/$BASE`, exactly as
 above, and `<recorded-merge-base>` is the merge base recorded in the state file's `worktrees` map
 for that worktree. A `MOVED` verdict is relayed with the guard's hand-verification procedure
-alongside it, per **Hand-verifying a guard verdict** (`skills/flow-contracts/pipeline.md`). Every
+alongside it, per **Hand-verifying a guard verdict** (`skills/flow-contracts/core.md`). Every
 worktree's verdict is reported, and none is prompted: a `MOVED` verdict, overlapping or not, is
 what **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`) consumes, after the
 unfinished-work gate. A `REFUSE`, an exit 2, or a resolved set that comes back empty stops and
@@ -183,16 +183,16 @@ and its `git log --stat` lines leave out every `*.png` path. A source that is ab
 `skipped: <source> (absent)` inside the bundle, never fatal.
 The session writes that document to `<sr-dir>/bundle.md` (**2. Read the bundle and run the seven angles**, `skills/flow-self-review/SKILL.md`), never printing it — it is never committed.
 
-Over that bundle the session runs steps 2–5 of `/flow-self-review`
-(`skills/flow-self-review/SKILL.md`), canonical for the seven angles, the fix and its
-dispatch pairs, where the fixes land (always the `self-review-<name>` loop branch, landed by `flow-guard pipeline-fix land`, never onto the change's branch), the filing and the store rows — on every route, before cleanup removes the worktrees.
+Over that bundle the session runs steps 2–4 of `/flow-self-review`
+(`skills/flow-self-review/SKILL.md`), canonical for the seven angles, the filing of at most three high-impact findings and the store
+rows — the pass is read-only and fixes nothing — on every route, before cleanup removes the worktrees.
 No report is written: the findings live in flowd. The session then ends the stage with
 `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`; `cleanup` checks that row
 (`flow stage completed -C <main> -stage flow.self-review <name>`) and stops at
-`STOP: self-review-report` until it holds. The run's final report names the branch and shas.
+`STOP: self-review-report` until it holds. The run's final report names the findings filed.
 
 A completed `flow.self-review` stage skips the pass on a re-run, so no finding is recorded or
-offered twice. So does a completed `self-review-<name>-pass` row while the loop branch `self-review-<name>` exists, the re-run resuming the fix from `<sr-dir>/findings.md` (step 2 of `/flow-self-review`).
+offered twice. So does a completed `self-review-<name>-pass` row, the re-run resuming the filing from `<sr-dir>/findings.md` (step 2 of `/flow-self-review`).
 A pass covers what the bundle holds and nothing beyond it.
 
 **Resolve the base branch; never assume it, and never derive it from the current branch.**
@@ -242,7 +242,7 @@ an older run can sit anywhere, so the set is read, never composed.
 
 **Here, a resolved set that is still empty means the map was absent or empty *and* the scan found no
 worktree on the change's branch in any affected repository.** Per **Resolving a change's worktrees**
-(`skills/flow-contracts/worktree-resolution.md`), that is a state the pipeline cannot explain: stop and
+(`skills/flow-contracts/core.md`), that is a state the pipeline cannot explain: stop and
 report it to the operator, exactly as a `REFUSE`
 verdict would, rather than letting a zero-iteration loop read as "every worktree returned `RUN2`" or
 "`CLEAR` from every worktree." This applies wherever this procedure is used — the preflight verdict,

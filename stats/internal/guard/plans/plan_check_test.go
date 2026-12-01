@@ -260,7 +260,8 @@ func TestPlanCheckNamesTheFallbackPart(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDigest: the model is shown design.md, the rubric and the visual declaration.
+// TestPlanCheckDigest: the model is shown design.md and the visual declaration; the checks live
+// in the one system prompt, so no rubric rides in the digest.
 func TestPlanCheckDigest(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
@@ -269,19 +270,23 @@ func TestPlanCheckDigest(t *testing.T) {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	got := stub.stdin(t)
-	for _, want := range []string{"## design.md\n\n", "## plan-review-rubric.md\n\n", "`## visual verification`: yes\n"} {
+	for _, want := range []string{"## design.md\n\n", "`## visual verification`: yes\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "plan-review-rubric.md\n\nnone") || strings.Contains(got, "## design.md\n\nnone") {
-		t.Errorf("digest carries a missing file:\n%s", got)
+	if strings.Contains(got, "plan-review-rubric") || strings.Contains(got, "## design.md\n\nnone") {
+		t.Errorf("digest carries a rubric or a missing file:\n%s", got)
+	}
+	a := stub.argv(t)
+	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## The checks") {
+		t.Errorf("full mode did not use the merged plan-check prompt: %q", a)
 	}
 }
 
-// TestPlanCheckDigestKeepsTheRubricOnAnOversizedPlan: a design.md past the digest cap truncates the
-// artifacts' tail, never the rubric or the visual declaration.
-func TestPlanCheckDigestKeepsTheRubricOnAnOversizedPlan(t *testing.T) {
+// TestPlanCheckDigestKeepsTheDeclarationOnAnOversizedPlan: a design.md past the digest cap truncates
+// the artifacts' tail, never the visual declaration.
+func TestPlanCheckDigestKeepsTheDeclarationOnAnOversizedPlan(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
 	guardtest.WriteFile(t, args[1]+"/design.md", strings.Repeat("x", pjDigestCap+10))
@@ -290,7 +295,7 @@ func TestPlanCheckDigestKeepsTheRubricOnAnOversizedPlan(t *testing.T) {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	got := stub.stdin(t)
-	for _, want := range []string{"## plan-review-rubric.md\n\n", "`## visual verification`: yes\n", pjTruncated} {
+	for _, want := range []string{"`## visual verification`: yes\n", pjTruncated} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q", want)
 		}

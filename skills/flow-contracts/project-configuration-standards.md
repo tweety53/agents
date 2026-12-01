@@ -1,6 +1,6 @@
 # Project configuration — standards
 
-The `## standards` section of **Project configuration** (`skills/flow-contracts/project-configuration.md`).
+The `## standards` section of **Project configuration** (`skills/flow-contracts/core.md`).
 
 **How a `## standards` entry resolves to a file.** Every entry in the `## standards` section is
 one of three forms, and there is no fourth. **"Bare" is mechanical throughout: the entry contains
@@ -8,7 +8,7 @@ no `/`** — see the containment rule below, which every form must pass.
 
 | Entry form | Resolves to |
 |-----------|-------------|
-| **Bare `*.mdc` filename** (`kotlin-backend-development-standard.mdc`) | `<agents repo>/rules/<name>` — the shared, opt-in rule library. `<agents repo>` is defined, and the two steps that resolve it are stated, under **Where the agents repository is** (`skills/flow-contracts/project-configuration.md`). |
+| **Bare `*.mdc` filename** (`kotlin-backend-development-standard.mdc`) | `<agents repo>/rules/<name>` — the shared, opt-in rule library. `<agents repo>` is defined, and the two steps that resolve it are stated, under **Where the agents repository is** (`skills/flow-contracts/core.md`). |
 | **Any other bare filename, e.g. `<project>/CLAUDE.md` or `CONTRIBUTING.md`** | The **project's own** file: `<project>/<name>`, where the project root is the apply worktree when one exists, otherwise the main checkout. |
 | **Path** (repo-relative like `<project>/docs/standards/api.md`, or absolute) | Used as-is, subject to the containment rule below; a repo-relative path resolves against the apply worktree when one exists, otherwise the main checkout. |
 

@@ -134,7 +134,7 @@ func TestPruneCandidatesNeverLoaded(t *testing.T) {
 	if r.Rc != 0 {
 		t.Fatalf("rc = %d, want 0; out:\n%s", r.Rc, r.Out)
 	}
-	want := "never-loaded skills/flow/fix.md conditional: fix run, cross-repo, sdd, live check, fix round, optional slots, isolation, pipeline defects, progress, UI\n" +
+	want := "never-loaded skills/flow/fix.md conditional: fix run, cross-repo, sdd, live check, fix round, optional slots, isolation, UI\n" +
 		"never-loaded skills/flow/zeta.md\n"
 	if !strings.HasSuffix(r.Stdout, want) || strings.Contains(r.Stdout, "SKILL.md") || strings.Contains(r.Stdout, "run.go") {
 		t.Errorf("stdout:\n%s\nwant suffix:\n%s", r.Stdout, want)

@@ -20,7 +20,7 @@ import (
 
 // workspace creates and removes this repository's per-workspace database,
 // the `create`/`remove` pair named in .flow/project.md's `## workspace
-// isolation` section per skills/flow-contracts/project-configuration.md
+// isolation` section per skills/flow-contracts/core.md
 // (canonical for what each command runs).
 //
 // Usage:

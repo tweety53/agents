@@ -25,14 +25,14 @@ nothing checks it:
 
 | Appendix | Holds the reasoning behind |
 |----------|----------------------------|
-| [pipeline.md](pipeline.md) | [pipeline.md](../../../skills/flow-contracts/pipeline.md) |
+| [pipeline.md](pipeline.md) | [pipeline.md](../../../skills/flow-contracts/core.md) |
 | [git-boundaries.md](git-boundaries.md) | [git-boundaries.md](../../../skills/flow-contracts/git-boundaries.md) |
 | [model-policy.md](model-policy.md) | [model-policy.md](../../../skills/flow-contracts/model-policy.md) |
 | [artifacts-registry.md](artifacts-registry.md) | [artifacts-registry.md](../../../skills/flow-contracts/artifacts-registry.md) |
 | [session-records.md](session-records.md) | [session-records.md](../../../skills/flow-contracts/session-records.md) |
-| [worktree-resolution.md](worktree-resolution.md) | [worktree-resolution.md](../../../skills/flow-contracts/worktree-resolution.md) |
-| [jira-integration.md](jira-integration.md) | [jira-integration.md](../../../skills/flow-contracts/jira-integration.md) |
-| [project-configuration.md](project-configuration.md) | [project-configuration.md](../../../skills/flow-contracts/project-configuration.md) |
+| [worktree-resolution.md](worktree-resolution.md) | [worktree-resolution.md](../../../skills/flow-contracts/core.md) |
+| [jira-integration.md](jira-integration.md) | [jira-integration.md](../../../skills/flow-contracts/core.md) |
+| [project-configuration.md](project-configuration.md) | [project-configuration.md](../../../skills/flow-contracts/core.md) |
 | [workspace-isolation.md](workspace-isolation.md) | [workspace-isolation.md](../../../skills/flow-contracts/workspace-isolation.md) |
 
 They exist for whoever *edits* a contract — the

@@ -22,7 +22,7 @@ import (
 // scripts/pipeline-fix.sh shim (KAN-1058).
 //
 // flow-guard pipeline-fix — the fixed mechanics of a pipeline-fix or self-review fix
-// loop (skills/flow-contracts/pipeline.md **Pipeline defects found mid-run**,
+// loop (skills/flow-contracts/core.md **Pipeline defects found mid-run**,
 // skills/flow-self-review/SKILL.md step 3), run by the parent, so no step is
 // retyped or skipped. The loop is its own change in this repository's flowd
 // project, named after its branch — pipeline-fix-<name>-<k> or
@@ -92,7 +92,7 @@ import (
 // Go, in flow-guard (stats/internal/guard/pipelinefix.go).
 
 // pipeline-fix: the fixed mechanics of a pipeline-fix or self-review fix
-// loop (skills/flow-contracts/pipeline.md **Pipeline defects found
+// loop (skills/flow-contracts/core.md **Pipeline defects found
 // mid-run**), so no step is retyped or skipped. The comment above is the contract.
 func init() {
 	core.Registry["pipeline-fix"] = pipelineFix
@@ -158,7 +158,7 @@ func pipelineFix(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 2
 }
 
-// pfState writes the loop change's state record (skills/flow-contracts/state-file.md).
+// pfState writes the loop change's state record (skills/flow-contracts/core.md).
 func pfState(env core.Env, dir, change string, rec map[string]any) (int, string) {
 	flow, ok := core.LookPath(env, "flow")
 	if !ok {

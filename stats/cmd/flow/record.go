@@ -31,7 +31,7 @@ import (
 
 // recordRoles is the closed set of roles a dispatch row may record --
 // design.md's own `implementer · reviewer · panel-fix · red-partner ·
-// planner · conductor · verifier`. brainstorm.md's sections B-D and
+// planner · conductor · verifier`. plan.md's design, artifacts and plan steps and
 // flow.document-fix, which design.md's planner-role once dispatched, are the
 // parent's own inline work now. Conductor is the
 // subagent `/flow` dispatches to run skills/flow/implement.md,

@@ -387,7 +387,7 @@ func (s *Store) ListChanges(ctx context.Context, projectKey string) ([]Change, e
 }
 
 // FindChangesByName returns every project's record named name. Records are
-// keyed by project and name together (state-file.md), so one name may
+// keyed by project and name together (skills/flow-contracts/core.md), so one name may
 // legitimately match more than one project's row and the answer is every
 // matching row, never one -- a caller that cannot tolerate ambiguity
 // refuses on a multi-record answer rather than picking one. Like
@@ -410,7 +410,7 @@ func (s *Store) FindChangesByName(ctx context.Context, name string) ([]Change, e
 // (valid both as a Go regexp and as a PostgreSQL regexp_replace pattern),
 // that matches the trailing "-" plus exactly eight lowercase hexadecimal
 // characters a project key carries to disambiguate two same-named
-// checkouts (State file, skills/flow-contracts/state-file.md).
+// checkouts (State file, skills/flow-contracts/core.md).
 //
 // This package's own SQL (below) and internal/api/stats.go's
 // looksLikeProjectKey both build their pattern from this one constant

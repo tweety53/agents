@@ -39,9 +39,9 @@ Binds the fix implementer beside **The fix implementer's brief** (`skills/flow/f
 
 **A defect whose root cause is a shared source — a style, a token, a component other screens draw
 too, the data every spec renders such as a UI-test seed or fixture — is fixed at that source, whatever else the fix moves.** A shared-source fix is never offered as "a separate change"
-(**Fewest operator actions**, `skills/flow-contracts/pipeline.md`). A shared source's shipped look departing
+(**Fewest operator actions**, `skills/flow-contracts/core.md`). A shared source's shipped look departing
 from one feature's frames is not such a defect (**A departure from the mockup**,
-`skills/flow-contracts/operator-prompts-auto-resolution.md`).
+`skills/flow-contracts/core.md`).
 
 The fix never patches the
 changed screen alone to spare the others, and its steps carry two more.
@@ -101,12 +101,12 @@ and its cause from the closed set — drafted with `flow-guard draft-departures 
 never a hand-written script or a hand-widened span (**The `mockups` sidecar**,
 `skills/flow-contracts/project-configuration-visual.md`) is committed with the round, so the next
 `measure` sets it aside — with a `design repo`, once the designer accepts that line (**Departure
-sign-off**, `skills/flow/designer-brief.md`), dispatched on its `departure-unjudged:` line before
+sign-off**, `skills/flow/visual-verify.md`), dispatched on its `departure-unjudged:` line before
 this round's fix is written (`NEXT: judge`, `skills/flow/visual-verify.md`); a `defect` or
 `stale` ruling sends its rows to this round's fix, its line dropped. A departure no cause of the set covers is a defect this round fixes. One
 the evidence does not bear out (a mis-measurement) is no departure: the misread is a defect of
-`measure`, fixed in the run (**Pipeline defects found mid-run**,
-`skills/flow-contracts/pipeline.md`). Neither opens a fixer round.
+`measure`: the run stops and reports `BLOCKED` (**Fewest operator actions**,
+`skills/flow-contracts/core.md`). Neither opens a fixer round.
 
 **A size the frames, or the agents reading them, disagree on is picked once, from a value a frame
 draws, and never reopened.** Where frames disagree on one element's size, position, spacing or
@@ -292,7 +292,7 @@ and never the whole suite. A selection naming more than 40 spec files runs the s
 change's specs and the specs outside the `specs` row's output. A non-visual command keeps its own inline re-run.
 
 **Two consecutive verify rounds whose failures all fall outside the change's specs are a round
-without progress too** (**Fewest operator actions**, `skills/flow-contracts/pipeline.md`). When two narrowed visual re-runs in a row fail only in specs outside the
+without progress too** (**Fewest operator actions**, `skills/flow-contracts/core.md`). When two narrowed visual re-runs in a row fail only in specs outside the
 `specs` row's output, the next round takes one
 batched fixer on the `no-progress-fixer` role, carrying every earlier round's
 report (`skills/flow/fix.md`). When the diff touches shared rendering code every spec is

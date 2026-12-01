@@ -1,6 +1,6 @@
 # Project configuration — workspace isolation
 
-The `## workspace isolation` section of **Project configuration** (`skills/flow-contracts/project-configuration.md`).
+The `## workspace isolation` section of **Project configuration** (`skills/flow-contracts/core.md`).
 
 **How a `## workspace isolation` section is written.** One table of resources, then one table of
 commands, and nothing else in the section is read.

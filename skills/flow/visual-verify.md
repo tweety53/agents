@@ -138,12 +138,12 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   under `## Incomplete attempt`. A remainder completes its dispatch rather than adding one, so it
   counts toward no re-dispatch and no fix round. No count ends these either; a remainder that leaves
   the same steps undone on the same evidence takes **Fewest operator actions**
-  (`skills/flow-contracts/pipeline.md`), as do three remainders of one dispatch that each close
+  (`skills/flow-contracts/core.md`), as do three remainders of one dispatch that each close
   `NEXT: rest` (**Three failed rounds**, there), and one whose blocker only the operator can cure ends your
   turn with `## Question` naming that blocker and the undone steps.
 - `NEXT: redispatch <key>` — **a complete report carrying any non-zero exit is re-dispatched, and no
   count ends the re-dispatches.** Three re-dispatches that each close `NEXT: redispatch` take
-  **Three failed rounds** (`skills/flow-contracts/pipeline.md`). `close` closed the stage's first such report `-outcome blocked`;
+  **Three failed rounds** (`skills/flow-contracts/core.md`). `close` closed the stage's first such report `-outcome blocked`;
   run `prepare --continue` for the key it names — `visual-verify-<n>`, `<n>` counting from 2, under
   the same `-<repository name>` suffix rule — and dispatch again, its bundle carrying every earlier
   report's path under `## Previous attempt`, so the verifier can tell an environmental failure (a
@@ -154,7 +154,7 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   `## Question` naming the failing command and its output, verbatim, only when the cure needs a
   decision only the operator can make. Never run the failing command yourself to check it. A
   re-dispatch whose report repeats the previous one's failure on the same evidence takes **Fewest
-  operator actions** (`skills/flow-contracts/pipeline.md`).
+  operator actions** (`skills/flow-contracts/core.md`).
 - `NEXT: loop` — from the second report on, a non-zero exit whose block cause is `test-failure` or
   `missing-fixture` takes the fix procedure (`skills/flow/fix.md`); `close` closed the row
   `blocked`.
@@ -163,17 +163,17 @@ admissible statuses and the frame list, and `close`'s header for its outcomes. A
   below. Its `departure-unjudged:` lines, with each `departure-ruled:` line for a sidecar line the
   round added or one still printed after the round whose fix answered its ruling, go first to the
   designer's sign-off dispatch, before any fix round (**Departure sign-off**,
-  `skills/flow/designer-brief.md`); the rows of a line it rules `accept` no longer block. What blocks takes the fix procedure, whose step 1 closes both; when nothing does, end the row
+  below); the rows of a line it rules `accept` no longer block. What blocks takes the fix procedure, whose step 1 closes both; when nothing does, end the row
   with `flow record dispatch end … -outcome completed`, for every worktree of the set, then render the ledger with `flow record render -change <name> -kind ledger`.
 - `NEXT: done` — every exit zero and no departure: `close` closed the row `-outcome completed`.
 
 **An `ESCALATE:` line above `NEXT: loop` or `NEXT: judge` makes the next round a No-progress
-escalation** (**Three failed rounds**, `skills/flow-contracts/pipeline.md`).
+escalation** (**Three failed rounds**, `skills/flow-contracts/core.md`).
 
 **A visual round whose report names more departures than the visual report that opened its round
 is a round without progress too.** The visual stage's `close` prints `ESCALATE:` for it and for
 every failed round from the third on (`flow-guard visual-verify-pass`'s header canonical), and the
-next round is the escalation of **Fewest operator actions** (`skills/flow-contracts/pipeline.md`), never another dispatch on the base pair.
+next round is the escalation of **Fewest operator actions** (`skills/flow-contracts/core.md`), never another dispatch on the base pair.
 
 **Except after `rest`, `redispatch` and `cure-environment`, `close` has run step 12** and printed
 `ROUND-BASE:`; and once the newest row of every surviving worktree, and of every batch index on a batched pass, is closed it has rendered the
@@ -253,8 +253,8 @@ What `flow-guard visual-verify-pass prepare` runs before any other step of **Vis
    hand, which matches every path the base gained since the worktree was cut as this change's own.
 
 **A `skipped` decision ends the stage at step 2.** When this run's decision
-(`<abs-worktree>/.superpowers/sdd/decision.json`) records `visual.verify` `skipped` (step 6 of
-**Plan check**, `skills/flow/brainstorm.md`), `prepare` closes the stage `skipped` and prints
+(`<abs-worktree>/.superpowers/sdd/decision.json`) records `visual.verify` `skipped` (item 3 of
+**The decision**, `skills/flow/plan-check-prompt.md`), `prepare` closes the stage `skipped` and prints
 `NEXT: skip — skipped at plan check — <reason>`, and every worktree surviving step 2 prints
 `Visual: skipped at plan check — <reason>`.
 `required`, `not configured` or no `visual` at all takes the load of **Visual verification** (`skills/flow/verify-and-handoff.md`), unchanged.
@@ -402,7 +402,7 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
     may carry a pre-staged foreign tree (**Branch backup**, `skills/flow-contracts/git-boundaries.md`). **Resolve the
     `regression checkout` root the same way every other declared app root in this file is
     resolved** — from `git worktree list` in that repository, or the state file's `worktrees`
-    map, per **Roots in `## apps` are main checkouts** (`skills/flow-contracts/project-configuration.md`) <!-- refs-guard:allow -->
+    map, per **Roots in `## apps` are main checkouts** (`skills/flow-contracts/core.md`) <!-- refs-guard:allow -->
     — never the main checkout while a worktree for it holds the change's work. A `regression
     checkout` not also declared in `## apps` has no worktree to resolve and this step commits to
     the main checkout directly. **This step pushes nothing**: a file inside a repository cannot authorise a push to another repository, so no
@@ -488,6 +488,36 @@ steps state.
 
 **A step-3 pre-flight failure ends `flow.verify`
 `-outcome stopped` instead of `completed`**, per those steps.
+
+## Departure sign-off
+
+A visual pass closing `NEXT: judge` with `departure-unjudged:` lines in its
+`## Verdict` — `measure`'s lines for the change's added `# departure` lines (**The `mockups`
+sidecar**, `skills/flow-contracts/project-configuration-visual.md`) — sends them, and the
+`departure-ruled:` lines that route back here (`NEXT: judge`, above), to
+one `designer` dispatch, unasked and before any fix round of that pass —
+keyed, judged and typed as **The designer** (`skills/flow/designer-brief.md`) states, its prompt carrying the two agent-baseline sentences, the
+report-tersely line, `Role: designer`, those lines verbatim and the `<clone> <remote>` of the
+`design repo` row. In its worktree of the clone (`skills/flow/designer-brief.md`, item 1) the designer reads each
+line's composite — the captured frame, the cropped mockup and the difference panel — and
+appends one ruling per line to `departure-verdicts.txt` at the clone's root, `<ruled fields>`
+being the text between the line's colon and its first `—`:
+
+- `accept <ruled fields>` — the departure stands; the next `measure` applies the line;
+- `defect <ruled fields>` — the app is wrong: the line goes to the round's fix
+  (`skills/flow/fix-visual.md`), its sidecar line dropped;
+- `stale <ruled fields>` — the frame is out of date: the designer redraws it in the same
+  dispatch, as items 4–5 of `skills/flow/designer-brief.md` draw a frame, and the plan cites the redrawn frame at the new tag; the
+  round's fix drops its sidecar line, so the next `measure` compares the rows with the redrawn
+  frame.
+
+It commits and tags as item 5 states, and the session lands the branch as **Landing the design
+branch** (`skills/flow/designer-brief.md`) states. No operator review is asked. The rows of a line ruled `accept` no longer block
+the pass; the rest take the round's fix. An accepted line is judged once: its verdict stays
+in the design repository and its sidecar line lands on the base. While any added line lacks an
+`accept`, `measure` leaves its rows flagged, so the pass never closes `NEXT: done` and the handoff
+is refused. The handoff lists each accepted line with its composite (**Accepted departures**,
+`skills/flow/verify-and-handoff.md`).
 
 ## Signal → Action
 

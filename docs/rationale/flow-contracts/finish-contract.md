@@ -89,7 +89,7 @@ points at, a `DRIFT-DIRTY` line counts tracked entries — shapes the staged-onl
 
 ### finish-contract-run1.md — Run 1, `[canonical-worktree]`
 
-Moved verbatim, where it followed "whose own `<project>/<spec-root>/changes/<change-name>/tasks.md` exists."; the empty-set sentence after it was cut as a duplicate of **Resolving a change's worktrees** (`skills/flow-contracts/worktree-resolution.md`):
+Moved verbatim, where it followed "whose own `<project>/<spec-root>/changes/<change-name>/tasks.md` exists."; the empty-set sentence after it was cut as a duplicate of **Resolving a change's worktrees** (`skills/flow-contracts/core.md`):
 
 Without it, a
 satellite worktree's call falls back to resolving the link's peer name through `peers`, which cannot

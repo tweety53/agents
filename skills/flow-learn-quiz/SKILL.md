@@ -20,4 +20,4 @@ quiz them with open-ended or multiple choice questions (be sure to change up the
 
 the session should not end until you've verified that the human has demonstrated that they understood everything on your list.
 
-a round left unanswered (an AskUserQuestion dialog or a plain-text round) is not answered for the human: no answer is assumed, the round stays open and the session waits (see Unanswered mid-run asks, `skills/flow-contracts/pipeline.md`).
+a round left unanswered (an AskUserQuestion dialog or a plain-text round) is not answered for the human: no answer is assumed, the round stays open and the session waits (see Unanswered mid-run asks, `skills/flow-contracts/core.md`).

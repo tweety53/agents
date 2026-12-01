@@ -11,35 +11,27 @@ import (
 
 func TestBrainstormAsksOnlyClassifiedQuestions(t *testing.T) {
 	t.Parallel()
-	checklist := strings.Join(strings.Fields(section(t, "skills/flow/brainstorm-planner.md", "B. Basic Workflow #1 — Brainstorming")), " ")
+	design := strings.Join(strings.Fields(section(t, "skills/flow/plan.md", "2. Design")), " ")
 	for _, want := range []string{
-		"Every ambiguity is either asked or auto-taken",
+		"is asked when the operator would care",
 		"the options are different approaches",
-		"no option can honestly be recommended",
+		"none can honestly be recommended",
 		"a wrong pick is costly to undo once landed",
 		"the pick adds or drops something the ticket or a mockup states",
 		"the options differ by a task or more",
 		"## Auto-taken",
-		"Now or later is never asked",
-		"Silence answers nothing",
+		"Now-or-later is never asked",
+		"silence answers nothing",
+		"no auto-taken decision",
 	} {
-		if !strings.Contains(checklist, want) {
-			t.Errorf("brainstorm-planner.md section B lacks %q", want)
+		if !strings.Contains(design, want) {
+			t.Errorf("plan.md's Design lacks %q", want)
 		}
 	}
-	if !strings.Contains(checklist, "The Summary names no auto-taken decision") {
-		t.Error("brainstorm-planner.md section B lets the relayed Summary name auto-taken decisions")
+	if strings.Contains(design, "however small") {
+		t.Error("plan.md's Design still asks every ambiguity")
 	}
-	if strings.Contains(checklist, "overturns one by answering **Revise**") {
-		t.Error("brainstorm-planner.md section B still has the operator overturn an unseen auto-taken pick")
-	}
-	if strings.Contains(checklist, "Every ambiguity is asked, however small") {
-		t.Error("brainstorm-planner.md section B still asks every ambiguity")
-	}
-	if strings.Contains(repoText(t, "skills/flow/brainstorm.md"), "in a call of its own") {
-		t.Error("skills/flow/brainstorm.md still asks each architectural question in a call of its own")
-	}
-	if strings.Contains(checklist, "[architectural]") || strings.Contains(checklist, "[impactful") {
-		t.Error("brainstorm-planner.md section B still labels questions architectural or impactful")
+	if strings.Contains(design, "[architectural]") || strings.Contains(design, "[impactful") {
+		t.Error("plan.md's Design still labels questions architectural or impactful")
 	}
 }

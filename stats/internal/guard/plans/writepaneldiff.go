@@ -50,7 +50,7 @@ import (
 // A worktree whose own .flow/project.md declares `## panel diff exclude`
 // has every path one of that fence's globs matches left out of both its
 // sections: each git diff above then ends `-- . ':(glob,exclude)<glob>'...`,
-// one per non-blank fence line (skills/flow-contracts/project-configuration.md).
+// one per non-blank fence line (skills/flow-contracts/core.md).
 //
 // Exit codes:
 //   0  both files written

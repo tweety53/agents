@@ -9,7 +9,7 @@ Once both groups of the lint and test list have exited —
 never while either still runs — with the parent's own Bash calls: when the stack's worktree-resolved URLs do not answer, start it as **One stack for the verification tasks**
 (`skills/flow/implement.md`) does; then exercise what the section names — a proxy (an earlier capture, a neighbouring check) never stands for an item the section names unless that item is infeasible in this environment, and an unexercised item is exercised before the stage ends — and write each
 before/after figure, beside the failure look the section states, to `live-verification.md` in
-the change's directory (**A change's directory**, `skills/flow-contracts/pipeline.md`), a
+the change's directory (**A change's directory**, `skills/flow-contracts/core.md`), a
 gitignored planning path written on disk and nothing else. **Before the check starts, every
 earlier `HEAD:` line is removed from the record; only once every item the section names matched
 are the record's last lines one column-0 `HEAD: <sha>` per worktree of the resolved set, its
@@ -39,5 +39,5 @@ passes.
 
 **A check command that outlasts the Bash tool's foreground limit runs with the tool's
 `run_in_background`**, its log and exit status written under the change's directory (**A
-change's directory**, `skills/flow-contracts/pipeline.md`) rather than a fixed `/tmp` path, and
+change's directory**, `skills/flow-contracts/core.md`) rather than a fixed `/tmp` path, and
 the parent waits on the tool's completion notice — never a hand-built `nohup` and a polling loop.

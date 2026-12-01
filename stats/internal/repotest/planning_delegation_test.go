@@ -1,21 +1,23 @@
 package repotest
 
-// TestPlanningDelegationCitationHasParagraph pins that a file citing the PLANNING
-// DELEGATION paragraph by name finds it: brainstorm.md carries it once as a
-// `> **PLANNING DELEGATION:**` blockquote, the text every planner dispatch carries.
+// TestPlannerDispatchesNothing pins that the planner reads the code itself: every
+// planner dispatch carries the no-dispatch line, and no planning file keeps the
+// retired PLANNING DELEGATION paragraph that let it launch Explore and Plan agents.
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestPlanningDelegationCitationHasParagraph(t *testing.T) {
+func TestPlannerDispatchesNothing(t *testing.T) {
 	t.Parallel()
-	text := repoText(t, "skills/flow/brainstorm.md")
-	if !strings.Contains(text, "**PLANNING DELEGATION** paragraph") {
-		t.Fatal("skills/flow/brainstorm.md no longer cites the PLANNING DELEGATION paragraph; update this test with the citation")
+	text := repoText(t, "skills/flow/plan.md")
+	if want := "Dispatch no agent: read the code yourself with Read, Grep, Glob and Bash."; !strings.Contains(text, want) {
+		t.Errorf("skills/flow/plan.md's planner prompt lacks %q", want)
 	}
-	if !strings.Contains(text, "> **PLANNING DELEGATION:** ") {
-		t.Error("skills/flow/brainstorm.md cites the PLANNING DELEGATION paragraph but has no `> **PLANNING DELEGATION:**` blockquote")
+	for _, rel := range []string{"skills/flow/plan.md", "skills/flow-contracts/core.md", "skills/flow/SKILL.md"} {
+		if strings.Contains(repoText(t, rel), "PLANNING DELEGATION") {
+			t.Errorf("%s still carries the PLANNING DELEGATION paragraph", rel)
+		}
 	}
 }

@@ -22,11 +22,11 @@ import (
 // The call is pjRun on the decider role's first base pair, run in <worktree>
 // with tools Read, Grep and Glob under a 600 s deadline (Env.PairJudgeTimeout
 // overrides it). Its system prompt is skills/flow/plan-check-prompt.md under
-// FLOW_GUARD_REPO_ROOT followed by skills/flow/plan-check-decision.md, the
-// decision rules both modes share, and skills/flow/fragments/review-catalog.md; its stdin is whether <worktree>/.flow/project.md
+// FLOW_GUARD_REPO_ROOT — the checks and the decision rules — followed by
+// skills/flow/fragments/review-catalog.md; its stdin is whether <worktree>/.flow/project.md
 // declares `## visual verification`, the base pairs `flow policy get` gives the implementer and
 // panel-reviewer role (`## Allowed pairs`, one line `- <role>: <pair>, …` each, the role backticked),
-// skills/flow/plan-review-rubric.md, then proposal.md,
+// then proposal.md,
 // design.md and tasks.md from <changeRoot> (`none` for an absent file), cut at the digest
 // cap so only the artifacts' tail is lost.
 //
@@ -35,8 +35,8 @@ import (
 // and must end in `PLAN-CHECK-CLEAN` or `PLAN-CHECK-FINDINGS <n>`; the decision
 // is checked by dgpvInvalid and
 // written to <out-decision.json> in the same schema. -decide-only asks
-// skills/flow/plan-check-decide-prompt.md, followed by the same rules, instead — no tools, a 120 s deadline,
-// no rubric, an answer of the `===DECISION===` line and the JSON alone — writes
+// pcDecideHeader followed by the prompt file from its `## The decision` heading on instead — no
+// tools, a 120 s deadline, an answer of the `===DECISION===` line and the JSON alone — writes
 // the decision alone and leaves plan-check.md untouched.
 //
 // Each panel entry is one slot, one dispatch, and carries the `pair` that dispatch runs on, one of
@@ -108,6 +108,9 @@ const pcNoTerminal = "its report did not end with a terminal line. The report's 
 // pcAsks bounds the model calls one plan-check makes: the first, and one retry naming why the
 // first could not be used.
 const pcAsks = 2
+
+// pcDecideHeader opens the -decide-only system prompt, in place of the checks the full mode runs.
+const pcDecideHeader = "# Plan check — decision only\n\nYou decide how an already reviewed change is built and reviewed. You have no tools and ask no\none anything; the user message carries `proposal.md`, `design.md` and `tasks.md` in full (`none`\nfor an absent one), whether the project declares a `## visual verification` section and the\nallowed pairs of the role the decision picks pairs for. Write no report: the plan was reviewed\nalready. Answer with the `===DECISION===` line and the decision JSON alone, as **The answer**\nbelow states, decided by the rules below.\n\n"
 
 // pcHasTerminal is whether the answer's report part (all of it when no ===DECISION=== line is there)
 // ends in a PLAN-CHECK-* line.
@@ -328,21 +331,23 @@ func pcFindingText(report, id string) string {
 func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
 	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	promptFile, tools, limit := "plan-check-prompt.md", "Read,Grep,Glob", pcLimit
-	if decideOnly {
-		promptFile, tools, limit = "plan-check-decide-prompt.md", "", pcDecideLimit
-	}
-	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", promptFile))
+	tools, limit := "Read,Grep,Glob", pcLimit
+	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-prompt.md"))
 	if err != nil {
 		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
 	}
-	for _, f := range []string{"plan-check-decision.md", filepath.Join("fragments", "review-catalog.md")} {
-		rules, err := os.ReadFile(filepath.Join(repo, "skills", "flow", f))
-		if err != nil {
-			return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
+	if decideOnly {
+		_, rules, ok := strings.Cut(string(prompt), "\n## The decision\n")
+		if !ok {
+			return "", nil, source, "", "plan-check prompt has no ## The decision section", ""
 		}
-		prompt = append(append(prompt, '\n'), rules...)
+		tools, limit, prompt = "", pcDecideLimit, []byte(pcDecideHeader+"## The decision\n"+rules)
 	}
+	catalog, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "fragments", "review-catalog.md"))
+	if err != nil {
+		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
+	}
+	prompt = append(append(prompt, '\n'), catalog...)
 	rows, err := core.PolicyTable(env)
 	if err != nil {
 		return "", nil, source, "", err.Error(), ""
@@ -357,16 +362,12 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if visual {
 		declares = "yes"
 	}
-	rubric := read(filepath.Join(repo, "skills", "flow", "plan-review-rubric.md"))
-	if decideOnly {
-		rubric = "not needed"
-	}
 	base := dgpvBasePairs(rows)
 	pairs := "\n\n## Allowed pairs\n\n"
 	pairs += "- `" + core.BundleRole + "`: " + strings.Join(base[core.BundleRole], ", ") + "\n"
-	// The rubric, the visual declaration and the allowed pairs lead, so the cap cuts only the artifacts' tail.
-	digest := []byte("## The project declares `## visual verification`: " + declares + pairs + "\n## plan-review-rubric.md\n\n" + rubric +
-		"\n\n## proposal.md\n\n" + read(filepath.Join(root, "proposal.md")) + "\n\n## design.md\n\n" + read(filepath.Join(root, "design.md")) +
+	// The visual declaration and the allowed pairs lead, so the cap cuts only the artifacts' tail.
+	digest := []byte("## The project declares `## visual verification`: " + declares + pairs +
+		"\n## proposal.md\n\n" + read(filepath.Join(root, "proposal.md")) + "\n\n## design.md\n\n" + read(filepath.Join(root, "design.md")) +
 		"\n\n## tasks.md\n\n" + strings.Join(lines, "\n") + "\n")
 	if len(digest) > pjDigestCap {
 		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)

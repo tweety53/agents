@@ -9,7 +9,7 @@ import (
 
 // TestRunSizeStopNamesPhaseFileLength pins kan-1104: a phase file's length is never a stop.
 func TestRunSizeStopNamesPhaseFileLength(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills/flow-contracts/pipeline.md"))
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "skills/flow-contracts/core.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

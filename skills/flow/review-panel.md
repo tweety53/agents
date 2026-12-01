@@ -3,7 +3,7 @@
 Loaded by `skills/flow/SKILL.md` immediately after `skills/flow/implement.md`'s `flow.implement`
 stage closes, on every implementation run — creating, resumed, or fix. Dispatches the panel: the
 `panel` slots of this run's newest decision (`<abs-worktree>/.superpowers/sdd/decision.json`, per
-**Plan check**, `skills/flow/brainstorm.md`), each slot one reviewer dispatch. This file owns
+**4. Plan check**, `skills/flow/plan.md`), each slot one reviewer dispatch. This file owns
 dispatch: mapping each slot id to its prompt and spawning each slot's dispatch.
 
 ```bash
@@ -104,7 +104,7 @@ nothing here reduces the panel.
 
 Write `<abs-worktree>/.superpowers/sdd/final-review.diff` (the canonical worktree's) and its
 `[TOUCHED_FILES]` list once per round from **every** worktree in the change's resolved set
-(**Resolving a change's worktrees**, `skills/flow-contracts/worktree-resolution.md`), in resolved
+(**Resolving a change's worktrees**, `skills/flow-contracts/core.md`), in resolved
 order, with one call:
 
 ```bash

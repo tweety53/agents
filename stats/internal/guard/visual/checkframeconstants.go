@@ -18,7 +18,7 @@ import (
 // Usage: flow-guard check-frame-constants <design.md> <frames>...
 //
 // The constants are the names design.md lists under `## Shared constants`,
-// one per list item: "- `<name>`: <value>" (skills/flow/brainstorm-planner.md).
+// one per list item: "- `<name>`: <value>" (skills/flow/plan.md).
 // Each <frames> is a directory, every frame under it judged, or one frame
 // file. A frame is a `.png` or `.html` file, named by its path below the
 // directory less the extension, and it states a constant's value in either of

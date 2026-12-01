@@ -5,45 +5,35 @@ allowed-tools: Bash(flow:*)
 license: MIT
 ---
 
-One `/flow-interactive` invocation is one **session**: one store change, one Jira issue, one git
-session worktree, and a stream of **requests**, each shipped to the base branch on its own from a
-worktree of its own. The session
-marks existing `flow.*` stage keys, so labels, phases, cost by stage and the timeline read as they
-do for `/flow`. Each request is a row the store keeps (`flow record request`),
-and every stage run made for it carries its request number (`-request <n>`). The main session is
-the **coordinator**: it looks, records, dispatches and reports, and does nothing else. A request that
-changes code is executed whole — implement, verify, land, reinstall, UI check — by one
-`operator-asked` subagent (**3. Execute**), up to three of them at once, and reviewed before it
-lands by the review panel the decider picks for it (**4b. Review**). No spectre artifacts, no plan
-file, no `decision.json`, no state file, and no workspace isolation beyond each request's worktree.
+One `/flow-interactive` invocation is one **session**: one store change, one Jira issue, one
+session worktree, and a stream of **requests**, each a store row (`flow record request`) shipped to
+the base branch on its own from a worktree of its own, every stage run made for it carrying
+`-request <n>`. It marks the `flow.*` keys `/flow` marks. The main session is the **coordinator**:
+it looks, records, dispatches and reports, and nothing else; a code request is executed whole by
+one `operator-asked` subagent (**3. Execute**), up to three at once, and reviewed before it lands
+(**4b. Review**). No spectre artifacts, plan file, `decision.json`, state file or workspace
+isolation beyond each request's worktree.
 
 **Announce at start:** "Using flow-interactive for change `<name>`."
 
 **No flags.** The only argument is empty, a first request, a Jira key, or the exact name of an open
-interactive change; report anything else rather than ignoring it. The base is the branch the
-operator names for the session, else the one `origin/HEAD` names; from the worktree's creation on,
-`<base>` is what `flow-guard resolve-base-branch <worktree>` prints. An operator-named base is
-recorded for the session branch and for each request branch, right after its `git worktree add`:
-`git -C <project> config branch.<branch>.flowBase <base>`.
+interactive change; report anything else. The base is the branch the operator names, else
+`origin/HEAD`'s; once a worktree exists, `<base>` is what `flow-guard resolve-base-branch
+<worktree>` prints. An operator-named base is recorded right after each `git worktree add`:
+`git -C <project> config branch.<branch>.flowBase <base>`. **Every mark is a literal call** with no
+session token (**Stage marks**, `skills/flow-contracts/core.md`).
 
-**Every mark is a literal call**, carrying no session token: the CLI infers the calling agent's,
-per **Stage marks** (`skills/flow-contracts/pipeline.md`). `<n>` is the request's number in the
-session.
-
-**Guardrails, the whole list.** Never use git stash pop/apply/drop; if a worktree looks wrong, stop and report BLOCKED with the exact `git status` output. Never dispatch a subagent, save the request's own executor
-(**3. Execute**), a request's reviewers (**4b. Review**), the self-review pass's own
-dispatches (`skills/flow-self-review/SKILL.md`), the in-run fix loop of **Pipeline defects found
-mid-run** (`skills/flow-contracts/pipeline.md`), and a subagent the operator asks for in their
-own words (**Operator-asked subagents**, below). Never write `<project>/spectre/`, save those
-passes' own `self-review-<name>` and `pipeline-fix-<name>-<k>` changes, or a state file. Never push
-to a branch other than `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. Never set up workspace
-isolation for the session worktree; a request worktree gets its own through the project's
-`## workspace isolation` (`skills/flow-contracts/workspace-isolation.md`), removed with it.
+**Guardrails, the whole list.** Never git stash pop/apply/drop; a worktree that looks wrong stops
+the run `BLOCKED` with the exact `git status` output. Dispatch no subagent but a request's executor
+(**3. Execute**), its reviewers (**4b. Review**), the self-review pass
+(`skills/flow-self-review/SKILL.md`) and one the operator asks for in their own words
+(**Operator-asked subagents**). Never write `<project>/spectre/` or a state file. Push to no branch
+but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. No workspace isolation for the session
+worktree; a request worktree gets its own (`skills/flow-contracts/workspace-isolation.md`), removed
+with it. A blocking guard, hook, script, skill or contract of the flow tooling is never patched
+mid-session: stop and report `BLOCKED` (**Fewest operator actions**, `skills/flow-contracts/core.md`).
 
 ## Stage keys
-
-Every stage `/flow-interactive` marks uses a `flow.*` key — the same keys `/flow` marks. The full
-key list, in the order each section below marks them:
 
 | Step | Keys |
 |------|------|
@@ -51,57 +41,39 @@ key list, in the order each section below marks them:
 | **One request** | `flow.plan`, `flow.implement`, `flow.verify`, `flow.land` |
 | **Explicit stop** | `flow.self-review`, `flow.cleanup` |
 
-Every **One request** stage is a `flow stage begin … -request <n>` / `flow stage end … -request <n>`
-pair; the stop's stages carry no `-request`. Each executor makes its request's pairs from that
-request's worktree; a begin supersedes and an end closes only its own request's run, so executors
-in flight together never close each other's runs.
+Every **One request** stage is a `begin … -request <n>` / `end … -request <n>` pair made by the
+executor from its request's worktree; the stop's carry no `-request`. A begin supersedes and an end
+closes only its own request's run.
 
 ## Session start
 
-**Argument.** A key or name matching an open `/flow-interactive` change resumes it (**Resume**,
-below); one matching a finished change ends the run with one line saying so. Anything else starts
-a new session, save as **Name.** below states, a non-empty argument being its first request.
+**Session start comes first, whatever the argument says.** The first tool call is `flow state
+list`; no answer, look or edit comes before the `flow.plan` mark and the recorded request row. A
+non-empty argument, a question included, is the first request. A session started late is never
+repaired backwards — no hand-made worktree, backfilled marks or direct push: run **Session start**
+from its beginning. A key or name matching an open `/flow-interactive` change resumes it
+(**Resume**); a finished one ends the run in one line.
 
-**Session start comes first, whatever the argument says.** A non-empty argument — a question
-included — is the session's first request and is looked at, answered or implemented only once
-**Session start** (Jira, **Name.**, **Worktree.**, the `flow.plan` mark) is complete and the request
-is recorded. A turn that has answered the argument without a session behind it has skipped the
-skill.
+**Jira.** Resolve per **Resolution (how `jiraIssue` is decided)** (`skills/flow-contracts/core.md`):
+with no key, reuse the In Progress `Interactive session` issue, whoever holds it, else file a Task
+`Interactive session <YYYY-MM-DD>` labelled per **Labels and body of issues the pipeline creates**,
+unless the argument says "no jira". Move it to **In Progress** (**Transitions**). Every Jira failure
+is one `⚠ Jira: skipped — <reason>` line.
 
-The invocation's first tool call is the open-session lookup (`flow state list`); no answer, look,
-edit or other tool call comes before the `flow.plan` mark and the recorded request row. A session
-started late is never repaired backwards — no hand-made worktree, no backfilled marks, no direct
-push to the base: stop and run **Session start** from its beginning. A plain message mid-session is
-recorded as a request before anything else, and code changes go to the executor, never the
-coordinator.
+**Name.** `<lowercased key>-<slug>` (**Change naming**); with no issue, `interactive-<YYYYMMDD-HHMM>`
+UTC. **An open change whose name is, or starts with, `<lowercased key>-` is resumed whatever its
+slug** — the most recently updated non-`FINISHED` record `flow state list` shows (`flow state find`
+never matches by key); a `STARTED` row `updatedBy` `flow stage begin (synthetic)` is a session's own
+and is resumed, never left beside a new name. Then
+`flow stage mark -command '/flow-interactive' -stages flow.plan <name>`.
 
-**Jira.** Resolve the issue per **Resolution (how `jiraIssue` is decided)**
-(`skills/flow-contracts/jira-integration.md`): with no key given, reuse the In Progress `Interactive session` issue, whoever it is assigned to, when one exists, else file a Task through its creation
-path, summary `Interactive session <YYYY-MM-DD>`, labelled per **Labels and body of issues the pipeline
-creates** (`skills/flow-contracts/jira-integration-finish.md`), unless the argument declines an
-issue ("no jira"). Move it to **In Progress** per **Transitions** there. Every Jira failure is the
-one `⚠ Jira: skipped — <reason>` line of **Never blocking**.
+**Landing route.** `flow-guard project-get <project> "default landing route" --enum "pull request"
+"merge and push" manual` must resolve `merge and push`, and `flow-guard project-get <project>
+handoff --enum required none` must not resolve `required`; otherwise end the run in one line naming
+the section to declare.
 
-**Name.** `<lowercased key>-<slug>` per **Change naming**; with no issue,
-`interactive-<YYYYMMDD-HHMM>` (UTC). **An open `/flow-interactive` change whose name is, or starts
-with `<lowercased key>-`, the resolved issue's key is resumed whatever its slug** (**Resume**, below) —
-the reused `Interactive session` issue's included, so a topic-slugged request never opens a second
-change on the same issue — never a new session numbering from 1. Find it with `flow state list`: every record whose name is, or starts with `<lowercased key>-`, and whose state is not `FINISHED` — the most recently updated when several. (`flow state find` takes one exact name and never matches by key.) **Whatever state the record shows is open: a `STARTED` row whose `updatedBy` is `flow stage begin (synthetic)` is a session's own row — a stage mark creates it, as no state write exists before the stop — so it is resumed, never judged another command's and never left beside a new name**. Looking before creating is not optional: a session whose worktree is not the one found is a second session on the issue.
-
-```bash
-flow stage mark  -command '/flow-interactive' -stages flow.plan <name>
-```
-
-**Landing route.** `flow-guard project-get <project> "default landing route" --enum "pull request" "merge
-and push" manual` must resolve `merge and push`. Absent (exit 1), malformed (exit 3) or any other
-value ends the run with one line naming `## default landing route` as the section to declare, and
-so does `flow-guard project-get <project> handoff --enum required none` resolving `required` — that
-project asks to test before anything lands.
-
-**Worktree.** One session worktree, `<project>-worktrees/<name>` on branch `<name>`, created from the
-main checkout, with `<base>` the session's base (above). Here and below `<project>` is the main
-checkout's absolute path (**Git boundaries**, `skills/flow-contracts/git-boundaries.md`), never its
-directory name:
+**Worktree.** `<project>` is the main checkout's absolute path; it is never checked out, staged,
+committed or written:
 
 ```bash
 git -C <project> fetch origin
@@ -109,33 +81,18 @@ git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
 git -C <project>-worktrees/<name> push -u origin <name>
 ```
 
-Then the project's declared `## worktree setup` (**Project configuration**,
-`skills/flow-contracts/project-configuration.md`) runs once, from the worktree root, before
-anything else touches the tree — the fenced command lines only, in order, in the foreground; the
-key's exit 1 (absent) continues with nothing run, its exit 2 stops the run, and a command's
-non-zero exit ends the run naming the command and its output — each only for a cause out of the
-run's reach; any other is cured and the setup re-run (**Fewest operator actions**,
-`skills/flow-contracts/pipeline.md`). A re-run reusing an existing
-worktree runs nothing here — the creating run already ran it. Then `mkdir -p <changeRoot>`, where `<changeRoot>` is
-`<project>-worktrees/<name>/.superpowers/sdd/<name>/`: the record verbs find the change's checkout
-by that directory, and it holds the session's edit scripts. The main checkout is never checked out, staged, committed or written.
-The session worktree holds the coordinator's briefs and the explicit stop's self-review fix
-commits; each code request gets a worktree of its own (**3. Execute**).
+Then the project's `## worktree setup` fenced lines run once, in order, in the foreground (exit 1:
+nothing to run; exit 2 or a failing command: cured and re-run, or the run ends naming it when the
+cause is out of reach), never on a reused worktree; then `mkdir -p <changeRoot>`,
+`<project>-worktrees/<name>/.superpowers/sdd/<name>/`, which the record verbs find the change by.
 
 **Hook registrations.** Grep the harness's hook config for every identifier `flow setup`'s
-`warnUnregisteredHook` (`<agents repo>/stats/cmd/flow/setup_hooks.go`) checks for that harness (on Claude Code: `dispatch-tracker`,
-`block-unsafe-commands` in `~/.claude/settings.json`). Any missing gets one line naming them and
-`<agents repo>/setup.sh global`, which prints each registration snippet, or `<agents repo>/setup.sh global --register-hooks`, which merges them in. Never edit that file, ask
-nothing about it, and continue.
+`warnUnregisteredHook` (`<agents repo>/stats/cmd/flow/setup_hooks.go`) checks; any missing gets one
+line naming them and `<agents repo>/setup.sh global [--register-hooks]`. Never edit that file.
 
-Read `<project>/.flow/project.md`'s `## lint`, `## test`, `## visual verification` and `## run`
-once, with `flow-guard project-get <project> <key>`. The project's instruction file is already in this
-session's context; never read it here.
+Read `## lint`, `## test`, `## visual verification` and `## run` once with `flow-guard project-get`.
 
 ## One request
-
-**The request in order.** Each step is stated in its own paragraph below; this list only orders
-them.
 
 | Step | Run by | Next |
 |---|---|---|
@@ -151,62 +108,38 @@ them.
 | 7. UI check | the executor, under the grant | a defect → a fix commit, then 4; a pass → its report |
 | 8. End | the coordinator | the worktree removed, the grant passed, the queue's head dispatched |
 
-Every operator message that asks for something is a request — a question included ("why don't I
-see X") — recorded at once, `<n>` one past the highest recorded:
+Every operator message asking for something — a question included, a plain message mid-session
+too — is recorded at once, `<n>` one past the highest, one request per item of a pasted list:
 
 ```bash
 flow record request begin -change <name> -n <n> -title '<one line>'
 ```
 
-A message carrying several distinct asks — a pasted list, numbered or bulleted — is recorded at
-intake as one request per item, its `-title` that item's text on one line, before anything is
-dispatched; an item needing no code ends `answered`. A request is ended only `landed`, `answered`
-with what was found, or `dropped` with `-reason`, stored on the row for the operator to read; that a list is
-worked through, done or all landed is derived from those rows — `flow-guard check-open-requests
-<worktree>` printing nothing — never from memory.
+A request ends only `landed`, `answered` with what was found, or `dropped` with `-reason`; whether a
+list is done is read from those rows — `flow-guard check-open-requests <worktree>` printing nothing
+— never from memory. A message changing an in-flight request's ask is applied to it. Outside a
+brainstorm a question with a recommended option is taken, never asked (**Auto-resolution**,
+`skills/flow-contracts/core.md`).
 
-A message that changes an in-flight request's own ask is applied to that request instead.
-Outside a brainstorm, a question carrying a recommended option is taken, never asked
-(**Auto-resolution**, `skills/flow-contracts/operator-prompts-auto-resolution.md`). A pipeline
-defect met mid-session is fixed per **Pipeline defects found mid-run**
-(`skills/flow-contracts/pipeline.md`).
+**1. Look.** The live state behind what the operator saw — the rows, the page, the log — then the
+code; never answer from code alone. Mark it `flow stage begin` / `end -outcome completed` on
+`flow.plan -request <n>`.
 
-**1. Look.** The live state behind what the operator saw first — the rows the page reads, the page
-itself, the log — then the code. Never answer from code alone.
+**Big requests.** A request that restructures a module, spans several, adds a stage or a schema, or
+needs a plan of its own is put through **AskUserQuestion** — one line on why, **Run it here** or
+**File a Jira task**, neither recommended. A Jira task is never filed unprompted; filed, it is one
+Task created as **Jira** above, its description the ask and the look, and the request ends
+`answered` naming the key. Work in another repository of the operator's is not big for that: it is
+done in a short-lived `<repo>-worktrees/<branch>` off its base, module-scoped, tested as that
+repository says, pushed to its base — the one push outside `<name>` — carrying
+`.superpowers/sdd/<name>/` and its lint stamp until step 8's `landed` end runs with `-C` it.
 
-```bash
-flow stage begin -command '/flow-interactive' -stage flow.plan -request <n> <name>
-flow stage end   -command '/flow-interactive' -stage flow.plan -request <n> -outcome completed <name>
-```
+**2. Brainstorm, rarely** — only for a new table, endpoint or layout, more than one module, or two
+readings leading to materially different work. Record the reason
+(`flow record request begin -change <name> -n <n> -brainstorm-reason '<why>'`) inside a
+`flow.plan -request <n>` begin/end pair, and ask through **AskUserQuestion** (**Unanswered mid-run
+asks**, `skills/flow-contracts/core.md`).
 
-**Big requests.** Once looked at, judge the request's size. It is big when it would not land as
-one small step: it restructures how a module works, spans several modules, adds a stage or a
-schema, or needs a plan of its own to be done well. A big request is put to the operator through
-**AskUserQuestion**, one line saying why it reads as big, with two options and neither recommended
-— **Run it here** or **File a Jira task** — so **Auto-resolution** never takes it. **A Jira task is
-never filed unprompted:** only the operator's answer or words create one. A request whose work lands
-in another repository of the operator's (gymie's `.flow/project.md`, say) is not big for that reason:
-it is done there in a short-lived git worktree of that repository (`<repo>-worktrees/<branch>`,
-`<repo>` its main checkout's absolute path), off its base, committed with the
-module as scope, tested as that repository's own instructions say, pushed to its base and the
-worktree removed — the one push this session makes outside `<name>`; the report names the repository
-and commit. Before that worktree is removed it carries `.superpowers/sdd/<name>/` and its lint
-stamp, and step 8's `landed` end runs with `-C` it: the git and lint checks run in that repository,
-the stage runs are read under the change's own project. Filed,
-it is one Task, created and labelled as **Session start**'s **Jira** paragraph creates one, its
-description the ask and what the look found; the request ends `answered`, naming the key. Run
-here, it continues at step 2.
-
-**2. Brainstorm, rarely** — only when the request needs a new table, endpoint or layout, spans
-more than one module, or two readings lead to materially different work. Record the reason, then
-ask the operator through **AskUserQuestion**, per **Unanswered mid-run asks**
-(`skills/flow-contracts/pipeline.md`):
-
-```bash
-flow stage begin -command '/flow-interactive' -stage flow.plan -request <n> <name>
-flow record request begin -change <name> -n <n> -brainstorm-reason '<why>'
-flow stage end   -command '/flow-interactive' -stage flow.plan -request <n> -outcome completed <name>
-```
 
 **3. Execute.** A request that changes code is executed by **one fresh subagent**, never by the
 coordinator: it implements, verifies, lands, reinstalls and UI-checks, steps 3a–7 below. A request
@@ -537,13 +470,12 @@ as a request and the session stays open, saying so in one line. Stop:
    narrative.md, visual-verification.md and live-verification.md (no spectre artifacts), so those
    five report `skipped` by design, never silently; the ledger and panel render from the store
    when the session wrote rows.
-   Over that bundle run steps 2–5 of `/flow-self-review` (`skills/flow-self-review/SKILL.md`),
-   canonical for the seven angles, the fix, where the fixes land, the filing and the store rows.
-   The landing push carries the fix commits' shas per item 2 of step 3 of `/flow-self-review`.
+   Over that bundle run steps 2–4 of `/flow-self-review` (`skills/flow-self-review/SKILL.md`),
+   canonical for the seven angles, the filing and the store rows; the pass is read-only.
    A product defect the pass met stops it at the end of step 2 of `/flow-self-review`, closes the
    mark below `-outcome stopped` instead, and continues straight into the fix **the sweep**
    (`skills/flow-contracts/known-bugs.md`) names, in the same invocation. `flow self-review bundle -change <name>` renders the session's requests in number order
-   as its git-log source. Its fix commits land on `<name>`; no report is written.
+   as its git-log source. No report is written.
    The pass runs on every stop, a stop that landed no new commit included: it reviews the whole
    session's requests, never the stop invocation's diff.
 
@@ -565,7 +497,7 @@ as a request and the session stays open, saying so in one line. Stop:
    ```
 
 5. Jira: the description gains a `## Session summary` section — one line per request: number,
-   title, outcome, commit — per **Description sync** (`skills/flow-contracts/jira-integration.md`);
+   title, outcome, commit — per **Description sync** (`skills/flow-contracts/core.md`);
    the issue moves to **Done**.
 6. Move the change to `FINISHED` — the one state write a session makes, from the row the stage marks
    created, with the synthetic marker the read adds dropped (`state set` refuses it): `flow state get

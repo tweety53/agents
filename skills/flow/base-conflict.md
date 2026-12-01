@@ -1,8 +1,7 @@
 # The base conflict
 
 **Loaded only when** `flow-guard implement-change` or `flow-guard verify-change` prints
-`STOP: base-sync`, or **The base sync** (`skills/flow-self-review/SKILL.md`) meets a conflicting
-merge. **The run resolves it itself, unasked** — it is never handed to the operator as a manual step.
+`STOP: base-sync`. **The run resolves it itself, unasked** — it is never handed to the operator as a manual step.
 
 On a `STOP: base-sync`, read the `sync-base-behind` lines above it:
 
@@ -38,5 +37,4 @@ refused. That report, and only that, stops the run: name it in the handoff.
 **Then the parent continues.** For the worktree the `BASE-CONFLICT:` line named: `git fetch origin`,
 `flow-guard sync-onto-base <wt> origin/<base> <git merge-base HEAD origin/<base>>` — the sync
 `sync-base-behind` never reached, a `CONFLICT:` taken as above — then run the driver again. The
-handoff names the conflicted files and what each resolution kept. Under **The base sync** the pushed
-merge's sha records the finding `fixed` and there is no driver to re-run.
+handoff names the conflicted files and what each resolution kept.

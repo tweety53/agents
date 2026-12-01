@@ -616,7 +616,7 @@ func TestRecordRejectsUnknownRoleWithoutContactingStore(t *testing.T) {
 // TestRecordAcceptsPlannerRole pins that "planner" is in the accepted-role
 // allowlist alongside implementer/reviewer/panel-fix/red-partner -- the
 // role `/flow` records for the subagent it dispatches to plan
-// brainstorm.md sections B-D and flow.document-fix.
+// skills/flow/plan.md's design, artifacts and plan steps and flow.document-fix.
 func TestRecordAcceptsPlannerRole(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")

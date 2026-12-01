@@ -4,7 +4,7 @@ Which git actions each command may take and the branch backup. The guarded commi
 that commits the implementation and leaves the change directory out is
 `skills/flow-contracts/git-boundaries-commit-chain.md`.
 
-**Loaded by `/flow`'s creating run and implement phase, bare `/flow` and `/flow-plan`** — at the step that commits or stages.
+**Loaded by `/flow`'s creating run and implement phase, and bare `/flow`** — at the step that commits or stages.
 
 This file is **canonical** for everything in it.
 
@@ -20,11 +20,9 @@ The reasoning behind this file lives in `docs/rationale/flow-contracts/git-bound
 | `/flow`'s implement phase | at `IN_PROGRESS`, `prUrl` recorded | **Commits the implementation and pushes `--force-with-lease`** to the PR branch |
 | bare `/flow` | run 1 | **Reshapes** — folds every commit since the merge base — then **commits** the implementation, then each self-review fix, each its own commit, all on `spectre/<name>` in the apply worktree; pushes `--force-with-lease` and opens a PR, or fast-forwards `<base>` to it with one push, by the operator's choice (**The routes**, `skills/flow-contracts/finish-contract-run1.md`) |
 | bare `/flow` | run 2 | **Commits nothing and pushes no commit**: removes worktrees and the local and remote branch, then fast-forwards the main checkout (step 5 of **Run 2 — the branch is merged**, `skills/flow-contracts/finish-contract-run2.md`) |
-| `/flow-plan` | change captured | **Creates the change worktree and pushes its empty branch** through the kickoff (**Capturing a new change**, `skills/flow-plan/SKILL.md`); commits nothing, ever |
 
 **No command writes the main checkout.** `/flow` creates `<project>-worktrees/<name>` inside
-its kickoff, `/flow-plan` through that same kickoff at
-capture — it reads the main checkout before then and writes nothing — and every write, stage,
+its kickoff — it reads the main checkout before then and writes nothing — and every write, stage,
 commit and push in the table above happens in a worktree. The main checkout is never checked out,
 staged, committed or written, whatever branch it sits on — save run 2's fast-forward of it, which
 `flow-guard refresh-main-checkout` refuses whenever it could lose anything.
@@ -46,7 +44,7 @@ written out.
 
 **`<project>/spectre/changes/` is gitignored, and nothing under it is ever staged or committed.** A
 change's directory lives on disk in its worktree only (**A change's directory**,
-`skills/flow-contracts/pipeline.md`).
+`skills/flow-contracts/core.md`).
 
 ## Branch backup
 
@@ -64,7 +62,7 @@ leaves the remote on the rewritten branch; every other push is plain, save a bra
 rebase rewrote, which pushes `--force-with-lease` (the base-sync step of **1. Load context and
 validate the plan**, `skills/flow/implement.md`).
 
-**The planning path** is the one **Handoff output** (`skills/flow-contracts/pipeline.md`) names.
+**The planning path** is the one **Handoff output** (`skills/flow-contracts/core.md`) names.
 `/flow`'s implement phase clears it from the index and only then stages with it excluded by
 pathspec — an exclusion governs what an
 `add` adds and cannot retract what an earlier step staged, so the clearing pass is what makes the

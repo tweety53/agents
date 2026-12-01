@@ -1,6 +1,6 @@
 # flow pipeline — rationale
 
-This file is the reasoning behind `skills/flow-contracts/pipeline.md`.
+This file is the reasoning behind `skills/flow-contracts/core.md`.
 **A `/flow*` run never loads it — appendices are for whoever edits a contract.**
 
 ## States
@@ -16,7 +16,7 @@ be nothing for one to write.
 ## Stage exit — never the command's own judgment
 
 The tuned threshold, the two prompts, and why their opposite recommendations are not to be
-harmonised belong to the command itself — **Convergence** (`skills/flow/brainstorm-planner.md`).
+harmonised belong to the command itself — **Convergence** (`skills/flow/plan.md`).
 The approval is a reflex seconds after the confirm, which is why one answer serves as both.
 
 ## Command surface
@@ -133,7 +133,7 @@ at every mark".
 
 On any store failure the CLI
 journals the intent, prints one warning line, and exits 0 — the same never-block guarantee **State
-file** (`skills/flow-contracts/state-file.md`) already states for `state set`. Do not branch on
+file** (`skills/flow-contracts/core.md`) already states for `state set`. Do not branch on
 `flow stage`'s exit code as a signal about the stage itself: a mark that could not reach the store
 still exits 0, so there is nothing to react to, and treating its output as a stage failure would make
 the mark exactly the block it is required not to be.
@@ -214,7 +214,7 @@ defined; the two call sites point here rather than each describing them.
    Nothing pulls the other way: these resources live in the project's shared data services rather
    than in the worktree, so taking the worktree down neither removes them nor puts them out of reach,
    and `remove` runs from the main checkout — stated with the command table, in
-   **Project configuration** (`skills/flow-contracts/project-configuration.md`) — so no worktree
+   **Project configuration** (`skills/flow-contracts/core.md`) — so no worktree
    removal can destroy the directory it runs from. What has always constrained this step still does:
    the removal stays ahead of step 7, because a verification that runs before the thing it verifies
    can only ever fail.

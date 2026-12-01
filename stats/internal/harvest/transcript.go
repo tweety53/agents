@@ -655,7 +655,8 @@ func launchKey(description, prompt string) string {
 }
 
 // planningAgentKeyRE is a planner's Explore or Plan agent row key
-// (skills/flow/brainstorm.md's explore-<n>|design-<n>).
+// (the retired brainstorm planner's explore-<n>|design-<n>; the planner of
+// skills/flow/plan.md dispatches none).
 var planningAgentKeyRE = regexp.MustCompile(`^(?:explore|design)-\d+$`)
 
 // firstWord returns s's first whitespace-delimited word, or "".

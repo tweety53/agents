@@ -1,11 +1,11 @@
 # State file — rationale
 
-This file is the reasoning behind `skills/flow-contracts/state-file.md`.
+This file is the reasoning behind `skills/flow-contracts/core.md`.
 **A `/flow*` run never loads it — appendices are for whoever edits a contract.**
 
 ## state-file.md — The name
 
-**"State file" is this contract's name, not a live artifact any command still opens.** The name survives because an on-disk JSON file — at the path below — still exists, but only as the CLI's fallback record and the write-ahead journal's payload shape, per **The pipeline never blocks** (`skills/flow-contracts/state-file.md`).
+**"State file" is this contract's name, not a live artifact any command still opens.** The name survives because an on-disk JSON file — at the path below — still exists, but only as the CLI's fallback record and the write-ahead journal's payload shape, per **The pipeline never blocks** (`skills/flow-contracts/core.md`).
 
 ## state-file.md — Physical path resolution
 

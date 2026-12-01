@@ -38,4 +38,4 @@ not stop to ask. It fixes the defect within the run and continues; only a fix to
 files is deferred to self-review.
 
 Canonical: **Pipeline defects found mid-run** in
-[`skills/flow-contracts/pipeline.md`](../skills/flow-contracts/pipeline.md).
+[`skills/flow-contracts/core.md`](../skills/flow-contracts/core.md).

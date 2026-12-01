@@ -153,7 +153,7 @@ bookmarks stale. That is a migration nobody asked for, in the one checkout an op
 of their time in.
 
 Every key in a project's configuration is optional; see **Project configuration**
-(`skills/flow-contracts/project-configuration.md`), which is canonical for that file and for the
+(`skills/flow-contracts/core.md`), which is canonical for that file and for the
 rules an isolation row resolves under.
 
 ## Creation and cleanup

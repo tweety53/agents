@@ -85,7 +85,7 @@ reported BLOCKED, naming it.
    the capture instead of becoming its baseline, and no hover ink reaches one.
 
    **A capture reaches every control it clicks or types into by a structural locator, never a page
-   coordinate** (**D. Basic Workflow #3 — Writing plans**, `skills/flow/brainstorm-planner.md`).
+   coordinate** (**3. Artifacts and plan**, `skills/flow/plan.md`).
 
    **A capture whose subject sits under a scrim, or any dimming or alpha layer, also pins that
    subject structurally** — the presence of each tag the change draws beneath the layer and the
@@ -225,8 +225,7 @@ reported BLOCKED, naming it.
 
    **An approved prototype is the frame where no mockup is**. When no sidecar maps a
    capture — `mockups` undeclared included — and `design.md`'s `## Context` cites an approved
-   prototype HTML file that exists in the worktree (**The checklist**,
-   `skills/flow/brainstorm-planner.md`), render that file as each capture test's frame first. With
+   prototype HTML file that exists in the worktree (**UI and mockups**, `skills/flow/plan.md`), render that file as each capture test's frame first. With
    the project's own installed Playwright, a Node script you write under
    `<changeRoot>/visual-verification/prototype/` opens `file://<prototype>` at the capture test's
    own viewport, device scale factor and colour scheme, drives the state that test captures —

@@ -1,7 +1,7 @@
 # Integrate (run 1)
 
 Loaded by `skills/flow/SKILL.md` on a **bare** invocation at `IN_PROGRESS` — no argument, or the change's name alone (**Change
-name resolution (all `/flow*` commands)**, `skills/flow-contracts/pipeline.md`) — and by **Write
+name resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — and by **Write
 `IN_PROGRESS`** (`skills/flow/verify-and-handoff.md`), which continues here in the same invocation
 when no open question is left.
 
@@ -17,7 +17,7 @@ commit subjects, runs the self-review pass and the Jira calls, and handles each
 stop below. **Load `skills/flow-contracts/finish-contract-run1.md` only when** a stop below cites
 one of its sections.
 
-**Check guard presence** per **Guard presence check** (`skills/flow-contracts/pipeline.md`),
+**Check guard presence** per **Guard presence check** (`skills/flow-contracts/core.md`),
 already run at the top of this invocation.
 
 **Load `skills/flow/integrate-own-tooling.md` only when** the canonical repository is `<agents repo>`
@@ -37,7 +37,7 @@ missing beside the script, whose steps then run by hand from
 header (`flow-guard integrate-change`) is canonical for each subcommand's steps and
 the exit contract. A stop closes the stage mark it was in `stopped`; the parent re-runs the call
 that stopped once the stop is handled. Three stops in a row of one call take **Three failed
-rounds** (`skills/flow-contracts/pipeline.md`), applied inline from every earlier `STOP:` line — only
+rounds** (`skills/flow-contracts/core.md`), applied inline from every earlier `STOP:` line — only
 stops the parent can cure itself. A stop that exists to ask the operator — `STOP: main-checkout`,
 `STOP: base-mismatch` — is never counted toward it: it is asked as its bullet in **Stops** below says, every time.
 
@@ -120,8 +120,8 @@ handled per **Stops** below.
 Per **Run the self-review pass** (`skills/flow-contracts/finish-contract-run1.md`), canonical for it.
 Write the bundle's stdout to `<sr-dir>/bundle.md`, never printing it,
 and run the pass over it. No report is written or committed. The pass runs after `land`, on the
-branch it landed; its fixes go on `self-review-<name>` and land by `flow-guard pipeline-fix land`
-(`skills/flow-self-review/SKILL.md`), never back onto the change's branch.
+branch it landed; it is read-only and files its findings (`skills/flow-self-review/SKILL.md`),
+fixing and landing nothing.
 
 A product defect the pass met stops it at the end of step 2 of `/flow-self-review`, closes that mark
 `-outcome stopped` instead, and the run continues straight into the fix run **the sweep**
@@ -156,7 +156,7 @@ until that row holds.
   (`skills/flow-contracts/finish-contract-run1.md`); the operator cleans the main checkout and
   re-runs. A `DRIFT-SWITCHED:` line is relayed as printed and asks nothing: `prepare` already switched that clean checkout back to its default branch and carried on, per **Surface main-checkout drift before the preflight** (`skills/flow-contracts/finish-contract-run1.md`).
 - **`STOP: preflight` or `STOP: base`** → stop, report what the script reported, relay the guard's
-  hand-verification procedure per **Hand-verifying a guard verdict** (`skills/flow-contracts/pipeline.md`), and ask
+  hand-verification procedure per **Hand-verifying a guard verdict** (`skills/flow-contracts/core.md`), and ask
   the operator.
 - **`STOP: base-mismatch`** → report the line and ask the operator. A worktree on its default branch whose origin lacks the base another worktree records is not a stop: `prepare` creates that base on its origin from the default branch, records it as the worktree's base with the first and third commands below (the merge base unchanged, since the new base sits at the default branch's commit), leaves moving the branch to the base-moved sync, and prints one `BASE-CREATED:` line.
   The answer that moves the worktree is `git -C <wt> config branch.spectre/<name>.flowBase <b>`,

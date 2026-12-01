@@ -1225,7 +1225,7 @@ func TestStateGetPrefixRetryNeverReadsFallback(t *testing.T) {
 // --- state list ---
 //
 // `state list` is F1's fix: skills/flow-status/SKILL.md and
-// skills/flow-contracts/pipeline.md's Change name resolution enumerate
+// skills/flow-contracts/core.md's Change name resolution enumerate
 // through this command rather than a hand-written curl call against GET
 // /api/v1/stats/state-board, so they inherit the daemon-header check, the
 // ErrUnavailable classification and the request timeout the CLI's other
@@ -1600,7 +1600,7 @@ func TestStateResolveTakesNoPositionalArguments(t *testing.T) {
 // TestStateListFallbackReportsUnreadableFileByName is this command's own
 // version of the CLI-wide "an unreadable record is named, never rebuilt by
 // inference" rule (skills/flow-status/SKILL.md, skills/flow-contracts/
-// state-file.md): a fallback file that does not even parse as JSON must
+// core.md): a fallback file that does not even parse as JSON must
 // still appear in the list, marked unreadable, rather than silently
 // vanish from an enumeration that is already degraded.
 func TestStateListFallbackReportsUnreadableFileByName(t *testing.T) {
@@ -2078,7 +2078,7 @@ func TestStateDirPrintsProjectDirectory(t *testing.T) {
 // TestStateDirNeverContactsTheStore: with a store address pointed at a
 // dead port -- FLOW_ADDR set, nothing listening -- the command still
 // answers correctly and exits 0. The store-contact-free property the usage
-// text and state-file.md claim is exercised here, not only asserted: any
+// text and core.md claim is exercised here, not only asserted: any
 // attempt to reach the address would fail this command.
 func TestStateDirNeverContactsTheStore(t *testing.T) {
 	t.Parallel()
@@ -2102,7 +2102,7 @@ func TestStateDirNeverContactsTheStore(t *testing.T) {
 
 // TestStateDirResolvesWorktreeToMainCheckoutKey: run against a linked
 // worktree (-C), the printed directory is still the MAIN checkout's state
-// directory -- the --git-common-dir resolution state-file.md calls
+// directory -- the --git-common-dir resolution core.md calls
 // load-bearing, the one record a worktree and its main checkout share.
 func TestStateDirResolvesWorktreeToMainCheckoutKey(t *testing.T) {
 	t.Parallel()

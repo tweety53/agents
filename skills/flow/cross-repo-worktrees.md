@@ -7,8 +7,8 @@ repository holding no worktree for this change, `## visual verification` names a
 
 **Every worktree this stage creates for a linked peer runs its
 repository's `## worktree setup` before anything else touches it**: before its `spectre link` and any task. Run `flow-guard project-get <that worktree> "worktree setup"` and
-handle it exactly as step 3 of **A. Resolve the change and write `STARTED`**
-(`skills/flow/brainstorm.md`) does for the kickoff worktree — only the fenced command lines, from
+handle it exactly as `flow-guard kickoff-worktree` (**1. Kickoff**,
+`skills/flow/plan.md`) does for the kickoff worktree — only the fenced command lines, from
 that worktree's root, in order, in the foreground; exit 1 says the key is absent and continues;
 exit 2 stops the run; a command's non-zero exit ends the turn naming the command and its output. A
 worktree this stage resumes rather than creates runs nothing here. An `## apps` entry's worktree

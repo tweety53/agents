@@ -110,7 +110,7 @@ func CheckoutKey(mainCheckout string) string {
 
 // ListStateFileNames returns the basenames (minus ".json") of every state
 // file directly under projectKey's state directory beneath root -- the on-disk
-// fallback records a failed `state set` left behind (state-file.md, "The
+// fallback records a failed `state set` left behind (skills/flow-contracts/core.md, "The
 // store starts empty"), never a second live source. A project with no
 // directory yet -- nothing has ever fallen back for it -- is not an
 // error: it returns a nil slice, exactly like a project with nothing

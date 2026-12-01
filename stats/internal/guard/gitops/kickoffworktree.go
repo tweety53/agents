@@ -20,8 +20,8 @@ import (
 // The contract below moved here from the header of the deleted
 // scripts/kickoff-worktree.sh shim (KAN-1058).
 //
-// flow-guard kickoff-worktree — /flow's kickoff steps 1–4 (skills/flow/brainstorm.md
-// **A**), run in order in one call so no session re-types them.
+// flow-guard kickoff-worktree — /flow's kickoff worktree step (skills/flow/plan.md
+// **1. Kickoff**), run in order in one call so no session re-types them.
 //
 // Usage: flow-guard kickoff-worktree [--from <worktree>] <project> <name> [<base>]
 //
@@ -102,7 +102,7 @@ import (
 // Go, in flow-guard (stats/internal/guard/gitops/kickoffworktree.go).
 
 // kickoffWorktree is `flow-guard kickoff-worktree`: `/flow`'s kickoff steps
-// 1–4 (skills/flow/brainstorm.md **A**) in order — the location guard, the
+// 1–4 (skills/flow/plan.md **1. Kickoff**) in order — the location guard, the
 // worktree add at the sibling <project>-worktrees/ root (design.md:
 // sibling-worktrees-layout) persisted through `flow state add-worktree`, the
 // project's `## worktree setup` commands, the branch push. The comment above is the contract: 0 all four done (`worktree:` and `merge-base:` on

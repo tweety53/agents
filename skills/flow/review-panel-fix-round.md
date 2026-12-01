@@ -138,7 +138,7 @@ re-reading the whole branch across every finding — each chunk one panel-fix di
 the combined list. **The chunks are the fewest the cap allows, and every chunk but the last holds exactly 10**, since each
 dispatch pays its own start-up: findings one chunk can hold are never split further by slice,
 repository or file, save in a `no-progress-fixer` round, split as **Three failed rounds**
-(`skills/flow-contracts/pipeline.md`) states. Never one dispatch per reviewer, per slot, or per finding — that split
+(`skills/flow-contracts/core.md`) states. Never one dispatch per reviewer, per slot, or per finding — that split
 fragments one diff into competing fixups against the same worktree. Chunks run in order, each
 launched with `run_in_background: true` and its completion awaited at the turn's end (Turn
 discipline, **4. Execute (SDD + TDD)**, `skills/flow/implement.md`) before the next chunk begins. `<round>` is the fix
@@ -172,7 +172,7 @@ at a time, and does not ask:
   a fix that needs an irreversible or outward-facing action. **The round asks once.** It never
   fires an operator ask where a handback is discovered: the walk that produced it — the mutation walk — runs to its end first, every handback it
   produced is collected, and the collection is presented as one batched ask (**Batched asks**,
-  `skills/flow-contracts/operator-prompts.md`) — one entry per handback, each entry carrying the
+  `skills/flow-contracts/core.md`) — one entry per handback, each entry carrying the
   finding's observed/breaks/fix summary in one line and its recommended disposition. Each entry
   resolves per that contract's **Auto-resolution** and **What still stops**, per entry: its
   recommended option is taken unasked, and only the entries auto-resolution leaves asked — the fix
@@ -188,8 +188,7 @@ at a time, and does not ask:
 `minor-fix` included — or an automatic decision that needs a UI
 state, element or copy no cited frame draws takes no answer from the run: before the decision is
 taken or the fix goes out, the parent has it drawn — the designer (**The designer**,
-`skills/flow/designer-brief.md`), or, with no design repo, a `planner` dispatch drawing it into the prototype (**Every visible element a
-task builds is drawn**, `skills/flow/brainstorm-ui.md`) — and the fix binds to that frame. A
+`skills/flow/designer-brief.md`), or, with no design repo, a `planner` dispatch drawing it into the prototype (**UI and mockups**, `skills/flow/plan.md`) — and the fix binds to that frame. A
 fixer's `undrawn:` line takes the same step; its finding stays open for the next fix dispatch and is
 never withdrawn for it.
 

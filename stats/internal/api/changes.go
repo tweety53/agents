@@ -92,7 +92,7 @@ func toDTO(c store.Change) changeDTO {
 // c.Repos is deliberately left unset here: put derives it from c.Worktrees
 // via reposFromWorktrees immediately before writing, rather than trusting
 // dto.Repos. worktrees is already the state file contract's own record of
-// every affected repository (per skills/flow-contracts/state-file.md,
+// every affected repository (per skills/flow-contracts/core.md,
 // "Multi-repo shape") -- a second, independently-supplied repos field on
 // the wire would be a second copy of the same fact, free to disagree with
 // the first. Deriving it here, in the one place PutChange is called, means
@@ -362,7 +362,7 @@ type stateFindResponse struct {
 
 // find serves GET /api/v1/changes/find?name=<name> -- the one route that
 // crosses the project boundary. Records are keyed by project and name
-// together (skills/flow-contracts/state-file.md), so the answer is every
+// together (skills/flow-contracts/core.md), so the answer is every
 // project's record for that name, never one, and a caller that cannot
 // tolerate ambiguity refuses on a multi-record answer rather than picking.
 // An unknown name is an empty records array at 200 -- never a 404, which

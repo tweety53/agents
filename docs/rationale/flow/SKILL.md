@@ -331,7 +331,7 @@ silent default fired.
 
 **Superseded in part — the prompt is no longer asked.** The operator later asked that every
 prompt with a recommended option in an implementation or fix run be taken rather than asked
-(**Auto-resolution**, `skills/flow-contracts/operator-prompts.md`). The cap's close is now taken
+(**Auto-resolution**, `skills/flow-contracts/core.md`). The cap's close is now taken
 automatically; this rejection's reason is still met, because the close is not silent — it is
 recorded as a pass note and carried by the `rerun cap:` field's 🤖 marker in the handoff — and a
 third whole-branch pass still needs the operator's explicit instruction.
@@ -849,7 +849,7 @@ at planning, visible and gated.
 
 The operator: "In general the top priority is the least actions
 from my side. Less stops. Number of re-review and re visual verify shouldn't be limited."
-**Fewest operator actions** (`skills/flow-contracts/pipeline.md`) is the rule that came of it.
+**Fewest operator actions** (`skills/flow-contracts/core.md`) is the rule that came of it.
 
 **Retired — every round count on a re-review or a re-verification.** The verify stages' five-round
 fix loop, the panel's escalation of a defect still open after two automatic rounds, and the
@@ -883,7 +883,7 @@ The operator: the only thing
 that matters is apps and tooling that work end to end, however many fix rounds or tooling fixes it
 takes, and the only interactive parts are planning and the manual testing they ask to stop for. The
 rule is **Work end to end** (`rules/global.mdc`);
-**Fewest operator actions** (`skills/flow-contracts/pipeline.md`) and **What still stops** (`skills/flow-contracts/operator-prompts-auto-resolution.md`) carry it into
+**Fewest operator actions** (`skills/flow-contracts/core.md`) and **What still stops** (`skills/flow-contracts/core.md`) carry it into
 `/flow`.
 
 - **Auto-resolution covers everything past planning** — integrate, cleanup, the self-review pass

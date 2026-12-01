@@ -80,7 +80,7 @@ var Table = []Stage{
 	// a capture's kickoff, recorded so its cost joins the change it seeds. A
 	// capture's planning marks flow.plan, which lists FlowPlan for that
 	// reason.
-	{Key: "plan.session", Name: "Plan session — `/flow-plan` research up to a capture's kickoff", Commands: []Command{FlowPlan}},
+	{Key: "plan.session", Name: "Plan session — the retired planning command's research up to a capture's kickoff", Commands: []Command{FlowPlan}},
 }
 
 // Retired maps a stage key only historical rows carry to the Table key that

@@ -86,7 +86,7 @@ func (c *ic) implementPrepare(args []string) error {
 		}
 	}
 	if len(wts) == 0 || !c.findCanonical() {
-		return c.stop("no-worktrees", "no worktree of "+c.name+" on disk holds its tasks.md — report the empty resolved set (worktree-resolution.md) and do not proceed")
+		return c.stop("no-worktrees", "no worktree of "+c.name+" on disk holds its tasks.md — report the empty resolved set (Resolving a change's worktrees, skills/flow-contracts/core.md) and do not proceed")
 	}
 
 	validate := c.cmd(c.canon, "spectre", "validate", c.name)
@@ -133,7 +133,7 @@ func (c *ic) implementPrepare(args []string) error {
 	}
 	c.say(fmt.Sprintf("TASKS: %d/%d", done, total))
 	if total == 0 {
-		return c.stopAs("plan-missing", "no-plan", "spectre reads no plan for "+c.name+" — resume at skills/flow/resume.md")
+		return c.stopAs("plan-missing", "no-plan", "spectre reads no plan for "+c.name+" — resume at skills/flow/plan.md")
 	}
 	if done == total {
 		c.markEnd("flow.implement", "completed")

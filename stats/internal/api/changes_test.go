@@ -555,7 +555,7 @@ func TestPutChangeRejectsUnknownField(t *testing.T) {
 }
 
 // TestPutChangeRejectsReviewPanelRosterField asserts the retired
-// `reviewPanelRoster` field (state-file.md's per-change roster preset,
+// `reviewPanelRoster` field (skills/flow-contracts/core.md's per-change roster preset,
 // dropped by this task in favor of task 1-3's settings-store default) is no
 // longer part of changeDTO's vocabulary: a body naming it is refused the
 // same way TestPutChangeRejectsUnknownField's `bogusField` is, under the

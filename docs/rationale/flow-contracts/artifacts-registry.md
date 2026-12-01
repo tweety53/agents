@@ -31,7 +31,7 @@ the state file either. So by the time run 2 runs, nothing on the machine can say
 change held: there is no derivation to repeat and no record to read, and a run that swept an index
 it guessed would flush another workspace's. The project's `remove` command does not touch it for the
 same reason, which
-**Project configuration** (`skills/flow-contracts/project-configuration.md`) states as a property
+**Project configuration** (`skills/flow-contracts/core.md`) states as a property
 of the `cache index` resource word.
 
 **What that leaves behind is bounded, and where it stops being acceptable is named rather than

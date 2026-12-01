@@ -1,7 +1,7 @@
 # Implement (SDD + TDD)
 
 Loaded by `skills/flow/SKILL.md` once planning artifacts exist — entered from
-`skills/flow/resume.md` on a resumed `STARTED` run whose
+`skills/flow/plan.md` on a resumed `STARTED` run whose
 plan is already ready, or on a fix run at `IN_PROGRESS`.
 
 | Step | Skill | When |
@@ -37,7 +37,7 @@ the parent resolves the worktree from the state file's `worktrees` map and conti
 `skills/flow/fix.md` (section **3** below) on the same session.
 
 Read the decision JSON
-(`<abs-worktree>/.superpowers/sdd/decision.json`) for the decided `panel` — per **Plan check** (`skills/flow/brainstorm.md`) — and for the recorded
+(`<abs-worktree>/.superpowers/sdd/decision.json`) for the decided `panel` — per **Plan check** (`skills/flow/plan.md`) — and for the recorded
 `groups` field, which section **4** below
 dispatches by.
 
@@ -47,9 +47,8 @@ implementer, reviewer, slot or fix subagent launched first, by the wait of **Tur
 
 ### Dispatch sites — the parent's closed list
 
-These twelve rows are **every** Agent-tool dispatch the parent may make, across sections **1**,
-**2** and **4** below, `skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify-and-handoff.md`, `skills/flow/designer-brief.md`'s **Departure sign-off** and
-`skills/flow-contracts/pipeline.md`'s **Pipeline defects found mid-run**:
+These eleven rows are **every** Agent-tool dispatch the parent may make, across sections **1**,
+**2** and **4** below, `skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify-and-handoff.md` and `skills/flow/visual-verify.md`'s **Departure sign-off**:
 
 | Site | Role | Key shape | Owning section |
 |---|---|---|---|
@@ -60,16 +59,15 @@ These twelve rows are **every** Agent-tool dispatch the parent may make, across 
 | fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/fix.md`, step 2 |
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/fix.md`, step 4 |
 | drawing, one per undrawn state or copy a fix or automatic decision needs | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
-| departure sign-off, one per visual pass closing `NEXT: judge` with lines for the designer | `designer` | `designer-<k>` | `skills/flow/designer-brief.md`, **Departure sign-off** |
+| departure sign-off, one per visual pass closing `NEXT: judge` with lines for the designer | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
 | verifier, one per worktree, or one per batch of a batched pass | `visual-verifier` | `visual-verify` (`-2`, `-retry`, `-rest`, `-rest-<n>`, `-fix-<k>`, `-s<i>of<n>`) | `skills/flow/visual-verify.md`, **The verifier dispatch** |
 | triage, one per `undecided` line of the test list's `VERDICT:` block | `general` | `triage-<n>` | section **4** below, **The parent runs the test list**, and `skills/flow/verify-and-handoff.md`, **Inline verify** |
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | `skills/flow/base-conflict.md` |
-| in-run pipeline fix fixer and review, one each per loop step | none — its `Key:` line names its role | `pipeline-fix-<k>-fix` (`-fix-g<g>`, `-fix-r<r>`, `-fix-v<v>`), `pipeline-fix-<k>-review-1`, `pipeline-fix-<k>-review-r<r>` | `skills/flow-contracts/pipeline.md`, **Pipeline defects found mid-run** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>`, a line of its own, the id
 the **Role** column names — and runs on a pair that role's rows of **Allowed pairs**
 (`skills/flow-contracts/model-policy.md`) admit. A
-no-progress escalation carries `Role: no-progress-fixer` (a pipeline-fix loop's, its loop's `Key:` line too).
+no-progress escalation carries `Role: no-progress-fixer`.
 
 The in-run pipeline fix row's dispatches are recorded by `flow-guard hook dispatch-tracker` under
 the loop's own change, off each prompt's `Key:` line: the parent never begins or ends one under its
@@ -100,8 +98,8 @@ row its description's first word names. The `Role:` line is the **Role** column'
 `flow-guard hook dispatch-tracker` runs `flow record dispatch begin` itself once its other checks
 pass — the key from the prompt's `Key:` line, else the description's first word; the role from the
 prompt's `Role:` line; the model and effort from the Agent call; the change from
-the session's latest stage run that is not a loop's own (`pipeline-fix-…`, `self-review-…`); the
-session token the dispatcher's (**Stage marks**, `skills/flow-contracts/pipeline.md`). The parent runs no `begin` of its own for such a row. A row
+the session's latest stage run that is not a loop's own (`self-review-…`); the
+session token the dispatcher's (**Stage marks**, `skills/flow-contracts/core.md`). The parent runs no `begin` of its own for such a row. A row
 whose begin needs a flag the Agent call cannot carry — an
 operator-asked row's `-request` — is still begun by its own
 site, and the hook then finds it open and writes nothing.
@@ -135,14 +133,14 @@ second exit 1 on the same task, or an implementer that stopped five minutes ago 
 the fresh re-commit fixer (**Every fix is a fresh one-shot**, below).
 
 Every row's own prompt or brief carries the NO DELEGATION paragraph (`skills/flow/implementer-brief.md`,
-`skills/flow/review-panel.md`, `skills/flow/visual-verify.md`, `skills/flow-contracts/pipeline.md`) — a leaf never dispatches, so
+`skills/flow/review-panel.md`, `skills/flow/visual-verify.md`, `skills/flow-contracts/core.md`) — a leaf never dispatches, so
 nothing exists below these rows.
 **The `flow-<effort>` family (`agents/flow-low.md`, `agents/flow-medium.md`, `agents/flow-high.md`
 — three definitions, one per effort, each carrying `effort:` and no
 `model:`) carries a `tools:` allowlist that omits
 `Agent`** — the NO DELEGATION paragraph is backed by a capability the dispatched agent
 structurally does not have, not by prompt text alone. This covers the panel reviewer
-and panel-fix rows. Every row takes the effort its role's pair names; the no-progress escalation of **Fewest operator actions** (`skills/flow-contracts/pipeline.md`) is the `no-progress-fixer` role's.
+and panel-fix rows. Every row takes the effort its role's pair names; the no-progress escalation of **Fewest operator actions** (`skills/flow-contracts/core.md`) is the `no-progress-fixer` role's.
 
 **The return.** Once `await-rows` reports a dispatch's key `ENDED` (**Turn discipline**), read its verdict from its final
 message and continue to the next stage.
@@ -170,7 +168,7 @@ code is touched (`STOP: validate`; then run the driver again). Exit `2` is a usa
 naming: nothing has been proposed under that name, so stop and suggest `/flow <name>`.
 
 **The change root is the change's directory** (**A change's directory**,
-`skills/flow-contracts/pipeline.md`). Read:
+`skills/flow-contracts/core.md`). Read:
 
 - `<changeRoot>/proposal.md` — what and why
 - `<changeRoot>/tasks.md` — the plan
@@ -186,7 +184,7 @@ the handoff and the run continues.
 **Whether there is anything left to implement is read off the task checkboxes**, the driver's
 `TASKS: <done>/<total>`.
 
-- `total == 0` → no plan spectre can read (`STOP: no-plan`): stop, resume at `skills/flow/resume.md`.
+- `total == 0` → no plan spectre can read (`STOP: no-plan`): stop, resume at `skills/flow/plan.md`.
 - `total > 0` and `done == total` → every task is already checked: the driver closes this stage
   (`NEXT: review-panel`); continue into `skills/flow/review-panel.md`, then
   `skills/flow/verify-and-handoff.md` — never straight to integrate.
@@ -218,7 +216,7 @@ writing nothing either way. Do this once per worktree, immediately after
 `spectre link` succeeds for it (or immediately after resuming it, on a resumed run; a fix run
 records only an entry the `worktrees` map lacks), not
 batched at the end. The kickoff worktree's own entry never waits for this stage: it is recorded
-where the worktree is created — `skills/flow/brainstorm.md` step 2 — so on a first creating run
+where the worktree is created — **1. Kickoff** (`skills/flow/plan.md`) — so on a first creating run
 this stage finds it already present, and the paragraph's rule above keeps governing each
 additional worktree.
 
@@ -228,12 +226,12 @@ contract below is not loaded, and `## apps` is read only when an appended task's
 a path outside every recorded worktree's repository. `flow workspace-id` and both stage marks run
 as on any run.
 
-**Load `skills/flow-contracts/worktree-resolution.md`** — it derives this run's resolved worktree
+**Load `skills/flow-contracts/core.md`** — it derives this run's resolved worktree
 set.
 
 **This run's resolved worktree set — the set `skills/flow/verify-and-handoff.md` iterates — is the
 worktree resumed above, plus any additional worktree this change affects.** Per
-**Resolving a change's worktrees** (`skills/flow-contracts/worktree-resolution.md`), non-empty by
+**Resolving a change's worktrees** (`skills/flow-contracts/core.md`), non-empty by
 construction on every ordinary run.
 
 **Every `## apps` entry is resolved in this stage too, before any implementation runs.** A later
@@ -246,7 +244,7 @@ that will carry no commit is no exception: the recipe records it in the state re
 `worktrees` map with its HEAD as its merge base, so run 2's per-worktree checks and its removal
 reach it like any other. Read
 `<project>/.flow/project.md`'s `## apps` table and resolve each entry per the roots-are-main-checkouts rule of **Where the agents repository is**
-(`skills/flow-contracts/project-configuration.md`): an entry whose
+(`skills/flow-contracts/core.md`): an entry whose
 repository already holds a worktree for this change — the kickoff worktree's repository, a
 peer's repository linked above, a second entry naming a repository already resolved by an
 earlier entry, or a repository where an earlier run of this change created one — records that
@@ -312,7 +310,7 @@ only shapes the harvester reads; any other expansion leaves the row without its 
 `-role` is one of `implementer`, `reviewer`, `panel-fix` or `verifier` (**Verify**,
 `skills/flow/verify-and-handoff.md`); `-task` is the task's
 flat integer id, omitted for a dispatch against no single task. No `-session-token`: the CLI
-infers the dispatcher's (**Stage marks**, `skills/flow-contracts/pipeline.md`). The start and end instants are the daemon's own — never
+infers the dispatcher's (**Stage marks**, `skills/flow-contracts/core.md`). The start and end instants are the daemon's own — never
 caller inputs.
 **A dispatch recorded only after it finished is a back-fill, and is one call** — `flow record dispatch backfill`, carrying `begin`'s flags and `end`'s together with the dispatch's real `-started-at` and `-ended-at`, both required — never a `begin` and `end` pair, whose instants would read the back-fill's own moment.
 
@@ -477,12 +475,11 @@ the step and gates nothing.
 discovered mid-run (a route already taken on the base, a premise a measurement disproved) has remaining tasks redesigned rather than implemented
 as written — the pivot is resolved **before the colliding code is written**: the run stops at the
 discovery, a halt of the task and never a turn end (**Fewest operator actions**,
-`skills/flow-contracts/pipeline.md`), and the redesign is a prompt resolved per **Auto-resolution**
-(`skills/flow-contracts/operator-prompts.md`). Only then does the
+`skills/flow-contracts/core.md`), and the redesign is a prompt resolved per **Auto-resolution**
+(`skills/flow-contracts/core.md`). Only then does the
 parent edit `proposal.md`, `design.md` and `tasks.md` in the same pass, never
 `tasks.md` alone: `proposal.md`'s `## What changes` is brought to the pivoted scope, and a
-decision the pivot displaces is overridden per **Decisions**
-(`skills/flow/brainstorm-planner.md`) — a fresh entry appended naming the old ID, nothing deleted
+decision the pivot displaces is overridden per **3. Artifacts and plan** (`skills/flow/plan.md`) — a fresh entry appended naming the old ID, nothing deleted
 or rewritten — so the record carries the overridden decision beside its replacement. The amended plan is
 re-validated — `spectre validate` — before the next task dispatches.
 
@@ -554,7 +551,7 @@ push stops the run with git's output, so no commit exists only locally when the 
 On BLOCKED: pause and report. Never guess. A `question:` line `edit denied — <file> — <edit>`
 (**AN EDIT DENIED IS REPORTED, NEVER ROUTED AROUND**, `skills/flow/implementer-brief.md`) is not a
 pause: the parent makes that edit where that paragraph lets it, and the task continues. A question the report carries that takes one
-recommended option is not a guess: **Auto-resolution** (`skills/flow-contracts/operator-prompts.md`)
+recommended option is not a guess: **Auto-resolution** (`skills/flow-contracts/core.md`)
 takes it, and only a question with none pauses the run.
 
 ```bash
@@ -587,7 +584,7 @@ table names, the end's `-commit` its last commit — and launched with `run_in_b
 every child. `<k>` counts that key's fixes from 1. A fixer is a mutator: it goes out only while no
 implementer writes its worktree. 
 **The parent keeps every judgement**, and delegates none: whether a finding stands, or is withdrawn with its one clause; a BLOCKED report or a question,
-per **Auto-resolution** (`skills/flow-contracts/operator-prompts.md`); a pivot; every `flow record finding`, `status` and `incident` call; and whether a fixer or a
+per **Auto-resolution** (`skills/flow-contracts/core.md`); a pivot; every `flow record finding`, `status` and `incident` call; and whether a fixer or a
 re-review goes out. No child dispatches, waits on or resumes another.
 
 ### One stack for the verification tasks

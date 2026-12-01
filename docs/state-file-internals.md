@@ -1,6 +1,6 @@
 # State file — internals
 
-How the CLI and daemon behind **State file** (`skills/flow-contracts/state-file.md`) keep the record: the fallback paths, the project key, the transport field, write ordering and journal replay.
+How the CLI and daemon behind **State file** (`skills/flow-contracts/core.md`) keep the record: the fallback paths, the project key, the transport field, write ordering and journal replay.
 
 ## The fallback file and the project key
 

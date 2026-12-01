@@ -147,7 +147,7 @@ func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
 // pgEnum prints the literal the body's head matches and exits 0; a head matching
 // none exits 3 with one stderr line quoting it. The head is the first
 // non-blank line, whitespace-trimmed, surrounding backticks removed, trimmed
-// again (skills/flow-contracts/project-configuration.md). The head matches a
+// again (skills/flow-contracts/core.md). The head matches a
 // literal when it equals it or begins with it and the byte after the literal
 // cannot extend it into a longer word — prose the operator writes after the
 // literal on the head line is for the reader, never read (kan-716). When

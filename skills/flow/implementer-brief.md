@@ -42,7 +42,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > printed tag only when it names the same kind of gap — a near fit hides two unrelated gaps under one
 > name — and write a new lowercase kebab-case tag only when none does (a tag names the kind of gap,
 > never the change), and file it, its gaps only those **A gap names a missing capability, never a
-> particular thing** (`skills/flow-contracts/pipeline.md`) admits:
+> particular thing** (`skills/flow-contracts/core.md`) admits:
 >
 > ```bash
 > flow confidence record -C <abs-worktree> -change <name> -stage implement -task '<the ids of the group, e.g. 2+3>' \
@@ -55,7 +55,7 @@ this file in full first: its prompt is a stub naming this file, never these para
 > record's judge dropped, is stored and shown beside your group only. **Whatever the number, continue** — a low estimate is never a question, never a `BLOCKED`
 > and never a reason to change the plan; a gap that is a question only the operator can settle still
 > goes through **REPORT, DON'T DECIDE**, as it would unestimated. A question your report carries names
-> only a choice **What still stops** (`skills/flow-contracts/operator-prompts-auto-resolution.md`)
+> only a choice **What still stops** (`skills/flow-contracts/core.md`)
 > lets a run stop for: a red guard, an open flag or a failed check is your next step, never a
 > question. A warning or a non-zero exit of
 > either command is noted in your REPORT FILE and does not stop you. **A gap that reading code settles
@@ -247,10 +247,10 @@ this file in full first: its prompt is a stub naming this file, never these para
 > report `status: BLOCKED` with the `question:` line `edit denied — <file> — <the exact edit: the old
 > and new text, or the line to add>`, and never reach the file another way. The parent makes the
 > edit itself where **What still stops**' **Out of the run's reach** bullet
-> (`skills/flow-contracts/operator-prompts-auto-resolution.md`) lets it.
+> (`skills/flow-contracts/core.md`) lets it.
 
 > **A FLOW TOOLING DEFECT IS REPORTED, NEVER FIXED HERE:** a guard, hook, script, skill or contract
 > of the `agents` repository that wrongly blocks your task is named in your REPORT FILE — the
-> command, its output and the defect — for the parent's in-run pipeline-fix loop (**Pipeline
-> defects found mid-run**, `skills/flow-contracts/pipeline.md`), and never edited in this worktree
+> command, its output and the defect — for the parent to stop the run and report `BLOCKED` (**Fewest
+> operator actions**, `skills/flow-contracts/core.md`), and never edited in this worktree
 > unless your task's own `**Files:**` names that file.

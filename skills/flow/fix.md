@@ -9,8 +9,9 @@ fix site of the change's own code reads **The fix loop** below by section.
 ## The fix loop
 
 **Every fix of the change's own code runs one loop — evidence, a fresh fixer, a re-check,
-escalation — and this section is its one statement.** A pipeline defect's fix runs the other
-loop, step 3 of `skills/flow-self-review/SKILL.md`.
+escalation — and this section is its one statement.** A defect of the flow tooling is never
+fixed in the run: the run stops and reports `BLOCKED` (**Fewest operator actions**,
+`skills/flow-contracts/core.md`).
 
 | Site | Evidence | Re-check | One round |
 |---|---|---|---|
@@ -22,7 +23,7 @@ loop, step 3 of `skills/flow-self-review/SKILL.md`.
 `skills/flow/implement.md`), its work `skills/flow/fixer-brief.md`, the evidence named on its
 `FIX INPUT:` line and read verbatim (VERBATIM REPORT — THE FACT, there).
 
-**Fewest operator actions** (`skills/flow-contracts/pipeline.md`)
+**Fewest operator actions** (`skills/flow-contracts/core.md`)
 is canonical for a round that makes no progress, for **Three failed rounds** and for **The round ceiling** — a
 round being the **One round** column of the site's row: the fourth round after three failed ones
 is the fresh dispatch of **Three failed rounds**.
@@ -32,7 +33,7 @@ question.** The fixable defects are a lint or test failure **Inline verify**
 (`skills/flow/verify-and-handoff.md`) routes here, and every item the **Blocking** paragraph of
 **Steps 3–13** (`skills/flow/visual-verify.md`) routes here. The choice "fix it in-run, or hand
 off with it open?" is never asked: the run takes **fix it in-run** under **Auto-resolution**
-(`skills/flow-contracts/operator-prompts.md`), recorded and named on the handoff's
+(`skills/flow-contracts/core.md`), recorded and named on the handoff's
 `**Decisions:**` lines as that section states, one entry per defect, the defect named as the
 report names it.
 
@@ -203,7 +204,7 @@ reassurance. A `Measured:` line answers a visual dispute the same way: its numbe
 the fix changes anything or answers "it matches", the latter a `won't fix:` naming them.
 
 **An observed failure is never closed as "not reproduced".** This rule is canonical for every
-fixer of a test failure a run saw — this procedure's, a full-suite fix's, a self-review loop's. The
+fixer of a test failure a run saw — this procedure's and a full-suite fix's. The
 fixer traces it from the code and the failing run's saved artifacts (a load reproduction is allowed only with a bounded worker count —
 PROOF RUNS, `skills/flow/implementer-brief.md`), and keeps every
 failing run's result files (the `result files:` and `full output:` paths `flow-guard run-verify-list`

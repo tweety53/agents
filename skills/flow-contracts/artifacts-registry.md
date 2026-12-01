@@ -47,7 +47,7 @@ says so. The deletion is disclosed the same way the worktree removal is.
 **The workspace row belongs only to a project that declares isolation, and for every other project
 it is a row about nothing — which is why it names no database, no bucket and no service.** A project
 declares the commands that create these resources and that remove them, in
-**Project configuration** (`skills/flow-contracts/project-configuration.md`).
+**Project configuration** (`skills/flow-contracts/core.md`).
 Which resources there are, and how each derived value is derived, is stated under
 **What the id derives** (`skills/flow-contracts/workspace-isolation.md`).
 

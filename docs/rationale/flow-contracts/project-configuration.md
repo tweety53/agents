@@ -1,6 +1,6 @@
 # Project configuration — rationale
 
-This file is the reasoning behind `skills/flow-contracts/project-configuration.md`.
+This file is the reasoning behind `skills/flow-contracts/core.md`.
 **A `/flow*` run never loads it — appendices are for whoever edits a contract.**
 
 ## Where the agents repository is

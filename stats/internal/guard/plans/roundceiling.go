@@ -1,7 +1,7 @@
 package plans
 
 // flow-guard round-ceiling — the round ceiling of every fix loop
-// (**The round ceiling**, skills/flow-contracts/pipeline.md): what a loop's
+// (**The round ceiling**, skills/flow-contracts/core.md): what a loop's
 // next round is, given how many of its rounds have failed so far.
 //
 // Usage: flow-guard round-ceiling <worktree> <failed rounds>

@@ -180,7 +180,7 @@ the same project key state get/state set resolve (-C dir, default: cwd),
 with no store contact anywhere on the path. It is the one resolvable
 place for that path: a caller passes what it prints to guards and
 scripts rather than deriving the location by hand
-(skills/flow-contracts/state-file.md).
+(skills/flow-contracts/core.md).
 `
 
 func runState(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -604,7 +604,7 @@ type stateListRecord struct {
 
 // stateListOutput is the one JSON object `state list` prints to stdout.
 // Source and Complete are what let a caller (skills/flow-status/SKILL.md,
-// skills/flow-contracts/pipeline.md's Change name resolution) tell a
+// skills/flow-contracts/core.md's Change name resolution) tell a
 // live enumeration apart from a degraded one without parsing stderr:
 // Complete is true only for Source == "store" -- the fallback directory
 // can never be presented as a full list, because it holds only the
@@ -1207,7 +1207,7 @@ func putChange(ctx context.Context, addr string, timeout time.Duration, projectK
 // process's own clock, at full precision, overwriting whatever value the
 // body carried. Every other field is left untouched.
 //
-// The field is CLI-owned (skills/flow-contracts/state-file.md): a
+// The field is CLI-owned (skills/flow-contracts/core.md): a
 // caller supplies it or not, and either way this value is the one that
 // reaches the store, the on-disk fallback file and the journal entry.
 // That single ownership is the whole fix for KAN-284. The store orders a
@@ -1271,7 +1271,7 @@ var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // validateWorktreeMergeBases reports the first `worktrees` value that is
 // neither JSON null nor a sha, naming the worktree path it was recorded
 // against and the value itself. `null` is legal and means *no merge base
-// recorded* (skills/flow-contracts/state-file.md), which is what a
+// recorded* (skills/flow-contracts/core.md), which is what a
 // worktree registered before its base is known carries.
 //
 // Its caller in runStateSet exits 2 rather than taking the never-block
@@ -1316,7 +1316,7 @@ func validateWorktreeMergeBases(body []byte) error {
 // withMainCheckoutPath returns body with a "mainCheckoutPath" field added,
 // leaving every field body already carries untouched. This field is
 // transport-only: it is never part of the on-disk state file's shape (see
-// skills/flow-contracts/state-file.md), which is exactly why it is
+// skills/flow-contracts/core.md), which is exactly why it is
 // injected into the wire request here rather than being something the
 // caller of `state set` has to know to include.
 //
@@ -1354,7 +1354,7 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 // key fallback.ProjectKey derives from -C dir (default: cwd) -- as one
 // line to stdout, and contacts no store: the whole point of the command
 // is to be the one resolvable place for a path every caller would
-// otherwise guess (skills/flow-contracts/state-file.md). A flag or
+// otherwise guess (skills/flow-contracts/core.md). A flag or
 // argument problem is a usage error, exit 2 -- the working-directory
 // resolution included, the same course the sibling verbs' parsers take
 // for the same failure -- while a resolution failure of the -C target

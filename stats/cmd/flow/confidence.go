@@ -31,7 +31,7 @@ Files one confidence estimate (KAN-1130): how confident the caller is, 1-100,
 that the plan is executed as written, each -gap in full. A gap names a missing
 pipeline capability, never a particular thing: a frame, a row, a plan line, a
 file of the change is fixed in the task or asked, never filed
-(skills/flow-contracts/pipeline.md). Before filing, a cheap model (the pair-judge
+(skills/flow-contracts/core.md). Before filing, a cheap model (the pair-judge
 role's pair) judges each -gap against that rule: a gap it drops is printed,
 "dropped gap: <gap> — <reason>", and not filed; an estimate with no gap left is
 kept with its score and no gap or tag, outside the review list. A judge that

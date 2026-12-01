@@ -212,13 +212,12 @@ Canonical: `skills/flow-interactive/SKILL.md`.
 ## Commands
 
 `<name>` is optional everywhere: with one open change it is picked, otherwise you are asked. The
-one flag is `--base <branch>` on the run that creates a change (`/flow`, `/flow-plan`).
+one flag is `--base <branch>` on the run that creates a change (`/flow`).
 
 | Command | What it does |
 |---------|--------------|
 | `/flow <name>` | The whole pipeline, one command, re-entrant |
 | `/flow-interactive [key or name]` | A conversational session: each request is implemented, verified and landed on its own; an explicit stop self-reviews and cleans up |
-| `/flow-plan` | Thinking-partner mode, no implementation; a captured session creates the change at `STARTED` |
 | `/flow-learn-quiz` | Teacher mode: quizzes you on a change |
 
 ## The pipeline in three states
@@ -235,14 +234,14 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`, `/flow-
   review panel, the pair each reviewer runs on, and visual verification; nothing in a
   project configures them.
 
-Canonical: `skills/flow-contracts/pipeline.md` (state machine), `finish-contract-run1.md` and
+Canonical: `skills/flow-contracts/core.md` (state machine), `finish-contract-run1.md` and
 `finish-contract-run2.md` (landing and cleanup). The skill map is `skills/README.md`.
 
 ### The steps a run marks
 
 Every step a run marks in `flowd`, by key. `stats/internal/stages/names_test.go` parses this table and
 fails if it drifts from the code, so edit both together. Which phase
-file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
+file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 
 | Key | Name |
 |-----|------|
@@ -254,7 +253,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 | `flow.self-review` | Run the self-review pass (run 1) |
 | `flow.pipeline-fix` | Pipeline fix — a fix to the flow tooling a run makes |
 | `flow.cleanup` | Cleanup (run 2) ▸ |
-| `plan.session` | Plan session — `/flow-plan` research up to a capture's kickoff |
+| `plan.session` | Plan session — the retired planning command's research up to a capture's kickoff |
 
 ▸ marks a stage with substructure; its procedure lives in the phase file under `skills/flow/`.
 
@@ -263,7 +262,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/pipeline.md`).
 | Path | Holds |
 |------|-------|
 | `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
-| `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive` (`/flow-plan` is its skill's own). Required: without them `/flow` is an unknown command |
+| `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive`. Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |

@@ -10,8 +10,8 @@ import (
 
 func TestPlanSignaturesHoldProjectLintLimits(t *testing.T) {
 	t.Parallel()
-	d := strings.Join(strings.Fields(section(t, "skills/flow/brainstorm-planner.md", "D. Basic Workflow #3")), " ")
+	d := strings.Join(strings.Fields(section(t, "skills/flow/plan.md", "3. Artifacts and plan")), " ")
 	if want := "within the limits the project's lint configuration declares"; !strings.Contains(d, want) {
-		t.Errorf("brainstorm-planner.md section D lacks %q", want)
+		t.Errorf("plan.md's Artifacts and plan lacks %q", want)
 	}
 }

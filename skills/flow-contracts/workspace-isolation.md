@@ -186,7 +186,7 @@ value — so the id-less case is not a branch anybody maintains but the absence 
 all. A project with no isolation section in its configuration behaves exactly as it does today
 **everywhere, including in apply worktrees**, and that is not reported as a misconfiguration: for a
 repository with no runnable application it is the correct state. Every key in a project's
-configuration is optional; see **Project configuration** (`skills/flow-contracts/project-configuration.md`).
+configuration is optional; see **Project configuration** (`skills/flow-contracts/core.md`).
 
 **Isolation in an apply worktree is automatic, never opt-in.** A worktree that declares isolation
 receives its own database, cache index, bucket and port block without anybody asking for them, and
@@ -246,7 +246,7 @@ naming what creates it, where it lives and what removes it, in **Temporary artif
 declares for it, given the workspace id so the teardown targets this change's resources rather than
 the project's defaults. **Which command that is belongs to the project, not to this contract** — a
 project names its create and remove commands in its own configuration, per **Project configuration**
-(`skills/flow-contracts/project-configuration.md`), and whether it reuses a command it already had
+(`skills/flow-contracts/core.md`), and whether it reuses a command it already had
 or adds one is its decision to record there.
 
 **A service that is not running is reported and skipped, rather than failed.** If the database

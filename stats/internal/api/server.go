@@ -110,7 +110,7 @@ type ChangeStore interface {
 	QueryChanges(ctx context.Context, q store.Query) ([]store.Change, int, error)
 	// FindChangesByName backs GET /api/v1/changes/find -- the one
 	// cross-project lookup. Records are keyed by project and name together
-	// (skills/flow-contracts/state-file.md), so the answer is every
+	// (skills/flow-contracts/core.md), so the answer is every
 	// matching project's row, never one.
 	FindChangesByName(ctx context.Context, name string) ([]store.Change, error)
 	// projectResolver backs resolveProjectParam (stats.go), which

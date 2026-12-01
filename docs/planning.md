@@ -15,16 +15,12 @@ whose fix would change a design decision comes back to you as a question, and on
 stands is written into the design's risks as accepted, with the reason. A plan changed this way is
 re-decided once, never reviewed a second time.
 
-The last lens is an estimate: how confident the reader is, 1–100%, that the plan is executed as
-written, and what would move it to 100%. Below 100% the planner closes each gap by its suggestion
-without asking whether to, asking you only where only you can answer a gap, and files the
-estimate. Each implementer files the same
-estimate for its own tasks before its first edit and continues without asking. The **Confidence**
+Each implementer files a confidence estimate — 1–100%, and what would move it to 100% —
+for its own tasks before its first edit and continues without asking. The **Confidence**
 view of the dashboard lists every filed estimate by tag.
 
-Canonical: [`skills/flow/plan-check-prompt.md`](../skills/flow/plan-check-prompt.md) and the lenses
-in [`skills/flow/plan-review-rubric.md`](../skills/flow/plan-review-rubric.md); the triage of the
-report is [`skills/flow/plan-triage.md`](../skills/flow/plan-triage.md).
+Canonical: [`skills/flow/plan-check-prompt.md`](../skills/flow/plan-check-prompt.md); the triage of
+the report is **4. Plan check** in [`skills/flow/plan.md`](../skills/flow/plan.md).
 
 ## The decision: how it is built and reviewed
 
@@ -36,6 +32,5 @@ The same call also decides three things, so nothing in a project configures them
 
 The decision is printed before anything is built.
 
-Canonical: [`skills/flow/plan-check-decision.md`](../skills/flow/plan-check-decision.md); the gate
-around it is **Plan check** in
-[`skills/flow/brainstorm.md`](../skills/flow/brainstorm.md).
+Canonical: **The decision** in [`skills/flow/plan-check-prompt.md`](../skills/flow/plan-check-prompt.md);
+the gate around it is **4. Plan check** in [`skills/flow/plan.md`](../skills/flow/plan.md).

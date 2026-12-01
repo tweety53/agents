@@ -12,8 +12,7 @@ A product defect a run finds is fixed inside that run, before integrate lands th
 **A defect the change did not introduce is no exception**, except a failing test proven
 pre-existing and unrelated (below). It blocks exactly as the change's own
 does and takes the same course — the fix procedure (`skills/flow/fix.md`) in verify and
-visual verification, an appended task for a verification change's sweep (**D. Basic Workflow #3 —
-Writing plans**, `skills/flow/brainstorm-planner.md`). It is never logged to a `<project>/KNOWN-BUGS.md`
+visual verification, an appended task for a verification change's sweep (**3. Artifacts and plan**, `skills/flow/plan.md`). It is never logged to a `<project>/KNOWN-BUGS.md`
 file, and never skipped, worked around or
 tolerance-widened (**Fix determinism at the source, never by widening tolerance**,
 `rules/global.mdc`).
@@ -33,9 +32,9 @@ in a detached checkout of the merge-base:
   merge-base: the change's own defect. It blocks and is fixed in the change.
 - `PRE-EXISTING` (exit 0) — no named path is in the change's diff and the command fails on the
   merge-base too: the one defect that does not block the landing. The run files it at once as its
-  own issue, titled as **Follow-up issues** (`skills/flow-contracts/jira-integration.md`) names a
+  own issue, titled as **Follow-up issues** (`skills/flow-contracts/core.md`) names a
   follow-up and never joined to one, labelled and bodied per **Labels and body of issues the
-  pipeline creates** (`skills/flow-contracts/jira-integration-finish.md`) — its `## Why` carrying
+  pipeline creates** (`skills/flow-contracts/core.md`) — its `## Why` carrying
   the guard's `PRE-EXISTING` line and the failing output — records it with
   `flow record finding -change <name> -ref <the ref flow record next-ref prints> -slot parent -severity important -status 'withdrawn pre-existing: <issue key>' -reproducer '<failing command>' -note '<the failing test, one line>'`,
   and the change lands with that test still failing, the issue key named in its handoff. The fix

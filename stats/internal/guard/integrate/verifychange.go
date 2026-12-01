@@ -106,7 +106,7 @@ func (c *ic) verify(args []string) error {
 		}
 	}
 	if len(wts) == 0 || !c.findCanonical() {
-		return c.stop("no-worktrees", "no worktree of "+c.name+" on disk holds its tasks.md — report the empty resolved set (worktree-resolution.md) and do not proceed")
+		return c.stop("no-worktrees", "no worktree of "+c.name+" on disk holds its tasks.md — report the empty resolved set (Resolving a change's worktrees, skills/flow-contracts/core.md) and do not proceed")
 	}
 
 	for _, w := range wts {

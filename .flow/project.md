@@ -149,7 +149,7 @@ refuses to compile without it, so `make -s web-dist` (`stats/Makefile`) opens ev
 `## lint` that compiles `internal/web` or needs `stats/web/node_modules`: it runs `make web-build`,
 `npm ci && npm run build` in `stats/web`, only when the build is absent.
 
-Only the SPA and `flow-task-list` lines declare `# inputs:` (`skills/flow-contracts/project-configuration.md`): the Go
+Only the SPA and `flow-task-list` lines declare `# inputs:` (`skills/flow-contracts/core.md`): the Go
 tests read files across the whole repository — `stats/internal/guard`'s tests
 open `skills/`, `scripts/` and `setup.sh` through `../../../`, a subpackage's through one `../` more — so both always run.
 
@@ -228,7 +228,7 @@ afterwards does not repair it, because whatever fell through to the journal whil
 there.
 
 **The one sanctioned restart is the one a landing runs.** After a landing that moved `stats/`,
-`scripts/flow-guard pipeline-fix land` and `scripts/flow-guard refresh-main-checkout` run `make -C <main>/stats
+`scripts/flow-guard refresh-main-checkout` runs `make -C <main>/stats
 restart` — after the push, from the landed code, at the end of the run that landed it — so the live
 flowd and the installed `flow` CLI never keep the build the landing replaced.
 

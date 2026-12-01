@@ -1,6 +1,6 @@
 # Hand-verifying a guard verdict
 
-Loaded from **Hand-verifying a guard verdict** (`skills/flow-contracts/pipeline.md`) only when a gate guard's verdict fires.
+Loaded from **Hand-verifying a guard verdict** (`skills/flow-contracts/core.md`) only when a gate guard's verdict fires.
 
 **When a gate guard's verdict fires while the situation contradicts the pipeline's own structural
 conventions, the run relays how to hand-verify that verdict, and the operator verifies before

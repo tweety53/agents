@@ -171,7 +171,7 @@ func (c *Client) PutChange(ctx context.Context, project, name string, body []byt
 
 // stateBoardEpoch is the "from" instant ListStateBoard's underlying query
 // asks for -- before any change this store could ever hold, since the
-// store starts empty (state-file.md, "The on-disk file is written, never
+// store starts empty (skills/flow-contracts/core.md, "The on-disk file is written, never
 // seeded"). It is
 // named as a constant, not merely inlined, so the period stays a real,
 // finite one rather than reading as "unbounded": GET
@@ -265,7 +265,7 @@ func (c *Client) ListStateBoard(ctx context.Context, project string) ([]StateBoa
 
 // StateChange is one record of the find route's answer: the fields the
 // state-record plan resolution reads, keyed by project and name together
-// (skills/flow-contracts/state-file.md). Worktrees stays raw -- the CLI
+// (skills/flow-contracts/core.md). Worktrees stays raw -- the CLI
 // re-emits it verbatim and the bash lib parses it with jq.
 type StateChange struct {
 	ProjectKey string          `json:"projectKey"`

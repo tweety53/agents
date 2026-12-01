@@ -1,7 +1,7 @@
 package repotest
 
 // TestNoProgressRule pins the three-failed-rounds rule (KAN-1110): it is
-// defined once, in skills/flow-contracts/pipeline.md's **Fewest operator
+// defined once, in skills/flow-contracts/core.md's **Fewest operator
 // actions**, and every retry loop's own file cites it.
 
 import (
@@ -24,7 +24,7 @@ func repoText(t *testing.T, rel string) string {
 
 func TestNoProgressRule(t *testing.T) {
 	t.Parallel()
-	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/pipeline.md", "Fewest operator actions")), " ")
+	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/core.md", "Fewest operator actions")), " ")
 	for _, want := range []string{
 		"### Three failed rounds",
 		"**Three failed rounds of one loop are a round without progress too, whatever their defects.**",
@@ -36,10 +36,6 @@ func TestNoProgressRule(t *testing.T) {
 			t.Errorf("pipeline.md's Fewest operator actions lacks %q", want)
 		}
 	}
-	fix := repoText(t, "skills/flow-contracts/pipeline-defects.md")
-	if want := "three red lands take **Three failed rounds** (`skills/flow-contracts/pipeline.md`)."; !strings.Contains(fix, want) {
-		t.Errorf("pipeline-defects.md lacks %q", want)
-	}
 	// Every loop's own file cites the rule.
 	loops := []struct{ file, phrase string }{
 		{"skills/flow/fix.md", "a round being the **One round** column of the site's row: the fourth round after three failed ones is the fresh dispatch of **Three failed rounds**"},
@@ -47,9 +43,8 @@ func TestNoProgressRule(t *testing.T) {
 		{"skills/flow/review-panel-fix-round.md", "Its rounds escalate as **The fix loop** (`skills/flow/fix.md`) states"},
 		{"skills/flow/visual-verify.md", "as do three remainders of one dispatch that each close `NEXT: rest` (**Three failed rounds**, there)"},
 		{"skills/flow/visual-verify.md", "Three re-dispatches that each close `NEXT: redispatch` take **Three failed rounds**"},
-		{"skills/flow/unfinished-work-gate.md", "take **Three failed rounds** (`skills/flow-contracts/pipeline.md`), applied inline by the parent from every earlier verdict"},
+		{"skills/flow/unfinished-work-gate.md", "take **Three failed rounds** (`skills/flow-contracts/core.md`), applied inline by the parent from every earlier verdict"},
 		{"skills/flow/integrate.md", "Three stops in a row of one call take **Three failed rounds**"},
-		{"skills/flow-self-review/SKILL.md", "three red lands in a row take **Three failed rounds**"},
 		{"skills/flow/cleanup.md", "Three stops in a row of `cleanup` take **Three failed rounds**"},
 		{"skills/flow/integrate.md", "only stops the parent can cure itself. A stop that exists to ask the operator — `STOP: main-checkout`, `STOP: base-mismatch` — is never counted toward it"},
 		{"skills/flow/cleanup.md", "only stops the parent can cure itself. A stop that exists to ask or to hand to the operator — `STOP: worktree-cleanup` — is never counted toward it"},
@@ -70,7 +65,7 @@ func TestNoProgressRule(t *testing.T) {
 // one deferred item a handoff may name.
 func TestRoundCeilingRule(t *testing.T) {
 	t.Parallel()
-	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/pipeline.md", "Fewest operator actions")), " ")
+	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/core.md", "Fewest operator actions")), " ")
 	for _, want := range []string{
 		"### The round ceiling",
 		"**The round ceiling bounds a loop's rounds on one item, never the run.**",
@@ -87,7 +82,7 @@ func TestRoundCeilingRule(t *testing.T) {
 	}
 	for _, l := range []struct{ file, phrase string }{
 		{"skills/flow/fix.md", "for **Three failed rounds** and for **The round ceiling**"},
-		{"skills/flow-contracts/project-configuration.md", "| `## fix round ceiling` |"},
+		{"skills/flow-contracts/core.md", "| `## fix round ceiling` |"},
 	} {
 		if !strings.Contains(repoText(t, l.file), l.phrase) {
 			t.Errorf("%s lacks %q", l.file, l.phrase)
@@ -102,7 +97,7 @@ func TestRoundCeilingRule(t *testing.T) {
 // defined once, in pipeline.md's **Caps never stop the run**.
 func TestCapsNeverStop(t *testing.T) {
 	t.Parallel()
-	pipeline := repoText(t, "skills/flow-contracts/pipeline.md")
+	pipeline := repoText(t, "skills/flow-contracts/core.md")
 	for _, want := range []string{
 		"### Caps never stop the run",
 		"**Every cap, ceiling, budget or count limit this pipeline names bounds an approach, never the run**",
@@ -121,7 +116,7 @@ func TestCapsNeverStop(t *testing.T) {
 // anyway at the re-plan budget (self-review-kan-1110 F2).
 func TestCapsNeverStopListsNoAsk(t *testing.T) {
 	t.Parallel()
-	text := repoText(t, "skills/flow-contracts/pipeline.md")
+	text := repoText(t, "skills/flow-contracts/core.md")
 	_, caps, ok := strings.Cut(text, "### Caps never stop the run")
 	if !ok {
 		t.Fatal("pipeline.md has no ### Caps never stop the run")
@@ -159,7 +154,7 @@ func section(t *testing.T, rel, heading string) string {
 // that site's row defines it.
 func TestNoProgressRuleCountsFixRounds(t *testing.T) {
 	t.Parallel()
-	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/pipeline.md", "Fewest operator actions")), " ")
+	rule := strings.Join(strings.Fields(section(t, "skills/flow-contracts/core.md", "Fewest operator actions")), " ")
 	if want := "three failed rounds of one site of **The fix loop** (`skills/flow/fix.md`), a round as that site's row defines it"; !strings.Contains(rule, want) {
 		t.Errorf("pipeline.md's Fewest operator actions lacks %q", want)
 	}

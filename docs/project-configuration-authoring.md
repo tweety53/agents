@@ -1,7 +1,7 @@
 # Project configuration — authoring guidance
 
 This file is for whoever edits a project's own `<project>/.flow/project.md`. **Project
-configuration** (`skills/flow-contracts/project-configuration.md`) is canonical for what a run
+configuration** (`skills/flow-contracts/core.md`) is canonical for what a run
 resolves; nothing here is consulted by any run.
 
 **The `.mdc` extension is what selects the shared library, and nothing else.** A project-local
@@ -9,7 +9,7 @@ resolves; nothing here is consulted by any run.
 
 Written out, with placeholder names standing in for a real project's own — flow's own files carry
 no project's databases, ports or task names, per **Project configuration**
-(`skills/flow-contracts/project-configuration.md`):
+(`skills/flow-contracts/core.md`):
 
 ```markdown
 ## workspace isolation

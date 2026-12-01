@@ -5,7 +5,7 @@ Loaded by `skills/flow/SKILL.md` once `skills/flow/review-panel.md` closes clean
 
 ## Verify
 
-**Load `skills/flow-contracts/worktree-resolution.md`** before resolving this run's worktree set,
+**Load `skills/flow-contracts/core.md`** before resolving this run's worktree set,
 below.
 
 **Run the driver, then follow its closing line** — one Bash call, `<model>` and `<effort>` the
@@ -24,7 +24,7 @@ what follows, in order: `auto-detect <worktree> <list>` runs that list's auto-de
 hand, `live-check` is **Live check** below, `visual-verification` is **Visual verification**.
 `--key` is omitted on the run's first verify and is a re-run's key (**Recording**, below) otherwise.
 `STOP: no-worktrees` is the empty resolved set: per **Resolving a change's worktrees**
-(`skills/flow-contracts/worktree-resolution.md`), report it and do not proceed.
+(`skills/flow-contracts/core.md`), report it and do not proceed.
 
 `flow-guard prepare-workspace` validates the worktree's isolation table first, then — only
 if that passes — derives and exports the variables the project's `## workspace isolation` section
@@ -52,14 +52,14 @@ driver again with `--cache-index-claimed`.
 **Every recorded base is compared with the branch it tracks, on the run's first `flow.verify` only** —
 by the driver, `flow-guard check-base-behind` and on its exit 1 `flow-guard sync-base-behind`, which
 merges the tracked branch into the base, pushes the base (unasked: **What still stops**,
-`skills/flow-contracts/operator-prompts-auto-resolution.md`), fetches and syncs the worktree onto
+`skills/flow-contracts/core.md`), fetches and syncs the worktree onto
 it; never a raw `git push`. **Load `skills/flow/base-conflict.md` only when** the driver prints
 `STOP: base-sync`: a conflict is resolved by the run, never handed to the operator;
 `BASE-BEHIND-UNKNOWN:` is named in the handoff and the run continues.
 
 **This step does not call the project's `create` command.** `create` is called by whatever starts
 the project's applications, per **Project configuration**
-(`skills/flow-contracts/project-configuration.md`), and this step starts them only for **Live check** below, through the project's own `## run`.
+(`skills/flow-contracts/core.md`), and this step starts them only for **Live check** below, through the project's own `## run`.
 
 **After the panel closes, the parent edits no source outside the fix procedure.** Source
 changes only through the fix procedure (`skills/flow/fix.md`) or a fix run the operator
@@ -118,7 +118,12 @@ since that sha leaves untouched; a skipped command's `## Report` line says so, a
 header is canonical for the rule. At the same HEAD it also skips each command an earlier run on a clean tree passed while another of that run's commands failed, its `## Report` line naming that sha, so a re-run after one failure runs only what has not passed.
 
 **The full suite is `flow-guard run-verify-list -full <worktree> test`, run only when the operator
-asks** (**Full-suite instruction**, `skills/flow/SKILL.md`). It is the same list with every skip
+asks.** A plain-language instruction to run it, given at any point of any `/flow` run of the
+change, covers one run and is stored nowhere: given before the run reaches a `test` list, the next
+`test` list it reaches runs as that command, with the recording arguments that list carries; given
+when no `test` list is ahead, the session runs it at once in each of the change's worktrees. It runs
+only under the operator's own `FLOW_OPERATOR_FULL_SUITE=1`, which no session sets. It is one line in
+the run's narrative and one `Decisions:` bullet, and every later `test` list runs the default one. It is the same list with every skip
 off: every suite runs, no command is skipped on a green run, and the visual `verify` row runs whole. Its suite rows are recorded as
 `<name>-full`, and with the recording arguments its row stands as the `verify` gate. A command
 it fails that the default list passed at the same HEAD is marked `escaped the default list`; the
@@ -140,7 +145,7 @@ runs the test list**, `skills/flow/implement.md`), which answers `defect` or `en
 or `race detected during execution of test` is never that case: the command takes the fix procedure
 whatever its re-run exits, since a race that passes once is still a race
 (`rules/global.mdc`), and `flow-guard run-verify-list` marks its block with
-`data race — never environmental`. A failure the run traced to nondeterminism in code or a test — an unwaited kill, a read racing an exit, a zombie read as alive — is never that case either: it takes the fix procedure whatever its re-run exits, or, for a test of the flow tooling, an in-run pipeline fix (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`). `flow-guard integrate-change commit` refuses a narrative line that leaves a failing or flaky test open. A second non-zero exit from the same
+`data race — never environmental`. A failure the run traced to nondeterminism in code or a test — an unwaited kill, a read racing an exit, a zombie read as alive — is never that case either: it takes the fix procedure whatever its re-run exits, or, for a test of the flow tooling, stops the run with `BLOCKED` (**Fewest operator actions**, `skills/flow-contracts/core.md`). `flow-guard integrate-change commit` refuses a narrative line that leaves a failing or flaky test open. A second non-zero exit from the same
 command is the branch's own defect and takes the fix procedure (`skills/flow/fix.md`) once
 the whole list has run, its first run's `result files:` and `full output:` paths named in the
 fixer's dispatch; where the environment itself failed — a missing build prerequisite — it
@@ -190,7 +195,7 @@ flow record dispatch end -C <canonical worktree> -key verify[-<repository name>]
 ### Live check
 
 **Runs only when `design.md` carries a `## Live check` section naming something to exercise**
-(**D. Basic Workflow #3 — Writing plans**, `skills/flow/brainstorm-planner.md`); a one-line
+(**3. Artifacts and plan**, `skills/flow/plan.md`); a one-line
 no-runtime section, or none, skips it. A section is that no-runtime form when its first line opens
 with `None`, `No ` or `Not applicable`, however many lines its justification wraps to. **Load `skills/flow/live-check.md` only when** it runs — it carries the check's procedure, its
 footprint and its long-running commands.
@@ -201,7 +206,7 @@ footprint and its long-running commands.
 
 **Confirm this run recorded a ledger** — the driver renders it into the canonical worktree, the member of
 this run's resolved set whose own change directory (**A change's directory**,
-`skills/flow-contracts/pipeline.md`) holds `tasks.md`, so a multi-worktree run
+`skills/flow-contracts/core.md`) holds `tasks.md`, so a multi-worktree run
 writes one copy, not one per worktree.
 
 Read the outcome word the driver relays, not the exit code. `rendered: <dest>` is ordinary. **`MISSING: ledger — no
@@ -287,7 +292,7 @@ written** — report it, and continue committing the fix.
 ## Write `IN_PROGRESS`
 
 **Append this run's own narrative first.** Append to `narrative.md` in the change's directory
-under `<abs-worktree>` (**A change's directory**, `skills/flow-contracts/pipeline.md`) (create it
+under `<abs-worktree>` (**A change's directory**, `skills/flow-contracts/core.md`) (create it
 with the title `# <name> —
 session narrative` when absent) one section `## <YYYY-MM-DD> — <creating run | fix run>` holding
 this session's own prose account of the run — problems hit, workarounds, time sinks, environment
@@ -317,10 +322,10 @@ Only a row the listing above still shows open after that, or that has no transcr
 flow record dispatch end -C <canonical-worktree> -key <key> -session-token <its token> -outcome aborted
 ```
 
-**Record the `**Summary:**` bullets next**, per **Summary and live-stack line, before every handoff** (`skills/flow-contracts/pipeline.md`).
+**Record the `**Summary:**` bullets next**, per **Summary and live-stack line, before every handoff** (`skills/flow-contracts/core.md`).
 
 **Accepted departures.** Each line a sign-off of the run ruled `accept` (**Departure sign-off**,
-`skills/flow/designer-brief.md`), and each `departure-accepted:` line of the closing visual pass's
+`skills/flow/visual-verify.md`), and each `departure-accepted:` line of the closing visual pass's
 `## Verdict` — the lines an earlier run's sign-off accepted — is one of those bullets, once,
 `accepted departure: <ruled fields> — <composite>`, the composite its `departure-unjudged:` or
 `departure-accepted:` line named.
@@ -357,7 +362,7 @@ the operator must answer is never landed past. Any other run prints no block but
 no such field — and continues at **Deciding which run this is** (`skills/flow/integrate.md`) in the
 same turn, as if a bare `/flow <name>` had started it; that run prints its own handoff or stop.
 This is the one chain into integrate **Every invocation is re-entrant**
-(`skills/flow-contracts/pipeline.md`) sanctions.
+(`skills/flow-contracts/core.md`) sanctions.
 
 ````
 **Summary:**
@@ -377,11 +382,11 @@ Next:
 
 **This block is the whole handoff of a creating, resuming or fix run that stops at `IN_PROGRESS`**
 — no heading, no other field, and no summary or live-stack line before it (**Summary and
-live-stack line, before every handoff**, `skills/flow-contracts/pipeline.md`); bullets that changed after the guard — a visual-fix task, a re-verify — are recorded again as the block prints. A stop — a failure,
+live-stack line, before every handoff**, `skills/flow-contracts/core.md`); bullets that changed after the guard — a visual-fix task, a re-verify — are recorded again as the block prints. A stop — a failure,
 a blocked step, a refused start, a `## Question` — prints as its own rule states, not this block.
 
 **The `Decisions:` lines name every prompt this run answered itself** on its recommended
-option (**Auto-resolution**, `skills/flow-contracts/operator-prompts.md`), so the operator can
+option (**Auto-resolution**, `skills/flow-contracts/core.md`), so the operator can
 overrule any of them with a fix run; it reads `none` when the run took none and left no open
 question. Planning answers the `## decisions: recommended` mode took are named here the same way.
 

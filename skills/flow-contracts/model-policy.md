@@ -146,7 +146,7 @@ pairs, on `GET /api/v1/roles`, and the Agent roles view groups its roles table b
 
 | Role | Does |
 |---|---|
-| `loop-plan` | Plans the fixes for the self-review's findings, or for a defect found in the flow tooling mid-run. |
+| `loop-plan` | Plans the fixes of a loop change; no skill dispatches it since the self-review pass became read-only. |
 | `loop-fix` | Makes one planned fix. |
 | `loop-review-1` | First review of that fix. |
 | `loop-review-r` | Re-review once that fix is corrected. |

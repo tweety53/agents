@@ -37,7 +37,7 @@ import (
 //
 // Go, in flow-guard (stats/internal/guard/loopdispatch.go).
 
-// The pipeline-fix and self-review fix loops (skills/flow-contracts/pipeline.md
+// The pipeline-fix and self-review fix loops (skills/flow-contracts/core.md
 // **Pipeline defects found mid-run**, skills/flow-self-review/SKILL.md step 3):
 // check-loop-dispatch records each loop dispatch in flowd, and flow-guard
 // pipeline-fix runs the loop's fixed steps. A loop is its own change in

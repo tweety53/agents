@@ -1,6 +1,6 @@
 # Project configuration — visual verification
 
-The `## visual verification` section of **Project configuration** (`skills/flow-contracts/project-configuration.md`).
+The `## visual verification` section of **Project configuration** (`skills/flow-contracts/core.md`).
 
 ## visual verification
 
@@ -23,7 +23,7 @@ rows below is reported and its row dropped, never silently ignored.
 | `regression repo` | only with `regression checkout` | The remote URL that checkout's real `origin` must equal — **an identity assertion, never an authorisation.** The visual-verify step pushes nothing; integrate's push carries a worktree commit, see below. |
 | `mockups` | no | Directory holding one `<frame id>.png` per drawn frame, relative to the project root. Declared, it enables the compose step of `flow.verify` for any capture spec carrying a `<spec>.mockups` sidecar; absent, the stage composes nothing and reports `mockups: not declared`. |
 | `mockup frame` | no | `scale=<int> status=<px> border=<px> [bare]`: the mockup PNGs' scale factor, the status-line height and the border width, the last two in logical px; the optional word `bare` marks a device render with no page around it, cropped by the border on every side and the status line on top, with no bottom search. Declared, the compose step crops each frame to its content area — the sides and the top from these values, the bottom found per frame as the first row below the status line every one of whose pixels between the borders equals the page colour at (0, 0) — and reports a capture whose size differs from the cropped frame as a finding rather than composing it. Absent, frames compose at native size, uncropped, with no size check. A `<spec>.mockups` sidecar's `frame <geometry>` or `frame none` lines override this value, each for the pairs below it until the next, `none` composing them at native size, uncropped. |
-| `design repo` | no | `<clone path> <remote>`: the design repository `flow-guard render-frames` renders tagged frames from; `flow-guard design-repo <worktree>` prints the row. The clone's real `origin` must equal `<remote>` — the same identity assertion as `regression repo`'s. |
+| `design repo` | no | `<clone path> <remote>`: the design repository `flow-guard render-frames` renders tagged frames from. The clone's real `origin` must equal `<remote>` — the same identity assertion as `regression repo`'s. |
 | `preflight apps` | no | Comma-separated `<app-root>=<url>` cells: the apps `flow-guard visual-verify-pass prepare` pre-flights and probes for this worktree when no `--app` names it, `<app-root>` relative to the worktree and `<url>` with each `${VAR}` replaced from `flow-guard prepare-workspace`'s output and `<name>` with the change name; a pair whose root does not exist is dropped. Absent means `--app` is required. |
 | `tolerance` | no | `<n>px at <k>x`: the length tolerance `flow-guard visual-verify-pass measure` flags by, `<n>` in capture pixels and `<k>` the capture scale it is stated at — `2px at 2x` is 1dp. Absent, the default is `2px at 2x`. A position or size delta of at most `<n>` px is not flagged: `measure` counts it on its `within-tolerance: <count>` line and lists it, with the measured value, in `<changeRoot>/visual-verification/within-tolerance.md`. It never reaches a colour, a missing or extra row, or copy, which flag as before. A value of any other shape is a usage error of `measure` (exit 2). |
 
@@ -84,13 +84,13 @@ frame's px (the `a` box `top` its matrix file carries):
     on**, `skills/flow/fix-visual.md`).
 
   Any other cause, or one carrying `—`, is refused: `measure` prints `departure-refused: <frame id> <span> — <why>` and
-  applies none of the line. A measuring misread is no cause: it is a defect of `measure`, fixed
-  in the run (**Pipeline defects found mid-run**, `skills/flow-contracts/pipeline.md`).
+  applies none of the line. A measuring misread is no cause: it is a defect of `measure`: the run stops and reports `BLOCKED`
+  (**Fewest operator actions**, `skills/flow-contracts/core.md`).
   With `design repo` declared, an added line applies only once the designer has ruled that exact
   line — its frame, span, properties and cause — `accept` in the design repository's
   `departure-verdicts.txt`, one `<accept|defect|stale> <frame id> <top>-<bottom>
   <property>[,<property>…] <cause>` line per ruling, the departure line's fields after
-  `# departure` (**Departure sign-off**, `skills/flow/designer-brief.md`). A changed span,
+  `# departure` (**Departure sign-off**, `skills/flow/visual-verify.md`). A changed span,
   property or cause is a new line awaiting its own ruling. Until then `measure` prints
   `departure-unjudged: <ruled fields> — <composite>`, or
   `departure-ruled: <ruled fields> — <defect|stale> — <composite>`, and the rows stay
