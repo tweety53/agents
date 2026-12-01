@@ -42,8 +42,8 @@ func TestSkillLoadRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Errorf("POST: status %d, want 405", resp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("POST: status %d, want 404", resp.StatusCode)
 	}
 
 	from, to := "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"
