@@ -37,8 +37,10 @@ import (
 // a `cd` inside `( … )` ends at its close, `git -C <dir>` names it, and a `$` or backtick in either
 // makes it unknown -- a mutating verb there is let through, a `worktree add` refused. A heredoc's
 // body is data and is skipped, so prose quoting `git stash pop` in a commit message is never
-// refused. Writes by other tools (`sed -i`, redirects, `cp`, `rm`) and commands inside quoted
-// strings or scripts are not read. ponytail: token scan, not a shell model; widen the verb list
+// refused. A command substitution -- a backtick pair or `$( … )`, unquoted or inside double quotes,
+// never inside single quotes -- is read as a `( … )` group of its own (bucSubstitutions). Writes by
+// other tools (`sed -i`, redirects, `cp`, `rm`) and commands inside `sh -c` strings, `eval` or
+// scripts are not read. ponytail: token scan, not a shell model; widen the verb list
 // when a new shape shows up in a repo's reflog.
 //
 // It also records who sent each `flow` call (recordCallerAgent), writing nothing to stdout.
@@ -194,8 +196,50 @@ func bucCommandLines(command string) []string {
 			continue
 		}
 		out = append(out, line)
+		for _, body := range bucSubstitutions(line) {
+			out = append(out, "( "+body+" )")
+		}
 		if m := bucHeredocRE.FindStringSubmatch(strings.ReplaceAll(line, "<<<", "")); m != nil {
 			delim = m[1]
+		}
+	}
+	return out
+}
+
+// bucSubstitutions is the body of every command substitution in line, nested ones included: each
+// backtick pair and `$( … )` outside single quotes. An unclosed one runs to the line's end.
+func bucSubstitutions(line string) []string {
+	var out []string
+	single, double := false, false
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case single:
+			single = c != '\''
+		case c == '\\':
+			i++
+		case c == '\'' && !double:
+			single = true
+		case c == '"':
+			double = !double
+		case c == '`':
+			end := strings.IndexByte(line[i+1:], '`')
+			if end < 0 {
+				end = len(line) - i - 1
+			}
+			body := line[i+1 : i+1+end]
+			out = append(append(out, body), bucSubstitutions(body)...)
+			i += end + 1
+		case c == '$' && i+1 < len(line) && line[i+1] == '(':
+			depth, j := 1, i+2
+			for ; j < len(line) && depth > 0; j++ {
+				depth += map[byte]int{'(': 1, ')': -1}[line[j]]
+			}
+			body := line[i+2 : j]
+			if depth == 0 {
+				body = line[i+2 : j-1]
+			}
+			out = append(append(out, body), bucSubstitutions(body)...)
+			i = j - 1
 		}
 	}
 	return out
