@@ -31,11 +31,8 @@ before its removal.
 
 Canonical: [`skills/flow-self-review/SKILL.md`](../skills/flow-self-review/SKILL.md).
 
-## Fixes made mid-run
+## Defects in the flow tooling found mid-run
 
-A run that hits a defect in the pipeline itself, in a skill, a guard, the CLI or the service, does
-not stop to ask. It fixes the defect within the run and continues; only a fix touching 60 or more
-files is deferred to self-review.
-
-Canonical: **Pipeline defects found mid-run** in
+A run blocked by the flow tooling itself, a skill, a guard, the CLI or the service, stops and reports
+`BLOCKED`; the fix is a separate change. Canonical: **Fewest operator actions** in
 [`skills/flow-contracts/core.md`](../skills/flow-contracts/core.md).

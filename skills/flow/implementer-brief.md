@@ -41,8 +41,8 @@ this file in full first: its prompt is a stub naming this file, never these para
 > per capability the pipeline lacks, each naming what would close it. Then run `flow confidence tags`, reuse a
 > printed tag only when it names the same kind of gap — a near fit hides two unrelated gaps under one
 > name — and write a new lowercase kebab-case tag only when none does (a tag names the kind of gap,
-> never the change), and file it, its gaps only those **A gap names a missing capability, never a
-> particular thing** (`skills/flow-contracts/core.md`) admits:
+> never the change), and file it, its gaps only those **Confidence estimates**
+> (`skills/flow-contracts/core.md`) admits:
 >
 > ```bash
 > flow confidence record -C <abs-worktree> -change <name> -stage implement -task '<the ids of the group, e.g. 2+3>' \

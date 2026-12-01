@@ -28,7 +28,7 @@ run only. Every dispatch records the pair it actually ran on, which is what the 
 ## The roles
 
 Roles are grouped by the stage they run in: planning, implementation, review, verification,
-self-review, pipeline fix, plus a `general` role for anything else and the pair judge itself. The
+self-review, fix loop, plus a `general` role for anything else and the pair judge itself. The
 full list, with one line on what each does, is the **Allowed pairs** section of the canonical file.
 
 Canonical: [`skills/flow-contracts/model-policy.md`](../skills/flow-contracts/model-policy.md)

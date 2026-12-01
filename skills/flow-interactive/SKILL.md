@@ -100,10 +100,18 @@ recommended option is taken, never asked (**Auto-resolution**, `core.md`).
 **1. Look.** The live state behind what the operator saw — rows, page, log — then the code; never
 answer from code alone. Marked on `flow.plan -request <n>`.
 
-**Big requests** — restructuring a module, spanning several, a new stage or schema: **AskUserQuestion**
-**Run it here** or **File a Jira task**, neither recommended; a filed task ends the request
-`answered` with the key. Work in another of the operator's repositories is done in a short-lived
-`<repo>-worktrees/<branch>`, pushed to its base — the one push outside `<name>`.
+**Big requests** — restructuring a module, spanning several, a new stage or schema, or needing a
+plan of its own: **AskUserQuestion**, one line on why, **Run it here** or **File a Jira task**,
+neither recommended. **A Jira task is never filed unprompted**: only the operator's answer or words
+create one — one Task, created and labelled as **Session start**'s **Jira** paragraph, its
+description the ask and the look; the request ends `answered`, naming the key.
+
+Work in another of the operator's repositories is not big for that reason: it is done in a
+short-lived `<repo>-worktrees/<branch>` (`<repo>` its main checkout's absolute path) off its base,
+committed with the module as scope, tested as that repository says, pushed to its base — the one
+push outside `<name>` — and the worktree removed; the report names the repository and commit. Before
+removal that worktree carries `.superpowers/sdd/<name>/` and its lint stamp, and step 8's `landed`
+end runs with `-C` it.
 
 **2. Brainstorm, rarely** — only for a new table, endpoint or layout, several modules, or two
 readings leading to materially different work: record `-brainstorm-reason '<why>'` on the request

@@ -1,8 +1,7 @@
 # The fix loop — implement, review and verify
 
 Loaded by `/flow` for every fix: the in-run fix a verify stage's defect opens (**Verify**,
-`skills/flow/verify-and-handoff.md`), and a fix run — state `IN_PROGRESS` with fix instructions, or a
-plain message at `IN_PROGRESS` (`skills/flow/SKILL.md`). One procedure serves both. Every "you"
+`skills/flow/verify-and-handoff.md`), and a fix run — state `IN_PROGRESS` with fix instructions (`skills/flow/SKILL.md`). One procedure serves both. Every "you"
 addresses the parent (**The parent orchestrates directly**, `skills/flow/implement.md`). Every other
 fix site of the change's own code reads **The fix loop** below by section.
 

@@ -7,7 +7,8 @@ Never by a planner.
 
 **The design repository** is the `design repo` row of `.flow/project.md`'s
 `## visual verification` table (`skills/flow-contracts/project-configuration-visual.md`),
-`<clone path> <remote>`, read from the change's worktree, never the main checkout. Before the
+`<clone path> <remote>`, read from the change's worktree, never the main checkout; a relative
+`<clone path>` resolves against that worktree's root. Before the
 dispatch, `git -C <clone> remote get-url origin` must equal `<remote>`; a mismatch is reported and
 the planner draws the items into the prototype instead.
 

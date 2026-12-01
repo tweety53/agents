@@ -51,7 +51,7 @@ stops** (below).
 rounds or tasks still ahead, a natural-looking checkpoint, the length of a phase file still to be
 read or the lines already loaded, and a list of open items that each carry
 a recommended option are never reasons to end a turn or to hand a status report to the operator
-mid-run (**Auto-resolution**, `skills/flow-contracts/core.md`). A phase file too long for one read is read in
+mid-run (**Auto-resolution**, below). A phase file too long for one read is read in
 offset chunks and the run continues, and, with no explicit operator stop, is never handed to the
 operator as 're-run /flow to continue'.
 

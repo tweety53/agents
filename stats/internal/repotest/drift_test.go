@@ -148,8 +148,6 @@ var registryKey = regexp.MustCompile(`Registry\["([a-z0-9-]+)"\] = `)
 // operatorGuards are registered guards only the operator runs, by hand.
 var operatorGuards = map[string]string{
 	"recover-guard-incident": "the operator's recovery from a stuck guard revert; no flow step runs it",
-	"check-frame-constants":  "retired from the planning skill (KAN-1172): the operator may run it by hand until its deletion",
-	"design-repo":            "retired from the skills (KAN-1172), which read the design repo row directly: the operator may run it by hand until its deletion",
 }
 
 // TestEveryRegisteredGuardIsInvoked: every guard.Registry key is run from somewhere — a

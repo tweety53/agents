@@ -11,8 +11,7 @@ the plan, and hand off. Loaded by `skills/flow/SKILL.md` on a creating run and o
 `jiraIssue` is decided)** (`skills/flow-contracts/core.md`). This is the only phase that resolves
 a key. Then the name:
 
-- **With a linked issue**, enumerate the candidate set (**Change name resolution (all `/flow*`
-  commands)**, `skills/flow-contracts/core.md`): exactly one candidate whose name starts with
+- **With a linked issue**, enumerate the candidate set (**Change name resolution**, `skills/flow-contracts/core.md`): exactly one candidate whose name starts with
   `<lowercased-key>-` is this change, resumed at its recorded state, announcing which; more than
   one is an **AskUserQuestion** listing each (name, state, last modified); none means the name is
   `<lowercased-key>-<slug>` (**Change naming**, `skills/flow-contracts/core.md`).

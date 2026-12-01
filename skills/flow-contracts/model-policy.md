@@ -7,7 +7,8 @@ Which `{model, effort}` pair each dispatch runs on. flowd embeds this file's rol
 **Every dispatch runs on its role's pair** — the decided pair, else the pair judge's pick. The parent
 session runs on the harness's own model. **An explicit operator instruction overrides a role's
 pair, in either direction**, for that run. Every dispatch's row records the pair it ran on; where
-the dispatcher cannot know the model it records `unknown (agent-defined)`, never a guess. The model
+the dispatcher cannot know the model it records `unknown (agent-defined)`, never a guess, and
+neither the write into the store nor the render out of it fills in a model slug. The model
 is set at dispatch time, never through a command's `model:` frontmatter. This overrides
 superpowers:subagent-driven-development's model guidance and escalation.
 
@@ -107,7 +108,9 @@ in.
 ### Choosing a role
 
 **Never invent a role name.** Every `flow-*` dispatch carries a `Role: <id>` line naming a role above,
-on a pair it admits; a task no role fits takes `general`.
+on a pair it admits. A prompt with no `Role:` line whose `Key:` shape exactly one site of **Dispatch
+sites** (`skills/flow/implement.md`) dispatches is checked as that site's role; a shape two roles
+share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits takes `general`.
 
 | Situation | Role |
 |---|---|

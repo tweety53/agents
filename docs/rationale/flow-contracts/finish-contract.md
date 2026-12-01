@@ -19,8 +19,8 @@ Moved verbatim from the contract, where it opened the sentence whose call-site l
 
 ## finish-contract-run1.md — one task, one worktree
 
-The operator's rule: one task gets one worktree, and its self-review fixes land on the same pull
-request as the code. So run 1 runs its self-review pass on `spectre/<name>`, in the apply
+The operator's rule: one task gets one worktree, and its pull request carries the code; the
+self-review pass is read-only and files its findings. So run 1 runs its self-review pass on `spectre/<name>`, in the apply
 worktree, before any route pushes, and run 2 only cleans up. No planning, archive or self-review artifact is committed at all.
 
 Rejected, and removed: a second, throwaway landing worktree `<project>-worktrees/_landing-<name>`

@@ -1,7 +1,9 @@
 # Temporary artifacts registry
 
 Every artifact the pipeline creates and what removes it — the one place a cleanup rule is stated.
-An artifact no row accounts for is a registry defect, fixed by adding its row.
+An artifact no row accounts for is a registry defect, fixed by adding its row. **Worktree cleanup**
+(`finish-contract-run2.md`) is the procedure for the rows removed at run 2, not a second statement
+of the rule.
 
 ## Temporary artifacts registry
 
@@ -19,3 +21,8 @@ An artifact no row accounts for is a registry defect, fixed by adding its row.
 | Workspace database and bucket (isolation only) | the project's `create` command | the shared data services | run 2, the project's `remove` command |
 | Claimed cache index | implement phase, by probing | a shared cache index | nothing — never guess an index to sweep |
 | Mutation's throwaway worktree copy | review panel | `<worktree>-<slot>-<round>` | the panel, right after the slot closes |
+
+The workspace row exists only for a project declaring `## workspace isolation`; its resources and
+derivations are **What the id derives** (`workspace-isolation.md`). The claimed cache index is never
+written into the state record and the project's `remove` command never touches it; guessing an index
+to sweep risks flushing another workspace's.

@@ -69,10 +69,6 @@ the **Role** column names — and runs on a pair that role's rows of **Allowed p
 (`skills/flow-contracts/model-policy.md`) admit. A
 no-progress escalation carries `Role: no-progress-fixer`.
 
-The in-run pipeline fix row's dispatches are recorded by `flow-guard hook dispatch-tracker` under
-the loop's own change, off each prompt's `Key:` line: the parent never begins or ends one under its
-own change.
-
 **Everything else in those sections is the parent's own Bash and Read work, never
 delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`,
 `flow-guard prepare-workspace`, `## lint`, `## test`, every `flow record` and `flow stage` call,
@@ -271,7 +267,7 @@ rendered is skipped. Its exit 1 or 2 is fixed before dispatching.
 ## 3. Fixing
 
 **Load `skills/flow/fix.md` only when** this run is a fix run — state `IN_PROGRESS` with
-fix instructions, or a plain message at `IN_PROGRESS` (`skills/flow/SKILL.md`) — or a verify
+fix instructions (`skills/flow/SKILL.md`) — or a verify
 stage reports a fixable defect; it carries the whole fix procedure, and a first run marks nothing
 there.
 
