@@ -41,7 +41,7 @@ func ParseTask(lines []string, taskID string) (Task, bool) {
 }
 
 // tcfBodyFields is parse_task_fields' field walk: each non-fenced field line
-// opens a field, a blank or Squash-with line closes it, and every other line
+// opens a field, a blank line closes it, and every other line
 // while one is open is a stripped continuation; a repeated field keeps its
 // first occurrence, so a later prose line opening with a field never
 // replaces the declaration. Joined with " ", a field's parts are the *_value strings
@@ -56,9 +56,6 @@ func tcfBodyFields(body []string) map[string][]string {
 	}
 	tcfUnfenced(body, func(_ int, line string) bool {
 		switch m := tcfFieldRE.FindStringSubmatch(line); {
-		case tcfSquashFieldRE.MatchString(line):
-			commitField()
-			current, parts = "", nil
 		case m != nil:
 			commitField()
 			current, parts = m[1], []string{m[2]}
@@ -154,38 +151,12 @@ func tcfBacktickTokens(value string) []string {
 	return tokens
 }
 
-// tcfSelectSquashWith is select_squash_with: the first candidate whose value
-// gates, else the first candidate with no partners; nil value for none.
-// gated is the body offset of a gating line, -1 when none gates -- Python's
-// `partners is not None`, which an empty partners slice cannot tell apart.
-func tcfSelectSquashWith(body []string) (value *string, partners []string, gated int) {
-	gated = -1
-	tcfUnfenced(body, func(off int, line string) bool {
-		m := tcfSquashFieldRE.FindStringSubmatch(line)
-		if m == nil {
-			return false
-		}
-		v := core.TrimSpaceOrSep(m[1])
-		if g := tcfSquashValueRE.FindStringSubmatch(v); g != nil {
-			value, partners, gated = &v, tcfDottedIDRE.FindAllString(g[1], -1), off
-			return true
-		}
-		if value == nil {
-			value = &v
-		}
-		return false
-	})
-	return value, partners, gated
-}
-
 var (
-	tcfFieldRE = regexp.MustCompile(`^\*\*(Files|Tests|Regression|Baseline|Commit|Allowed-collateral|Build|After|Decision|Opener|Size):\*\*[` + tcfWS + `]*(.*)$`)
+	tcfFieldRE = regexp.MustCompile(`^\*\*(Files|Tests|Regression|Baseline|Commit|Allowed-collateral|Build|After|Decision|Opener):\*\*[` + tcfWS + `]*(.*)$`)
 )
 
 var (
-	tcfSquashFieldRE = regexp.MustCompile(`^\*\*Squash-with:\*\*[` + tcfWS + `]*(.*)$`)
-	tcfSquashValueRE = regexp.MustCompile(`^Task[` + tcfWS + `]+([0-9.,` + tcfWS + `]+)[` + tcfWS + `]*$`)
-	tcfDottedIDRE    = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
+	tcfDottedIDRE = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)*`)
 )
 
 // AFTER_FIELD_RE is the field's presence on one physical line; AFTER_VALUE_RE
@@ -252,27 +223,22 @@ func tcfSelectAfter(body []string) *tcfAfter {
 // **After:** value gates (afterDeclared; empty for `none` or `Task ,`) --
 // with no field the serial default is applied where bundles are resolved,
 // never here. afterMalformed holds the offending value when the field is
-// present but does not gate. size is the stripped value of the task's first
-// column-0, unfenced **Size:** line; sizeDeclared is false when it has none.
+// present but does not gate.
 type pdbTask struct {
 	id             string
 	taskLine       int
 	unchecked      bool
 	filesPresent   bool
 	files          []string
-	partners       []string
 	afterSet       []string
 	afterDeclared  bool
 	afterMalformed *string
-	size           string
-	sizeDeclared   bool
 }
 
 // pdbParseTasks is plan-dispatch-bundles.py's parse_tasks: every task of
 // lines in document order (IterTasks' task and body grammar), its open
-// state read off its own task line, its gated **Squash-with:** partners and
-// **After:** field, its **Files:** bullet entries, and its first column-0,
-// unfenced **Size:** value.
+// state read off its own task line, its **After:** field and its **Files:**
+// bullet entries.
 //
 // The first line opening with `**Files:**` opens the field; its entries are
 // every immediately following `- ` bullet that is not a checkbox (`- [ ]`,
@@ -284,9 +250,6 @@ func pdbParseTasks(lines []string) []pdbTask {
 	var tasks []pdbTask
 	for _, b := range IterTasks(lines) {
 		t := pdbTask{id: b.Id, taskLine: b.taskLine, unchecked: tcfTaskLineRE.FindStringSubmatch(lines[b.taskLine-1])[1] == " "}
-		if _, partners, gated := tcfSelectSquashWith(b.lines); gated >= 0 {
-			t.partners = partners
-		}
 		if a := tcfSelectAfter(b.lines); a != nil {
 			if a.gates {
 				t.afterSet, t.afterDeclared = a.ids, true
@@ -310,9 +273,6 @@ func pdbParseTasks(lines []string) []pdbTask {
 					continue
 				}
 				inFiles = false
-			}
-			if v, ok := strings.CutPrefix(line, "**Size:**"); ok && !t.sizeDeclared {
-				t.size, t.sizeDeclared = core.TrimSpaceOrSep(v), true
 			}
 			if inline, ok := strings.CutPrefix(line, "**Files:**"); ok {
 				t.filesPresent, inFiles = true, true

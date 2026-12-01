@@ -48,7 +48,7 @@ import (
 // decision holds, is dropped from the written decision.
 //
 // Every written decision is paired with <worktree>/.superpowers/sdd/plan-check-shape.json, the
-// plan's shape (pcShape): each task's id, size, repository, After: set and Files: entries. A
+// plan's shape (pcShape): each task's id, repository, After: set and Files: entries. A
 // -decide-only run whose <out-decision.json> exists and whose plan has that same shape makes no
 // model call: it keeps the decision, writes nothing, prints `plan-check (unchanged): …` and exits 0.
 //
@@ -225,17 +225,17 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// pcShape is what a decision depends on in a plan: each task's id, size, repository, After: set and
+// pcShape is what a decision depends on in a plan: each task's id, repository, After: set and
 // Files: entries, in document order — so a -decide-only run on a plan whose shape is unchanged keeps
 // the decision it would re-derive from the same facts.
 func pcShape(tasks []pdbTask, repoAt []string) []byte {
 	type task struct {
-		ID, Size, Repo string
-		After, Files   []string
+		ID, Repo     string
+		After, Files []string
 	}
 	var shape []task
 	for _, t := range tasks {
-		shape = append(shape, task{t.id, t.size, repoAt[t.taskLine], t.afterSet, t.files})
+		shape = append(shape, task{t.id, repoAt[t.taskLine], t.afterSet, t.files})
 	}
 	b, _ := json.Marshal(shape)
 	return append(b, '\n')
@@ -412,9 +412,6 @@ func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual b
 				return fmt.Sprintf("task %s is in two groups", id)
 			}
 			groupOf[id] = gi
-			if t.size == "big" && len(g.Tasks) > 1 {
-				return fmt.Sprintf("big task %s shares group %d", id, gi+1)
-			}
 			if repoAt[t.taskLine] != repoAt[byID[g.Tasks[0]].taskLine] {
 				return fmt.Sprintf("group %d spans two repositories", gi+1)
 			}

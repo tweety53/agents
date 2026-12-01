@@ -17,7 +17,7 @@ func TestCloseTaskRefusesAnUnmeasuredUITask(t *testing.T) {
 	t.Parallel()
 	fx := ctFixture(t, true, "0")
 	guardtest.WriteFile(t, fx.wt+"/.flow/project.md", "# project\n\n## visual verification\n\n| Setting | Value |\n|---|---|\n| `ui paths` | `web/**` |\n")
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `web/a.css`\n**Tests:** none\n**After:** none\n**Size:** small\n\n- [ ] 2. engine\n\n**Files:** `core/b.go`\n**Tests:** none\n**After:** none\n**Size:** small\n")
+	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `web/a.css`\n**Tests:** none\n**After:** none\n\n- [ ] 2. engine\n\n**Files:** `core/b.go`\n**Tests:** none\n**After:** none\n")
 	s1 := fx.commit(t, fx.wt, "one", "1", "web/a.css", "a\n")
 	s2 := fx.commit(t, fx.wt, "two", "2", "core/b.go", "b\n")
 	record := fx.wt + "/spectre/changes/demo/visual-verification/task-1-measure.json"
@@ -70,7 +70,7 @@ func TestUITaskMeasuredMatchesAPeerRepositorysFile(t *testing.T) {
 	t.Parallel()
 	fx := ctFixture(t, false, "0").withPeer(t)
 	guardtest.WriteFile(t, fx.wt+"/.flow/project.md", "# project\n\n## visual verification\n\n| Setting | Value |\n|---|---|\n| `ui paths` | `"+filepath.Base(fx.peer)+"/**` |\n")
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `src/a.css`\n**Tests:** none\n**After:** none\n**Size:** small\n")
+	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `src/a.css`\n**Tests:** none\n**After:** none\n")
 	fx.commit(t, fx.peer, "one", "1", "src/a.css", "a\n")
 	if r := runGuard("check-ui-task-measured", []string{fx.wt, "1"}, fx.env); r.Rc != 0 {
 		t.Fatalf("without the peer worktree: exit %d, want 0 (the file is no repository's)\n%s", r.Rc, r.Out+r.Err)
@@ -86,7 +86,7 @@ func TestUITaskMeasuredSkipsSamplesAndFakes(t *testing.T) {
 	t.Parallel()
 	fx := ctFixture(t, false, "0")
 	guardtest.WriteFile(t, fx.wt+"/.flow/project.md", "# project\n\n## visual verification\n\n| Setting | Value |\n|---|---|\n| `ui paths` | `web/**` |\n")
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. samples\n\n**Files:** `web/WorkoutSamples.kt`, `web/FakeApi.kt`\n**Tests:** none\n**After:** none\n**Size:** small\n\n- [ ] 2. screen\n\n**Files:** `web/Screen.kt`\n**Tests:** none\n**After:** none\n**Size:** small\n")
+	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. samples\n\n**Files:** `web/WorkoutSamples.kt`, `web/FakeApi.kt`\n**Tests:** none\n**After:** none\n\n- [ ] 2. screen\n\n**Files:** `web/Screen.kt`\n**Tests:** none\n**After:** none\n")
 	if r := runGuard("check-ui-task-measured", []string{fx.wt, "1"}, fx.env); r.Rc != 0 {
 		t.Fatalf("samples/fake task: exit %d, want 0\n%s", r.Rc, r.Out+r.Err)
 	}
@@ -99,7 +99,7 @@ func utmCaptureLaterPlan(t *testing.T, laterFiles string) *ctFx {
 	t.Helper()
 	fx := ctFixture(t, true, "0")
 	guardtest.WriteFile(t, fx.wt+"/.flow/project.md", "# project\n\n## visual verification\n\n| Setting | Value |\n|---|---|\n| `ui paths` | `web/**` |\n")
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `web/a.css`\n**Tests:** none\n**After:** none\n**Size:** small\n\n- [ ] 2. capture\n\n**Files:** "+laterFiles+"\n**Tests:** none\n**After:** none\n**Size:** small\n")
+	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "# demo\n\n- [ ] 1. screen\n\n**Files:** `web/a.css`\n**Tests:** none\n**After:** none\n\n- [ ] 2. capture\n\n**Files:** "+laterFiles+"\n**Tests:** none\n**After:** none\n")
 	fx.commit(t, fx.wt, "one", "1", "web/a.css", "a\n")
 	return fx
 }
