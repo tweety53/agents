@@ -78,7 +78,6 @@ file this table omits.
 |---|---|---|---|
 | every `/flow` run | `skills/flow/SKILL.md` | always | the harness |
 | every `/flow` run | `skills/flow-contracts/core.md` | always, first | `skills/flow/SKILL.md` |
-| every `/flow` run | `skills/flow-contracts/guard-verdict-verification.md` | a gate guard prints `DRIFT-DIRTY`, `REFUSE`, `OUTSTANDING` or `MOVED` | `skills/flow-contracts/core.md` |
 | every `/flow` run | `skills/flow-contracts/project-configuration-visual.md` | `flow.verify` begins, or a `## visual verification` section is written or reviewed | `skills/flow-contracts/core.md` |
 | creating run (no state) | `skills/flow/plan.md` | always | `skills/flow/SKILL.md` |
 | creating run | `skills/flow/plan-check-prompt.md` | read by `flow-guard plan-check` | `skills/flow/plan.md` |
@@ -90,7 +89,6 @@ file this table omits.
 | implement | `skills/flow/implementer-brief.md`, `skills/flow/fixer-brief.md` | read by the implementer or fixer it dispatches | `skills/flow/implement.md` |
 | implement | `skills/flow/fix.md` | a fix run | `skills/flow/implement.md` |
 | implement | `skills/flow/visual-verify.md` | `flow-guard check-visual-trigger` matches | `skills/flow/implement.md` |
-| verify and handoff | `skills/flow-contracts/session-records.md` | before reading a render outcome | `skills/flow/verify-and-handoff.md` |
 | review panel | `skills/flow/review-panel.md` | after `flow.implement` | `skills/flow/SKILL.md` |
 | review panel | `skills/flow/slot-brief.md` | read by every panel slot | `flow-guard build-slot-prompt` |
 | review panel | `skills/flow/review-panel-optional-slots.md` | a round dispatching `mutation` | `skills/flow/review-panel.md` |

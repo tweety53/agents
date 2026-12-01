@@ -148,7 +148,7 @@ reported BLOCKED, naming it.
    frame on that list with no capture or no sidecar line blocks.
 
    **Then update the full app suite — and create it where the checkout has none.** The suite and
-   its file names are canonical in **Visual verification**
+   its file names are canonical in **The full app suite**
    (`skills/flow-contracts/project-configuration-visual.md`). Absent → author `full-app-suite.spec.ts`
    beside the capture spec, one full-page capture per screen the app has — enumerated from the
    app's own routes or navigation and from every spec already in the checkout, never from this

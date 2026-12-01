@@ -29,7 +29,6 @@ func TestNoProgressRule(t *testing.T) {
 		"### Three failed rounds",
 		"**Three failed rounds of one loop are a round without progress too, whatever their defects.**",
 		"It is never a stop and never an ask.",
-		"the implement phase's full-suite fix",
 		"a guard or integrate call re-run after a stop",
 	} {
 		if !strings.Contains(rule, want) {

@@ -6,32 +6,26 @@ license: MIT
 ---
 
 One `/flow-interactive` invocation is one **session**: one store change, one Jira issue, one
-session worktree, and a stream of **requests**, each a store row (`flow record request`) shipped to
-the base branch on its own from a worktree of its own, every stage run made for it carrying
-`-request <n>`. It marks the `flow.*` keys `/flow` marks. The main session is the **coordinator**:
-it looks, records, dispatches and reports, and nothing else; a code request is executed whole by
-one `operator-asked` subagent (**3. Execute**), up to three at once, and reviewed before it lands
-(**4b. Review**). No spectre artifacts, plan file, `decision.json`, state file or workspace
-isolation beyond each request's worktree.
+session worktree, and a stream of **requests** (`flow record request` rows), each shipped to the
+base on its own from its own worktree, every stage mark for it carrying `-request <n>`. The main
+session is the **coordinator**: it looks, records, dispatches and reports, nothing else; a code
+request is executed by one `operator-asked` subagent (**3. Execute**), up to three at once, and
+reviewed before it lands (**4b. Review**). No spectre artifacts, plan, `decision.json` or state file.
 
 **Announce at start:** "Using flow-interactive for change `<name>`."
 
-**No flags.** The only argument is empty, a first request, a Jira key, or the exact name of an open
-interactive change; report anything else. The base is the branch the operator names, else
-`origin/HEAD`'s; once a worktree exists, `<base>` is what `flow-guard resolve-base-branch
-<worktree>` prints. An operator-named base is recorded right after each `git worktree add`:
-`git -C <project> config branch.<branch>.flowBase <base>`. **Every mark is a literal call** with no
-session token (**Stage marks**, `skills/flow-contracts/core.md`).
+**No flags.** The argument is empty, a first request, a Jira key or an open session's name. The base
+is the branch the operator names (recorded after each `git worktree add` as `git -C <project> config
+branch.<branch>.flowBase <base>`), else `origin/HEAD`'s; later `flow-guard resolve-base-branch
+<worktree>` prints it. Marks follow **Stage marks** (`skills/flow-contracts/core.md`).
 
 **Guardrails, the whole list.** Never git stash pop/apply/drop; a worktree that looks wrong stops
-the run `BLOCKED` with the exact `git status` output. Dispatch no subagent but a request's executor
-(**3. Execute**), its reviewers (**4b. Review**), the self-review pass
-(`skills/flow-self-review/SKILL.md`) and one the operator asks for in their own words
-(**Operator-asked subagents**). Never write `<project>/spectre/` or a state file. Push to no branch
-but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. No workspace isolation for the session
-worktree; a request worktree gets its own (`skills/flow-contracts/workspace-isolation.md`), removed
-with it. A blocking guard, hook, script, skill or contract of the flow tooling is never patched
-mid-session: stop and report `BLOCKED` (**Fewest operator actions**, `skills/flow-contracts/core.md`).
+the run `BLOCKED` with the exact `git status` output. Dispatch only a request's executor, its
+reviewers, the self-review pass (`skills/flow-self-review/SKILL.md`) and a subagent the operator
+asks for (**Operator-asked subagents**). Never write `<project>/spectre/` or a state file. Push to no
+branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. A request worktree gets its own
+workspace isolation (`skills/flow-contracts/workspace-isolation.md`), removed with it. Blocking flow
+tooling is never patched mid-session: report `BLOCKED` (**Fewest operator actions**, `core.md`).
 
 ## Stage keys
 
@@ -41,39 +35,30 @@ mid-session: stop and report `BLOCKED` (**Fewest operator actions**, `skills/flo
 | **One request** | `flow.plan`, `flow.implement`, `flow.verify`, `flow.land` |
 | **Explicit stop** | `flow.self-review`, `flow.cleanup` |
 
-Every **One request** stage is a `begin … -request <n>` / `end … -request <n>` pair made by the
-executor from its request's worktree; the stop's carry no `-request`. A begin supersedes and an end
-closes only its own request's run.
+Every **One request** stage is a `begin`/`end … -request <n>` pair made by the executor from its
+request's worktree; the stop's carry no `-request`.
 
 ## Session start
 
-**Session start comes first, whatever the argument says.** The first tool call is `flow state
-list`; no answer, look or edit comes before the `flow.plan` mark and the recorded request row. A
-non-empty argument, a question included, is the first request. A session started late is never
-repaired backwards — no hand-made worktree, backfilled marks or direct push: run **Session start**
-from its beginning. A key or name matching an open `/flow-interactive` change resumes it
-(**Resume**); a finished one ends the run in one line.
+**Session start comes first, whatever the argument says**: the first call is `flow state list`, and
+nothing is answered or edited before the `flow.plan` mark and the request row. A late start is never
+repaired backwards — run **Session start** from its beginning. A key or name matching an open
+session resumes it (**Resume**); a finished one ends the run in one line.
 
-**Jira.** Resolve per **Resolution (how `jiraIssue` is decided)** (`skills/flow-contracts/core.md`):
-with no key, reuse the In Progress `Interactive session` issue, whoever holds it, else file a Task
-`Interactive session <YYYY-MM-DD>` labelled per **Labels and body of issues the pipeline creates**,
-unless the argument says "no jira". Move it to **In Progress** (**Transitions**). Every Jira failure
-is one `⚠ Jira: skipped — <reason>` line.
+**Jira** per **Resolution (how `jiraIssue` is decided)** (`core.md`), moved to **In Progress**,
+unless the argument says "no jira".
 
-**Name.** `<lowercased key>-<slug>` (**Change naming**); with no issue, `interactive-<YYYYMMDD-HHMM>`
-UTC. **An open change whose name is, or starts with, `<lowercased key>-` is resumed whatever its
-slug** — the most recently updated non-`FINISHED` record `flow state list` shows (`flow state find`
-never matches by key); a `STARTED` row `updatedBy` `flow stage begin (synthetic)` is a session's own
-and is resumed, never left beside a new name. Then
-`flow stage mark -command '/flow-interactive' -stages flow.plan <name>`.
+**Name.** **Change naming** (`core.md`); with no issue, `interactive-<YYYYMMDD-HHMM>` UTC. An open
+change whose name is, or starts with, `<lowercased key>-` is resumed — the latest non-`FINISHED`
+record in `flow state list`, a `flow stage begin (synthetic)` `STARTED` row included. Then `flow
+stage mark -command '/flow-interactive' -stages flow.plan <name>`.
 
 **Landing route.** `flow-guard project-get <project> "default landing route" --enum "pull request"
 "merge and push" manual` must resolve `merge and push`, and `flow-guard project-get <project>
-handoff --enum required none` must not resolve `required`; otherwise end the run in one line naming
-the section to declare.
+handoff --enum required none` must not resolve `required`; otherwise end in one line naming the
+section to declare.
 
-**Worktree.** `<project>` is the main checkout's absolute path; it is never checked out, staged,
-committed or written:
+**Worktree** (`<project>` the main checkout's absolute path, never written):
 
 ```bash
 git -C <project> fetch origin
@@ -81,16 +66,9 @@ git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
 git -C <project>-worktrees/<name> push -u origin <name>
 ```
 
-Then the project's `## worktree setup` fenced lines run once, in order, in the foreground (exit 1:
-nothing to run; exit 2 or a failing command: cured and re-run, or the run ends naming it when the
-cause is out of reach), never on a reused worktree; then `mkdir -p <changeRoot>`,
-`<project>-worktrees/<name>/.superpowers/sdd/<name>/`, which the record verbs find the change by.
-
-**Hook registrations.** Grep the harness's hook config for every identifier `flow setup`'s
-`warnUnregisteredHook` (`<agents repo>/stats/cmd/flow/setup_hooks.go`) checks; any missing gets one
-line naming them and `<agents repo>/setup.sh global [--register-hooks]`. Never edit that file.
-
-Read `## lint`, `## test`, `## visual verification` and `## run` once with `flow-guard project-get`.
+Then `## worktree setup` once, in order (a failure is cured and re-run), and `mkdir -p
+<changeRoot>` (`<project>-worktrees/<name>/.superpowers/sdd/<name>/`). Read `## lint`, `## test`,
+`## visual verification` and `## run` once with `flow-guard project-get`.
 
 ## One request
 
@@ -108,38 +86,28 @@ Read `## lint`, `## test`, `## visual verification` and `## run` once with `flow
 | 7. UI check | the executor, under the grant | a defect → a fix commit, then 4; a pass → its report |
 | 8. End | the coordinator | the worktree removed, the grant passed, the queue's head dispatched |
 
-Every operator message asking for something — a question included, a plain message mid-session
-too — is recorded at once, `<n>` one past the highest, one request per item of a pasted list:
+Every operator message asking for something is recorded at once, `<n>` one past the highest, one
+request per item of a pasted list:
 
 ```bash
 flow record request begin -change <name> -n <n> -title '<one line>'
 ```
 
-A request ends only `landed`, `answered` with what was found, or `dropped` with `-reason`; whether a
-list is done is read from those rows — `flow-guard check-open-requests <worktree>` printing nothing
-— never from memory. A message changing an in-flight request's ask is applied to it. Outside a
-brainstorm a question with a recommended option is taken, never asked (**Auto-resolution**,
-`skills/flow-contracts/core.md`).
+A request ends `landed`, `answered` or `dropped` with `-reason`; open requests are read from
+`flow-guard check-open-requests <worktree>`, never memory. Outside a brainstorm a question with a
+recommended option is taken, never asked (**Auto-resolution**, `core.md`).
 
-**1. Look.** The live state behind what the operator saw — the rows, the page, the log — then the
-code; never answer from code alone. Mark it `flow stage begin` / `end -outcome completed` on
-`flow.plan -request <n>`.
+**1. Look.** The live state behind what the operator saw — rows, page, log — then the code; never
+answer from code alone. Marked on `flow.plan -request <n>`.
 
-**Big requests.** A request that restructures a module, spans several, adds a stage or a schema, or
-needs a plan of its own is put through **AskUserQuestion** — one line on why, **Run it here** or
-**File a Jira task**, neither recommended. A Jira task is never filed unprompted; filed, it is one
-Task created as **Jira** above, its description the ask and the look, and the request ends
-`answered` naming the key. Work in another repository of the operator's is not big for that: it is
-done in a short-lived `<repo>-worktrees/<branch>` off its base, module-scoped, tested as that
-repository says, pushed to its base — the one push outside `<name>` — carrying
-`.superpowers/sdd/<name>/` and its lint stamp until step 8's `landed` end runs with `-C` it.
+**Big requests** — restructuring a module, spanning several, a new stage or schema: **AskUserQuestion**
+**Run it here** or **File a Jira task**, neither recommended; a filed task ends the request
+`answered` with the key. Work in another of the operator's repositories is done in a short-lived
+`<repo>-worktrees/<branch>`, pushed to its base — the one push outside `<name>`.
 
-**2. Brainstorm, rarely** — only for a new table, endpoint or layout, more than one module, or two
-readings leading to materially different work. Record the reason
-(`flow record request begin -change <name> -n <n> -brainstorm-reason '<why>'`) inside a
-`flow.plan -request <n>` begin/end pair, and ask through **AskUserQuestion** (**Unanswered mid-run
-asks**, `skills/flow-contracts/core.md`).
-
+**2. Brainstorm, rarely** — only for a new table, endpoint or layout, several modules, or two
+readings leading to materially different work: record `-brainstorm-reason '<why>'` on the request
+inside a `flow.plan -request <n>` pair, and ask through **AskUserQuestion**.
 
 **3. Execute.** A request that changes code is executed by **one fresh subagent**, never by the
 coordinator: it implements, verifies, lands, reinstalls and UI-checks, steps 3a–7 below. A request

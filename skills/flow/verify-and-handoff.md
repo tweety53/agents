@@ -202,8 +202,6 @@ footprint and its long-running commands.
 
 ### Close the stage
 
-**Load `skills/flow-contracts/session-records.md`** before reading the render outcome below.
-
 **Confirm this run recorded a ledger** — the driver renders it into the canonical worktree, the member of
 this run's resolved set whose own change directory (**A change's directory**,
 `skills/flow-contracts/core.md`) holds `tasks.md`, so a multi-worktree run
@@ -211,8 +209,10 @@ writes one copy, not one per worktree.
 
 Read the outcome word the driver relays, not the exit code. `rendered: <dest>` is ordinary. **`MISSING: ledger — no
 rows for <name>` means this run recorded no dispatch at all**, reported plainly here rather than
-discovered later. The outcome words are the table under
-**Rendering the session records** (`skills/flow-contracts/session-records.md`).
+discovered later. **`flow record render` outcomes**: `rendered: <dest>` — proceed; `MISSING: <kind>` and
+`journalled: <kind>` (exit 0) — report the kind and proceed; a non-zero exit — report its message,
+attempt the remaining kinds, proceed. Never silent, never a stop; the handoff names what was and was
+not rendered.
 
 ## Visual verification
 
@@ -361,7 +361,7 @@ the operator must answer is never landed past. Any other run prints no block but
 `Decisions:` lines, when it took any, under a `**Decisions:**` heading — integrate's handoffs carry
 no such field — and continues at **Deciding which run this is** (`skills/flow/integrate.md`) in the
 same turn, as if a bare `/flow <name>` had started it; that run prints its own handoff or stop.
-This is the one chain into integrate **Every invocation is re-entrant**
+This is the one chain into integrate **Command surface and transitions**
 (`skills/flow-contracts/core.md`) sanctions.
 
 ````

@@ -33,8 +33,7 @@ in a detached checkout of the merge-base:
 - `PRE-EXISTING` (exit 0) — no named path is in the change's diff and the command fails on the
   merge-base too: the one defect that does not block the landing. The run files it at once as its
   own issue, titled as **Follow-up issues** (`skills/flow-contracts/core.md`) names a
-  follow-up and never joined to one, labelled and bodied per **Labels and body of issues the
-  pipeline creates** (`skills/flow-contracts/core.md`) — its `## Why` carrying
+  follow-up and never joined to one, labelled and bodied per the same section — its `## Why` carrying
   the guard's `PRE-EXISTING` line and the failing output — records it with
   `flow record finding -change <name> -ref <the ref flow record next-ref prints> -slot parent -severity important -status 'withdrawn pre-existing: <issue key>' -reproducer '<failing command>' -note '<the failing test, one line>'`,
   and the change lands with that test still failing, the issue key named in its handoff. The fix

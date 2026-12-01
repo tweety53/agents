@@ -29,7 +29,6 @@ nothing checks it:
 | [git-boundaries.md](git-boundaries.md) | [git-boundaries.md](../../../skills/flow-contracts/git-boundaries.md) |
 | [model-policy.md](model-policy.md) | [model-policy.md](../../../skills/flow-contracts/model-policy.md) |
 | [artifacts-registry.md](artifacts-registry.md) | [artifacts-registry.md](../../../skills/flow-contracts/artifacts-registry.md) |
-| [session-records.md](session-records.md) | [session-records.md](../../../skills/flow-contracts/session-records.md) |
 | [worktree-resolution.md](worktree-resolution.md) | [worktree-resolution.md](../../../skills/flow-contracts/core.md) |
 | [jira-integration.md](jira-integration.md) | [jira-integration.md](../../../skills/flow-contracts/core.md) |
 | [project-configuration.md](project-configuration.md) | [project-configuration.md](../../../skills/flow-contracts/core.md) |

@@ -15,10 +15,9 @@ func ConditionalLoadSets(r string) []loadSet {
 		{"fix run, cross-repo, sdd, live check, fix round, optional slots, isolation, UI",
 			catSets(inDir(f, "fix.md", "fix-visual.md", "cross-repo-worktrees.md", "fixer-brief.md", "slot-brief.md", "review-panel-fix-round.md", "review-panel-optional-slots.md", "live-check.md"),
 				inDir(c, "workspace-isolation.md"), inDir(f, "visual-verify.md"),
-				inDir(c, "git-boundaries-commit-chain.md", "project-configuration-visual.md", "guard-verdict-verification.md"))},
-		{"finish contracts, registry, gate, base moved, own tooling, verdicts",
-			catSets(inDir(c, "finish-contract-run1.md", "finish-contract-run2.md", "artifacts-registry.md"), inDir(f, "unfinished-work-gate.md", "sync-onto-base.md", "sync-onto-base-visual.md", "integrate-own-tooling.md"),
-				inDir(c, "guard-verdict-verification.md"))},
+				inDir(c, "git-boundaries-commit-chain.md", "project-configuration-visual.md"))},
+		{"finish contracts, registry, gate, base moved, own tooling",
+			catSets(inDir(c, "finish-contract-run1.md", "finish-contract-run2.md", "artifacts-registry.md"), inDir(f, "unfinished-work-gate.md", "sync-onto-base.md", "sync-onto-base-visual.md", "integrate-own-tooling.md"))},
 	}
 }
 

@@ -1,58 +1,21 @@
 # Temporary artifacts registry
 
-Every artifact the pipeline creates, with what creates it, where it lives, and what removes it.
-
-**Loaded by `/flow`'s cleanup run** — wherever an artifact this
-table names is created or removed.
-
-This file is **canonical** for everything in it.
-
-The reasoning behind this file lives in `docs/rationale/flow-contracts/artifacts-registry.md`.
+Every artifact the pipeline creates and what removes it — the one place a cleanup rule is stated.
+An artifact no row accounts for is a registry defect, fixed by adding its row.
 
 ## Temporary artifacts registry
 
 | Artifact | Created by | Location | Removed by |
 |----------|-----------|----------|-----------|
-| Per-task and review diffs | `/flow`'s implement phase | `<abs-worktree>/.superpowers/sdd/` in the worktree | with the worktree, at run 2 |
-| Panel slot verbatim reports | `/flow`'s review panel | `<abs-worktree>/.superpowers/sdd/` in the worktree | with the worktree, at run 2 |
-| Panel record | `/flow`'s implement phase | the store | nothing — the store is the terminal record |
-| Self-review context bundle | run 1, **Run the self-review pass** (`skills/flow-contracts/finish-contract-run1.md`) | `<abs-worktree>/.superpowers/sdd/<name>/self-review-context.md`, never committed | saved to flowd at cleanup; on disk with the worktree, at run 2 |
-| SDD ledger | `/flow`'s implement phase | the store | nothing — the store is the terminal record |
-| Rendered ledger and panel record | `flow record render` | the canonical worktree's `<abs-worktree>/.superpowers/sdd/`, under the change-keyed filename — the renders target the canonical worktree only; never copied into the change directory or committed | with the worktree, at run 2 — the self-review bundle renders them from the store |
-| Brainstorm design document | `/flow`'s creating run | `<abs-worktree>/.superpowers/sdd/` in the worktree | with the worktree, at run 2 |
-| Proposal artifact source | nothing — `/flow` publishes no proposal artifact, so the file is absent on every change it creates | the state directory | run 2, unconditionally |
-| Worktree | `/flow`'s kickoff | per the `worktrees` keys | run 2, after its existing checks |
-| Local branch | `/flow`'s implement phase | the repository | run 2, `git branch -d` |
-| Remote branch | finish run 1 | `origin` | run 2, without a further prompt |
-| Change directory | `/flow`'s creating run | `<project>/spectre/changes/<name>/` — gitignored; on disk in the worktree; `tasks.md` saved to flowd at cleanup | with the worktree, at run 2 |
-| Workspace database and bucket | the project's `create` command, on first start in a worktree | inside the project's shared data services | run 2, the project's `remove` command |
-| Claimed cache index | `/flow`'s implement phase, by probing, when it exports the workspace's variables | one of the shared cache's fixed indices | nothing in this pipeline — see below |
-| State file | every command | the state directory | never — it is the terminal record |
-| Mutation's throwaway worktree copy | `/flow`'s review panel | sibling of the apply worktree, `<worktree>-<slot>-<round>` | the review panel itself, immediately after that slot's dispatch closes — never survives to run 2 |
-
-**This table is the one place a cleanup rule is stated.** Everything else that mentions a removal
-points here rather than restating it. **Worktree cleanup**
-(`skills/flow-contracts/finish-contract-run2.md`) is the *procedure* for the rows removed there, not a
-second statement of the rule.
-
-**An artifact no row accounts for is a defect in the registry**, corrected by adding the row —
-never left unaccounted for on the grounds that something probably removes it.
-
-**The proposal artifact source is not a record.** `/flow` writes no
-`<state-dir>/<name>-proposal-artifact.html`; an older change may
-still hold one, and nothing in the repository preserves a copy. Run 2 deletes it
-whether or not it exists — a change that published none has nothing to delete and
-says so. The deletion is disclosed the same way the worktree removal is.
-
-**The workspace row belongs only to a project that declares isolation, and for every other project
-it is a row about nothing — which is why it names no database, no bucket and no service.** A project
-declares the commands that create these resources and that remove them, in
-**Project configuration** (`skills/flow-contracts/core.md`).
-Which resources there are, and how each derived value is derived, is stated under
-**What the id derives** (`skills/flow-contracts/workspace-isolation.md`).
-
-**Nothing removes the claimed cache index, and nothing in this pipeline can.** It is not written
-into the state file, and the project's `remove` command does not touch it either — stated as a
-property of the `cache index` resource word under **Project configuration — workspace isolation**
-(`skills/flow-contracts/project-configuration-isolation.md`). Guessing an index to sweep risks flushing
-another workspace's.
+| Diffs, panel slot reports, brainstorm design doc | implement phase, review panel, creating run | `<abs-worktree>/.superpowers/sdd/` | with the worktree, at run 2 |
+| SDD ledger, panel record, state record | implement phase, every command | the store | never — the terminal record |
+| Rendered ledger and panel record | `flow record render` | the canonical worktree's `.superpowers/sdd/`, never committed | with the worktree, at run 2 |
+| Self-review context bundle | run 1 (`finish-contract-run1.md`) | `<abs-worktree>/.superpowers/sdd/<name>/self-review-context.md`, never committed | saved to flowd at cleanup; with the worktree |
+| Proposal artifact source (older changes only) | nothing now | the state directory | run 2, unconditionally, disclosed |
+| Worktree | kickoff | the `worktrees` keys | run 2 |
+| Local branch | implement phase | the repository | run 2, `git branch -d` |
+| Remote branch | run 1 | `origin` | run 2 |
+| Change directory | creating run | `<project>/spectre/changes/<name>/`, gitignored; `tasks.md` saved to flowd at cleanup | with the worktree |
+| Workspace database and bucket (isolation only) | the project's `create` command | the shared data services | run 2, the project's `remove` command |
+| Claimed cache index | implement phase, by probing | a shared cache index | nothing — never guess an index to sweep |
+| Mutation's throwaway worktree copy | review panel | `<worktree>-<slot>-<round>` | the panel, right after the slot closes |

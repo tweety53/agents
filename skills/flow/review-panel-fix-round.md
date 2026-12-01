@@ -171,7 +171,7 @@ at a time, and does not ask:
 - **Only a genuine inability reaches the operator:** a finding the run cannot judge either way, or
   a fix that needs an irreversible or outward-facing action. **The round asks once.** It never
   fires an operator ask where a handback is discovered: the walk that produced it — the mutation walk — runs to its end first, every handback it
-  produced is collected, and the collection is presented as one batched ask (**Batched asks**,
+  produced is collected, and the collection is presented as one batched ask (**Operator prompts**,
   `skills/flow-contracts/core.md`) — one entry per handback, each entry carrying the
   finding's observed/breaks/fix summary in one line and its recommended disposition. Each entry
   resolves per that contract's **Auto-resolution** and **What still stops**, per entry: its

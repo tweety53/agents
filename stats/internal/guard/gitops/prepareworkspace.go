@@ -275,8 +275,8 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 // because a resolution bug that only ever checked the NAME would be silent
 // rather than loud: `database`, `bucket` and `port` rows are the only ones
 // pass 1 gives a value before this runs, so a reference resolving to any
-// other kind — a `url` row (forbidden per **What a `url` row may reference,
-// and what it may not**, skills/flow-contracts/project-configuration-isolation.md
+// other kind — a `url` row (forbidden per the **In a workspace**
+// column, skills/flow-contracts/project-configuration-isolation.md
 // — a `url` row may never reference another `url` row, so a table read
 // cleanly by definition never produces one) or a `cache index` row (never
 // given a value at all, per **The cache index**) — would still find the
@@ -301,7 +301,7 @@ func pwResolveValueRefs(cell string, rows []pwRow) (string, error) {
 			switch r.Res {
 			case "database", "bucket", "port":
 			default:
-				return "", fmt.Errorf("<value:%s> resolves to `%s`, a `%s` row — a reference may only name a `database`, `bucket` or `port` row, per **What a `url` row may reference, and what it may not** (skills/flow-contracts/project-configuration-isolation.md) — refusing rather than substituting an empty or stale value", name, r.Variable, r.Res)
+				return "", fmt.Errorf("<value:%s> resolves to `%s`, a `%s` row — a reference may only name a `database`, `bucket` or `port` row, per the **In a workspace** column (skills/flow-contracts/project-configuration-isolation.md) — refusing rather than substituting an empty or stale value", name, r.Variable, r.Res)
 			}
 			val = r.value
 			break
