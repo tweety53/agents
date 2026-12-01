@@ -627,9 +627,8 @@ func (r Run) HasRows() bool {
 // internal/store's MarkDispatchesUnattributed; the third producer,
 // MarkDispatchesUnattributedByID, was removed by KAN-414 when the
 // dispatch-grain ambiguity it stamped became an apportionment, so the
-// rows it stamped are historic ones). It exists so `flow record
-// cost-status` can state a change's cost honestly, at a handoff, without
-// deriving the figure by hand -- see that command's own doc comment.
+// rows it stamped are historic ones). It exists so a reader of that route
+// can state a change's cost honestly without deriving the figure by hand.
 //
 // Reasons is keyed by the reason string verbatim, the same value
 // tokenLine (render.go) switches on -- never its rendered prose -- since

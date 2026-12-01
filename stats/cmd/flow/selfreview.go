@@ -158,6 +158,9 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 		saved, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
 			return cl.GetChangeFile(ctx, projectKey, f.change, "self-review-context.md")
 		})
+		if errors.Is(err, client.ErrUnavailable) {
+			return storeFailed(stderr, "self-review bundle", err)
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "flow: self-review bundle: no worktree for %s and no saved bundle: %v\n", f.change, err)
 			return 1
@@ -170,8 +173,7 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 		return cl.GetSelfReviewBundle(ctx, projectKey, f.change, wt)
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: self-review bundle: %v\n", err)
-		return 1
+		return storeFailed(stderr, "self-review bundle", err)
 	}
 	out := filepath.Join(wt, ".superpowers", "sdd", f.change, "self-review-context.md")
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {

@@ -747,6 +747,11 @@ func runStageCompleted(ctx context.Context, args []string, getenv func(string) s
 	done, err := callRecord(ctx, addr, *timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
 		return cl.StageCompleted(ctx, projectKey, pos[0], *stage)
 	})
+	if errors.Is(err, client.ErrUnavailable) {
+		// Exit 2, not storeUnreachable's 1: exit 1 here means "not completed".
+		storeFailed(stderr, "stage completed", err)
+		return 2
+	}
 	if err != nil {
 		stageErr(stderr, "completed", err)
 		return 2

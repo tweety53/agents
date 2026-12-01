@@ -89,8 +89,7 @@ func runPolicy(ctx context.Context, args []string, getenv func(string) string, s
 			return cl.Grants(ctx, *change)
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "flow: policy grants: %v\n", err)
-			return 1
+			return storeFailed(stderr, "policy grants", err)
 		}
 		if list == nil {
 			list = []string{}

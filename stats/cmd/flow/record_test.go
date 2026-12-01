@@ -2697,8 +2697,8 @@ func TestRunRecordDispatchesUnreachableStoreFails(t *testing.T) {
 	if strings.Contains(stdout.String(), "[") {
 		t.Errorf("stdout = %q, want no JSON array when the store is unreachable", stdout.String())
 	}
-	if !strings.Contains(stderr.String(), "flow: dispatches:") {
-		t.Errorf("stderr = %q, want it to name the failing verb", stderr.String())
+	if !strings.Contains(stderr.String(), "(dispatches: ") {
+		t.Errorf("stderr = %q, want the unreachable line's cause to name the failing verb", stderr.String())
 	}
 }
 
@@ -4095,11 +4095,11 @@ func TestRequireChangeCheckoutRefusesNonChangeNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"archive", "..", "../changes", "real/..", "."} {
-		if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, c, io.Discard) {
+		if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, c, io.Discard) == 0 {
 			t.Errorf("change %q accepted", c)
 		}
 	}
-	if !requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "real", io.Discard) {
+	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "real", io.Discard) != 0 {
 		t.Error("real change refused")
 	}
 }
@@ -5230,11 +5230,23 @@ func TestRequireChangeCheckoutAcceptsALandedChange(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
-	if !requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-7", io.Discard) {
+	if requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-7", io.Discard) != 0 {
 		t.Error("a landed change flowd holds a record of refused")
 	}
-	if requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-8", io.Discard) {
+	if requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-8", io.Discard) == 0 {
 		t.Error("a change neither a checkout nor flowd carries accepted")
+	}
+}
+
+// With no checkout carrying the change and flowd unreachable, the record
+// lookup could not answer: that is the flowd-unreachable line and exit 1,
+// not a refusal naming the wrong repository.
+func TestRequireChangeCheckoutReportsAnUnreachableFlowd(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	code := requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, gitRepo(t), "kan-11", &stderr)
+	if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
+		t.Errorf("code %d, stderr %q; want 1 and exactly the flowd-unreachable line", code, stderr.String())
 	}
 }
 
@@ -5252,10 +5264,10 @@ func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	if !requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-9", io.Discard) {
+	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-9", io.Discard) != 0 {
 		t.Error("a worktree on spectre/kan-9 refused")
 	}
-	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-10", io.Discard) {
+	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-10", io.Discard) == 0 {
 		t.Error("a change no worktree carries accepted")
 	}
 }

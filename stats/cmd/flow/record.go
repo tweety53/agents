@@ -803,8 +803,8 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		fmt.Fprintf(stderr, "flow: -request %d is not a request number: pass the positive /flow-interactive request id, or omit it\n", *request)
 		return 2
 	}
-	if !requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr) {
-		return 2
+	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+		return code
 	}
 	started, ok := parseBackfillInstant("-started-at", *startedAt, stderr)
 	if !ok {
@@ -1038,8 +1038,8 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		return code
 	}
 	callerToken(sessionToken, getenv)
-	if !requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr) {
-		return 2
+	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+		return code
 	}
 	ended, ok := parseBackfillInstant("-ended-at", *endedAt, stderr)
 	if !ok {
@@ -1615,8 +1615,8 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if !requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr) {
-		return 2
+	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+		return code
 	}
 	if !requireRecordFlags(stderr,
 		[2]string{"-ref", *ref},
@@ -1716,8 +1716,8 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if !requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr) {
-		return 2
+	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+		return code
 	}
 	if !requireRecordFlags(stderr, [2]string{"-ref", *ref}, [2]string{"-status", *status}) {
 		return 2
@@ -1961,8 +1961,7 @@ func runRecordRunRows(ctx context.Context, verb string, args []string, getenv fu
 		// array below exactly as the findings verb treats it.
 		run = records.Run{Change: f.change}
 	default:
-		fmt.Fprintf(stderr, "flow: %s: %v\n", verb, callErr)
-		return 1
+		return storeFailed(stderr, verb, callErr)
 	}
 
 	body, err := json.Marshal(rows(run))
@@ -2179,8 +2178,7 @@ func runRecordVerdicts(ctx context.Context, args []string, getenv func(string) s
 		return cl.ListVerdicts(ctx, projectKey, *guard, *falsePositive)
 	})
 	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: verdicts: %v\n", callErr)
-		return 1
+		return storeFailed(stderr, "verdicts", callErr)
 	}
 	if out == nil {
 		out = []records.Verdict{}
@@ -2479,8 +2477,7 @@ func runRecordDecisions(ctx context.Context, args []string, getenv func(string) 
 		return cl.ListDecisions(ctx, projectKey, f.change)
 	})
 	if callErr != nil {
-		fmt.Fprintf(stderr, "flow: decisions: %v\n", callErr)
-		return 1
+		return storeFailed(stderr, "decisions", callErr)
 	}
 	if out == nil {
 		out = []records.Decision{}
@@ -2514,8 +2511,8 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if !requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr) {
-		return 2
+	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+		return code
 	}
 	if !requireRecordFlags(stderr, [2]string{"-note", *note}) {
 		return 2
@@ -2698,28 +2695,34 @@ func resolveRenderKinds(kind string) ([]string, error) {
 // checkout while the change lives only in its worktree until it lands. A
 // change flowd holds a record of under dir's project is accepted too -- a
 // landed change, its worktree removed by cleanup, leaves only that record.
-func requireChangeCheckout(ctx context.Context, addr string, timeout time.Duration, dir, change string, stderr io.Writer) bool {
+// It returns the exit code: 0 accepted, 2 refused, 1 flowd unreachable for
+// that record lookup.
+func requireChangeCheckout(ctx context.Context, addr string, timeout time.Duration, dir, change string, stderr io.Writer) int {
 	if change == "" || change == "archive" || change == "." || strings.Contains(change, "..") || strings.ContainsAny(change, `/\\`) {
 		fmt.Fprintf(stderr, "flow: %q is not a change name -- refused\n", change)
-		return false
+		return 2
 	}
 	_, carrying, err := changeCheckouts(dir, change)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: list the checkouts of %s: %v\n", dir, err)
-		return false
+		return 2
 	}
 	if len(carrying) > 0 {
-		return true
+		return 0
 	}
 	if projectKey, _, err := fallback.ProjectKey(dir); err == nil {
-		if _, err := callRecord(ctx, addr, timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
+		_, err := callRecord(ctx, addr, timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
 			return cl.GetChange(ctx, projectKey, change)
-		}); err == nil {
-			return true
+		})
+		if err == nil {
+			return 0
+		}
+		if errors.Is(err, client.ErrUnavailable) {
+			return storeFailed(stderr, "look up change "+change, err)
 		}
 	}
 	fmt.Fprintf(stderr, "flow: no checkout of the repository holding %s carries change %q (spectre/changes/, .superpowers/sdd/, branch spectre/%s or a flowd change record) -- refused, so the row is not filed under the wrong project; pass -C <the change's canonical worktree>\n", dir, change, change)
-	return false
+	return 2
 }
 
 // changeCheckouts scans dir's repository's worktrees: main is the first

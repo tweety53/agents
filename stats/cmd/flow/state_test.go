@@ -231,6 +231,11 @@ func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 		{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"},
 		{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
 		{"policy", "get", "-addr", addr},
+		{"policy", "grants", "-addr", addr, "-change", "kan-16"},
+		{"record", "dispatches", "-addr", addr, "-C", repo, "-change", "kan-16"},
+		{"record", "verdicts", "-addr", addr, "-C", repo},
+		{"record", "decisions", "-addr", addr, "-C", repo, "-change", "kan-16"},
+		{"self-review", "bundle", "-addr", addr, "-C", repo, "-change", "kan-16"},
 	} {
 		t.Run(args[0]+" "+args[1], func(t *testing.T) {
 			t.Parallel()
@@ -240,6 +245,19 @@ func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 				t.Errorf("exit %d, stderr %q; want exit 1 and exactly the flowd-unreachable line", code, stderr.String())
 			}
 		})
+	}
+}
+
+// TestStageCompletedPrintsTheUnreachableLine: `stage completed` keeps exit 2
+// for a store it cannot read -- exit 1 already means "not completed" -- but
+// says so with the same flowd-unreachable line every other verb prints.
+func TestStageCompletedPrintsTheUnreachableLine(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"stage", "completed", "-addr", deadPortAddr(t), "-C", gitRepo(t), "-stage", "flow.verify", "kan-16"},
+		newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
+	if code != 2 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
+		t.Errorf("exit %d, stderr %q; want exit 2 and exactly the flowd-unreachable line", code, stderr.String())
 	}
 }
 
