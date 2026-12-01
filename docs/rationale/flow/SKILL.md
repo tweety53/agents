@@ -152,8 +152,6 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 - ***A task cites the decision it implements, never restates it.** Restated decision prose drifts from its entry the first time either is edited* — which is why a plan cites instead
 - ***End a removal task on an absence sweep.*** — so each task's done is mechanical rather than a judgment call.
 
-### brainstorm-planner.md — Frame colours and computed rules
-
 ### brainstorm-planner.md — D. Writing plans (live check)
 
 - ***Write a live-verification task when the change touches a running service or persistent state.** … the justification is required, the task is not.* — This is deliberately not an integration-test stage on every change: a step that usually resolves to "nothing to do" trains everyone to skip it.
@@ -925,7 +923,7 @@ rule is **Work end to end** (`rules/global.mdc`);
 ### brainstorm.md — plan short first, one plan check
 
 - *The planning triage, the plan reviewer and the decider merged into `flow-guard plan-check`* — three headless or dispatched steps each read the same three artifacts cold; one read-only pass (`skills/flow/plan-check-prompt.md`) writes the report and the decision together, and every new change plans short first, escalating on the planner's own `ESCALATE`, so no pre-planning model call remains.
-- The merge-base capture was removed: a visual departure is compared against the mockup or approved prototype only, and every departure is blocking — a second stack, 4–8 minutes, to attribute a departure whose fix is the same either way.
+- The merge-base capture was removed: a visual departure is compared against the mockup only, and every departure is blocking — a second stack, 4–8 minutes, to attribute a departure whose fix is the same either way.
 
 - The visual tooling analysis left the loop : it was a per-miss dispatch whose sweeps the next verifier ran, a recording role and a `prepare --miss` stop. It is now `skills/flow-visual-tooling-analysis/SKILL.md`, which the operator runs inline when a miss shows; the verifier's sweeps change only by the operator's edit.
 
@@ -948,3 +946,10 @@ rule is **Work end to end** (`rules/global.mdc`);
 - *Only a finished group lists its gaps* — a `PARTIAL` implementer's gaps go stale once a fixer closes what it left open.
 - *Confidence estimates removed* — a filed score was never acted on, and its tag vocabulary, gap judge and review queue cost more to keep than the `## Open gaps` list a reviewer already reads.
 - *how its fixture reaches that state* — a cited state no fixture can reach otherwise surfaces only at implementation.
+
+### plan.md — a slimmer planning stage
+
+- *The plan check decides no pair; every implementer and reviewer dispatch takes `flow-guard pair-judge`'s pick right before it runs* — the decider judged pairs from the plan before any brief existed, while the judge reads the brief it actually runs on; one path for every dispatch also drops the decided-pair exception from the dispatch rules.
+- *One running `<sdd>/planner/draft.md` replaced `findings.md` and the `round-<r>.md` files* — a round read one file and its facts from another, and the round files kept history nothing read; one file rewritten in place carries the same state.
+- *Shared-constants lists, computed-rule checks and HTML prototypes removed* — each was a planning-time artifact the declared mockups and visual verification already cover; without a design repository an undrawn element is settled by the operator, a mockup or an explicit description, instead of a prototype the planner drew.
+- *`design.md` cut to `## Context`, `## Decisions` and `## Verification` (plus `## Undrawn` while it holds an item)* — no stage read the other sections; the live check moved under `## Verification` as `### Live check`, and an accepted plan-check finding into `## Decisions`.

@@ -327,7 +327,7 @@ func TestDgpvInvalidGroupSizeLimit(t *testing.T) {
 		ids = append(ids, id)
 	}
 	d := core.PlanDecision{Groups: []core.DecisionEntry{{Tasks: ids}}}
-	if got := dgpvInvalid(d, tasks, make([]string, 6), false, nil); got != "group 1 holds 4 tasks" {
+	if got := dgpvInvalid(d, tasks, make([]string, 6), false); got != "group 1 holds 4 tasks" {
 		t.Errorf("dgpvInvalid = %q", got)
 	}
 }
@@ -342,18 +342,17 @@ func TestDgpvInvalidMutationNeedsNoGroupCount(t *testing.T) {
 	one.Visual.Verify = "not configured"
 	two := one
 	two.Groups = []core.DecisionEntry{{Tasks: []string{"1"}}, {Tasks: []string{"2"}}}
-	if got := dgpvInvalid(one, tasks, make([]string, 4), false, nil); got != "" {
+	if got := dgpvInvalid(one, tasks, make([]string, 4), false); got != "" {
 		t.Errorf("one group: dgpvInvalid = %q", got)
 	}
-	if got := dgpvInvalid(two, tasks, make([]string, 4), false, nil); got != "" {
+	if got := dgpvInvalid(two, tasks, make([]string, 4), false); got != "" {
 		t.Errorf("two groups: dgpvInvalid = %q", got)
 	}
 }
 
 // TestPlanCheckAddsTheSecuritySlotOnAPathMatch (kan-1125): a task file matching `## security paths`
-// adds a pairless security slot, so its dispatch takes the pair judge's; with no match, or no
-// section, the panel carries security only when the decider picked it, and a decider's own security
-// slot is kept as answered, its pair included.
+// adds a security slot; with no match, or no section, the panel carries security only when the
+// decider picked it. Every slot is pairless: its dispatch takes the pair judge's.
 func TestPlanCheckAddsTheSecuritySlotOnAPathMatch(t *testing.T) {
 	t.Parallel()
 	plan := "# Tasks\n\n- [ ] 1. first\n\n**Files:** `api/auth/login.go`\n"
@@ -367,8 +366,8 @@ func TestPlanCheckAddsTheSecuritySlotOnAPathMatch(t *testing.T) {
 		"match":           {match, false, []string{""}},
 		"no match":        {"## visual verification\n\n| Setting | Value |\n\n## security paths\n\napi/billing/**\n", false, nil},
 		"no section":      {"## visual verification\n\n| Setting | Value |\n", false, nil},
-		"picked, match":   {match, true, []string{"opus/flow-medium"}},
-		"picked, no path": {"## visual verification\n\n| Setting | Value |\n", true, []string{"opus/flow-medium"}},
+		"picked, match":   {match, true, []string{""}},
+		"picked, no path": {"## visual verification\n\n| Setting | Value |\n", true, []string{""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -563,101 +562,42 @@ func TestPlanCheckDecideOnlySkipsAnUnchangedShape(t *testing.T) {
 	}
 }
 
-// pcPairPolicy gives the implementer and panel-reviewer roles two base pairs each, so the decider
-// owes a pair for every group and bundle.
+// pcPairPolicy gives the implementer and panel-reviewer roles two base pairs each.
 var pcPairPolicy = pjPolicy(dgpvPolicy,
 	`"implementer":{"base":["opus/flow-low","sonnet/flow-medium"],"optin":["opus/flow-high"],"marked":[]}`,
 	`"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
-// dgpvPaired is dgpvGood with a pair on every group and bundle; a group's is one the guard drops.
+// dgpvPaired is dgpvGood with a pair on every group and slot, as an earlier decider wrote them.
 const dgpvPaired = `{"groups":[{"tasks":["1","3"],"pair":"sonnet/flow-medium","reason":"a"},{"tasks":["2"],"pair":"opus/flow-low","reason":"b"}],` +
 	`"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"c"},{"slots":["principles"],"pair":"opus/flow-low","reason":"f"},` +
 	`{"slots":["failure-modes"],"pair":"opus/flow-low","reason":"g"},{"slots":["mutation"],"pair":"opus/flow-low","reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
-// TestPlanCheckDecidesEachDispatchPair: the decider is shown panel-reviewer's base pairs alone and
-// its pair for every bundle is written with the decision, a group's dropped; a bundle pair outside
-// the base pairs or a missing one blocks.
-func TestPlanCheckDecidesEachDispatchPair(t *testing.T) {
+// TestPlanCheckDecidesNoPair: the decider is shown no allowed pairs, and every pair an answer
+// names (a group's or a slot's, inside the role's pairs or not) is dropped from the written
+// decision, since each dispatch takes the pair judge's pick right before it runs.
+func TestPlanCheckDecidesNoPair(t *testing.T) {
 	t.Parallel()
 	args, _, out := pcFixture(t)
-	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvPaired), ""))
+	answer := strings.Replace(dgpvPaired, `"pair":"opus/flow-medium"`, `"pair":"opus/flow-high"`, 1)
+	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, answer), ""))
 	if r := runGuard("plan-check", args, pjEnv(t, pcPairPolicy, stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	d := dgpvRead(t, out)
-	if d.Groups[0].Pair != "" || d.Groups[1].Pair != "" || d.Panel[0].Pair != "opus/flow-medium" {
-		t.Errorf("decision %+v: want bundle pairs and no group pair", d)
-	}
-	if strings.Contains(stub.stdin(t), "- `implementer`:") {
-		t.Error("digest offers implementer pairs")
-	}
-	for _, want := range []string{"- `panel-reviewer`: opus/flow-low, opus/flow-medium\n"} {
-		if !strings.Contains(stub.stdin(t), want) {
-			t.Errorf("digest lacks %q", want)
+	for _, e := range append(d.Groups, d.Panel...) {
+		if e.Pair != "" {
+			t.Errorf("decision entry %+v keeps a pair", e)
 		}
 	}
-	for name, c := range map[string]struct{ old, new, cause string }{
-		"outside":  {`"pair":"opus/flow-medium"`, `"pair":"opus/flow-high"`, "slot primary's pair opus/flow-high is not one of panel-reviewer's allowed pairs"},
-		"missing":  {`"pair":"opus/flow-medium",`, ``, "slot primary names no pair"},
-		"panel no": {`"pair":"opus/flow-low","reason":"d"`, `"pair":"sonnet/flow-low","reason":"d"`, "slot mutation's pair sonnet/flow-low"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			wt, root, out := dgpvFixture(t)
-			answer := pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", strings.Replace(dgpvPaired, c.old, c.new, 1)), "")
-			r := runGuard("plan-check", []string{wt, root, out, "-decide-only"}, pjEnv(t, pcPairPolicy, newPJStub(t, answer)))
-			if r.Rc != 1 || !strings.Contains(r.Err, c.cause) {
-				t.Fatalf("rc=%d err=%q, want a block naming %q", r.Rc, r.Err, c.cause)
-			}
-		})
+	if strings.Contains(stub.stdin(t), "## Allowed pairs") {
+		t.Error("digest offers allowed pairs")
 	}
 }
 
-// TestDgpvPick: a pass-1 slot's key and role find its pair, which must still be one of the role's
-// base pairs; any other dispatch — an implementer included, whatever its group holds — finds none. A
-// kept decision's two-slot bundle gives each of its slots the bundle's pair.
-func TestDgpvPick(t *testing.T) {
-	t.Parallel()
-	wt := t.TempDir()
-	guardtest.WriteFile(t, wt+"/.superpowers/sdd/decision.json", dgpvPaired)
-	base := []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-medium"}
-	for _, c := range []struct{ role, key, want string }{
-		{"implementer", "task-1+3-implementer", ""},
-		{"implementer", "task-2-implementer", ""},
-		{"implementer", "task-1-implementer", ""},
-		{"implementer", "fix-1-implementer", ""},
-		{"panel-reviewer", "panel-4-primary", "opus/flow-medium decider: slot primary"},
-		{"panel-reviewer", "panel-4-primary-api", "opus/flow-medium decider: slot primary"},
-		{"panel-reviewer", "panel-4-principles-unread", "opus/flow-low decider: slot principles"},
-		{"panel-reviewer", "panel-4-mutation", "opus/flow-low decider: slot mutation"},
-		{"panel-reviewer", "panel-4-performance", ""},
-		{"panel-reviewer", "fix-1-review", ""},
-		{"panel-rerun", "panel-5-primary", ""},
-	} {
-		pair, pick := core.DecidedPair(wt, c.role, c.key, base)
-		if got := strings.TrimSpace(pair + " " + pick); got != c.want {
-			t.Errorf("dgpvPick(%s, %s) = %q, want %q", c.role, c.key, got, c.want)
-		}
-	}
-	if pair, _ := core.DecidedPair(wt, "panel-reviewer", "panel-4-mutation", []string{"opus/flow-medium"}); pair != "" {
-		t.Errorf("a pair the role no longer admits was used: %s", pair)
-	}
-	if pair, _ := core.DecidedPair(t.TempDir(), "panel-reviewer", "panel-4-mutation", base); pair != "" {
-		t.Errorf("no decision.json gave pair %s", pair)
-	}
-	kept := t.TempDir()
-	guardtest.WriteFile(t, kept+"/.superpowers/sdd/decision.json", `{"panel":[{"slots":["primary","principles"],"pair":"opus/flow-medium","reason":"c"}]}`)
-	for _, key := range []string{"panel-4-primary", "panel-4-principles-api", "panel-4-primary+principles"} {
-		if pair, pick := core.DecidedPair(kept, "panel-reviewer", key, base); pair != "opus/flow-medium" || !strings.HasPrefix(pick, "decider: slot ") {
-			t.Errorf("kept bundle, %s: %q %q, want opus/flow-medium decider: slot …", key, pair, pick)
-		}
-	}
-}
-
-// TestPlanCheckDropsAKeptDecisionsGroupPairs: an unchanged plan keeps its decision, bundle pairs and
-// all, but loses the group pairs an earlier decider wrote, with no model call.
-func TestPlanCheckDropsAKeptDecisionsGroupPairs(t *testing.T) {
+// TestPlanCheckDropsAKeptDecisionsPairs: an unchanged plan keeps its decision but loses every group
+// and slot pair an earlier decider wrote, with no model call.
+func TestPlanCheckDropsAKeptDecisionsPairs(t *testing.T) {
 	t.Parallel()
 	args, _, out := pcFixture(t)
 	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvPaired), ""))
@@ -670,7 +610,7 @@ func TestPlanCheckDropsAKeptDecisionsGroupPairs(t *testing.T) {
 	if r.Rc != 0 || !strings.Contains(r.Out, "unchanged") {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
-	if d := dgpvRead(t, out); d.Groups[0].Pair != "" || d.Groups[1].Pair != "" || d.Panel[0].Pair != "opus/flow-medium" {
-		t.Errorf("decision %+v: want bundle pairs and no group pair", d)
+	if d := dgpvRead(t, out); d.Groups[0].Pair != "" || d.Groups[1].Pair != "" || d.Panel[0].Pair != "" || d.Panel[3].Pair != "" {
+		t.Errorf("decision %+v: want no pair", d)
 	}
 }

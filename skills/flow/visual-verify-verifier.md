@@ -11,7 +11,7 @@ checks by number.
 | Order | Step | Run by | Stated in | Next |
 |---|---|---|---|---|
 | 1 | 4. Run `setup`, if declared | the verifier | below | step 8 |
-| 2 | 8. Capture | the verifier | below | step 9, after step 10's prototype render (step 9 states it) |
+| 2 | 8. Capture | the verifier | below | step 9 |
 | 3 | 9. Measure in one call, then read in one turn | the verifier | below | step 10 |
 | 4 | 10. Compose captured frames against their mockups | the verifier | below | the motion step |
 | 5 | The motion step | the verifier | below | step 11 |
@@ -26,8 +26,7 @@ never an exit code the command did not return.
 is batch i of n of one pass, another batch possibly running at once against the same stack
 (`skills/flow/visual-verify.md`). `prepare` has already run step 4's `setup` and step 8's `capture`
 of every spec, so a batch runs neither, edits no capture spec or sidecar, and reports both
-`exit 0 — run by prepare`. Only `-s1of<n>` updates the full app suite, rebuilds its zip, and it alone owns every view no frame is composed for — the
-prototype render and `measure --prototype` included — the motions and the `identical` lines; every
+`exit 0 — run by prepare`. Only `-s1of<n>` updates the full app suite, rebuilds its zip, and it alone owns every view no frame is composed for, the motions and the `identical` lines; every
 other batch reports `full app suite: not run`. Step 9 runs the `measure`
 call the bundle names, `--frames` included, and reads only the views its slice's frames map,
 `-s1of<n>` also every view no sidecar line maps. Step 10 composes and judges the slice's frames
@@ -97,8 +96,6 @@ reported BLOCKED, naming it.
    own job — page-wide styling (background, shadow, border, font, spacing) matching the mockup — is
    exactly what a clip is built to hide; step 10 below cannot compose a clip against a full mockup
    frame and call the result a fidelity check.
-   The one exception is a region an approved prototype draws alone (step 10): its element capture is
-   the frame-bound capture, taken beside the view's own full-page capture, never in place of it.
    **`capture` writes the baseline of every state this change adds or changes**: writing
    a PNG that does not yet exist is its success path, not a failure — `verify` is the regression gate
    over an already-committed baseline, `capture` is not, and only a `capture` failure for some other
@@ -167,21 +164,20 @@ reported BLOCKED, naming it.
    resolves it. Every PNG's mtime is pinned before zipping because the zip stores it: a rebuild over
    unchanged images is then byte-identical and commits nothing. A non-zero exit blocks.
 
-9. **Measure in one call, then read in one turn.** Right after step 8's capture — after step 10's
-   prototype render and any sidecar this stage writes, which come first — run, with the arguments
+9. **Measure in one call, then read in one turn.** Right after step 8's capture — after any sidecar
+   this stage writes, which comes first — run, with the arguments
    the bundle names:
 
    ```bash
-   flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path> [--prototype]
+   flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path>
    ```
 
-   `--prototype` when step 10's approved prototype is the frame. Its header is canonical for what it
+   Its header is canonical for what it
    runs — `flow-guard resolve-visual-screenshots`, the identical-baselines check (`stats/internal/guard/visual/identicalbaselines.go`), `flow-guard compose-mockup-frames`
    and `flow-guard measure-visual-properties`'s band, seam and matrix reads on every pair — the files it
    writes and its exits; it carries on past a step's non-zero exit and records each exit and its
    stderr in the manifest it names, `<abs-worktree>/.superpowers/sdd/visual-manifest-<key>.json`, which
-   each call merges into as its header states — another spec, or a `--prototype` run over the same one,
-   adds its pairs and drops none — so the manifest is never edited by hand. A
+   each call merges into as its header states — another spec adds its pairs and drops none — so the manifest is never edited by hand. A
    sidecar written later, or a recapture, runs it again. Then Read, in one turn of parallel Read
    calls, the composite every `frame:` line names and every capture no composite holds — a composed
    capture is read through its composite, never again on its own.
@@ -220,31 +216,6 @@ reported BLOCKED, naming it.
    matched, a frame file absent, a malformed line, a capture whose size differs from the cropped
    frame) or 2 (cannot answer — a malformed `mockup frame` value included) blocks.
 
-   **An approved prototype is the frame where no mockup is**. When no sidecar maps a
-   capture — `mockups` undeclared included — and `design.md`'s `## Context` cites an approved
-   prototype HTML file that exists in the worktree (**UI and mockups**, `skills/flow/plan.md`), render that file as each capture test's frame first. With
-   the project's own installed Playwright, a Node script you write under
-   `<changeRoot>/visual-verification/prototype/` opens `file://<prototype>` at the capture test's
-   own viewport, device scale factor and colour scheme, drives the state that test captures —
-   every hover, focus or pressed state the prototype draws included — and writes
-   `<changeRoot>/visual-verification/prototype/<screenshot stem>.png`.
-   For a region capture (step 8's exception) the script sizes the prototype's region to the
-   capture's width, injecting CSS that overrides any standalone width cap such as a `max-width`,
-   and `visual-verification.md` records the injected rule under the frame's entry, since a prototype
-   panel narrower than the capture leaves no band, seam or matrix reading possible.
-   Then write
-   `<changeRoot>/visual-verification/prototype.mockups`, its first line `frame none` and one
-   `<screenshot name> <screenshot stem>` line per capture, and run step 9's `measure` with
-   `--prototype`, which composes with that map in place of `<spec>.mockups` and
-   `<changeRoot>/visual-verification/prototype` in place of `<abs-worktree>/<mockups>`.
-   `measure --prototype` composes from its own copy of that map under a `frame scale=1 status=52
-   border=0 bare` line: the prototype frame's 52px status line is cropped, so a correct capture
-   compares at zero offset, and `<stem>.frame.png` is written as for a mockup. `measure` reads bands,
-   seams and the matrix on that cropped frame and the capture.
-   Every frame-bound reading below then runs on those pairs as on a
-   mockup's. A state the prototype draws that no capture test drives is a missing capture, and
-   blocks.
-
    The composite's panels are the capture left, the frame middle and the difference right, unlabelled. The panel is white wherever any channel
    differs, and on a real pair 20–50% of it is white from seed data, font rasterisation and the
    frame's own annotations alone. A 1px rule the capture omits, a row padding it lacks, a surface fill
@@ -255,7 +226,7 @@ reported BLOCKED, naming it.
    verification**, `skills/flow-contracts/project-configuration-visual.md`) replaces the length one.
    What the length tolerance let through (`within-tolerance.md`) is not yours to explain.
 
-   **Every departure from the mockup or the approved prototype is blocking.** It takes the fix
+   **Every departure from the mockup is blocking.** It takes the fix
    procedure (`skills/flow/fix.md`) per `skills/flow/visual-verify.md` — `departure` is never a
    closing state. A recorded decision is a named cause only for the deltas it names, by element and property: any other delta on the same band or element is unexplained until measured.
    **A decision attributing a delta to font or text rasterisation covers ink width on a text row
@@ -332,7 +303,7 @@ reported BLOCKED, naming it.
       whose `**ID:**` `design.md` carries, for the deltas it names — a rendering one for text-row
       ink width alone, per the decision rule above; or an `unresolved` row whose
       value, measured from the mockup's source per the cell rule above, matches. Every other row
-      is a departure per **Every departure from the mockup or the approved prototype is blocking**
+      is a departure per **Every departure from the mockup is blocking**
       above, and goes on a `- <frame id> differs:` line with its own row's figures as the
       manifest's `figures` carry them. A row no difference is not written. A `scale` key — the
       row's widest ink group grown or shrunk on both axes by one ratio — is the same glyphs set

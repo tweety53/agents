@@ -42,23 +42,6 @@ func vvmPage(dy int) func(x, y int) color.RGBA {
 	}
 }
 
-// vvmProtoPNG is vvmPNG under a 52px status line the capture does not have.
-func vvmProtoPNG(t *testing.T, path string, dy int) {
-	t.Helper()
-	im := image.NewRGBA(image.Rect(0, 0, 200, 352))
-	px := vvmPage(dy + 52)
-	for y := 0; y < 352; y++ {
-		for x := 0; x < 200; x++ {
-			im.Set(x, y, px(x, y))
-		}
-	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, im); err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, path, b.String())
-}
-
 func vvmPNG(t *testing.T, path string, dy int) {
 	t.Helper()
 	im := image.NewRGBA(image.Rect(0, 0, 200, 300))
@@ -167,20 +150,6 @@ func TestVisualVerifyPassMeasureManifest(t *testing.T) {
 	if !strings.Contains(string(matrix), `"over"`) {
 		t.Fatalf("matrix file carries no summary.over: %.200s", matrix)
 	}
-
-	// --prototype composes against <changeRoot>/visual-verification/prototype/.
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/a-darwin.png"), 4)
-	guardtest.WriteFile(t, filepath.Join(f.changeRoot, "visual-verification/prototype.mockups"), "frame none\na.png a-darwin\n")
-	if rc, _, stderr := f.run(t, f.wt, "demo", "proto", "tests/visual/app.spec.ts", "--prototype"); rc != 0 {
-		t.Fatalf("--prototype: exit %d, stderr %q", rc, stderr)
-	}
-	pm := f.manifest(t, "proto")
-	if len(pm.Pairs) != 1 || pm.Pairs[0].Mockup != filepath.Join(f.changeRoot, "visual-verification/a.frame.png") {
-		t.Fatalf("--prototype pairs %+v, want one against the prototype frame", pm.Pairs)
-	}
-	if len(pm.Pairs[0].Bands)+len(pm.Pairs[0].Over) != 0 {
-		t.Fatalf("--prototype: an identical prototype flagged %+v", pm.Pairs[0])
-	}
 }
 
 // Regression: one failed compose hides every other frame's measurement.
@@ -248,56 +217,14 @@ func TestVisualVerifyPassMeasureUsage(t *testing.T) {
 	}
 }
 
-// Regression (kan-1057 self-review, F2): a per-spec --prototype measure over a
-// map naming another spec's screenshot failed at compose and deleted that
-// spec's matrix and band files.
-func TestVisualVerifyPassMeasurePrototypeKeepsOtherSpec(t *testing.T) {
+// TestVisualVerifyPassMeasureRefusesPrototype pins that measure has no
+// --prototype mode: planning draws no prototype, so there is none to measure.
+func TestVisualVerifyPassMeasureRefusesPrototype(t *testing.T) {
 	t.Parallel()
 	f := vvmFixture(t, "a.png frame-a\n")
-	guardtest.WriteFile(t, filepath.Join(f.wt, "tests/visual/other.spec.ts"), "// spec\n")
-	vvmPNG(t, filepath.Join(f.wt, "tests/visual/other.spec.ts-snapshots/c-darwin.png"), 0)
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/a-darwin.png"), 4)
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/c-darwin.png"), 0)
-	sidecar := filepath.Join(f.changeRoot, "visual-verification/prototype.mockups")
-	const body = "frame none\na.png a-darwin\nc.png c-darwin\n"
-	guardtest.WriteFile(t, sidecar, body)
-	kept := []string{
-		filepath.Join(f.changeRoot, "visual-verification/matrix/c-darwin.json"),
-		filepath.Join(f.wt, ".superpowers/sdd/visual-measure-proto/c-darwin.json"),
-	}
-	for _, k := range kept {
-		guardtest.WriteFile(t, k, `{"keep":true}`)
-	}
-	rc, stdout, stderr := f.run(t, f.wt, "demo", "proto", "tests/visual/app.spec.ts", "--prototype")
-	if rc != 0 {
-		t.Fatalf("exit %d, stdout %q, stderr %q", rc, stdout, stderr)
-	}
-	m := f.manifest(t, "proto")
-	if len(m.Pairs) != 1 || m.Pairs[0].Frame != "a-darwin" {
-		t.Fatalf("pairs %+v, want exactly a-darwin", m.Pairs)
-	}
-	if e := m.Pairs[0].Exits["compose"]; e == nil || *e != 0 {
-		t.Fatalf("a-darwin compose exit %v, want 0", e)
-	}
-	for _, k := range kept {
-		if b, err := os.ReadFile(k); err != nil || string(b) != `{"keep":true}` {
-			t.Fatalf("%s: %q %v, want it untouched", k, b, err)
-		}
-	}
-	if b, _ := os.ReadFile(sidecar); string(b) != body {
-		t.Fatalf("prototype.mockups rewritten: %q", b)
-	}
-}
-
-// A --prototype measure with no prototype.mockups still fails: compose runs
-// over the missing map and its exit 2 surfaces (kan-1057 self-review, R2).
-func TestVisualVerifyPassMeasurePrototypeMissingMap(t *testing.T) {
-	t.Parallel()
-	f := vvmFixture(t, "a.png frame-a\n")
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/a-darwin.png"), 4)
-	rc, stdout, stderr := f.run(t, f.wt, "demo", "proto", "tests/visual/app.spec.ts", "--prototype")
-	if rc == 0 {
-		t.Fatalf("exit 0 with no prototype.mockups, stdout %q, stderr %q", stdout, stderr)
+	rc, _, stderr := f.run(t, f.wt, "demo", "k", "tests/visual/app.spec.ts", "--prototype")
+	if rc != 2 || !strings.Contains(stderr, "unknown argument '--prototype'") {
+		t.Fatalf("--prototype: exit %d, stderr %q, want 2 naming it", rc, stderr)
 	}
 }
 
@@ -692,7 +619,7 @@ func TestVisualVerifyPassMeasureNamesUnmeasurableRows(t *testing.T) {
 // TestVisualVerifyPassMeasureFrames pins decisions manifest-per-shard and
 // slice-by-frame-id (KAN-1121): `measure --frames` composes and measures only
 // the slice's frames, through a filtered copy of the spec's sidecar that
-// compose-mockup-frames accepts without --prototype, and leaves another
+// compose-mockup-frames accepts, and leaves another
 // slice's cropped frame, matrix and the sidecar itself untouched.
 func TestVisualVerifyPassMeasureFrames(t *testing.T) {
 	t.Parallel()
@@ -731,80 +658,5 @@ func TestVisualVerifyPassMeasureFrames(t *testing.T) {
 	}
 	if rc, _, stderr := f.run(t, f.wt, "demo", "k", "tests/visual/app.spec.ts", "--frames"); rc != 2 || !strings.Contains(stderr, "--frames") {
 		t.Fatalf("--frames with no value: exit %d, stderr %q, want 2 naming it", rc, stderr)
-	}
-}
-
-// TestVisualVerifyPassMeasureManifestKeysPairsByPrototype pins the manifest's pair key
-// (spec, frame, prototype): a plain run then a --prototype run over one spec keeps both
-// kinds of pair, and re-measuring either kind replaces only that kind's pair.
-func TestVisualVerifyPassMeasureManifestKeysPairsByPrototype(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	f := vvmFixture(t, "a.png frame-a\n")
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/a-darwin.png"), 4)
-	guardtest.WriteFile(t, filepath.Join(f.changeRoot, "visual-verification/prototype.mockups"), "frame none\na.png a-darwin\n")
-	read := func() (plain, proto int) {
-		t.Helper()
-		b, err := os.ReadFile(filepath.Join(f.wt, ".superpowers/sdd/visual-manifest-k.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m struct {
-			Pairs []struct {
-				Frame     string
-				Prototype bool
-			}
-			Steps map[string]any
-		}
-		if err := json.Unmarshal(b, &m); err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range m.Pairs {
-			if p.Prototype {
-				proto++
-			} else {
-				plain++
-			}
-		}
-		if len(m.Steps) == 0 {
-			t.Fatalf("manifest carries no steps: %s", b)
-		}
-		return plain, proto
-	}
-	measure := func(extra ...string) {
-		t.Helper()
-		args := append([]string{f.wt, "demo", "k", "tests/visual/app.spec.ts"}, extra...)
-		if rc, stdout, stderr := f.run(t, args...); rc != 0 {
-			t.Fatalf("measure %v: exit %d, stdout %q, stderr %q", extra, rc, stdout, stderr)
-		}
-	}
-	measure()
-	measure("--prototype")
-	if plain, proto := read(); plain != 1 || proto != 1 {
-		t.Fatalf("plain then --prototype: %d plain and %d prototype pairs, want 1 and 1", plain, proto)
-	}
-	measure()
-	if plain, proto := read(); plain != 1 || proto != 1 {
-		t.Fatalf("re-measured plain: %d plain and %d prototype pairs, want 1 and 1", plain, proto)
-	}
-	measure("--prototype")
-	if plain, proto := read(); plain != 1 || proto != 1 {
-		t.Fatalf("re-measured --prototype: %d plain and %d prototype pairs, want 1 and 1", plain, proto)
-	}
-}
-
-// A prototype frame carries the 52px status line the capture lacks; measure crops it, so a
-// correct capture compares at zero offset.
-func TestVisualVerifyPassMeasurePrototypeCropsStatusLine(t *testing.T) {
-	t.Parallel()
-	f := vvmFixture(t, "a.png frame-a\n")
-	vvmProtoPNG(t, filepath.Join(f.changeRoot, "visual-verification/prototype/a-darwin.png"), 4)
-	guardtest.WriteFile(t, filepath.Join(f.changeRoot, "visual-verification/prototype.mockups"), "frame none\na.png a-darwin\n")
-	if rc, _, stderr := f.run(t, f.wt, "demo", "proto", "tests/visual/app.spec.ts", "--prototype"); rc != 0 {
-		t.Fatalf("--prototype: exit %d, stderr %q", rc, stderr)
-	}
-	pm := f.manifest(t, "proto")
-	if len(pm.Pairs) != 1 || len(pm.Pairs[0].Bands)+len(pm.Pairs[0].Over) != 0 {
-		t.Fatalf("a status-line-offset prototype flagged at nonzero offset: %+v", pm.Pairs)
 	}
 }

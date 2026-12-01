@@ -81,7 +81,7 @@ import (
 //
 // SIGNAL EIGHT: A LIVE CHECK THAT DOES NOT DESCRIBE THIS CODE IS UNFINISHED
 // (kan-1163 self-review, finding 2499). Where the plan's design.md carries a
-// runnable `## Live check` (vcLiveCheck, verify-change's own test),
+// runnable live check (vcLiveCheck, verify-change's own test),
 // live-verification.md beside it must record a column-0 `HEAD: <sha>` line
 // per worktree the check matched on, and every range carrying a code commit
 // must have one recorded sha after which it carries none — signal seven's

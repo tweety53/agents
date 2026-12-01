@@ -194,7 +194,7 @@ flow record dispatch end -C <canonical worktree> -key verify[-<repository name>]
 
 ### Live check
 
-**Runs only when `design.md` carries a `## Live check` section naming something to exercise**
+**Runs only when `design.md` carries a `### Live check` (under `## Verification`) naming something to exercise**
 (**3. Artifacts and plan**, `skills/flow/plan.md`); a one-line
 no-runtime section, or none, skips it. A section is that no-runtime form when its first line opens
 with `None`, `No ` or `Not applicable`, however many lines its justification wraps to. **Load `skills/flow/live-check.md` only when** it runs — it carries the check's procedure, its

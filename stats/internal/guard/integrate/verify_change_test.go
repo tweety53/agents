@@ -1,6 +1,8 @@
 package integrate
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/smoke"
@@ -68,4 +70,29 @@ sut "$WORK/a" demo
 check "exits 2" '[ "$RC" -eq 2 ]'
 check "runs nothing" '[ ! -e "$WORK/rvl.log" ]'`},
 	})
+}
+
+// TestVcLiveCheckUnderVerification pins that design.md's live check is read
+// as `### Live check` under `## Verification` as well as a stored design's
+// own `## Live check`, the section ending at the next `##` or `###` heading.
+func TestVcLiveCheckUnderVerification(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"top-level", "## Live check\n\nCurl the endpoint.\n", true},
+		{"under verification", "## Verification\n\nThe tests.\n\n### Live check\n\nCurl the endpoint.\n", true},
+		{"no-runtime subsection", "## Verification\n\n### Live check\n\nNone — a prose change.\n", false},
+		{"empty subsection", "## Verification\n\n### Live check\n\n### Other\n\nCurl it.\n", false},
+		{"absent", "## Verification\n\nThe tests.\n", false},
+	} {
+		p := filepath.Join(t.TempDir(), "design.md")
+		if err := os.WriteFile(p, []byte(tc.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := vcLiveCheck(p); got != tc.want {
+			t.Errorf("%s: vcLiveCheck = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

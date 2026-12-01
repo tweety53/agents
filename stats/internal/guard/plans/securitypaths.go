@@ -12,8 +12,7 @@ import (
 // .flow/project.md — one line of comma-separated globs, matched exactly as
 // `ui paths` are (GlobRegexp). The decider picks `security` for a change it judges
 // security-related; a task file matching a declared glob is that evidence made
-// mechanical: plan-check adds a pairless `security` slot when the decider left it
-// out, so its dispatch takes the pair judge's.
+// mechanical: plan-check adds a `security` slot when the decider left it out.
 
 // spMatchingFile returns the first task file that matches a declared
 // `## security paths` glob, or "" when none does, or the section is absent.
@@ -42,7 +41,7 @@ func spMatchingFile(projectFile string, tasks []pdbTask) string {
 	return ""
 }
 
-// spAddSecurity appends a pairless `security` slot to d.Panel when a task file matches
+// spAddSecurity appends a `security` slot to d.Panel when a task file matches
 // `## security paths` and no entry carries the slot already.
 func spAddSecurity(d *core.PlanDecision, projectFile string, tasks []pdbTask) {
 	for _, b := range d.Panel {

@@ -23,9 +23,7 @@ import (
 // overrides it). Its system prompt is skills/flow/plan-check-prompt.md under
 // FLOW_GUARD_REPO_ROOT — the checks and the decision rules — followed by
 // skills/flow/fragments/review-catalog.md; its stdin is whether <worktree>/.flow/project.md
-// declares `## visual verification`, the base pairs `flow policy get` gives the implementer and
-// panel-reviewer role (`## Allowed pairs`, one line `- <role>: <pair>, …` each, the role backticked),
-// then proposal.md,
+// declares `## visual verification`, then proposal.md,
 // design.md and tasks.md from <changeRoot> (`none` for an absent file), cut at the digest
 // cap so only the artifacts' tail is lost.
 //
@@ -38,14 +36,12 @@ import (
 // tools, a 120 s deadline, an answer of the `===DECISION===` line and the JSON alone — writes
 // the decision alone and leaves plan-check.md untouched.
 //
-// Each panel entry is one slot, one dispatch, and carries the `pair` that dispatch runs on, one of
-// panel-reviewer's base pairs; a pair outside them, an opt-in pair included, or a missing one makes
-// the decision unusable; a role with no base pair owes none. The slot's .pick file carries that pair.
-// The panel carries `primary` and the catalog slots the change gives something to read, each once, or the decision is unusable. When a task file matches `## security
-// paths` and the answer carries no `security` slot, this guard adds one with no pair, so its
-// dispatch takes the pair judge's (spAddSecurity). A group
-// carries no pair — its implementer takes the pair judge's — so one the answer names, or one a kept
-// decision holds, is dropped from the written decision.
+// Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
+// change gives something to read, each once, or the decision is unusable. When a task file matches
+// `## security paths` and the answer carries no `security` slot, this guard adds one
+// (spAddSecurity). The decision names no pair — every implementer and reviewer dispatch takes the
+// pair judge's pick right before it runs — so a pair the answer names, or one a kept decision holds,
+// is dropped from the written decision.
 //
 // Every written decision is paired with <worktree>/.superpowers/sdd/plan-check-shape.json, the
 // plan's shape (pcShape): each task's id, repository and Files: entries. A
@@ -98,7 +94,7 @@ const pcNoTerminal = "its report did not end with a terminal line. The report's 
 const pcAsks = 2
 
 // pcDecideHeader opens the -decide-only system prompt, in place of the checks the full mode runs.
-const pcDecideHeader = "# Plan check — decision only\n\nYou decide how an already reviewed change is built and reviewed. You have no tools and ask no\none anything; the user message carries `proposal.md`, `design.md` and `tasks.md` in full (`none`\nfor an absent one), whether the project declares a `## visual verification` section and the\nallowed pairs of the role the decision picks pairs for. Write no report: the plan was reviewed\nalready. Answer with the `===DECISION===` line and the decision JSON alone, as **The answer**\nbelow states, decided by the rules below.\n\n"
+const pcDecideHeader = "# Plan check — decision only\n\nYou decide how an already reviewed change is built and reviewed. You have no tools and ask no\none anything; the user message carries `proposal.md`, `design.md` and `tasks.md` in full (`none`\nfor an absent one), and whether the project declares a `## visual verification` section. Write no report: the plan was reviewed\nalready. Answer with the `===DECISION===` line and the decision JSON alone, as **The answer**\nbelow states, decided by the rules below.\n\n"
 
 // pcHasTerminal is whether the answer's report part (all of it when no ===DECISION=== line is there)
 // ends in a PLAN-CHECK-* line.
@@ -154,7 +150,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if decideOnly {
 		_, outErr := os.Stat(out)
 		if kept, err := os.ReadFile(shapePath); err == nil && outErr == nil && string(kept) == string(shape) {
-			if err := pcDropGroupPairs(out); err != nil {
+			if err := pcDropPairs(out); err != nil {
 				fmt.Fprintf(stderr, "plan-check: %v\n", err)
 				core.Reason(env, "cannot-write-result")
 				return 2
@@ -277,11 +273,8 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if visual {
 		declares = "yes"
 	}
-	base := dgpvBasePairs(rows)
-	pairs := "\n\n## Allowed pairs\n\n"
-	pairs += "- `" + core.BundleRole + "`: " + strings.Join(base[core.BundleRole], ", ") + "\n"
-	// The visual declaration and the allowed pairs lead, so the cap cuts only the artifacts' tail.
-	digest := []byte("## The project declares `## visual verification`: " + declares + pairs +
+	// The visual declaration leads, so the cap cuts only the artifacts' tail.
+	digest := []byte("## The project declares `## visual verification`: " + declares + "\n" +
 		"\n## proposal.md\n\n" + read(filepath.Join(root, "proposal.md")) + "\n\n## design.md\n\n" + read(filepath.Join(root, "design.md")) +
 		"\n\n## tasks.md\n\n" + strings.Join(lines, "\n") + "\n")
 	if len(digest) > pjDigestCap {
@@ -295,7 +288,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if !decideOnly && !pcHasTerminal(result) {
 		retry = pcNoTerminal
 	}
-	report, d, source, cause = pcParse(result, tasks, repoAt, visual, decideOnly, base, spend)
+	report, d, source, cause = pcParse(result, tasks, repoAt, visual, decideOnly, spend)
 	if d == nil {
 		retry = cause
 	}
@@ -303,7 +296,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 }
 
 // pcParse splits one answer into its report and its checked decision.
-func pcParse(result string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, base map[string][]string, spend string) (report string, d *core.PlanDecision, source, cause string) {
+func pcParse(result string, tasks []pdbTask, repoAt []string, visual, decideOnly bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
 	source = "fallback"
 	loc := pcSeparator.FindStringIndex(result)
 	if loc == nil {
@@ -329,8 +322,8 @@ func pcParse(result string, tasks []pdbTask, repoAt []string, visual, decideOnly
 	if i < 0 || j < i || json.Unmarshal([]byte(text[i:j+1]), &got) != nil {
 		return report, nil, source, "plan-check decision is not a JSON object: " + text + spend
 	}
-	dgpvClearGroupPairs(&got)
-	if why := dgpvInvalid(got, tasks, repoAt, visual, base); why != "" {
+	dgpvClearPairs(&got)
+	if why := dgpvInvalid(got, tasks, repoAt, visual); why != "" {
 		return report, nil, source, "plan-check decision rejected: " + why + spend
 	}
 	return report, &got, source, cause
@@ -338,7 +331,7 @@ func pcParse(result string, tasks []pdbTask, repoAt []string, visual, decideOnly
 
 var dgpvVisualHeading = regexp.MustCompile(`(?m)^## visual verification[ \t]*$`)
 
-// dgpvBasePairs is the base pairs of the decided role, as `flow policy get` gives them.
+// dgpvBasePairs is panel-reviewer's base pairs, as `flow policy get` gives them (review-decide's).
 func dgpvBasePairs(rows map[string][]core.PolicyRow) map[string][]string {
 	base := map[string][]string{}
 	for _, c := range pjCandidates(rows, core.BundleRole) {
@@ -347,9 +340,9 @@ func dgpvBasePairs(rows map[string][]core.PolicyRow) map[string][]string {
 	return base
 }
 
-// pcDropGroupPairs rewrites the kept decision at path without its groups' pairs, leaving a decision
-// that holds none untouched.
-func pcDropGroupPairs(path string) error {
+// pcDropPairs rewrites the kept decision at path without its groups' and slots' pairs, leaving a
+// decision that holds none untouched.
+func pcDropPairs(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -358,19 +351,22 @@ func pcDropGroupPairs(path string) error {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(d.Groups, func(g core.DecisionEntry) bool { return g.Pair != "" }) {
+	if !slices.ContainsFunc(append(d.Groups, d.Panel...), func(e core.DecisionEntry) bool { return e.Pair != "" }) {
 		return nil
 	}
-	dgpvClearGroupPairs(&d)
+	dgpvClearPairs(&d)
 	if b, err = json.MarshalIndent(d, "", "  "); err != nil {
 		return err
 	}
 	return os.WriteFile(path, b, 0o644)
 }
 
-func dgpvClearGroupPairs(d *core.PlanDecision) {
+func dgpvClearPairs(d *core.PlanDecision) {
 	for i := range d.Groups {
 		d.Groups[i].Pair = ""
+	}
+	for i := range d.Panel {
+		d.Panel[i].Pair = ""
 	}
 }
 
@@ -392,7 +388,7 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "security", "mutation"}
 
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
-func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual bool, base map[string][]string) string {
+func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual bool) string {
 	byID := map[string]pdbTask{}
 	for _, t := range tasks {
 		byID[t.id] = t
@@ -437,9 +433,6 @@ func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual b
 			return fmt.Sprintf("slot %s is in the panel twice", s)
 		}
 		seen = append(seen, s)
-		if why := dgpvPairInvalid("slot "+s, p.Pair, core.BundleRole, base); why != "" {
-			return why
-		}
 	}
 	if !slices.Contains(seen, "primary") {
 		return "the panel lacks primary"

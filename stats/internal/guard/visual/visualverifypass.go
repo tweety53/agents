@@ -32,7 +32,7 @@ import (
 //   flow-guard visual-verify-pass close <canonical-worktree> <name> <key> <motions named> \
 //     [--session-token mf-<t>]
 //   flow-guard visual-verify-pass close --check-only <report> <motions named> [--mockups <dir>] [--design <design.md>] [--frames <frame>[,<frame>…]]
-//   flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path> [--prototype] [--frames <frame>[,<frame>…]]
+//   flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path> [--frames <frame>[,<frame>…]]
 //
 // Arguments:
 //   <canonical-worktree>  the change's canonical worktree, where its rows are
@@ -289,15 +289,11 @@ import (
 // <worktree>/<spec root>/changes/<name>. In order:
 //   1. flow-guard resolve-visual-screenshots <worktree> <spec's basename>, its output
 //      piped into flow-guard check-identical-baselines.
-//   2. with the `<spec path>.mockups` sidecar and a declared `mockups` root —
-//      or, under --prototype, <changeRoot>/visual-verification/prototype.mockups
-//      and <changeRoot>/visual-verification/prototype/ — under --prototype
-//      only the map's lines whose screenshot this spec resolves, copied to
-//      <worktree>/.superpowers/sdd/visual-measure-<key>/prototype.mockups
-//      (kan-1057 self-review, F2) — the resolver's output
+//   2. with the `<spec path>.mockups` sidecar and a declared `mockups` root,
+//      the resolver's output
 //      piped into flow-guard compose-mockup-frames <sidecar> <mockups root>
 //      <changeRoot>/visual-verification [<mockup frame>] (no fourth argument
-//      under --prototype or without a declared `mockup frame`). Neither: the
+//      without a declared `mockup frame`). Neither: the
 //      manifest carries no pairs. With --frames, only the sidecar's lines
 //      whose frame is in the slice — every `frame`, comment and blank line
 //      kept — copied to
@@ -351,10 +347,8 @@ import (
 //      b}}` per over key other than `unresolved`, read from the matrix row it
 //      indexes (kan-1057 self-review, F20); an exit is null for a step not run. `spec` is the resolved spec path the pair was measured from. A
 //      call merges into an existing manifest of its key. A pair is keyed
-//      by (spec, frame, `prototype`): the call replaces its own spec's pairs
-//      (and any pair of a frame it measured) that were measured the same way —
-//      a plain run keeps the spec's `prototype` pairs, a --prototype run its
-//      plain ones — and keeps every other pair. `captures`, `identical` and
+//      by (spec, frame): the call replaces its own spec's pairs (and any pair
+//      of a frame it measured) and keeps every other pair. `captures`, `identical` and
 //      `steps` are unioned, existing first, this call's step winning; an absent
 //      or unparsable manifest is written fresh, and `prepare` deletes a row's
 //      manifest, so no earlier pass or round's pairs are read (kan-1102
@@ -414,7 +408,7 @@ func init() { core.Registry["visual-verify-pass"] = visualVerifyPass }
 const vvpUsage = "usage: flow-guard visual-verify-pass prepare <canonical-worktree> <name> <key> [--harness <h>] [--session-token mf-<t>] --merge-base <worktree>=<sha>... [--worktree <worktree>]... [--since <worktree>=<sha>]... [--round-base <worktree>=<sha>]... [--defects <worktree>=<frame>[,<frame>…]]... [--app <worktree>:<app-root>=<url>]... [--continue [--started]]\n" +
 	"       flow-guard visual-verify-pass close <canonical-worktree> <name> <key> <motions named> [--session-token mf-<t>]\n" +
 	"       flow-guard visual-verify-pass close --check-only <report> <motions named> [--mockups <dir>] [--design <design.md>] [--frames <frame>[,<frame>…]]\n" +
-	"       flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path> [--prototype] [--frames <frame>[,<frame>…]]"
+	"       flow-guard visual-verify-pass measure <worktree> <name> <key> <spec path> [--frames <frame>[,<frame>…]]"
 
 // vvp is one call's state: its arguments and whether it began the stage.
 type vvp struct {

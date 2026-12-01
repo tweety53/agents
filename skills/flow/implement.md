@@ -320,7 +320,8 @@ read records the literal `unknown (agent-defined)` and never a guess.
 run**, `skills/flow-contracts/core.md`).
 
 **Dispatch one implementer per group, in the decision's `groups` order, one group at a time**, on
-the group's decided `pair` (**Decided pairs**, `skills/flow-contracts/model-policy.md`), into the
+the pair `flow-guard pair-judge implementer` picks for it (**Model and effort**,
+`skills/flow-contracts/model-policy.md`), into the
 group's worktree; the next group launches once this one has closed at the boundary below. A
 group's implementer works its tasks in plan order,
 one commit per task, carrying that task's own `Task-Id:` trailer. A group never spans two

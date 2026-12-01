@@ -29,8 +29,8 @@ A recorded base gone from origin — merged and deleted — is refused by name b
 
 **Models.** The implementer groups, the review panel and visual verification are decided per
 change by the plan check (**4. Plan check**, `skills/flow/plan.md`) and read from the recorded
-`decision.json`. Every dispatch runs on its role's pair — the decision's for a pass-1 slot, else
-picked by `flow-guard pair-judge` at dispatch time (**Model and effort**,
+`decision.json`. Every dispatch runs on its role's pair, picked by `flow-guard pair-judge` at
+dispatch time (**Model and effort**,
 `skills/flow-contracts/model-policy.md`). A plain-language session instruction overrides the
 pair(s) it names for this run only, never rewriting the settings store.
 

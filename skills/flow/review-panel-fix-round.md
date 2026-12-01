@@ -187,7 +187,7 @@ at a time, and does not ask:
 `minor-fix` included — or an automatic decision that needs a UI
 state, element or copy no cited frame draws takes no answer from the run: before the decision is
 taken or the fix goes out, the parent has it drawn — the designer (**The designer**,
-`skills/flow/designer-brief.md`), or, with no design repo, a `planner` dispatch drawing it into the prototype (**UI and mockups**, `skills/flow/plan.md`) — and the fix binds to that frame. A
+`skills/flow/designer-brief.md`), or, with no design repo, the operator settling it (**UI and mockups**, `skills/flow/plan.md`) — and the fix binds to that frame or description. A
 fixer's `undrawn:` line takes the same step; its finding stays open for the next fix dispatch and is
 never withdrawn for it.
 

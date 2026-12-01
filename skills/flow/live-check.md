@@ -1,7 +1,7 @@
 # Live check
 
 Loaded during `flow.verify` by the load directive of **Live check**
-(`skills/flow/verify-and-handoff.md`), only when `design.md` carries a `## Live check` section
+(`skills/flow/verify-and-handoff.md`), only when `design.md` carries a `### Live check` (under `## Verification`)
 naming something to exercise. Every section name below without a path is a section of
 `skills/flow/verify-and-handoff.md`.
 

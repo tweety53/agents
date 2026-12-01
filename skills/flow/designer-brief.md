@@ -10,7 +10,7 @@ Never by a planner.
 `<clone path> <remote>`, read from the change's worktree, never the main checkout; a relative
 `<clone path>` resolves against that worktree's root. Before the
 dispatch, `git -C <clone> remote get-url origin` must equal `<remote>`; a mismatch is reported and
-the planner draws the items into the prototype instead.
+the items are put to the operator as with no design repository (**UI and mockups**).
 
 **One `designer` dispatch draws every `## Undrawn` item**, in the same turn as the planner return
 that left them, unasked. Key `designer-<k>`, `<k>` counting from 1 per change, on the pair the pair
@@ -38,7 +38,7 @@ the operator's words verbatim. The designer:
    once with a `#<frame id>` anchor per drawn or changed frame (the only URL in the report), each
    frame id and path, the copy it wrote without a rule, the tag and the commit sha.
 
-The parent appends the report to the latest round file's `## Answers`; the next planner replaces
+The parent appends the report to `<sdd>/planner/draft.md`'s `## Answers`; the next planner replaces
 each `## Undrawn` item with its frame, cited as `<mockups root>/<tag>/<frame id>.png`.
 
 **The designer review** runs after every return that drew or changed frames, before the

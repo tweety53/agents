@@ -36,7 +36,6 @@ type vvmExits struct {
 type vvmPair struct {
 	Spec       string            `json:"spec"`
 	Frame      string            `json:"frame"`
-	Prototype  bool              `json:"prototype,omitempty"` // measured against the approved prototype, not a mockup
 	Capture    string            `json:"capture"`
 	Mockup     string            `json:"mockup"`
 	Composite  string            `json:"composite"`
@@ -81,19 +80,16 @@ type ManifestOut struct {
 	Pairs     []vvmPair          `json:"pairs"`
 }
 
-// measure is `visual-verify-pass.sh measure <worktree> <name> <key> <spec>
-// [--prototype]` (decision measure-one-call): the verifier's measuring chain
+// measure is `visual-verify-pass.sh measure <worktree> <name> <key> <spec>`
+// (decision measure-one-call): the verifier's measuring chain
 // in process, carrying on past every non-zero exit, each one recorded in the
 // manifest. Exit 0 when every step exited 0, 1 otherwise, 2 on a usage error
 // or an output directory it cannot create.
 func (v *vvp) measure(args []string) error {
-	prototype := false
 	var frames []string // --frames: the slice, nil for every frame
 	var pos []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
-		case a == "--prototype":
-			prototype = true
 		case a == "--frames":
 			if i+1 == len(args) || args[i+1] == "" {
 				return v.usage("--frames takes <frame>[,<frame>…]")
@@ -166,13 +162,11 @@ func (v *vvp) measure(args []string) error {
 	m.Identical = vvmLines(out)
 
 	sidecar, mockups, frameArg := spec+".mockups", "", v.cells(w)["mockup frame"]
-	if prototype {
-		sidecar, mockups, frameArg = filepath.Join(vvDir, "prototype.mockups"), filepath.Join(vvDir, "prototype"), ""
-	} else if c := v.cells(w)["mockups"]; c != "" {
+	if c := v.cells(w)["mockups"]; c != "" {
 		mockups = cellPath(w, c)
 	}
-	if _, err := os.Stat(sidecar); err != nil && !prototype || mockups == "" {
-		return v.writeManifest(sdd, vvDir, key, spec, prototype, m, failed)
+	if _, err := os.Stat(sidecar); err != nil || mockups == "" {
+		return v.writeManifest(sdd, vvDir, key, spec, m, failed)
 	}
 
 	// A `# departure` line the sidecar already carries on the change's base
@@ -193,30 +187,19 @@ func (v *vvp) measure(args []string) error {
 	}
 
 	// Each map line is one pair; a stale cropped frame from an earlier run
-	// must not stand in for one this compose did not write. The prototype map
-	// is shared by every spec: a line whose screenshot this spec does not
-	// resolve belongs to another spec's measure and is left alone (kan-1057
-	// self-review, F2). A map that cannot be read is composed over as it
-	// stands, so compose's own refusal surfaces.
+	// must not stand in for one this compose did not write. A map that cannot
+	// be read is composed over as it stands, so compose's own refusal surfaces.
 	body, readErr := os.ReadFile(sidecar)
 	type line struct{ name, frame string }
 	var lines []line
-	// A prototype frame carries the 52px status line the capture does not: crop it, keep the rest at 1x.
-	own := "frame scale=1 status=52 border=0 bare\n"
 	for _, f := range mockupsLines(body) {
-		if prototype && len(cmfMatchCapture(f[0], m.Captures)) == 0 || frames != nil && !slices.Contains(frames, f[1]) {
+		if frames != nil && !slices.Contains(frames, f[1]) {
 			continue
 		}
 		lines = append(lines, line{f[0], f[1]})
-		own += f[0] + " " + f[1] + "\n"
 		_ = os.Remove(filepath.Join(vvDir, strings.TrimSuffix(f[0], ".png")+".frame.png"))
 	}
-	if prototype && readErr == nil {
-		sidecar = filepath.Join(bandsDir, "prototype.mockups")
-		if err := v.writeOut(sidecar, own); err != nil {
-			return err
-		}
-	} else if frames != nil && readErr == nil {
+	if frames != nil && readErr == nil {
 		sidecar = filepath.Join(bandsDir, filepath.Base(spec)+".mockups")
 		if err := v.writeOut(sidecar, vvmSlice(body, frames)); err != nil {
 			return err
@@ -258,7 +241,7 @@ func (v *vvp) measure(args []string) error {
 
 	for i, l := range lines {
 		stem := strings.TrimSuffix(l.name, ".png")
-		p := vvmPair{Spec: spec, Frame: l.frame, Prototype: prototype, Mockup: filepath.Join(mockups, l.frame+".png"),
+		p := vvmPair{Spec: spec, Frame: l.frame, Mockup: filepath.Join(mockups, l.frame+".png"),
 			Stderr: map[string]string{}, Bands: []any{}, Seams: []any{}, Over: []any{}}
 		p.Exits.Resolve, p.Exits.Identical = resolveExit, identicalExit
 		if c := cmfMatchCapture(l.name, m.Captures); len(c) == 1 {
@@ -326,7 +309,7 @@ func (v *vvp) measure(args []string) error {
 		v.say("%s", vvmFrameLine(p))
 		m.Pairs = append(m.Pairs, p)
 	}
-	return v.writeManifest(sdd, vvDir, key, spec, prototype, m, failed)
+	return v.writeManifest(sdd, vvDir, key, spec, m, failed)
 }
 
 func (v *vvp) writeOut(path, body string) error {
@@ -341,13 +324,11 @@ func (v *vvp) writeOut(path, body string) error {
 }
 
 // writeManifest merges m into the key's manifest, prints its path and exits 1
-// when any step failed, else 0; its caller returns what it returns. A pair is keyed by (spec, frame, prototype): an
+// when any step failed, else 0; its caller returns what it returns. A pair is keyed by (spec, frame): an
 // existing manifest that parses keeps every pair m does not replace — m replaces
-// the pairs of its own spec, and of a frame it measured, that were measured the
-// same way (a plain run keeps a spec's prototype pairs and a --prototype run its
-// plain ones). Captures and identical lines are unioned, existing first, and so
+// the pairs of its own spec, and of a frame it measured. Captures and identical lines are unioned, existing first, and so
 // are steps, m's winning where both carry one (kan-1102 self-review, F2).
-func (v *vvp) writeManifest(sdd, vvDir, key, spec string, prototype bool, m ManifestOut, failed bool) error {
+func (v *vvp) writeManifest(sdd, vvDir, key, spec string, m ManifestOut, failed bool) error {
 	path := filepath.Join(sdd, "visual-manifest-"+key+".json")
 	// Only this call's pairs count, so the line is read before the merge.
 	if base, _, defects, ok := readRound(sdd, key); ok {
@@ -379,7 +360,7 @@ func (v *vvp) writeManifest(sdd, vvDir, key, spec string, prototype bool, m Mani
 		}
 		var pairs []vvmPair
 		for _, p := range old.Pairs {
-			if p.Prototype != prototype || p.Spec != spec && !mine[p.Frame] {
+			if p.Spec != spec && !mine[p.Frame] {
 				pairs = append(pairs, p)
 			}
 		}

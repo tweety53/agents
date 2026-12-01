@@ -59,7 +59,7 @@ import (
 //     outcome word relayed; a failed render prints `LEDGER-RENDER-FAILED: …`.
 //  7. The closing NEXT names, in order and `; `-joined: `auto-detect <worktree>
 //     <list>` per exit 3, `live-check` when the canonical design.md carries a
-//     `## Live check` section whose first line opens with none of `None`,
+//     live check (vcLiveCheck) whose first line opens with none of `None`,
 //     `No ` or `Not applicable`, and `visual-verification` always.
 //
 // Ends on exactly one machine-readable line:
@@ -258,9 +258,11 @@ func (c *ic) parseVerify(args []string) (model, effort, key string, claimed bool
 	return model, effort, key, claimed, nil
 }
 
-// vcLiveCheck is whether design.md carries a `## Live check` section naming
-// something to exercise: present, and its first non-blank line opening with
-// none of the no-runtime forms (**Live check**, verify-and-handoff.md).
+// vcLiveCheck is whether design.md carries a live check naming something to
+// exercise: a `### Live check` under `## Verification`, or a stored design's
+// `## Live check`, ending at the next `##` or `###` heading, its first
+// non-blank line opening with none of the no-runtime forms (**Live check**,
+// verify-and-handoff.md).
 func vcLiveCheck(design string) bool {
 	b, err := os.ReadFile(design)
 	if err != nil {
@@ -268,11 +270,11 @@ func vcLiveCheck(design string) bool {
 	}
 	on := false
 	for _, l := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(l, "## ") {
+		if strings.HasPrefix(l, "## ") || strings.HasPrefix(l, "### ") {
 			if on {
 				return false
 			}
-			on = strings.TrimSpace(l) == "## Live check"
+			on = strings.TrimLeft(strings.TrimSpace(l), "#") == " Live check"
 			continue
 		}
 		if !on || strings.TrimSpace(l) == "" {

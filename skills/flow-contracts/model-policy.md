@@ -4,7 +4,7 @@ Which `{model, effort}` pair each dispatch runs on. flowd embeds this file's rol
 
 ## Model policy
 
-**Every dispatch runs on its role's pair** — the decided pair, else the pair judge's pick. The parent
+**Every dispatch runs on its role's pair** — the pair judge's pick. The parent
 session runs on the harness's own model. **An explicit operator instruction overrides a role's
 pair, in either direction**, for that run. Every dispatch's row records the pair it ran on; where
 the dispatcher cannot know the model it records `unknown (agent-defined)`, never a guess, and
@@ -26,10 +26,8 @@ dispatch hook records. It never blocks: a judge that cannot answer prints the ro
 (`fallback`); a role it does not cover (exit 2) runs on its first `base` pair from `flow policy
 get`; a role with one `base` pair needs no call. It reads the prompt alone.
 
-**Decided pairs**: each pass-1 panel slot (`panel-<round>-<id>[-<repo>]`, role `panel-reviewer`)
-runs on its slot's `pair` from `decision.json`, with no judge call and no `-pair-pick`; every other
-dispatch, or a decided pair the role no longer admits, takes the judge's pick. On
-`/flow-interactive`, `flow-guard review-decide` writes each reviewer's `.pick`.
+On `/flow-interactive`, `flow-guard review-decide` picks each reviewer's pair and writes its
+`.pick`, so no judge call is made for it.
 
 A pair is a model and an agent type joined by `/`: `opus/flow-low` is `subagent_type: flow-low` on
 `model: opus`; `opus/flow-planner@medium` adds `effort: medium`.
@@ -52,7 +50,7 @@ in.
 | `plan-designer` | Proposes a design or plan for the planner to choose from. |
 | `designer` | Draws, in a worktree of the project's design repo and in its own style, every element the planner's design lists as undrawn. |
 | `planner` | Writes the design and the task plan. |
-| `decider` | Reviews the approved plan and decides the implementer groups, the review panel's slots, each one's pair, and visual verification (headless, `plan-check`); on `/flow-interactive`, each request's review panel (headless, `review-decide`). |
+| `decider` | Reviews the approved plan and decides the implementer groups, the review panel's slots and visual verification (headless, `plan-check`); on `/flow-interactive`, each request's review panel and its pairs (headless, `review-decide`). |
 
 ### Implementation
 

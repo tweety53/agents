@@ -18,7 +18,7 @@ import (
 )
 
 // liveStoreCopy is `flow-guard live-store-copy up <name> [<port>] | restart
-// <name> | down <name>` — a design's `## Live check` against real data without
+// <name> | down <name>` — a design's `### Live check` against real data without
 // touching the dev stack (kan-1041 self-review: the check was hand-built
 // across about 15 calls).
 //

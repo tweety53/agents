@@ -53,7 +53,7 @@ Every slot id a `panel` entry names maps to one prompt:
 | `test-sanity` | **Test-sanity** — would each test the diff adds or changes fail if its behaviour broke | `test-sanity-reviewer-prompt.md` |
 | `performance` | **Performance** — call and query cost: repeats, second instance, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend | `performance-reviewer-prompt.md` |
 | `failure-modes` | **Failure-modes** — error return, timeout, partial write, concurrent re-entry | `failure-modes-reviewer-prompt.md` |
-| `security` | **Security** — injection, authorisation, secrets, trust boundary; picked by the decider for a security-related change, and added pairless by `flow-guard plan-check` when a task's `**Files:**` matches the project's `## security paths` and the decider left it out | `security-reviewer-prompt.md` |
+| `security` | **Security** — injection, authorisation, secrets, trust boundary; picked by the decider for a security-related change, and added by `flow-guard plan-check` when a task's `**Files:**` matches the project's `## security paths` and the decider left it out | `security-reviewer-prompt.md` |
 | `mutation` | **Mutation** — sabotage-proofing | **The mutation-testing brief** (`skills/flow/review-panel-optional-slots.md`), own throwaway worktree copy per repository (see **The throwaway worktree**, `skills/flow/review-panel-optional-slots.md`) |
 
 **A subagent-facing file is passed by absolute path, never read into this context.** This repository's
@@ -87,8 +87,9 @@ slots were added this way and why (the operator's own words) with `flow record p
 
 **Model and effort belong to the dispatch's role, not the slot**: every pass-1 panel dispatch runs
 on role `panel-reviewer`, and every fix-round re-run on role `panel-rerun`
-(**Panel re-runs**) — a pass-1 slot on its decided `pair`, any other dispatch on the pair
-`flow-guard pair-judge` picks for it (**Model and effort**,
+(**Panel re-runs**) — each on the pair `flow-guard pair-judge` picks for it right before its
+dispatch, its digest the slot's brief from `build-slot-prompt` copied to
+`<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md` (**Model and effort**,
 `skills/flow-contracts/model-policy.md`) — the dispatch's `subagent_type` is the pair's agent type, the
 model passed explicitly as the Agent tool's own `model` parameter — and both `model` and `-effort`
 are recorded. A slot carries no model of its own.
@@ -149,7 +150,7 @@ writes its green files into the git directory. Three orders stay:
 dispatch per slot, one **PASS `<id>`** section in its brief, one `dispatches` row with `-slot` the
 slot's id, its findings recorded under that id with the dispatch's `-dispatch-seq`. A kept
 `decision.json` whose `panel` entry still joins two slots (a bundle) is dispatched one slot per
-dispatch, each on the bundle's `pair`.
+dispatch; a `pair` a kept decision still names is ignored.
 
 **Every dispatch's brief is assembled by `flow-guard build-slot-prompt`, once the round's diff is
 written** — one call per dispatch, a one-role dispatch included:
@@ -203,7 +204,7 @@ flow record dispatch end -change <name> -key panel-<round>-<slot> \
 A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`.
 
 **A live check's before figures are measured before the round's launch:** when
-`design.md`'s `## Live check` names something to exercise, the parent measures each before figure
+`design.md`'s `### Live check` names something to exercise, the parent measures each before figure
 from the merge base the way **Live check** (`skills/flow/live-check.md`) states and writes
 it to `<abs-worktree>/.superpowers/sdd/live-before.md` with the merge-base sha it was measured at — never into the change's directory, a
 tracked path the suite's tree gate reads.

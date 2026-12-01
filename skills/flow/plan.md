@@ -57,19 +57,15 @@ it, else a new branch from `origin/<default-branch>` — records it in the state
 
 ## Resuming at `STARTED`
 
-Find where the run left off from what is on disk, never from a judgement of how finished a file
-looks. `<sdd>` is `<abs-worktree>/.superpowers/sdd`; take the first point that holds and state it:
-"resuming `<name>` at `<point>`."
+`<sdd>` is `<abs-worktree>/.superpowers/sdd`. Take the first point that holds on disk and say
+"resuming `<name>` at `<point>`":
 
-1. **No worktree** — `git worktree list` names no `<project>-worktrees/<name>`: run the worktree
-   step of **1. Kickoff**, then take the next point.
-2. **Design not approved** — no `<sdd>/planner/round-<r>.md` `## Answers` records the operator's
-   explicit approve: resume **2. Design** at the round after the last one, its relay first when
-   that round has no `## Answers`.
-3. **Plan not done** — `flow record decisions -change <name>` names no decision: a final planner
-   (**3. Artifacts and plan**), its prompt naming every artifact already under `<changeRoot>` —
-   it keeps what is written and completes what is missing — then **4. Plan check** onward.
-4. **Otherwise** — go to `skills/flow/implement.md`, which follows the newest recorded decision.
+1. **No worktree** — run the worktree step of **1. Kickoff**.
+2. **Design not approved** — `<sdd>/planner/draft.md`'s `## Answers` holds no explicit approve:
+   relay its open `## Questions` if unanswered, else dispatch the next design round.
+3. **No recorded decision** (`flow record decisions -change <name>`) — a final planner keeping
+   what `<changeRoot>` already holds, then **4. Plan check**.
+4. **Otherwise** — `skills/flow/implement.md`.
 
 ## 2. Design
 
@@ -83,108 +79,78 @@ file's path and the line **"Dispatch no agent: read the code yourself with Read,
 Bash."** Its `description` opens `plan-<n>`, `<n>` counting this run's planner dispatches from 1.
 No `fork` from kickoff to the plan gate.
 
-**A design round.** The planner reads the ticket, `<sdd>/planner/findings.md`, the latest
-`round-<r>.md` with its `## Answers` — never an earlier round file — and the code, then writes
-`<sdd>/planner/round-<r>.md`. **Findings outlive the round:** what it learned from the code — each
-fact with its `path:line` — is appended to `findings.md`, so a later round reads it instead of
-exploring again. The round file holds:
+**A design round** reads the ticket, the code and `<sdd>/planner/draft.md`, and rewrites the draft
+in place — it is the design's one running file:
 
-- `## Summary` — at most ten lines: what the answers settled and what is still open; no
-  auto-taken decision;
-- the design draft, carrying `### Settled` — every answer so far, the operator's words verbatim
-  beside the question — so the latest round file alone is the design's whole state;
-- `## Questions` — each `### Q<n>. <question>` with `**Context:**` (two to five plain sentences an
-  operator who has not read the code can decide from: what is decided, where it shows, why it is
-  open, what each option changes; no ids or shorthand) and two to four options, each with its
-  one-line consequence, one marked recommended where one honestly is; the convergence confirm last;
-- `## Auto-taken` — one line per ambiguity it took itself, `<decision id>: <chosen> — <what it was
-  chosen over>`.
+- `## Facts` — what the code showed, each with its `path:line`, kept across rounds;
+- the design, with `### Settled` — each answer so far, the operator's words verbatim;
+- `## Questions` — the open ones, each `### Q<n>. <question>`, two to five plain sentences an
+  operator who has not read the code decides from, and two to four options with their one-line
+  consequence, one marked recommended where one honestly is; the convergence confirm last;
+- `## Auto-taken` — `<decision id>: <chosen> — <over what>`, one line each;
+- `## Undrawn` — while a UI element is undrawn (**UI and mockups**);
+- `## Answers` — written by the parent alone.
 
 It asks the operator nothing.
 
-**What is asked.** An ambiguity — any requirement, scenario, name, format, state, edge case,
-ordering (the key or sort pairing two collections included), error behaviour or scope boundary
-the request, the ticket, a mockup and the code leave open — is asked when the operator would care:
-the options are different approaches; none can honestly be recommended (an answer contradicting an
-earlier one, both quoted, included); a wrong pick is costly to undo once landed (persisted data, a
-public API, file format, CLI or cross-repository contract, a deletion, permissions, security,
-privacy, money); the pick adds or drops something the ticket or a mockup states; or the options
-differ by a task or more with no lead from the ticket. Every other ambiguity takes its recommended
-option under `## Auto-taken` and as a `## Decisions` entry. Now-or-later is never asked: now is
-taken. A question stays held until the operator's own answer closes it; silence answers nothing.
-A ticket that already carries the design answers what it settles; only what it leaves open is
-asked, and the approval is never taken from it. A reported defect is confirmed on the base first;
-one already fixed is recorded with its fixing commit and planned no task. A design over about 15
-tasks or 25 frames asks which slices to split into; the answer narrows this change to the first
-slice, and each other slice is filed once planning ends as its own Story opening `Split from
-<KEY>` and moved to **Slice queue** (**Jira integration**, `skills/flow-contracts/core.md`).
+**What is asked.** An ambiguity the request, the ticket, a mockup and the code leave open is asked
+when the operator would care: the options are different approaches; none can honestly be
+recommended (an answer contradicting an earlier one, both quoted, included); a wrong pick is costly
+to undo once landed (persisted data, a public API, file format, CLI or cross-repository contract, a
+deletion, permissions, security, privacy, money); the pick adds or drops something the ticket or a
+mockup states; or the options differ by a task or more with no lead from the ticket. Every other
+ambiguity takes its recommended option under `## Auto-taken`, and the questions carry no
+auto-taken decision. Now-or-later is never asked: now is taken. A question stays held until the
+operator's own answer closes it; silence answers nothing. A ticket that already carries the design
+answers what it settles, never the approval. A reported defect is confirmed on the base first; one
+already fixed is recorded with its fixing commit and planned no task. A design over about 15 tasks
+or 25 frames asks which slices to split into; the answer narrows this change to the first slice,
+and each other slice is filed once planning ends as its own Story opening `Split from <KEY>` and
+moved to **Slice queue** (**Jira integration**, `skills/flow-contracts/core.md`).
 
-**Relay.** The parent publishes the prototype with the Artifact tool when the round wrote or
-changed it, prints the round's `## Summary` verbatim and the round file's absolute path (the
-prototype's URL beside them), prints each question's `**Context:**`, asks `## Questions` verbatim
-and no other — four to an **AskUserQuestion** call in file order, the prototype URL appended to the
-question that depends on it, or else to the confirm — and appends the answers verbatim under the
-round file's `## Answers`. It never answers a question itself. An operator message mid-planning is
-appended the same way. Before asking anything, a non-empty `## Undrawn` is drawn first (**UI and
-mockups**, below).
+**Relay.** A non-empty `## Undrawn` is settled first (**UI and mockups**). The parent prints the
+draft's absolute path, asks `## Questions` verbatim and no other — four to an **AskUserQuestion**
+call, in file order — and appends the answers verbatim under `## Answers`, as it does an operator
+message mid-planning. It never answers a question itself.
 
 **Convergence.** A round ends on **Anything unclear before I move on?** with **Approve the design
-and move on** *(recommended)* and **Another round — I have something**, preceded by what the round
-believes settled. Asked alone, its approve option's `preview` carries the full design draft. Only
-an explicit approve ends the rounds; any other answer, silence included, dispatches round `<r+1>`.
-No round count ends planning. Under `## decisions: recommended` (**Auto-resolution**,
+and move on** *(recommended)* and **Another round — I have something**; asked alone, the approve
+option's `preview` carries the design. Only an explicit approve ends the rounds; any other answer,
+silence included, dispatches the next round. Under `## decisions: recommended` (**Auto-resolution**,
 `skills/flow-contracts/core.md`) approve is taken unasked.
 
 ### UI and mockups
 
-Only when the change carries UI or can alter what a user sees.
+Only when the change can alter what a user sees. The design follows the mockups `## visual
+verification` declares (`skills/flow-contracts/project-configuration-visual.md`), read where they
+are, never copied into an app repository.
 
-- **Mockups** are read from where `## visual verification` declares them
-  (`skills/flow-contracts/project-configuration-visual.md`), never copied into an app repository; a
-  design a missing mockup specifies is not approvable until it is there.
-- **Shared constants** the frames share — bar heights, title y, colours, row heights, label
-  wording — are read from the app's own token file and listed in `design.md` under
-  `## Shared constants`, ``- `<name>`: <value> — <token and file>``. A frame that disagrees is
-  corrected, or the list changed by a recorded decision; two cited frames that disagree name the
-  governing frame and why. Every colour a cited frame uses maps to a theme token, never a hex.
-- **A computed rule** behind rows, titles or copy is run for each cited frame; every mismatch is
-  decided before approval.
-- **Every visible element a task builds is drawn before approval.** List in `design.md` under
-  `## Undrawn` each element, state, icon, copy string, alignment and chrome variant no cited frame
-  draws, and each icon the project's icon set lacks. With a `design repo` row declared, the parent
-  dispatches **The designer** (`skills/flow/designer-brief.md`) for the whole list before asking
-  anything; without one, the planner draws every item into the prototype and empties the list. The
-  answer to an undrawn item is always draw, never a question. The design is not approvable while
-  `## Undrawn` holds an item.
-- **A visible change with no mockup is prototyped**: a clickable single HTML file under `<sdd>/`
-  with sample data, built on the app's own shell, theme, tokens and component classes, drawing the
-  proposed page alone, iterated each round until approved. The planner only writes the file; the
-  parent publishes it (where it cannot, prints the path and says so). `design.md`'s `## Context`
-  cites the approved file and its URL as the spec implementation and `flow.verify` compare against;
-  any later departure from it is fixed to match (**A departure from the mockup**,
-  `skills/flow-contracts/core.md`).
+**Every visible element a task builds is drawn before approval.** The draft's `## Undrawn` lists
+each element, state, icon, copy string and variant no declared mockup draws, and each icon the
+project's icon set lacks; the design is not approvable while it holds an item. With a `design repo`
+row declared, the parent dispatches **The designer** (`skills/flow/designer-brief.md`) for the
+whole list before asking anything. Without one, each item is put to the operator and stays
+listed until they settle it — a mockup added, or an explicit description, recorded in
+`## Answers` and carried into a `## Decisions` entry.
 
 ## 3. Artifacts and plan
 
-One final planner dispatch, after the approve, from the approved round file and its answers:
+One final planner dispatch, after the approve, from the approved draft:
 
 ```bash
 spectre new "<name>"   # in the worktree; exit 1 `already exists` on a resume: revise in place, never --force
 ```
 
 It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored, never
-staged), keeping every stub heading:
+staged):
 
 - **`proposal.md`** — `## Why` and `## What changes`.
-- **`design.md`** — `## Context`; `## Decisions`; `## Open questions`, present and empty (an entry
-  an earlier design left open is asked before the plan is written); `## Recommended approach`;
-  `## Critical files`; `## Existing code to reuse` (path and symbol, or `none — <reason>`);
-  `## Verification`; `## Non-goals` and `## Risks` (each may be `none — <reason>`); `## Reads` for a
-  new or changed query, list endpoint or scheduled scan — per read its most rows, what bounds it and
-  its index, else `None`; `## Live check` for a change touching a running service or stored state,
-  else `None`. A `## Decisions` entry is `### <the decision>` with `**ID:**` (kebab-case, assigned
-  once), `**Chosen:** <option> — <rationale>` and `**Considered:** <each option and why it lost>`;
-  an overturned decision gets a new entry naming the old ID, never an edit.
+- **`design.md`** — `## Context`; `## Decisions`, each `### <the decision>`, its `**ID:**`
+  (kebab-case, assigned once) and one line: the choice and why; `## Verification`, naming how the
+  change is proven, each new or changed query's bound and index, and — for a change touching a
+  running service or stored state — a `### Live check` naming what to exercise; and `## Undrawn`
+  while it holds an item. An overturned decision gets a new entry naming the old ID, never an
+  edit.
 - **`tasks.md`** — written to superpowers:writing-plans quality (read from its file, on Claude Code
   the newest `~/.claude/plugins/cache/*/superpowers/*/skills/writing-plans/SKILL.md`), in spectre's
   shape: a column-0 `- [ ] <n>. <title>`, `<n>` a flat integer, its steps `  - [ ] **Step N: …**`
@@ -205,7 +171,7 @@ naming `<project>/README.md`; a rule whose reasoning lives in `docs/rationale/` 
 
 It runs `spectre validate "<name>"`, repairs every exit-1 finding (exit 2 stops the plan), and
 returns `PLAN-WRITTEN` — or `QUESTIONS` the moment writing surfaces an ambiguity **2. Design** would
-ask, the next `round-<r>.md` holding it; the parent relays it and a fresh final dispatch takes the
+ask, written to the draft's `## Questions`; the parent relays it and a fresh final dispatch takes the
 answers. A dispatch returning a failure it could not clear is redispatched fresh once with that
 output; a second failure stops the run with both returns.
 
@@ -216,15 +182,16 @@ flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.superpowers/sdd/de
 ```
 
 Its header is canonical for the call and its exits; `skills/flow/plan-check-prompt.md` is
-canonical for the checks and the decision. It writes `<sdd>/plan-check.md` and the decision; exit 1
-(the decision unusable twice — there is no made-up fallback) and exit 2 stop the run with its
-stderr. The report's last line decides:
+canonical for the checks and the decision. It writes `<sdd>/plan-check.md` and the decision —
+groups, panel slots and visual verification, no model: each dispatch's pair is picked by
+`flow-guard pair-judge` right before it runs. Exit 1 (the decision unusable twice — there is no
+made-up fallback) and exit 2 stop the run with its stderr. The report's last line decides:
 
 - **`PLAN-CHECK-CLEAN`** — go on.
 - **`PLAN-CHECK-FINDINGS <n>`** — one fresh final planner, its prompt naming the report, triages:
   it fixes in the artifacts each finding with one obvious fix; a finding whose fix would change a
   `## Decisions` entry returns `QUESTIONS`, quoting it verbatim beside the options, relayed as a
-  round; each finding still standing goes into `design.md`'s `## Risks` as `Accepted: <finding> —
+  round; each finding still standing goes into `design.md`'s `## Decisions` as `Accepted: <finding> —
   <why>`, a contest naming the `path:line` it rests on. It re-runs `spectre validate` and returns
   `PLAN-WRITTEN`; nothing is checked a second time.
 - **`PLAN-CHECK-NOT-RUN`** — say so on the `**Plan check:**` line and go on, never as clean.
@@ -241,8 +208,8 @@ flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```
 
 **A plan the operator wants changed** — a message before `/flow <name>` runs — is written verbatim
-to the latest round file's `## Answers` and taken by a fresh final planner as a `QUESTIONS` return
-is; then re-decide and print the handoff again.
+to the draft's `## Answers` and taken by a fresh final planner as a `QUESTIONS` return is; then
+re-decide and print the handoff again.
 
 ## The `STARTED` handoff block
 
@@ -255,10 +222,9 @@ its condition holds.
 
 <2–4 lines: what the plan implements, in product terms, from `proposal.md`'s `## What changes`>
 
-**Decision:** <groups as task lists> · panel <slot (pair), …> · visual <verify>
+**Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
 **Design:** <absolute path of design.md>
 **Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>
-**Prototype:** <the Artifact URL `design.md`'s `## Context` cites — only when it cites one; where none could be published, the file's path and that it was not published>
 **Jira:** <the skip reason, or the line appended to the description — only when a Jira call failed or the run appended>
 
 Next:

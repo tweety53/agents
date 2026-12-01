@@ -23,7 +23,7 @@ the report is **4. Plan check** in [`skills/flow/plan.md`](../skills/flow/plan.m
 The same call also decides three things, so nothing in a project configures them by hand:
 
 - **Implementer groups** — which tasks one agent builds together, and which can run side by side.
-- **The review panel** — which reviewers the change gives something to read and which model each runs on ([Review panel](review-panel.md)).
+- **The review panel** — which reviewers the change gives something to read ([Review panel](review-panel.md)); each reviewer's model is picked by the pair judge right before it starts ([Roles and models](roles-and-models.md)).
 - **Visual verification** — required, skipped, or not configured ([Visual verify](visual-verify.md)).
 
 The decision is printed before anything is built.
