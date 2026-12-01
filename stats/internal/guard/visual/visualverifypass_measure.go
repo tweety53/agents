@@ -182,6 +182,8 @@ func (v *vvp) measure(args []string) error {
 	vet := vvmVetting{base: v.atBase(sidecar)}
 	if b, err := os.ReadFile(filepath.Join(changeRoot, "design.md")); err == nil {
 		vet.design = string(b)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		v.say("departure-design: cannot read design.md: %s; every added frame-contradiction line is refused", err)
 	}
 	if clone, _, ok := designRepoRow(w, v.cells(w)); ok {
 		var why string

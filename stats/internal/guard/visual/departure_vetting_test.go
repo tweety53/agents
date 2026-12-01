@@ -72,6 +72,17 @@ func TestMeasureVetsAddedDepartureCauses(t *testing.T) {
 		t.Fatalf("an undecided ID set rows aside: %+v", q)
 	}
 
+	// An unreadable design.md is said, not passed off as a missing decision alone.
+	e := vvmFixture(t, "a.png frame-a\n"+vetProps+"frame-contradiction drift-heading\n")
+	if err := os.Remove(filepath.Join(e.changeRoot, "design.md")); err != nil {
+		t.Fatal(err)
+	}
+	guardtest.Mkdir(t, filepath.Join(e.changeRoot, "design.md"))
+	if rc, stdout, stderr := e.run(t, e.wt, "demo", "visual-verify", "tests/visual/app.spec.ts"); rc != 0 ||
+		!strings.Contains(stdout, "departure-design: cannot read design.md: ") {
+		t.Fatalf("unreadable design.md: exit %d, stdout %q, stderr %q", rc, stdout, stderr)
+	}
+
 	// On the base: committed and reachable from origin/main.
 	h := vvmFixture(t, "a.png frame-a\n"+vetProps+"heading-lower\n")
 	guardtest.GitRun(t, h.wt, "init", "-q")
