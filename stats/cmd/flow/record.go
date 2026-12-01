@@ -400,8 +400,8 @@ warning line, and the write is journalled. Exit 0 written or journalled, 1
 refused, 2 usage.
 
 next-round prints the panel round a run opens next for a change: one more
-than the highest -round any pass, finding or mutation row of it carries, or
-0 when it has none. The round comes from the store, never from a session's
+than the highest -round any pass, finding, mutation or panel reviewer
+dispatch row of it carries, or 0 when it has none. The round comes from the store, never from a session's
 memory, so a later run never reuses a round an earlier run recorded under.
 A failed read exits 1 and prints no number.
 
@@ -2900,8 +2900,8 @@ func runRecordRunRows(ctx context.Context, verb string, args []string, getenv fu
 }
 
 // runRecordNextRound implements `flow record next-round`: one more than the
-// highest round any pass, finding or mutation row of the change carries, or
-// 0 for a change with none -- the round a panel run opens with, read from the
+// highest round any pass, finding, mutation or panel dispatch row of the change
+// carries, or 0 for a change with none -- the round a panel run opens with, read from the
 // store so a later run cannot reuse an earlier run's round.
 func runRecordNextRound(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	run, code, ok := readNextRecord(ctx, "next-round", args, getenv, stderr)
@@ -2918,6 +2918,12 @@ func runRecordNextRound(ctx context.Context, args []string, getenv func(string) 
 	}
 	for _, r := range run.Mutations {
 		next = max(next, r.Round+1)
+	}
+	// A round whose re-review raised nothing may have dispatch rows alone.
+	for _, d := range run.Dispatches {
+		if n, ok := records.PanelDispatchRound(d); ok {
+			next = max(next, n+1)
+		}
 	}
 	fmt.Fprintln(stdout, next)
 	return 0

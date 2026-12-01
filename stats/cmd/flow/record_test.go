@@ -5200,8 +5200,8 @@ func TestRecordHandoffLinesReadsNoFindings(t *testing.T) {
 }
 
 // TestRunRecordNextRound pins the round a panel run opens with: one past
-// the highest round any pass, finding or mutation row carries, 0 for a
-// change the store has never heard of, and no number on a failed read.
+// the highest round any pass, finding, mutation or panel dispatch row carries, 0
+// for a change the store has never heard of, and no number on a failed read.
 func TestRunRecordNextRound(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "demo")
@@ -5216,6 +5216,8 @@ func TestRunRecordNextRound(t *testing.T) {
 		  "findings":[{"ref":"F1","round":2,"slot":"primary","severity":"Minor","note":"n","status":"fixed"}],
 		  "passes":[{"id":1,"round":4,"note":"a"},{"id":2,"round":1,"note":"b"}],
 		  "mutations":[{"id":1,"round":3,"path":"p","mutated":"m","test":"t"}]}`, http.StatusOK, "5"},
+		{"a round with a dispatch row alone", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary"}],
+		  "findings":[],"passes":[{"id":1,"round":4,"note":"a"}],"mutations":[]}`, http.StatusOK, "7"},
 		{"no rows", ``, http.StatusNotFound, "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
