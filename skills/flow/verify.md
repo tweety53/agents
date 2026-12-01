@@ -176,12 +176,14 @@ or Important finding of step 4 opens fix `<k+1>`.
    — one naming a mockup departure, a capture or a `ui paths` file — loads
    `skills/flow/fix-visual.md` here, its **Measuring first** binding this step.
 2. **Fix it test-first** under `flow.implement` (begun when none is open): one implementer, role
-   `implementer`, key `fix-<k>-implementer`, its pair from `flow-guard pair-judge implementer`, the
+   `implementer`, key `fix-<k>-implementer`, its pair from `flow-guard pair-judge implementer <digest-file>`, the
    implementer stub with a `FIX INPUT:` line naming `fix-<k>.md` (and `Measured:` when step 1 wrote
-   one). Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
+   one); a visual fix's prompt also names **The visual fix implementer's brief**
+   (`skills/flow/fix-visual.md`). Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
    "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>" -- <the changed paths>`, no
    `Task-Id:` and no `close-task` (**Commits outside every task**,
-   `skills/flow-contracts/workspace.md`), pushed per the branch-last-read rule. A report naming many
+   `skills/flow-contracts/workspace.md`), pushed per **Branch backup**
+   (`skills/flow-contracts/workspace.md`). A report naming many
    visual departures is split one fixer per family, in series; a fix spanning groups amends each
    group into its one commit (`git commit --amend --no-edit -- <files>`), a resumed dispatch reading
    `git show --stat HEAD` for the groups done. Every `not-fixed:` line, and every item dismissed as
@@ -189,8 +191,11 @@ or Important finding of step 4 opens fix `<k+1>`.
    `visual-verification.md` before step 3; an `undrawn:` item is drawn first, never withdrawn (**An
    undrawn state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
 3. **Re-run the failing check** under `flow.verify`, under the keys `verify-fix-<k>` and
-   `visual-verify-fix-<k>`; the lint/test list first when code changed since its last green run,
-   visual verify only when the fix touched `ui paths`, `verify` only in a worktree whose HEAD moved
+   `visual-verify-fix-<k>`. In-run: re-run the stage that reported the defect — when visual verify
+   failed (including mockups-root changes handled by `NEXT: compose-only`), re-run visual
+   verification (`visual-verify-fix-<k>`), running the lint/test list first when code changed since
+   its last green run. On a fix run: run the lint/test list, then visual verify only when the fix
+   touched `ui paths`. In either case, `verify` runs only in a worktree whose HEAD moved
    or whose tests drive the stack of one that did. A visual re-run is scoped to the fix's own diff:
    `--round-base` each worktree's HEAD after its previous verifier dispatch and `--defects` its
    `defects:` frames; a worktree with an empty round diff is not dispatched, one with no round base
@@ -203,7 +208,7 @@ or Important finding of step 4 opens fix `<k+1>`.
 4. **One reviewer** under `flow.review`: `flow-guard write-panel-diff late-fix <abs-worktree>
    <worktree> <fix-start sha> […]` writes `late-fix.diff`, `flow-guard diff-groups <abs-worktree>
    <abs-worktree>/.superpowers/sdd/late-fix.diff` groups it, and the `primary` slot reads it — role
-   `panel-reviewer`, key `fix-<k>-review`, its pair from `flow-guard pair-judge panel-reviewer`,
+   `panel-reviewer`, key `fix-<k>-review`, its pair from `flow-guard pair-judge panel-reviewer <digest-file>`,
    rendered from `skills/flow/review-panel.md`'s placeholder table with the FIX-ROUND SCOPE paragraph.
    A clean read ends `flow.review` `completed`. The fix's `verify` re-run always follows — a code
    commit no completed or skipped verify row covers is unfinished work.

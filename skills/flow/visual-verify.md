@@ -18,8 +18,8 @@ here. A run whose diff touches no UI path never reads this file.
 
 ## During `flow.implement`
 
-**The implementer's `Visual close:` line.** An implementer stub (**Every implementer dispatch's
-prompt is a stub**, `skills/flow/implement.md`) whose group has a task naming a `ui paths` file in
+**The implementer's `Visual close:` line.** An implementer stub (**Every implementer prompt is this
+stub; its brief is `skills/flow/worker-brief.md`**, `skills/flow/implement.md`) whose group has a task naming a `ui paths` file in
 its `**Files:**` carries, in its `Visual close:` place, this line, each `<…>` filled:
 
 ```text
@@ -318,8 +318,8 @@ verifier reports on a `wire contract` line blocks as a defect in a captured scre
    entry's recipe — the `flow-guard kickoff-worktree --from` call, then the regression
    checkout's `setup` (`skills/flow/implement.md`) — adds the worktree to the set, and runs
    `prepare` again. The recipe's merge-order record runs with
-   it (**Isolate the workspace — additional worktrees**,
-   `skills/flow/implement.md`): a repository the canonical `link.md`'s `## Merge order`
+   it (**Cross-repository changes.** (**2. Isolate the workspace**,
+   `skills/flow/implement.md`)): a repository the canonical `link.md`'s `## Merge order`
    omits is one run 1 never sequences and the self-review bundle never reads. **A change
    whose worktree records a flowBase gets a worktree in every `## apps` repository the set holds
    none in, the same way** — the same `STOP: kickoff <repo>`, the `flow-guard kickoff-worktree --from` call
@@ -499,8 +499,8 @@ branch** (`skills/flow/designer-brief.md`) states. No operator review is asked. 
 the pass; the rest take the round's fix. An accepted line is judged once: its verdict stays
 in the design repository and its sidecar line lands on the base. While any added line lacks an
 `accept`, `measure` leaves its rows flagged, so the pass never closes `NEXT: done` and the handoff
-is refused. The handoff lists each accepted line with its composite (**Accepted departures**,
-`skills/flow/verify.md`).
+is refused. The handoff lists each accepted line with its composite (step 3, **Record the
+`**Summary:**` bullets**, `skills/flow/verify.md`).
 
 ## Signal → Action
 

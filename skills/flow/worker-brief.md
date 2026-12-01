@@ -142,7 +142,7 @@ mode**. Re-read it after any compaction of your context.
 
 ## Fix mode
 
-> **FIX DISPATCH:** a prompt carrying a `FIX INPUT:` line makes you a fixer: fix exactly what it names — reviewer reports and finding refs, a `flow-guard close-task` refusal's lines, or a failing block — at its root cause. A finding's fix is one commit per task at the branch tip, `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer "Task-Id: <n>" --trailer "Flow-Key: <your key>" -- <this task's files>`, both trailers as `--trailer` flags since git reads trailers from the last paragraph alone; a re-commit rewrites only the refused, unpushed task commit, keeping its subject and `Task-Id:`; a full-suite fix carries `--trailer "Flow-Key: full-suite-fix-<n>"` and no `Task-Id:`. Whether a finding stands is the dispatcher's call: one you cannot fix is a `not-fixed:` line, never a silent skip.
+> **FIX DISPATCH:** a prompt carrying a `FIX INPUT:` line makes you a fixer: fix exactly what it names — reviewer reports and finding refs, a `flow-guard close-task` refusal's lines, or a failing block — at its root cause. A finding's fix is one commit per task at the branch tip, `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer "Task-Id: <n>" --trailer "Flow-Key: <your key>" -- <this task's files>`, both trailers as `--trailer` flags since git reads trailers from the last paragraph alone; a re-commit rewrites only the refused, unpushed task commit, keeping its subject and `Task-Id:`; a full-suite fix carries `--trailer "Flow-Key: full-suite-fix-<n>"` and no `Task-Id:`; a verify-loop fix (key `fix-<k>-implementer`) also carries no `Task-Id:`. Whether a finding stands is the dispatcher's call: one you cannot fix is a `not-fixed:` line, never a silent skip.
 
 > **FINDINGS ARE INPUT:** each finding names its slot's report — read it; where the dispatcher's
 > summary and the report disagree, the report wins. The finding's suggested route is a proposal:
@@ -162,6 +162,16 @@ mode**. Re-read it after any compaction of your context.
 > point — found, cite it and end `won't fix: <cite>`; none, change the test with the behaviour. An
 > observed failure is never closed as "not reproduced": trace it, keep the failing run's result
 > files, and fix every nondeterminism candidate the trace names at its source (PROOF RUNS).
+
+> **PIXEL PROBE:** every fix you land to draw/geometry code — code that computes what is
+> drawn: extents, bounds, gridlines, offsets, paths, positions, sizes — carries a probe assertion
+> against the actual rendered pixels: drive the real draw path and assert on the value it renders or computes, never on
+> a hand-derived copy of it. A fix commit for this class of bug that lands no such probe is
+> rejected at the fix step — the finding stays open and the round does not close — so the
+> regression is caught this round, not discovered by the next one. Where pixels cannot be
+> rendered in this environment, the probe asserts on the geometry the draw path actually
+> computes — the same numbers the renderer will paint — and your report names why the pixel
+> output itself was not asserted.
 
 > **UNDRAWN:** a fix that needs a UI state, element or copy no cited frame draws never invents it:
 > report `not-fixed: F<n> — undrawn: <what is missing>`, for the dispatcher to have it drawn (**An

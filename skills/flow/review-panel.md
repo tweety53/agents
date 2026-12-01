@@ -436,8 +436,8 @@ for a slot its one reviewer did not read (`skills/flow/verify.md`).
 `skills/flow/implement.md`): `Role: panel-fix`, its `FIX INPUT:` the chunk's structured blocks, each
 naming its slot's report path, and its REPORT FILE
 `<abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`; the brief it reads is
-`skills/flow/worker-brief.md`. **A restore that would discard unstaged edits is denied** (**Restoring
-a path with unstaged edits**, `skills/flow-contracts/workspace.md`).
+`skills/flow/worker-brief.md`. **A restore that would discard unstaged edits is denied** (**Never
+restore a path carrying unstaged edits**, `skills/flow-contracts/workspace.md`).
 
 **The fix subagent's own dispatch is recorded too** — the hooks begin and end its row, `-role
 panel-fix`, the end's `-commit` the fix commit its summary head names, carrying the round's

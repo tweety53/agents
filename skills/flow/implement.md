@@ -50,8 +50,9 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
-a pair that role's **Allowed pairs** (`skills/flow-contracts/model-policy.md`) admit, picked by
-`flow-guard pair-judge <role>`. **Everything else is the parent's own Bash and Read work, never
+a pair that role's **Allowed pairs** (**Model and effort**, `skills/flow-contracts/model-policy.md`)
+admit: picked by `flow-guard pair-judge <role> <digest-file>`, save `visual-verifier`, which runs
+on its fixed pair (**The verifier dispatch**, `skills/flow/visual-verify.md`). **Everything else is the parent's own Bash and Read work, never
 delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`, `flow-guard
 prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
 remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
@@ -122,7 +123,7 @@ above it:
 - **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take the **Conflict** bullet of **Sync the
   branch onto the base** (`skills/flow/sync-onto-base.md`), then run the driver again.
 - **`BASE-CONFLICT: <wt> — …`** — dispatch one agent per conflicting repository, `Role: minor-fix`,
-  `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix`, carrying the baseline
+  `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix <digest-file>`, carrying the baseline
   pointer and these steps: `git fetch origin`; add a detached worktree of `origin/<base>` named
   `base-sync-<name>` in that repository's worktrees directory (never a main checkout or the change
   branch); `git merge --no-edit origin/<tracked>`, resolving every path so it keeps both sides —
@@ -202,7 +203,7 @@ is quoted and `git -C <worktree> status --porcelain` is empty or explained**; un
 finding, and a mutator finding unrelated changes stops rather than fixing around them.
 
 **Dispatch one implementer per group, in the decision's `groups` order, one group at a time**, on
-the pair `flow-guard pair-judge implementer` picks, into the group's worktree (a group never spans
+the pair `flow-guard pair-judge implementer <digest-file>` picks, into the group's worktree (a group never spans
 two repositories). It works its tasks in plan order, one commit per task with its `Task-Id:`.
 `<canonical-worktree>` is the member of the set whose change directory holds `tasks.md`. **A guard
 that cannot run stops the run** — never a hand substitute.
