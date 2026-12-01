@@ -98,7 +98,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
   "check-loop-dispatch": { does: "Begins and ends the dispatch rows of a pipeline-fix or self-review loop under the change it belongs to", approved: true },
   "check-fix-revert": { does: "After a fix commit, refuses one that undoes an earlier fix of the same change", approved: false },
-  "check-verify-env": { does: "Before a verify round, proves every backend the suite talks to accepts a connection", approved: false },
   "await-rows": { does: "The parent's one bounded wait for its children's dispatch rows to end", approved: false },
   "run-detached": { does: "Starts a command that can outrun the shell's foreground limit, detached, recording its log and exit code", approved: false },
   "await-detached": { does: "Waits one short call for a detached command, printing RUNNING, EXITED with its exit code, or LOST", approved: false },
@@ -108,7 +107,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-guard-calls", "check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation", "check-fix-revert", "check-verify-env"] },
+  { title: "Checks", guards: ["check-guard-calls", "check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation", "check-fix-revert"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row", "check-loop-dispatch", "await-rows"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "run-reproducer", "smoke-keep", "test-cost", "test-two-streams", "rebuild-full-app-suite-zip", "resolve-visual-screenshots", "visual-verify-pass", "measure-visual-properties", "unchanged", "run-detached", "await-detached"] },
   { title: "Mockups and frames", guards: ["render-frames", "compose-mockup-frames", "write-panel-diff"] },
