@@ -4216,7 +4216,7 @@ func TestEndDispatchRefusesTokensOnAHarvestedSession(t *testing.T) {
 	if !errors.Is(err, store.ErrTokensOnHarvestedSession) {
 		t.Fatalf("EndDispatch with -tokens on a claude-code session = %v, want ErrTokensOnHarvestedSession", err)
 	}
-	if !strings.Contains(err.Error(), "flow record dispatch backfill -agent-id inline -commit") {
+	if !strings.Contains(err.Error(), "-agent-id inline -commit") {
 		t.Errorf("refusal names no sanctioned route: %v", err)
 	}
 }

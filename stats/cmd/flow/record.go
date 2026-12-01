@@ -257,12 +257,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              [-commit sha] [-outcome outcome] [-cause cause] [-cause-detail text]
                              [-agent-id id] [-tokens k=v,...] [-ended-at instant]
                              [-diff-base sha[,sha...]]
-       flow record dispatch backfill [-addr url] [-timeout dur] [-C dir]
-                             -change name [-task id] -role role [-slot name]
-                             -model model [-effort level] [-agent-id id|none]
-                             [-diff-base sha[,sha...]] -started-at instant -ended-at instant
-                             -key key -session-token token [-commit sha]
-                             -outcome outcome [-cause cause] [-tokens k=v,...]
        flow record finding  [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> [-round n] -slot name
                              -severity sev [-location loc] -status status
@@ -386,9 +380,7 @@ dispatch starts; "end" closes it as the dispatch finishes. Both are
 required: the harvester commits its transcript offset every few seconds
 and never re-reads past it, so a row that appears only at close is
 invisible to every harvest tick the dispatch ran through, and a row never
-closed goes on claiming its successors' tokens. A dispatch recorded only
-after it finished is ONE "backfill" call: begin's flags and end's
-together, with -started-at, -ended-at and -outcome required.
+closed goes on claiming its successors' tokens.
 
 -key names the dispatch within its run: it is what "end" closes, and what
 makes "begin" idempotent. Write it as a literal, unique among the
@@ -699,8 +691,6 @@ func runRecordDispatchVerb(ctx context.Context, args []string, getenv func(strin
 		return runRecordDispatchBegin(ctx, args[1:], getenv, stdout, stderr)
 	case "end":
 		return runRecordDispatchEnd(ctx, args[1:], getenv, stdout, stderr)
-	case "backfill":
-		return runRecordDispatchBackfill(ctx, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record dispatch command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)
@@ -982,25 +972,14 @@ func taskWorkKey(key string) string {
 
 // inlineDerivedWindow is an inline row's window derived from its commit:
 // the end is the commit's committer time, the start the newest commit
-// before it in any of the change's worktrees, raised to panelFixFloor and
-// inlineFloor (kan-1003, kan-1039, kan-1046). The back-fill and a live
-// inline end both call it.
-func inlineDerivedWindow(ctx context.Context, f recordIdentityFlags, projectKey, role, key, commit string) (start, end time.Time, ok bool) {
+// before it in any of the change's worktrees (kan-1003).
+func inlineDerivedWindow(ctx context.Context, f recordIdentityFlags, projectKey, commit string) (start, end time.Time, ok bool) {
 	roots := mutationRoots(ctx, f, projectKey)
 	end, ok = commitTime(commit, roots)
 	if ok {
 		start, ok = commitBefore(end, roots)
 	}
-	if !ok {
-		return time.Time{}, time.Time{}, false
-	}
-	if floor, ok := panelFixFloor(ctx, f, projectKey, role, key, end); ok && floor.After(start) {
-		start = floor
-	}
-	if floor, ok := inlineFloor(ctx, f, projectKey, key, end); ok && floor.After(start) {
-		start = floor
-	}
-	return start, end, true
+	return start, end, ok
 }
 
 // runRecordDispatchEnd implements `flow record dispatch end`: the closing
@@ -1099,9 +1078,9 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 			commitAt = &t
 		}
 	}
-	// A live inline task implementer end derives its start as the back-fill
-	// does, so a row begun at its commit records the work before it; the
-	// store moves the start earlier only (kan-1044 self-review, F1-b).
+	// A live inline task implementer end derives its start from its commit,
+	// so a row begun at its commit records the work before it; the store
+	// moves the start earlier only (kan-1044 self-review, F1-b).
 	var derivedStart *time.Time
 	if *outcome == "completed" && *commit != "" && ended.IsZero() && implementerTask(*key) != "" {
 		run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
@@ -1110,7 +1089,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		if err == nil && (*agentID == "inline" || slices.ContainsFunc(run.Dispatches, func(d records.Dispatch) bool {
 			return d.Key == *key && d.SessionToken == *sessionToken && d.AgentID == "inline"
 		})) {
-			if start, end, ok := inlineDerivedWindow(ctx, f, projectKey, "implementer", *key, *commit); ok {
+			if start, end, ok := inlineDerivedWindow(ctx, f, projectKey, *commit); ok {
 				// Work any other row ended by the commit was not this row's.
 				for _, d := range run.Dispatches {
 					if d.Key != *key && d.EndedAt != nil && !d.EndedAt.After(end) && d.EndedAt.After(start) {
@@ -1168,145 +1147,8 @@ func recordModelAlias(model string) string {
 	return model
 }
 
-// runRecordDispatchBackfill implements `flow record dispatch backfill`: a
-// row recorded after its dispatch ran, in one call whose real instants are
-// required (kan-939 self-review: back-filled begin/end pairs took the
-// recording moment as both instants, since only close-task's message asked
-// for -started-at and -ended-at). It routes each flag it was given to begin,
-// end or both and runs the two, begin first; both instants are validated
-// before either is sent, so a bad -ended-at never leaves a half-written row.
-func runRecordDispatchBackfill(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record dispatch backfill", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	beginOnly := []string{"task", "request", "role", "slot", "model", "effort", "agent-id", "diff-base", "round-base", "pair-pick", "policy-role", "started-at"}
-	endOnly := []string{"commit", "outcome", "cause", "tokens", "ended-at"}
-	v := map[string]*string{}
-	for _, n := range append(append([]string{"key", "session-token"}, beginOnly...), endOnly...) {
-		v[n] = fset.String(n, "", "as on `dispatch begin` or `dispatch end`")
-	}
-	if err := fset.Parse(args); err != nil || fset.NArg() != 0 {
-		return 2
-	}
-	callerToken(v["session-token"], getenv)
-	if !panelFixKeyOK(*v["key"], stderr) {
-		return 2
-	}
-	// An inline back-fill carrying -commit takes neither instant: both
-	// derive from the commits (kan-1003: a hand-written -started-at was a
-	// guess). ended is the commit's committer time, started the newest
-	// commit before it in any of the change's worktrees, floored for a
-	// panel-fix row at its round's reviewer ends, or for a full-suite fix
-	// at the newest reviewer end not after its commit (panelFixFloor;
-	// kan-1039 self-review: full-suite-fix-1 claimed the whole panel wait).
-	if err := finishRecordConnFlags(fset, &f); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-	var derived []string
-	if *v["agent-id"] == "inline" && *v["commit"] != "" {
-		if *v["started-at"] != "" || *v["ended-at"] != "" {
-			fmt.Fprintln(stderr, "flow: an inline back-fill with -commit takes neither -started-at nor -ended-at -- both derive from the commit")
-			return 2
-		}
-		startT, endT, ok := inlineDerivedWindow(ctx, f, projectKey, *v["role"], *v["key"], *v["commit"])
-		if !ok {
-			fmt.Fprintf(stderr, "flow: cannot derive the instants of commit %s (or the commit before it) from any of the change's worktrees\n", *v["commit"])
-			return 2
-		}
-		*v["started-at"] = startT.UTC().Format(time.RFC3339)
-		*v["ended-at"] = endT.UTC().Format(time.RFC3339)
-		derived = []string{"-started-at", *v["started-at"], "-ended-at", *v["ended-at"]}
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-started-at", *v["started-at"]},
-		[2]string{"-ended-at", *v["ended-at"]},
-		[2]string{"-outcome", *v["outcome"]},
-	) {
-		return 2
-	}
-	started, ok := parseBackfillInstant("-started-at", *v["started-at"], stderr)
-	if !ok {
-		return 2
-	}
-	ended, ok := parseBackfillInstant("-ended-at", *v["ended-at"], stderr)
-	if !ok {
-		return 2
-	}
-	if started.After(ended) {
-		fmt.Fprintf(stderr, "flow: -started-at %s is later than -ended-at %s\n", *v["started-at"], *v["ended-at"])
-		return 2
-	}
-	if _, ok := checkDispatchEndFields(*v["outcome"], *v["cause"], *v["tokens"], stderr, getenv); !ok {
-		return 2
-	}
-	if err := validateCommitSHA("-commit", *v["commit"]); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-	// A non-inline back-fill's window must contain its commit, when a
-	// worktree resolves it (kan-1084 self-review, F2: dispatch 87 was
-	// back-filled four hours before its commit).
-	if derived == nil && *v["commit"] != "" {
-		if at, ok := commitTime(*v["commit"], mutationRoots(ctx, f, projectKey)); ok && (at.Before(started) || at.After(ended)) {
-			fmt.Fprintf(stderr, "flow: -commit %s was committed at %s -- outside -started-at %s .. -ended-at %s; a parent-made commit is back-filled with -agent-id inline, which derives both instants\n",
-				*v["commit"], at.UTC().Format(time.RFC3339), *v["started-at"], *v["ended-at"])
-			return 2
-		}
-	}
-	// A task's completed commit is recorded once (kan-1044 self-review,
-	// F1-b: task 8's commit carried two completed rows). A failed record
-	// read refuses nothing.
-	if task := taskWorkKey(*v["key"]); task != "" && *v["commit"] != "" {
-		run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-			return cl.GetRunRecord(ctx, projectKey, f.change)
-		})
-		if err == nil {
-			for _, d := range run.Dispatches {
-				if d.Outcome == "completed" && taskWorkKey(d.Key) == task && d.CommitSHA != "" &&
-					(strings.HasPrefix(d.CommitSHA, *v["commit"]) || strings.HasPrefix(*v["commit"], d.CommitSHA)) {
-					fmt.Fprintf(stderr, "flow: -key %q -commit %s is already recorded by completed row %q -- a task's commit is recorded once\n", *v["key"], *v["commit"], d.Key)
-					return 2
-				}
-			}
-		}
-	}
-	var begin, end []string
-	fset.Visit(func(fl *flag.Flag) {
-		arg := []string{"-" + fl.Name, fl.Value.String()}
-		switch {
-		case slices.Contains(beginOnly, fl.Name):
-			begin = append(begin, arg...)
-		case slices.Contains(endOnly, fl.Name):
-			end = append(end, arg...)
-		default:
-			begin, end = append(begin, arg...), append(end, arg...)
-		}
-	})
-	if derived != nil {
-		begin = append(begin, derived[:2]...)
-		end = append(end, derived[2:]...)
-	}
-	// backfill keeps -effort optional; begin requires it, so an omitted one
-	// is sent as the explicit "default" it always recorded.
-	if *v["effort"] == "" {
-		begin = append(begin, "-effort", "default")
-	}
-	if code := runRecordDispatchBegin(ctx, begin, getenv, stdout, stderr); code != 0 {
-		return code
-	}
-	return runRecordDispatchEnd(ctx, end, getenv, stdout, stderr)
-}
-
 // checkDispatchEndFields validates `dispatch end`'s -outcome, -cause and
-// -tokens and returns the parsed token report; `dispatch backfill` runs it
-// before its begin, so a bad end flag never leaves a begun row with no end.
+// -tokens and returns the parsed token report.
 func checkDispatchEndFields(outcome, cause, tokens string, stderr io.Writer, getenv func(string) string) (*records.TokenReport, bool) {
 	if outcome != "" && !slices.Contains(recordOutcomes, outcome) {
 		fmt.Fprintf(stderr, "flow: -outcome %q is not one of: %s\n", outcome, strings.Join(recordOutcomes, ", "))
@@ -2789,76 +2631,6 @@ func commitBefore(t time.Time, roots []string) (time.Time, bool) {
 		}
 	}
 	return best, found
-}
-
-// panelFixFloor is the latest end among the reviewer rows of the panel
-// round a panel-fix-<r>[-<chunk>] key fixes, round r-1: an inline fix
-// cannot begin before the reports it fixes exist (kan-1027's self-review:
-// panel-fix-1's derived start was the pre-review planning commit, eight
-// minutes before panel-0's reviewers reported). A full-suite-fix-<n> key,
-// <n> a positive integer, floors at the latest reviewer end of any round
-// not after endT, its fix commit's time (kan-1039's self-review:
-// full-suite-fix-1 claimed the whole panel wait). Any other role or key, a
-// failed record read, or no qualifying ended reviewer row has no floor.
-func panelFixFloor(ctx context.Context, f recordIdentityFlags, projectKey, role, key string, endT time.Time) (time.Time, bool) {
-	if records.Class(role) != "panel-fix" {
-		return time.Time{}, false
-	}
-	round := -1 // -1: a full-suite fix, any round up to endT
-	if rest, ok := strings.CutPrefix(key, "panel-fix-"); ok {
-		digits, _, _ := strings.Cut(rest, "-")
-		r, err := strconv.Atoi(digits)
-		if err != nil || r < 1 {
-			return time.Time{}, false
-		}
-		round = r - 1
-	} else if rest, ok := strings.CutPrefix(key, "full-suite-fix-"); !ok {
-		return time.Time{}, false
-	} else if n, err := strconv.Atoi(rest); err != nil || n < 1 {
-		return time.Time{}, false
-	}
-	run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-		return cl.GetRunRecord(ctx, projectKey, f.change)
-	})
-	if err != nil {
-		return time.Time{}, false
-	}
-	var floor time.Time
-	for _, d := range run.Dispatches {
-		n, ok := records.PanelDispatchRound(d)
-		if !ok || d.EndedAt == nil || !d.EndedAt.After(floor) || strings.HasSuffix(d.Key, "-unread") {
-			continue
-		}
-		if (round >= 0 && n == round) || (round < 0 && !d.EndedAt.After(endT)) {
-			floor = *d.EndedAt
-		}
-	}
-	return floor, !floor.IsZero()
-}
-
-// inlineFloor is the latest end, not after endT, among the change's other
-// inline rows: an inline back-fill's derived window never contains another
-// inline row of the run, since the parent's main thread belongs to one row
-// at a time (kan-1041 self-review: task-13-implementer's window held all of
-// verify-fix-3). A visual-verify verifier row's end is a floor too: an
-// in-run visual fix cannot begin before the verdict it answers (kan-1046
-// self-review, 1b: task-11-implementer began 8 minutes before visual-verify
-// reported). A failed record read, or no such row, has no floor.
-func inlineFloor(ctx context.Context, f recordIdentityFlags, projectKey, key string, endT time.Time) (time.Time, bool) {
-	run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-		return cl.GetRunRecord(ctx, projectKey, f.change)
-	})
-	if err != nil {
-		return time.Time{}, false
-	}
-	var floor time.Time
-	for _, d := range run.Dispatches {
-		verdict := records.Class(d.Role) == "verifier" && strings.HasPrefix(d.Key, "visual-verify")
-		if (d.AgentID == "inline" || verdict) && d.Key != key && d.EndedAt != nil && !d.EndedAt.After(endT) && d.EndedAt.After(floor) {
-			floor = *d.EndedAt
-		}
-	}
-	return floor, !floor.IsZero()
 }
 
 // findingLineBeyondFile judges a finding's file:line: path is the text

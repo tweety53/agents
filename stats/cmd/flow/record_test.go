@@ -4146,116 +4146,6 @@ func TestRecordDispatchBeginModelFamily(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBackfill pins the kan-939 self-review fix: a back-fill
-// is one `dispatch backfill` call whose real instants are required. It
-// sends begin carrying -started-at, then end carrying -ended-at and the
-// outcome; a call missing either instant, or carrying one that is not RFC
-// 3339, is exit 2 before the store is called -- never half a row.
-func TestRecordDispatchBackfill(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	const start, end = "2026-10-15T12:08:50Z", "2026-10-15T12:31:07Z"
-	repo := recordRepo(t, "kan-258")
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	defer srv.Close()
-	base := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-task", "7", "-role", "implementer", "-model", "opus", "-agent-id", "none",
-		"-key", "task-7-implementer", "-session-token", "mf-record-backfill", "-commit", "abc1234000000000000000000000000000000000"}
-	var stdout, stderr bytes.Buffer
-	args := append(append([]string{}, base...), "-started-at", start, "-ended-at", end, "-outcome", "completed")
-	if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if len(bodies) != 2 {
-		t.Fatalf("store calls = %d, want begin then end: %v", len(bodies), bodies)
-	}
-	if bodies[0]["startedAt"] != start || bodies[0]["taskId"] != "7" || bodies[0]["endedAt"] != nil {
-		t.Errorf("begin body = %v, want startedAt %s, taskId 7, no endedAt", bodies[0], start)
-	}
-	if bodies[1]["endedAt"] != end || bodies[1]["outcome"] != "completed" || bodies[1]["commitSha"] != "abc1234000000000000000000000000000000000" {
-		t.Errorf("end body = %v, want endedAt %s, outcome completed, commitSha abc1234000000000000000000000000000000000", bodies[1], end)
-	}
-
-	for name, extra := range map[string][]string{
-		"no -ended-at":                {"-started-at", start, "-outcome", "completed"},
-		"no -started-at":              {"-ended-at", end, "-outcome", "completed"},
-		"no -outcome":                 {"-started-at", start, "-ended-at", end},
-		"a malformed -ended-at":       {"-started-at", start, "-ended-at", "yesterday", "-outcome", "completed"},
-		"-started-at after -ended-at": {"-started-at", end, "-ended-at", start, "-outcome", "completed"},
-		"an unknown -outcome":         {"-started-at", start, "-ended-at", end, "-outcome", "done"},
-		"-cause with completed":       {"-started-at", start, "-ended-at", end, "-outcome", "completed", "-cause", "other"},
-		"malformed -tokens":           {"-started-at", start, "-ended-at", end, "-outcome", "completed", "-tokens", "bogus"},
-	} {
-		bodies = nil
-		stderr.Reset()
-		if code := run(context.Background(), append(append([]string{}, base...), extra...), env.get, strings.NewReader(""), &stdout, &stderr); code != 2 || bodies != nil {
-			t.Errorf("%s: exit %d, store calls %d; want 2 and none (stderr %q)", name, code, len(bodies), stderr.String())
-		}
-	}
-}
-
-// TestRecordDispatchBackfillInstants pins the kan-982 self-review fix: a
-// back-filled row carries the dispatch's real instants. -started-at reaches
-// begin's body as startedAt and -ended-at end's as endedAt; an instant that
-// is not RFC 3339 is a usage refusal, exit 2, before the store is called.
-func TestRecordDispatchBackfillInstants(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	const start, end = "2026-10-15T12:08:50Z", "2026-10-15T12:31:07Z"
-	if sent := dispatchBeginBody(t, env, "-started-at", start); sent["startedAt"] != start {
-		t.Errorf("begin startedAt = %v, want %s", sent["startedAt"], start)
-	}
-
-	repo := recordRepo(t, "kan-258")
-	env["FLOW_STATE_DIR"] = t.TempDir()
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotBody, _ = readAll(r)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"sonnet","endedAt":"` + end + `"}`))
-	}))
-	defer srv.Close()
-	endArgs := []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-key", "panel-1-primary", "-session-token", "mf-record-backfill"}
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), append(endArgs, "-ended-at", end), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("end exit = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil || sent["endedAt"] != end {
-		t.Errorf("end endedAt = %v (%v), want %s", sent["endedAt"], err, end)
-	}
-
-	for _, args := range [][]string{
-		{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "reviewer", "-model", "sonnet", "-key", "k", "-session-token", "mf-record-backfill",
-			"-started-at", "15 Oct 12:08"},
-		append(append([]string{}, endArgs...), "-ended-at", "yesterday"),
-	} {
-		stdout.Reset()
-		stderr.Reset()
-		gotBody = nil
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "is not an RFC 3339 instant") || gotBody != nil {
-			t.Errorf("%s: exit %d, store called %v, stderr %q; want 2, no call, an RFC 3339 refusal", args[2], code, gotBody != nil, stderr.String())
-		}
-	}
-}
-
 // fixtureCommit makes an empty commit in repo with its committer (and
 // author) time pinned to at, and returns its sha.
 func fixtureCommit(t *testing.T, repo, at string) string {
@@ -4344,207 +4234,6 @@ func TestRecordDispatchEndAcceptsSkipped(t *testing.T) {
 	}
 	if len(*bodies) != 1 || (*bodies)[0]["outcome"] != "skipped" {
 		t.Fatalf("bodies = %v, want one with outcome skipped", *bodies)
-	}
-}
-
-// TestRecordDispatchBackfillDerivesInlineInstants pins kan-1003's derived
-// back-fill: an inline back-fill with -commit takes its end from that
-// commit and its start from the commit before it, and refuses either
-// instant given by hand.
-func TestRecordDispatchBackfillDerivesInlineInstants(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-21T11:02:00Z")
-	sha := fixtureCommit(t, repo, "2026-10-21T11:10:31Z")
-	srv, bodies := postBodies(t)
-	base := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-task", "1", "-role", "implementer", "-model", "opus",
-		"-key", "task-1-implementer", "-session-token", "mf-record-derive", "-outcome", "completed"}
-	inline := append(append([]string{}, base...), "-agent-id", "inline", "-commit", sha)
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), inline, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
-	if len(*bodies) != 2 || (*bodies)[0]["startedAt"] != "2026-10-21T11:02:00Z" || (*bodies)[1]["endedAt"] != "2026-10-21T11:10:31Z" {
-		t.Fatalf("bodies = %v, want begin startedAt 11:02:00Z and end endedAt 11:10:31Z", *bodies)
-	}
-	for name, args := range map[string][]string{
-		"-started-at beside an inline -commit": append(append([]string{}, inline...), "-started-at", "2026-10-21T11:00:00Z"),
-		"-ended-at beside an inline -commit":   append(append([]string{}, inline...), "-ended-at", "2026-10-21T11:20:00Z"),
-		"no instants with -agent-id none":      append(append([]string{}, base...), "-agent-id", "none", "-commit", sha),
-	} {
-		*bodies = nil
-		stderr.Reset()
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 2 || len(*bodies) != 0 {
-			t.Errorf("%s: exit %d, store calls %d; want 2 and none (stderr %q)", name, code, len(*bodies), stderr.String())
-		}
-	}
-}
-
-// TestRecordDispatchBackfillRefusesAWindowMissingItsCommit pins the kan-1084
-// self-review fix (F2): a non-inline back-fill with -commit is refused when
-// its hand-typed window does not contain the commit's committer time
-// (dispatch 87 was back-filled four hours before its commit).
-func TestRecordDispatchBackfillRefusesAWindowMissingItsCommit(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	sha := fixtureCommit(t, repo, "2026-10-21T11:10:31Z")
-	srv, bodies := postBodies(t)
-	base := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-task", "1", "-role", "implementer", "-model", "opus",
-		"-key", "task-1-implementer", "-session-token", "mf-record-window", "-outcome", "completed", "-commit", sha}
-	window := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
-	for _, c := range []struct {
-		name  string
-		args  []string
-		code  int
-		calls int
-	}{
-		{"row-87 shape", window("-started-at", "2026-10-21T07:40:00Z", "-ended-at", "2026-10-21T07:50:00Z"), 2, 0},
-		{"begun after its commit", window("-started-at", "2026-10-21T11:12:00Z", "-ended-at", "2026-10-21T11:20:00Z"), 2, 0},
-		{"window holding its commit", window("-started-at", "2026-10-21T11:05:00Z", "-ended-at", "2026-10-21T11:10:31Z"), 0, 2},
-		{"row-87 shape with an agent id", window("-agent-id", "a0123456789abcdef", "-started-at", "2026-10-21T07:40:00Z", "-ended-at", "2026-10-21T07:50:00Z"), 2, 0},
-	} {
-		*bodies = nil
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), c.args, env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != c.code || len(*bodies) != c.calls {
-			t.Errorf("%s: exit %d, store calls %d; want %d and %d (stderr %q)", c.name, code, len(*bodies), c.code, c.calls, stderr.String())
-		}
-		if c.code == 2 && !strings.Contains(stderr.String(), "2026-10-21T11:10:31Z") {
-			t.Errorf("%s: stderr %q does not name the commit's time", c.name, stderr.String())
-		}
-	}
-}
-
-// TestRecordDispatchBackfillFloorsAPanelFixAtItsRoundsReviewers pins the
-// kan-1027 self-review fix: an inline panel-fix-<r> back-fill never starts
-// before the latest end among round r-1's reviewer rows, however early the
-// commit before its fix commit is; a round with no ended reviewer row, and
-// any other role, keep the commit-derived start.
-func TestRecordDispatchBackfillFloorsAPanelFixAtItsRoundsReviewers(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-23T09:19:34Z")
-	sha := fixtureCommit(t, repo, "2026-10-23T09:30:03Z")
-	record := `{"change":"kan-258","dispatches":[` +
-		`{"key":"panel-0-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:20:01Z","endedAt":"2026-10-23T09:28:18Z"},` +
-		`{"key":"panel-0-tests","role":"reviewer","slot":"tests","startedAt":"2026-10-23T09:20:01Z","endedAt":"2026-10-23T09:20:39Z"},` +
-		`{"key":"panel-1-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:30:32Z","endedAt":"2026-10-23T09:30:56Z"},` +
-		`{"key":"panel-3-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:39:00Z","endedAt":"2026-10-23T09:40:00Z"},` +
-		`{"key":"panel-0-merger","role":"merger","startedAt":"2026-10-01T00:00:00Z","endedAt":"2026-10-01T00:01:00Z","outcome":"completed"},{"key":"panel-2-merger","role":"merger","startedAt":"2026-10-01T00:00:00Z","endedAt":"2026-10-01T00:01:00Z","outcome":"completed"},{"key":"panel-3-merger","role":"merger","startedAt":"2026-10-01T00:00:00Z","endedAt":"2026-10-01T00:01:00Z","outcome":"completed"}]}`
-	var bodies []map[string]any
-	recordFails := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			if recordFails {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	for _, tc := range []struct {
-		role, key, want string
-		recordFails     bool
-	}{
-		{"panel-fix", "panel-fix-1", "2026-10-23T09:28:18Z", false},
-		{"panel-fix", "panel-fix-1-2", "2026-10-23T09:28:18Z", false},
-		{"panel-fix", "panel-fix-3", "2026-10-23T09:19:34Z", false},
-		{"implementer", "task-1-implementer", "2026-10-23T09:19:34Z", false},
-		// a failed record read keeps the commit-derived start
-		{"panel-fix", "panel-fix-1", "2026-10-23T09:19:34Z", true},
-	} {
-		bodies = nil
-		recordFails = tc.recordFails
-		args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", tc.role, "-model", "opus", "-key", tc.key,
-			"-session-token", "mf-record-panel-fix-floor", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit %d; stderr:\n%s", tc.key, code, stderr.String())
-		}
-		if len(bodies) != 2 || bodies[0]["startedAt"] != tc.want {
-			t.Errorf("%s: bodies = %v, want begin startedAt %s", tc.key, bodies, tc.want)
-		}
-	}
-}
-
-// TestRecordDispatchBackfillFloorsAFullSuiteFixAtThePanelsReviewers pins
-// the kan-1039 self-review fix: an inline full-suite-fix-<n> back-fill never
-// starts before the newest reviewer end not after its fix commit, so it no
-// longer claims the whole panel wait; a record with no reviewer row, and a
-// key whose <n> is not a positive integer, keep the commit-derived start.
-func TestRecordDispatchBackfillFloorsAFullSuiteFixAtThePanelsReviewers(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-23T09:19:34Z")
-	sha := fixtureCommit(t, repo, "2026-10-23T09:30:03Z")
-	reviewers := `{"change":"kan-258","dispatches":[` +
-		`{"key":"panel-0-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:20:01Z","endedAt":"2026-10-23T09:28:18Z"},` +
-		`{"key":"panel-0-tests","role":"reviewer","slot":"tests","startedAt":"2026-10-23T09:20:01Z","endedAt":"2026-10-23T09:20:39Z"},` +
-		`{"key":"panel-1-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:30:32Z","endedAt":"2026-10-23T09:30:56Z"},` +
-		`{"key":"panel-3-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:39:00Z","endedAt":"2026-10-23T09:40:00Z"}]}`
-	record := reviewers
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	for _, tc := range []struct{ key, record, want string }{
-		{"full-suite-fix-1", reviewers, "2026-10-23T09:28:18Z"},
-		{"full-suite-fix-1", `{"change":"kan-258","dispatches":[]}`, "2026-10-23T09:19:34Z"},
-		{"full-suite-fix-x", reviewers, "2026-10-23T09:19:34Z"},
-	} {
-		bodies = nil
-		record = tc.record
-		args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "panel-fix", "-model", "opus", "-key", tc.key,
-			"-session-token", "mf-record-full-suite-fix-floor", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit %d; stderr:\n%s", tc.key, code, stderr.String())
-		}
-		if len(bodies) != 2 || bodies[0]["startedAt"] != tc.want {
-			t.Errorf("%s: bodies = %v, want begin startedAt %s", tc.key, bodies, tc.want)
-		}
 	}
 }
 
@@ -4638,7 +4327,7 @@ func TestRecordFindingRefusesALocationWithNoLine(t *testing.T) {
 // TestRecordDispatchEndRefusesTokensUnderClaudeCode pins that -tokens is
 // refused before the store is contacted where CLAUDE_CODE_SESSION_ID is set
 // -- the harvester credits that row from the transcript, and a report would
-// overwrite it -- on both `dispatch end` and `dispatch backfill`.
+// overwrite it -- on `dispatch end`.
 func TestRecordDispatchEndRefusesTokensUnderClaudeCode(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -4656,27 +4345,6 @@ func TestRecordDispatchEndRefusesTokensUnderClaudeCode(t *testing.T) {
 		t.Error("the store was contacted for -tokens under Claude Code")
 	}
 
-	repo := recordRepo(t, "kan-258")
-	contacted = false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	defer srv.Close()
-	var stdout, berr bytes.Buffer
-	bcode := run(context.Background(), []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-role", "implementer", "-model", "opus", "-agent-id", "none",
-		"-key", "k", "-session-token", "mf-record-backfill-tokens",
-		"-started-at", "2026-10-15T12:08:50Z", "-ended-at", "2026-10-15T12:31:07Z", "-outcome", "completed",
-		"-tokens", "input=1,output=2"}, env.get, strings.NewReader(""), &stdout, &berr)
-	if bcode != 2 || contacted {
-		t.Errorf("backfill exit = %d, contacted = %v; want 2 and not contacted (stderr %q)", bcode, contacted, berr.String())
-	}
-	if !strings.Contains(berr.String(), "CLAUDE_CODE_SESSION_ID") {
-		t.Errorf("backfill stderr does not name CLAUDE_CODE_SESSION_ID:\n%s", berr.String())
-	}
-
 	env["CLAUDE_CODE_SESSION_ID"] = ""
 	code, _, stderr, _, _ = causeEndRun(t, env, "-tokens", "input=1,output=2")
 	if code != 0 {
@@ -4684,8 +4352,8 @@ func TestRecordDispatchEndRefusesTokensUnderClaudeCode(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchRefusesAnAbbreviatedCommit pins that `dispatch end` and
-// `dispatch backfill` refuse an abbreviated -commit before the store is
+// TestRecordDispatchRefusesAnAbbreviatedCommit pins that `dispatch end`
+// refuses an abbreviated -commit before the store is
 // contacted, and that a full 40-hex sha is accepted.
 func TestRecordDispatchRefusesAnAbbreviatedCommit(t *testing.T) {
 	t.Parallel()
@@ -4696,28 +4364,6 @@ func TestRecordDispatchRefusesAnAbbreviatedCommit(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "40") {
 		t.Errorf("end stderr does not name 40:\n%s", stderr.String())
-	}
-
-	repo := recordRepo(t, "kan-258")
-	env["FLOW_STATE_DIR"] = t.TempDir()
-	contacted = false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	defer srv.Close()
-	var stdout, berr bytes.Buffer
-	bcode := run(context.Background(), []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-role", "implementer", "-model", "opus", "-agent-id", "none",
-		"-key", "k", "-session-token", "mf-record-backfill-commit",
-		"-started-at", "2026-10-15T12:08:50Z", "-ended-at", "2026-10-15T12:31:07Z", "-outcome", "completed",
-		"-commit", "99153ab4"}, env.get, strings.NewReader(""), &stdout, &berr)
-	if bcode != 2 || contacted {
-		t.Errorf("backfill exit = %d, contacted = %v; want 2 and not contacted (stderr %q)", bcode, contacted, berr.String())
-	}
-	if !strings.Contains(berr.String(), "40") {
-		t.Errorf("backfill stderr does not name 40:\n%s", berr.String())
 	}
 
 	code, _, stderr, _, _ = causeEndRun(t, env, "-commit", "99153ab4"+strings.Repeat("0", 32))
@@ -5272,127 +4918,6 @@ func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBackfillFloorsAnInlineRowAtTheOtherInlineRows pins the
-// kan-1041 self-review fix: an inline back-fill's derived start never comes
-// before the latest end, not after its commit, among the change's other
-// inline rows, so its window holds no other inline row; a non-inline row,
-// one ending after the commit and a failed record read set no floor.
-func TestRecordDispatchBackfillFloorsAnInlineRowAtTheOtherInlineRows(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-28T02:48:46Z")
-	sha := fixtureCommit(t, repo, "2026-10-28T03:02:22Z")
-	withInline := `{"change":"kan-258","dispatches":[` +
-		`{"key":"verify-fix-3","agentId":"inline","role":"verifier","startedAt":"2026-10-28T02:51:19Z","endedAt":"2026-10-28T03:02:17Z"},` +
-		`{"key":"panel-6-mutation","agentId":"a1","role":"reviewer","slot":"mutation","startedAt":"2026-10-28T02:52:00Z","endedAt":"2026-10-28T03:02:20Z"},` +
-		`{"key":"verify-fix-4","agentId":"inline","role":"verifier","startedAt":"2026-10-28T03:02:30Z","endedAt":"2026-10-28T03:08:00Z"}]}`
-	record := withInline
-	recordFails := false
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			if recordFails {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	for _, tc := range []struct {
-		name, record, want string
-		recordFails        bool
-	}{
-		{"floored at the other inline row's end", withInline, "2026-10-28T03:02:17Z", false},
-		{"no other inline row", `{"change":"kan-258","dispatches":[]}`, "2026-10-28T02:48:46Z", false},
-		{"a failed record read", withInline, "2026-10-28T02:48:46Z", true},
-	} {
-		bodies = nil
-		record, recordFails = tc.record, tc.recordFails
-		args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-key", "task-13-implementer", "-task", "13",
-			"-session-token", "mf-record-inline-floor", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit %d; stderr:\n%s", tc.name, code, stderr.String())
-		}
-		if len(bodies) != 2 || bodies[0]["startedAt"] != tc.want {
-			t.Errorf("%s: bodies = %v, want begin startedAt %s", tc.name, bodies, tc.want)
-		}
-	}
-}
-
-// TestRecordDispatchBackfillInlineFloorsAtVisualVerify pins the kan-1046
-// self-review fix (1b): an inline back-fill never starts before a
-// visual-verify verifier row's end not after its commit, since an in-run
-// visual fix answers that verdict; a verdict ending after the commit is no
-// floor.
-func TestRecordDispatchBackfillInlineFloorsAtVisualVerify(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-28T14:26:41Z")
-	sha := fixtureCommit(t, repo, "2026-10-28T14:37:26Z")
-	verdict := func(end string) string {
-		return `{"change":"kan-258","dispatches":[` +
-			`{"key":"visual-verify","agentId":"a1","role":"verifier","startedAt":"2026-10-28T14:31:14Z","endedAt":"` + end + `"}]}`
-	}
-	var record string
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	for _, tc := range []struct{ name, record, want string }{
-		{"floored at the verdict", verdict("2026-10-28T14:34:31Z"), "2026-10-28T14:34:31Z"},
-		{"a verdict after the commit", verdict("2026-10-28T14:40:00Z"), "2026-10-28T14:26:41Z"},
-	} {
-		bodies = nil
-		record = tc.record
-		args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-key", "task-3-implementer", "-task", "3",
-			"-session-token", "mf-record-visual-floor", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit %d; stderr:\n%s", tc.name, code, stderr.String())
-		}
-		if len(bodies) != 2 || bodies[0]["startedAt"] != tc.want {
-			t.Errorf("%s: bodies = %v, want begin startedAt %s", tc.name, bodies, tc.want)
-		}
-	}
-}
-
 // reportsDaemonKeyed is reportsDaemon with the late reviewer row's key chosen.
 func reportsDaemonKeyed(t *testing.T, lateKey, mutationEnd string) (*httptest.Server, *int, *[]map[string]any) {
 	t.Helper()
@@ -5609,41 +5134,6 @@ func TestRecordDispatchEndInlineDerivesItsStart(t *testing.T) {
 		got, _ := (*bodies)[0]["startedAt"].(string)
 		if len(*bodies) != 1 || got != tc.want {
 			t.Errorf("%s: bodies = %v, want startedAt %q", tc.name, *bodies, tc.want)
-		}
-	}
-}
-
-// TestRecordDispatchBackfillRefusesADuplicateTaskCommit pins kan-1044
-// self-review F1-b: a task implementer back-fill on the commit a completed
-// row of the same task carries exits 2 before any store call; another
-// commit, and a failed record read, are admitted.
-func TestRecordDispatchBackfillRefusesADuplicateTaskCommit(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-28T15:10:00Z")
-	sha := fixtureCommit(t, repo, "2026-10-28T15:25:48Z")
-	same := `{"change":"kan-258","dispatches":[{"key":"task-8-implementer","agentId":"inline","role":"implementer","outcome":"completed","commitSha":"` + sha + `","startedAt":"2026-10-28T15:20:08Z"}]}`
-	for _, tc := range []struct {
-		name, record, key string
-		want              int
-	}{
-		{"same task, same commit", same, "task-8-implementer-retry", 2},
-		{"same task, other commit", `{"change":"kan-258","dispatches":[{"key":"task-8-implementer","agentId":"inline","role":"implementer","outcome":"completed","commitSha":"0123456789abcdef0123456789abcdef01234567","startedAt":"2026-10-28T15:20:08Z"}]}`, "task-8-implementer-retry", 0},
-		{"a failed record read", "", "task-8-implementer-retry", 0},
-		{"a folded fix round", same, "task-8-implementer-fix-1", 0},
-	} {
-		record := tc.record
-		srv, bodies := recordServer(t, &record)
-		args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-key", tc.key, "-task", "8",
-			"-session-token", "mf-record-dup", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != tc.want || (tc.want == 2 && len(*bodies) != 0) {
-			t.Errorf("%s: exit %d, posts %d; want %d (stderr %q)", tc.name, code, len(*bodies), tc.want, stderr.String())
 		}
 	}
 }
@@ -5961,25 +5451,6 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 			t.Fatalf("exit %d, posts %d; want 2, 0; stderr:\n%s", code, posts, stderr)
 		}
 	})
-}
-
-// An -unread read of a section no fix names ends after the fix commit without
-// refusing it: the floor is the reports the fix fixes, never a side-section read.
-func TestRecordDispatchBackfillIgnoresUnreadRowsInThePanelFixFloor(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	repo := recordRepo(t, "kan-258")
-	fixtureCommit(t, repo, "2026-10-23T09:19:34Z")
-	sha := fixtureCommit(t, repo, "2026-10-23T09:30:03Z")
-	srv, _, _ := reportsDaemonKeyed(t, "panel-0-primary-unread", "2026-10-23T09:32:00Z")
-	args := []string{"record", "dispatch", "backfill", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-role", "panel-fix", "-model", "opus", "-key", "panel-fix-1",
-		"-session-token", "mf-record-unread-floor", "-outcome", "completed", "-agent-id", "inline", "-commit", sha}
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
 }
 
 // TestRecordRunPassesTheFlakyFlag pins `flow record run -flaky`: a count is

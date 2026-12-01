@@ -541,8 +541,8 @@ func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
 // begin's diff base, so the OPEN check and its attribution window see the
 // re-run rather than the earlier attempt. A re-sent original begin started
 // before the row ended and reopens nothing. An open
-// row takes an earlier re-begin's instant, so `flow record dispatch backfill`
-// repairs a row begun after its commit.
+// row takes an earlier re-begin's instant, which repairs a row begun after
+// its commit.
 //
 // A repeated begin takes the new begin's slot, model and effort, last begin
 // wins -- a re-sent begin carries the same values, so it stays a no-op -- so
@@ -858,7 +858,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 			return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: read session harness: %w", in.Key, projectKey, change, err)
 		}
 		if harvested {
-			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- session token %q runs on a harness whose transcript the harvester reads; drop -tokens, and record a begin and commit made in one call with flow record dispatch backfill -agent-id inline -commit <sha>", ErrTokensOnHarvestedSession, projectKey, change, in.Key, in.SessionToken)
+			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- session token %q runs on a harness whose transcript the harvester reads; drop -tokens, and end an inline row with -agent-id inline -commit <sha>", ErrTokensOnHarvestedSession, projectKey, change, in.Key, in.SessionToken)
 		}
 	}
 	var agentID *string
@@ -904,7 +904,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 				return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: read session harness: %w", in.Key, projectKey, change, err)
 			}
 			if harvested {
-				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s after its begin -- begin the row before the Agent call and end it once it returns, or record the real instants with flow record dispatch backfill", ErrDispatchWindowTooShort, projectKey, change, in.Key, in.EndedAt.Sub(startedAt))
+				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s after its begin -- begin the row before the Agent call and end it once it returns, or pass the real instants as -started-at and -ended-at", ErrDispatchWindowTooShort, projectKey, change, in.Key, in.EndedAt.Sub(startedAt))
 			}
 		}
 		if err == nil && inline {
@@ -912,7 +912,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q closed %s after its begin -- record begin when the work starts and end once its commit lands, or pass -tokens where no transcript is harvested", ErrInlineWindowTooShort, projectKey, change, in.Key, in.EndedAt.Sub(startedAt))
 			}
 			if strings.HasPrefix(in.Key, "task-") && strings.Contains(in.Key, "-implementer") && in.CommitSHA == "" {
-				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- pass -commit <the task's commit>, or record it with flow record dispatch backfill and the real instants", ErrInlineCommitMissing, projectKey, change, in.Key)
+				return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- pass -commit <the task's commit>", ErrInlineCommitMissing, projectKey, change, in.Key)
 			}
 		}
 	}
@@ -1789,8 +1789,7 @@ func (s *Store) FoldDispatch(ctx context.Context, keep, drop int64) error {
 }
 
 // InlineDispatchID returns the latest inline row recorded under
-// (sessionToken, key) -- the row a `flow record dispatch backfill -agent-id
-// inline` opened. No such row is (0, false, nil).
+// (sessionToken, key) -- an inline row, `-agent-id inline`. No such row is (0, false, nil).
 func (s *Store) InlineDispatchID(ctx context.Context, sessionToken, key string) (int64, bool, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `

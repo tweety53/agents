@@ -63,7 +63,6 @@ type Deps interface {
 	AgentWindowSource
 	DispatchAgentStamper
 	InlineDispatchRestamper
-	DispatchRestamper
 	// MarkDispatchUnattributed stamps the one row id with reason, never a
 	// row carrying tokens -- the give-up sites that hold a row, not a
 	// session token (settleClosedRows' trim, the stamp-pairing trim, the
@@ -71,15 +70,8 @@ type Deps interface {
 	MarkDispatchUnattributed(ctx context.Context, id int64, reason string) error
 }
 
-// DispatchRestamper replaces a dispatch row's agent id and figures
-// (Watcher.creditBackfilledAgentFile); store.Store.RestampDispatch.
-type DispatchRestamper interface {
-	RestampDispatch(ctx context.Context, dispatchID int64, agentID string, patch json.RawMessage) error
-}
-
-// InlineDispatchRestamper finds a back-filled inline row and replaces its
-// figures with the share its parent transcript's records give it
-// (Watcher.measureInlineBackfills).
+// InlineDispatchRestamper finds an inline row and replaces its figures with
+// the share its parent transcript's records give it (Watcher.settleClosedRows).
 type InlineDispatchRestamper interface {
 	InlineDispatchID(ctx context.Context, sessionToken, key string) (id int64, found bool, err error)
 	RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error
@@ -215,10 +207,5 @@ func (NoDeps) InlineDispatchID(ctx context.Context, sessionToken, key string) (i
 
 // RestampInlineDispatch restamps nothing and never fails.
 func (NoDeps) RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
-	return nil
-}
-
-// RestampDispatch restamps nothing and never fails.
-func (NoDeps) RestampDispatch(ctx context.Context, dispatchID int64, agentID string, patch json.RawMessage) error {
 	return nil
 }

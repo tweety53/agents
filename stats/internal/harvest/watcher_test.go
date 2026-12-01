@@ -4554,52 +4554,6 @@ func mainOutput(t *testing.T, patch json.RawMessage) int64 {
 	return p.Tokens.Main.Output
 }
 
-// TestWatcherMeasuresABackfilledInlineRow pins kan-1000's rows 24, 42, 60
-// and 73: an inline row back-filled after its window's main-thread records
-// were committed is measured from the parent transcript up to the committed
-// offset, since no later batch carries those records again -- and never
-// past it, where a record written after the watcher's read sits.
-func TestWatcherMeasuresABackfilledInlineRow(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, stampFixtureLines(mainThreadLine("00:01:00", 7)), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &inlineBackfillDeps{restamps: map[int64]json.RawMessage{}}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	command, err := json.Marshal(`flow record dispatch backfill -change c -task 1 -role implementer -model opus -agent-id inline -key task-1-implementer-fix-1 -session-token mf-x -started-at "$(date -u +%FT%TZ)" -ended-at "$(date -u +%FT%TZ)" -outcome completed`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(`{"type":"assistant","timestamp":"2026-01-01T00:05:00Z","sessionId":"s","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	deps.windows = []harvest.DispatchWindow{inlineWindow()}
-	// A window record written after the watcher read this batch lies past
-	// the committed offset, so the back-fill must not count it.
-	deps.onLookup = func() { appendLine(t, path, mainThreadLine("00:01:30", 100)) }
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("second RunOnce: %v", err)
-	}
-
-	if len(deps.restamps) != 1 || deps.restamps[7] == nil {
-		t.Fatalf("restamps = %v, want exactly one for row 7", deps.restamps)
-	}
-	if got := mainOutput(t, deps.restamps[7]); got != 7 {
-		t.Errorf("tokens.main.output = %d, want 7", got)
-	}
-}
-
 // TestInlineDispatchPatchCreditsOnlyTheRowsWindow pins InlineDispatchPatch:
 // only the main-thread records inside the row's window count, and a row no
 // window carries is ErrNoInlineShare.
@@ -5055,66 +5009,6 @@ func TestJudgeInvocationsEndsLoopBodyAtAnyTerminator(t *testing.T) {
 	}
 }
 
-// backfillAgentDeps is a store whose row 7 carries agent a68cee7239419a7e7
-// from the CLI's back-fill write, and which records every RestampDispatch.
-type backfillAgentDeps struct {
-	harvest.NoDeps
-	fakeDispatchMetricsSink
-
-	restamps []string // "<id> <agent> <patch>"
-}
-
-func (d *backfillAgentDeps) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
-	return d.fakeDispatchMetricsSink.MergeDispatchMetrics(ctx, dispatchID, patch)
-}
-
-func (d *backfillAgentDeps) DispatchWindowsForAgent(context.Context, string) ([]harvest.DispatchWindow, error) {
-	return []harvest.DispatchWindow{{DispatchID: 7, AgentID: "a68cee7239419a7e7", StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}, nil
-}
-
-func (d *backfillAgentDeps) RestampDispatch(_ context.Context, dispatchID int64, agentID string, patch json.RawMessage) error {
-	d.restamps = append(d.restamps, fmt.Sprintf("%d %s %s", dispatchID, agentID, patch))
-	return nil
-}
-
-// TestWatcherCreditsABackfilledAgentRow pins decision backfill-credit-replaces:
-// a parent batch carrying `flow record dispatch backfill -agent-id <real id>`
-// replaces that agent's sole row's figures with the agent file's share up to
-// its committed offset; an inline back-fill is left to its own path.
-func TestWatcherCreditsABackfilledAgentRow(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		agent string
-		want  int
-	}{{"a68cee7239419a7e7", 1}, {"inline", 0}} {
-		t.Run("-agent-id "+tc.agent, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			parent := writeLateStampFixture(t, dir)
-			deps := &backfillAgentDeps{}
-			w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-			runCycles(t, w, 1)
-
-			command, err := json.Marshal("flow record dispatch backfill -change c -task 1 -role implementer -model opus -agent-id " + tc.agent + " -key task-1-implementer -session-token mf-x -started-at 2026-01-01T00:00:00Z -ended-at 2026-01-01T00:01:00Z -outcome completed")
-			if err != nil {
-				t.Fatal(err)
-			}
-			line := `{"type":"assistant","timestamp":"2026-01-01T00:05:00Z","sessionId":"s","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}` + "\n"
-			if err := os.WriteFile(parent, []byte(line), 0o644); err != nil {
-				t.Fatalf("write parent: %v", err)
-			}
-			runCycles(t, w, 2)
-
-			if len(deps.restamps) != tc.want {
-				t.Fatalf("restamps = %v, want %d", deps.restamps, tc.want)
-			}
-			if tc.want == 1 && (!strings.HasPrefix(deps.restamps[0], "7 a68cee7239419a7e7 ") || !strings.Contains(deps.restamps[0], `"input":9`)) {
-				t.Errorf("restamp = %s, want row 7, agent a68cee7239419a7e7, input 9", deps.restamps[0])
-			}
-		})
-	}
-}
-
 // TestSettleMeasuresAnInlineRowItsBeginCommandCannotName pins kan-1091's
 // verifier rows: begun through a shell function, the run-verify-list call's
 // key carries `$`, so no command-derived candidate names the row. The
@@ -5149,56 +5043,6 @@ func TestSettleMeasuresAnInlineRowItsBeginCommandCannotName(t *testing.T) {
 	var zero map[string]json.RawMessage
 	if p, ok := deps.restamps[9]; !ok || json.Unmarshal(p, &zero) != nil || zero["tokens"] == nil || mainOutput(t, p) != 0 {
 		t.Fatalf("row 9 restamp = %s (%v), want a zero patch carrying tokens", p, ok)
-	}
-}
-
-// guessedWindowBackfillDeps is backfillAgentDeps with the window kan-1091's
-// `task-13+14+16+20-reviewer` back-fill guessed: it ends before the agent's
-// last record.
-type guessedWindowBackfillDeps struct {
-	backfillAgentDeps
-}
-
-func (d *guessedWindowBackfillDeps) DispatchWindowsForAgent(context.Context, string) ([]harvest.DispatchWindow, error) {
-	end := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
-	return []harvest.DispatchWindow{{DispatchID: 7, AgentID: "a68cee7239419a7e7", StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), EndedAt: &end}}, nil
-}
-
-// TestBackfilledAgentRowAfterItsFileWasHarvestedIsCredited pins kan-1091's
-// group reviewer: its file fully harvested first, then a back-fill whose
-// guessed window ends before the agent's last record -- the row is credited
-// every record of the file, the ones past the guessed end included.
-func TestBackfilledAgentRowAfterItsFileWasHarvestedIsCredited(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	parent := writeLateStampFixture(t, dir)
-	agent := filepath.Join(dir, "session", "subagents", "agent-a68cee7239419a7e7.jsonl")
-	f, err := os.OpenFile(agent, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(`{"type":"assistant","timestamp":"2026-01-01T00:02:00Z","sessionId":"s","isSidechain":true,"agentId":"a68cee7239419a7e7","message":{"id":"m2","model":"claude-sonnet-5","usage":{"input_tokens":20,"output_tokens":3}}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	deps := &guessedWindowBackfillDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	runCycles(t, w, 1)
-
-	command, err := json.Marshal("flow record dispatch backfill -change c -task 13 -role reviewer -model opus -agent-id a68cee7239419a7e7 -key task-13-reviewer -session-token mf-x -started-at 2026-01-01T00:00:00Z -ended-at 2026-01-01T00:01:00Z -outcome clean")
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := `{"type":"assistant","timestamp":"2026-01-01T00:05:00Z","sessionId":"s","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}` + "\n"
-	if err := os.WriteFile(parent, []byte(line), 0o644); err != nil {
-		t.Fatalf("write parent: %v", err)
-	}
-	runCycles(t, w, 2)
-
-	if len(deps.restamps) != 1 || !strings.HasPrefix(deps.restamps[0], "7 a68cee7239419a7e7 ") || !strings.Contains(deps.restamps[0], `"input":29`) {
-		t.Fatalf("restamps = %v, want row 7 credited input 29", deps.restamps)
 	}
 }
 
@@ -5356,38 +5200,5 @@ func TestSettleCountsAStoreRowItsTranscriptBeginNamesOnce(t *testing.T) {
 	}
 	if len(deps.marks) != 0 {
 		t.Fatalf("marks = %v, want none: the row both sources name is one candidate", deps.marks)
-	}
-}
-
-// TestABackfillFromAnotherSessionsShellLoopIsCredited pins kan-1163's rows
-// 13-15: back-filled by another project's session, in a loop passing each
-// agent id as $1, they stayed `not measured`.
-func TestABackfillFromAnotherSessionsShellLoopIsCredited(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	owner := filepath.Join(dir, "owner")
-	other := filepath.Join(dir, "other")
-	for _, d := range []string{owner, other} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-	}
-	writeLateStampFixture(t, owner)
-	deps := &backfillAgentDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	runCycles(t, w, 1)
-
-	command, err := json.Marshal(`for spec in "a68cee7239419a7e7 task-1-implementer"; do set -- $spec; flow record dispatch backfill -change c -role implementer -model opus -agent-id $1 -key $2 -session-token mf-x -outcome completed; done`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := `{"type":"assistant","timestamp":"2026-01-01T00:05:00Z","sessionId":"o","message":{"model":"m","content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}` + "\n"
-	if err := os.WriteFile(filepath.Join(other, "other.jsonl"), []byte(line), 0o644); err != nil {
-		t.Fatalf("write parent: %v", err)
-	}
-	runCycles(t, w, 2)
-
-	if len(deps.restamps) != 1 || !strings.HasPrefix(deps.restamps[0], "7 a68cee7239419a7e7 ") || !strings.Contains(deps.restamps[0], `"input":9`) {
-		t.Fatalf("restamps = %v, want row 7 credited input 9", deps.restamps)
 	}
 }

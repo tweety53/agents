@@ -307,7 +307,6 @@ only shapes the harvester reads; any other expansion leaves the row without its 
 flat integer id, omitted for a dispatch against no single task. No `-session-token`: the CLI
 infers the dispatcher's (**Stage marks**, `skills/flow-contracts/core.md`). The start and end instants are the daemon's own — never
 caller inputs.
-**A dispatch recorded only after it finished is a back-fill, and is one call** — `flow record dispatch backfill`, carrying `begin`'s flags and `end`'s together with the dispatch's real `-started-at` and `-ended-at`, both required — never a `begin` and `end` pair, whose instants would read the back-fill's own moment.
 
 **`-model` is the model this dispatch was actually given — the `implementer` role's pair**
 (**Model and effort**, `skills/flow-contracts/model-policy.md`, or the run's session-instruction

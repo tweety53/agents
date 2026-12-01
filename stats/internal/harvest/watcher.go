@@ -758,12 +758,6 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			// re-read from the same offset next cycle, so its launches are
 			// processed exactly once too.
 			w.stampDispatchAgents(ctx, path, commands, launches, denials)
-			w.measureInlineBackfills(ctx, path, commands, newOffset)
-			for _, c := range commands {
-				for _, agentID := range agentBackfillsFromCommand(c.Command) {
-					w.creditBackfilledAgentFile(ctx, path, agentID)
-				}
-			}
 			w.settleClosedRows(ctx, path, records, commands, launches, denials, newOffset)
 			w.rememberOpenAgentCalls(path, batch.OpenCalls)
 
@@ -1344,43 +1338,6 @@ func runVerifyListBeginFromInvocation(invocation string, vars map[string]string)
 	return dispatchBeginEvent{SessionToken: token, Key: key}, true
 }
 
-// measureInlineBackfills measures every inline row a committed batch's
-// `flow record dispatch backfill -agent-id inline` commands recorded: the
-// row's window lies behind the committed offset, so attributeDispatches
-// credited its records before the row existed. The row's figures are
-// replaced with its share of path's bytes up to committed -- never added
-// to, so a re-read cannot double them, and never past committed, which the
-// next batch credits the ordinary way. Every failure, ErrNoInlineShare
-// included, is warned and stepped over; the row stays as it was.
-func (w *Watcher) measureInlineBackfills(ctx context.Context, path string, commands []CommandRecord, committed int64) {
-	var raw []byte
-	for _, c := range commands {
-		for _, ev := range inlineBackfillsFromCommand(c.Command) {
-			id, found, err := w.deps.InlineDispatchID(ctx, ev.SessionToken, ev.Key)
-			if err != nil || !found {
-				if err != nil {
-					w.warn("harvest: inline dispatch lookup failed, the back-filled row stays unmeasured", "path", path, "key", ev.Key, "error", err)
-				}
-				continue
-			}
-			if raw == nil {
-				if raw, err = os.ReadFile(path); err != nil || int64(len(raw)) < committed {
-					w.warn("harvest: read parent transcript failed, the back-filled row stays unmeasured", "path", path, "key", ev.Key, "error", err)
-					return
-				}
-				raw = raw[:committed]
-			}
-			patch, err := InlineDispatchPatch(ctx, w.deps, raw, id)
-			if err == nil {
-				err = w.deps.RestampInlineDispatch(ctx, id, patch)
-			}
-			if err != nil {
-				w.warn("harvest: measure back-filled inline row failed, it stays as it was", "path", path, "dispatch_id", id, "error", err)
-			}
-		}
-	}
-}
-
 // dispatchBeginEvent is the pairing-relevant slice of a
 // `flow record dispatch begin` command found in a transcript: the row the
 // launch's agent id will be stamped onto is named by (sessionToken, key),
@@ -1502,71 +1459,6 @@ func panelRoundBeginsFromInvocation(invocation string) []dispatchBeginEvent {
 		out = append(out, dispatchBeginEvent{SessionToken: token, Key: "panel-" + round + "-" + strings.Replace(slot, "@", "-", 1)})
 	}
 	return out
-}
-
-// inlineBackfillsFromCommand judges one Bash command's text as zero or more
-// `flow record dispatch backfill -agent-id inline` invocations, split the
-// way dispatchBeginsFromCommand splits begins, each read by
-// inlineBackfillFromInvocation.
-func inlineBackfillsFromCommand(command string) []dispatchBeginEvent {
-	return judgeInvocations(command, inlineBackfillFromInvocation)
-}
-
-// agentBackfillsFromCommand judges one Bash command's text as zero or more
-// `flow record dispatch backfill` invocations whose -agent-id resolves to a
-// literal real agent id -- not InlineAgentID, holding no `$` or backquote --
-// and returns those ids. An -agent-id the shell alone resolves (kan-1163: a
-// `for spec in …; do set -- $spec` loop passing $1) yields every agent id the
-// command spells anywhere instead: crediting an id no backfill named restates
-// its sole row from its own file, which changes nothing it should not.
-func agentBackfillsFromCommand(command string) []string {
-	var ids []string
-	unresolved := false
-	for _, ev := range judgeInvocations(command, func(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
-		if !strings.Contains(invocation, "flow record dispatch backfill") {
-			return dispatchBeginEvent{}, false
-		}
-		raw, _ := commandFlagValue(invocation, "-agent-id")
-		id, ok := resolvedFlagValue(invocation, "-agent-id", vars)
-		unresolved = unresolved || (!ok && strings.ContainsAny(raw, "$`"))
-		if !ok || id == "" || id == InlineAgentID || strings.ContainsAny(id, "$`") {
-			return dispatchBeginEvent{}, false
-		}
-		return dispatchBeginEvent{Key: id}, true
-	}) {
-		ids = append(ids, ev.Key)
-	}
-	if unresolved {
-		ids = append(ids, spelledAgentIDRE.FindAllString(command, -1)...)
-		slices.Sort(ids)
-		ids = slices.Compact(ids)
-	}
-	return ids
-}
-
-// spelledAgentIDRE is a Claude agent id written out in a command.
-var spelledAgentIDRE = regexp.MustCompile(`\ba[0-9a-f]{16}\b`)
-
-// inlineBackfillFromInvocation reads one invocation as an inline backfill:
-// it must contain `flow record dispatch backfill`, its -agent-id must read
-// inline, and its -key and -session-token must resolve to literals holding
-// no `$` or backquote.
-func inlineBackfillFromInvocation(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
-	if !strings.Contains(invocation, "flow record dispatch backfill") {
-		return dispatchBeginEvent{}, false
-	}
-	if id, ok := commandFlagValue(invocation, "-agent-id"); !ok || id != InlineAgentID {
-		return dispatchBeginEvent{}, false
-	}
-	token, ok := resolvedFlagValue(invocation, "-session-token", vars)
-	if !ok || strings.ContainsAny(token, "$`") {
-		return dispatchBeginEvent{}, false
-	}
-	key, ok := resolvedFlagValue(invocation, "-key", vars)
-	if !ok || strings.ContainsAny(key, "$`") {
-		return dispatchBeginEvent{}, false
-	}
-	return dispatchBeginEvent{SessionToken: token, Key: key}, true
 }
 
 // judgeInvocations is the split loop dispatchBeginsFromCommand's doc
@@ -2461,52 +2353,6 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 		return
 	}
 	w.attributeAgentFile(ctx, ParseAssistantRecords(raw[:offset]), agentPath, agentID)
-}
-
-// creditBackfilledAgentFile measures a row `flow record dispatch backfill
-// -agent-id <real id>` wrote, under creditStampedAgentFile's conditions (the
-// agent file harvested, the agent's sole window), from the agent file's
-// records up to its committed offset. It replaces the row's figures rather
-// than merging them: the row carried the agent id from the CLI's write, so
-// an agent batch harvested before this parent batch has already credited
-// it, and a merge would count those records twice. A back-fill may be run from
-// another session than the agent's (kan-1163's rows 13-15), so a file not
-// beside parentPath is looked up under every source's root.
-func (w *Watcher) creditBackfilledAgentFile(ctx context.Context, parentPath, agentID string) {
-	agentPath := filepath.Join(strings.TrimSuffix(parentPath, ".jsonl"), subagentsDirName, "agent-"+agentID+".jsonl")
-	if IsAgentTranscriptPath(parentPath) {
-		agentPath = filepath.Join(filepath.Dir(parentPath), "agent-"+agentID+".jsonl")
-	}
-	if _, err := os.Stat(agentPath); err != nil {
-		for _, source := range w.sources {
-			found, globErr := filepath.Glob(filepath.Join(source.Root, "*", "*", subagentsDirName, "agent-"+agentID+".jsonl"))
-			if globErr == nil && len(found) > 0 {
-				agentPath = found[0]
-				break
-			}
-		}
-	}
-	offset, found, err := w.sink.GetHarvestOffset(ctx, agentPath)
-	if err != nil || !found || offset == 0 {
-		return
-	}
-	windows, err := w.deps.DispatchWindowsForAgent(ctx, agentID)
-	if err != nil || len(windows) != 1 {
-		return
-	}
-	raw, err := os.ReadFile(agentPath)
-	if err != nil || int64(len(raw)) < offset {
-		return
-	}
-	id := windows[0].DispatchID
-	dd := attributeAgentFileRecords(windows, ParseAssistantRecords(raw[:offset]))[id]
-	patch, err := json.Marshal(dd.patch())
-	if err == nil {
-		err = w.deps.RestampDispatch(ctx, id, agentID, patch)
-	}
-	if err != nil {
-		w.warn("harvest: measure back-filled agent row failed, it stays as it was", "path", parentPath, "dispatch_id", id, "agent_id", agentID, "error", err)
-	}
 }
 
 // carriedMessage is the message a path's previous committed read ended
