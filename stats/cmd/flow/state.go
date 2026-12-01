@@ -129,10 +129,11 @@ func storeUnreachable(stderr io.Writer, err error) int {
 }
 
 // storeFailed reports a failed flowd call: an unavailable store as
-// storeUnreachable's line, any other error as `flow: <what>: <err>`; exit 1.
+// storeUnreachable's line with <what> leading its cause, any other error as
+// `flow: <what>: <err>`; exit 1.
 func storeFailed(stderr io.Writer, what string, err error) int {
 	if errors.Is(err, client.ErrUnavailable) {
-		return storeUnreachable(stderr, err)
+		return storeUnreachable(stderr, fmt.Errorf("%s: %w", what, err))
 	}
 	fmt.Fprintf(stderr, "flow: %s: %v\n", what, err)
 	return 1
