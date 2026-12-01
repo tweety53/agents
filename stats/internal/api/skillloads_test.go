@@ -17,13 +17,7 @@ import (
 
 // skillLoadFake is the SkillLoadStore the routes' tests wire through api.WithSkillLoads.
 type skillLoadFake struct {
-	path, session string
-	from, to      time.Time
-}
-
-func (f *skillLoadFake) RecordSkillLoad(_ context.Context, path, sessionID string, _ time.Time) error {
-	f.path, f.session = path, sessionID
-	return nil
+	from, to time.Time
 }
 
 func (f *skillLoadFake) SkillLoadCounts(_ context.Context, from, to time.Time) ([]store.SkillLoadCount, error) {
@@ -31,8 +25,8 @@ func (f *skillLoadFake) SkillLoadCounts(_ context.Context, from, to time.Time) (
 	return []store.SkillLoadCount{{Path: "skills/flow/fix.md", Loads: 2}}, nil
 }
 
-// TestSkillLoadRoutes pins POST /api/v1/skill-loads (204, the load reaching the store; 400 on an
-// empty path) and GET /api/v1/skill-loads?from&to (the window reaching the store, its rows back).
+// TestSkillLoadRoutes pins GET /api/v1/skill-loads?from&to (the window reaching the store, its rows
+// back) and that the retired POST is gone.
 func TestSkillLoadRoutes(t *testing.T) {
 	t.Parallel()
 	f := &skillLoadFake{}
@@ -43,23 +37,17 @@ func TestSkillLoadRoutes(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	post := func(body string) int {
-		resp, err := http.Post(ts.URL+"/api/v1/skill-loads", "application/json", strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
+	resp, err := http.Post(ts.URL+"/api/v1/skill-loads", "application/json", strings.NewReader(`{"path":"skills/flow/fix.md"}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if s := post(`{"path":"skills/flow/fix.md","sessionId":"s-1"}`); s != http.StatusNoContent || f.path != "skills/flow/fix.md" || f.session != "s-1" {
-		t.Errorf("POST: status %d, store got %q %q", s, f.path, f.session)
-	}
-	if s := post(`{"path":"","sessionId":"s-1"}`); s != http.StatusBadRequest {
-		t.Errorf("POST empty path: status %d, want 400", s)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST: status %d, want 405", resp.StatusCode)
 	}
 
 	from, to := "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"
-	resp, err := http.Get(ts.URL + "/api/v1/skill-loads?" + url.Values{"from": {from}, "to": {to}}.Encode())
+	resp, err = http.Get(ts.URL + "/api/v1/skill-loads?" + url.Values{"from": {from}, "to": {to}}.Encode())
 	if err != nil {
 		t.Fatal(err)
 	}

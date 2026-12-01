@@ -1,6 +1,6 @@
-// skillloads.go serves the skill-load telemetry (0111_skill_loads.sql): POST /api/v1/skill-loads,
-// the retired flow-skill-load hook's write, and GET /api/v1/skill-loads?from&to, the per-path counts
-// `flow-guard prune-candidates` reads.
+// skillloads.go serves the skill-load telemetry (0111_skill_loads.sql): GET
+// /api/v1/skill-loads?from&to, the per-path counts `flow-guard prune-candidates` reads. Nothing
+// records loads any more; the stored ones stay readable.
 package api
 
 import (
@@ -12,10 +12,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// SkillLoadStore is the store dependency the skill-load routes need, wired through WithSkillLoads
+// SkillLoadStore is the store dependency the skill-load route needs, wired through WithSkillLoads
 // as GuardRunStore is.
 type SkillLoadStore interface {
-	RecordSkillLoad(ctx context.Context, path, sessionID string, loadedAt time.Time) error
 	SkillLoadCounts(ctx context.Context, from, to time.Time) ([]store.SkillLoadCount, error)
 }
 
@@ -29,28 +28,6 @@ func WithSkillLoads(s SkillLoadStore) Option {
 type skillLoadHandler struct {
 	store  SkillLoadStore
 	logger *slog.Logger
-}
-
-// record serves POST /api/v1/skill-loads {"path", "sessionId"}: 204, or 400 on an empty path.
-func (h *skillLoadHandler) record(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Path      string `json:"path"`
-		SessionID string `json:"sessionId"`
-	}
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if in.Path == "" {
-		writeError(w, http.StatusBadRequest, "path is required")
-		return
-	}
-	if err := h.store.RecordSkillLoad(r.Context(), in.Path, in.SessionID, time.Time{}); err != nil {
-		status, msg := mapStoreError(h.logger, "record skill load", err)
-		writeError(w, status, msg)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 type skillLoadRowDTO struct {

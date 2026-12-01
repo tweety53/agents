@@ -422,7 +422,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.Handle("GET /api/v1/stats/{view}", http.TimeoutHandler(http.HandlerFunc(sth.view), so.statsTimeout, statsTimeoutMessage))
 	mux.HandleFunc("GET /api/v1/models", sth.listModels)
 	mux.HandleFunc("GET /api/v1/stages", listStages)
-	mux.HandleFunc("PUT /api/v1/sessions/{session}/activity", sth.putSessionActivity)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}", rh.runRecord)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/cost-status", rh.costStatus)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/render/{kind}", rh.renderRecord)
@@ -482,7 +481,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	})
 	if so.skillLoads != nil {
 		slh := &skillLoadHandler{store: so.skillLoads, logger: logger}
-		mux.HandleFunc("POST /api/v1/skill-loads", slh.record)
 		mux.HandleFunc("GET /api/v1/skill-loads", slh.counts)
 	}
 	if so.runTimings != nil {
