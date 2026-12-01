@@ -97,7 +97,7 @@ flow record request begin -change <name> -n <n> -title '<one line>'
 ```
 
 A request ends `landed`, `answered` or `dropped` with `-reason`; open requests are read from
-`flow-guard check-open-requests <worktree>`, never memory. Outside a brainstorm a question with a
+flowd's `GET /api/v1/records/<project>/<change>/requests` (a row with no `outcome` is open), never memory. Outside a brainstorm a question with a
 recommended option is taken, never asked (**Auto-resolution**, `core.md`).
 
 **1. Look.** The live state behind what the operator saw — rows, page, log — then the code; never
@@ -358,8 +358,7 @@ flow record request end -change <name> -n <n> -outcome dropped -reason '<why, on
 
 `landed` runs the **Request-end guard**, below. Then the request's worktree is removed (**Request
 worktree**), the landing grant passes and the queue's head is dispatched (**3. Execute**), and a
-short report. A report may not call a list done while `flow-guard check-open-requests <worktree>`
-exits 1; it names the `OPEN` rows instead.
+short report. A report may not call a list done while a request row is open; it names the open rows instead.
 
 A request that implements a self-review finding is not ended `landed` until its executor ran `flow self-review finding-implement <id> -commit <last landed sha>` (`skills/flow-self-review/SKILL.md`).
 
@@ -435,8 +434,7 @@ as a request and the session stays open, saying so in one line. Stop:
 
 1. Every in-flight request lands, one landing grant at a time (unless the stop drops it); queued
    requests not started end `dropped` and are listed in the stop report, each with its reason.
-   `flow-guard check-open-requests <worktree>` must then exit 0 — an exit 1 lists the requests with
-   no outcome, and the stop goes no further until each is ended. Every `<name>-r<n>`
+   No request row may then be open (read as above); the stop goes no further until each is ended. Every `<name>-r<n>`
    worktree is removed with `flow-guard workspace-remove` (**Request worktree**) before the
    session worktree's cleanup (item 4); an exit 1 stops the stop there, ⛔ blocked.
 2. **Self-review**, with `-command '/flow-interactive'`.

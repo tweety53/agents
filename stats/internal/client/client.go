@@ -1093,23 +1093,6 @@ func (c *Client) EndRequest(ctx context.Context, project, change string, in reco
 	return out, nil
 }
 
-// ListRequests reads project/change's requests in n order.
-func (c *Client) ListRequests(ctx context.Context, project, change string) ([]records.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.recordsURL(project, change)+"/requests", nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	respBody, status, err := c.send(req)
-	if err != nil {
-		return nil, err
-	}
-	var out []records.Request
-	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // RecordVerifyRun records one verify run for project/change.
 func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in records.VerifyRun) (records.VerifyRun, error) {
 	var out records.VerifyRun

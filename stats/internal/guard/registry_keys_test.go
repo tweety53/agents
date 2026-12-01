@@ -14,7 +14,7 @@ import (
 var registryKeys = []string{
 	"await-detached", "await-rows", "break-and-prove", "build-slot-prompt",
 	"check-base-behind", "check-dev-stack-fresh", "check-finish-preflight", "check-fix-revert",
-	"check-guard-calls", "check-open-requests",
+	"check-guard-calls",
 	"check-panel-recorded", "check-unfinished-work", "check-verify-env", "check-visual-trigger",
 	"close-task", "compose-mockup-frames", "diff-groups", "draft-departures", "hook",
 	"implement-change", "integrate-change", "kickoff-worktree", "live-store-copy",
