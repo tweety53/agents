@@ -84,10 +84,10 @@ is down (`flow-guard check-verify-env <url>...` exit 1) is no round: start the b
 ### The round ceiling
 
 **The round ceiling bounds a loop's rounds on one item, never the run.** After each failed round,
-`flow-guard round-ceiling <worktree> <failed rounds>` prints `NEXT: retry`, `NEXT: rethink` (the
-escalation above) or `NEXT: defer`, once the count reaches the project's `## fix round ceiling`
-(6 when absent). `NEXT: defer` takes the item out of its loop and the run continues; the item is one
-narrative line and one `**Decisions:**` bullet:
+the loop counts its failed rounds on the item: fewer than three, retry on the loop's own fixer; three
+or more, rethink (the escalation above); once the count reaches the first non-blank line of the
+project's `## fix round ceiling` (a positive integer, 6 when absent), defer. A deferral takes the item
+out of its loop and the run continues; the item is one narrative line and one `**Decisions:**` bullet:
 
 ```text
 Deferred at the round ceiling: <the item> — <n> failed rounds; approaches tried: <each>; reports: <paths>

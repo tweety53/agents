@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -48,14 +47,6 @@ import (
 // carries no pair — its implementer takes the pair judge's — so one the answer names, or one a kept
 // decision holds, is dropped from the written decision.
 //
-// The full mode also derives <worktree>/.superpowers/sdd/confidence.json from
-// the report (KAN-1130): `{"score": <n>, "gaps": [...]}`, the score of the
-// `CONFIDENCE: <n>%` line (1-100) under the report's `### Execution
-// confidence` heading and every non-blank line after it up to the next
-// heading or the report's last line, verbatim. A report with no such line
-// removes a confidence.json an earlier check left. -decide-only neither
-// writes nor removes it.
-//
 // Every written decision is paired with <worktree>/.superpowers/sdd/plan-check-shape.json, the
 // plan's shape (pcShape): each task's id, size, repository, After: set and Files: entries. A
 // -decide-only run whose <out-decision.json> exists and whose plan has that same shape makes no
@@ -67,22 +58,20 @@ import (
 //
 // A report whose last line is no PLAN-CHECK-* line is not accepted at first: the judge is asked once
 // more with the terminal line named (pcNoTerminal); a report still lacking it is closed from its body
-// (pcDerive: `PLAN-CHECK-FINDINGS <n>` from its finding lines, `PLAN-CHECK-CLEAN` from a confidence
-// score alone).
+// (pcDerive: `PLAN-CHECK-FINDINGS <n>` from its finding lines, `PLAN-CHECK-CLEAN` from an advisory
+// line alone).
 //
 // A report holding neither a terminal line nor anything to derive one from falls back the report
-// alone, to `PLAN-CHECK-NOT-RUN` and the words `no confidence estimate exists`, stdout reading
-// `PLAN-CHECK-NOT-RUN — no confidence estimate`. The decision has no fallback: one failing its
+// alone, to `PLAN-CHECK-NOT-RUN`. The decision has no fallback: one failing its
 // checks, a failed call (no decider pair, the command missing or failing, the deadline) or a missing
 // separator is retried within those two calls and then BLOCKS — exit 1, one stderr line naming the cause, reason
 // decision-unusable, nothing written — since a run on a made-up decision is an unplanned run.
 // Otherwise stdout is one line, `plan-check (judge): <report> · <n>
-// groups · panel <a+b> … · visual <verify>`, and in the full mode
-// ` · confidence <n>%` or ` · confidence unknown` after it.
+// groups · panel <a+b> … · visual <verify>`.
 //
 // Exit 0 on a written or kept result. Exit 1 on no usable decision. Exit 2, nothing on
 // stdout: usage (reason usage), a tasks.md that is unreadable or holds no
-// task (plan-unreadable), or a decision, report, confidence or shape file that cannot be written
+// task (plan-unreadable), or a decision, report or shape file that cannot be written
 // (cannot-write-result).
 //
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
@@ -95,9 +84,8 @@ const (
 
 var (
 	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
-	pcConfidence = regexp.MustCompile(`(?m)^CONFIDENCE: ([0-9]{1,3})%[ \t]*$`)
 	pcLastLine   = regexp.MustCompile(`^(PLAN-CHECK-CLEAN|PLAN-CHECK-FINDINGS [0-9]+)$`)
-	pcNotRunText = "plan check not run: the model answer could not be used — no confidence estimate exists\nPLAN-CHECK-NOT-RUN\n"
+	pcNotRunText = "plan check not run: the model answer could not be used\nPLAN-CHECK-NOT-RUN\n"
 	pcFinding    = regexp.MustCompile(`(?m)^\*\*F[0-9]+\*\* \[(?:finding|blocker)\]`)
 	pcAnyFinding = regexp.MustCompile(`(?m)^\*\*F[0-9]+\*\* \[(?:finding|advisory|blocker)\]`)
 )
@@ -124,14 +112,14 @@ func pcHasTerminal(result string) bool {
 }
 
 // pcDerive closes a report from its body: the blocker and finding lines it holds make
-// `PLAN-CHECK-FINDINGS <n>`; with none, an advisory line or a CONFIDENCE line makes
+// `PLAN-CHECK-FINDINGS <n>`; with none, an advisory line makes
 // `PLAN-CHECK-CLEAN` — an advisory is never owed a fix, so it never sends the plan to triage;
 // "" for a body holding neither (nothing to derive from).
 func pcDerive(body string) string {
 	if n := len(pcFinding.FindAllString(body, -1)); n > 0 {
 		return fmt.Sprintf("PLAN-CHECK-FINDINGS %d", n)
 	}
-	if score, _ := pcConfidenceOf(body); score > 0 || pcAnyFinding.MatchString(body) {
+	if pcAnyFinding.MatchString(body) {
 		return "PLAN-CHECK-CLEAN"
 	}
 	return ""
@@ -207,7 +195,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return err
 	}
-	last, confidence := "unchanged", ""
+	last := "unchanged"
 	if !decideOnly {
 		if report == "" {
 			report = pcNotRunText
@@ -218,29 +206,6 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return 2
 		}
 		last = strings.TrimSpace(report[strings.LastIndex(strings.TrimSpace(report), "\n")+1:])
-		if last == "PLAN-CHECK-NOT-RUN" {
-			last += " — no confidence estimate"
-		}
-		confPath := filepath.Join(wt, ".superpowers", "sdd", "confidence.json")
-		var err error
-		if score, gaps := pcConfidenceOf(report); score > 0 {
-			confidence = fmt.Sprintf(" · confidence %d%%", score)
-			cb, _ := json.MarshalIndent(map[string]any{"score": score, "gaps": gaps}, "", "  ")
-			err = write(confPath, append(cb, '\n'))
-		} else {
-			confidence = " · confidence unknown"
-			if report == pcNotRunText {
-				confidence = ""
-			}
-			if err = os.Remove(confPath); os.IsNotExist(err) {
-				err = nil
-			}
-		}
-		if err != nil {
-			fmt.Fprintf(stderr, "plan-check: %v\n", err)
-			core.Reason(env, "cannot-write-result")
-			return 2
-		}
 	}
 	if err := write(out, append(b, '\n')); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
@@ -256,7 +221,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	for _, p := range d.Panel {
 		slots = append(slots, strings.Join(p.Slots, "+"))
 	}
-	fmt.Fprintf(stdout, "plan-check (%s): %s · %d groups · panel %s · visual %s%s%s\n", source, last, len(d.Groups), strings.Join(slots, " "), d.Visual.Verify, confidence, spend)
+	fmt.Fprintf(stdout, "plan-check (%s): %s · %d groups · panel %s · visual %s%s\n", source, last, len(d.Groups), strings.Join(slots, " "), d.Visual.Verify, spend)
 	return 0
 }
 
@@ -274,55 +239,6 @@ func pcShape(tasks []pdbTask, repoAt []string) []byte {
 	}
 	b, _ := json.Marshal(shape)
 	return append(b, '\n')
-}
-
-// pcConfidenceOf reads the report's `### Execution confidence` section: the
-// score of its `CONFIDENCE: <n>%` line, 1-100, and every non-blank line after
-// that one up to the next heading or the report's last line, verbatim. A
-// score of 0 means the section or a well-formed line is missing.
-func pcConfidenceOf(report string) (score int, gaps []string) {
-	gaps = []string{}
-	_, section, found := strings.Cut(report, "### Execution confidence")
-	if !found {
-		return 0, gaps
-	}
-	m := pcConfidence.FindStringSubmatchIndex(section)
-	if m == nil {
-		return 0, gaps
-	}
-	score, _ = strconv.Atoi(section[m[2]:m[3]])
-	if score < 1 || score > 100 {
-		return 0, gaps
-	}
-	for _, l := range strings.Split(section[m[1]:], "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "#") || pcLastLine.MatchString(l) {
-			break
-		}
-		if ids, ok := strings.CutPrefix(l, "Lowered by:"); ok {
-			// F<k> alone means nothing outside the report: spell each cited finding out.
-			for _, id := range strings.Split(ids, ",") {
-				id = strings.TrimSpace(id)
-				if id != "" {
-					gaps = append(gaps, "Lowered by "+id+pcFindingText(report, id))
-				}
-			}
-		} else if l != "" {
-			gaps = append(gaps, l)
-		}
-	}
-	return score, gaps
-}
-
-// pcFindingText is " — [<kind>] <where> — <what>" of the report's `**<id>** [<kind>] <where> — <what>`
-// line, "" when the report has none. The kind stays: the Confidence page groups an advisory by it.
-func pcFindingText(report, id string) string {
-	for _, l := range strings.Split(report, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(l), "**"+id+"** "); ok {
-			return " — " + rest
-		}
-	}
-	return ""
 }
 
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report

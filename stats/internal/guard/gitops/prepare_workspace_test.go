@@ -159,21 +159,14 @@ func TestPrepareWorkspace(t *testing.T) {
 				return r.rc == 2 && r.err == "prepare-workspace:  is not a directory\n" && r.out == ""
 			}},
 		}},
-		// KAN-997: a self-review or pipeline-fix loop worktree is its own change, named
-		// after its whole branch (scripts/pipeline-fix.sh), so its id derives from that
-		// name — the same output a spectre/<that name> worktree gets.
+		// The retired fix loops' branches name no change any more.
 		{"self-review", func(t *testing.T) pwResult {
-			return pwLoopRun(t, "self-review-kan-1-x")
+			repo := guardtest.ProjectRepo(t, "kan-1-x", pwPortSection("8080"))
+			guardtest.GitRun(t, repo, "checkout", "-q", "-b", "self-review-kan-1-x")
+			return pwRun(t, repo)
 		}, []check{
-			{"self-review branch derives the id from the branch", func(r pwResult) bool {
-				return r.rc == 0 && strings.Contains(r.out, "API_PORT=")
-			}},
-		}},
-		{"pipeline-fix", func(t *testing.T) pwResult {
-			return pwLoopRun(t, "pipeline-fix-kan-1-x-2")
-		}, []check{
-			{"pipeline-fix branch derives the id from the branch", func(r pwResult) bool {
-				return r.rc == 0 && strings.Contains(r.out, "API_PORT=")
+			{"a self-review-<name> branch is refused", func(r pwResult) bool {
+				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "(got 'self-review-kan-1-x')")
 			}},
 		}},
 		// A parallel executor's worktree, branch <name>-r<n>, is its own workspace:
@@ -201,7 +194,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			return pwRun(t, repo)
 		}, []check{
 			{"a detached worktree is exit 2 naming detached HEAD", func(r pwResult) bool {
-				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a spectre/<name>, self-review-<name>, pipeline-fix-<name>-<k> or <name>-r<n> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
+				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a spectre/<name> or <name>-r<n> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
 			}},
 		}},
 	}

@@ -175,25 +175,6 @@ func TestDispatchTrackerDenies(t *testing.T) {
 	}
 }
 
-// A loop dispatch goes to check-loop-dispatch with the checkout the hook answers for first.
-func TestDispatchTrackerLoopKey(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	seen := filepath.Join(dir, "seen")
-	checker := filepath.Join(dir, "checker")
-	if err := os.WriteFile(checker, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+seen+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	p := payloadJSON(t, map[string]any{"tool_name": "Agent", "cwd": dir, "tool_input": map[string]any{
-		"subagent_type": "flow-low", "model": "opus", "prompt": "Key: pipeline-fix-3-x\nRole: panel-fix\n" + pointer}})
-	if out, rc := runHook(t, "dispatch-tracker", p, map[string]string{"LOOP_DISPATCH_CHECK": checker, "FLOW_GUARD_REPO_ROOT": "/repo"}); rc != 0 || out != "" {
-		t.Fatalf("rc %d, out %q", rc, out)
-	}
-	if b, _ := os.ReadFile(seen); string(b) != "/repo\npipeline-fix-3-x\nflow-low\nopus\npanel-fix\n" {
-		t.Errorf("checker saw %q", b)
-	}
-}
-
 // trackerStore is a flowd answering one open stage run of change c1, request 2, under main's
 // project, and a `flow` on PATH logging every record call and answering `record dispatches` with
 // no rows.
@@ -259,6 +240,35 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 		" -outcome completed -agent-id a0123456789abcdef -commit " + sha + "\n"
 	if b, _ := os.ReadFile(log); string(b) != want {
 		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// The self-review pass's row is the skill's own: the hook begins and ends none for a self-review-* key,
+// even in a flow session whose change is open and on an agent type that otherwise begins a general row.
+func TestDispatchTrackerLeavesTheSelfReviewPassToItsSkill(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	vars, log := trackerStore(t, main)
+	prompt := "Key: self-review-c1-pass\n" + pointer
+	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+		"tool_input": map[string]any{"subagent_type": "general-purpose", "model": "opus", "prompt": prompt}})
+	if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+		t.Fatalf("begin: rc %d, out %q", rc, out)
+	}
+	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
+	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
+		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "findings"}}}}) + "\n"
+	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
+		"agent_transcript_path": tr})
+	if out, rc := runHook(t, "dispatch-tracker", end, vars); rc != 0 || out != "" {
+		t.Fatalf("end: rc %d, out %q", rc, out)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("flow calls %q, want none", b)
 	}
 }
 

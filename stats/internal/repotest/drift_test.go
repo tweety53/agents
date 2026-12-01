@@ -99,8 +99,8 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	}
 }
 
-// derivedRoles are the roles no skill or guard names as a literal: LoopRole (stats/internal/guard/loopdispatch.go)
-// derives each as "loop-" + its loop key's suffix family.
+// derivedRoles are the retired fix-loop roles, still rows of the policy table and of past dispatch
+// rows (stats/internal/api/rolecosts.go maps old loop keys to them), dispatched by nothing now.
 var derivedRoles = []string{"loop-fix", "loop-plan", "loop-review-1", "loop-review-r"}
 
 // TestEveryPolicyRoleHasACaller: every role of the **Allowed pairs** table

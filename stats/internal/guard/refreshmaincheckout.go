@@ -226,3 +226,36 @@ func landedCopies(git func(args ...string) *exec.Cmd, repo, ref string) []string
 }
 
 func rmcPresent(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+// restartFlowdIfStatsMoved restarts the live flowd -- `make -C <main>/stats
+// restart`, which rebuilds and reinstalls the CLI too -- when old..new in the
+// main checkout moved a stats/ path and both <main>/stats/Makefile and
+// <main>/stats/cmd/flowd exist -- the latter so another project's stats/
+// Makefile is never run. 0 nothing to do or restarted, 1 the
+// restart failed, its output relayed.
+func restartFlowdIfStatsMoved(env core.Env, main, old, new string, stdout, stderr io.Writer) int {
+	diff, _ := core.Capture(core.EnvGit(env)("-C", main, "diff", "--no-renames", "--name-only", old, new))
+	moved := false
+	for _, p := range strings.Split(diff, "\n") {
+		moved = moved || strings.HasPrefix(p, "stats/")
+	}
+	dir := main + "/stats"
+	if _, err := os.Stat(dir + "/Makefile"); !moved || err != nil {
+		return 0
+	}
+	if _, err := os.Stat(dir + "/cmd/flowd"); err != nil {
+		return 0
+	}
+	mk, ok := core.LookPath(env, "make")
+	if !ok {
+		mk = "make"
+	}
+	if rc, out := core.RunCombined(env, "", mk, "-C", dir, "restart"); rc != 0 {
+		fmt.Fprint(stderr, out)
+		fmt.Fprintf(stdout, "FLOWD-RESTART-FAILED: make -C %s restart exited %d — run it by hand\n", dir, rc)
+		core.Reason(env, "flowd-restart-failed")
+		return 1
+	}
+	fmt.Fprintf(stdout, "FLOWD-RESTARTED: %s\n", dir)
+	return 0
+}

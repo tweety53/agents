@@ -16,8 +16,8 @@ place.
 
 ## The pair judge
 
-When an agent is about to start, a small headless call, the **pair judge**, reads the task's prompt,
-and the file parts the prompt names, and picks one of the role's allowed pairs: a mechanical task gets a cheaper pair, a hard one a
+When an agent is about to start, a small headless call, the **pair judge**, reads the task's prompt
+and picks one of the role's allowed pairs: a mechanical task gets a cheaper pair, a hard one a
 stronger pair. A judge that cannot answer never blocks the run; the role's first pair is used. Every
 role with base pairs is judged except the pair judge itself.
 

@@ -24,8 +24,7 @@ flow-guard pair-judge <role> <abs-worktree>/.superpowers/sdd/pair-judge/<key>.md
 It prints `<model> <effort> <judge|fallback|single> <reason>` and saves it as `<key>.pick`, which the
 dispatch hook records. It never blocks: a judge that cannot answer prints the role's first pair
 (`fallback`); a role it does not cover (exit 2) runs on its first `base` pair from `flow policy
-get`; a role with one `base` pair needs no call. Besides the prompt it reads only the file parts the
-prompt names: `` `<abs-path>#<heading>` `` or `<abs-path>:<a>-<b>`.
+get`; a role with one `base` pair needs no call. It reads the prompt alone.
 
 **Decided pairs**: each pass-1 panel slot (`panel-<round>-<id>[-<repo>]`, role `panel-reviewer`)
 runs on its slot's `pair` from `decision.json`, with no judge call and no `-pair-pick`; every other

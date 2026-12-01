@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -31,14 +30,11 @@ import (
 //     ~/.claude/CLAUDE.md are not inherited by a dispatched agent, so the prompt must name
 //     agent-baseline.md and the sentence that carries it on verbatim. PreToolUse cannot rewrite
 //     the input, so the deny returns the exact text to add.
-//  3. A prompt with a `Key: pipeline-fix-<k>-…` or `Key: self-review-…` line is a fix loop's
-//     dispatch: `flow-guard check-loop-dispatch` records its row under the loop's change
-//     (LOOP_DISPATCH_CHECK names another checker, for this hook's tests). A failure is logged to
-//     stderr, never a deny.
-//  4. Any other dispatch in a flow session whose change is not FINISHED has its row begun with
-//     `flow record dispatch begin`, unless one is open under its key. The change, its project and
-//     /flow-interactive request are the session's latest open stage run's, else its latest's,
-//     skipping a loop's own changes; a `<change>-r<n>` worktree the prompt names is the request.
+//  3. A dispatch in a flow session whose change is not FINISHED has its row begun with
+//     `flow record dispatch begin`, unless one is open under its key or the key is the self-review
+//     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. The change, its
+//     project and /flow-interactive request are the session's latest open stage run's, else its
+//     latest's; a `<change>-r<n>` worktree the prompt names is the request.
 //     The key is dtKey's; the role the prompt's `Role:` line, else -- for a flow-* type -- the one
 //     role its Key shape names (dtKeyRoles), else explorer (Explore) or general, mapped to the row
 //     role dtRowRole gives it; the token caller.For the session and the payload's agent_id; the
@@ -50,8 +46,8 @@ import (
 // under the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
 // meta sidecar, its dispatcher's token (caller.For the session and the sidecar's parentAgentId),
 // its agent id and the last `commit: <id> <sha>` line of its final message (the payload's
-// last_assistant_message, else the transcript's). A loop or visual-verify key is ended by its own
-// tool, and a stop with no final message, or one owing the SubagentHandback its harness asked for
+// last_assistant_message, else the transcript's). A self-review or visual-verify key is ended by its
+// own tool, and a stop with no final message, or one owing the SubagentHandback its harness asked for
 // (core.OwesHandback), leaves the row open.
 //
 // Recording is best-effort: an unreachable store, a failing `flow` or an unparseable answer lets
@@ -79,13 +75,11 @@ const dtForkReason = "Dispatch blocked (fork-refused): no flow phase, and no loo
 	"session's context."
 
 var (
-	dtFlowCommand  = regexp.MustCompile(`<command-name>/flow(?:-fast|-interactive|-plan|-self-review)?</command-name>`)
-	dtFlowSkills   = []string{"flow", "flow-interactive", "flow-plan", "flow-self-review"}
-	dtLoopKey      = regexp.MustCompile(`(?m)^[ \t]*Key:[ \t]*((?:pipeline-fix-[0-9]+|self-review-\S+)-\S+)[ \t]*$`)
-	dtLoopPrefixes = []string{"pipeline-fix-", "self-review-"}
-	dtRoleLine     = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
-	dtAdHocKey     = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
-	dtPlanningKey  = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
+	dtFlowCommand = regexp.MustCompile(`<command-name>/flow(?:-fast|-interactive|-plan|-self-review)?</command-name>`)
+	dtFlowSkills  = []string{"flow", "flow-interactive", "flow-plan", "flow-self-review"}
+	dtRoleLine    = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
+	dtAdHocKey    = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
+	dtPlanningKey = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
 	// dtBeginKey is a description word begun as a key: a Key shape of the dispatch sites the skills
 	// name, or a planner's Explore/Plan agent's explore-<n>/design-<n>.
 	dtBeginKey = regexp.MustCompile(`^(?:task-\d+(?:\+\d+)*-(?:implementer|reviewer)(?:-[a-z0-9-]+)?` +
@@ -127,11 +121,7 @@ var dtKeyRoles = []struct {
 	{regexp.MustCompile(`^operator-\d+(?:-[a-z0-9][a-z0-9-]*)?$`), "operator-asked"},
 }
 
-// dtLoopTimeout bounds check-loop-dispatch, under the 300 s the hook is registered with, so the
-// hook gives up and logs what went unrecorded before the harness kills it.
-const dtLoopTimeout = 240 * time.Second
-
-func dispatchTracker(env core.Env, payload map[string]any, stdout, stderr io.Writer) {
+func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) {
 	if payload == nil {
 		return
 	}
@@ -155,37 +145,8 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, stderr io.Wri
 		_, _ = io.WriteString(stdout, hookDenyJSON(dtPointerReason))
 		return
 	}
-	if m := dtLoopKey.FindStringSubmatch(prompt); m != nil {
-		dtLoop(env, payload, in, m[1], stderr)
-		return
-	}
 	if args := dtBegin(env, payload, in); args != nil {
 		_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", args...)
-	}
-}
-
-// dtLoop hands a loop dispatch to check-loop-dispatch, logging a failure.
-func dtLoop(env core.Env, payload, in map[string]any, key string, stderr io.Writer) {
-	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	typ := strOf(in["subagent_type"])
-	if eff := strOf(in["effort"]); eff != "" && !dtFlowEffort.MatchString(typ) {
-		typ += "@" + eff // a type naming no effort carries the call's
-	}
-	role := ""
-	if r := dtRoleLine.FindStringSubmatch(strOf(in["prompt"])); r != nil {
-		role = r[1]
-	}
-	check, args := env.Getenv("LOOP_DISPATCH_CHECK"), []string{repo, key, typ, strOf(in["model"]), role}
-	if check == "" {
-		check, args = filepath.Join(repo, "scripts", "flow-guard"), append([]string{"check-loop-dispatch"}, args...)
-	}
-	cwd := strOf(payload["cwd"])
-	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
-		cwd = ""
-	}
-	out, rc, err := hookRun(env, hookBound(env, dtLoopTimeout), cwd, check, args...)
-	if err != nil || rc != 0 {
-		fmt.Fprintf(stderr, "dispatch-tracker: %s not recorded (check-loop-dispatch exit %d, %v):\n%s\n", key, rc, err, out)
 	}
 }
 
@@ -210,7 +171,7 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
 	unkeyed := strings.HasPrefix(key, "agent-") && typ != "Explore" && typ != "Plan" && role != "explorer" && role != "general"
 	session, cwd := strOf(payload["session_id"]), strOf(payload["cwd"])
-	if role == "" || key == "" || unkeyed || slices.ContainsFunc(dtLoopPrefixes, func(p string) bool { return strings.HasPrefix(key, p) }) ||
+	if role == "" || key == "" || unkeyed || strings.HasPrefix(key, "self-review-") ||
 		session == "" || cwd == "" {
 		return nil
 	}
@@ -305,7 +266,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 		key = dtKey("", meta.Description, meta.AgentType, meta.ToolUseID)
 	}
 	if key == "" || strings.TrimSpace(final) == "" || core.OwesHandback(transcript) ||
-		slices.ContainsFunc(append(dtLoopPrefixes, "visual-verify"), func(p string) bool { return strings.HasPrefix(key, p) }) {
+		strings.HasPrefix(key, "self-review-") || strings.HasPrefix(key, "visual-verify") {
 		return
 	}
 	run := dtSession(env, session)
@@ -324,8 +285,8 @@ func dtEnd(env core.Env, payload map[string]any) {
 
 type dtRun struct{ change, project, request string }
 
-// dtSession is the session's latest open stage run, else its latest, skipping a loop's own
-// changes; all "" when the store does not answer.
+// dtSession is the session's latest open stage run, else its latest; all "" when the store does
+// not answer.
 func dtSession(env core.Env, session string) dtRun {
 	if session == "" {
 		return dtRun{}
@@ -338,7 +299,7 @@ func dtSession(env core.Env, session string) dtRun {
 	var run map[string]any
 	for _, r := range list {
 		m, _ := r.(map[string]any)
-		if m == nil || err != nil || slices.ContainsFunc(dtLoopPrefixes, func(p string) bool { return strings.HasPrefix(strOf(m["changeName"]), p) }) {
+		if m == nil || err != nil {
 			continue
 		}
 		if run == nil {

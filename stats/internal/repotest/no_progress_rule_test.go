@@ -59,7 +59,7 @@ func TestNoProgressRule(t *testing.T) {
 }
 
 // TestRoundCeilingRule pins the round ceiling: defined once, in pipeline.md's
-// **Fewest operator actions**, run by `flow-guard round-ceiling`, configured
+// **Fewest operator actions**, counted by the loop itself, configured
 // by `## fix round ceiling`, cited by fix.md's fix loop, and carried as the
 // one deferred item a handoff may name.
 func TestRoundCeilingRule(t *testing.T) {
@@ -68,8 +68,8 @@ func TestRoundCeilingRule(t *testing.T) {
 	for _, want := range []string{
 		"### The round ceiling",
 		"**The round ceiling bounds a loop's rounds on one item, never the run.**",
-		"`flow-guard round-ceiling <worktree> <failed rounds>`",
-		"`NEXT: defer`",
+		"fewer than three, retry on the loop's own fixer",
+		"once the count reaches the first non-blank line of the project's `## fix round ceiling` (a positive integer, 6 when absent), defer",
 		"A deferral waives no gate",
 	} {
 		if !strings.Contains(rule, want) {

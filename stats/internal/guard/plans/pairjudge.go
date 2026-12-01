@@ -21,111 +21,33 @@ import (
 	"github.com/tweety53/agents/stats/internal/modelpolicy"
 )
 
-// flow-guard pair-judge <role> <digest-file> — pick one judged
-// dispatch's {model, effort} from its role's allowed pairs (KAN-1119).
+// flow-guard pair-judge <role> <digest-file> — pick one dispatch's {model, effort} from its role's
+// base pairs in flowd (`flow policy get`, core.PolicyTable), in row order, an unparseable pair
+// dropped; marked and opt-in pairs are never candidates.
 //
-// Prints one line, `<model> <effort> <judge|fallback|single> <reason>`, the
-// reason one line (runs of whitespace collapsed to one space). The same line
-// is saved, overwriting, beside the digest file as `<digest less its
-// extension>.pick` -- `pair-judge/<key>.md` saves `pair-judge/<key>.pick`, which
-// flow-guard hook dispatch-tracker reads as the row's -pair-pick (decision
-// pair-pick-file); a failed save is one stderr line and leaves the exit 0.
+// Prints one line, `<model> <effort> <judge|split|fallback|single> <reason>`, and saves it, overwriting,
+// beside the digest as `<digest less its extension>.pick`, the row's -pair-pick dispatch-tracker
+// reads; a failed save is one stderr line and leaves the exit 0.
 //
-// Every role with base pairs in flowd is judged, bar pair-judge itself, which is refused (exit 2).
-// A role with no base pair is refused as candidates-empty.
+//   - single: one candidate, no model call;
+//   - judge: the judge answered `PAIR: <one candidate, verbatim>` and `REASON: <one line>`;
+//   - split: half the implementer's judged opus/flow-low picks become sonnet/flow-low when the row
+//     admits it (Env.PairJudgeCoin in tests);
+//   - fallback: the first candidate, the reason naming why the judge's answer is unusable.
 //
-// The candidates (decision judge-candidates-capped) are the role's base
-// pairs, read with `flow policy get` (PolicyTable), in row order, each parsed into model and effort --
-// `opus/flow-low`, `opus/flow-planner@medium`, `sonnet/Explore@low` -- an
-// unparseable pair dropped. Which pairs a role admits is its row's alone: no
-// model or effort is filtered here. Marked and opt-in pairs are never
-// candidates.
+// The judge is headless `claude -p` (pjClaudeArgv; FLOW_PAIR_JUDGE_CMD replaces the binary) on the
+// pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
+// cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
+// (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
+// from model-policy.md under FLOW_GUARD_REPO_ROOT and the candidates, and the digest on stdin, cut at
+// 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
 //
-// The three sources:
-//   - single: one candidate, printed with the reason `the only candidate`
-//     and no model call;
-//   - judge: the judge answered `PAIR: <one candidate, verbatim>` and
-//     `REASON: <one line>`; the pick and that reason are printed;
-//   - split: the implementer role's judge pick of opus/flow-low, half the
-//     time, printed as sonnet/flow-low (reason names the swap) when the row
-//     admits it; every other pick stays as it was (Env.PairJudgeCoin in tests);
-//   - fallback: the first candidate, the reason naming the cause -- no
-//     pair-judge pair to run on, the command missing or not runnable, a
-//     non-zero exit, the deadline, an answer that is not JSON, no PAIR or REASON line, or a pick outside
-//     the candidates (decisions fallback-first-candidate,
-//     missing-judge-row-falls-back).
+// FLOW_HEADLESS_API_KEY_FILE, else ~/.config/flow/headless-api-key when it exists, names a file whose
+// key the judge child alone gets as ANTHROPIC_API_KEY ("off" disables it); it is never sent to an
+// ANTHROPIC_BASE_URL other than api.anthropic.com, and an unreadable or empty file is a fallback.
 //
-// The judge is headless `claude -p` on the pair-judge role's first base
-// pair, its system prompt a fixed template (pjPrompt) filled with the role,
-// its Does line from skills/flow-contracts/model-policy.md under
-// FLOW_GUARD_REPO_ROOT (left out when unreadable), the candidates and the
-// answer format; its stdin is the digest followed by the file parts it names
-// (pjAppendNamed, pairjudge_files.go), since the judge has no tools to read a
-// path itself. A part is a backticked `<abs-path>#<heading text>` (that
-// markdown section), an `<abs-path>:<a>-<b>` or `:<a>` (those lines), or, for
-// a tasks.md named bare, the sections of the tasks the digest names
-// (`Tasks: 7, 8 of 20`, `PASS task-7:`), each capped at 8 KB under a
-// `--- <reference> ---` header. A file named without a part, and a part it
-// lacks, are not sent. The content leaves
-// the machine, so a file is sent only when, symlinks resolved, it lies inside
-// a git working tree, is not gitignored unless under `.superpowers/` or `spectre/changes/`, is not a
-// `.env*` file, private key or key store, or file named secret, secrets or
-// credentials, and is not under ~/.claude or ~/.config; any other path, and an unreadable one, is silently
-// left out. The digest itself is never cut for a file. Measured live
-// from a Claude Code Bash call on 2026-11-15, claude 2.1.325, exit 0 in
-// 2.5 s with a PAIR and a REASON line; --output-format json spiked the same
-// day on the same version: one JSON object with `result` (the PAIR and
-// REASON text), `total_cost_usd` and `duration_ms`:
-//
-//	claude -p --model <m> --effort <e> --tools "" --setting-sources ""
-//	  --strict-mcp-config --no-session-persistence --output-format json
-//	  --system-prompt <prompt>
-//
-// Whenever the command ran, the printed reason -- the judge's, or a
-// fallback's cause -- ends with its spend, ` (judge <seconds, one
-// decimal>s, $<total_cost_usd, four decimals>)`, the cost part left out when
-// the answer carries none; an answer that is not that JSON falls back with
-// the cause `judge answer is not JSON: <stdout>` (kan-1119 self-review, F12).
-//
-// The judge runs with CLAUDE_CODE_DISABLE_AUTO_MEMORY=1: `--setting-sources ""`
-// still loads the cwd project's auto-memory index, and a judge in gymie read
-// its expired "at most opus at low effort" note into 13 of 172 group picks.
-// Measured 2026-11-17, claude in a project with a memory index: the index is
-// in context without the variable and absent with it, $0.0222 against $0.0047.
-//
-// The file defaults to ~/.config/flow/headless-api-key when that exists, so
-// the switch is the file itself: rename it to go back to the subscription;
-// FLOW_HEADLESS_API_KEY_FILE=off does the same for one environment.
-// FLOW_HEADLESS_API_KEY_FILE, when set, names a file holding an Anthropic API
-// key; the judge child alone gets it as ANTHROPIC_API_KEY, so every headless
-// call bills API credits while no other `claude` -- the session's own
-// included -- sees the key or leaves the subscription login. An unreadable or
-// empty file is the fallback's cause, never a silent run on the subscription.
-// The key is added only when the child's ANTHROPIC_BASE_URL is unset or
-// Anthropic's own API host (the parsed host, compared exactly): a session
-// pointed at another vendor runs the judge on its own credentials, and the
-// Anthropic key is never sent to that vendor.
-//
-// FLOW_PAIR_JUDGE_CMD, when set, names the command run in place of `claude`
-// (decision judge-command-seam). Bounds (decision
-// judge-timeout-60s-digest-200kb): a 60 s deadline (Env.PairJudgeTimeout in
-// tests), and a digest over 204800 bytes is cut there and followed by the
-// line `[digest truncated at 200 KB]`; under it, the named parts fill the
-// rest, each over 8192 bytes sent as its head -- cut after the last whole
-// line, or else the last whole rune -- and the line
-// `[file truncated at 8 KB]`, later parts still following; the one crossing
-// the 200 KB total is cut there and followed by the digest's line, and no
-// part after it. A digest file named `decide-group-<g>…`
-// -- one implementer group's Decide digest -- loses every line opening
-// `inputs: `: plan-class counts the whole plan there, and the judge read a
-// one-task group as the plan's 47 tasks, two repositories and migration.
-//
-// Exit 0 on the printed line, whatever the judge did. Exit 2, nothing on
-// stdout: usage (reason usage), a role outside the judged set
-// (role-not-judged), an unreadable digest (digest-unreadable), no pairs to
-// read (policy-unreadable), or no base pair to pick from (candidates-empty).
-//
-// Go, in flow-guard (stats/internal/guard/plans/pairjudge.go).
+// Exit 0 on the printed line, whatever the judge did. Exit 2, nothing printed: usage, the pair-judge
+// role itself (role-not-judged), an unreadable digest, no policy, or a role with no base pair.
 func init() {
 	core.Registry["pair-judge"] = pairJudge
 }
@@ -138,11 +60,9 @@ var (
 )
 
 const (
-	pjDigestCap     = 204800
-	pjTruncated     = "\n[digest truncated at 200 KB]\n"
-	pjFileCap       = 8192
-	pjFileTruncated = "[file truncated at 8 KB]\n"
-	pjDefaultLimit  = 60 * time.Second
+	pjDigestCap    = 204800
+	pjTruncated    = "\n[digest truncated at 200 KB]\n"
+	pjDefaultLimit = 60 * time.Second
 )
 
 // pjPrompt is the judge's system prompt: the role, its Does line, the
@@ -161,9 +81,6 @@ Answer with exactly two lines and nothing else:
 PAIR: <one candidate, verbatim>
 REASON: <one line>
 `
-
-// pjPlanInputs is plan-class's `inputs:` line, which counts the whole plan.
-var pjPlanInputs = regexp.MustCompile(`(?m)^inputs: .*\n?`)
 
 // pjCandidate is one parsed pair.
 type pjCandidate struct{ pair, model, effort string }
@@ -202,13 +119,8 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "digest-unreadable")
 		return 2
 	}
-	if strings.HasPrefix(filepath.Base(args[1]), "decide-group-") {
-		digest = pjPlanInputs.ReplaceAll(digest, nil)
-	}
 	if len(digest) > pjDigestCap {
 		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
-	} else {
-		digest = pjAppendNamed(env, args[1], digest)
 	}
 	rows, err := core.PolicyTable(env)
 	if err != nil {

@@ -51,14 +51,19 @@ hand-back, never the files it names, save where a step below says it reads one; 
 which findings are filed, and when a step runs again — stays this session's.
 Before the pass is dispatched, this session empties `<sr-dir>` of every file but `bundle.md`, so a re-run never fills an earlier run's draft. A pass already run is never run again: while the change holds a completed `self-review-<name>-pass` row (`flow record dispatches -change <name>`), this session keeps `<sr-dir>` whole, dispatches no pass and resumes at step 3 from `<sr-dir>/findings.md`.
 
-Dispatch the pass, in-run and standalone alike: key `self-review-<name>-pass`, on the `self-review-pass` row
-of **Allowed pairs** (`skills/flow-contracts/model-policy.md`), its prompt naming the bundle's path — `<bundle>`
+Dispatch the pass, in-run and standalone alike: key `self-review-<name>-pass`, on the pair
+`flow-guard pair-judge self-review-pass <the prompt's file>` picks from the `self-review-pass` row
+of **Allowed pairs** (`skills/flow-contracts/model-policy.md`) — the `<model> <effort>` below — its prompt naming the bundle's path — `<bundle>`
 standalone, `<sr-dir>/bundle.md` in-run — and `<sr-dir>`, and carrying this step's rules and READ-ONLY REVIEW. It hands back the full content of `<sr-dir>/findings.md`: every finding under an `F<n>` id, with its angle, its
 evidence, its severity, its theme, `uncategorized` when none fits (**The theme list**, `skills/flow-self-review/themes.md`, which the pass reads), whether it is in scope, and the at most three it ranks highest by impact.
 Beside that content it hands back its per-angle counts, those top ids, and whether it met a product defect. Before step 3, this session writes the returned file to its target path, byte for byte. This session keeps the filing and the
-store rows. The pass's dispatch row is opened under `<name>` by the hook;
-when the pass hands back, this session closes it, `flow record dispatch end -change <name> -key
-self-review-<name>-pass -session-token self-review-<name> -outcome completed`.
+store rows. This session opens the pass's dispatch row itself, just before the dispatch — the
+dispatch hook leaves `self-review-…` keys to it — and closes it when the pass hands back:
+
+```bash
+flow record dispatch begin -change <name> -role reviewer -policy-role self-review-pass -model <model> -effort <effort> -key self-review-<name>-pass -session-token self-review-<name>
+flow record dispatch end -change <name> -key self-review-<name>-pass -session-token self-review-<name> -outcome completed
+```
 
 **Every suspected defect is traced to a verdict before the pass returns it.** Reproduced, it is a
 finding; disproved, it is `noted`, the evidence that disproved it in its line. "Not traced",

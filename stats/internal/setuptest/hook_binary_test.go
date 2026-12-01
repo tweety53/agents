@@ -24,8 +24,7 @@ var snippetCommand = regexp.MustCompile(`"command": ("(?:[^"\\]|\\.)*")`)
 // TestHookRegistrationsRunTheBinaryDirect pins that every hook snippet setup.sh global prints
 // registers the flow-guard binary it built into ~/.claude/hooks directly — no python3 shim, no
 // bootstrap — that each such command exits 0 with no decision on a garbage payload while
-// recording its hook-runs line, that the binary answers for the checkout it was built from
-// (FLOW_GUARD_REPO_ROOT), and that a command whose binary is missing still exits 0.
+// recording its hook-runs line, and that a command whose binary is missing still exits 0.
 func TestHookRegistrationsRunTheBinaryDirect(t *testing.T) {
 	smoke.Heavy(t)
 	g := newGroup(t)
@@ -84,17 +83,6 @@ func TestHookRegistrationsRunTheBinaryDirect(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(state, "hook-runs.jsonl")); strings.Count(string(b), "\n") != len(hookNames) {
 		g.fail("every direct run records its hook-runs line", string(b))
-	}
-
-	// dispatch-tracker hands the checkout it answers for to its checker as the first argument.
-	seen := filepath.Join(g.dir, "checker-args")
-	checker := filepath.Join(g.dir, "checker")
-	g.seedFile(checker, 0o755, "#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+seen+"'\n")
-	payload, _ := json.Marshal(map[string]any{"tool_name": "Agent", "cwd": g.dir, "tool_input": map[string]any{
-		"prompt": "Key: self-review-x-y\n~/.claude/rules/agent-baseline.md verbatim\n"}})
-	run(cmds["dispatch-tracker"], payload, "LOOP_DISPATCH_CHECK="+checker, "FLOW_GUARD_REPO_ROOT=/elsewhere")
-	if b, _ := os.ReadFile(seen); strings.TrimSpace(string(b)) != fixture {
-		g.fail("the hook binary answers for the checkout it was built from", "checker saw "+string(b)+", want "+fixture)
 	}
 
 	if err := os.Remove(bin); err != nil {

@@ -8,17 +8,17 @@ import (
 	"testing"
 )
 
-// TestLoopHookTimeoutsFailClosed pins that every snippet `flow setup` prints for
-// the loop dispatch hook registers an explicit timeout, and that the hook's
-// own subprocess wait stays well under it: a harness that times a hook out
-// kills it, so the hook must give up first and log what went unrecorded.
-func TestLoopHookTimeoutsFailClosed(t *testing.T) {
+// TestDispatchHookTimeoutsFailClosed pins that every snippet `flow setup` prints for
+// the dispatch hook registers an explicit timeout, and that each of the hook's
+// own bounded waits stays well under it: a harness that times a hook out
+// kills it, so the hook must give up first.
+func TestDispatchHookTimeoutsFailClosed(t *testing.T) {
 	setup, err := os.ReadFile("../../cmd/flow/setup_hooks.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	reg := regexp.MustCompile(`"timeout": ([0-9]+)`)
-	wait := regexp.MustCompile(`(?m)^const [A-Za-z]*Timeout = ([0-9]+) \* time\.Second`)
+	wait := regexp.MustCompile(`hookBound\(env, ([0-9]+) ?\* ?time\.Second\)`)
 	for hook, src := range map[string]string{"dispatch-tracker": "dispatchtracker.go"} {
 		var regs []int
 		for _, line := range strings.Split(string(setup), "\n") {
@@ -43,14 +43,16 @@ func TestLoopHookTimeoutsFailClosed(t *testing.T) {
 		if strings.Contains(string(src), "300 * time.Second") {
 			t.Errorf("%s waits a literal 300s on a subprocess", hook)
 		}
-		m := wait.FindStringSubmatch(string(src))
-		if m == nil {
-			t.Fatalf("%s names no *Timeout constant", hook)
+		waits := wait.FindAllStringSubmatch(string(src), -1)
+		if len(waits) == 0 {
+			t.Fatalf("%s bounds no wait with hookBound", hook)
 		}
-		w, _ := strconv.Atoi(m[1])
-		for _, r := range regs {
-			if w > r*4/5 {
-				t.Errorf("%s waits %ds against a registered %ds", hook, w, r)
+		for _, m := range waits {
+			w, _ := strconv.Atoi(m[1])
+			for _, r := range regs {
+				if w > r*4/5 {
+					t.Errorf("%s waits %ds against a registered %ds", hook, w, r)
+				}
 			}
 		}
 	}

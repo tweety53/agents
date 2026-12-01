@@ -798,7 +798,6 @@ var GuardHelpers = []string{
 	"measure-visual-properties",
 	"pair-judge",
 	"parallel-groups",
-	"pipeline-fix",
 	"plan-check",
 	"prune-candidates",
 	"prepare-workspace",

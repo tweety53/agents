@@ -398,83 +398,24 @@ func TestPlanCheckAddsTheSecuritySlotOnAPathMatch(t *testing.T) {
 	}
 }
 
-const pcConfReport = "**F1** [finding] tasks.md:3 — closes with: plan — a gap\n\n### Execution confidence\n\nCONFIDENCE: 78%\nLowered by: F1\n\n" +
+const pcSecondReport = "**F1** [finding] tasks.md:3 — closes with: plan — a gap\n" +
 	"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence\n" +
 	"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried\n\nPLAN-CHECK-FINDINGS 3\n"
 
-// TestPlanCheckWritesConfidence: a well-formed CONFIDENCE line under the
-// report's Execution confidence section becomes confidence.json — the score
-// and every line after it — a `Lowered by: F<k>` line spelled out as the finding it cites, severity tag kept, the rest verbatim — and the stdout line names the number.
-func TestPlanCheckWritesConfidence(t *testing.T) {
+// TestPlanCheckReadsNoConfidence: a report's Execution confidence section is
+// report text only — no confidence.json is written and stdout names no
+// confidence; implementers file estimates with `flow confidence record`.
+func TestPlanCheckReadsNoConfidence(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
-	stub := newPJStub(t, pjJSON(pcAnswer(pcConfReport, dgpvGood), ""))
+	report := "### Execution confidence\n\nCONFIDENCE: 78%\nPLAN-CHECK-CLEAN\n"
+	stub := newPJStub(t, pjJSON(pcAnswer(report, dgpvGood), ""))
 	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
-	if r.Rc != 0 || !strings.Contains(r.Stdout, " · confidence 78%") {
-		t.Fatalf("rc=%d stdout=%q err=%q", r.Rc, r.Stdout, r.Err)
-	}
-	b, err := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "confidence.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		Score int      `json:"score"`
-		Gaps  []string `json:"gaps"`
-	}
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatalf("%v: %s", err, b)
-	}
-	want := []string{"Lowered by F1 — [finding] tasks.md:3 — closes with: plan — a gap",
-		"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence",
-		"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried"}
-	if got.Score != 78 || !slices.Equal(got.Gaps, want) {
-		t.Errorf("confidence.json = %s", b)
-	}
-}
-
-// TestPlanCheckDropsStaleConfidence: a report with no well-formed CONFIDENCE
-// line removes a confidence.json an earlier check left, says `confidence
-// unknown`, and still writes the report and exits 0.
-func TestPlanCheckDropsStaleConfidence(t *testing.T) {
-	t.Parallel()
-	for name, report := range map[string]string{
-		"no section":   pcReport,
-		"not a number": "### Execution confidence\n\nCONFIDENCE: high\nPLAN-CHECK-CLEAN\n",
-		"over 100":     "### Execution confidence\n\nCONFIDENCE: 140%\nPLAN-CHECK-CLEAN\n",
-		"zero":         "### Execution confidence\n\nCONFIDENCE: 0%\nPLAN-CHECK-CLEAN\n",
-		"no heading":   "CONFIDENCE: 80%\nPLAN-CHECK-CLEAN\n",
-	} {
-		args, wt, _ := pcFixture(t)
-		conf := filepath.Join(wt, ".superpowers", "sdd", "confidence.json")
-		guardtest.WriteFile(t, conf, `{"score":50,"gaps":[]}`)
-		stub := newPJStub(t, pjJSON(pcAnswer(report, dgpvGood), ""))
-		r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
-		if r.Rc != 0 || !strings.Contains(r.Stdout, " · confidence unknown") {
-			t.Errorf("%s: rc=%d stdout=%q err=%q", name, r.Rc, r.Stdout, r.Err)
-		}
-		if _, err := os.Stat(conf); !os.IsNotExist(err) {
-			t.Errorf("%s: stale confidence.json survived (%v)", name, err)
-		}
-		if b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")); string(b) != report {
-			t.Errorf("%s: report = %q", name, b)
-		}
-	}
-}
-
-// TestPlanCheckDecideOnlyLeavesConfidence: -decide-only neither rewrites nor
-// removes confidence.json and prints no confidence token.
-func TestPlanCheckDecideOnlyLeavesConfidence(t *testing.T) {
-	t.Parallel()
-	args, wt, _ := pcFixture(t)
-	conf := filepath.Join(wt, ".superpowers", "sdd", "confidence.json")
-	guardtest.WriteFile(t, conf, `{"score":50,"gaps":["kept"]}`)
-	stub := newPJStub(t, pjJSON(pcAnswer(pcConfReport, dgpvGood), ""))
-	r := runGuard("plan-check", append(args, "-decide-only"), pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	if r.Rc != 0 || strings.Contains(r.Stdout, "confidence") {
 		t.Fatalf("rc=%d stdout=%q err=%q", r.Rc, r.Stdout, r.Err)
 	}
-	if b, _ := os.ReadFile(conf); string(b) != `{"score":50,"gaps":["kept"]}` {
-		t.Errorf("confidence.json changed: %q", b)
+	if _, err := os.Stat(filepath.Join(wt, ".superpowers", "sdd", "confidence.json")); !os.IsNotExist(err) {
+		t.Errorf("confidence.json written (%v)", err)
 	}
 }
 
@@ -497,13 +438,13 @@ func (s pjStub) calls() string {
 func TestPlanCheckRetriesAReportWithNoTerminalLine(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
-	stub := pcSeq(t, pjJSON(pcAnswer("some prose, no terminal line\n", dgpvGood), ""), pjJSON(pcAnswer(pcConfReport, dgpvGood), ""))
+	stub := pcSeq(t, pjJSON(pcAnswer("some prose, no terminal line\n", dgpvGood), ""), pjJSON(pcAnswer(pcSecondReport, dgpvGood), ""))
 	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	if r.Rc != 0 || stub.calls() != "2" || !strings.Contains(strings.Join(stub.argv(t), " "), "must be exactly PLAN-CHECK-CLEAN or PLAN-CHECK-FINDINGS") ||
-		!strings.Contains(r.Stdout, "plan-check (judge):") || !strings.Contains(r.Stdout, " · confidence 78%") {
+		!strings.Contains(r.Stdout, "plan-check (judge):") {
 		t.Fatalf("rc=%d calls=%s stdout=%q err=%q", r.Rc, stub.calls(), r.Stdout, r.Err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")); !strings.Contains(string(b), "CONFIDENCE: 78%") {
+	if b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")); !strings.Contains(string(b), "no task checks the flag") {
 		t.Errorf("report %q is not the second answer", b)
 	}
 	// A first answer that already ends right is asked once.
@@ -528,12 +469,12 @@ func TestPlanCheckAsksTheModelAtMostTwice(t *testing.T) {
 }
 
 // TestPlanCheckDerivesTheTerminalLine: after the retry, a body that still ends in no terminal line but
-// holds finding lines or a confidence score is parsed, never discarded.
+// holds finding or advisory lines is parsed, never discarded.
 func TestPlanCheckDerivesTheTerminalLine(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ body, last, conf string }{
-		"findings":   {"**F1** [finding] tasks.md:3 — a gap\n**F2** [advisory] design.md:1 — a nit\n", "PLAN-CHECK-FINDINGS 1", " · confidence unknown"},
-		"confidence": {"### Execution confidence\n\nCONFIDENCE: 90%\n", "PLAN-CHECK-CLEAN", " · confidence 90%"},
+	for name, c := range map[string]struct{ body, last string }{
+		"findings": {"**F1** [finding] tasks.md:3 — a gap\n**F2** [advisory] design.md:1 — a nit\n", "PLAN-CHECK-FINDINGS 1"},
+		"advisory": {"**F1** [advisory] design.md:1 — a nit\n", "PLAN-CHECK-CLEAN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -542,7 +483,7 @@ func TestPlanCheckDerivesTheTerminalLine(t *testing.T) {
 			stub := pcSeq(t, bad, bad)
 			r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 			b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
-			if r.Rc != 0 || stub.calls() != "2" || !strings.HasSuffix(strings.TrimSpace(string(b)), c.last) || !strings.Contains(r.Stdout, c.last+" ") || !strings.Contains(r.Stdout, c.conf) {
+			if r.Rc != 0 || stub.calls() != "2" || !strings.HasSuffix(strings.TrimSpace(string(b)), c.last) || !strings.Contains(r.Stdout, c.last+" ") {
 				t.Fatalf("rc=%d calls=%s report=%q stdout=%q", r.Rc, stub.calls(), b, r.Stdout)
 			}
 		})
@@ -573,7 +514,7 @@ func TestPlanCheckAdvisoryIsNotAFinding(t *testing.T) {
 }
 
 // TestPlanCheckNoEstimateLine: two answers with no terminal line and nothing to derive one from give the
-// explicit `no confidence estimate` line, in the report and on stdout, never a bare not-run.
+// PLAN-CHECK-NOT-RUN, in the report and on stdout, never a clean report.
 func TestPlanCheckNoEstimateLine(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
@@ -581,8 +522,8 @@ func TestPlanCheckNoEstimateLine(t *testing.T) {
 	stub := pcSeq(t, bad, bad)
 	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
-	if r.Rc != 0 || stub.calls() != "2" || !strings.Contains(r.Stdout, "PLAN-CHECK-NOT-RUN — no confidence estimate") || strings.Contains(r.Stdout, "confidence unknown") ||
-		!strings.Contains(string(b), "no confidence estimate exists") {
+	if r.Rc != 0 || stub.calls() != "2" || !strings.Contains(r.Stdout, ": PLAN-CHECK-NOT-RUN · ") ||
+		!strings.HasSuffix(string(b), "could not be used\nPLAN-CHECK-NOT-RUN\n") {
 		t.Fatalf("rc=%d calls=%s stdout=%q report=%q", r.Rc, stub.calls(), r.Stdout, b)
 	}
 }

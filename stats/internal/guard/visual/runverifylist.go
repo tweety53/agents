@@ -250,8 +250,7 @@
 // working tree, so uncommitted edits widen it -- is left out, said on stderr.
 // Narrowed to nothing, it runs the smoke set (THE SMOKE FALLBACK). The
 // failures still group by the whole output, and a `-only` failing list runs
-// whatever its size. `flow-guard pipeline-fix verify` narrows its visual row
-// the same way (Narrowing.Narrow).
+// whatever its size.
 //
 // THE LINT STAMP (kan-1081 self-review, F1: a request ended landed with no
 // evidence its lint list ran green). A `lint` run
