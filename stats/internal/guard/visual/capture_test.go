@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
@@ -77,6 +78,13 @@ func TestVisualCaptureRunsCommandAndPairsMockups(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 24 || b.Dy() != 24 {
 		t.Errorf("pair dimensions = %dx%d, want 24x24", b.Dx(), b.Dy())
+	}
+	// Mockup (red, 10 wide) on the left, a 2px divider, the actual (blue) on the right.
+	if r, _, b, _ := img.At(0, 0).RGBA(); r>>8 != 255 || b>>8 != 0 {
+		t.Errorf("pair left pixel = r%d b%d, want the red mockup", r>>8, b>>8)
+	}
+	if r, _, b, _ := img.At(12, 0).RGBA(); r>>8 != 0 || b>>8 != 255 {
+		t.Errorf("pair right pixel = r%d b%d, want the blue capture", r>>8, b>>8)
 	}
 }
 
@@ -270,7 +278,7 @@ func TestVisualCaptureTimeoutKillsProcessGroup(t *testing.T) {
 
 | Command | Runs |
 |---|---|
-| `+"`capture`"+` | `+"`sleep 2`"+` |
+| `+"`capture`"+` | `+"`sleep 30 & wait`"+` |
 `)
 	getenv := func(k string) string {
 		if k == "FLOW_VISUAL_CAPTURE_TIMEOUT" {
@@ -279,9 +287,15 @@ func TestVisualCaptureTimeoutKillsProcessGroup(t *testing.T) {
 		return os.Getenv(k)
 	}
 	env := core.Env{Getenv: getenv, Dir: wt}
+	start := time.Now()
 	r := runGuard("visual-capture", []string{wt}, env)
 	if r.Rc != 1 || !strings.Contains(r.Err, "timed out") {
 		t.Fatalf("timeout: rc=%d err=%q, want 1 and timed out", r.Rc, r.Err)
+	}
+	// Killing only the shell leaves its `sleep 30` child holding the output
+	// pipe, so the guard would block its full 30s; the group kill returns at once.
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("timeout returned after %s: the capture's child process outlived the kill", d)
 	}
 }
 
@@ -312,6 +326,13 @@ func TestVisualCaptureErrors(t *testing.T) {
 	guardtest.WriteFile(t, filepath.Join(wtDup, ".flow", "project.md"), "## visual verification\n\n## visual verification\n")
 	if r := runGuard("visual-capture", []string{wtDup}, env); r.Rc != 2 {
 		t.Errorf("duplicate heading: rc=%d, want 2", r.Rc)
+	}
+
+	// A section missing `capture` or `screenshots` is refused before anything runs.
+	wtIncomplete := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wtIncomplete, ".flow", "project.md"), "## visual verification\n\n| Setting | Value |\n|---|---|\n| `ui paths` | `web/**` |\n")
+	if r := runGuard("visual-capture", []string{wtIncomplete}, env); r.Rc != 2 || !strings.Contains(r.Err, "must declare") {
+		t.Errorf("incomplete section: rc=%d err=%q, want 2 naming must declare", r.Rc, r.Err)
 	}
 
 	wtFail := t.TempDir()

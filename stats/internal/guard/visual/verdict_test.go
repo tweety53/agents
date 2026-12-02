@@ -94,8 +94,15 @@ func TestVisualVerdictUsage(t *testing.T) {
 	if r := runGuard("visual-verdict", nil, env); r.Rc != 2 || !strings.Contains(r.Err, "usage:") {
 		t.Errorf("no args: rc=%d err=%q, want 2 and usage", r.Rc, r.Err)
 	}
-	if r := runGuard("visual-verdict", []string{t.TempDir(), "fail"}, env); r.Rc != 2 {
-		t.Errorf("fail without screen: rc=%d, want 2", r.Rc)
+	// In a real repository, so the refusal is the usage check's and not git's.
+	repo := t.TempDir() + "/r"
+	var g guardtest.FxGit
+	g.CopyShape(repo, guardtest.RepoShape{Branch: "main", Commit: "base"})
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
+	if r := runGuard("visual-verdict", []string{repo, "fail"}, core.Env{Getenv: os.Getenv, Dir: repo}); r.Rc != 2 || !strings.Contains(r.Err, "<screen>") {
+		t.Errorf("fail without screen: rc=%d err=%q, want 2 naming <screen>", r.Rc, r.Err)
 	}
 	if r := runGuard("visual-verdict", []string{t.TempDir(), "bogus"}, env); r.Rc != 2 {
 		t.Errorf("unknown action: rc=%d, want 2", r.Rc)
