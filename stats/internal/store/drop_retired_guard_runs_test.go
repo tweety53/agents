@@ -37,7 +37,7 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	}
 
 	exec(`INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/tmp/p')`)
-	for _, g := range []string{"check-ui-task-measured", "check-frame-constants", "check-verify-env", "design-repo", "load-sets", "plan-triage", "visual-capture"} {
+	for _, g := range []string{"check-ui-task-measured", "check-frame-constants", "check-verify-env", "design-repo", "load-sets", "plan-triage"} {
 		if !slices.Contains(records.RetiredGuards, g) {
 			t.Errorf("%s is not in records.RetiredGuards", g)
 		}
@@ -51,9 +51,14 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 		VALUES ('p', 'plan-triage', '/w', 0, 'clear', 9, now(), 'plan-triage', 'opus', 'low', 0.5, 8)`)
 	before := count(`SELECT count(*) FROM archive_guard_runs`)
 
-	sql, err := os.ReadFile("migrations/0128_drop_retired_guard_runs.sql")
-	if err != nil {
-		t.Fatal(err)
+	// 0129 archives the one name RetiredGuards gained after 0128 ran.
+	var sql []byte
+	for _, f := range []string{"0128_drop_retired_guard_runs.sql", "0129_drop_retired_visual_capture_runs.sql"} {
+		b, err := os.ReadFile("migrations/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql = append(append(sql, b...), '\n')
 	}
 	exec(string(sql))
 	exec(string(sql))
@@ -81,5 +86,47 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM archive_guard_runs`) - before; n != len(records.RetiredGuards) {
 		t.Errorf("archive_guard_runs gained %d rows over two runs, want %d", n, len(records.RetiredGuards))
+	}
+}
+
+// TestMigration0129ArchivesVisualCaptureRuns pins 0129: a visual-capture
+// guard_runs row moves to archive_guard_runs once over two runs, and a live
+// guard's row stays in guard_runs.
+func TestMigration0129ArchivesVisualCaptureRuns(t *testing.T) {
+	t.Parallel()
+	_, pool := newRecordStore(t)
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("exec %q: %v", sql, err)
+		}
+	}
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return n
+	}
+	exec(`INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/tmp/p')`)
+	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at)
+		VALUES ('p', 'visual-capture', '/w', 1, 'fired', 7, now()), ('p', 'run-verify-list', '/w', 0, 'clear', 7, now())`)
+	before := count(`SELECT count(*) FROM archive_guard_runs`)
+	sql, err := os.ReadFile("migrations/0129_drop_retired_visual_capture_runs.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(sql))
+	exec(string(sql))
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'visual-capture'`); n != 0 {
+		t.Errorf("guard_runs still holds %d visual-capture rows", n)
+	}
+	if n := count(`SELECT count(*) FROM archive_guard_runs WHERE guard = 'visual-capture'`); n != 1 || count(`SELECT count(*) FROM archive_guard_runs`)-before != 1 {
+		t.Errorf("archive_guard_runs holds %d visual-capture rows, want 1 archived once", n)
+	}
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'run-verify-list'`); n != 1 {
+		t.Errorf("guard_runs holds %d live-guard rows, want 1", n)
 	}
 }
