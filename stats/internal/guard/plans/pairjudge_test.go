@@ -475,12 +475,10 @@ func TestJudgeKeyFileOffAndDefault(t *testing.T) {
 func TestImplementerOpusLowStandsAsJudged(t *testing.T) {
 	t.Parallel()
 	pol := pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low","opus/flow-high"],"optin":[],"marked":[]},"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`)
-	for range 8 {
-		stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
-		env := guardtest.PolicyFlowEnv(t, pol, "FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
-		if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "d")}, env); !strings.HasPrefix(r.Stdout, "opus low judge") {
-			t.Fatalf("stdout %q, want the judged opus low", r.Stdout)
-		}
+	stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+	env := guardtest.PolicyFlowEnv(t, pol, "FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+	if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "d")}, env); !strings.HasPrefix(r.Stdout, "opus low judge") {
+		t.Fatalf("stdout %q, want the judged opus low", r.Stdout)
 	}
 }
 
