@@ -729,8 +729,8 @@ type GuardRun struct {
 	Outcome    string `json:"outcome"`
 	DurationMS int    `json:"durationMs"`
 	// WaitMS is the part of DurationMS the guard spent waiting rather than
-	// working -- a heavy slot's acquisition, await-rows blocked between
-	// reads (0112_guard_run_wait.sql); 0 from a binary that predates it.
+	// working -- a heavy slot's acquisition (0112_guard_run_wait.sql); 0
+	// from a binary that predates it.
 	WaitMS int `json:"waitMs,omitempty"`
 	// BootstrapMS is the time scripts/flow-guard took before the guard's
 	// dispatch -- hashing, any build, the exec (0113_guard_run_bootstrap.sql);

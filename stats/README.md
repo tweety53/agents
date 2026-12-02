@@ -195,7 +195,7 @@ that migration were never stored. The stats SPA's
 ordered by their latest stage run) spent wall-clock time, from rows already recorded: ended
 `stage_runs` by stage key, ended `dispatches` by role and by `dispatch_class(role)`, `guard_runs` by
 guard (claimed by worktree as the per-run page claims them) — a run's work, `duration_ms` less
-`wait_ms` (the time it spent on a heavy slot, migration
+`wait_ms` (the time it spent waiting for a heavy slot, migration
 `0112_guard_run_wait.sql`), the wait ranked apart under `guard-wait` and the `scripts/flow-guard`
 bootstrap before the run (`bootstrap_ms`, `0113_guard_run_bootstrap.sql`, from the
 `$EPOCHREALTIME` stamp it exports as `FLOW_GUARD_START`) under `guard-bootstrap` —, `hook_runs` by

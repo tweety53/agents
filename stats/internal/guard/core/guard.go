@@ -60,8 +60,7 @@ type Reasons struct {
 }
 
 // Wait returns the time the run spent waiting rather than working -- a
-// heavy slot's acquisition -- which
-// flow-guard posts as the run's wait_ms.
+// heavy slot's acquisition -- which flow-guard posts as the run's wait_ms.
 func (r *Reasons) Wait() time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
