@@ -16,13 +16,13 @@ var registryKeys = []string{
 	"check-base-behind", "check-dev-stack-fresh",
 	"check-visual-trigger",
 	"close-task", "hook",
-	"implement-change", "integrate-change", "kickoff-worktree",
+	"integrate-change", "kickoff-worktree",
 	"pair-judge",
 	"plan-check", "prepare-workspace", "project-get",
 	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
-	"throwaway-worktree", "verify-change", "visual-verdict",
+	"throwaway-worktree", "visual-verdict",
 	"workspace", "workspace-remove", "write-panel-diff",
 }
 

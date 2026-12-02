@@ -155,8 +155,8 @@ type ic struct {
 // `-reason "STOP: <kind>"`; 2 usage or the state record cannot be read.
 //
 // Every guard below runs in process (core.Nested), recorded as its own guard
-// run, save project-get, prepare-workspace under verify-change and
-// run-verify-list, which run as flow-guard children (RunSibling). The process moves to `/` once its arguments are resolved, so it never
+// run, save project-get and run-verify-list, which run as flow-guard
+// children (RunSibling). The process moves to `/` once its arguments are resolved, so it never
 // holds a worktree it removes; every sub-guard runs in `/` too.
 func integrateChange(args []string, env core.Env, stdout, stderr io.Writer) int {
 	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "integrate-change", stopOutcome: "stopped",
@@ -363,18 +363,8 @@ func (c *ic) sibling(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// run calls guard in process (core.Nested: its own guard run, its reasons
-// never the driver's): its stdout relayed, c.rc its exit code. Its
-// stderr goes straight through.
-func (c *ic) run(guard string, args ...string) {
-	env := c.env
-	env.Dir = "/"
-	var b bytes.Buffer
-	c.rc = core.Nested(guard, args, env, &b, c.stderr)
-	c.relay(b.String())
-}
-
-// call calls guard in process, in `/`: its stdout, trailing newlines
+// call calls guard in process (core.Nested: its own guard run, its reasons
+// never the driver's), in `/`: its stdout, trailing newlines
 // stripped, and its exit code; its stderr goes straight through.
 func (c *ic) call(guard string, args ...string) (string, int) {
 	env := c.env

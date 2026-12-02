@@ -8,8 +8,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// TestSubGuardReasonsStayOffTheDriversRun: a guard integrate-change,
-// implement-change or verify-change calls in process answers the driver; its
+// TestSubGuardReasonsStayOffTheDriversRun: a guard integrate-change calls in
+// process answers the driver; its
 // non-zero exit's reason id is never recorded on the driver's run, and the
 // driver hands it to env.Nest, which records it as its own run.
 func TestSubGuardReasonsStayOffTheDriversRun(t *testing.T) {
@@ -31,14 +31,13 @@ func TestSubGuardReasonsStayOffTheDriversRun(t *testing.T) {
 			}
 		}
 		c := &ic{env: env, stdout: io.Discard, stderr: io.Discard}
-		c.run(probe)
 		c.call(probe)
 		c.runIn(core.Registry[probe])
 		if ids := driver.IDs(); len(ids) != 0 {
 			t.Errorf("nest=%v: the driver's run recorded the sub-guard's reasons %v", nest, ids)
 		}
-		if nest && !slices.Equal(nested, []string{probe, probe}) {
-			t.Errorf("nest=%v: run and call nested %v, want each recorded as its own run", nest, nested)
+		if nest && !slices.Equal(nested, []string{probe}) {
+			t.Errorf("nest=%v: call nested %v, want each recorded as its own run", nest, nested)
 		}
 	}
 }

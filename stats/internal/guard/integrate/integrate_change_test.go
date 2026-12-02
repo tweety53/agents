@@ -301,11 +301,7 @@ func icServe(t *testing.T, tmp string) {
 		Dir:       "/",
 	}
 	var out, errOut bytes.Buffer
-	guard := vars["IC_GUARD"] // a case driving another phase driver names it
-	if guard == "" {
-		guard = "integrate-change"
-	}
-	rc := core.Registry[guard](args, env, &out, &errOut)
+	rc := core.Registry["integrate-change"](args, env, &out, &errOut)
 	for name, b := range map[string][]byte{"sut.out": out.Bytes(), "sut.err": errOut.Bytes(), "sut.rc": []byte(strconv.Itoa(rc))} {
 		if err := os.WriteFile(tmp+"/"+name, b, 0o644); err != nil {
 			t.Fatal(err)

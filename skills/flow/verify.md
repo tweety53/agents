@@ -7,34 +7,38 @@ write `IN_PROGRESS`**. Every "you" is the parent (**The parent orchestrates dire
 
 ## Verify
 
-**Run the driver, then follow its closing line** — one Bash call, `<model>` and `<effort>` the
-parent's own session pair:
+**Begin the stage, prepare each worktree, then run both lists per worktree:**
 
 ```bash
-flow-guard verify-change <main-checkout> <name> --model <model> --effort <effort> \
-  [--key <key>] [--cache-index-claimed]
+flow stage begin -C <main-checkout> -command /flow -stage flow.verify <name>
+flow-guard prepare-workspace <worktree>                 # per worktree of the resolved set
+flow-guard check-base-behind <worktree> [<worktree>…]   # the run's first verify only; exit 1: flow-guard sync-base-behind <worktree> [<worktree>…]
+flow-guard run-verify-list <worktree> lint <name> <key> <session-token> <model> <effort> [<canonical-worktree>] &
+flow-guard run-verify-list <worktree> test <name> <key> <session-token> <model> <effort> [<canonical-worktree>] &
+wait
+flow record render -C <main-checkout> -change <name> -kind ledger -repo <canonical-worktree>
 ```
 
-Its header (`stats/internal/guard/integrate/verifychange.go`) is canonical for every step it runs —
-the `flow.verify` `begin` mark, the resolved worktree set, `flow-guard prepare-workspace` per
-worktree, the base check, both groups of **Inline verify** per worktree under **Recording**'s keys,
-the ledger render — and for its closing lines:
+The set is **Resolving a change's worktrees** (`skills/flow-contracts/core.md`) less every path no
+longer on disk — empty: report it and stop. `<model>` and `<effort>` are the parent's own session
+pair; `<canonical-worktree>` is passed for every worktree but the canonical one.
 
-- `NEXT: auto-detect <worktree> <list>` — run that list's auto-detected commands by hand.
-- `NEXT: live-check` — **Live check**. `NEXT: visual-verification` — **Visual verification**.
-- `STOP: no-worktrees` — report the empty set (**Resolving a change's worktrees**,
-  `skills/flow-contracts/core.md`) and stop.
-- `STOP: prepare-workspace` — relay its lines verbatim and stop before `## lint` and `## test`,
-  writing no change record (exit 1 the dropped row, exit 2 cannot answer).
-- `STOP: cache-index` — claim an index per **The cache index**
-  (`skills/flow-contracts/workspace.md`), then re-run the driver with `--cache-index-claimed`.
-- `STOP: base-sync` — **Base conflict** (`skills/flow/implement.md`); `BASE-BEHIND-UNKNOWN:` is
-  named in the handoff and the run continues.
-- `MISSING: ledger — no rows for <name>` — this run recorded no dispatch; report it plainly. Any
-  other `MISSING: <kind>` is reported and the run proceeds; an `⛔ flow: flowd unreachable` line
-  stops the run.
+- `prepare-workspace` non-zero — relay its lines verbatim and stop before `## lint` and `## test`,
+  writing no change record (exit 1 the dropped row, exit 2 cannot answer). Its stderr naming a
+  `(cache index)` row — claim an index per **The cache index**
+  (`skills/flow-contracts/workspace.md`) before any list runs.
+- `sync-base-behind` non-zero — **Base conflict** (`skills/flow/implement.md`);
+  `check-base-behind`'s exit 2 is named in the handoff and the run continues.
+- A list's exit 3 (no list declared) — run that list's auto-detected commands by hand. Any other
+  non-zero exit — **A failing command**, after every worktree ran; `flow.verify` stays open and
+  **The fix loop** step 1 closes it.
+- `MISSING: ledger — no rows for <name>` from the render — this run recorded no dispatch; report it
+  plainly. Any other `MISSING: <kind>` is reported and the run proceeds; an `⛔ flow: flowd
+  unreachable` line stops the run.
+- Then **Live check** when the canonical `design.md`'s live check names something to exercise, and
+  **Visual verification** always.
 
-`--key` is omitted on the run's first verify and is a re-run's key (**Recording**) otherwise.
+`<key>` is `verify` on the run's first verify and a re-run's key (**Recording**) otherwise.
 **When `flow-guard` is missing on `PATH`**, stop with one message naming `setup.sh global`; never a
 hand substitute. This step never calls the project's `create` command. **After the panel closes,
 the parent edits no source outside the fix loop** (**The fix loop**); any other source change makes every slot's
@@ -43,18 +47,19 @@ result stale (**Close**, `skills/flow/review-panel.md`).
 ### Inline verify
 
 `flow-guard run-verify-list <worktree> lint` and `flow-guard run-verify-list <worktree> test` are the
-two groups, run at once in the driver's one Bash call; each runs its list in order without stopping
+two groups, run at once in one Bash call; each runs its list in order without stopping
 at the first failure, prints its `## Report` lines, and its header is canonical for its exit codes,
-its cache skips and THE ONE RE-RUN — never a runner built by hand. A worktree with nothing outside
-its change directory is skipped (`SKIPPED:`). On a change whose diff touches `ui paths`, the `test`
+its cache skips and THE ONE RE-RUN — never a runner built by hand. In a set of more than one, a
+worktree whose `git diff --name-only <merge base>..HEAD` names nothing outside its own change
+directory is skipped. On a change whose diff touches `ui paths`, the `test`
 group ends with the project's `## visual verification` `verify` row on the specs its `specs` row
 maps (`--grep @smoke` when none), unless decision.json records the visual verify skipped. **Nothing
 runs these later** — integrate has no verification gate — so a non-zero exit blocks this handoff.
 Both lists already ran green before the panel (**The parent runs the lint and test lists**,
 `skills/flow/implement.md`); `run-verify-list` stamps each green list's HEAD on a clean tree
-(`flow-lint-green`, `flow-test-green` in the git dir), and the driver skips a list whose stamp
-names the current HEAD, so this run covers only what the panel's fixes changed.
-While a stack is up for this run, the driver starts only after `flow-guard check-dev-stack-fresh
+(`flow-lint-green`, `flow-test-green` in the git dir), and skips a list whose stamp names the
+current HEAD (THE GREEN SKIP), so this run covers only what the panel's fixes changed.
+While a stack is up for this run, the lists start only after `flow-guard check-dev-stack-fresh
 <worktree>` exits 0 or 2; exit 1 restarts the stack (`## stop`, then `## run`) first.
 
 The parent shows the `## Report` as this stage's output:

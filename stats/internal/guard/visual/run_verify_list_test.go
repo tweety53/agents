@@ -847,7 +847,8 @@ func TestProjectTestListRunsGoSuitesOnACoreShare(t *testing.T) {
 // `lint` list that exits 0 on a tree clean before and after it writes HEAD to
 // the worktree's `flow-lint-green`, the evidence a landed request end reads;
 // a failing or dirty run writes nothing. A `test` list does the same into
-// `flow-test-green`, which verify-change reads to skip a list already green.
+// `flow-test-green`. A list whose stamp names HEAD on a clean tree is skipped;
+// an older stamp or a dirty tree runs it.
 func TestRunVerifyListStampsGreen(t *testing.T) {
 	t.Parallel()
 	for _, list := range []string{"lint", "test"} {
@@ -916,6 +917,23 @@ func stampsGreen(t *testing.T, list string) {
 		rc, out := lint(wt)
 		if _, ok := stamp(f); rc != 0 || ok {
 			t.Fatalf("exit %d, stamp written %v; want exit 0, no stamp\n%s", rc, ok, out)
+		}
+	})
+	t.Run("green at this HEAD is skipped", func(t *testing.T) {
+		wt, f := setup(t, "touch ran")
+		guardtest.WriteFile(t, f, head(t, wt)+"\n")
+		rc, out := lint(wt)
+		if _, err := os.Stat(filepath.Join(wt, "ran")); rc != 0 || err == nil || !strings.Contains(out, "skipped, green at this HEAD") {
+			t.Fatalf("exit %d, ran %v; want exit 0, the list skipped\n%s", rc, err == nil, out)
+		}
+	})
+	t.Run("green on a dirty tree is re-run", func(t *testing.T) {
+		wt, f := setup(t, "touch ran")
+		guardtest.WriteFile(t, f, head(t, wt)+"\n")
+		guardtest.WriteFile(t, filepath.Join(wt, "untracked"), "x")
+		rc, out := lint(wt)
+		if _, err := os.Stat(filepath.Join(wt, "ran")); rc != 0 || err != nil {
+			t.Fatalf("exit %d, ran %v; want the list run\n%s", rc, err == nil, out)
 		}
 	})
 	t.Run("stale", func(t *testing.T) {

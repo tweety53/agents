@@ -51,9 +51,9 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 		VALUES ('p', 'plan-triage', '/w', 0, 'clear', 9, now(), 'plan-triage', 'opus', 'low', 0.5, 8)`)
 	before := count(`SELECT count(*) FROM archive_guard_runs`)
 
-	// 0129 archives the one name RetiredGuards gained after 0128 ran.
+	// 0129 and 0130 archive the names RetiredGuards gained after 0128 ran.
 	var sql []byte
-	for _, f := range []string{"0128_drop_retired_guard_runs.sql", "0129_drop_retired_visual_capture_runs.sql"} {
+	for _, f := range []string{"0128_drop_retired_guard_runs.sql", "0129_drop_retired_visual_capture_runs.sql", "0130_drop_retired_wrapper_guard_runs.sql"} {
 		b, err := os.ReadFile("migrations/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -125,6 +125,55 @@ func TestMigration0129ArchivesVisualCaptureRuns(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM archive_guard_runs WHERE guard = 'visual-capture'`); n != 1 || count(`SELECT count(*) FROM archive_guard_runs`)-before != 1 {
 		t.Errorf("archive_guard_runs holds %d visual-capture rows, want 1 archived once", n)
+	}
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'run-verify-list'`); n != 1 {
+		t.Errorf("guard_runs holds %d live-guard rows, want 1", n)
+	}
+}
+
+// TestMigration0130ArchivesWrapperGuardRuns pins 0130: a run of each guard it
+// names moves to archive_guard_runs once over two runs, a headless row of one
+// stays, and a live guard's row stays in guard_runs.
+func TestMigration0130ArchivesWrapperGuardRuns(t *testing.T) {
+	t.Parallel()
+	_, pool := newRecordStore(t)
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("exec %q: %v", sql, err)
+		}
+	}
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return n
+	}
+	retired := "('pre-existing-failure', 'implement-change', 'verify-change')"
+	exec(`INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/tmp/p')`)
+	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at)
+		SELECT 'p', g, '/w', 1, 'fired', 7, now() FROM unnest(ARRAY['pre-existing-failure', 'implement-change', 'verify-change', 'run-verify-list']) AS g`)
+	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at,
+		headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms)
+		VALUES ('p', 'verify-change', '/w', 0, 'clear', 9, now(), 'r', 'opus', 'low', 0.5, 8)`)
+	before := count(`SELECT count(*) FROM archive_guard_runs`)
+	sql, err := os.ReadFile("migrations/0130_drop_retired_wrapper_guard_runs.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(sql))
+	exec(string(sql))
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard IN ` + retired + ` AND headless_role IS NULL`); n != 0 {
+		t.Errorf("guard_runs still holds %d retired rows", n)
+	}
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'verify-change'`); n != 1 {
+		t.Errorf("guard_runs holds %d headless verify-change rows, want 1", n)
+	}
+	if n := count(`SELECT count(*) FROM archive_guard_runs`) - before; n != 3 {
+		t.Errorf("archive_guard_runs gained %d rows over two runs, want 3", n)
 	}
 	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'run-verify-list'`); n != 1 {
 		t.Errorf("guard_runs holds %d live-guard rows, want 1", n)

@@ -52,10 +52,14 @@
 // was refused or could not be scoped, is `failing: `<row>` — visual`. No command is re-run: a flaky test is fixed at
 // its source.
 //
-// THE LINT STAMP. A `lint` run exiting 0 on a tree clean before and after it
-// writes HEAD to `git rev-parse --git-path flow-lint-green`; `flow record request
-// end -outcome landed` and `flow interactive land` refuse a commit it does not
-// hold.
+// THE LINT STAMP. A `lint` or `test` run exiting 0 on a tree clean before and
+// after it writes HEAD to `git rev-parse --git-path flow-<list>-green`; `flow
+// record request end -outcome landed` and `flow interactive land` refuse a
+// commit the lint stamp does not hold.
+//
+// THE GREEN SKIP. Outside -full, a `lint` or `test` list whose stamp names
+// HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD` and
+// exits 0, running and recording nothing: a re-run would prove nothing new.
 //
 // THE HEAVY SLOT. A `test` or `visual` list first waits for one of flowd's
 // heavy-run slots (core.HeavySlot) and runs nothing when none frees.
@@ -392,6 +396,12 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		core.Reason(env, "usage")
 		return 2
+	}
+	// THE GREEN SKIP: before the heavy slot and the row's begin, so a skipped
+	// list waits for nothing and records nothing.
+	if !full && (args[1] == "lint" || args[1] == "test") && rvlGreen(env, abs(args[0]), args[1]) {
+		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", args[1])
+		return 0
 	}
 	// THE HEAVY SLOT: before the row's begin, so a refused run records none.
 	if args[1] != "lint" {
@@ -919,4 +929,25 @@ func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string,
 func rvlStdoutOnly(specs, outDir string) string {
 	q := "'" + strings.ReplaceAll(filepath.Join(outDir, "specs.stderr"), "'", `'\''`) + "'"
 	return "{ " + specs + "\n} 2>" + q
+}
+
+// rvlGreen reports whether list's `flow-<list>-green` stamp in wt names the
+// worktree's current HEAD on a clean tree.
+func rvlGreen(env core.Env, wt, list string) bool {
+	git := func(args ...string) (string, bool) {
+		return core.Capture(core.EnvGit(env)(append([]string{"-C", wt}, args...)...))
+	}
+	h, ok := git("rev-parse", "-q", "--verify", "HEAD")
+	if !ok || h == "" {
+		return false
+	}
+	if st, ok := git("status", "--porcelain", "--untracked-files=all"); !ok || st != "" {
+		return false
+	}
+	g, ok := git("rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green")
+	if !ok || g == "" {
+		return false
+	}
+	b, _ := os.ReadFile(g)
+	return strings.TrimSpace(string(b)) == h
 }

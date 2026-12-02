@@ -10,7 +10,7 @@ superpowers:verification-before-completion before claiming done. **Never** invok
 
 | Step | Action | Next |
 |---|---|---|
-| 1 | `flow-guard implement-change prepare` (**1. Load context and validate the plan**) | `NEXT: execute` → 2; `NEXT: review-panel` → `skills/flow/review-panel.md`; `STOP:` → its handoff |
+| 1 | Begin `flow.implement`, validate, check the base, count the tasks (**1. Load context and validate the plan**) | tasks left → 2; every task checked → `skills/flow/review-panel.md`; a stop → its handoff |
 | 2 | Resume and record the worktrees, resolve `## apps` (**2. Isolate the workspace**) | 3 |
 | 3 | Follow **The fix loop** (`verify.md`) on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
 | 4 | Launch the next group's implementer, wait for its completion notification (**4. Execute (SDD + TDD)**) | 5 |
@@ -95,16 +95,22 @@ findings.
 ## 1. Load context and validate the plan
 
 ```bash
-flow-guard implement-change prepare <main-checkout> <name>
+flow stage begin -C <main-checkout> -command /flow -stage flow.implement <name>
+(cd <canonical-worktree> && spectre validate <name>)
+flow-guard check-base-behind <worktree> [<worktree>…]   # exit 1: flow-guard sync-base-behind <worktree> [<worktree>…]
+(cd <canonical-worktree> && spectre list --json)       # this change's done and total
 ```
 
-Its header (`stats/internal/guard/integrate/implementchange.go`) is canonical for every step it
-runs — the `flow.implement` `begin` mark, the resolved worktree set, `spectre validate`, the base
-check, the workspace id, the task count — and for its `NEXT:` and `STOP:` lines. `STOP: validate`
-names findings in this change's artifacts: repair them before any code, then run it again. `no such
-change "<name>"`: stop and suggest `/flow <name>`. `STOP: no-plan`: resume at `skills/flow/plan.md`.
-`NEXT: review-panel` (every task checked) continues into `skills/flow/review-panel.md`, then
-`skills/flow/verify.md` — never straight to integrate. `STOP: base-sync` is **Base conflict**.
+The worktree set is **Resolving a change's worktrees** (`skills/flow-contracts/core.md`), less every
+path no longer on disk; the canonical worktree is the one whose change directory holds `tasks.md` —
+none is an empty set: report it and stop. `spectre validate` exiting 1 names findings in this
+change's artifacts: repair them before any code, then validate again; `no such change "<name>"`
+(any other non-zero exit): stop and suggest `/flow <name>`. `check-base-behind` exiting 1 runs
+`sync-base-behind` over the same set, whose non-zero exit is **Base conflict**; its exit 2 is named
+in the handoff and the run continues. A change with no tasks in `spectre list --json` resumes at
+`skills/flow/plan.md`; one with every task checked ends `flow.implement` `completed` and continues
+into `skills/flow/review-panel.md`, then `skills/flow/verify.md` — never straight to integrate.
+A stop ends `flow.implement` with `flow stage end … -outcome stopped -reason "<why>"`.
 
 Read `<changeRoot>/proposal.md`, `tasks.md` and, when present, `design.md` (**A change's
 directory**, `skills/flow-contracts/core.md`). Repair a `tasks.md` below writing-plans quality with
@@ -113,14 +119,14 @@ verbatim for the reviewers.
 
 ### Base conflict
 
-**Every recorded base is compared with the branch it tracks before task 1 runs** — the driver's
+**Every recorded base is compared with the branch it tracks before task 1 runs** —
 `flow-guard check-base-behind`, and on its exit 1 `flow-guard sync-base-behind`, which merges the
 tracked branch into the base, pushes it and syncs the worktree; never a raw `git push`. A conflict
-is resolved by the run, unasked, never handed to the operator. On `STOP: base-sync` read the lines
-above it:
+is resolved by the run, unasked, never handed to the operator. On a non-zero `sync-base-behind`
+read its lines:
 
 - **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take **Conflict**
-  (`skills/flow/land.md`), then run the driver again.
+  (`skills/flow/land.md`), then run the base check again.
 - **`BASE-CONFLICT: <wt> — …`** — dispatch one agent per conflicting repository, `Role: minor-fix`,
   `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix <digest-file>`, carrying the baseline
   pointer and these steps: `git fetch origin`; add a detached worktree of `origin/<base>` named
@@ -132,10 +138,10 @@ above it:
   conflicted file with what its resolution kept. It reports `BLOCKED`, pushing nothing, only where
   both sides cannot ship, the run cannot be made green, or the push is refused — that alone stops
   the run. Then, for that worktree, `git fetch origin` and `flow-guard sync-onto-base <wt>
-  origin/<base> <git merge-base HEAD origin/<base>>`, and run the driver again.
+  origin/<base> <git merge-base HEAD origin/<base>>`, and run the base check again.
 - **Anything else** (exit 2, a refused push) — name its stderr in the handoff and stop.
 
-`BASE-BEHIND-UNKNOWN:` is named in the handoff and the run continues. The handoff names the
+`check-base-behind`'s exit 2 is named in the handoff and the run continues. The handoff names the
 conflicted files and what each resolution kept.
 
 ## 2. Isolate the workspace
@@ -173,8 +179,8 @@ canonical `link.md`'s `## Merge order` names every repository of the set, number
 repository's in `<project>/spectre/peers`, and an undeclared one stops the run.
 `kickoff-worktree --from` writes that record itself once the worktree holds `<changeRoot>`.
 
-**This worktree's workspace id is the driver's `WORKSPACE-ID:` line** (**The workspace id**,
-`skills/flow-contracts/workspace.md`).
+**This worktree's workspace id is the one `flow-guard prepare-workspace` derives from its branch**
+(**The workspace id**, `skills/flow-contracts/workspace.md`).
 
 **Cited design frames are rendered here, before the first dispatch**, on every run, a resumed or
 fix run included: rendered frames are never committed. For each worktree whose `.flow/project.md`

@@ -753,7 +753,7 @@ var RetiredGuards = []string{
 	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
 	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
 	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
-	"plan-triage", "visual-capture",
+	"plan-triage", "visual-capture", "pre-existing-failure", "implement-change", "verify-change",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
