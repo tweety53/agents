@@ -64,7 +64,7 @@ from the first round decided after it lands; a closed round is never re-decided.
 
    `PRINCIPLES` is the absolute path of `engineering-principles.md` beside this file, resolved
    from where this file was read and confirmed to exist — absent, stop and report.
-   `STANDARDS` resolves `flow-guard project-get <worktree> standards` and keeps only entries
+   `STANDARDS` resolves `flow-guard project-get <worktree> standards` and resolves relative entries against the project root (the apply worktree when one exists, else the main checkout). It keeps only entries
    that, normalized (`..`, symlinks resolved), are regular files under the project root; any other
    entry is reported by name and dropped, never read. Record which.
    The pair-judge digest, `<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md` (its
