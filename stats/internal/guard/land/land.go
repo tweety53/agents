@@ -101,3 +101,18 @@ func PushToBase(env []string, wt, base string) error {
 	}
 	return nil
 }
+
+// LintGreen is the sha wt's green `## lint` list last stamped
+// (`git rev-parse --git-path flow-lint-green`), empty when none: both
+// landings refuse, or re-lint, a HEAD it does not name.
+func LintGreen(env []string, wt string) string {
+	p, err := Git(env, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}

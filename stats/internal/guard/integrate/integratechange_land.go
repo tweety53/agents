@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/land"
@@ -107,11 +106,8 @@ func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
 // pass there is the same proof when the tree's uncommitted planning paths
 // kept run-verify-list from stamping it.
 func (c *ic) lintAtHead(w, prefix string) error {
-	head, ok := c.git("-C", w, "rev-parse", "HEAD")
-	if p, okp := c.git("-C", w, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green"); ok && okp {
-		if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) == head {
-			return nil
-		}
+	if head, ok := c.git("-C", w, "rev-parse", "HEAD"); ok && head == land.LintGreen(c.childEnv, w) {
+		return nil
 	}
 	return c.rebaseLint(w, prefix)
 }

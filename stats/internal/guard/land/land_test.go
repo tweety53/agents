@@ -112,3 +112,22 @@ func TestPushToBase(t *testing.T) {
 		t.Errorf("err = %v, want a failure that is not ErrRejected", err)
 	}
 }
+
+// TestLintGreenReadsTheWorktreesOwnStamp: a linked worktree's stamp is its
+// own git dir's, not the main checkout's.
+func TestLintGreenReadsTheWorktreesOwnStamp(t *testing.T) {
+	_, clone, linked := repo(t)
+	if got := LintGreen(nil, linked); got != "" {
+		t.Fatalf("LintGreen with no stamp = %q, want empty", got)
+	}
+	p := run(t, linked, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
+	if err := os.WriteFile(strings.TrimSpace(p), []byte("abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := LintGreen(nil, linked); got != "abc" {
+		t.Fatalf("LintGreen = %q, want abc", got)
+	}
+	if got := LintGreen(nil, clone); got != "" {
+		t.Fatalf("LintGreen of the main checkout = %q, want empty", got)
+	}
+}

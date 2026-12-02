@@ -142,8 +142,8 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	} else if first != "" {
 		return refuse("HEAD %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), commit, and land again", head, first)
 	}
-	if lintDeclared(*wt, getenv) && lintGreenAt(*wt) != head {
-		return refuse("HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint (step 4), then land again", head, lintGreenAt(*wt), *wt)
+	if green := land.LintGreen(nil, *wt); lintDeclared(*wt, getenv) && green != head {
+		return refuse("HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint (step 4), then land again", head, green, *wt)
 	}
 
 	conn := []string{"-addr", addr, "-timeout", timeout.String(), "-C", *wt, "-command", "/flow-interactive", "-stage", "flow.land", "-request", strconv.Itoa(*n)}
