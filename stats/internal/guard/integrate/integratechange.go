@@ -365,10 +365,15 @@ func (c *ic) sibling(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// run calls guard in process: OUT its stdout, relayed; RC its exit code.
-// Its stderr goes straight through.
+// run calls guard in process (core.Nested: its own guard run, its reasons
+// never the driver's): OUT its stdout, relayed; RC its exit code. Its
+// stderr goes straight through.
 func (c *ic) run(guard string, args ...string) {
-	c.runIn(core.Registry[guard], args...)
+	env := c.env
+	env.Dir = "/"
+	var b bytes.Buffer
+	c.rc = core.Nested(guard, args, env, &b, c.stderr)
+	c.relay(b.String())
 }
 
 // call calls guard in process, in `/`: its stdout, trailing newlines
@@ -377,18 +382,23 @@ func (c *ic) call(guard string, args ...string) (string, int) {
 	env := c.env
 	env.Dir = "/"
 	var b bytes.Buffer
-	rc := core.Registry[guard](args, env, &b, c.stderr)
+	rc := core.Nested(guard, args, env, &b, c.stderr)
 	return strings.TrimRight(b.String(), "\n"), rc
 }
 
-// runIn is run for a guard called in process: its stdout captured and relayed, its stderr
-// straight through, in `/` as a sibling runs.
+// runIn is run for a check no Registry key names (a folded guard): no run of
+// its own, and its answer exit records nothing on the driver's run.
 func (c *ic) runIn(fn core.Func, args ...string) {
-	env := c.env
+	env := core.QuietReasons(c.env)
 	env.Dir = "/"
 	var b bytes.Buffer
 	c.rc = fn(args, env, &b, c.stderr)
-	c.out = strings.TrimRight(b.String(), "\n")
+	c.relay(b.String())
+}
+
+// relay sets OUT to a sub-guard's stdout and prints it.
+func (c *ic) relay(out string) {
+	c.out = strings.TrimRight(out, "\n")
 	if c.out != "" {
 		fmt.Fprintln(c.stdout, c.out)
 	}

@@ -108,5 +108,29 @@ func run(args []string, reasons *core.Reasons, stdout, stderr io.Writer) int {
 		core.Reason(core.Env{Reasons: reasons}, "cannot-read-working-dir")
 		return core.CannotAnswer(args[0])
 	}
-	return fn(args[1:], core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd, Stdin: os.Stdin, Reasons: reasons, SlotGate: true, HookRuns: records.HookRunsPath(os.Getenv)}, stdout, stderr)
+	return fn(args[1:], core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd, Stdin: os.Stdin, Reasons: reasons, Nest: nester(os.Getenv), SlotGate: true, HookRuns: records.HookRunsPath(os.Getenv)}, stdout, stderr)
+}
+
+// nester is core.Env.Nest: a guard a driving guard runs in process, recorded
+// as its own run, as runAndRecord records a dispatched one.
+func nester(getenv func(string) string) func(string, []string, core.Env, io.Writer, io.Writer) int {
+	own := func(k string) string { // the bootstrap stamp is the driver's alone
+		if k == "FLOW_GUARD_START" {
+			return ""
+		}
+		return getenv(k)
+	}
+	return func(name string, args []string, env core.Env, stdout, stderr io.Writer) int {
+		start := time.Now()
+		out := &firstLine{w: stdout}
+		reasons := &core.Reasons{}
+		env.Reasons = reasons
+		code := registry[name](args, env, out, stderr)
+		wt := guardWorktree(append([]string{name}, args...), env.Dir)
+		if !gitCheckout(wt) {
+			wt = env.Dir
+		}
+		recordRun(own, wt, name, code, string(out.line), reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+		return code
+	}
 }

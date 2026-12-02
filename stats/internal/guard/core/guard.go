@@ -46,6 +46,9 @@ type Env struct {
 	// Reasons is the run's reason collector (see Reason); nil, as in every
 	// test's Env{…} literal, makes Reason a no-op.
 	Reasons *Reasons
+	// Nest runs a registered guard in process for a driving guard and
+	// records it as its own run; flow-guard's main sets it (see Nested).
+	Nest func(name string, args []string, env Env, stdout, stderr io.Writer) int
 }
 
 // Reasons collects the reason ids one guard run records: distinct ids in
@@ -134,6 +137,17 @@ func Reason(env Env, id string) {
 func QuietReasons(env Env) Env {
 	env.Reasons = nil
 	return env
+}
+
+// Nested runs the registered guard name in process for a driving guard:
+// never under the driver's reason collector, so its answer exit is not the
+// driver's refusal, and recorded as its own guard run through env.Nest when
+// flow-guard's main set it.
+func Nested(name string, args []string, env Env, stdout, stderr io.Writer) int {
+	if env.Nest != nil {
+		return env.Nest(name, args, QuietReasons(env), stdout, stderr)
+	}
+	return Registry[name](args, QuietReasons(env), stdout, stderr)
 }
 
 // Func is one guard's entry point: args exclude the guard name; the return

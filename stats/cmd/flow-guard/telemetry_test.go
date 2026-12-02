@@ -382,3 +382,30 @@ func TestRecordRunRecordsTheHeadlessCall(t *testing.T) {
 		t.Errorf("headless = %+v, want the decider call", got.Headless)
 	}
 }
+
+// TestNestedGuardRecordsItsOwnRun: a guard a driver runs in process through
+// core.Nested writes its own guard_runs row with its own reasons, and none of
+// them reach the driver's collector. Not parallel: it adds a registry entry.
+func TestNestedGuardRecordsItsOwnRun(t *testing.T) {
+	const probe = "test-nested-probe"
+	registry[probe] = func(_ []string, env core.Env, stdout, _ io.Writer) int {
+		fmt.Fprintln(stdout, "PROBE: refused")
+		core.Reason(env, "probe-refused")
+		return 1
+	}
+	t.Cleanup(func() { delete(registry, probe) })
+	dir := gitRepo(t)
+	getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_START": "1"})
+	driver := &core.Reasons{}
+	env := core.Env{Getenv: getenv, Dir: dir, Reasons: driver, Nest: nester(getenv)}
+	if code := core.Nested(probe, []string{dir}, env, io.Discard, io.Discard); code != 1 {
+		t.Fatalf("exit %d, want the probe's 1", code)
+	}
+	if ids := driver.IDs(); len(ids) != 0 {
+		t.Errorf("the driver recorded %v", ids)
+	}
+	r := lastRun(t, path)
+	if r.Guard != probe || r.ExitCode != 1 || r.Worktree != dir || !slices.Equal(r.Reasons, []string{"probe-refused"}) || r.BootstrapMS != nil {
+		t.Errorf("row = %+v, want the probe's own run, no bootstrap time", r)
+	}
+}
