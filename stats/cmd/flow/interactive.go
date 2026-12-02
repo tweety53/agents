@@ -135,10 +135,11 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	begun := false
 	l := land.Landing{Wt: *wt, Base: baseBranch, Stderr: stderr,
 		Sync: func(bool) error {
-			if err := land.Rebase(nil, *wt, baseBranch); err != nil {
+			err := land.Rebase(nil, *wt, baseBranch)
+			if errors.Is(err, land.ErrConflict) {
 				return fmt.Errorf("%v — resolve it per Conflict (skills/flow/land.md), then land again", err)
 			}
-			return nil
+			return err
 		},
 		Check: func(head string) error {
 			first, err := scratchTracked(*wt, head)

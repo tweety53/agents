@@ -253,6 +253,18 @@ func TestInteractiveLand(t *testing.T) {
 			t.Fatalf("posts = %v, want one begin and one completed end", p)
 		}
 	})
+	t.Run("unreachable origin", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		stamp(t, fx, commit(t, fx, "docs/a.md"))
+		if err := os.Rename(fx.origin, fx.origin+".gone"); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := landCall(fx)
+		if code != 1 || !strings.Contains(stderr, "git fetch origin") || strings.Contains(stderr, "Conflict") {
+			t.Errorf("exit=%d stderr=%q, want the bare fetch error, no Conflict hint", code, stderr)
+		}
+	})
 	t.Run("usage", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

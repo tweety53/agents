@@ -218,6 +218,11 @@ func Rebase(env []string, wt, base string) error {
 	if _, err := Git(env, wt, "fetch", "origin"); err != nil {
 		return err
 	}
-	_, err := Git(env, wt, "rebase", "origin/"+base)
-	return err
+	if _, err := Git(env, wt, "rebase", "origin/"+base); err != nil {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	return nil
 }
+
+// ErrConflict is a failing `git rebase` in Rebase, left in place.
+var ErrConflict = errors.New("rebase stopped")
