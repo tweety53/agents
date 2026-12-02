@@ -7,6 +7,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
+	"github.com/tweety53/agents/stats/internal/guard/land"
 )
 
 // switchBack: a clean checkout on another branch goes back to its default
@@ -157,22 +158,16 @@ func (c *ic) prepare() error {
 	_ = os.Remove(c.landStoppedFile())
 
 	ask := false
-	// Every worktree's commit range, from the merge base, for signal seven's
-	// newest code commit.
-	var ranges []string
+	// The unfinished-work gate (land.Unfinished): one that cannot tell is
+	// not OUTSTANDING but its own stop.
 	for i := range c.wt {
-		rb, _ := c.git("-C", c.wt[i], "merge-base", "HEAD", "origin/"+c.bases[i])
-		ranges = append(ranges, c.wt[i]+"="+rb)
-	}
-	// A guard that reached no verdict is not OUTSTANDING: its own stop.
-	for i := range c.wt {
-		c.run("check-unfinished-work", append([]string{c.wt[i], c.name, c.canon}, ranges...)...)
-		switch v := fmt.Sprintf("%d:%s", c.rc, c.verdict("CLEAR", "OUTSTANDING")); {
-		case strings.HasPrefix(v, "0:CLEAR:"):
-		case strings.HasPrefix(v, "0:OUTSTANDING:"):
+		reasons, err := land.Unfinished(c.env, c.wt[i], c.name, c.canon)
+		switch {
+		case err != nil:
+			return c.stop("no-verdict", fmt.Sprintf("the unfinished-work gate cannot tell for %s (%v) — report it and ask the operator", c.wt[i], err))
+		case len(reasons) > 0:
+			c.say("OUTSTANDING: " + c.wt[i] + " — " + strings.Join(reasons, "; "))
 			ask = true
-		default:
-			return c.stop("no-verdict", fmt.Sprintf("check-unfinished-work reached no verdict for %s (exit %d) — report its output and ask the operator", c.wt[i], c.rc))
 		}
 	}
 	if ask {

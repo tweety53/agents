@@ -363,8 +363,7 @@ type ChangeSummary struct {
 }
 
 // Verdict is one recorded outcome a guard reached against one worktree, at
-// one point in time -- the record `flow-guard check-unfinished-work` and any guard
-// like it leaves behind so that "this guard tripped here before" stops
+// one point in time -- the record a guard leaves behind so that "this guard tripped here before" stops
 // being a fact only memory or chat holds.
 //
 // Change is the change name on the read side (joined from `changes`, the
@@ -762,7 +761,7 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // guard-health view leaves them out at read time, as it does a helper.
 var RetiredGuards = []string{
 	"affected-specs", "await-detached", "await-rows", "build-slot-prompt", "capture-workers",
-	"check-finish-preflight", "check-fix-revert", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
+	"check-finish-preflight", "check-fix-revert", "check-unfinished-work", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
 	"compose-mockup-frames", "diff-groups", "draft-departures", "end-dispatch-row",
 	"end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties", "merge-panel-findings",
 	"parallel-groups", "pipeline-fix", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",

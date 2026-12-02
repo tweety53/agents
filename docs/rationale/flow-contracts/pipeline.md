@@ -62,7 +62,7 @@ A run blocked by its own tooling stops and reports `BLOCKED` rather than patchin
 **No third checkbox marker is added to `tasks.md`** to carry an in-progress state. A marker written
 at dispatch and resolved at completion would survive a crashed run as a permanently in-progress
 task, in a file two guards parse. A second source of completion state would be one
-`flow-guard check-unfinished-work` cannot see.
+the unfinished-work gate (`land.Unfinished`) cannot see.
 
 **The flow-task-list mod replaced the harness's task-list mechanism** (operator). The
 mod renders every dispatch as a row and the run's phase from its marks; the checklist's

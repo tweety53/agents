@@ -98,8 +98,8 @@ type ic struct {
 //	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first
 //	stops at STOP: base-mismatch when one worktree records a flowBase
 //	another resolves away from while that one's origin carries it, then
-//	the unfinished-work gate (check-unfinished-work, each worktree's
-//	range from `git merge-base HEAD origin/$BASE`), check-base-moved and
+//	the unfinished-work gate (land.Unfinished per worktree, each
+//	OUTSTANDING: line printed), check-base-moved and
 //	sync-onto-base on MOVED (then
 //	the rebased worktree's ## lint list — rebase_lint below), and the
 //	default landing route (project-get.sh). Prints per worktree its

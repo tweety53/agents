@@ -1,0 +1,106 @@
+package land
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tweety53/agents/stats/internal/guard/core"
+)
+
+// unfinishedTree writes files (path relative to a fresh worktree → body) and
+// returns the worktree and an Env answering findings with the given JSON.
+func unfinishedTree(t *testing.T, findings string, files map[string]string) (string, core.Env) {
+	t.Helper()
+	wt := t.TempDir()
+	for p, body := range files {
+		full := filepath.Join(wt, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return wt, core.Env{Getenv: func(string) string { return "" }, Dir: wt,
+		Findings: func(string) ([]byte, error) { return []byte(findings), nil }}
+}
+
+func TestUnfinished(t *testing.T) {
+	t.Parallel()
+	const plan = "spectre/changes/demo/tasks.md"
+	for _, c := range []struct {
+		name, findings string
+		files          map[string]string
+		want           []string // substrings, one per reason; nil is clear
+	}{
+		{"every task ticked, no finding", `[]`, map[string]string{plan: "- [x] 1 done\n"}, nil},
+		{"an unticked task", `[]`, map[string]string{plan: "- [x] 1\n- [ ] 2\n"}, []string{"1 unchecked plan item"}},
+		{"an indented step or a quoted box gates nothing", `[]`, map[string]string{plan: "- [x] 1\n  - [ ] step\n    - [ ] quoted\n"}, nil},
+		{"no plan is unfinished", `[]`, nil, []string{"no plan at "}},
+		{"an open Important finding", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open Critical or Important"}},
+		{"a bare withdrawn is open", `[{"severity":"critical","status":"withdrawn"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open"}},
+		{"fixed, a reasoned withdrawal and an open Minor are closed", `[{"severity":"Critical","status":"fixed"},{"severity":"Important","status":"withdrawn not a defect"},{"severity":"Minor","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, nil},
+		{"both invariants at once", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [ ] 1\n"}, []string{"unchecked", "open Critical"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			wt, env := unfinishedTree(t, c.findings, c.files)
+			got, err := Unfinished(env, wt, "demo", "")
+			if err != nil {
+				t.Fatalf("Unfinished: %v", err)
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("reasons = %q, want %d matching %q", got, len(c.want), c.want)
+			}
+			for i, w := range c.want {
+				if !strings.Contains(got[i], w) {
+					t.Errorf("reason %d = %q, want it to contain %q", i, got[i], w)
+				}
+			}
+		})
+	}
+}
+
+// TestUnfinishedSatellite: a satellite is judged on its canonical plan, and
+// one whose canonical plan cannot be reached is an error, never a verdict.
+func TestUnfinishedSatellite(t *testing.T) {
+	t.Parallel()
+	const link = "spectre/changes/demo/link.md"
+	wt, env := unfinishedTree(t, `[]`, map[string]string{link: "## Part of\n\n`peer:canon-demo`\n"})
+	if got, err := Unfinished(env, wt, "demo", ""); err == nil {
+		t.Fatalf("an unresolvable satellite answered %q, want an error", got)
+	}
+	canon, _ := unfinishedTree(t, `[]`, map[string]string{"spectre/changes/canon-demo/tasks.md": "- [ ] 1\n"})
+	got, err := Unfinished(env, wt, "demo", canon)
+	if err != nil || len(got) != 1 || !strings.Contains(got[0], canon) {
+		t.Fatalf("reasons %q, err %v; want the canonical plan's unchecked item", got, err)
+	}
+}
+
+func TestUnfinishedCannotTell(t *testing.T) {
+	t.Parallel()
+	const plan = "spectre/changes/demo/tasks.md"
+	for _, c := range []struct {
+		name, change, findings string
+		findErr                error
+	}{
+		{"a change name that is not plain", "../x", `[]`, nil},
+		{"an unreadable store", "demo", ``, errors.New("connection refused")},
+		{"findings that are not an array", "demo", `{}`, nil},
+		{"a finding with no string status", "demo", `[{"severity":"Important"}]`, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			wt, env := unfinishedTree(t, c.findings, map[string]string{plan: "- [x] 1\n"})
+			if c.findErr != nil {
+				env.Findings = func(string) ([]byte, error) { return nil, c.findErr }
+			}
+			if got, err := Unfinished(env, wt, c.change, ""); err == nil {
+				t.Fatalf("answered %q, want an error", got)
+			}
+		})
+	}
+}

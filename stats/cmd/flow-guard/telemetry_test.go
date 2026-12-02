@@ -22,40 +22,19 @@ import (
 func TestOutcomeForUsesTheGuardsOwnCannotAnswerCode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		code  int
-		first string
-		want  string
+		name string
+		code int
+		want string
 	}{
-		{"check-references", 0, "", "clear"},
-		{"check-references", 1, "", "fired"},
-		{"check-references", 2, "", "cannot-answer"},
-		{"break-and-prove", 2, "", "fired"},
-		{"break-and-prove", 4, "", "cannot-answer"},
-		// KAN-1110: check-unfinished-work exits 0 on its OUTSTANDING verdict.
-		{"check-unfinished-work", 0, "OUTSTANDING: task 3 has no implementer row", "fired"},
-		{"check-unfinished-work", 0, "CLEAR: nothing outstanding", "clear"},
-		{"check-references", 0, "OUTSTANDING: not this guard's verdict", "clear"},
+		{"check-references", 0, "clear"},
+		{"check-references", 1, "fired"},
+		{"check-references", 2, "cannot-answer"},
+		{"break-and-prove", 2, "fired"},
+		{"break-and-prove", 4, "cannot-answer"},
 	} {
-		if got := outcomeFor(tc.name, tc.code, tc.first); got != tc.want {
-			t.Errorf("outcomeFor(%q, %d, %q) = %q, want %q", tc.name, tc.code, tc.first, got, tc.want)
+		if got := outcomeFor(tc.name, tc.code); got != tc.want {
+			t.Errorf("outcomeFor(%q, %d) = %q, want %q", tc.name, tc.code, got, tc.want)
 		}
-	}
-}
-
-// TestFirstLineKeepsTheFirstLine pins the tee main.go reads the verdict
-// through: the first line, across writes, and every byte passed on.
-func TestFirstLineKeepsTheFirstLine(t *testing.T) {
-	t.Parallel()
-	var sink bytes.Buffer
-	f := &firstLine{w: &sink}
-	for _, p := range []string{"OUTST", "ANDING: x\nsecond\n", "third\n"} {
-		if _, err := f.Write([]byte(p)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if string(f.line) != "OUTSTANDING: x" || sink.String() != "OUTSTANDING: x\nsecond\nthird\n" {
-		t.Errorf("line %q, passed on %q", f.line, sink.String())
 	}
 }
 
@@ -112,8 +91,8 @@ func TestRecordRunAppendsTheRun(t *testing.T) {
 	t.Parallel()
 	dir := gitRepo(t)
 	getenv, path := stateEnv(t, nil)
-	recordRun(getenv, dir, "check-references", 1, "", nil, nil, 300*time.Millisecond, 1500*time.Millisecond)
-	recordRun(getenv, dir, "check-references", 0, "", nil, nil, 0, time.Millisecond)
+	recordRun(getenv, dir, "check-references", 1, nil, nil, 300*time.Millisecond, 1500*time.Millisecond)
+	recordRun(getenv, dir, "check-references", 0, nil, nil, 0, time.Millisecond)
 	if n := len(lines(t, path)); n != 2 {
 		t.Fatalf("%d lines, want one per run", n)
 	}
@@ -129,7 +108,7 @@ func TestRecordRunAppendsTheRun(t *testing.T) {
 func TestRecordRunHonoursTheOptOut(t *testing.T) {
 	t.Parallel()
 	getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_TELEMETRY": "off"})
-	recordRun(getenv, gitRepo(t), "check-references", 0, "", nil, nil, 0, time.Millisecond)
+	recordRun(getenv, gitRepo(t), "check-references", 0, nil, nil, 0, time.Millisecond)
 	if ls := lines(t, path); ls != nil {
 		t.Fatalf("FLOW_GUARD_TELEMETRY=off still appended %q", ls)
 	}
@@ -146,7 +125,7 @@ func TestRecordRunNeverFailsTheGuard(t *testing.T) {
 		}
 		return ""
 	}
-	recordRun(getenv, gitRepo(t), name, 3, "x", []string{"r"}, nil, 0, time.Millisecond)
+	recordRun(getenv, gitRepo(t), name, 3, []string{"r"}, nil, 0, time.Millisecond)
 }
 
 // TestRunAndRecordSpawnsNothingOnExit: recording a run starts no git and
@@ -201,28 +180,8 @@ func TestDispatchedOnlyNamesRegisteredGuards(t *testing.T) {
 	if _, ok := dispatched([]string{"no-such-guard"}); ok {
 		t.Error("an unknown guard dispatched")
 	}
-	if name, ok := dispatched([]string{"check-unfinished-work", "x"}); !ok || name != "check-unfinished-work" {
+	if name, ok := dispatched([]string{"close-task", "x"}); !ok || name != "close-task" {
 		t.Errorf("dispatched = %q, %v", name, ok)
-	}
-}
-
-// TestRunAndRecordPassesTheFirstLine pins KAN-1110: the first line a guard
-// prints reaches recordRun, so check-unfinished-work's exit-0 OUTSTANDING
-// verdict is recorded fired. Not parallel: it swaps a registry entry.
-func TestRunAndRecordPassesTheFirstLine(t *testing.T) {
-	dir := gitRepo(t)
-	const name = "check-unfinished-work"
-	orig := registry[name]
-	registry[name] = func(_ []string, _ core.Env, stdout, _ io.Writer) int {
-		fmt.Fprintln(stdout, "OUTSTANDING: task 3 has no implementer row")
-		return 0
-	}
-	defer func() { registry[name] = orig }()
-	getenv, path := stateEnv(t, nil)
-	var stdout bytes.Buffer
-	code := runAndRecord([]string{name}, &stdout, io.Discard, getenv, func() string { return dir })
-	if got := lastRun(t, path); code != 0 || got.Guard != name || got.Outcome != "fired" {
-		t.Errorf("exit %d, body %+v; want exit 0 recorded fired", code, got)
 	}
 }
 
@@ -355,7 +314,7 @@ func TestRecordRunRecordsTheBootstrap(t *testing.T) {
 		"garbage":       {"soon", -1},
 	} {
 		getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_START": tc.start})
-		recordRun(getenv, dir, "check-references", 0, "", nil, nil, 0, time.Second)
+		recordRun(getenv, dir, "check-references", 0, nil, nil, 0, time.Second)
 		var got map[string]any
 		if err := json.Unmarshal(lines(t, path)[0], &got); err != nil {
 			t.Fatal(err)
@@ -377,7 +336,7 @@ func TestRecordRunRecordsTheHeadlessCall(t *testing.T) {
 	getenv, path := stateEnv(t, nil)
 	usd := 0.05
 	h := &core.Headless{Role: "decider", Model: "opus", Effort: "low", CostUSD: &usd, DurationMS: 4200}
-	recordRun(getenv, gitRepo(t), "plan-check", 0, "", nil, h, 0, time.Second)
+	recordRun(getenv, gitRepo(t), "plan-check", 0, nil, h, 0, time.Second)
 	if got := lastRun(t, path); got.Headless == nil || *got.Headless.CostUSD != usd || got.Headless.Role != "decider" || got.Headless.DurationMS != 4200 {
 		t.Errorf("headless = %+v, want the decider call", got.Headless)
 	}

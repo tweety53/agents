@@ -36,7 +36,7 @@ so a declaration is validated where it is read, in whichever repository holds it
 stays because this repository's own configuration is one more configuration worth checking, and
 because it keeps the guard runnable from a bare tree.
 
-**`flow-guard check-foreign-staged`, check-finish-preflight (run in process by `integrate-change`) and `flow-guard check-unfinished-work`
+**`flow-guard check-foreign-staged`, check-finish-preflight and the unfinished-work gate (both run in process by `integrate-change`)
 are deliberately not lint steps.**
 All three are `/flow` integrate/cleanup helpers that need a change in flight and a real worktree, a
 main checkout, a repository or a state directory passed in as arguments; they answer a question

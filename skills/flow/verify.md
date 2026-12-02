@@ -122,8 +122,7 @@ waived the step (the cheapest safe proxy, named on the `## Report` line) — and
 before/after figure beside the failure look to `live-verification.md` in the change's directory.
 **Before the check, every earlier `HEAD:` line is removed; only once every item matched do the
 record's last lines carry one column-0 `HEAD: <sha>` per worktree**, its `git -C <worktree>
-rev-parse HEAD` — `flow-guard check-unfinished-work` holds the change open while a code commit
-follows them. **A before figure is measured from a detached worktree at the merge base**
+rev-parse HEAD`. **A before figure is measured from a detached worktree at the merge base**
 (`git -C <worktree> worktree add --detach <project>-worktrees/<name>-before <merge-base>`, removed
 with `git worktree remove` once written), never by checking base sources out over the change
 worktree; `.superpowers/sdd/live-before.md` from pass 1 is reused only while its merge base is
@@ -188,8 +187,7 @@ or Important finding of step 4 opens fix `<k+1>`.
    <worktree> <fix-start sha> […]` writes `late-fix.diff`, and the `primary` slot reads it — role
    `panel-reviewer`, key `fix-<k>-review`, its pair from `flow-guard pair-judge panel-reviewer <digest-file>`,
    its prompt as **A round** (`skills/flow/review-panel.md`) step 2 writes it, `DIFF` that file.
-   A clean read ends `flow.review` `completed`. The fix's `verify` re-run always follows — a code
-   commit no completed or skipped verify row covers is unfinished work.
+   A clean read ends `flow.review` `completed`. The fix's `verify` re-run always follows.
 
 **The fix ledger: no fix silently undoes an earlier one.** The ledger is derived from git, never
 stored — every fix commit since `<base>` (`branch.<current>.flowBase`, else
@@ -246,18 +244,13 @@ then push `--force-with-lease`. A render's non-zero exit is reported and the com
 3. **Record the `**Summary:**` bullets** (**Summary and live-stack line, before every handoff**,
    `skills/flow-contracts/core.md`), with one `accepted departure: <screen> | <departure> — <designer's reason>`
    bullet per departure the `designer` ruled `accept` (**Departure sign-off**, `skills/flow/visual-verify.md`).
-4. **Unfinished work.** Run `flow-guard check-unfinished-work <worktree> <name> <canonical-worktree>
-   <worktree>=<merge-base>...` once per worktree (**Deciding which run this is**,
-   `skills/flow/land.md`). A missing verdict line or exit 2 is reported
-   and stops the run at the state it read. On `OUTSTANDING:` follow **Finish it — never a prompt**
-   below and run it again, until every worktree prints `CLEAR:` or every remaining item is recorded.
-5. **Write the change record**: `IN_PROGRESS` from `STARTED`, otherwise the state exactly as read.
+4. **Write the change record**: `IN_PROGRESS` from `STARTED`, otherwise the state exactly as read.
    Re-read the record, confirm every resolved worktree and merge base is present and add any
    missing; carry `artifactUrl` (`null`), `jiraIssue`, `prUrl` and any legacy `planningEffort` or
    `models` forward verbatim. Then `flow stage end -command '/flow' -stage flow.verify -outcome
    completed <name>`.
-6. **Land straight away unless a question is open**, re-recording first any `**Summary:**` bullet
-   changed after the guard. A run leaving a `?` line prints the block below and ends — an open
+5. **Land straight away unless a question is open**, re-recording first any `**Summary:**` bullet
+   changed since step 3. A run leaving a `?` line prints the block below and ends — an open
    question is never landed past; any other run prints only its 🤖 lines under `**Decisions:**`
    and continues at **Deciding which run this is** (`skills/flow/land.md`) in the same turn,
    the one chain into integrate **Command surface and transitions** sanctions.
@@ -285,23 +278,10 @@ recommended` mode took; `none` when there were none. A stop prints as its own ru
 
 ### Finish it — never a prompt
 
-An unfinished-work verdict — here or at land's `STOP: unfinished-work` (`skills/flow/land.md`) — is work
-the parent finishes itself before re-running the guard, never a stop or a question: a missing
-inline verify is run and recorded, never recorded for work that did not run; a live check older
-than the newest code commit runs again; a verify failure is fixed at its source. The items and
-their dispositions go on the `Decisions:` lines.
-
-### A verdict the operator calls structural
-
-An item no change to the tree can finish — or a verdict the operator calls structural, the plan
-held in another worktree with every task ticked and no open finding — is recorded once, at the
-canonical worktree whichever worktree reported it (the store anchors every verdict at the plan's
-project), before the landing question:
-
-```bash
-flow record verdict false-positive -change <name> -guard check-unfinished-work \
-  -reason "<the operator's reason, verbatim>" -C <canonical-worktree>
-```
+Land's `STOP: unfinished-work` (`skills/flow/land.md`) — its `OUTSTANDING:` lines name an unticked
+column-0 task or an open Critical or Important finding — is work the parent finishes itself before
+re-running `prepare`, never a stop or a question: the task is done and ticked, the finding fixed or
+withdrawn with a reason. The items and their dispositions go on the `Decisions:` lines.
 
 ## Guardrails
 

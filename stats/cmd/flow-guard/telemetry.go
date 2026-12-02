@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,16 +50,11 @@ type guardRun struct {
 	Headless *core.Headless `json:"headless,omitempty"`
 }
 
-// outcomeFor classifies guard name's exit code and the first line it printed
-// on stdout: 0 is clear -- save check-unfinished-work's first line opening
-// `OUTSTANDING:`, the verdict it prints on exit 0, which is the guard firing;
-// any other guard printing that prefix on exit 0 is clear --
-// the guard's own could-not-answer code is cannot-answer, and anything else
-// -- a violation, a refusal -- is the guard firing.
-func outcomeFor(name string, code int, first string) string {
+// outcomeFor classifies guard name's exit code: 0 is clear, the guard's own
+// could-not-answer code is cannot-answer, and anything else -- a violation, a
+// refusal -- is the guard firing.
+func outcomeFor(name string, code int) string {
 	switch {
-	case code == 0 && name == "check-unfinished-work" && strings.HasPrefix(first, "OUTSTANDING:"):
-		return "fired"
 	case code == 0:
 		return "clear"
 	case code == core.CannotAnswer(name):
@@ -84,38 +77,15 @@ func gitCheckout(dir string) bool {
 	}
 }
 
-// firstLine is an io.Writer tee that keeps the first line written through it,
-// up to firstLineMax bytes -- what outcomeFor reads.
-type firstLine struct {
-	w    io.Writer
-	line []byte
-	done bool
-}
-
-const firstLineMax = 256
-
-func (f *firstLine) Write(p []byte) (int, error) {
-	if !f.done {
-		rest := p
-		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
-			rest, f.done = rest[:i], true
-		}
-		if room := firstLineMax - len(f.line); room > 0 {
-			f.line = append(f.line, rest[:min(len(rest), room)]...)
-		}
-	}
-	return f.w.Write(p)
-}
-
 // recordRun records one dispatched guard's run, and reports nothing: every
 // failure is swallowed, per this file's header.
-func recordRun(getenv func(string) string, dir, name string, code int, first string, reasons []string, headless *core.Headless, wait, elapsed time.Duration) {
+func recordRun(getenv func(string) string, dir, name string, code int, reasons []string, headless *core.Headless, wait, elapsed time.Duration) {
 	if telemetryOff[strings.ToLower(getenv("FLOW_GUARD_TELEMETRY"))] {
 		return
 	}
 	now := time.Now()
 	run := guardRun{
-		Guard: name, Worktree: dir, ExitCode: code, Outcome: outcomeFor(name, code, first),
+		Guard: name, Worktree: dir, ExitCode: code, Outcome: outcomeFor(name, code),
 		DurationMS: int(elapsed.Milliseconds()), WaitMS: int(wait.Milliseconds()), RecordedAt: now.UTC(), Headless: headless,
 		BootstrapMS: bootstrapMS(getenv("FLOW_GUARD_START"), now.Add(-elapsed)),
 	}

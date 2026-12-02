@@ -25,7 +25,7 @@ fixture
 : >"$WORK/fail-findings"
 sut prepare "$WORK/a" demo
 check "no_verdict: prepare stops with exit 1" '[ "$RC" -eq 1 ]'
-check "no_verdict: the stop is STOP: no-verdict" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: no-verdict — check-unfinished-work"'
+check "no_verdict: the stop is STOP: no-verdict" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: no-verdict — the unfinished-work gate cannot tell"'
 check "no_verdict: the land mark closes stopped" 'tail -1 "$WORK/stages.log" | grep -q "stage end .*-stage flow.land -outcome stopped"'`},
 		{"sync_conflict", `# --- sync_conflict ---
 fixture

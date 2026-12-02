@@ -71,20 +71,18 @@ func callerArgs(args []string) []string {
 	return append([]string{args[0]}, caller.Export(args[1:])...)
 }
 
-// runAndRecord runs the guard args name and records the run's telemetry,
-// passing recordRun the first line the guard printed on stdout.
+// runAndRecord runs the guard args name and records the run's telemetry.
 func runAndRecord(args []string, stdout, stderr io.Writer, getenv func(string) string, workingDir func() string) int {
 	start := time.Now()
-	out := &firstLine{w: stdout}
 	reasons := &core.Reasons{}
-	code := run(args, reasons, out, stderr)
+	code := run(args, reasons, stdout, stderr)
 	if name, ok := dispatched(args); ok {
 		if dir := workingDir(); dir != "" {
 			wt := guardWorktree(args, dir)
 			if !gitCheckout(wt) {
 				wt = dir // an argument that is no git checkout: record under the cwd
 			}
-			recordRun(getenv, wt, name, code, string(out.line), reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+			recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
 		}
 	}
 	return code
@@ -122,15 +120,14 @@ func nester(getenv func(string) string) func(string, []string, core.Env, io.Writ
 	}
 	return func(name string, args []string, env core.Env, stdout, stderr io.Writer) int {
 		start := time.Now()
-		out := &firstLine{w: stdout}
 		reasons := &core.Reasons{}
 		env.Reasons = reasons
-		code := registry[name](args, env, out, stderr)
+		code := registry[name](args, env, stdout, stderr)
 		wt := guardWorktree(append([]string{name}, args...), env.Dir)
 		if !gitCheckout(wt) {
 			wt = env.Dir
 		}
-		recordRun(own, wt, name, code, string(out.line), reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+		recordRun(own, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
 		return code
 	}
 }
