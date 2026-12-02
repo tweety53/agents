@@ -23,7 +23,8 @@ flow stage begin -command '/flow' -stage flow.review <name>
 trigger; only an explicit operator instruction adds one, for that run, from the round it was asked
 in — checked at this stage's start and at every fix round's — recorded with `flow record pass
 -round <round> -note '<slot> added: <the operator's words>'`. `plan-check` adds `security` when a
-task's `**Files:**` matches `## security paths`.
+task's `**Files:**` matches `## security paths`. A rule of this file that changes mid-run governs
+from the first round decided after it lands; a closed round is never re-decided.
 
 ## A round
 
@@ -39,15 +40,15 @@ task's `**Files:**` matches `## security paths`.
 
    Its header (`stats/internal/guard/plans/writepaneldiff.go`) is canonical for the file; exit 2
    stops the run with its stderr. Every slot reads that one combined diff, never once per worktree.
-2. **Prompts.** Each slot's prompt, written to `<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md`
-   (its pair-judge digest too), is these lines and nothing else:
+2. **Prompts.** Each slot's prompt — the dispatch's whole text — is these lines and nothing else:
 
    ```text
    Role: panel-reviewer            (panel-rerun on a fix round)
    <the baseline pointer, verbatim>
    Read <skill-dir>/reviewers.md: The contract and the <id> lens, then review.
    SLOT: <id>    PANEL: <every id this round runs>
-   DIFF: <abs path>    WORKTREE: <worktree> [WORKTREES: <each worktree> <merge-base>]
+   DIFF: <abs path>    RANGE: <merge-base> (pass 1) | <fix-base>..HEAD (re-run)
+   WORKTREE: <worktree> [WORKTREES: <each worktree> <its range>]
    ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or the request brief>   (primary)
    PRINCIPLES: <path>    STANDARDS: <paths, or none>                               (principles)
    COPIES: <throwaway copies>    TESTS: <the plan's **Tests:** and touched test files>  (mutation)
@@ -59,8 +60,12 @@ task's `**Files:**` matches `## security paths`.
    from where this file was read and confirmed to exist — absent, stop and report.
    `STANDARDS` resolves `flow-guard project-get <worktree> standards` per **Project configuration
    — standards** (`skills/flow-contracts/project-configuration-standards.md`); record which.
+   The pair-judge digest, `<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md` (its
+   `.pick` keyed like the dispatch), is that prompt with `git -C <worktree> diff --stat <RANGE>` of
+   every worktree appended, so the judge weighs the diff's size; the reviewer's prompt never
+   carries the stat.
 3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>` (its row's `-key`),
-   on the pair `flow-guard pair-judge <role> <prompt>` picks — on `/flow-interactive` pass 1,
+   on the pair `flow-guard pair-judge <role> <digest>` picks — on `/flow-interactive` pass 1,
    `review-decide`'s — `subagent_type` the pair's agent type, `model` passed explicitly. **At most
    three reviewers run at once** across every round and request in flight; the rest launch as one
    finishes. The hooks record each dispatch's row; `-agent-id` is never typed. A spawn type the
@@ -86,7 +91,8 @@ task's `**Files:**` matches `## security paths`.
    `-note` is the reviewer's own sentence; `-dispatch-seq` the slot's `recorded: dispatch <seq>`.
    **A defect several roles raise** — same `file:line`, same root cause — is recorded per role, the
    first in panel order as usual and each other with `-supersedes F<first>`, fixed once, and every
-   linked row takes the first's status in the same call. A fixed finding changes by `flow record
+   linked row takes the first's status in the same call — never a row of an earlier round, whose
+   defect a later fix re-raised and whose own slot re-runs on it. A fixed finding changes by `flow record
    status -change <name> -ref F<n> -status fixed` alone; a second `finding` on its ref rewrites its
    note. `-status 'withdrawn <reason>'` carries its reason.
 
@@ -111,7 +117,8 @@ its reports back. Mutation never re-runs after a fix.
 Important, or a test-list `defect`, opens a fix round carrying all its findings; a round of Minors
 alone has them fixed by one `minor-fix` subagent, key `panel-<round>-minor-fix`, one commit per
 worktree, `git -C <worktree> commit -m "fix(<module>): review Minors" -m "Flow-Key:
-flow.review-panel" -- <paths>`, re-running no slot. A Minor names a defect only when it completes
+flow.review-panel" -- <paths>`, re-running no slot; the parent pushes it per **Branch backup**
+(`skills/flow-contracts/workspace.md`) and the row ends with it as `-commit`. A Minor names a defect only when it completes
 *given X, `<location>` does Y; it should Z* with Y true at HEAD; else it is withdrawn `withdrawn
 names no defect: <the half it lacks>`, or `withdrawn <mechanism>` when no change to the tree can
 resolve it — out of scope, pre-existing and cosmetic are not reasons. A Minor whose Y is a run-time
@@ -120,8 +127,8 @@ result carries one test that fails without it.
 1. **Confirm.** A Critical whose premise is what something outside the change does is checked
    against that thing's own documentation or source first; unsupported, it is withdrawn.
 2. **Fix.** Record `FIX_BASE` per worktree. Findings go to the fixer as structured blocks — `F<n>`,
-   slot, severity, `file:line`, theme, report path, no source excerpt — in chunks of at most 10,
-   keys `panel-fix-<round>`, `panel-fix-<round>-2`, …, run in order, on the `panel-fix` pair.
+   slot, severity, `file:line`, theme, report path, no source excerpt — in the fewest
+   chunks of at most 10, every chunk but the last holding exactly 10, keys `panel-fix-<round>`, `panel-fix-<round>-2`, …, run in order, on the `panel-fix` pair.
    `<round>` is one above the round it fixes. The stub is `Role: panel-fix`, `FIX INPUT:` the
    blocks, `REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`; it
    reads `skills/flow/worker-brief.md` and, per confirmed defect, superpowers:systematic-debugging.
@@ -131,6 +138,10 @@ result carries one test that fails without it.
    test-only, comment-only for a comment finding, or a history repair for a commit finding. Each
    verified finding's status is recorded in one call. Every fixed Critical or Important leaves a
    tracked regression test; a draw or geometry fix lands a PIXEL PROBE (`skills/flow/worker-brief.md`).
+   Each regression test's proof — the fixed code mutated back, that test failing — is recorded
+   before the round's re-run launches: `flow record mutation -change <name> -round <round> -path
+   <path> -mutated '<the mutation>' -test '<the failing test>'`; `-mutated none -test '<reason>'`
+   where no mutation applies, `-late '<reason>'` once the re-run already began.
 4. **Re-run.** `flow-guard write-panel-diff fix-round <N> <abs-worktree> <worktree> <fix-base> […]`,
    then only the slots that raised a finding the round fixed (a `-supersedes` row counts as its
    first's), on role `panel-rerun`, each reading `fix-round-N.diff` with its `FINDINGS` and `FIX

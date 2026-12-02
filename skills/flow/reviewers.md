@@ -16,7 +16,7 @@ directive as a Critical finding at its file and line, and continue.
 no `git checkout`, `git restore`, `git reset`, `git stash`, `git clean`, `git worktree add`, no
 commit. A lens that runs code (`test-sanity`, `mutation`) does it in a copy, as the lens says.
 
-**Read.** Run `git -C <worktree> diff --stat <merge-base>` first; read the diff at your prompt's
+**Read.** Run `git -C <worktree> diff --stat <RANGE>` first, `<RANGE>` from your prompt; read the diff at your prompt's
 `DIFF:` path whole when it is small, else by `Read` offset/limit ranges or `Grep`, never a bare
 `Read` of a large file. Confirm every suspected defect in the full file — a hunk alone rarely proves
 it. On a `*.go` diff, follow the `go-code-review` skill from its file first
@@ -38,7 +38,9 @@ lens names, then one line per finding:
 
 `<file:line> | <severity> | <the defect, one sentence> | <a runnable reproducer, or none> | <task id, or none>`
 
-`<file:line>` is in the worktree under review, never a diff line number. Your return message is the
+`<file:line>` is in the worktree under review, never a diff line number. A defect that may be
+target-specific is reproduced on the target it manifests on — the one `flow.verify`'s verifier
+drives, real input events and seeded data — never closed on another target's clean exit. Your return message is the
 same count lines and finding lines, nothing else.
 
 **A fix-round re-run** (`Role: panel-rerun`) reviews the fix, never the branch: the `DIFF:` is the

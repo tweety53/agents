@@ -2261,7 +2261,7 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 				began = true
 			}
 			if began && *late == "" {
-				fmt.Fprintf(stderr, "flow: record mutation: panel round %d's re-review began %s -- a mutation proof is recorded before the re-review it precedes, or with -late '<reason>' when it was missed (skills/flow/review-panel.md)\n", *round, d.StartedAt.UTC().Format(time.RFC3339))
+				fmt.Fprintf(stderr, "flow: record mutation: panel round %d's re-review began %s -- a mutation proof is recorded before the re-review it precedes, or with -late '<reason>' when it was missed (skills/flow/review-panel.md, The fix round, step 3)\n", *round, d.StartedAt.UTC().Format(time.RFC3339))
 				return 2
 			}
 		}
