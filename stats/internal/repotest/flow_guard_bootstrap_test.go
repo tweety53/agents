@@ -230,13 +230,13 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		if err := os.Symlink(realBoot, link); err != nil {
 			t.Fatal(err)
 		}
-		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), link, "check-finish-preflight")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), link, "check-unfinished-work")
 		if r.rc != 2 || !strings.Contains(r.out(), "usage") || strings.Contains(r.out(), "cannot build flow-guard") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
 	t.Run("case 14: ./flow-guard run from scripts/ answers every real guard from the cache", func(t *testing.T) {
-		for _, name := range []string{"check-finish-preflight", "close-task", "break-and-prove"} {
+		for _, name := range []string{"check-unfinished-work", "close-task", "break-and-prove"} {
 			r := runBootstrap(t, filepath.Dir(realBoot), withPath(realEnv, noGoPath), "./flow-guard", name)
 			out := r.out()
 			if !(strings.HasPrefix(out, name+": ") || strings.HasPrefix(out, "usage:")) || strings.Contains(out, "cannot build flow-guard") {
