@@ -2763,7 +2763,7 @@ func scanIncidentRow(row dispatchRowScanner) (records.Incident, error) {
 // empty, change_id is NULL: an incident can be recorded against a project
 // with no change in flight, or after the change that produced it has
 // archived, which is why incidents carries project_key of its own rather
-// than deriving it through a change the way guard_verdicts does.
+// than deriving it through a change.
 //
 // in.OccurredAt left at the zero time takes the column's own now() default
 // rather than storing the zero time literally, so a hand-written incident

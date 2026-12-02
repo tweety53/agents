@@ -2410,7 +2410,7 @@ func TestStoreRejectsSubstitutionShapeOutsideVocabulary(t *testing.T) {
 
 // TestRecordSubstitutionReportsUnknownChange asserts an unknown
 // (projectKey, change) pair is ErrChangeNotFound -- the same sentinel
-// RecordVerdict returns for the same shape of failure.
+// RecordDispatch returns for the same shape of failure.
 func TestRecordSubstitutionReportsUnknownChange(t *testing.T) {
 	t.Parallel()
 	st, _ := newRecordStore(t)
