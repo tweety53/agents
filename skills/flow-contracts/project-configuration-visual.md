@@ -14,7 +14,7 @@ once; prose beside them is not read. Both vocabularies are closed.
 | `screenshots` | yes | The root `verify` and `capture` write PNGs under, searched recursively — relative to the regression checkout when declared, else the project root. |
 | `regression checkout` | no | Absolute path of the repository capture specs and PNGs are committed to (absent: the change's own branch); resolves to that repository's change worktree when one exists (**Roots in `## apps` are main checkouts**, `core.md`). |
 | `regression repo` | with `regression checkout` | The URL that checkout's `origin` must equal — an identity assertion, never an authorisation to push. |
-| `mockups` | no | Directory of `<frame id>.png` files; enables pairing captures side-by-side with frames in `flow-guard visual-capture`. |
+| `mockups` | no | Directory of `<frame id>.png` files, searched recursively; enables pairing captures side-by-side with frames in `flow-guard visual-capture`. A screenshot pairs with the frame whose stem is the screenshot's file stem less a trailing `-darwin`, `-linux` or `-win32`, else less one further `-<project>` segment — Playwright's `<name>-<project>-<platform>.png` pairs with `<name>.png`, so a capture spec names its screenshot after the frame id. Of frames sharing a stem across tag directories the most recently written wins. |
 | `design repo` | no | `<clone path> <remote>`: the design repository `flow-guard render-frames` renders tagged frames from; `origin` must equal `<remote>`. |
 
 | Command | Required | Meaning |

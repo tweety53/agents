@@ -249,8 +249,8 @@ then push `--force-with-lease`. A render's non-zero exit is reported and the com
    — and only a row still open after that, or without a transcript, is ended
    `flow record dispatch end -C <canonical-worktree> -key <key> -session-token <its token> -outcome aborted`.
 3. **Record the `**Summary:**` bullets** (**Summary and live-stack line, before every handoff**,
-   `skills/flow-contracts/core.md`), with one `accepted departure: <ruled fields> — <composite>`
-   bullet per departure a sign-off accepted (**Departure sign-off**, `skills/flow/visual-verify.md`).
+   `skills/flow-contracts/core.md`), with one `accepted departure: <screen> | <departure> — <designer's reason>`
+   bullet per departure the `designer` ruled `accept` (**Departure sign-off**, `skills/flow/visual-verify.md`).
 4. **Unfinished work.** Run `flow-guard check-unfinished-work <worktree> <name> <canonical-worktree>
    <worktree>=<merge-base>...` once per worktree (**Run 1 — the branch is not merged**,
    `skills/flow-contracts/finish-contract-run1.md`). A missing verdict line or exit 2 is reported

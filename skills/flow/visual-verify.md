@@ -15,8 +15,12 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    Never reuse a stale build (check `fingerprint` when declared).
 3. **Capture and pair.** Run `flow-guard visual-capture <worktree> --spec <spec>` (pass `--spec`
    whenever `capture` contains `<spec>`, else bare `flow-guard visual-capture <worktree>`). It runs
-   the project's declared `capture` command, locates every output PNG under `screenshots`, and
-   writes a side-by-side `mockup | actual` PNG for each screenshot matching a frame under `mockups`.
+   the project's declared `capture` command, locates every output PNG under `screenshots` (with
+   `--spec`, only under the spec's own `<spec basename>-snapshots/`), and writes a side-by-side
+   `mockup | actual` PNG for each screenshot whose stem names a frame under `mockups` — the pairing
+   rule is **`mockups`** (`skills/flow-contracts/project-configuration-visual.md`). Each screenshot
+   no frame matches is printed `UNPAIRED:`; a capture meant to match a frame and printed so is
+   misnamed, not unframed.
 4. **Inspect every view and side-by-side pair.** Read each `PAIR:` image (and any unpaired
    `SCREENSHOT:`) with multimodal vision. Check both visual fidelity and non-pixel requirements:
    - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
@@ -50,7 +54,9 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    checkout` (when declared; never auto-push to its main checkout) or the change branch with
    `--trailer "Flow-Key: flow.visual-verify"`. Then run `flow-guard visual-verdict <worktree> pass`
    at the resulting `HEAD` when every view is clean, or `flow-guard visual-verdict <worktree> fail
-   <screen>...` when defects remain.
+   <screen>...` when defects remain. A `fail` stands for its `HEAD`: `pass` at that same `HEAD` is
+   refused, and only a new commit — the fix, or the baselines and `visual-verification.md` entry
+   re-verification produced — lets the next verdict replace it.
 7. **Stop the stack this stage started.** Stop any stack step 2 started; leave an operator-started
    stack alone.
 
