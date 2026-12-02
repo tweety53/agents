@@ -1084,6 +1084,21 @@ describe("views render their fixture response's actual values", () => {
     expect(reviewMock).toHaveBeenCalledWith("agents", 4, "to-review", "");
   });
 
+  it("self-review: an enriched finding shows its decision fields and its recurrence by files", async () => {
+    const row: SelfReviewRow = {
+      ...fixtureRows()[2], id: 50, note: "Reviewer prompts over 256 KB fail their first read", detail: "", theme: "", effort: "",
+      kind: "fix", impact: "2 dispatches, ~40k tokens", evidence: "dispatch 38: read failed", rootCause: "the diff is inlined whatever its size",
+      proposal: "name the diff by path over 200 KB. Effort: S", files: ["a.go", "b.md"], recurrence: 2,
+    };
+    servePages([row]);
+    render(<SelfReview />);
+    expect(await screen.findByRole("heading", { name: "Reviewer prompts over 256 KB fail their first read" })).toBeInTheDocument();
+    for (const text of ["name the diff by path over 200 KB. Effort: S", "2 dispatches, ~40k tokens", "dispatch 38: read failed", "the diff is inlined whatever its size", "a.go, b.md", "3× (files)"]) {
+      expect(within(screen.getByRole("article", { name: "Finding" })).getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByText("seen 3×")).toBeInTheDocument();
+  });
+
   it("self-review: every list pages 25 rows at a time", async () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ ...fixtureRows()[2], id: 100 + i, note: `suggestion number ${i}` }));
     servePages(many);

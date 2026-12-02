@@ -440,6 +440,15 @@ export interface SelfReviewRow {
   theme: string;
   effort: string;
   commitUrl: string;
+  /** An enriched finding's decision fields (its note is the title); absent on an older row.
+   * recurrence counts the project's earlier findings naming one of its files. */
+  kind?: "fix" | "cut" | "simplify";
+  impact?: string;
+  evidence?: string;
+  rootCause?: string;
+  proposal?: string;
+  files?: string[];
+  recurrence?: number;
 }
 
 /** Mirrors trendChangeDTO: one finished change -- the Wednesday week (UTC

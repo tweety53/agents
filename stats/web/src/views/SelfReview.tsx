@@ -1,8 +1,9 @@
 // SelfReview -- the self-review pass's findings, To review first: a list of the improvements it
 // suggests with the selected one's structured detail beside it, each approved or declined here with
 // an optional reason. Auto-fixed, Approved and Declined are one chip away. No Period or Project
-// filter, and every list pages 25 rows at a time. A theme's recurrence is a count of the rows
-// loaded for it -- the newest 100 of each list plus the page on screen -- that share its
+// filter, and every list pages 25 rows at a time. An enriched finding's recurrence is the store's
+// count of earlier findings naming one of its files; an older row's is a count of the rows loaded
+// for it -- the newest 100 of each list plus the page on screen -- that share its
 // `[theme: <tag>]` note prefix.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Chip, ChipGroup } from "../components/Chip";
@@ -96,7 +97,42 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** How many times the finding has been seen: by files for an enriched one, by theme otherwise. */
+const seenCount = (r: SelfReviewRow, same: SelfReviewRow[]) => (r.kind ? (r.recurrence ?? 0) : same.length) + 1;
+
+function Enriched({ row }: { row: SelfReviewRow }) {
+  const seen = seenCount(row, []);
+  return (
+    <>
+      <div className="sr-prop">
+        <div className="sr-k">Proposal</div>
+        {row.proposal}
+      </div>
+      <div className="sr-strip">
+        {[
+          ["Kind", row.kind],
+          ["Impact", row.impact],
+          ["Touches", (row.files ?? []).join(", ")],
+          ["Seen", seen > 1 ? `${seen}× (files)` : "first time"],
+        ].map(([k, v]) => (
+          <div key={k} className="sr-stat">
+            <div className="sr-k">{k}</div>
+            <div>{v || "—"}</div>
+          </div>
+        ))}
+      </div>
+      <Section title="Evidence">
+        <Body text={row.evidence ?? ""} />
+      </Section>
+      <Section title="Root cause">
+        <Body text={row.rootCause ?? ""} />
+      </Section>
+    </>
+  );
+}
+
 function Detail({ row, same }: { row: SelfReviewRow; same: SelfReviewRow[] }) {
+  if (row.kind) return <Enriched row={row} />;
   const s = parseSections(row.detail);
   if (!s) return <pre className="sr-raw">{row.detail}</pre>;
   const er = s.get("Effort and risk");
@@ -272,7 +308,7 @@ export function SelfReview() {
                 {rows.map((r) => {
                   const { title } = splitTheme(r.note);
                   const theme = r.theme;
-                  const seen = sameTheme(r).length + 1;
+                  const seen = seenCount(r, sameTheme(r));
                   return (
                     <button key={r.id} className={`sr-item${r.id === sel.id ? " on" : ""}`} data-testid="suggestion" onClick={() => setSelId(r.id)}>
                       <strong>{title}</strong>
