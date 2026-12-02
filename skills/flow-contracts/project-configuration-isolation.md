@@ -12,7 +12,17 @@ declares no section is not misconfigured — nothing is derived, exported, creat
 | **In a workspace** | `database`/`bucket`/`url`: the full value with `<id>` / `<id_underscored>`; `url` may also use `<value:VARIABLE>` naming a `database`, `bucket` or `port` row. `port`: the literal `+<offset>`. `cache index`: the literal `probed`. |
 
 The command table names `create`, `remove` and `orphans`, once each; a command may use only `<id>`
-and `<id_underscored>`. The tokens are derived once in `skills/flow-contracts/workspace.md`
+and `<id_underscored>`, substituted in its text — `<value:…>` is not: a command reads the exported
+variable instead.
+
+| Command | Runs |
+|---------|------|
+| `create` | Creates this workspace's resources when absent, from the apply worktree; whatever starts the project's applications calls it. |
+| `remove` | Removes them, from the main checkout; `/flow`'s cleanup run calls it after the worktree half of its cleanup, and nothing else does. A failure is reported, never a stop. |
+| `orphans` | Optional. Prints, one per line, the id of every workspace on the machine no live worktree derives; cleanup runs it from the main checkout after its own `remove`, then `remove` per id, reporting `WORKSPACE-ORPHAN-REMOVED: <id>`, `WORKSPACE-ORPHAN-REMOVE-FAILED: <id> — exit <rc>` or `WORKSPACE-ORPHANS-FAILED: <repo> — exit <rc>`; none stops cleanup. |
+
+Which command a project names is its own decision, reusing one it ships or adding one (**Creation
+and cleanup**, `skills/flow-contracts/workspace.md`). The tokens are derived once in `skills/flow-contracts/workspace.md`
 (**The workspace id**, **What the id derives**, **The cache index**). Declare only the ports the
 project can actually move.
 

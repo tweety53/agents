@@ -172,7 +172,7 @@ func baseMoved(env core.Env, worktree, baseRef, recorded string, stderr io.Write
 		// The recorded merge base is stale here -- most often a rebase an
 		// earlier, stopped run made (KAN-924) -- so the line names the
 		// branch's actual fork point, which the run carries forward as this
-		// worktree's <rebased-merge-base> (skills/flow/sync-onto-base.md). A
+		// worktree's <rebased-merge-base> (skills/flow/land.md). A
 		// reshape from the stale one would fold base commits into the change.
 		fork, ok := core.Capture(git("-C", worktree, "merge-base", "--end-of-options", "HEAD", ref))
 		if !ok {

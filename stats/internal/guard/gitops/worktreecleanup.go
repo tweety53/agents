@@ -19,7 +19,7 @@ import (
 
 const (
 	// ccDefaultTimeout is the bound on the project's `## stop` command under
-	// **Worktree cleanup** (`skills/flow-contracts/finish-contract-run2.md`).
+	// **Worktree cleanup** (`skills/flow/land.md`).
 	//
 	// ccDefaultGrace is the grace between the SIGTERM and the SIGKILL
 	// ccRunSurvivors sends, spent AFTER the bound has fired: two seconds is

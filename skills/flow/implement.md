@@ -6,7 +6,7 @@ superpowers:writing-plans to repair a plan that is not apply-ready,
 superpowers:subagent-driven-development to execute, superpowers:test-driven-development in every
 implementer, superpowers:systematic-debugging on an unexpected failure or a confirmed finding,
 superpowers:verification-before-completion before claiming done. **Never** invoke
-`finishing-a-development-branch`; integration is `skills/flow/integrate.md`'s.
+`finishing-a-development-branch`; integration is `skills/flow/land.md`'s.
 
 | Step | Action | Next |
 |---|---|---|
@@ -119,8 +119,8 @@ tracked branch into the base, pushes it and syncs the worktree; never a raw `git
 is resolved by the run, unasked, never handed to the operator. On `STOP: base-sync` read the lines
 above it:
 
-- **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take the **Conflict** bullet of **Sync the
-  branch onto the base** (`skills/flow/sync-onto-base.md`), then run the driver again.
+- **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take **Conflict**
+  (`skills/flow/land.md`), then run the driver again.
 - **`BASE-CONFLICT: <wt> — …`** — dispatch one agent per conflicting repository, `Role: minor-fix`,
   `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix <digest-file>`, carrying the baseline
   pointer and these steps: `git fetch origin`; add a detached worktree of `origin/<base>` named

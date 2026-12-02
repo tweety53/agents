@@ -81,8 +81,8 @@ running is reported and skipped, and an absent artifact is a success.
 | `/flow`'s creating run | — | **Creates the worktree and pushes its empty branch**, nothing else |
 | `/flow`'s implement phase | from `STARTED`, or at `IN_PROGRESS` with no `prUrl` | **Commits each task or fixup, pushing after each** — no merge or PR |
 | `/flow`'s implement phase | at `IN_PROGRESS`, `prUrl` recorded | **Commits and pushes `--force-with-lease`** to the PR branch |
-| bare `/flow` | run 1 | **Reshapes** every commit since the merge base into the implementation commit, pushes `--force-with-lease`, then opens a PR or fast-forwards `<base>` (**The routes**, `finish-contract-run1.md`) |
-| bare `/flow` | run 2 | **Commits and pushes nothing**: removes worktrees and branches, fast-forwards the main checkout (`finish-contract-run2.md`) |
+| bare `/flow` | run 1 | **Reshapes** every commit since the merge base into the implementation commit, pushes `--force-with-lease`, then opens a PR or fast-forwards `<base>` (**Run 1 — commit and land**, `skills/flow/land.md`) |
+| bare `/flow` | run 2 | **Commits and pushes nothing**: removes worktrees and branches, fast-forwards the main checkout (**Run 2 — cleanup**, `skills/flow/land.md`) |
 
 **No command writes the main checkout** — every write, stage, commit and push happens in a worktree,
 save run 2's fast-forward, which `flow-guard refresh-main-checkout` refuses whenever it could lose
@@ -120,7 +120,7 @@ handoff-asset commit, integrate's implementation commit — the dispatch key its
 
 ### The guarded commit chain
 
-Run by integrate's run 1 (**3. Commit the staged work**, `skills/flow/integrate.md`) and by **Stage**
+Run by land's run 1 (**Run 1 — commit and land**, `skills/flow/land.md`) and by **Stage**
 (`skills/flow/verify.md`) when the record holds a `prUrl` — one `&&` chain, an empty commit skipped:
 
 ```bash

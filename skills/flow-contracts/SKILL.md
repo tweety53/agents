@@ -16,8 +16,6 @@ file is canonical for its own contract.
 | File | Covers |
 |------|--------|
 | [core.md](core.md) | States, transitions, handoffs, stage marks, the state record, project configuration, Jira, operator prompts and auto-resolution |
-| [finish-contract-run1.md](finish-contract-run1.md) | Integrate run 1, the self-review pass, base resolution, resolving worktrees |
-| [finish-contract-run2.md](finish-contract-run2.md) | Cleanup run 2 and worktree cleanup |
 | [model-policy.md](model-policy.md) | Pair choice and the role tables flowd embeds |
 | [artifacts-registry.md](artifacts-registry.md) | What each artifact is removed by |
 | [known-bugs.md](known-bugs.md) | **The sweep** — defects found in the project's own code |

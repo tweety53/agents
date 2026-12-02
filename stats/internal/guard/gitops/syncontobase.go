@@ -13,7 +13,7 @@ import (
 // scripts/sync-onto-base.sh shim (KAN-1058).
 //
 // flow-guard sync-onto-base — sync a finishing worktree onto its base's tip, in a
-// guard instead of the hand-typed recipe skills/flow/sync-onto-base.md
+// guard instead of the hand-typed recipe skills/flow/land.md
 // carried (KAN-860).
 //
 // Usage:
@@ -41,7 +41,7 @@ import (
 //             unmerged path that is a PNG under a `*-snapshots/` directory
 //             follows as `RECAPTURE: <path>`, in the
 //             CONFLICT line's order — resolved by a targeted recapture
-//             (skills/flow/sync-onto-base.md), never a stop.
+//             (skills/flow/land.md), never a stop.
 //
 // --resume runs once an in-place resolution has finished the rebase: it
 // refuses while a rebase is still in progress and unless <onto> — the sha the

@@ -198,7 +198,7 @@ func (c *ic) prepare() error {
 		switch c.rc {
 		case 0:
 		case 1:
-			return c.stop("sync-conflict", "load skills/flow/sync-onto-base.md and resolve in place, run 'flow-guard sync-onto-base --resume', the whole ## lint and ## test lists, then re-run prepare")
+			return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), run 'flow-guard sync-onto-base --resume', the whole ## lint and ## test lists, then re-run prepare")
 		default:
 			return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output and ask the operator", c.rc))
 		}

@@ -30,6 +30,7 @@ nothing checks it:
 | [model-policy.md](model-policy.md) | [model-policy.md](../../../skills/flow-contracts/model-policy.md) |
 | [artifacts-registry.md](artifacts-registry.md) | [artifacts-registry.md](../../../skills/flow-contracts/artifacts-registry.md) |
 | [worktree-resolution.md](worktree-resolution.md) | [worktree-resolution.md](../../../skills/flow-contracts/core.md) |
+| [finish-contract.md](finish-contract.md) | [land.md](../../../skills/flow/land.md) |
 | [jira-integration.md](jira-integration.md) | [jira-integration.md](../../../skills/flow-contracts/core.md) |
 | [project-configuration.md](project-configuration.md) | [project-configuration.md](../../../skills/flow-contracts/core.md) |
 | [workspace-isolation.md](workspace-isolation.md) | [workspace.md](../../../skills/flow-contracts/workspace.md), **Workspace isolation** |

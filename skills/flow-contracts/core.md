@@ -67,9 +67,9 @@ One key per phase; a fix round re-runs its phase under the same key.
 | `flow.implement` | `skills/flow/implement.md` (also a fix run's re-run, `verify.md`) | the last task closed | `flow.load-context`, `flow.isolate-workspace`, `flow.sdd-tdd`, `flow.document-fix`, `flow.pipeline-fix` |
 | `flow.review` | `skills/flow/review-panel.md` | the last fix round | `flow.review-panel` |
 | `flow.verify` | `skills/flow/verify.md`, at the lint/test list (visual verify runs inside it) | `IN_PROGRESS` written | `flow.visual-verify`, `flow.stage-diff`, `flow.run-instructions`, `flow.write-in-progress` |
-| `flow.land` | `flow-guard integrate-change`, through `skills/flow/integrate.md` | the landing route done | `flow.preflight`, `flow.unfinished-work-gate`, `flow.landing-question`, `flow.preserve-sessions`, `flow.commit-two`, `flow.landing-routes`, `flow.commit-archive` |
+| `flow.land` | `flow-guard integrate-change`, through `skills/flow/land.md` | the landing route done | `flow.preflight`, `flow.unfinished-work-gate`, `flow.landing-question`, `flow.preserve-sessions`, `flow.commit-two`, `flow.landing-routes`, `flow.commit-archive` |
 | `flow.self-review` | `flow-guard integrate-change`, after land | the self-review pass closed | none |
-| `flow.cleanup` | `flow-guard integrate-change`, through `skills/flow/cleanup.md` | `FINISHED` written | `flow.verify-merge`, `flow.write-finished`, `flow.refresh-main-checkout`, `flow.verify-cleanup` |
+| `flow.cleanup` | `flow-guard integrate-change`, through `skills/flow/land.md` | `FINISHED` written | `flow.verify-merge`, `flow.write-finished`, `flow.refresh-main-checkout`, `flow.verify-cleanup` |
 
 `Flow-Key:` commit trailers are not stage marks.
 
@@ -224,7 +224,9 @@ resolve it through `plans.PlanDir` and `flow tasks` the same way.
 ## Resolving a change's worktrees
 
 A step that needs the change's worktrees resolves the set first, never looping over the record's
-map directly (**Resolving a change's worktrees**, `skills/flow-contracts/finish-contract-run1.md`).
+map directly: the record's `worktrees` keys, else every worktree `git worktree list --porcelain`
+shows on `refs/heads/spectre/<name>` in each affected repository, the path read whole (it may hold
+spaces). **Never guess a path**: a worktree made by hand or by an older run can sit anywhere.
 **An empty resolved set is never a vacuous pass**: a gate stops and asks, a report says so.
 
 ## Operator prompts

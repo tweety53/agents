@@ -69,12 +69,11 @@ type ic struct {
 // subjects, the self-review pass's dispatches and
 // filing prompt, the Jira calls, and every stop that needs the operator.
 //
-// skills/flow-contracts/finish-contract-run1.md and finish-contract-run2.md
-// are canonical for every step this script runs, and each guard's own header
-// is canonical for its verdicts: this script re-implements none of them. It
-// calls them in the contracts' order, relays their lines unchanged, and stops
-// where a verdict needs a decision. skills/flow/integrate.md and
-// skills/flow/cleanup.md say what the parent does at each stop.
+// This header is canonical for every step this script runs, and each guard's
+// own header is canonical for its verdicts: this script re-implements none of
+// them. It calls them in order, relays their lines unchanged, and stops where a
+// verdict needs a decision. skills/flow/land.md says what the parent does at
+// each stop.
 //
 // Usage:
 //

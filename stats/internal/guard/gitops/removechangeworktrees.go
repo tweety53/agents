@@ -15,7 +15,7 @@ import (
 // scripts/remove-change-worktrees.sh shim (KAN-1058).
 //
 // flow-guard remove-change-worktrees — run /flow run 2's Worktree cleanup
-// (skills/flow-contracts/finish-contract-run2.md) for one repository: every
+// (skills/flow/land.md) for one repository: every
 // check on every worktree before anything is removed, then the removals, the
 // local branch and the remote branch.
 //
@@ -74,7 +74,7 @@ import (
 // worktree list unreadable, or flowd unreachable at the save gate.
 
 // removeChangeWorktrees is `flow-guard remove-change-worktrees`: the comment above is the contract. It runs Worktree cleanup
-// (skills/flow-contracts/finish-contract-run2.md) for one repository: checks
+// (skills/flow/land.md) for one repository: checks
 // 1-3 on every apply worktree of spectre/<name>, all before anything is
 // removed; then the removals, the local branch and the remote branch.
 func init() { core.Registry["remove-change-worktrees"] = removeChangeWorktrees }

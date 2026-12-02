@@ -25,7 +25,7 @@ lands on, in place of the one `origin/HEAD` points at. Kickoff records it on the
 every repository (`flow-guard kickoff-worktree <project> <name> <base>`, and
 `flow-guard kickoff-worktree --from <this change's worktree>` for every worktree added after kickoff), first creating it from that repository's default branch where its origin lacks it, and `flow-guard resolve-base-branch` reads
 it back for every later phase, so it is never passed again.
-A recorded base gone from origin — merged and deleted — is refused by name by `flow-guard resolve-base-branch`: re-point every worktree of the change at the branch that absorbed it with the three commands integrate's `STOP: base-mismatch` answer names (`skills/flow/integrate.md`), then re-run.
+A recorded base gone from origin — merged and deleted — is refused by name by `flow-guard resolve-base-branch`: re-point every worktree of the change at the branch that absorbed it with the three commands land's `STOP: base-mismatch` answer names (`skills/flow/land.md`), then re-run.
 
 **Models.** The implementer groups, the review panel and visual verification are decided per
 change by the plan check (**4. Plan check**, `skills/flow/plan.md`) and read from the recorded
@@ -55,7 +55,7 @@ unreachable` line stops the run before anything else runs — tell the operator 
   writes the state (**Write `IN_PROGRESS`**, `skills/flow/verify.md`).
 - **`"state": "IN_PROGRESS"`, no argument or the change's name alone** (**Change name
   resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — an integrate run:
-  **Deciding which run this is** (`skills/flow/integrate.md`).
+  **Deciding which run this is** (`skills/flow/land.md`).
 - **`"state": "FINISHED"`** — the wrong-state handoff of **Wrong state for this command**
   (`skills/flow-contracts/core.md`); proceed only on an explicit override.
 
@@ -70,7 +70,7 @@ unreachable` line stops the run before anything else runs — tell the operator 
   decision's (**Review panel**, `skills/flow/review-panel.md`).
 - Never skip the design gate, or leave `tasks.md` a thin scaffold.
 - Never advance the state past what the phase in force is entitled to write — a fix never moves
-  the state; an implementation run only ever writes `IN_PROGRESS`; only run 2 (`skills/flow/cleanup.md`)
+  the state; an implementation run only ever writes `IN_PROGRESS`; only run 2 (`skills/flow/land.md`)
   writes `FINISHED`.
 - A blocking guard, hook, script, skill or contract of the flow tooling is never patched mid-run:
   stop and report `BLOCKED` (**The flow tooling is never patched mid-run**, `skills/flow-contracts/core.md`).

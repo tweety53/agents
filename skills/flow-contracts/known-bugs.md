@@ -44,7 +44,7 @@ A failing `lint` command is never classified: the landing reads that list's gree
 **A stale snapshot baseline on the base is re-baselined, never asked.** A screenshot mismatch is a
 failure whose run produced an `-actual.png` or `-diff.png` attachment; a "waiting for stable
 screenshot" timeout is a timeout, never a mismatch. A mismatch met during a sync's targeted
-recapture onto a moved base (`skills/flow/sync-onto-base.md`) is the base's baselines lagging the
+recapture onto a moved base (**Conflict**, `skills/flow/land.md`) is the base's baselines lagging the
 base's own code only when the same tests also fail against the base's committed baselines on
 captures of the base's own code — a spec's being untouched by this change is not enough, because the
 change's own app code can move its pixels. Any other mismatch, a `verify` run's among them, is the
@@ -72,11 +72,11 @@ a UI-path commit landed after the last HEAD `visual-verdict` passed — departur
 re-captured, a fix run's UI change never verified — stops the run exactly as above. It is never a
 risk line, a `noted` finding or an angle item the run proceeds over.
 
-- **`/flow`'s integrate run 1** stops after step 4's route, before cleanup, and continues as
+- **`/flow`'s land run 1** stops after the route, before cleanup, and continues as
   `/flow <name> <the defect, one line>` would: the fix run writes in the change directory still on
   disk and, once it writes its state, continues into integrate as a re-run with new work, which
-  runs the pass again (**Run 1 — the branch is not merged**,
-  `skills/flow-contracts/finish-contract-run1.md`).
+  runs the pass again (**Run the self-review pass**,
+  `skills/flow/land.md`).
 
 Met by a standalone pass over a saved bundle after landing, the pass's closing report names it for the
 operator to start that fix run.

@@ -100,7 +100,7 @@ func (c *ic) land() error {
 				switch c.rc {
 				case 0:
 				case 1:
-					return c.stop("sync-conflict", "load skills/flow/sync-onto-base.md, resolve in place, --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
+					return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
 				default:
 					return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", c.rc))
 				}

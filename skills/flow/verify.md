@@ -247,8 +247,8 @@ then push `--force-with-lease`. A render's non-zero exit is reported and the com
    `skills/flow-contracts/core.md`), with one `accepted departure: <screen> | <departure> — <designer's reason>`
    bullet per departure the `designer` ruled `accept` (**Departure sign-off**, `skills/flow/visual-verify.md`).
 4. **Unfinished work.** Run `flow-guard check-unfinished-work <worktree> <name> <canonical-worktree>
-   <worktree>=<merge-base>...` once per worktree (**Run 1 — the branch is not merged**,
-   `skills/flow-contracts/finish-contract-run1.md`). A missing verdict line or exit 2 is reported
+   <worktree>=<merge-base>...` once per worktree (**Deciding which run this is**,
+   `skills/flow/land.md`). A missing verdict line or exit 2 is reported
    and stops the run at the state it read. On `OUTSTANDING:` follow **Finish it — never a prompt**
    below and run it again, until every worktree prints `CLEAR:` or every remaining item is recorded.
 5. **Write the change record**: `IN_PROGRESS` from `STARTED`, otherwise the state exactly as read.
@@ -259,7 +259,7 @@ then push `--force-with-lease`. A render's non-zero exit is reported and the com
 6. **Land straight away unless a question is open**, re-recording first any `**Summary:**` bullet
    changed after the guard. A run leaving a `?` line prints the block below and ends — an open
    question is never landed past; any other run prints only its 🤖 lines under `**Decisions:**`
-   and continues at **Deciding which run this is** (`skills/flow/integrate.md`) in the same turn,
+   and continues at **Deciding which run this is** (`skills/flow/land.md`) in the same turn,
    the one chain into integrate **Command surface and transitions** sanctions.
 
 ````
@@ -285,7 +285,7 @@ recommended` mode took; `none` when there were none. A stop prints as its own ru
 
 ### Finish it — never a prompt
 
-An unfinished-work verdict — here or at integrate's step 1 (`skills/flow/integrate.md`) — is work
+An unfinished-work verdict — here or at land's `STOP: unfinished-work` (`skills/flow/land.md`) — is work
 the parent finishes itself before re-running the guard, never a stop or a question: a missing
 inline verify is run and recorded, never recorded for work that did not run; a live check older
 than the newest code commit runs again; a verify failure is fixed at its source. The items and

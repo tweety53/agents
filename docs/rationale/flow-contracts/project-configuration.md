@@ -90,7 +90,7 @@ shapes this file writes one in, and both resolve against the working directory, 
 cannot write one correctly without being told which directory that is.
 
 - **`remove` runs from the main checkout**. Run 2 calls it after the worktree half of its cleanup
-  step, per **Run 2 — the branch is merged** (`skills/flow-contracts/finish-contract-run2.md`), so the
+  step, per **Run 2 — cleanup** (`skills/flow/land.md`), so the
   apply worktree is by then not a directory anything could run from — and two commands out of one
   table, called by one run of one command, must not disagree about where they run.
 

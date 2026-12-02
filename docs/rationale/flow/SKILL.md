@@ -54,7 +54,7 @@ records.
 > operator picks this option, and only against the worktree(s) that actually moved
 
 Superseded: the rebase now runs with no prompt on every `MOVED` worktree — **Sync the branch onto
-the base** (`skills/flow/sync-onto-base.md`).
+the base** (`skills/flow/land.md`).
 
 
 ## integrate.md — landing routes
@@ -123,7 +123,7 @@ reshape becomes `--force-with-lease`, on a branch only the run writes.
 ## cleanup.md — Worktree cleanup
 
 Moved verbatim from the section's opening sentence, where it followed "**Worktree cleanup**
-(`skills/flow-contracts/finish-contract-run2.md`), canonical for it": , and is not restated in full
+(`skills/flow/land.md`), canonical for it": , and is not restated in full
 here beyond one override.
 
 ## cleanup.md — Guardrails
@@ -131,7 +131,7 @@ here beyond one override.
 Moved verbatim, the bullet addressed to the file's editor rather than to a run:
 
 - **Never** state a cleanup rule here — **Temporary artifacts registry** (`skills/flow-contracts/artifacts-registry.md`)
-  and **Worktree cleanup** (`skills/flow-contracts/finish-contract-run2.md`) are canonical.
+  and **Worktree cleanup** (`skills/flow/land.md`) are canonical.
 
 ## Recorded reasons
 
@@ -727,7 +727,7 @@ so the dispatcher must substitute `[PRINCIPLES_PATH]` with the **absolute** path
 
 ### integrate.md — 3. Commit the staged work (reshape)
 
-Moved verbatim from the paragraph after the reshape call, where it followed "never the change record's now-stale pre-rebase value for that worktree."; the duplicate `reset --soft` sentence after it was cut, **Run 1 — the branch is not merged** (`skills/flow-contracts/finish-contract-run1.md`) being canonical for it:
+Moved verbatim from the paragraph after the reshape call, where it followed "never the change record's now-stale pre-rebase value for that worktree."; the duplicate `reset --soft` sentence after it was cut, **Run 1 — the branch is not merged** (`skills/flow/land.md`) being canonical for it:
 
 This folds every commit since the merge base back into the index, uncommitted; using the
 stale value here would also collapse in the upstream commits the rebase just brought in, silently
@@ -735,7 +735,7 @@ smuggling them into the implementation commit below.
 
 ### integrate.md — Archive on the change branch, the `bash -c` pin
 
-Moved verbatim from the paragraph after step 4's shell block; the duplicate sentences around it were cut, step 4 of **Run 2 — the branch is merged** (`skills/flow-contracts/finish-contract-run2.md`) being canonical for them:
+Moved verbatim from the paragraph after step 4's shell block; the duplicate sentences around it were cut, step 4 of **Run 2 — the branch is merged** (`skills/flow/land.md`) being canonical for them:
 
 The loop is invoked through `bash -c`:
 its `set -- $pair` relies on word-splitting an unquoted parameter, which zsh — the shell an

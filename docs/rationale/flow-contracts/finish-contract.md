@@ -1,7 +1,8 @@
 # Finish contract — rationale
 
-This file is the reasoning behind `skills/flow-contracts/finish-contract-run1.md` and
-`skills/flow-contracts/finish-contract-run2.md`.
+This file is the reasoning behind `skills/flow/land.md` and the land guards whose headers it
+cites; its section labels name the contract files that preceded it (`finish-contract-run1.md`,
+`finish-contract-run2.md`).
 **A `/flow*` run never loads it — appendices are for whoever edits a contract.**
 
 ## finish-contract-run1.md — Surface foreign staged work before the preflight
@@ -53,7 +54,7 @@ The switch lives in `flow-guard integrate-change`, not in the drift guard nor a 
 
 ## finish-contract-run1.md — Run the self-review pass
 
-`skills/flow/integrate.md`'s step 4 carries only what is specific to *executing* it: the
+`skills/flow/land.md`'s **Run the self-review pass** carries only what is specific to *executing* it: the
 script invocation and its arguments and the commit shell. It is not a second statement of this
 rule.
 

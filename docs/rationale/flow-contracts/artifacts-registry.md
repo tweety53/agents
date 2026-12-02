@@ -7,7 +7,7 @@ This file is the reasoning behind `skills/flow-contracts/artifacts-registry.md`.
 
 **This table is the one place a cleanup rule is stated.** Everything else that mentions a removal
 points here rather than restating it, in this file and in every skill. **Worktree cleanup**
-(`skills/flow-contracts/finish-contract-run2.md`) is the *procedure* for the rows removed there and
+(`skills/flow/land.md`) is the *procedure* for the rows removed there and
 not a second statement of the rule: the table says what is removed and when, that section says how
 — and a stale second copy of a rule governing `git worktree remove --force` is a copy that deletes
 the wrong thing.

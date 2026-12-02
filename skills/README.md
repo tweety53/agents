@@ -96,23 +96,19 @@ named here does not exist.
 | verify and handoff | `skills/flow-contracts/workspace.md` | by section, the one each trigger names (before committing; a commit chain) | `skills/flow/verify.md` |
 | verify and handoff | `skills/flow/visual-verify.md` | `flow-guard check-visual-trigger` matches and not skipped | `skills/flow/verify.md` |
 | fix run (`IN_PROGRESS` with an argument) | `skills/flow/verify.md` | always | `skills/flow/SKILL.md` |
-| integrate (bare at `IN_PROGRESS`) | `skills/flow/integrate.md` | always | `skills/flow/SKILL.md` |
-| integrate | `skills/flow-contracts/finish-contract-run1.md` | a stop cites it | `skills/flow/integrate.md` |
-| integrate | `skills/flow/verify.md` | `STOP: unfinished-work` (**Finish it — never a prompt**) | `skills/flow/integrate.md` |
-| integrate | `skills/flow/sync-onto-base.md` | `sync-conflict` or a moved base | `skills/flow/integrate.md` |
-| integrate | `skills/flow/sync-onto-base-visual.md` | the guard prints `RECAPTURE:` | `skills/flow/sync-onto-base.md` |
-| integrate | `skills/flow-contracts/workspace.md` | before writing the subjects | `skills/flow/integrate.md` |
-| integrate | `skills/flow-self-review/SKILL.md` | the self-review pass | `skills/flow-contracts/finish-contract-run1.md` |
-| cleanup (run 2) | `skills/flow/cleanup.md` | merge-and-push, or a merged branch | `skills/flow/integrate.md` |
-| cleanup | `skills/flow-contracts/finish-contract-run2.md` | always | `skills/flow/cleanup.md` |
-| cleanup | `skills/flow-contracts/artifacts-registry.md` | always | `skills/flow-contracts/finish-contract-run2.md` |
-| cleanup | `skills/flow-contracts/core.md` | the Done transition | `skills/flow/cleanup.md` |
+| land and cleanup (bare at `IN_PROGRESS`) | `skills/flow/land.md` | always | `skills/flow/SKILL.md` |
+| land | `skills/flow/verify.md` | `STOP: unfinished-work` (**Finish it — never a prompt**) | `skills/flow/land.md` |
+| land | `skills/flow/visual-verify.md` | a `RECAPTURE:` line | `skills/flow/land.md` |
+| land | `skills/flow-contracts/workspace.md` | before writing the subjects | `skills/flow/land.md` |
+| land | `skills/flow-self-review/SKILL.md` | the self-review pass | `skills/flow/land.md` |
+| cleanup | `skills/flow-contracts/artifacts-registry.md` | what run 2 removes | `skills/flow/land.md` |
+| cleanup | `skills/flow-contracts/core.md` | the Done transition | `skills/flow/land.md` |
 | `/flow-interactive` | `skills/flow-interactive/SKILL.md` | always | the harness |
 | `/flow-interactive` | `skills/flow-contracts/core.md` | a question with a recommended option | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive` | `skills/flow-contracts/workspace.md` | a request worktree | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4 | `skills/flow/visual-verify.md` | the diff touches `ui paths` | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4b | `skills/flow/review-panel.md` | a review that is not skipped | `skills/flow-interactive/SKILL.md` |
-| `/flow-interactive`, step 5 | `skills/flow/sync-onto-base.md` | a rebase conflict | `skills/flow-interactive/SKILL.md` |
+| `/flow-interactive`, step 5 | `skills/flow/land.md` | a rebase conflict | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 3a | `skills/flow/verify.md` | a fix of a red step 4 or a step 7 defect | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, stop | `skills/flow-self-review/SKILL.md` | the explicit stop | `skills/flow-interactive/SKILL.md` |
 | `/flow-self-review` | `skills/flow-self-review/SKILL.md` | always | the pipeline, or standalone |

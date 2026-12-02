@@ -207,7 +207,7 @@ func (c *ic) cleanup() error {
 		c.run("refresh-main-checkout", m, base)
 	}
 	c.markEnd("flow.cleanup", "completed")
-	c.say("NEXT: print the Finished handoff (skills/flow/cleanup.md)")
+	c.say("NEXT: print the Finished handoff (skills/flow/land.md)")
 	return nil
 }
 

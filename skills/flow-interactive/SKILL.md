@@ -299,11 +299,11 @@ flow interactive land -change <name> -C <wt-n> -n <n>
 ```
 
 Exit 0 prints `commit: <sha>` and `base: <sha>`; on the request's first landing that `base:` is the
-request's **base**, the parent of its first landed commit. A rebase conflict is resolved per the
-**Conflict** bullet of **Sync the branch onto the base** (`skills/flow/sync-onto-base.md`), then
+request's **base**, the parent of its first landed commit. A rebase conflict is resolved per
+**Conflict** (`skills/flow/land.md`), then
 step 4 re-runs the `lint` list plus the `## test` commands scoped to the union of the request's diff
-and the conflicted paths — not the whole `## test` list that file's **After a rebase that needed
-resolution** runs, the full suite being the operator's alone — and the call is made again. A refusal naming `flow-lint-green` re-runs step 4 on the rebased `HEAD`, then the
+and the conflicted paths — not the whole `## test` list that file's **After a resolved rebase**
+runs, the full suite being the operator's alone — and the call is made again. A refusal naming `flow-lint-green` re-runs step 4 on the rebased `HEAD`, then the
 call; a rejected push leaves the request open and the session says why (⛔ blocked).
 
 **6. Reinstall** (under the landing grant). `git -C <project> pull --ff-only` when the main checkout is on `<base>` and
@@ -431,19 +431,10 @@ as a request and the session stays open, saying so in one line. Stop:
 2. **Self-review**, with `-command '/flow-interactive'`.
    A `flow.self-review` stage already completed for `<name>` skips the pass: a re-run never
    records its findings twice.
-   Assemble the bundle in `<sr-dir>/bundle.md` (**2. Read the bundle and run the seven angles**,
-   `skills/flow-self-review/SKILL.md`), never printed, never committed, as the stdout of `flow
-   self-review bundle -change <name>` run from the worktree — of the sources `/flow`'s bundle
-   judges a change by, a `/flow-interactive` session can never have tasks.md, design.md,
-   narrative.md, visual-verification.md and live-verification.md (no spectre artifacts), so those
-   five report `skipped` by design, never silently; the ledger and panel render from the store
-   when the session wrote rows.
-   Over that bundle run steps 2–4 of `/flow-self-review` (`skills/flow-self-review/SKILL.md`),
-   canonical for the seven angles, the filing and the store rows; the pass is read-only.
-   A product defect the pass met stops it at the end of step 2 of `/flow-self-review`, closes the
-   mark below `-outcome stopped` instead, and continues straight into the fix **the sweep**
-   (`skills/flow-contracts/known-bugs.md`) names, in the same invocation. `flow self-review bundle -change <name>` renders the session's requests in number order
-   as its git-log source. No report is written.
+   The pass is **Run the self-review pass** (`skills/flow/land.md`), the bundle `flow self-review
+   bundle -change <name>` run from the worktree: it renders the session's requests in number order
+   as its git-log source, and the five spectre sources (tasks.md, design.md, narrative.md,
+   visual-verification.md, live-verification.md) report `skipped` by design, never silently.
    The pass runs on every stop, a stop that landed no new commit included: it reviews the whole
    session's requests, never the stop invocation's diff.
 

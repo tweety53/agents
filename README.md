@@ -232,8 +232,8 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
   review panel and visual verification — each dispatch's model is picked right before it runs; nothing in a
   project configures them.
 
-Canonical: `skills/flow-contracts/core.md` (state machine), `finish-contract-run1.md` and
-`finish-contract-run2.md` (landing and cleanup). The skill map is `skills/README.md`.
+Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land.md`
+(landing and cleanup). The skill map is `skills/README.md`.
 
 ### The steps a run marks
 

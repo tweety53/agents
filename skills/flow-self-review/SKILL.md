@@ -7,8 +7,8 @@ license: MIT
 compatibility: Standalone, requires the change's default branch, or its `--base` branch, to be checked out and a context bundle saved in flowd.
 ---
 
-The self-review pass over the bundle `/flow`'s run 1 (`skills/flow-contracts/finish-contract-run1.md`,
-canonical for its shape) or **Explicit stop** (`skills/flow-interactive/SKILL.md`) assembles, or,
+The self-review pass over the bundle `/flow`'s run 1 (**Run the self-review pass**,
+`skills/flow/land.md`) or **Explicit stop** (`skills/flow-interactive/SKILL.md`) assembles, or,
 standalone, the one flowd saved at cleanup. This file is canonical for the seven angles, what is
 filed and the store rows. It takes one argument, the change name; it writes no change record and
 marks no `flow stage`. **Announce at start:** "Using flow-self-review."

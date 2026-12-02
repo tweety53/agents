@@ -216,7 +216,7 @@ defined; the two call sites point here rather than each describing them.
 
    **The cost of this order is that a worktree half which stops early takes the removal with it.**
    Any failed check leaves every worktree alone —
-   **Worktree cleanup** (`skills/flow-contracts/finish-contract-run2.md`) — and the removal behind it
+   **Worktree cleanup** (`skills/flow/land.md`) — and the removal behind it
    does not run, so a run blocked by something unrelated to the workspace, an
    uncommitted file in a worktree say, has its database and bucket named as leftovers at step 7 as
    well, with nothing wrong with either. That is the right cost to accept. It lands on a run that has
@@ -226,7 +226,7 @@ defined; the two call sites point here rather than each describing them.
 
    **Both halves share one numbered step deliberately.** They are one act — undoing what this
    change's run created — with an order between them that has to hold, and giving the removal a
-   number of its own would renumber the steps `skills/flow/cleanup.md` cites *by number*.
+   number of its own would renumber the steps `skills/flow/land.md` cites *by number*.
 
 ### Worktree cleanup
 
