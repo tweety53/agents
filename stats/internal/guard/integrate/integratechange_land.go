@@ -98,8 +98,8 @@ func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
 		return nil
 	case err == hookErr:
 		return err
-	case strings.HasPrefix(err.Error(), "landing lock: "):
-		return c.stopAs("landing-lock-failed", "push", "no landing lock for "+w+": "+err.Error())
+	case errors.Is(err, land.ErrLock):
+		return c.stopAs("landing-lock-failed", "push", "no landing lock for "+w+": "+strings.TrimPrefix(err.Error(), land.ErrLock.Error()+": "))
 	}
 	fmt.Fprintln(c.stderr, err)
 	if !got.Retried {

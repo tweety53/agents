@@ -121,6 +121,9 @@ func LintGreen(env []string, wt string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// ErrLock is a landing lock Run could not take.
+var ErrLock = errors.New("landing lock")
+
 // ErrStaleLint is a HEAD the worktree's flow-lint-green stamp does not name,
 // with no Landing.Lint to run the list on it.
 var ErrStaleLint = errors.New("stale lint stamp")
@@ -159,7 +162,7 @@ type Landed struct {
 func (l Landing) Run() (Landed, error) {
 	release, err := Lock(l.Env, l.Wt, l.Stderr)
 	if err != nil {
-		return Landed{}, fmt.Errorf("landing lock: %w", err)
+		return Landed{}, fmt.Errorf("%w: %w", ErrLock, err)
 	}
 	defer release()
 	var got Landed

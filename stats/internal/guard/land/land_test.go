@@ -201,3 +201,16 @@ func TestRunRefusesAStaleStampWithoutLint(t *testing.T) {
 		t.Errorf("Run = %+v, %v; want the stamped HEAD landed", got, err)
 	}
 }
+
+// TestRunLockFailureIsErrLock: a lock Run cannot take is ErrLock, its text
+// naming the phrase once.
+func TestRunLockFailureIsErrLock(t *testing.T) {
+	_, clone, linked := repo(t)
+	if err := os.Mkdir(filepath.Join(clone, ".git", LockName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Landing{Wt: linked, Base: "main"}.Run()
+	if !errors.Is(err, ErrLock) || strings.Count(err.Error(), "landing lock") != 1 {
+		t.Errorf("err = %v, want ErrLock naming the lock once", err)
+	}
+}
