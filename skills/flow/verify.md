@@ -83,8 +83,8 @@ and take **The fix loop** — or, in a test of the flow tooling, stop the run `B
 - output carrying `WARNING: DATA RACE` or `race detected during execution of test` (marked
   `data race — never environmental`);
 - a failure the run traced to nondeterminism in code or a test;
-- a non-zero exit of a command — after the whole list has run, its `full output:` path on the
-  fixer's `FIX INPUT:` line;
+- a `failing:` line marked `defect`, or an `undecided` one its triage answered `defect` — after
+  the whole list has run, the command's `full output:` path on the fixer's `FIX INPUT:` line;
 - a failing test this change did not introduce, unless its guard proves it pre-existing and
   unrelated (**the sweep**, `skills/flow-contracts/known-bugs.md`).
 

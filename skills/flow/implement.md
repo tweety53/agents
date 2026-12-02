@@ -272,9 +272,10 @@ round after pass 1 dispatched, on a red branch.
 
 **Turn discipline.** Independent calls share one Bash call and independent launches one message;
 `flow stage begin` rides a stage's first command and `flow stage end` its last. **A wait on
-children is one bounded call, never the end of the turn**: every child goes out with
-`run_in_background: true`, and the parent waits for the harness's completion notification —
-never a `sleep` or `until` loop. Once a child has finished, one `test -s` settles its report; a child still running after its
+children is the harness's completion notification**: every child goes out with
+`run_in_background: true`, and the harness re-invokes the parent when it completes — never a
+`sleep` or `until` loop. The turn never ends with a child the run still needs except to wait for
+that notification. Once a child has finished, one `test -s` settles its report; a child still running after its
 report exists is stopped with `TaskStop`, its row ended by hand. A finished phase is never a stop.
 
 **Read discipline**, cited from `skills/flow/review-panel.md` and `skills/flow/verify.md`:

@@ -239,11 +239,6 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 
 > **The ceiling is a record-and-review bound, not a stop**
 
-### review-panel-optional-slots.md — The mutation-testing brief
-
-> the declaration
-> `flow-guard run-reproducer` reads as the mutation convention
-
 ### review-panel.md — The throwaway worktree
 
 > Dispatching a mutating slot into the same worktree
@@ -596,6 +591,11 @@ writes its prompt cache at the one-hour rate, measured on a main transcript, so 
 *Superseded.* A notification wait is lost when the parent's turn ends. The parent now waits
 inside one `flow-guard await-rows` call bounded under the ten-minute cap, which also sweeps
 finished-but-never-ended rows on each pass.
+
+*Superseded.* `flow-guard await-rows` is gone: the harness re-invokes the parent when a background
+agent or command it launched completes, so a turn that ends while a child runs loses no
+notification, and the dispatch-tracker hook ends each row from the child's own stop. The bounded
+poll only duplicated that, at the price of a guard and a long-poll route in flowd.
 
 ### implement.md — Read discipline
 
