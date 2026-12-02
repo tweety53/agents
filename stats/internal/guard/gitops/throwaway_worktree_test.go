@@ -18,7 +18,7 @@ import (
 
 // The throwaway-worktree guard replaces three bash fences: the mutation
 // create fence in skills/flow/sdd-dispatch.md and the slot create and
-// fold-back-and-remove fences in skills/flow/review-panel-optional-slots.md.
+// fold-back-and-remove fences in skills/flow/review-panel-optional-slots.md (at ae805186).
 // Each test runs the fence as it stood at ae805186 (Decision:
 // parity-ref-on-main) and the guard over identical fixtures, and asserts the
 // trees they leave are the same.
