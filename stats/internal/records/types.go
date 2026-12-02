@@ -753,7 +753,7 @@ var RetiredGuards = []string{
 	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
 	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
 	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
-	"plan-triage",
+	"plan-triage", "visual-capture",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
@@ -777,7 +777,6 @@ var GuardHelpers = []string{
 	"stop-worktree-processes",
 	"sync-onto-base",
 	"throwaway-worktree",
-	"visual-capture",
 	"workspace",
 	"write-panel-diff",
 }

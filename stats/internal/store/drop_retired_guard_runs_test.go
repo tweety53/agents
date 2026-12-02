@@ -37,7 +37,7 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	}
 
 	exec(`INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/tmp/p')`)
-	for _, g := range []string{"check-ui-task-measured", "check-frame-constants", "check-verify-env", "design-repo", "load-sets", "plan-triage"} {
+	for _, g := range []string{"check-ui-task-measured", "check-frame-constants", "check-verify-env", "design-repo", "load-sets", "plan-triage", "visual-capture"} {
 		if !slices.Contains(records.RetiredGuards, g) {
 			t.Errorf("%s is not in records.RetiredGuards", g)
 		}

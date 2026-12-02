@@ -22,7 +22,7 @@ var registryKeys = []string{
 	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
-	"throwaway-worktree", "verify-change", "visual-capture", "visual-verdict",
+	"throwaway-worktree", "verify-change", "visual-verdict",
 	"workspace", "workspace-remove", "write-panel-diff",
 }
 

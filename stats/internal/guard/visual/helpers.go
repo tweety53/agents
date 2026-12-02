@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Helpers run-verify-list and visual-capture share; they lived in the
-// retired visual guards' files.
+// Helpers run-verify-list uses; they lived in the retired visual guards'
+// files.
 
 var vgFixSuffix = regexp.MustCompile(`^verify-(fix-)?[0-9]+(-|$)`)
 

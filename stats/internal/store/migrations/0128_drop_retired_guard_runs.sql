@@ -55,6 +55,7 @@ INSERT INTO retired_guard (name) VALUES
 	('sweep-dispatch-rows'),
 	('test-cost'),
 	('unchanged'),
+	('visual-capture'),
 	('visual-verify-pass');
 
 INSERT INTO archive_guard_runs SELECT * FROM guard_runs

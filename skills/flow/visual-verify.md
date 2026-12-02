@@ -13,22 +13,22 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
 2. **Ensure the app stack is serving the worktree's build.** Probe the app URL; if nothing answers,
    start the stack from `start` when declared, else `## run`, and record that this stage started it.
    Never reuse a stale build (check `fingerprint` when declared).
-3. **Capture and pair.** Run `flow-guard visual-capture <worktree> --spec <spec>` (pass `--spec`
-   whenever `capture` contains `<spec>`, else bare `flow-guard visual-capture <worktree>`). It runs
-   the project's declared `capture` command, locates every output PNG under `screenshots` (with
-   `--spec`, only under the spec's own `<spec basename>-snapshots/`), and writes a side-by-side
-   `mockup | actual` PNG for each screenshot whose stem names a frame under `mockups` — the pairing
-   rule is **`mockups`** (`skills/flow-contracts/project-configuration-visual.md`). Each screenshot
-   no frame matches is printed `UNPAIRED:`; a capture meant to match a frame and printed so is
-   misnamed, not unframed.
+3. **Capture and pair.** Run the `## visual verification` `capture` command, `<spec>` replaced by
+   the spec, in the worktree (the `regression checkout`'s worktree on the change's branch when
+   declared, never its main checkout), with the `KEY=VALUE` lines `flow-guard prepare-workspace
+   <worktree>` prints exported on a change branch. List every PNG it wrote under `screenshots`
+   (for a spec, only under `<spec basename>-snapshots/`) and pair each with the frame under
+   `mockups` its stem names — the pairing rule is **`mockups`**
+   (`skills/flow-contracts/project-configuration-visual.md`). A screenshot no frame matches is
+   unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
 4. **Inspect every view and side-by-side pair** — an independent check: the stage dispatches one
    fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
    verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
    (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
    the two agent-baseline sentences, the report-tersely line, the `Role:` and `Key:` lines, every
-   `PAIR:` and `SCREENSHOT:` path the capture printed, the worktree path, the merge base, the app URL,
-   the `<changeRoot>` path and this step's checklist. It reads each `PAIR:` image (and any unpaired
-   `SCREENSHOT:`) with multimodal vision, changes nothing, and replies with each view's verdict and
+   screenshot path with its paired frame path, the worktree path, the merge base, the app URL,
+   the `<changeRoot>` path and this step's checklist. It reads each screenshot beside its frame (and any
+   unpaired screenshot) with multimodal vision, changes nothing, and replies with each view's verdict and
    every defect as `screen | defect | expected vs actual`, which step 5 writes and routes. It checks
    both visual fidelity and non-pixel requirements:
    - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
@@ -71,7 +71,7 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
 ## During `flow.implement`
 
 - Verify views against their mockups in the task that draws them. When a task's `**Files:**` touch
-  `ui paths`, run `flow-guard visual-capture <worktree> --spec <spec>` and inspect its output before
+  `ui paths`, run the step-3 capture for its spec and inspect the screenshots beside their frames before
   closing the task.
 - A capture must be taken in the state it names: perform every interaction producing that state
   first, assert it, and keep the pointer clear of hover targets.

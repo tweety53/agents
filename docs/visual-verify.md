@@ -20,10 +20,9 @@ A project with no such section is `not configured`, and the stage never runs.
 1. **Trigger & render.** `flow-guard check-visual-trigger` matches the diff against `ui paths`.
    When `design repo` is declared, `flow-guard render-frames` renders cited tagged frames into
    `mockups`.
-2. **Capture & pair.** `flow-guard visual-capture` runs the project's declared `capture` command,
-   locates output screenshots, and writes side-by-side `mockup | actual` PNGs when `mockups` is
-   declared.
-3. **Inspect.** Multimodal vision reads every capture and side-by-side pair for visual fidelity
+2. **Capture & pair.** The project's declared `capture` command runs in the worktree; each output
+   screenshot is paired with its frame under `mockups` when declared.
+3. **Inspect.** Multimodal vision reads every capture beside its frame for visual fidelity
    (layout, alignment, colors, typography, spacing, copy, states) and non-pixel checks (model-backed
    values, missing seed data, `## Decisions`/`## Undrawn`, motions, wire contracts, frozen frames).
 4. **Fix & re-verify.** Concrete defects route to the fixer loop, fixing shared-source defects at

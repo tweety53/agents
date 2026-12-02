@@ -66,7 +66,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
   "break-and-prove": { does: "Flips a file with a sed or patch, runs the test command and restores the file, proving the test fails without the fix", approved: true },
   "check-dev-stack-fresh": { does: "Before a handoff prints a dev stack's URL, checks it serves the worktree's own build", approved: true },
-  "visual-capture": { does: "Runs the project's capture command, locates screenshots, and writes side-by-side mockup pairs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "write-panel-diff": { does: "Writes one review-panel diff", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
@@ -89,7 +88,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Checks", guards: ["check-base-behind", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
-  { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-capture", "visual-verdict"] },
+  { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },
   { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "throwaway-worktree", "resolve-base-branch", "sync-onto-base", "project-get", "sync-base-behind", "stop-worktree-processes"] },
   { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge"] },
