@@ -31,9 +31,9 @@ import "strings"
 //
 // A LITERAL LIST HAS NO ENDPOINTS, so there is nothing for a collation order
 // to reorder: membership is membership in every locale. That is why the bash
-// fix was the enumeration and NOT `export LC_ALL=C`, which
-// in this guard would have been EXPORTED into the project's own `survivors` command,
-// changing the locale a project's tooling runs under. The enumeration needs
+// fix was the enumeration and NOT `export LC_ALL=C`: an exported locale would
+// have reached the project's own `survivors` command, changing the locale a
+// project's tooling runs under. The enumeration needs
 // no environment at all. The accepted set is unchanged from what the range
 // form accepted under `LC_ALL=C`. This Go port compares bytes against
 // ccAllowFirst/ccAllowRest, so no locale reaches it either way; the
