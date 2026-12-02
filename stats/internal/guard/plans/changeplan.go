@@ -21,7 +21,7 @@ import (
 // ambiguous store answer) and writes its stderr lines to stderr.
 //
 // One owner for "where is this change's tasks.md, really" — KAN-363 task 7,
-// called by check-unfinished-work (task 8) in place of composing `<worktree>/<spec-root>/changes/<name>`
+// called by land.Unfinished in place of composing `<worktree>/<spec-root>/changes/<name>`
 // directly. KAN-343 shipped a cross-repository change by hand: the second
 // repository's worktree carried no plan at all, and every guard that looked
 // for one there reported the absence as a verdict — `OUTSTANDING: no plan at
@@ -93,14 +93,13 @@ import (
 // caller's own record), and the peer name and canonical change
 // id (both read out of link.md, itself a pull-request-editable file this
 // function parses). All three are checked against
-// check-unfinished-work.sh's own allowlist — start with a letter or digit,
+// core.PlainChangeName's allowlist — start with a letter or digit,
 // then only letters, digits, '.', '_' and '-' — character for character, so
 // `../escape` in any of the three positions cannot walk this function
 // outside the worktree(s) it was given. #
 // SYMLINKS: the file and directory tests follow symlinks, so a symlink at
 // `<worktree>/<spec-root>/changes/<allowlisted-name>` is followed and its
-// content returned as the change's plan — the same accepted tradeoff
-// check-unfinished-work.sh's own header already ships and argues.
+// content returned as the change's plan, an accepted tradeoff.
 //
 // Paths are composed by string concatenation, as the bash did, never
 // filepath.Join, so every printed path is byte-identical to the helper's.

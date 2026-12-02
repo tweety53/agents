@@ -2719,8 +2719,8 @@ func scanFlaggedVerdictRow(row dispatchRowScanner, change string) (records.Verdi
 
 // ListVerdicts reads a project's guard verdicts, newest first. guard == ""
 // means every guard; falsePositiveOnly restricts to rows an operator has
-// flagged. The two filters compose independently, since the guard prompt
-// in flow-guard check-unfinished-work's advisory line needs exactly "this guard,
+// flagged. The two filters compose independently, since a guard's
+// advisory line needs exactly "this guard,
 // flagged only" while a future per-project view would want "every guard,
 // flagged only".
 func (s *Store) ListVerdicts(ctx context.Context, projectKey, guard string, falsePositiveOnly bool) ([]records.Verdict, error) {

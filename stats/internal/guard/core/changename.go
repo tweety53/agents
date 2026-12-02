@@ -32,8 +32,7 @@ import "strings"
 // A LITERAL LIST HAS NO ENDPOINTS, so there is nothing for a collation order
 // to reorder: membership is membership in every locale. That is why the bash
 // fix was the enumeration and NOT `export LC_ALL=C`, which
-// check-unfinished-work.sh does carry for reasons of its own — in this guard
-// it would have been EXPORTED into the project's own `survivors` command,
+// in this guard would have been EXPORTED into the project's own `survivors` command,
 // changing the locale a project's tooling runs under. The enumeration needs
 // no environment at all. The accepted set is unchanged from what the range
 // form accepted under `LC_ALL=C`. This Go port compares bytes against

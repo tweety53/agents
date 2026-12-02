@@ -88,8 +88,7 @@ var recordCauses = []string{"environment", "test-failure", "missing-fixture"}
 // (a gated reviewer's verdict), blocked, aborted, fallback (a model
 // mismatch) and timed-out (a panel slot's breach). A free-text outcome
 // (`done`, `approve`) reads as no contract's word, so it is refused rather
-// than mapped; an empty one stays allowed, and signal three of
-// check-unfinished-work reports the row it leaves open.
+// than mapped; an empty one stays allowed.
 var recordOutcomes = []string{"completed", "clean", "fix", "blocked", "aborted", "fallback", "timed-out", "skipped"}
 
 // tokenReportKeys maps the hyphenated keys `-tokens` accepts onto the

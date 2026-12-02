@@ -22,9 +22,7 @@ import (
 // hand-written, so there is one source and no second copy to disagree
 // with it.
 //
-// RenderPanel is the load-bearing one. flow-guard check-unfinished-work
-// is unchanged by the move into the store, so the marker contract it
-// enforces -- the single `findings-total:` line, the unbroken
+// RenderPanel is the load-bearing one: the marker contract -- the single `findings-total:` line, the unbroken
 // `finding-status:` span, and the SEPARATE `reproducers-total:` /
 // `finding-reproducer:` block --
 // is now this file's obligation rather than an agent's discipline.
@@ -69,9 +67,8 @@ const markerColonSubstitute = "꞉"
 //
 // WHY IT IS NEEDED. A finding's note and location are operator text. A
 // validly-formatted marker written inside prose is byte-for-byte
-// indistinguishable from a real one: quoted in a table cell it makes
-// flow-guard check-unfinished-work report a line naming `finding-status:` that is
-// not a marker, and reaching the start of a line it would add a finding
+// indistinguishable from a real one: quoted in a table cell it reads
+// as a line naming `finding-status:` that is not a marker, and reaching the start of a line it would add a finding
 // that does not exist. The record's own format rule -- do not quote the
 // marker format inside the record -- is exactly this hazard, and the
 // renderer is now the only writer that can honour it.
@@ -132,7 +129,7 @@ func lineageCell(f Finding) string {
 // is load-bearing:
 //
 //   - the findings table, one row per finding, each beginning `| F<n> |`
-//     so that flow-guard check-unfinished-work's anchored row pattern names the
+//     so that an anchored row pattern names the
 //     same identifiers the marker block does;
 //   - one `findings-total: <n>` line, appearing exactly once;
 //   - the `finding-status:` markers on CONSECUTIVE lines, one unbroken
@@ -306,7 +303,6 @@ func passLogRounds(r Run) []int {
 // PanelDispatchRound reads the round out of a panel bundle's dispatch key,
 // panel-<round>-<slot|slot+slot> (skills/flow/implement.md's dispatch
 // table); any other row -- a panel-fix-<round> fixer included -- is not one.
-// check-unfinished-work's panel-round signal reads rounds the same way.
 func PanelDispatchRound(d Dispatch) (int, bool) {
 	if Class(d.Role) != "reviewer" {
 		return 0, false
@@ -769,8 +765,8 @@ type Rendered struct {
 // with no total line to count as outstanding whatever else it contains,
 // and says a panel that raised no finding says so with `findings-total: 0`
 // -- "which is a declaration and clears, where silence is not". Reporting
-// MISSING for a clean panel writes no record, so flow-guard check-unfinished-work
-// finds none and reports OUTSTANDING for a change that is genuinely clean:
+// MISSING for a clean panel writes no record, so a reader
+// finds none and reports outstanding work for a change that is genuinely clean:
 // the render would manufacture the very state the panel proved absent.
 // RenderPanel already emits the zero form correctly -- the total line, no
 // markers, and the matching empty reproducer block -- so the only thing
