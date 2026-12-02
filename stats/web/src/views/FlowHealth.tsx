@@ -76,7 +76,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "sync-onto-base": { does: "Syncs a finishing worktree onto its base's tip, with a resume after a conflict", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
-  "close-task": { does: "Ticks and pushes every task a returning implementer committed", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
@@ -91,7 +90,7 @@ const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },
   { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "throwaway-worktree", "resolve-base-branch", "sync-onto-base", "project-get", "sync-base-behind", "stop-worktree-processes"] },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge"] },
+  { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",

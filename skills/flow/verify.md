@@ -189,7 +189,7 @@ or Important finding of step 4 opens fix `<k+1>`.
    `implementer`, key `fix-<k>-implementer`, its pair from `flow-guard pair-judge implementer <digest-file>`, the
    implementer stub with a `FIX INPUT:` line naming `fix-<k>.md`. Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
    "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>" -- <the changed paths>`, no
-   `Task-Id:` and no `close-task` (**Commits outside every task**,
+   `Task-Id:` and no tick (**Commits outside every task**,
    `skills/flow-contracts/workspace.md`), pushed per **Branch backup**
    (`skills/flow-contracts/workspace.md`). A report naming many
    visual departures is split one fixer per family, in series; a fix spanning groups amends each

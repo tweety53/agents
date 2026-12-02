@@ -180,7 +180,7 @@ func TestDispatchedOnlyNamesRegisteredGuards(t *testing.T) {
 	if _, ok := dispatched([]string{"no-such-guard"}); ok {
 		t.Error("an unknown guard dispatched")
 	}
-	if name, ok := dispatched([]string{"close-task", "x"}); !ok || name != "close-task" {
+	if name, ok := dispatched([]string{"plan-check", "x"}); !ok || name != "plan-check" {
 		t.Errorf("dispatched = %q, %v", name, ok)
 	}
 }

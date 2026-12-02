@@ -17,7 +17,7 @@ func TestNoLongerRunGuardsAreHidden(t *testing.T) {
 		"build-slot-prompt", "check-fix-revert", "check-panel-recorded", "diff-groups", "merge-panel-findings",
 		"pipeline-fix", "check-loop-dispatch", "check-finish-preflight", "check-unfinished-work",
 		"refresh-main-checkout", "remove-change-worktrees", "pre-existing-failure", "implement-change",
-		"verify-change"} {
+		"verify-change", "close-task"} {
 		if !slices.Contains(records.RetiredGuards, n) {
 			t.Errorf("%s is not in records.RetiredGuards", n)
 		}

@@ -124,25 +124,6 @@ func rbbGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// TestDefaultBaseHonoursRecordedBase pins that close-task's
-// offline base reads the base recorded on the branch before
-// origin/HEAD, as resolve-base-branch does.
-func TestDefaultBaseHonoursRecordedBase(t *testing.T) {
-	t.Parallel()
-	fx, err := rbbMasters()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt := rbbCopy(t, fx.wt)
-	rbbGit(t, wt, "update-ref", "refs/remotes/origin/feature/x", "HEAD")
-	rbbGit(t, wt, "config", "branch.spectre/fixture.flowBase", "feature/x")
-	git := core.EnvGit(core.Env{Dir: wt, Getenv: os.Getenv})
-	_, label, ok := DefaultBase(git, wt)
-	if !ok || !strings.Contains(label, "merge-base(HEAD, origin/feature/x)") {
-		t.Fatalf("label %q ok=%v, want the recorded base", label, ok)
-	}
-}
-
 func TestResolveBaseBranch(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()

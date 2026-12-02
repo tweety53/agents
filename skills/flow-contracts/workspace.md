@@ -104,7 +104,7 @@ lands**; a back-out's body carries the rejection reason and what would bring the
 ### Branch backup
 
 A change's branch is on the remote from the moment its worktree exists (`git push -u origin
-<branch>`), and every commit is pushed by the parent call that made it — save a `close-task` task
+<branch>`), and every commit is pushed by the parent call that made it — save a task
 commit, pushed at `flow.implement`'s end and before any stop (**Push at the stage boundary**,
 `skills/flow/implement.md`), and a visual-verify commit in a `regression checkout`, carried by
 integrate's push. A lost worktree is rebuilt from `origin/<branch>`. Pushes are plain, save

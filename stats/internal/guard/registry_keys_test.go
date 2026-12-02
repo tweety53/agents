@@ -15,7 +15,7 @@ var registryKeys = []string{
 	"break-and-prove",
 	"check-base-behind", "check-dev-stack-fresh",
 	"check-visual-trigger",
-	"close-task", "hook",
+	"hook",
 	"integrate-change", "kickoff-worktree",
 	"pair-judge",
 	"plan-check", "prepare-workspace", "project-get",

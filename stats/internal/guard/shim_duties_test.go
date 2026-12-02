@@ -20,7 +20,7 @@ func TestCannotAnswerCodes(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]int{
 		"break-and-prove": 4,
-		"close-task":      2,
+		"plan-check":      2,
 		"no-such-guard":   2,
 		"":                2,
 	} {
@@ -41,18 +41,18 @@ func TestRunSiblingSelfExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	cmd := core.RunSibling(core.Env{Dir: dir}, "close-task", "a", "b")
-	if cmd.Path != self || !slices.Equal(cmd.Args, []string{self, "close-task", "a", "b"}) || cmd.Dir != dir {
-		t.Fatalf("path %q args %q dir %q; want %q running close-task a b in %q", cmd.Path, cmd.Args, cmd.Dir, self, dir)
+	cmd := core.RunSibling(core.Env{Dir: dir}, "plan-check", "a", "b")
+	if cmd.Path != self || !slices.Equal(cmd.Args, []string{self, "plan-check", "a", "b"}) || cmd.Dir != dir {
+		t.Fatalf("path %q args %q dir %q; want %q running plan-check a b in %q", cmd.Path, cmd.Args, cmd.Dir, self, dir)
 	}
 	// The real exec: this test binary dispatches a guard name as flow-guard
 	// does, so the sibling answers with its own usage refusal.
-	cmd = core.RunSibling(core.Env{Dir: dir}, "close-task")
+	cmd = core.RunSibling(core.Env{Dir: dir}, "plan-check")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(stderr.String(), "usage: flow-guard close-task") {
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(stderr.String(), "usage: flow-guard plan-check") {
 		t.Fatalf("the self-exec'd sibling: %v, stderr %q; want exit 2 and its usage", err, stderr.String())
 	}
 }
@@ -136,7 +136,7 @@ func TestCwdCheckoutGuardSet(t *testing.T) {
 		t.Fatalf("selfJudging = %q, want %q", got, want)
 	}
 	main, wt, _ := cwdFixture(t)
-	for _, name := range []string{"close-task", "break-and-prove", "integrate-change"} {
+	for _, name := range []string{"plan-check", "break-and-prove", "integrate-change"} {
 		if got, ok := core.CwdCheckout(cwdEnv(main, wt), name); ok {
 			t.Errorf("%s is not self-judging but re-exec'd %q", name, got)
 		}

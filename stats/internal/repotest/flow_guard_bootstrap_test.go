@@ -214,13 +214,13 @@ func TestFlowGuardBootstrap(t *testing.T) {
 	t.Run("case 1: a flow-guard on PATH is ignored; the checkout-built guard answers", func(t *testing.T) {
 		stale := t.TempDir()
 		writeFile(t, filepath.Join(stale, "flow-guard"), "#!/bin/sh\necho STALE-BINARY-ANSWERED\nexit 0\n", 0o755)
-		r := runBootstrap(t, t.TempDir(), withPath(realEnv, stale+":"+path), realBoot, "close-task")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, stale+":"+path), realBoot, "plan-check")
 		if r.rc != 2 || strings.Contains(r.out(), "STALE-BINARY-ANSWERED") || !strings.Contains(r.out(), "usage") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
 	t.Run("case 2: a cached flow-guard answers with no go on PATH", func(t *testing.T) {
-		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), realBoot, "close-task")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), realBoot, "plan-check")
 		if r.rc != 2 || !strings.Contains(r.out(), "usage") || strings.Contains(r.out(), "cannot build flow-guard") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
@@ -230,13 +230,13 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		if err := os.Symlink(realBoot, link); err != nil {
 			t.Fatal(err)
 		}
-		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), link, "close-task")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), link, "plan-check")
 		if r.rc != 2 || !strings.Contains(r.out(), "usage") || strings.Contains(r.out(), "cannot build flow-guard") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
 	t.Run("case 14: ./flow-guard run from scripts/ answers every real guard from the cache", func(t *testing.T) {
-		for _, name := range []string{"integrate-change", "close-task", "break-and-prove"} {
+		for _, name := range []string{"integrate-change", "plan-check", "break-and-prove"} {
 			r := runBootstrap(t, filepath.Dir(realBoot), withPath(realEnv, noGoPath), "./flow-guard", name)
 			out := r.out()
 			if !(strings.HasPrefix(out, name+": ") || strings.HasPrefix(out, "usage:")) || strings.Contains(out, "cannot build flow-guard") {

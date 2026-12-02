@@ -456,7 +456,7 @@ implementer half on every class but `micro`.
 
 ### implement.md — The immediate re-commit
 
-A close-task re-commit is a few lines, and it comes at once: the implementer that just stopped still
+A task re-commit is a few lines, and it comes at once: the implementer that just stopped still
 holds a warm five-minute prompt cache, so resuming it pays cache reads where a fresh fixer re-reads
 the baseline, its briefs, the plan artifacts and the code cold. Past five minutes a resume pays a
 full cache rewrite of a context larger than a fresh fixer's, which is why the window bounds it, and

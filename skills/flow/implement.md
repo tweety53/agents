@@ -14,7 +14,7 @@ superpowers:verification-before-completion before claiming done. **Never** invok
 | 2 | Resume and record the worktrees, resolve `## apps` (**2. Isolate the workspace**) | 3 |
 | 3 | Follow **The fix loop** (`verify.md`) on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
 | 4 | Launch the next group's implementer, wait for its completion notification (**4. Execute (SDD + TDD)**) | 5 |
-| 5 | Close the returned group with `flow-guard close-task` (**A group boundary**) | groups left → 4; else 6 |
+| 5 | Close the returned group: check each task's commit, `flow tasks tick` (**A group boundary**) | groups left → 4; else 6 |
 | 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md` |
 
 ## The parent orchestrates directly
@@ -75,11 +75,11 @@ against an unreachable store stops the run** (**An unreachable flowd stops the r
 `skills/flow-contracts/core.md`).
 
 **Every dispatch is one-shot — a finished child is never resumed**, but for **The immediate
-re-commit**: when `flow-guard close-task` exits 1 on a group whose implementer stopped under five
+re-commit**: when a task's commit is missing from a group whose implementer stopped under five
 minutes ago, begin
 `flow record dispatch begin -C <worktree> -key task-<n>-implementer-resume-<k> -role implementer -agent-id <its agent id> -model <its model> -effort <its effort>`,
 send the `SendMessage` — first line `Key: task-<n>-implementer-resume-<k>` at column 0, then the
-guard's lines as `FIX INPUT:` — and wait for its completion notification. A second exit 1, or an older
+missing task and sha as `FIX INPUT:` — and wait for its completion notification. A second miss, or an older
 implementer, goes to the fresh re-commit fixer.
 
 **NO DELEGATION.** Every leaf reads the NO DELEGATION paragraph of `skills/flow/worker-brief.md`,
@@ -234,7 +234,7 @@ it fixes, and a `FIX INPUT: <report paths and finding refs, refusal lines or a f
 before REPORT FILE (plus `LEDGER:` in **The fix loop**). Every fixer of every stage takes this shape.
 
 **The parent runs the lint and test lists — never an implementer — before the panel.** Once the group
-holding the plan's last task has passed `close-task` (the list's visual tail, **During
+holding the plan's last task is ticked (the list's visual tail, **During
 `flow.implement`**, `skills/flow/visual-verify.md`, included), the parent runs
 `flow-guard run-verify-list <worktree> lint` and `flow-guard run-verify-list <worktree> test` (by hand in
 `## test` order only where that exits 3)
@@ -252,17 +252,18 @@ full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/wor
 
 1. The returned group's implementer commits, writes its report and ends; the harness notifies
    its completion and the parent reads its summary head.
-2. One Bash call closes the group:
+2. One Bash call closes the group — per task, its commit (the newest since `<merge-base>` whose
+   `Task-Id:` trailer names it, or the sha the report names, per worktree for a cross-repository
+   task) checked on each worktree's HEAD, then the tick:
 
    ```bash
-   flow-guard close-task <canonical-worktree> <name> <merge-base> <task-id>[:<task-sha>] …; echo "close-task: $?"
+   git -C <worktree> merge-base --is-ancestor <task-sha> HEAD   # per task and worktree
+   flow tasks tick -C <canonical-worktree> <name> <task-id>          # per task
    ```
 
-   Its header (`stats/internal/guard/integrate/closetask.go`) is canonical for its arguments; a
-   cross-repository task passes `<task-id>:<worktree>=<sha>[,…]`. It ticks each task whose commit
-   it finds (`flow tasks tick`), never pushes, stashes, reverts or resets. **Exit 1** is a
-   re-commit, nothing ticked — **The immediate re-commit**, else the re-commit fixer — then it
-   re-runs. **Exit 2 stops the run** — a re-commit cannot repair an inability.
+   Nothing is pushed, stashed, reverted or reset. **A commit missing from HEAD** is a re-commit,
+   nothing ticked — **The immediate re-commit**, else the re-commit fixer — then the check
+   re-runs. **A failed tick stops the run** — a re-commit cannot repair an inability.
 3. The next message launches the next group with `run_in_background: true` and waits for its
    completion notification.
 
@@ -323,7 +324,7 @@ one-shot on its row, its prompt the fixer stub above, its work **Fix mode**
 
 | Fix | Key | Pair | When |
 |---|---|---|---|
-| a `close-task` exit 1 a re-commit repairs | `task-<n>-implementer-recommit-<k>` | the `panel-fix` role's | at once, unless **The immediate re-commit** resumes the implementer |
+| a task commit missing from HEAD, a re-commit repairs | `task-<n>-implementer-recommit-<k>` | the `panel-fix` role's | at once, unless **The immediate re-commit** resumes the implementer |
 | a test-list failure | `full-suite-fix-<n>` | the `panel-fix` role's | each `defect` line of the `VERDICT:` block |
 
 A `full-suite-fix-<n>` repairs the test list, never the full suite (`run-verify-list -full`, run
