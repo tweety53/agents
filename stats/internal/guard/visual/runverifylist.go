@@ -48,8 +48,8 @@
 // one `  failing: <name> — defect|undecided` line per Go test (`--- FAIL:`) a
 // failing command names — `defect` — or, naming none, the command itself as
 // `undecided`, which a `general` agent triages, or as `defect` when its output
-// carries a data race; a failing visual row is
-// `failing: `<row>` — visual`. No command is re-run: a flaky test is fixed at
+// carries a data race; a failing `specs` row, or a `verify` row that failed,
+// was refused or could not be scoped, is `failing: `<row>` — visual`. No command is re-run: a flaky test is fixed at
 // its source.
 //
 // THE LINT STAMP. A `lint` run exiting 0 on a tree clean before and after it
@@ -691,9 +691,11 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			}
 		case refuse != "":
 			failed = 1
+			verdict = append(verdict, "`"+rawVerify+"` — visual")
 			fmt.Fprintf(stdout, "- visual verify — not run: %s\n", refuse)
 		case !full && !strings.Contains(rawVerify, "<specs>"):
 			failed = 1
+			verdict = append(verdict, "`"+rawVerify+"` — visual")
 			fmt.Fprintf(stdout, "- visual verify — not run: the `verify` cell has no <specs> placeholder, so it can only run whole, and the whole suite runs only when the operator asks: %s\n", rawVerify)
 		default:
 			// Outside -full the row never runs with `<specs>` empty.
@@ -703,6 +705,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			case full:
 			case cmd == "":
 				failed = 1
+				verdict = append(verdict, "`"+rawVerify+"` — visual")
 				fmt.Fprintln(stdout, "- `specs` — not run, no merge base to scope the visual verify to; the whole suite runs only when the operator asks")
 				smokeWhy = "the `specs` row has no merge base to scope to"
 			case specs == "":
@@ -719,6 +722,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 						}
 					}
 					report(specs, r.rc, r.out, list+"-specs")
+					verdict = append(verdict, "`"+specs+"` — visual")
 					smokeWhy = "the `specs` row failed"
 				case len(tokens) == 0:
 					fmt.Fprintf(stdout, "- `%s` — exit 0, mapped no spec\n", specs)

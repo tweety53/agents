@@ -1604,3 +1604,26 @@ func TestRunVerifyListPadsOnlyARecordedRun(t *testing.T) {
 		t.Errorf("exit %d after %v, want 0 well inside the 3.1 s pad:\n%s", rc, time.Since(start), out)
 	}
 }
+
+// TestRunVerifyListNamesEveryVisualFailure: every visual-verify failure that
+// fails a `test` list -- a refused regression checkout, a failing `specs`
+// row -- prints a `failing:` line, the block the parent routes from.
+func TestRunVerifyListNamesEveryVisualFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, specs, want string }{
+		{"refused checkout", "", "  failing: `echo VISUAL-RAN <specs>` — visual\n"},
+		{"failing specs row", "exit 3", "  failing: `exit 3` — visual\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wt, appWT := rvlVisualSetup(t, "echo VISUAL-RAN <specs>", "web/src/a.tsx", "", tc.specs, false, tc.specs == "", false)
+			if tc.specs == "" {
+				if err := os.RemoveAll(filepath.Join(filepath.Dir(appWT), "app", ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if rc, out := rvlRunIn(t, wt, "", wt, "test"); rc != 1 || !strings.Contains(out, "VERDICT: FAIL\n"+tc.want) {
+				t.Errorf("exit %d, want 1 and %q after VERDICT: FAIL:\n%s", rc, tc.want, out)
+			}
+		})
+	}
+}
