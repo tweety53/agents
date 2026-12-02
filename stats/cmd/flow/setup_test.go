@@ -127,7 +127,7 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 }
 
 // withoutFlowHooks is settings b with the permissions hookChecks allow and every hook entry whose
-// command runs flow-guard-hook removed, then every group and event that leaves empty — what is
+// command runs flow-guard-hook removed, then every group and event that removal empties — what is
 // left is the part no flow install owns.
 func withoutFlowHooks(t *testing.T, b []byte) any {
 	t.Helper()
@@ -161,7 +161,7 @@ func withoutFlowHooks(t *testing.T, b []byte) any {
 					left = append(left, e)
 				}
 			}
-			if len(left) > 0 {
+			if len(left) > 0 || len(entries) == 0 { // a group empty to begin with is a foreign one, kept
 				group["hooks"] = left
 				groups = append(groups, group)
 			}
