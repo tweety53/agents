@@ -4,25 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/integrate"
 	"github.com/tweety53/agents/stats/internal/records"
 )
-
-// inProcessGuards are the guards that are no guard.Registry key: each runs only in process from
-// its one caller, and the tests reach it through runGuard by its former name.
-var inProcessGuards = map[string]core.Func{
-	"check-main-checkout-drift": integrate.CheckMainCheckoutDrift, // integrate-change prepare
-}
-
-func TestInProcessGuardsAreUnregistered(t *testing.T) {
-	t.Parallel()
-	for n := range inProcessGuards {
-		if _, ok := Registry[n]; ok {
-			t.Errorf("%s is a guard.Registry key; it runs in process only", n)
-		}
-	}
-}
 
 // TestNoLongerRunGuardsAreHidden: the dispatch-row sweeps, capture-workers and the deleted guards
 // record no run any more, so their past guard_runs rows are hidden from guard health.

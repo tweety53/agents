@@ -1,6 +1,7 @@
 package integrate
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,32 +38,29 @@ func newDriftRepo(t *testing.T) string {
 	return repo
 }
 
-func TestCheckMainCheckoutDrift(t *testing.T) {
+func TestMainCheckoutDrift(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
 	env := core.Env{Getenv: os.Getenv}
-	const usage = "usage: flow-guard check-main-checkout-drift <main-checkout>\n"
 
 	refusals := []struct {
 		name    string
 		args    func(t *testing.T) []string
 		wantErr func(args []string) string
 	}{
-		{"no argument", func(*testing.T) []string { return nil }, func([]string) string { return usage }},
-		{"two arguments", func(*testing.T) []string { return []string{"a", "b"} }, func([]string) string { return usage }},
 		{"non-git directory", func(t *testing.T) []string {
 			d, _ := filepath.EvalSymlinks(t.TempDir())
 			return []string{d}
-		}, func(a []string) string { return "check-main-checkout-drift: " + a[0] + " is not a git repository\n" }},
+		}, func(a []string) string { return a[0] + " is not a git repository" }},
 		{"unreadable path", func(t *testing.T) []string { return []string{t.TempDir() + "/no-such-path"} },
-			func(a []string) string { return "check-main-checkout-drift: " + a[0] + " is not a directory\n" }},
+			func(a []string) string { return a[0] + " is not a directory" }},
 		// `cd` rejects an existing file differently from a missing path, but
 		// both are refusals.
 		{"regular file argument", func(t *testing.T) []string {
 			f := t.TempDir() + "/file"
 			guardtest.WriteFile(t, f, "x\n")
 			return []string{f}
-		}, func(a []string) string { return "check-main-checkout-drift: " + a[0] + " is not a directory\n" }},
+		}, func(a []string) string { return a[0] + " is not a directory" }},
 		// `symbolic-ref -d` removes the symref itself; `update-ref -d` on a
 		// symref dereferences and would delete the branch instead.
 		{"no origin/HEAD", func(t *testing.T) []string {
@@ -70,7 +68,7 @@ func TestCheckMainCheckoutDrift(t *testing.T) {
 			guardtest.GitRun(t, r, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
 			return []string{r}
 		}, func(a []string) string {
-			return "check-main-checkout-drift: " + a[0] + " has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named\n"
+			return a[0] + " has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named"
 		}},
 		// Deleting the branch a symref points at leaves the symref behind,
 		// naming a branch that resolves to nothing.
@@ -79,16 +77,15 @@ func TestCheckMainCheckoutDrift(t *testing.T) {
 			guardtest.GitRun(t, r, "update-ref", "-d", "refs/remotes/origin/main")
 			return []string{r}
 		}, func(a []string) string {
-			return "check-main-checkout-drift: " + a[0] + "'s refs/remotes/origin/HEAD dangles — main does not resolve\n"
+			return a[0] + "'s refs/remotes/origin/HEAD dangles — main does not resolve"
 		}},
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			args := tc.args(t)
-			r := runGuard("check-main-checkout-drift", args, env)
-			if r.Rc != 2 || r.Stdout != "" || r.Err != tc.wantErr(args) {
-				t.Fatalf("want exit 2, empty stdout, stderr %q; got %+v", tc.wantErr(args), r)
+			if d, err := MainCheckoutDrift(env, args[0]); err == nil || err.Error() != tc.wantErr(args) {
+				t.Fatalf("want error %q; got %+v, %v", tc.wantErr(args), d, err)
 			}
 		})
 	}
@@ -144,9 +141,11 @@ func TestCheckMainCheckoutDrift(t *testing.T) {
 			t.Parallel()
 			repo := newDriftRepo(t)
 			arg := tc.setup(t, repo)
-			r := runGuard("check-main-checkout-drift", []string{arg}, env)
-			if r.Rc != 0 || r.Stdout != tc.want(repo) || r.Err != "" {
-				t.Fatalf("want exit 0, stdout %q; got %+v", tc.want(repo), r)
+			d, err := MainCheckoutDrift(env, arg)
+			var out bytes.Buffer
+			d.Print(&out)
+			if err != nil || out.String() != tc.want(repo) {
+				t.Fatalf("want %q; got %q, %v", tc.want(repo), out.String(), err)
 			}
 		})
 	}

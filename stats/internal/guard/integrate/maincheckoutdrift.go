@@ -10,16 +10,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/check-main-checkout-drift.sh shim (KAN-1058).
-//
-// flow-guard check-main-checkout-drift — name a main checkout's drift from its
-// expected post-merge state, before a /flow run's preflight reaches it
-// (KAN-647, observed in kan-574's archive run).
-//
-// Usage: flow-guard check-main-checkout-drift <main-checkout>
-//
-// Prints its findings, then at most one verdict line, all to stdout:
+// MainCheckoutDrift names a main checkout's drift from its expected
+// post-merge state, before integrate-change prepare's preflight reaches it.
+// Drift.Print writes its findings, then at most one verdict line:
 //   DRIFT-BRANCH: <path> — on <branch>, not <default>   not on the default branch
 //   DRIFT-DIRTY: <path> — <n> entries                    tracked changes or untracked files present
 //   DRIFT-CLEAN: <path> — <default>                      neither finding
@@ -28,10 +21,10 @@ import (
 // that order. DRIFT-CLEAN prints exactly when neither does. A detached HEAD
 // is named `on (detached HEAD), not <default>` rather than left blank.
 //
-// Exit 0 on any verdict; exit 2 with NOTHING on stdout when the argument
-// is missing, is not a readable directory, is not a git repository, the
-// repository has no resolvable `refs/remotes/origin/HEAD`, or `git status`
-// fails there — an inability is never reported as a verdict.
+// It returns an error, and prints nothing, when the path is not a readable
+// directory, is not a git repository, the repository has no resolvable
+// `refs/remotes/origin/HEAD`, or `git status` fails there — an inability is
+// never reported as a verdict.
 //
 // WHAT DRIFT MEANS. Every pipeline run works in a worktree, and the main
 // checkout's expected state is the post-merge one: on the repository's
@@ -40,20 +33,20 @@ import (
 // the checkout reflects what actually landed. kan-574's archive run found
 // two "reverse image of a landing" incidents — tracked content silently
 // reverted to pre-merge state — and a main checkout left on an unrelated
-// feature branch; both were discovered ad hoc, mid-run. This guard names
+// feature branch; both were discovered ad hoc, mid-run. This reading names
 // both shapes before any work starts.
 //
 // WHY THE STATUS SHAPE IS THE CONTENT MARKER. `git status --porcelain`
 // is the cheap read: one invocation, no object database walk. A checkout that is clean but BEHIND its default branch is
 // ordinary not-pulled state, indistinguishable from benign by any local
-// marker and never this guard's finding — the cleanup run's own refresh step
+// marker and never this reading's finding — the cleanup run's own refresh step
 // owns bringing the checkout forward. Untracked files count as
 // dirty: every pipeline run works in a worktree, so a stray file in a main
 // checkout is residue, never state to tolerate.
 //
 // THE DEFAULT BRANCH is what `refs/remotes/origin/HEAD` points at — the
 // repository's own answer, not a name invented here. A repository without
-// one cannot answer, so it exits 2 rather than guessing `main`.
+// one cannot answer, so it is an error rather than guessing `main`.
 //
 // THE VERDICT NAMES THE PHYSICAL PATH, resolved with `cd … && pwd -P`, so a
 // caller that passed a symlinked path still sees the real checkout named —
@@ -95,27 +88,6 @@ func (d Drift) Print(w io.Writer) {
 	}
 }
 
-// CheckMainCheckoutDrift is `flow-guard check-main-checkout-drift`: the comment above is the contract -- DRIFT-BRANCH and DRIFT-DIRTY
-// findings in that order, DRIFT-CLEAN exactly when neither prints, exit 0 on
-// any verdict; exit 2 with NOTHING on stdout when it cannot answer.
-// Run in process by tests only; integrate-change prepare calls
-// MainCheckoutDrift; no guard.Registry key.
-func CheckMainCheckoutDrift(args []string, env core.Env, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
-		fmt.Fprintln(stderr, "usage: flow-guard check-main-checkout-drift <main-checkout>")
-		core.Reason(env, "usage")
-		return 2
-	}
-	d, err := MainCheckoutDrift(env, args[0])
-	if err != nil {
-		core.Reason(env, "cannot-read-the-main-checkout")
-		fmt.Fprintln(stderr, "check-main-checkout-drift: "+err.Error())
-		return 2
-	}
-	d.Print(stdout)
-	return 0
-}
-
 // MainCheckoutDrift reads one main checkout's drift; an error is a checkout
 // it cannot read, never a verdict. Every git read is silenced: the error
 // names the whole of a refusal.
@@ -136,7 +108,7 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	}
 
 	// THE DEFAULT BRANCH is what refs/remotes/origin/HEAD points at; with no
-	// such ref the guard cannot answer rather than guessing `main`.
+	// such ref the reading cannot answer rather than guessing `main`.
 	def, ok := core.Capture(git("-C", root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"))
 	if !ok {
 		return die("%s has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named", root)

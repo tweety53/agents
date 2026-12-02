@@ -90,10 +90,10 @@ type ic struct {
 // prepare  resolves the worktree set (the change record's `worktrees` map, else
 //
 //	the porcelain scan of <main-checkout>), runs
-//	check-main-checkout-drift per distinct main checkout,
+//	MainCheckoutDrift per distinct main checkout,
 //	switching a checkout whose only drift is DRIFT-BRANCH back to its
 //	default branch (switch_back below) and re-reading its drift; any
-//	DRIFT-DIRTY, unswitched DRIFT-BRANCH or exit 2 is
+//	DRIFT-DIRTY, unswitched DRIFT-BRANCH or unreadable checkout is
 //	STOP: main-checkout. Then check-finish-preflight per worktree. Every
 //	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first
 //	stops at STOP: base-mismatch when one worktree records a flowBase
