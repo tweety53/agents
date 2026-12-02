@@ -612,11 +612,13 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 
 	abortSuperseded()
-	beganAt := time.Now()
 	if !record("begin") {
 		core.Reason(env, "record-failed")
 		return 4
 	}
+	// Taken once the begin is recorded, never before: the store stamps the
+	// begin when it receives it, so a clock read earlier pads short.
+	beganAt := time.Now()
 	// This list's running mark, written once its begin is accepted and
 	// removed at its end, so a sibling list ending green leaves the row to
 	// the last one running.
