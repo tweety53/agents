@@ -6,7 +6,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -506,5 +508,33 @@ func TestVisualCaptureRegressionWorktreeListFailure(t *testing.T) {
 	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, ""))
 	if r.Rc != 2 || !strings.Contains(r.Err, "cannot list the worktrees") {
 		t.Fatalf("unlistable regression checkout: rc=%d err=%q, want 2 naming the listing failure", r.Rc, r.Err)
+	}
+}
+
+// A child ignoring SIGTERM survives the group's SIGTERM; a timed-out capture
+// must not leave it running.
+func TestVisualCaptureTimeoutKillsSIGTERMIgnoringChild(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"),
+		captureCfg(wt, `(trap '' TERM; exec sleep 30) & echo $! > child.pid; wait`, ""))
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, "300ms"))
+	if r.Rc != 1 || !strings.Contains(r.Err, "timed out") {
+		t.Fatalf("rc=%d err=%q, want 1 timed out", r.Rc, r.Err)
+	}
+	raw, err := os.ReadFile(filepath.Join(wt, "child.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An orphan is reaped by init after its kill lands; give it a bounded moment.
+	for deadline := time.Now().Add(3 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("child %d ignoring SIGTERM outlived the timed-out capture", pid)
+		}
 	}
 }

@@ -260,7 +260,9 @@ func outFileDir(wt string) string { return filepath.Join(wt, ".superpowers", "sd
 
 // runWithTimeout runs cmdStr in its own process group, its output in a file.
 // On timeout the group gets SIGTERM (Playwright stops its browsers) and Wait
-// gives up WaitDelay later, as run-verify-list's rgtRun does.
+// gives up WaitDelay later, as run-verify-list's rgtRun does; then the group
+// gets SIGKILL, since Go kills only the leader and a child ignoring SIGTERM
+// would keep running and hold its port.
 func runWithTimeout(cmdStr, dir string, env []string, timeout time.Duration, outDir string) (output string, timedOut bool, err error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", false, err
@@ -279,8 +281,12 @@ func runWithTimeout(cmdStr, dir string, env []string, timeout time.Duration, out
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
+	timedOut = ctx.Err() == context.DeadlineExceeded
+	if timedOut {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // ESRCH: the group is already gone
+	}
 	out, _ := os.ReadFile(f.Name())
-	return string(out), ctx.Err() == context.DeadlineExceeded, err
+	return string(out), timedOut, err
 }
 
 // shotsOfSpecs keeps the screenshots under a path segment (relative to root)
