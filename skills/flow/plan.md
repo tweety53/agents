@@ -67,7 +67,7 @@ option's `preview` carrying the design; only an explicit approve ends the rounds
 
 ### UI and mockups
 
-When the change can alter what a user sees (`skills/flow-contracts/project-configuration-visual.md`),
+When the change can alter what a user sees,
 `## Undrawn` lists each element, state, icon, copy string and variant no declared mockup draws, and each icon the icon set lacks; the
 design is not approvable while it holds one. With a `design repo` row the parent dispatches **The
 designer** (`skills/flow/designer-brief.md`) for the list; without one each item goes to the operator

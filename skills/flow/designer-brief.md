@@ -6,7 +6,7 @@ Loaded by the session that dispatches a `designer` — the parent, when a planne
 Never by a planner.
 
 **The design repository** is the `design repo` row of `.flow/project.md`'s
-`## visual verification` table (`skills/flow-contracts/project-configuration-visual.md`),
+`## visual verification` table,
 `<clone path> <remote>`, read from the change's worktree; a relative `<clone path>` resolves
 against its root. Before the dispatch `git -C <clone> remote get-url origin` must equal `<remote>`;
 a mismatch is reported and the items go to the operator as with no design repository.

@@ -26,7 +26,7 @@ is `git -C <wt> config branch.spectre/<name>.flowBase <b>`, `git -C <wt> rebase 
 <its recorded merge base>`, `flow state add-worktree -C <canonical-worktree> <name> <wt> $(git -C
 <wt> merge-base HEAD origin/<b>)`, then `prepare` again; `no-remote` — say *"this repository has no
 remote, so there is nothing to push to or merge into"*; `preflight`/`base` — add the
-hand-verification procedure (**Hand-verifying a guard verdict**, `skills/flow-contracts/core.md`).
+guard header's hand-verification procedure.
 
 **The route.** `ROUTE: <route>` is the project's `## default landing route`: take it unasked and say
 so in the handoff (`Route: <route> — from this project's configured default, not asked`). Only
@@ -39,7 +39,7 @@ so in the handoff (`Route: <route> — from this project's configured default, n
 
 ## Run 1 — commit and land
 
-Load `skills/flow-contracts/workspace.md` before writing the subjects.
+Load `skills/flow-contracts/core.md` before writing the subjects.
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <what the implementation does>"...

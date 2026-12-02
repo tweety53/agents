@@ -55,8 +55,7 @@ words>'`. `plan-check` adds `security` when a task's `**Files:**` matches `## se
    REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
    ```
 
-   `PRINCIPLES` is the absolute path of `engineering-principles.md` beside this file; `STANDARDS`
-   is `flow-guard project-get <worktree> standards`, regular files under the project root only.
+   `STANDARDS` is `flow-guard project-get <worktree> standards`, regular files under the project root only.
    The pair-judge digest `<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md` is this
    prompt plus `git -C <worktree> diff --stat <RANGE>`; the reviewer never sees the stat.
 3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on the pair
@@ -100,7 +99,7 @@ as its own Bash call. It never re-runs after a fix.
 test-list `defect`, opens a fix round carrying all its findings; Minors alone are fixed by one
 `minor-fix` subagent, key `panel-<round>-minor-fix`, one commit per worktree `git -C <worktree>
 commit -m "fix(<module>): review Minors" -m "Flow-Key: flow.review-panel" -- <paths>`, re-running no
-slot; the parent pushes it (**Branch backup**, `skills/flow-contracts/workspace.md`) and the row
+slot; the parent pushes it (**Branch backup**, `skills/flow-contracts/core.md`) and the row
 ends with it as `-commit`. A Minor names a defect only when it completes *given X, `<location>`
 does Y; it should Z* with Y true at HEAD; else it is withdrawn `withdrawn names no defect: <the
 half it lacks>`, or `withdrawn <mechanism>` when no change can resolve it. A Minor whose Y is a
@@ -132,7 +131,7 @@ designer (`skills/flow/designer-brief.md`), or the operator with no design repo;
 **Not converging**, the run decides each finding, recorded `flow record pass -round <round> -note
 'auto-decided F<n>: another round — <defect>'` or `'… withdrawn — <reason>'`; only a finding it
 cannot judge, or a fix needing an irreversible or outward-facing action, reaches the operator
-(**Operator prompts**, `skills/flow-contracts/core.md`).
+(**Auto-resolution**, `skills/flow-contracts/core.md`).
 
 ## Close
 
