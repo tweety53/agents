@@ -67,11 +67,11 @@ Nobody running `go test` needs to bring up the UI-test stack first.
 `flow-guard` (`cmd/flow-guard`) runs the Go ports of the repository's guard
 scripts. Every guard is called as `flow-guard <name>`, which resolves on `PATH` to
 the bootstrap `scripts/flow-guard`; it runs the binary built from its own checkout:
-it hashes the sources `flow-guard` is built
-from, builds on the first call for a hash into
-`${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<hash>/flow-guard`
-(`FLOW_GUARD_CACHE_DIR` overrides the directory), and execs the cached binary
-after that. Nothing is installed. With no `go` to build it, or a failed build,
+it builds into
+`${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<stats path, each / as %>/flow-guard`
+(`FLOW_GUARD_CACHE_DIR` overrides the directory) on the first call and whenever
+a source it is built from is newer than the binary, and execs the cached binary
+otherwise. Nothing is installed. With no `go` to build it, or a failed build,
 the shim exits that guard's own cannot-answer code — 4 for `break-and-prove`,
 2 for the others — and names the cause.
 

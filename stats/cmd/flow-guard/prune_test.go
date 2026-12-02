@@ -25,17 +25,20 @@ func TestPruneCache(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mk(key('a'), 30*24*time.Hour) // own key, stale: touched, kept
-	mk(key('b'), 30*24*time.Hour) // stale sibling: removed
-	mk(key('c'), time.Hour)       // fresh sibling: kept
+	own := "%own%checkout%stats"
+	mk(own, 30*24*time.Hour)                   // own checkout, stale: touched, kept
+	mk(key('b'), 30*24*time.Hour)              // stale sibling of the old hashed layout: removed
+	mk(key('c'), time.Hour)                    // fresh sibling: kept
+	mk("%old%checkout%stats", 30*24*time.Hour) // stale checkout sibling: removed
+	mk("%live%checkout%stats", time.Hour)      // fresh checkout sibling: kept
 	mk("not-a-key", 30*24*time.Hour)
 
-	pruneCache(filepath.Join(cache, key('a'), "flow-guard"), now)
+	pruneCache(filepath.Join(cache, own, "flow-guard"), now)
 
-	for name, want := range map[string]bool{key('a'): true, key('b'): false, key('c'): true, "not-a-key": true} {
+	for name, want := range map[string]bool{own: true, key('b'): false, key('c'): true, "not-a-key": true, "%old%checkout%stats": false, "%live%checkout%stats": true} {
 		_, err := os.Stat(filepath.Join(cache, name))
 		if (err == nil) != want {
-			t.Errorf("%.8s kept=%v, want %v", name, err == nil, want)
+			t.Errorf("%.12s kept=%v, want %v", name, err == nil, want)
 		}
 	}
 }

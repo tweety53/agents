@@ -53,9 +53,12 @@ var sharedGuardCache = sync.OnceValues(func() (string, error) {
 		return "", err
 	}
 	guardCacheDir = dir
-	boot := filepath.Join(pkgDir, "scripts", "flow-guard")
-	// The bootstrap builds under its key, then execs the binary;
-	// spec-root's verdict is not read.
+	boot, err := filepath.Abs("../../../scripts/flow-guard")
+	if err != nil {
+		return "", err
+	}
+	// The bootstrap builds this checkout's binary, then execs it; spec-root's
+	// verdict is not read. runHook runs the same bootstrap, so it finds it.
 	cmd := exec.Command(boot, "spec-root")
 	cmd.Env = append(append(os.Environ(), goCacheEnv()...), "FLOW_GUARD_CACHE_DIR="+dir)
 	out, _ := cmd.CombinedOutput()
@@ -84,13 +87,9 @@ func runMain(m *testing.M) (int, error) {
 	if pkgDir, err = os.MkdirTemp("", "repotest-"); err != nil {
 		return 2, err
 	}
-	// The bootstrap copy is what every fixture links; it resolves its checkout
-	// from its own path, so it is a copy beside a link to the real stats/.
+	// The bootstrap copy is what every fixture links: it resolves its checkout
+	// from its own path, the fixture's.
 	boot, err := os.ReadFile("../../../scripts/flow-guard")
-	if err != nil {
-		return 2, err
-	}
-	stats, err := filepath.Abs("../..")
 	if err != nil {
 		return 2, err
 	}
@@ -108,15 +107,16 @@ func runMain(m *testing.M) (int, error) {
 			return 2, err
 		}
 	}
-	if err := os.Symlink(stats, filepath.Join(pkgDir, "stats")); err != nil {
-		return 2, err
-	}
 	if _, err := sharedGuardCache(); err != nil {
 		return 2, err
 	}
-	// Run the trampoline once so its first-exec check is not charged to a test;
-	// with no stub.body beside it, it exits non-zero.
+	// Run the trampoline and the bootstrap copy once so their first-exec check
+	// is not charged to a test; with no stub.body beside it the trampoline exits
+	// non-zero, and with no stats/ beside it the bootstrap exits before a build.
 	_ = exec.Command(stubTrampoline()).Run()
+	copyRun := exec.Command(filepath.Join(pkgDir, "scripts", "flow-guard"))
+	copyRun.Env = []string{"PATH=/usr/bin:/bin"}
+	_ = copyRun.Run()
 	return m.Run(), nil
 }
 

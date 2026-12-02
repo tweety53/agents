@@ -1,10 +1,12 @@
-// Command flow's tasks.go implements `flow tasks tick` and `flow tasks
-// files`, the CLI surface over tickTask (tick.go) and the Files: field
-// edit. Neither talks to flowd: both are filesystem edits inside a
-// change's own worktree, so -C names that worktree's root directly.
+// Command flow's tasks.go implements `flow tasks tick`: flipping one task's
+// own checkbox and every step checkbox in its body from "[ ]" to "[x]", per
+// skills/flow-contracts/build-green.md's Placement rule. It does not talk to
+// flowd: it is a filesystem edit inside a change's own worktree, so -C names
+// that worktree's root directly.
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -13,14 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
-	"unicode"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
 )
 
 const tasksUsage = `usage: flow tasks tick [-C dir] <change> <task-id>
-       flow tasks files [-C dir] <change> <task-id> add|remove <path>...
 
 tasks tick flips one task's own checkbox and every step checkbox in its
 body from "[ ]" to "[x]" in <dir>/<spec-root>/changes/<change>/tasks.md,
@@ -29,19 +29,6 @@ where <spec-root> is "spectre" when <dir>/spectre/changes exists,
 otherwise. It refuses (exit 1) rather than silently no-opping when the
 task is already ticked, or when no task with that id exists in the
 plan. <task-id> must be a bare non-negative integer (exit 2 otherwise).
-
-tasks files ... add widens one task's **Files:** field with every <path>
-it does not already name, as a backticked entry -- a "none" field becomes
-the paths alone -- leaving every other task, every fenced line and every
-other byte unchanged. It refuses (exit 1) an unknown task or one with no
-**Files:** line.
-
-tasks files ... remove narrows it, dropping each backticked <path> entry
--- a field left empty becomes "none" -- and refuses (exit 1), leaving the
-plan unchanged, a <path> the field does not name.
-
-Both refuse (exit 1), before reading the plan, a <path> that is empty or
-carries whitespace or a newline.
 `
 
 func runTasks(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -52,8 +39,6 @@ func runTasks(ctx context.Context, args []string, getenv func(string) string, st
 	switch args[0] {
 	case "tick":
 		return runTasksTick(ctx, args[1:], stdout, stderr)
-	case "files":
-		return runTasksFiles(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown tasks command %q\n", args[0])
 		fmt.Fprint(stderr, tasksUsage)
@@ -61,68 +46,20 @@ func runTasks(ctx context.Context, args []string, getenv func(string) string, st
 	}
 }
 
-// specRootLeaf ports the retired scripts/lib/spec-root.sh's spec_root_leaf
-// probe, whose Go twin is stats/internal/guard/core/specroot.go:
-// "spectre" when <dir>/spectre/changes exists, "openspec" when only
-// <dir>/openspec/changes does, "spectre" when neither does (a project
-// with no open changes yet is expected to gain the canonical tree, so
-// callers already have their own "no plan found" message for that
-// case rather than needing an error here).
-//
-// Deliberately omitted: the shell version's stderr diagnostic for the
-// "both spectre/changes and openspec/changes exist" half-migration
-// case. specRootLeaf is a pure function with no writer to log to
-// today, and adding one is disproportionate to the value -- a judged
-// tradeoff, not an oversight, so a future reader doesn't need to
-// rediscover the question.
-//
-// An openspec/changes/ holding no entry but archive/ is frozen history: with a
-// <dir>/spectre/ directory beside it the project has cut over, so it answers
-// `spectre` (kan-1086 self-review, F5).
-func specRootLeaf(dir string) string {
-	if info, err := os.Stat(filepath.Join(dir, "spectre", "changes")); err == nil && info.IsDir() {
-		return "spectre"
-	}
-	if info, err := os.Stat(filepath.Join(dir, "openspec", "changes")); err == nil && info.IsDir() {
-		if sp, err := os.Stat(filepath.Join(dir, "spectre")); err == nil && sp.IsDir() && !holdsOpenChange(filepath.Join(dir, "openspec", "changes")) {
-			return "spectre"
-		}
-		return "openspec"
-	}
-	return "spectre"
-}
-
-// holdsOpenChange reports whether changes/ holds any entry but archive/ --
-// the cmd twin of stats/internal/guard/core/specroot.go's.
-func holdsOpenChange(changes string) bool {
-	entries, _ := os.ReadDir(changes)
-	for _, e := range entries {
-		if e.Name() != "archive" {
-			return true
-		}
-	}
-	return false
-}
-
-// changeNamePattern is the same containment allowlist
-// stats/internal/guard/core/changename.go's PlainChangeName applies to a change
-// name before concatenating it into a path: start with a letter or
-// digit, then only letters, digits, '.', '_' and '-' -- so a value like
-// "../escape" can never walk planPath outside <dir>/<spec-root>/changes/.
-var changeNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
 // planPath returns <dir>/<spec-root>/changes/<change>/tasks.md
-// (guard.ChangeDir), or an error when change fails changeNamePattern. It resolves only the
+// (plans.ChangeDir), or an error when change fails core.PlainChangeName,
+// so a value like "../escape" can never walk it outside
+// <dir>/<spec-root>/changes/. It resolves only the
 // change's own directory -- no link.md/peer indirection the way
 // stats/internal/guard/plans/changeplan.go's PlanPath offers guards checking
 // a different worktree's plan from outside it: flow tasks tick only
 // ever runs inside the worktree that owns the plan it is ticking
 // (design.md's tasks-tick-no-peer-indirection).
 func planPath(dir, change string) (string, error) {
-	if !changeNamePattern.MatchString(change) {
+	if !core.PlainChangeName(change) {
 		return "", fmt.Errorf("change name %q must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
 	}
-	return filepath.Join(plans.ChangeDir(filepath.Join(dir, specRootLeaf(dir), "changes"), change), "tasks.md"), nil
+	return filepath.Join(plans.ChangeDir(filepath.Join(dir, core.SpecRootLeaf(dir, io.Discard), "changes"), change), "tasks.md"), nil
 }
 
 func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) int {
@@ -185,66 +122,153 @@ func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
-// runTasksFiles implements `flow tasks files <change> <id> add|remove
-// <path>...` (decisions sr16-files-verb, tasks-files-remove): the parent's
-// transcription of a legitimate widening or narrowing, in place of a hand
-// sed over tasks.md.
-func runTasksFiles(args []string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow tasks files", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	dir := fset.String("C", "", "resolve the plan as if run from this directory (default: cwd)")
-	pos, err := parseInterspersed(fset, args)
+// ErrTaskIDInvalid is returned when the caller's task id is not a bare
+// non-negative integer -- build-green.md's Placement rule: a task's own
+// id is a flat integer, never dotted, never signed.
+var ErrTaskIDInvalid = errors.New("task id must be a bare non-negative integer")
+
+// ErrTaskNotFound is returned when no column-0 task line in the plan
+// carries the requested id.
+var ErrTaskNotFound = errors.New("task not found")
+
+// ErrTaskAlreadyTicked is returned when the target task's own checkbox
+// is already "[x]" -- refused rather than a silent no-op, so a
+// double-tick is visible (the ticket's own stated requirement).
+var ErrTaskAlreadyTicked = errors.New("task is already ticked")
+
+var taskIDPattern = regexp.MustCompile(`^[0-9]+$`)
+
+// taskLinePattern matches a column-0 task checkbox line: "- [ ] 12. Title"
+// or "- [x] 12. Title". Group 1 is the mark (" " or "x"), group 2 is the
+// flat integer id.
+var taskLinePattern = regexp.MustCompile(`^- \[( |x)\] ([0-9]+)\. `)
+
+// headingPattern matches a level-2 or level-3 Markdown heading, which
+// closes a task's body per build-green.md's Placement rule exactly as a
+// following task line does. Mirrors stats/internal/guard/plans/planparse.go's
+// body-boundary rule exactly: a space OR end-of-line after the "#"s, so a
+// bare "##"/"###" with nothing following it still closes a body.
+var headingPattern = regexp.MustCompile(`^#{2,3}($|\s)`)
+
+// fencePattern matches a fenced code block delimiter: three or more
+// backticks or tildes, with up to three leading spaces of indent.
+// Mirrors stats/internal/guard/plans/planparse.go's fence rule exactly.
+var fencePattern = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
+
+// stepCheckboxPattern matches an unticked step line: two columns of
+// indent, then a checkbox, per build-green.md's "a step is indented two
+// columns beneath its task" rule. It intentionally does not require the
+// "**Step N: ...**" text that follows -- build-green.md defines a step
+// by its indent and checkbox, not by that label.
+var stepCheckboxPattern = regexp.MustCompile(`^  - \[ \] `)
+
+// tickTask flips task <taskID>'s own checkbox and every unticked step
+// checkbox in its body, in plan (a whole tasks.md file's bytes), and
+// returns the rewritten plan plus how many step checkboxes were
+// flipped. Every line outside the task's own body -- including every
+// other task -- is returned byte-identical.
+//
+// A task's body runs from its own task line to the next task line, the
+// next level-2/3 heading, or the end of the file -- build-green.md's
+// Placement rule. Fence state is
+// tracked across the whole scan (mirroring stats/internal/guard/plans/planparse.go's
+// task iteration), so a task line, heading or step checkbox shown inside a
+// fenced example opens no task, closes no body and is never ticked --
+// it is documentation, not structure.
+func tickTask(plan []byte, taskID string) ([]byte, int, error) {
+	if !taskIDPattern.MatchString(taskID) {
+		return nil, 0, fmt.Errorf("%w: %q", ErrTaskIDInvalid, taskID)
+	}
+
+	lines := bytes.Split(plan, []byte("\n"))
+	start, end, alreadyTicked, err := taskBody(lines, taskID)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
+		return nil, 0, err
+	}
+	if alreadyTicked {
+		return nil, 0, fmt.Errorf("%w: %s", ErrTaskAlreadyTicked, taskID)
+	}
+
+	lines[start] = append([]byte("- [x] "), lines[start][len("- [ ] "):]...)
+
+	steps := 0
+	inFence := false
+	for i := start + 1; i < end; i++ {
+		line := lines[i]
+		if fencePattern.Match(line) {
+			inFence = !inFence
+			continue
 		}
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	if len(pos) < 4 || (pos[2] != "add" && pos[2] != "remove") {
-		fmt.Fprintln(stderr, "flow: expected <change> <task-id> add|remove <path>...")
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	for _, p := range pos[3:] {
-		if p == "" || strings.ContainsFunc(p, unicode.IsSpace) {
-			fmt.Fprintf(stderr, "flow: tasks files: path %q is empty or carries whitespace\n", p)
-			return 1
+		if inFence {
+			continue
+		}
+		if stepCheckboxPattern.Match(line) {
+			lines[i] = append([]byte("  - [x] "), line[len("  - [ ] "):]...)
+			steps++
 		}
 	}
-	resolvedDir := *dir
-	if resolvedDir == "" {
-		if resolvedDir, err = os.Getwd(); err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return 1
+
+	return bytes.Join(lines, []byte("\n")), steps, nil
+}
+
+// taskBody finds taskID's column-0 task line in lines, outside fences, and
+// returns its index, the index its body ends before (the next task line or
+// heading, or len(lines)), and whether its own checkbox is ticked.
+func taskBody(lines [][]byte, taskID string) (start, end int, ticked bool, err error) {
+	start = -1
+	inFence := false
+	for i, line := range lines {
+		if fencePattern.Match(line) {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if m := taskLinePattern.FindSubmatch(line); m != nil && string(m[2]) == taskID {
+			start, ticked = i, string(m[1]) == "x"
+			break
 		}
 	}
-	path, err := planPath(resolvedDir, pos[0])
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
+	if start == -1 {
+		return 0, 0, false, fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
 	}
-	plan, err := os.ReadFile(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: read %s: %v\n", path, err)
-		return 1
-	}
-	edit := filesAdd
-	if pos[2] == "remove" {
-		edit = filesRemove
-	}
-	out, err := edit(plan, pos[1], pos[3:])
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		if errors.Is(err, ErrTaskIDInvalid) {
-			return 2
+	end = len(lines)
+	inFence = false
+	for i := start + 1; i < len(lines); i++ {
+		line := lines[i]
+		if fencePattern.Match(line) {
+			inFence = !inFence
+			continue
 		}
-		return 1
+		if !inFence && (taskLinePattern.Match(line) || headingPattern.Match(line)) {
+			end = i
+			break
+		}
 	}
-	if err := os.WriteFile(path, out, 0o644); err != nil {
-		fmt.Fprintf(stderr, "flow: write %s: %v\n", path, err)
-		return 1
+	return start, end, ticked, nil
+}
+
+// countPlanLines returns the number of plan lines pattern matches outside
+// fenced blocks -- taskLinePattern for the task count, correctionPattern
+// for the plan-correction count. Fence state is tracked across the whole
+// scan exactly as tickTask tracks it, so a line shown inside a fenced
+// example is documentation, not structure -- the same rule planparse.go's
+// task iteration applies to the same file.
+func countPlanLines(plan []byte, pattern *regexp.Regexp) int {
+	count := 0
+	inFence := false
+	for _, line := range bytes.Split(plan, []byte("\n")) {
+		if fencePattern.Match(line) {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if pattern.Match(line) {
+			count++
+		}
 	}
-	fmt.Fprintf(stdout, "files of task %s: %s\n", pos[1], strings.Join(pos[3:], " "))
-	return 0
+	return count
 }

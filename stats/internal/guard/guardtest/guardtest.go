@@ -247,11 +247,9 @@ func idleMaster() string {
 // has to reach the guard, the binary built into it once per run. A cache of
 // its own costs each such test a `go build` of flow-guard and the first exec
 // of a new binary, which macOS assesses serialised machine-wide
-// (ExecFixtures). The key is the sources' hash, so a shim run from any
-// checkout of these sources finds the one binary -- under this process's
-// locale: flow_guard_key's glob sorts by collation, so a shim run with no
-// LANG (check_plan_provenance's) keys and builds a second. A test about the
-// build itself -- no go, a broken go -- keeps an empty cache of its own.
+// (ExecFixtures). The cache holds one binary per checkout, so a shim run
+// from this checkout finds the one GuardBinary built. A test about the build
+// itself -- no go, a broken go -- keeps an empty cache of its own.
 // Lives in ExecFixtures.dir, which Main removes after the run.
 func GuardCache(t *testing.T) string {
 	t.Helper()
@@ -259,8 +257,8 @@ func GuardCache(t *testing.T) string {
 }
 
 // GuardBinary is the one flow-guard GuardCache built. A test that execs the
-// binary itself takes this path, never a glob of the cache: a no-LANG shim
-// sharing the cache adds a second key's binary beside it at any time.
+// binary itself takes this path, never a glob of the cache: a shim of another
+// checkout sharing the cache adds its own binary beside it.
 func GuardBinary(t *testing.T) string {
 	t.Helper()
 	bin, err := guardCacheBuilt()
@@ -273,7 +271,7 @@ func GuardBinary(t *testing.T) string {
 var guardCacheBuilt = sync.OnceValues(func() (string, error) {
 	dir := filepath.Join(ExecFixtures.Dir, "flow-guard-cache")
 	boot := filepath.Join(repoRoot, "scripts/flow-guard")
-	// The bootstrap builds under its key, then execs the binary;
+	// The bootstrap builds this checkout's binary, then execs it;
 	// spec-root's verdict is not read.
 	cmd := exec.Command(boot, "spec-root")
 	cmd.Env = append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+dir)

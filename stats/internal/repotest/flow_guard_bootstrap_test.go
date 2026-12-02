@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,11 +18,11 @@ import (
 // The bootstrap scripts/flow-guard is run for real — through bash, against a
 // real source tree and a real `go build` — since the defect it closes is a
 // binary that is not the checkout's source, which only a real build shows.
-// Two kinds of tree are used: a copy of this repository's flow-guard build
-// sources (the real guards), and a fixture whose tiny flow-guard prints a
-// version word and its arguments, so a rebuild after a source edit is visible
-// in the guard's own output. Every case has its own FLOW_GUARD_CACHE_DIR: none
-// writes into the operator's real cache.
+// Two kinds of tree are used: this checkout (the real guards), and a fixture
+// whose tiny flow-guard prints a version word and its arguments, so a rebuild
+// after a source edit is visible in the guard's own output. No case writes into
+// the operator's real cache: this checkout's cases share the package's cache,
+// and every fixture has its own.
 
 // noGoPath is a PATH holding bash and the coreutils but no go.
 const noGoPath = "/usr/bin:/bin"
@@ -141,56 +140,6 @@ func writeFixtureMain(t *testing.T, fix, word string) {
 		"package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"strings\"\n)\n\nfunc main() { fmt.Println(%q, strings.Join(os.Args[1:], \" \")) }\n", word), 0o644)
 }
 
-// copyRealSources copies this repository's flow-guard build sources — the
-// files the bootstrap keys — and its bootstrap into a temp checkout.
-func copyRealSources(t *testing.T) string {
-	t.Helper()
-	dst := t.TempDir()
-	src := filepath.Join(repoRoot(t), "stats")
-	files := []string{"go.mod", "go.sum"}
-	for _, glob := range flowGuardKeyGlobs(t) {
-		matches, err := filepath.Glob(filepath.Join(src, glob))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range matches {
-			if !strings.HasSuffix(m, "_test.go") {
-				rel, err := filepath.Rel(src, m)
-				if err != nil {
-					t.Fatal(err)
-				}
-				files = append(files, rel)
-			}
-		}
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(filepath.Join(src, f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, filepath.Join(dst, "stats", f), string(b), 0o644)
-	}
-	copyBootstrap(t, dst)
-	return dst
-}
-
-// cacheKeys lists the key directories under cache.
-func cacheKeys(t *testing.T, cache string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(cache)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	var keys []string
-	for _, e := range entries {
-		if e.IsDir() {
-			keys = append(keys, e.Name())
-		}
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 // cachedBinaries lists every flow-guard binary under cache.
 func cachedBinaries(t *testing.T, cache string) []string {
 	t.Helper()
@@ -201,11 +150,11 @@ func cachedBinaries(t *testing.T, cache string) []string {
 	return bins
 }
 
-// fakeGoBuild is a `go` body whose `build -o <out>` links <out> to /usr/bin/true
-// instead of compiling: for the cases whose subject is the bootstrap's key,
-// cache and failure handling, not what go builds. Cases 4, 11b and 12 and
-// TestFlowGuardBootstrapRepoRootAndCodes keep the real build.
-const fakeGoBuild = "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && ln -s /usr/bin/true \"$2\"; shift; done\n"
+// fakeGoBuild is a `go` body whose `build -o <out>` copies /usr/bin/true to
+// <out> instead of compiling: for the cases whose subject is the bootstrap's
+// rebuild check, cache and failure handling, not what go builds. Cases 4, 12
+// and TestFlowGuardBootstrapRepoRootAndCodes keep the real build.
+const fakeGoBuild = "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && cp /usr/bin/true \"$2\"; shift; done\n"
 
 // fakeGoPath is path behind a directory whose `go` runs body.
 func fakeGoPath(t *testing.T, path, body string) string {
@@ -213,6 +162,27 @@ func fakeGoPath(t *testing.T, path, body string) string {
 	dir := t.TempDir()
 	writeStub(t, filepath.Join(dir, "go"), body)
 	return dir + ":" + path
+}
+
+// loggedGoPath is path behind a fake `go` that appends a line to the returned
+// log on every build, then runs extra and fakeGoBuild.
+func loggedGoPath(t *testing.T, path, extra string) (string, string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "builds")
+	return fakeGoPath(t, path, fmt.Sprintf("echo built >> '%s'\n", log)+extra+fakeGoBuild), log
+}
+
+// builds is how many builds log records.
+func builds(t *testing.T, log string) int {
+	t.Helper()
+	b, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
 }
 
 func goBinary(t *testing.T) string {
@@ -224,19 +194,17 @@ func goBinary(t *testing.T) string {
 	return p
 }
 
-// TestFlowGuardBootstrap ports scripts/test-lib-flow-guard.sh's cases 1–14
-// and 5b to scripts/flow-guard.
+// TestFlowGuardBootstrap runs scripts/flow-guard against this checkout and
+// against fixtures.
 func TestFlowGuardBootstrap(t *testing.T) {
 	smoke.Heavy(t)
-	goBin := goBinary(t)
+	goBinary(t)
 	path := os.Getenv("PATH")
 
-	// Cases 1–3 and 14 share one copy of the real sources and the package's
-	// guard cache, which TestMain built from the same sources through the same
-	// bootstrap, so the copy keys to its binary; they answer from it, with no
-	// go on PATH from case 2 on.
-	realTree := copyRealSources(t)
-	realBoot := filepath.Join(realTree, "scripts", "flow-guard")
+	// Cases 1–3 and 14 run this checkout's own bootstrap against the package's
+	// guard cache, which TestMain built through it; they answer from it, with
+	// no go on PATH from case 2 on.
+	realBoot := filepath.Join(repoRoot(t), "scripts", "flow-guard")
 	cache, err := sharedGuardCache()
 	if err != nil {
 		t.Fatal(err)
@@ -246,13 +214,13 @@ func TestFlowGuardBootstrap(t *testing.T) {
 	t.Run("case 1: a flow-guard on PATH is ignored; the checkout-built guard answers", func(t *testing.T) {
 		stale := t.TempDir()
 		writeFile(t, filepath.Join(stale, "flow-guard"), "#!/bin/sh\necho STALE-BINARY-ANSWERED\nexit 0\n", 0o755)
-		r := runBootstrap(t, realTree, withPath(realEnv, stale+":"+path), realBoot, "close-task")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, stale+":"+path), realBoot, "close-task")
 		if r.rc != 2 || strings.Contains(r.out(), "STALE-BINARY-ANSWERED") || !strings.Contains(r.out(), "usage") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
 	t.Run("case 2: a cached flow-guard answers with no go on PATH", func(t *testing.T) {
-		r := runBootstrap(t, realTree, withPath(realEnv, noGoPath), realBoot, "close-task")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), realBoot, "close-task")
 		if r.rc != 2 || !strings.Contains(r.out(), "usage") || strings.Contains(r.out(), "cannot build flow-guard") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
@@ -262,15 +230,14 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		if err := os.Symlink(realBoot, link); err != nil {
 			t.Fatal(err)
 		}
-		r := runBootstrap(t, realTree, withPath(realEnv, noGoPath), link, "check-finish-preflight")
+		r := runBootstrap(t, t.TempDir(), withPath(realEnv, noGoPath), link, "check-finish-preflight")
 		if r.rc != 2 || !strings.Contains(r.out(), "usage") || strings.Contains(r.out(), "cannot build flow-guard") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
 	t.Run("case 14: ./flow-guard run from scripts/ answers every real guard from the cache", func(t *testing.T) {
-		for _, name := range []string{"check-finish-preflight",
-			"close-task", "break-and-prove"} {
-			r := runBootstrap(t, filepath.Join(realTree, "scripts"), withPath(realEnv, noGoPath), "./flow-guard", name)
+		for _, name := range []string{"check-finish-preflight", "close-task", "break-and-prove"} {
+			r := runBootstrap(t, filepath.Dir(realBoot), withPath(realEnv, noGoPath), "./flow-guard", name)
 			out := r.out()
 			if !(strings.HasPrefix(out, name+": ") || strings.HasPrefix(out, "usage:")) || strings.Contains(out, "cannot build flow-guard") {
 				t.Errorf("%s: rc=%d out=%s", name, r.rc, out)
@@ -291,55 +258,37 @@ func TestFlowGuardBootstrap(t *testing.T) {
 			t.Fatalf("4b: rc=%d out=%s", r.rc, r.out())
 		}
 	})
-
-	// keyAfter runs the fixture's bootstrap and returns the cache's key set.
-	keyAfter := func(t *testing.T, fix string, env []string, cache string) []string {
-		t.Helper()
-		if r := runBootstrap(t, fix, env, filepath.Join(fix, "scripts", "flow-guard"), "check-x"); r.rc != 0 {
-			t.Fatalf("rc=%d out=%s", r.rc, r.out())
-		}
-		return cacheKeys(t, cache)
-	}
-
-	t.Run("case 5: the cache key ignores _test.go and tracks internal/guard and go.mod", func(t *testing.T) {
+	t.Run("case 5: a non-test source, go.mod or an added or deleted file rebuilds; a _test.go edit and an unchanged tree do not", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v5")
-		cache := t.TempDir()
-		env := withPath(bootstrapEnv(cache), fakeGoPath(t, path, fakeGoBuild))
-		k0 := keyAfter(t, fix, env, cache)
+		goPath, log := loggedGoPath(t, path, "")
+		env := withPath(bootstrapEnv(t.TempDir()), goPath)
+		boot := filepath.Join(fix, "scripts", "flow-guard")
+		call := func(step string, want int) {
+			t.Helper()
+			if r := runBootstrap(t, fix, env, boot, "check-x"); r.rc != 0 {
+				t.Fatalf("%s: rc=%d out=%s", step, r.rc, r.out())
+			}
+			if got := builds(t, log); got != want {
+				t.Fatalf("%s: %d builds, want %d", step, got, want)
+			}
+		}
+		call("first call", 1)
+		call("unchanged", 1)
 		appendFile(t, filepath.Join(fix, "stats/internal/guard/guard_test.go"), "// edit\n")
-		k1 := keyAfter(t, fix, env, cache)
+		call("a _test.go edit", 1)
 		appendFile(t, filepath.Join(fix, "stats/internal/guard/guard.go"), "// edit\n")
-		k2 := keyAfter(t, fix, env, cache)
+		call("a source edit", 2)
 		appendFile(t, filepath.Join(fix, "stats/go.mod"), "// edit\n")
-		k3 := keyAfter(t, fix, env, cache)
-		if len(k0) != 1 || len(k1) != 1 || len(k2) != 2 || len(k3) != 3 {
-			t.Fatalf("key sets after each edit: %v %v %v %v", k0, k1, k2, k3)
+		call("a go.mod edit", 3)
+		added := filepath.Join(fix, "stats/internal/records/x.go")
+		writeFile(t, added, "package records\n", 0o644)
+		call("an added package", 4)
+		if err := os.Remove(added); err != nil {
+			t.Fatal(err)
 		}
-	})
-	t.Run("case 5b: the cache key tracks the non-test files of every imported package", func(t *testing.T) {
-		t.Parallel()
-		fix := newBootstrapFixture(t, "v5b")
-		cache := t.TempDir()
-		env := withPath(bootstrapEnv(cache), fakeGoPath(t, path, fakeGoBuild))
-		want := len(keyAfter(t, fix, env, cache))
-		for _, pkg := range []string{"records", "modelpolicy", "shlex"} {
-			dir := filepath.Join(fix, "stats/internal", pkg)
-			writeFile(t, filepath.Join(dir, "x_test.go"), "package "+pkg+"\n", 0o644)
-			if got := len(keyAfter(t, fix, env, cache)); got != want {
-				t.Fatalf("%s: a _test.go changed the key (%d keys, want %d)", pkg, got, want)
-			}
-			writeFile(t, filepath.Join(dir, "x.go"), "package "+pkg+"\n", 0o644)
-			want++
-			if got := len(keyAfter(t, fix, env, cache)); got != want {
-				t.Fatalf("%s: adding a non-test file kept the key (%d keys, want %d)", pkg, got, want)
-			}
-			appendFile(t, filepath.Join(dir, "x.go"), "// edit\n")
-			want++
-			if got := len(keyAfter(t, fix, env, cache)); got != want {
-				t.Fatalf("%s: editing a non-test file kept the key (%d keys, want %d)", pkg, got, want)
-			}
-		}
+		call("a deleted file", 5)
+		call("unchanged after the delete", 5)
 	})
 	t.Run("case 6: no go and no cached binary exits the cannot-answer code naming the missing go", func(t *testing.T) {
 		t.Parallel()
@@ -368,7 +317,7 @@ func TestFlowGuardBootstrap(t *testing.T) {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
-	t.Run("case 9: the default cache is ${XDG_CACHE_HOME}/flow-guard/<key>/flow-guard", func(t *testing.T) {
+	t.Run("case 9: the default cache is ${XDG_CACHE_HOME}/flow-guard/<checkout>/flow-guard", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v9")
 		xdg := t.TempDir()
@@ -388,27 +337,18 @@ func TestFlowGuardBootstrap(t *testing.T) {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
-	t.Run("case 11: sources edited mid-build exit the cannot-answer code and cache nothing", func(t *testing.T) {
+	t.Run("case 11: a source edited mid-build is rebuilt on the next call", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v11")
-		goPath := fakeGoPath(t, path, fmt.Sprintf("printf '// edited mid-build\\n' >> '%s'\n", filepath.Join(fix, "stats/cmd/flow-guard/main.go"))+fakeGoBuild)
-		cache := t.TempDir()
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
-		if r.rc != 4 || !strings.Contains(r.out(), "changed during its build") || len(cachedBinaries(t, cache)) != 0 {
-			t.Fatalf("rc=%d out=%s", r.rc, r.out())
-		}
-	})
-	t.Run("case 11b: one source edit mid-build is rebuilt, answered and cached under the new key", func(t *testing.T) {
-		t.Parallel()
-		fix := newBootstrapFixture(t, "v11b")
-		wrap := t.TempDir()
-		once := filepath.Join(wrap, "edited")
-		writeStub(t, filepath.Join(wrap, "go"), fmt.Sprintf("[ -e '%s' ] || { : > '%s'; printf '// edited mid-build\\n' >> '%s'; }\nexec '%s' \"$@\"\n",
-			once, once, filepath.Join(fix, "stats/cmd/flow-guard/main.go"), goBin))
-		cache := t.TempDir()
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), wrap+":"+path), filepath.Join(fix, "scripts", "flow-guard"), "check-x")
-		if r.rc != 0 || !strings.Contains(r.out(), "v11b check-x") || len(cachedBinaries(t, cache)) != 1 {
-			t.Fatalf("rc=%d out=%s bins=%v", r.rc, r.out(), cachedBinaries(t, cache))
+		once := filepath.Join(t.TempDir(), "edited")
+		goPath, log := loggedGoPath(t, path, fmt.Sprintf("[ -e '%s' ] || { : > '%s'; printf '// edited mid-build\\n' >> '%s'; }\n",
+			once, once, filepath.Join(fix, "stats/cmd/flow-guard/main.go")))
+		env := withPath(bootstrapEnv(t.TempDir()), goPath)
+		boot := filepath.Join(fix, "scripts", "flow-guard")
+		for i, want := range []int{1, 2, 2} {
+			if r := runBootstrap(t, fix, env, boot, "check-x"); r.rc != 0 || builds(t, log) != want {
+				t.Fatalf("call %d: rc=%d out=%s builds=%d, want %d", i+1, r.rc, r.out(), builds(t, log), want)
+			}
 		}
 	})
 	t.Run("case 12: a cross-compile environment neither breaks its own call nor poisons the cache", func(t *testing.T) {
@@ -429,61 +369,15 @@ func TestFlowGuardBootstrap(t *testing.T) {
 			t.Fatalf("first rc=%d out=%s; second rc=%d out=%s", first.rc, first.out(), second.rc, second.out())
 		}
 	})
-	t.Run("case 15: unchanged sources skip the hash; an edit, an added and a deleted source each rehash and rebuild", func(t *testing.T) {
-		t.Parallel()
-		fix := newBootstrapFixture(t, "v15")
-		cache := t.TempDir()
-		hashes := filepath.Join(t.TempDir(), "hashes")
-		stub := t.TempDir()
-		writeStub(t, filepath.Join(stub, "sha256sum"), fmt.Sprintf("echo hashed >> '%s'\nexec /usr/bin/shasum -a 256 \"$@\"\n", hashes))
-		env := withPath(bootstrapEnv(cache), stub+":"+fakeGoPath(t, path, fakeGoBuild))
-		// age backdates every source, so only the file list can tell the
-		// added and deleted cases from an unchanged tree.
-		age := func() {
-			t.Helper()
-			old := time.Now().Add(-time.Hour)
-			if err := filepath.Walk(filepath.Join(fix, "stats"), func(p string, fi os.FileInfo, err error) error {
-				if err != nil || fi.IsDir() {
-					return err
-				}
-				return os.Chtimes(p, old, old)
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		call := func(step string, wantHashed bool, wantKeys int) {
-			t.Helper()
-			_ = os.Remove(hashes)
-			keys := keyAfter(t, fix, env, cache)
-			_, err := os.Stat(hashes)
-			if hashed := err == nil; hashed != wantHashed || len(keys) != wantKeys {
-				t.Fatalf("%s: hashed=%v (want %v), keys=%v (want %d)", step, hashed, wantHashed, keys, wantKeys)
-			}
-		}
-		age()
-		call("first call", true, 1)
-		call("unchanged", false, 1)
-		appendFile(t, filepath.Join(fix, "stats/internal/guard/guard.go"), "// edit\n")
-		call("edited", true, 2)
-		age()
-		call("unchanged after the edit", false, 2)
-		writeFile(t, filepath.Join(fix, "stats/internal/guard/added.go"), "package guard\n", 0o644)
-		age()
-		call("added", true, 3)
-		if err := os.Remove(filepath.Join(fix, "stats/internal/guard/guard.go")); err != nil {
-			t.Fatal(err)
-		}
-		call("deleted", true, 4)
-		call("unchanged after the delete", false, 4)
-	})
 	t.Run("case 13: a failed rename exits the cannot-answer code naming the install", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v13")
-		goPath := fakeGoPath(t, path, "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && ln -s /usr/bin/true \"$2\" && chmod 555 \"$(dirname \"$2\")\"; shift; done\n")
+		goPath := fakeGoPath(t, path, "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && cp /usr/bin/true \"$2\" && chmod 555 \"$(dirname \"$2\")\"; shift; done\n")
 		cache := t.TempDir()
 		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
-		for _, k := range cacheKeys(t, cache) {
-			_ = os.Chmod(filepath.Join(cache, k), 0o755)
+		dirs, _ := os.ReadDir(cache)
+		for _, d := range dirs {
+			_ = os.Chmod(filepath.Join(cache, d.Name()), 0o755)
 		}
 		if r.rc != 4 || !strings.Contains(r.out(), "break-and-prove: could not install flow-guard into") || len(cachedBinaries(t, cache)) != 0 {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())

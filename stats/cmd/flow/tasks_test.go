@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,60 +145,6 @@ func TestTasksTickRejectsContainmentEscapesEndToEnd(t *testing.T) {
 	}
 }
 
-func TestSpecRootLeafPrefersSpectre(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "spectre", "changes"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "openspec", "changes"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := specRootLeaf(dir); got != "spectre" {
-		t.Errorf("specRootLeaf = %q, want spectre", got)
-	}
-}
-
-func TestSpecRootLeafFallsBackToOpenspec(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "openspec", "changes"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := specRootLeaf(dir); got != "openspec" {
-		t.Errorf("specRootLeaf = %q, want openspec", got)
-	}
-}
-
-func TestSpecRootLeafDefaultsToSpectreWhenNeitherExists(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if got := specRootLeaf(dir); got != "spectre" {
-		t.Errorf("specRootLeaf = %q, want spectre", got)
-	}
-}
-
-func TestSpecRootLeafIgnoresFileAtSpectrePath(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "spectre"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A plain file at <dir>/spectre/changes must not count as the
-	// spectre tree existing -- only a directory does.
-	if err := os.WriteFile(filepath.Join(dir, "spectre", "changes"), []byte("not a dir"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// An open openspec change, so a frozen-history openspec tree's yield to
-	// spectre/ (kan-1086 self-review, F5) is not what this case answers.
-	if err := os.MkdirAll(filepath.Join(dir, "openspec", "changes", "open-change"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if got := specRootLeaf(dir); got != "openspec" {
-		t.Errorf("specRootLeaf = %q, want openspec", got)
-	}
-}
-
 func TestTasksTickHelpExitsZero(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -232,150 +178,240 @@ func TestPlanPathRejectsTrailingCharsAfterValidPrefix(t *testing.T) {
 	}
 }
 
-// TestTasksFilesAddWidensOneTask pins decision sr16-files-verb: `flow tasks
-// files <change> <id> add <path>...` widens that one task's **Files:** field,
-// deduped, never another task's identical line nor a fenced one, and leaves
-// every other byte as it was.
-func TestTasksFilesAddWidensOneTask(t *testing.T) {
+func TestTickTaskFlipsOwnCheckboxAndSteps(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	const plan = "# p\n\n" +
-		"- [ ] 1. One\n  - [ ] **Step 1: a**\n\n```markdown\n**Files:** `fenced.go`\n```\n\n**Files:** `x.go`\n**Commit:** one\n\n" +
-		"- [ ] 2. Two\n\n**Files:** none — no code\n\n" +
-		"- [ ] 3. Three\n\n**Files:** `x.go`\n"
-	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", plan)
-	path := filepath.Join(dir, "spectre", "changes", "c", "tasks.md")
-	files := func(args ...string) int {
-		var stdout, stderr bytes.Buffer
-		return run(context.Background(), append([]string{"tasks", "files", "-C", dir, "c"}, args...), env.get, nil, &stdout, &stderr)
+	plan := "# c\n\n- [ ] 1. First\n\n  - [ ] **Step 1: do a thing**\n\n  - [ ] **Step 2: do another**\n\n**Files:** `x`\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
 	}
-	read := func() string {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
+	if steps != 2 {
+		t.Fatalf("steps = %d, want 2", steps)
 	}
-	if code := files("1", "add", "a.go", "b.go"); code != 0 {
-		t.Fatalf("add: exit %d", code)
+	got := string(out)
+	if !strings.Contains(got, "- [x] 1. First") {
+		t.Errorf("task line not ticked:\n%s", got)
 	}
-	want := strings.Replace(plan, "**Files:** `x.go`\n**Commit:** one", "**Files:** `x.go`, `a.go`, `b.go`\n**Commit:** one", 1)
-	if got := read(); got != want {
-		t.Fatalf("after add:\n%s\nwant:\n%s", got, want)
+	if strings.Contains(got, "- [ ] **Step") {
+		t.Errorf("a step was left unticked:\n%s", got)
 	}
-	if code := files("1", "add", "a.go", "x.go"); code != 0 || read() != want {
-		t.Fatalf("a second add changed the plan (exit %d):\n%s", code, read())
-	}
-	if code := files("2", "add", "c.go"); code != 0 {
-		t.Fatalf("add to none: exit %d", code)
-	}
-	want = strings.Replace(want, "**Files:** none — no code", "**Files:** `c.go`", 1)
-	if got := read(); got != want {
-		t.Fatalf("after add to none:\n%s\nwant:\n%s", got, want)
-	}
-	if code := files("9", "add", "d.go"); code != 1 {
-		t.Fatalf("an unknown task: exit %d, want 1", code)
+	if !strings.Contains(got, "**Files:** `x`") {
+		t.Errorf("field line was disturbed:\n%s", got)
 	}
 }
 
-func TestTasksFilesRemoveNarrowsOneTask(t *testing.T) {
+func TestTickTaskZeroSteps(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	const plan = "# p\n\n" +
-		"- [ ] 1. One\n  - [ ] **Step 1: a**\n\n```markdown\n**Files:** `x.go`, `a.go`, `b.go`\n```\n\n**Files:** `x.go`, `a.go`, `b.go`\n**Commit:** one\n\n" +
-		"- [ ] 3. Three\n\n**Files:** `x.go`, `a.go`, `b.go`\n"
-	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", plan)
-	path := filepath.Join(dir, "spectre", "changes", "c", "tasks.md")
-	files := func(args ...string) int {
-		var stdout, stderr bytes.Buffer
-		return run(context.Background(), append([]string{"tasks", "files", "-C", dir, "c"}, args...), env.get, nil, &stdout, &stderr)
+	plan := "- [ ] 1. First\n\nno steps here.\n\n**Files:** `x`\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
 	}
-	read := func() string {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
+	if steps != 0 {
+		t.Fatalf("steps = %d, want 0", steps)
 	}
-	if code := files("1", "remove", "a.go"); code != 0 {
-		t.Fatalf("remove: exit %d", code)
-	}
-	want := strings.Replace(plan, "**Files:** `x.go`, `a.go`, `b.go`\n**Commit:** one", "**Files:** `x.go`, `b.go`\n**Commit:** one", 1)
-	if got := read(); got != want {
-		t.Fatalf("after remove:\n%s\nwant:\n%s", got, want)
-	}
-	if code := files("1", "remove", "x.go", "b.go"); code != 0 {
-		t.Fatalf("remove the rest: exit %d", code)
-	}
-	want = strings.Replace(want, "**Files:** `x.go`, `b.go`\n**Commit:** one", "**Files:** none\n**Commit:** one", 1)
-	if got := read(); got != want {
-		t.Fatalf("after removing the rest:\n%s\nwant:\n%s", got, want)
-	}
-	if code := files("1", "remove", "q.go"); code != 1 || read() != want {
-		t.Fatalf("an unnamed path: exit %d, want 1, plan:\n%s", code, read())
-	}
-	if code := files("9", "remove", "a.go"); code != 1 {
-		t.Fatalf("an unknown task: exit %d, want 1", code)
-	}
-	if code := files("1", "remove"); code != 2 {
-		t.Fatalf("no path: exit %d, want 2", code)
+	if !strings.Contains(string(out), "- [x] 1. First") {
+		t.Errorf("task line not ticked:\n%s", string(out))
 	}
 }
 
-// TestSpecRootLeafFrozenOpenspecIsSpectre is the cmd twin of the guard's
-// TestSpecRootFrozenOpenspecIsSpectre (kan-1086 self-review, F5).
-func TestSpecRootLeafFrozenOpenspecIsSpectre(t *testing.T) {
+func TestTickTaskStopsAtNextTaskLine(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, want string
-		trees      []string
-	}{
-		{"a frozen openspec tree beside spectre/ is spectre", "spectre", []string{"openspec/changes/archive/old", "spectre"}},
-		{"a frozen openspec tree alone is openspec", "openspec", []string{"openspec/changes/archive/old"}},
-		{"an open openspec change beside spectre/ is openspec", "openspec", []string{"openspec/changes/open-change", "spectre"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			for _, tree := range tc.trees {
-				if err := os.MkdirAll(filepath.Join(dir, tree), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := specRootLeaf(dir); got != tc.want {
-				t.Errorf("specRootLeaf = %q, want %q", got, tc.want)
-			}
-		})
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n- [ ] 2. Second\n\n  - [ ] **Step 1: b**\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (task 2's step must not be touched)", steps)
+	}
+	got := string(out)
+	if !strings.Contains(got, "- [x] 1. First") {
+		t.Errorf("task 1 not ticked:\n%s", got)
+	}
+	if strings.Contains(got, "- [x] 2. Second") {
+		t.Errorf("task 2 was ticked, must not be:\n%s", got)
+	}
+	if !strings.Contains(got, "- [ ] **Step 1: b**") {
+		t.Errorf("task 2's step was flipped, must not be:\n%s", got)
 	}
 }
 
-func TestTasksFilesRefusesAPathWithWhitespace(t *testing.T) {
+func TestTickTaskStopsAtNextHeading(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	const plan = "# p\n\n" +
-		"- [ ] 1. One\n  - [ ] **Step 1: a**\n\n**Files:** `x.go`\n**Commit:** one\n"
-	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", plan)
-	path := filepath.Join(dir, "spectre", "changes", "c", "tasks.md")
-	for _, verb := range []string{"add", "remove"} {
-		for _, bad := range []string{"", "a b.go", "a.go\nb.go", "a.go\t"} {
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"tasks", "files", "-C", dir, "c", "1", verb, "ok.go", bad}, env.get, nil, &stdout, &stderr)
-			if code != 1 {
-				t.Errorf("%s %q: exit %d, want 1", verb, bad, code)
-			}
-			want := fmt.Sprintf("flow: tasks files: path %q is empty or carries whitespace\n", bad)
-			if stderr.String() != want {
-				t.Errorf("%s %q: stderr %q, want %q", verb, bad, stderr.String(), want)
-			}
-			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != plan {
-				t.Fatalf("%s %q changed the plan:\n%s", verb, bad, got)
-			}
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n## Part 2\n\n- [ ] 2. Second\n\n  - [ ] **Step 1: b**\n"
+	_, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (must stop at the ## heading)", steps)
+	}
+}
+
+func TestTickTaskAlreadyTickedRefuses(t *testing.T) {
+	t.Parallel()
+	plan := "- [x] 1. First\n\n  - [ ] **Step 1: a**\n"
+	_, _, err := tickTask([]byte(plan), "1")
+	if !errors.Is(err, ErrTaskAlreadyTicked) {
+		t.Fatalf("err = %v, want ErrTaskAlreadyTicked", err)
+	}
+}
+
+func TestTickTaskNotFound(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n"
+	_, _, err := tickTask([]byte(plan), "2")
+	if !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("err = %v, want ErrTaskNotFound", err)
+	}
+}
+
+func TestTickTaskInvalidID(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n"
+	for _, id := range []string{"1.1", "one", "-1", "", "1 "} {
+		if _, _, err := tickTask([]byte(plan), id); !errors.Is(err, ErrTaskIDInvalid) {
+			t.Errorf("id %q: err = %v, want ErrTaskIDInvalid", id, err)
 		}
+	}
+}
+
+func TestFenceTruncatesBody(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: real a**\n\n```\n- [ ] 99. fake, inside a fence\n```\n\n  - [ ] **Step 2: real b, should be ticked**\n"
+	out, steps, _ := tickTask([]byte(plan), "1")
+	if steps != 2 {
+		t.Fatalf("steps = %d, want 2 (fenced fake task line truncated the body): %s", steps, out)
+	}
+}
+
+func TestTickTaskStopsAtBareHeadingWithNoFollowingTask(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n## Part 2\n\nsome prose, no more tasks\n"
+	_, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (must stop at the heading even with no following task line)", steps)
+	}
+}
+
+func TestTickTaskStopsAtHeadingWithNothingAfterTheHashes(t *testing.T) {
+	t.Parallel()
+	// "##" with nothing following it (no space, no text) is a heading
+	// BODY_BOUNDARY_RE closes on too -- the old headingPattern required a
+	// literal trailing space and would have missed this line entirely.
+	// No task line follows either, so a missed boundary here can only be
+	// caught by a step-checkbox-shaped line past the heading being
+	// wrongly ticked -- with a following task line present, the task
+	// line alone would still correctly bound the scan and mask the bug.
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n##\n\n  - [ ] should not count, past a heading\n"
+	_, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (must stop at a bare \"##\" heading)", steps)
+	}
+}
+
+func TestTickTaskRequiresSpaceAfterDot(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1.NoSpace\n"
+	_, _, err := tickTask([]byte(plan), "1")
+	if !errors.Is(err, ErrTaskNotFound) {
+		t.Fatalf("err = %v, want ErrTaskNotFound (missing space after the dot means no task line matches)", err)
+	}
+}
+
+func TestFenceSuppressesStepTicking(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: real**\n\n```\n  - [ ] fake step inside fence\n```\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (the fenced fake step must not be ticked)", steps)
+	}
+	if strings.Contains(string(out), "[x] fake step") {
+		t.Errorf("fenced fake step was ticked, must not be:\n%s", out)
+	}
+}
+
+func TestFourSpaceIndentIsNotAFence(t *testing.T) {
+	t.Parallel()
+	// A "```" indented by four or more spaces is CommonMark's own
+	// fence-indent boundary -- an indented code block, not a fence -- so
+	// it must not toggle fence state. If it wrongly did, step 2 (which
+	// sits between two such lines) would be wrongly suppressed as if
+	// inside a fence.
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n    ```\n\n  - [ ] **Step 2: b**\n\n    ```\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 2 {
+		t.Fatalf("steps = %d, want 2 (4-space indented \"```\" is not a fence, must not suppress step 2)", steps)
+	}
+	if strings.Contains(string(out), "- [ ] **Step 2") {
+		t.Errorf("step 2 was not ticked:\n%s", out)
+	}
+}
+
+func TestLevelOneHeadingDoesNotCloseBody(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n# Not a boundary\n\n  - [ ] **Step 2: b**\n"
+	_, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 2 {
+		t.Fatalf("steps = %d, want 2 (a level-1 heading must not close the task's body)", steps)
+	}
+}
+
+func TestTickTaskLeavesRestByteIdentical(t *testing.T) {
+	t.Parallel()
+	plan := "# Title\n\nprose before.\n\n- [ ] 1. First\n\n  - [ ] **Step 1: a**\n\n- [ ] 2. Second\n\nprose after.\n"
+	out, _, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	want := "# Title\n\nprose before.\n\n- [x] 1. First\n\n  - [x] **Step 1: a**\n\n- [ ] 2. Second\n\nprose after.\n"
+	if string(out) != want {
+		t.Fatalf("out =\n%s\nwant\n%s", out, want)
+	}
+}
+
+func TestStepCheckboxRequiresExactlyTwoSpaceIndent(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n - [ ] wrong indent, not a step\n\n  - [ ] **Step 1: real**\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (the 1-space-indented line must not count as a step)", steps)
+	}
+	if strings.Contains(string(out), "[x] wrong indent") {
+		t.Errorf("wrongly-indented line was ticked, must not be:\n%s", out)
+	}
+}
+
+func TestStepCheckboxIgnoresAlreadyTickedSteps(t *testing.T) {
+	t.Parallel()
+	plan := "- [ ] 1. First\n\n  - [x] **Step 1: already done**\n\n  - [ ] **Step 2: new**\n"
+	out, steps, err := tickTask([]byte(plan), "1")
+	if err != nil {
+		t.Fatalf("tickTask: %v", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps = %d, want 1 (the already-ticked step must not be recounted)", steps)
+	}
+	if !strings.Contains(string(out), "- [x] **Step 1: already done**") {
+		t.Errorf("already-ticked step line was disturbed:\n%s", out)
 	}
 }

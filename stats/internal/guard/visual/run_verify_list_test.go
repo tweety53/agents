@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -693,7 +694,10 @@ func TestRunVerifyListTestListRefusesTheMainCheckout(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
 	rc, out, _ := rvlVisualRun(t, "test", "echo VISUAL-RAN <specs>", "web/src/a.tsx", "", "", false, true, true)
-	if rc != 1 || strings.Contains(out, "VISUAL-RAN") || !strings.Contains(out, "holds no worktree on this branch") {
+	// The refused row is named on its failing: line; only an output line
+	// opening with VISUAL-RAN is the row having run.
+	ran := regexp.MustCompile(`(?m)^\s*VISUAL-RAN`).MatchString(out)
+	if rc != 1 || ran || !strings.Contains(out, "holds no worktree on this branch") {
 		t.Fatalf("exit %d, want 1 and a not-run line with no visual run\n%s", rc, out)
 	}
 }

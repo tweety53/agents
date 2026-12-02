@@ -1,12 +1,13 @@
 package repotest
 
-// TestFlowGuardKeyCoversEveryDependency pins scripts/flow-guard's cache key to
-// the packages the cmd/flow-guard binary is actually built from. The key hashes
-// the files its flow_guard_files globs name; a package of this module that the
-// binary imports but no glob covers is an edit that never changes the key, so
-// every later call execs a stale cached binary. The test parses the globs out
-// of the script and fails naming each dependency of `go list -deps
-// ./cmd/flow-guard` under this module that none of them matches.
+// TestFlowGuardRebuildCoversEveryDependency pins scripts/flow-guard's rebuild
+// check to the packages the cmd/flow-guard binary is actually built from. The
+// bootstrap rebuilds when a source under the directories its find names is
+// newer than the binary; a package of this module that the binary imports
+// outside them is an edit that never triggers a rebuild, so every later call
+// execs a stale binary. The test parses the find's directories out of the
+// script and fails naming each dependency of `go list -deps ./cmd/flow-guard`
+// under this module that none of them holds.
 
 import (
 	"os"
@@ -19,29 +20,16 @@ import (
 
 const statsModule = "github.com/tweety53/agents/stats"
 
-// flowGuardKeyGlobs returns the stats-relative globs flow_guard_files hashes.
-func flowGuardKeyGlobs(t *testing.T) []string {
-	t.Helper()
+func TestFlowGuardRebuildCoversEveryDependency(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "flow-guard"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := regexp.MustCompile(`(?s)flow_guard_files\(\) \{(.*?)\n\}`).FindSubmatch(b)
-	if body == nil {
-		t.Fatal("scripts/flow-guard: no flow_guard_files function")
+	m := regexp.MustCompile(`find go\.mod go\.sum ((?:[\w/-]+ )+)-path`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("scripts/flow-guard: no `find go.mod go.sum <dirs> -path` rebuild check")
 	}
-	var globs []string
-	for _, m := range regexp.MustCompile(`"\$1"/([^\s;"}]+)`).FindAllSubmatch(body[1], -1) {
-		globs = append(globs, string(m[1]))
-	}
-	if len(globs) == 0 {
-		t.Fatal("scripts/flow-guard: flow_guard_files names no globs")
-	}
-	return globs
-}
-
-func TestFlowGuardKeyCoversEveryDependency(t *testing.T) {
-	globs := flowGuardKeyGlobs(t)
+	dirs := strings.Fields(string(m[1]))
 	cmd := exec.Command(goBinary(t), "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/flow-guard")
 	cmd.Dir = filepath.Join(repoRoot(t), "stats")
 	out, err := cmd.Output()
@@ -54,14 +42,14 @@ func TestFlowGuardKeyCoversEveryDependency(t *testing.T) {
 			continue
 		}
 		covered := false
-		for _, g := range globs {
-			if m, _ := filepath.Match(g, rel+"/x.go"); m {
+		for _, d := range dirs {
+			if rel == d || strings.HasPrefix(rel, d+"/") {
 				covered = true
 				break
 			}
 		}
 		if !covered {
-			t.Errorf("scripts/flow-guard's cache key does not hash %s, which cmd/flow-guard imports (globs %v)", rel, globs)
+			t.Errorf("scripts/flow-guard's rebuild check does not look under %s, which cmd/flow-guard imports (dirs %v)", rel, dirs)
 		}
 	}
 }
