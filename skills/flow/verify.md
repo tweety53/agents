@@ -256,7 +256,7 @@ then push `--force-with-lease`.
 
    — and only a row still open after that, or without a transcript, is ended
    `flow record dispatch end -C <canonical-worktree> -key <key> -session-token <its token> -outcome aborted`.
-3. **Record the `**Summary:**` bullets** (**Summary and live-stack line, before every handoff**,
+3. **Record the `**Summary:**` bullets** (**Handoff output**,
    `skills/flow-contracts/core.md`), with one `accepted departure: <screen> | <departure> — <designer's reason>`
    bullet per departure the `designer` ruled `accept` (**Departure sign-off**, `skills/flow/visual-verify.md`).
 4. **Write the change record**: `IN_PROGRESS` from `STARTED`, otherwise the state exactly as read.

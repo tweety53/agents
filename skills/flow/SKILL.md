@@ -55,7 +55,7 @@ unreachable` line stops the run before anything else runs — tell the operator 
 - **`"state": "IN_PROGRESS"`, no argument or the change's name alone** (**Change name
   resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — an integrate run:
   **Deciding which run this is** (`skills/flow/land.md`).
-- **`"state": "FINISHED"`** — the wrong-state handoff of **Wrong state for this command**
+- **`"state": "FINISHED"`** — the wrong-state handoff of **States and transitions**
   (`skills/flow-contracts/core.md`); proceed only on an explicit override.
 
 **Check guard presence** (**Guard presence check**, `skills/flow-contracts/core.md`).

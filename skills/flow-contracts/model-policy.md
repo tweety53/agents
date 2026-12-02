@@ -1,35 +1,21 @@
 # Model policy
 
-Which `{model, effort}` pair each dispatch runs on. flowd embeds this file's role tables.
-
-**Every dispatch runs on its role's pair** — the pair judge's pick; an explicit operator instruction
-overrides it for that run. The model is set at dispatch time, never through a command's `model:`
-frontmatter.
+flowd embeds this file's role tables; its store holds each role's allowed pairs (`flow policy get`).
+Every `flow-*` dispatch carries `Role: <id>` naming a role below; no role fits → `general`.
 
 ## Model and effort
 
-Write the dispatch's prompt to `<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md` (`explore-<n>` /
-`design-<n>` for Explore or Plan agents), then:
+Write the prompt to `<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md`, then dispatch on the pair
+printed by:
 
 ```bash
 flow-guard pair-judge <role> <abs-worktree>/.superpowers/sdd/pair-judge/<key>.md
 ```
 
-It prints `<model> <effort> <judge|fallback|single> <reason>` and saves it as `<key>.pick`; on exit 2
-the dispatch runs on the role's first `base` pair from `flow policy get`.
-
-On `/flow-interactive`, `flow-guard review-decide` picks each pass-1 reviewer's pair and writes
-its `.pick`, so no judge call is made for it; a fix-round re-run takes the judge's pick.
-
-A pair is a model and an agent type joined by `/`: `opus/flow-low` is `subagent_type: flow-low` on
-`model: opus`; `opus/flow-planner@medium` adds `effort: medium`.
+`opus/flow-low` is `subagent_type: flow-low`, `model: opus`; `@medium` adds `effort: medium`. An
+explicit operator instruction overrides the pair.
 
 ## Allowed pairs
-
-**flowd's store is canonical for which pairs a role may run on** (`flow policy get`, edited in the
-Agent roles view); the tables below name the roles, each `###` heading the stage a role runs in.
-**Never invent a role name**: every `flow-*` dispatch carries a `Role: <id>` line naming a role
-below, on a pair it admits; a task no role fits takes `general`.
 
 ### Planning
 
@@ -90,8 +76,3 @@ below, on a pair it admits; a task no role fits takes `general`.
 | Role | Does |
 |---|---|
 | `pair-judge` | Picks each dispatch's model and effort from its role's allowed pairs. |
-
-## Harness mapping
-
-`<parent model>` and `<parent effort>` name the session's own pair (`unknown (agent-defined)` when
-unstated). No dispatch runs at a model's built-in effort.

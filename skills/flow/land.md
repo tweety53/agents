@@ -33,8 +33,7 @@ worktree, and on run 1 runs the unfinished-work gate, syncs a moved base and pri
   branch: report every repository's lines together and stop at `IN_PROGRESS`; the operator cleans
   it and re-runs. A `DRIFT-SWITCHED:` line is relayed and asks nothing.
 - **`STOP: preflight`, `STOP: base`** — report the lines and
-  the guard's hand-verification procedure (**Hand-verifying a guard verdict**,
-  `skills/flow-contracts/core.md`) and ask the operator; an empty resolved set is never a vacuous
+  the guard header's hand-verification procedure and ask the operator; an empty resolved set is never a vacuous
   pass.
 - **`STOP: no-verdict`** — the unfinished-work gate could not read the plan or the findings (an
   ambiguous or unreachable canonical plan, an unreadable store); its line names the cause. Report it

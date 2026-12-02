@@ -109,7 +109,7 @@ paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer â
 > decided in code: implement as written and carry it, or report BLOCKED when the plan cannot
 > proceed without it. The mechanism the design states is the one you build. A measurement that
 > contradicts the plan is reported and the task stops; the plan is amended, never silently
-> followed or routed around. A question names only a choice **What still stops**
+> followed or routed around. A question names only a choice **Auto-resolution**
 > (`skills/flow-contracts/core.md`) lets a run stop for.
 
 > **AN EDIT DENIED IS REPORTED, NEVER ROUTED AROUND:** when a permission classifier denies an edit,

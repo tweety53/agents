@@ -116,7 +116,7 @@ silence included, dispatches the next round. Under `## decisions: recommended` (
 ### UI and mockups
 
 Only when the change can alter what a user sees. The design follows the mockups `## visual
-verification` declares (`skills/flow-contracts/core.md`), read where they
+verification` declares, read where they
 are, never copied into an app repository.
 
 **Every visible element a task builds is drawn before approval.** The draft's `## Undrawn` lists

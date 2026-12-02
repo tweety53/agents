@@ -2140,7 +2140,7 @@ func TestRunRecordDispatchBeginRejectsUnknownEffort(t *testing.T) {
 
 // TestRunRecordDispatchBeginUnknownEffortNamesDefault pins that the
 // refusal of an effort the session cannot state names the `default` rule
-// (model-policy.md, **Harness mapping**): kan-988's inline rows recorded
+// (model-policy.md): kan-988's inline rows recorded
 // an invented `high` after `-effort unknown` was refused without it.
 func TestRunRecordDispatchBeginUnknownEffortNamesDefault(t *testing.T) {
 	t.Parallel()
