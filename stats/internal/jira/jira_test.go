@@ -320,7 +320,7 @@ func TestTransitionHonorsRetryAfter(t *testing.T) {
 }
 
 // The retry budget is bounded: every attempt failing transiently ends in
-// ErrTransientExhausted, not an unbounded loop.
+// ErrTransientExhausted after exactly three attempts, not an unbounded loop.
 func TestTransitionTransientExhausted(t *testing.T) {
 	calls := 0
 	h := func(w http.ResponseWriter, req *http.Request) {
@@ -333,8 +333,8 @@ func TestTransitionTransientExhausted(t *testing.T) {
 	if !errors.Is(err, ErrTransientExhausted) {
 		t.Fatalf("Transition error = %v, want ErrTransientExhausted", err)
 	}
-	if calls != maxAttempts {
-		t.Errorf("served %d calls, want exactly maxAttempts (%d)", calls, maxAttempts)
+	if calls != 3 {
+		t.Errorf("served %d calls, want exactly 3 attempts", calls)
 	}
 }
 

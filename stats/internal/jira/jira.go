@@ -113,7 +113,7 @@ func (e errRetryable) Unwrap() error { return e.cause }
 // deadline keeps a stall inside flowd's 30s writeTimeout. maxAttempts backstops
 // fast repeated refusals; a 429's Retry-After is capped at maxRetryAfter.
 const (
-	maxAttempts      = 4
+	maxAttempts      = 3
 	attemptTimeout   = 4 * time.Second
 	transitionBudget = 20 * time.Second
 	baseDelay        = 500 * time.Millisecond
