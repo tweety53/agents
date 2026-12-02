@@ -56,6 +56,15 @@ func TestSelfReviewDetailExampleHasTheHeadings(t *testing.T) {
 	if !strings.Contains(body, "\n- [ ] ") {
 		t.Error("detail example's Done when has no - [ ] item")
 	}
+	if !regexp.MustCompile(`(?m)^Guard: (new — |extends )\S`).MatchString(body) {
+		t.Error("detail example's Guard: line is neither `new — <guard>` nor `extends <guard>`")
+	}
+	skill := repoText(t, "skills/flow-self-review/SKILL.md")
+	for _, rule := range []string{"`Effort: S|M|L`", "`Guard: new — <guard>|extends <guard>`", "`[theme: <tag>]`"} {
+		if !strings.Contains(skill, rule) {
+			t.Errorf("SKILL.md no longer states the rule %s that the store and dashboard parse", rule)
+		}
+	}
 }
 
 // TestExecutorBriefExampleIsComplete: the worked executor brief in

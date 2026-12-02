@@ -29,19 +29,20 @@ stops. Inside a run the bundle is already at `<sr-dir>/bundle.md` and the pass s
 
 ### 2. Read the bundle and run the seven angles
 
-Empty `<sr-dir>` of all but `bundle.md`. A change already holding a completed
-`self-review-<name>-pass` row (`flow record dispatches -change <name>`) skips the dispatch and
-resumes at step 3 from `<sr-dir>/findings.md`. Otherwise dispatch one fresh read-only subagent, key
-`self-review-<name>-pass`, on the pair `flow-guard pair-judge self-review-pass <prompt>` picks, its
-prompt naming the bundle and `<sr-dir>`, carrying this step and the baseline pointer, and opening
-and closing its own row:
+A change already holding a completed `self-review-<name>-pass` row (`flow record dispatches
+-change <name>`) keeps `<sr-dir>` whole, dispatches nothing and resumes at step 3 from
+`<sr-dir>/findings.md`. Otherwise empty `<sr-dir>` of all but `bundle.md` and dispatch one fresh
+read-only subagent, key `self-review-<name>-pass`, on the pair `flow-guard pair-judge
+self-review-pass <prompt>` picks, its prompt naming the bundle and `<sr-dir>` and carrying this step
+and the baseline pointer. This session — never the subagent; the dispatch hook leaves
+`self-review-…` keys to it — opens the row just before the dispatch and closes it on the hand-back:
 
 ```bash
 flow record dispatch begin -change <name> -role reviewer -policy-role self-review-pass -model <model> -effort <effort> -key self-review-<name>-pass -session-token self-review-<name>
 flow record dispatch end -change <name> -key self-review-<name>-pass -session-token self-review-<name> -outcome completed
 ```
 
-The pass hands back `findings.md`'s content — each finding as `F<n>`, its angle, evidence, severity
+The pass hands back `findings.md`'s content — each finding as `F<n>`, its angle, theme tag, evidence, severity
 (**Severity**, `skills/flow/reviewers.md`), scope, and its top three by impact — which this session
 writes to `<sr-dir>/findings.md` byte for byte. Every suspected defect is traced to a verdict first:
 disproved, it is `noted` with the evidence. Every angle is reported, an empty one saying so:
@@ -65,7 +66,11 @@ sweep**, `skills/flow-contracts/known-bugs.md`).
 Only a Critical or Important finding is filed, at most three, the pass's top ranked; zero is normal.
 Nothing is asked and no Jira issue is created: the operator approves or declines each on the
 Self-review dashboard. Each carries a `-detail` written for a reader who has not seen the run —
-plain words before any pipeline term, every example what a person would have seen.
+plain words before any pipeline term, every example what a person would have seen — with these
+headings in this order: `## Proposal`, `## What happened`, `## Examples`, `## Current text` and
+`## Proposed change` (each omitted when it has nothing), `## Effort and risk` (lines `Effort: S|M|L`,
+`Touches: <files>`, `Risk: <one line>`, and on a finding about a guard `Guard: new — <guard>|extends <guard>`),
+`## Benefit`, `## Done when` (`- [ ]` items) and `## Trace`.
 
 A worked `suggested` `-detail`, a `flow-cost` finding graded Important
 (`TestSelfReviewDetailExampleHasTheHeadings`, `stats/internal/repotest/worked_examples_test.go`):
@@ -82,13 +87,13 @@ Review agents got a prompt file of about 270 KB, over the 256 KB an agent can re
 - Dispatch 39: reading the 269.9 KB reviewer prompt failed.
 
 ## Proposed change
-skills/flow/review-panel.md's prompt template names the diff by path only.
+write-panel-diff prints the diff's size, and a prompt over 200 KB names the diff by path only.
 
 ## Effort and risk
 Effort: S
-Touches: skills/flow/review-panel.md
+Touches: stats/internal/guard/plans/writepaneldiff.go, skills/flow/review-panel.md
 Risk: a reviewer skips hunks it would have read inline.
-Guard: none
+Guard: extends write-panel-diff
 
 ## Benefit
 No failed first read; fewer tokens.
@@ -103,11 +108,15 @@ Bundle, failed tool calls, dispatches 38 and 39.
 ### 4. Record every finding in the flow store
 
 One call per finding, the filed ones `suggested` (`-severity` and `-detail` required), the rest
-`noted`:
+`noted` with the grade the pass gave, if any, `minor` included:
 
 ```bash
-flow self-review finding -change <name> -angle <label> -disposition suggested|noted [-severity critical|important] -note '<the finding, one line>' [-detail '<markdown>']
+flow self-review finding -change <name> -angle <label> -disposition suggested|noted [-severity critical|important|minor] -note '[theme: <tag>] <the finding, one line>' [-detail '<markdown>']
 ```
+
+`-note` opens with `[theme: <tag>]`, a short kebab-case name of the finding's cause, reusing the tag
+an earlier finding of the same cause took (`flow self-review similar` shows it); the dashboard's
+recurrence counts read it.
 
 Before each `suggested` one, `flow self-review similar '<the finding in a few words>'` lists earlier
 findings; a close match declined on the dashboard makes it `noted`, its note naming it. When a
