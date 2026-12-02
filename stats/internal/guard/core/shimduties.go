@@ -3,15 +3,13 @@ package core
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
 )
 
 // The duties every guard's scripts/<name>.sh shim carried beside its exec,
-// now in the binary: the cannot-answer code by guard name, a sibling guard's
-// command, and the KAN-902 re-exec into the working directory's worktree.
+// now in the binary: the cannot-answer code by guard name and a sibling
+// guard's command.
 
 // CannotAnswer is guard name's "could not answer" exit code — the code
-// scripts/flow-guard exits when it cannot derive the binary, and the code
 // cmd/flow-guard exits for a failure of its own past the name: 2.
 func CannotAnswer(name string) int {
 	return 2
@@ -56,49 +54,4 @@ func SiblingCmd(env Env, override, name string, args ...string) *exec.Cmd {
 		return cmd
 	}
 	return RunSibling(env, name, args...)
-}
-
-// SelfJudging is every guard that judges its own checkout — the guards whose
-// bash shim called flow_guard_cwd_checkout before deriving its root.
-var SelfJudging = map[string]bool{
-	"check-dev-stack-fresh": true,
-}
-
-// CwdCheckout is the KAN-902 re-exec: for a self-judging guard called from
-// another worktree of the repository FLOW_GUARD_REPO_ROOT names, it returns
-// that worktree's own scripts/flow-guard, so an absolute-path call from a
-// worktree judges the worktree rather than reporting a false clean on the
-// bootstrap's checkout. Not ok — carry on here — for any other guard, an
-// unset root, a working directory in no repository or in this checkout, a
-// different repository, or a worktree without scripts/flow-guard. The
-// re-exec'd bootstrap exports its own root, so it never loops.
-func CwdCheckout(env Env, name string) (string, bool) {
-	root := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	if !SelfJudging[name] || root == "" {
-		return "", false
-	}
-	top, ok := GitOut(env, "rev-parse", "--show-toplevel")
-	if !ok {
-		return "", false
-	}
-	top, ok = physicalDir(top)
-	if !ok {
-		return "", false
-	}
-	if r, ok := physicalDir(root); ok && r == top {
-		return "", false
-	}
-	script := filepath.Join(top, "scripts", "flow-guard")
-	if st, err := os.Stat(script); err != nil || !st.Mode().IsRegular() {
-		return "", false
-	}
-	commonDir := []string{"rev-parse", "--path-format=absolute", "--git-common-dir"}
-	common, ok := GitOut(Env{Dir: root}, commonDir...)
-	if !ok || common == "" {
-		return "", false
-	}
-	if other, ok := GitOut(Env{Dir: top}, commonDir...); !ok || other != common {
-		return "", false
-	}
-	return script, true
 }

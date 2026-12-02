@@ -294,39 +294,6 @@ func TestRunAndRecordFallsBackToTheCwd(t *testing.T) {
 	}
 }
 
-// TestRecordRunRecordsTheBootstrap: FLOW_GUARD_START, scripts/flow-guard's
-// $EPOCHREALTIME stamp, records bootstrapMs as the time from it to the
-// guard's start (the run's end less its duration); without the stamp, or
-// with one that will not parse, no bootstrapMs is recorded.
-func TestRecordRunRecordsTheBootstrap(t *testing.T) {
-	t.Parallel()
-	dir := gitRepo(t)
-	stamp := time.Now().Add(-3 * time.Second)
-	for name, tc := range map[string]struct {
-		start  string
-		wantMs float64 // -1: absent
-	}{
-		"stamped":       {fmt.Sprintf("%d.%06d", stamp.Unix(), stamp.Nanosecond()/1000), 2000},
-		"comma decimal": {fmt.Sprintf("%d,%06d", stamp.Unix(), stamp.Nanosecond()/1000), 2000},
-		"unstamped":     {"", -1},
-		"garbage":       {"soon", -1},
-	} {
-		getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_START": tc.start})
-		recordRun(getenv, dir, "check-references", 0, nil, nil, 0, time.Second)
-		var got map[string]any
-		if err := json.Unmarshal(lines(t, path)[0], &got); err != nil {
-			t.Fatal(err)
-		}
-		ms, ok := got["bootstrapMs"].(float64)
-		switch {
-		case tc.wantMs < 0 && ok:
-			t.Errorf("%s: bootstrapMs = %v, want none", name, ms)
-		case tc.wantMs >= 0 && (!ok || ms < tc.wantMs || ms > tc.wantMs+1000):
-			t.Errorf("%s: bootstrapMs = %v (%v), want the 2 s between the stamp and the run's start", name, ms, ok)
-		}
-	}
-}
-
 // TestRecordRunRecordsTheHeadlessCall: a run that made a headless model call
 // records it with the run.
 func TestRecordRunRecordsTheHeadlessCall(t *testing.T) {
@@ -352,7 +319,7 @@ func TestNestedGuardRecordsItsOwnRun(t *testing.T) {
 	}
 	t.Cleanup(func() { delete(registry, probe) })
 	dir := gitRepo(t)
-	getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_START": "1"})
+	getenv, path := stateEnv(t, nil)
 	driver := &core.Reasons{}
 	env := core.Env{Getenv: getenv, Dir: dir, Reasons: driver, Nest: nester(getenv)}
 	if code := core.Nested(probe, []string{dir}, env, io.Discard, io.Discard); code != 1 {
@@ -362,7 +329,7 @@ func TestNestedGuardRecordsItsOwnRun(t *testing.T) {
 		t.Errorf("the driver recorded %v", ids)
 	}
 	r := lastRun(t, path)
-	if r.Guard != probe || r.ExitCode != 1 || r.Worktree != dir || !slices.Equal(r.Reasons, []string{"probe-refused"}) || r.BootstrapMS != nil {
-		t.Errorf("row = %+v, want the probe's own run, no bootstrap time", r)
+	if r.Guard != probe || r.ExitCode != 1 || r.Worktree != dir || !slices.Equal(r.Reasons, []string{"probe-refused"}) {
+		t.Errorf("row = %+v, want the probe's own run", r)
 	}
 }

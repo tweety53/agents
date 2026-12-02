@@ -1,6 +1,7 @@
 package setuptest
 
 import (
+	"debug/buildinfo"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -166,11 +167,11 @@ func TestGlobalInstallRefusedFromLinkedWorktree(t *testing.T) {
 	g.assertRCZero("global from the worktree into a sandboxed home succeeds", g.rc, g.log)
 }
 
-// setup.sh global writes exactly one exec shim, flow-guard, into ~/.local/bin, so the
-// `flow-guard <name>` the skills cite resolves on PATH (kan-998, KAN-1058). A marked per-name .sh
-// shim an earlier install wrote is removed, and a user's own file there — unmarked, or in the
-// flow-guard shim's place — is never overwritten or removed.
-func TestGlobalInstallsScriptShims(t *testing.T) {
+// setup.sh global builds flow-guard into ~/.local/bin, so the `flow-guard <name>` the skills cite
+// resolves on PATH. Every marked exec shim an earlier install wrote — a per-name .sh one, or the
+// flow-guard one the binary replaces — is removed, and a user's own file there — unmarked, or in
+// flow-guard's place — is never overwritten or removed.
+func TestGlobalInstallsGuardBinary(t *testing.T) {
 	smoke.Heavy(t)
 	const marker = "# flow script shim — written by setup.sh global; do not edit"
 	g := newGroup(t)
@@ -181,6 +182,7 @@ func TestGlobalInstallsScriptShims(t *testing.T) {
 	home := g.newHome()
 	bin := filepath.Join(home, ".local/bin")
 	g.seedFile(filepath.Join(bin, "check-plan-shape.sh"), 0o755, "#!/bin/sh\n"+marker+"\nexec '/old/scripts/check-plan-shape.sh' \"$@\"\n")
+	g.seedFile(filepath.Join(bin, "flow-guard"), 0o755, "#!/bin/sh\n"+marker+"\nexec '/old/scripts/flow-guard' \"$@\"\n")
 	own := "#!/bin/sh\necho mine\n"
 	g.seedFile(filepath.Join(bin, "mine.sh"), 0o755, own)
 
@@ -193,26 +195,23 @@ func TestGlobalInstallsScriptShims(t *testing.T) {
 			marked = append(marked, e.Name())
 		}
 	}
-	if len(marked) != 1 || marked[0] != "flow-guard" {
-		g.fail("exactly one marked shim, flow-guard", strings.Join(marked, " "))
+	if len(marked) != 0 {
+		g.fail("no marked shim is left", strings.Join(marked, " "))
 	}
 	p := filepath.Join(bin, "flow-guard")
-	g.assertExecutable("flow-guard shim is executable", p)
-	if isSymlink(p) {
-		g.fail("flow-guard shim is not a symlink", p+" is a symlink")
+	g.assertExecutable("flow-guard is executable", p)
+	if info, err := buildinfo.ReadFile(p); err != nil || info.Path != "github.com/tweety53/agents/stats/cmd/flow-guard" {
+		g.fail("flow-guard is a build of cmd/flow-guard", errString(err))
 	}
 	g.assertAbsent("a marked per-name .sh shim is removed", filepath.Join(bin, "check-plan-shape.sh"))
 	if b, _ := os.ReadFile(filepath.Join(bin, "mine.sh")); string(b) != own {
 		g.fail("an unmarked file is kept byte-identical", string(b))
 	}
-	if b, _ := os.ReadFile(p); !strings.Contains(string(b), "exec '"+filepath.Join(fx, "scripts/flow-guard")+"' \"$@\"\n") {
-		g.fail("the flow-guard shim execs the checkout's scripts/flow-guard", string(b))
-	}
 	proj := filepath.Join(g.dir, "shim-proj")
 	g.seedFile(filepath.Join(proj, ".flow/project.md"), 0o644, "# p\n\n## default landing route\n\nmerge and push\n")
 	out, err := exec.Command(p, "project-get", proj, "default landing route").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "merge and push" {
-		g.fail("the flow-guard shim runs a guard through the checkout's bootstrap", string(out)+" "+errString(err))
+		g.fail("flow-guard runs a guard", string(out)+" "+errString(err))
 	}
 
 	home = g.newHome()
@@ -221,7 +220,7 @@ func TestGlobalInstallsScriptShims(t *testing.T) {
 	g.seedFile(filepath.Join(bin, "flow-guard"), 0o755, userOwn)
 	g.runSetup(fx, home, "global", "")
 	if g.rc != 1 {
-		g.fail("a user's file in the shim's place is SKIPPED (rc 1)", g.log)
+		g.fail("a user's file in flow-guard's place is SKIPPED (rc 1)", g.log)
 	}
 	if b, _ := os.ReadFile(filepath.Join(bin, "flow-guard")); string(b) != userOwn {
 		g.fail("the user's file is byte-identical", string(b))

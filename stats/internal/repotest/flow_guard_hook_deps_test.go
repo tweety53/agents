@@ -14,6 +14,8 @@ import (
 	"testing"
 )
 
+const statsModule = "github.com/tweety53/agents/stats"
+
 func TestFlowGuardHookLinksOnlyTheHookFamily(t *testing.T) {
 	cmd := exec.Command(goBinary(t), "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/flow-guard-hook")
 	cmd.Dir = filepath.Join(repoRoot(t), "stats")

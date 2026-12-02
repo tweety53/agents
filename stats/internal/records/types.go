@@ -581,9 +581,9 @@ type GuardRun struct {
 	// working -- a heavy slot's acquisition (0112_guard_run_wait.sql); 0
 	// from a binary that predates it.
 	WaitMS int `json:"waitMs,omitempty"`
-	// BootstrapMS is the time scripts/flow-guard took before the guard's
-	// dispatch -- hashing, any build, the exec (0113_guard_run_bootstrap.sql);
-	// nil when the bootstrap stamped nothing.
+	// BootstrapMS is the time the retired bash bootstrap took before the
+	// guard's dispatch (0113_guard_run_bootstrap.sql), kept for the runs
+	// recorded before it went; nil on every newer run.
 	BootstrapMS *int      `json:"bootstrapMs,omitempty"`
 	RecordedAt  time.Time `json:"recordedAt"`
 	Reasons     []string  `json:"reasons,omitempty"`

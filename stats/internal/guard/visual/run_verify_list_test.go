@@ -37,7 +37,7 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := dir + ":" + os.Getenv("PATH")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+path, "FLOW_SESSION_TOKEN=mf-k1")
+	environ := append(os.Environ(), "PATH="+path, "FLOW_SESSION_TOKEN=mf-k1")
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -99,7 +99,7 @@ func TestRunVerifyListStopsOnARefusedBegin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -149,7 +149,7 @@ func TestRunVerifyListRecordsAgainstTheCanonicalWorktree(t *testing.T) {
 	}
 	guardtest.WriteFile(t, filepath.Join(canon, "spectre/changes/kan-1/tasks.md"), "")
 	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -203,7 +203,7 @@ func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -327,7 +327,7 @@ func TestRunVerifyListLeavesTheRowOpenWhileASiblingRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -423,7 +423,7 @@ func TestRunVerifyListSurvivesAClosedStdout(t *testing.T) {
 	}
 	r.Close()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRunVerifyListSurvivesAClosedStdout$")
-	cmd.Env = append(os.Environ(), "RVL_SIGPIPE_WT="+wt, "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t),
+	cmd.Env = append(os.Environ(), "RVL_SIGPIPE_WT="+wt,
 		"PATH="+dir+":"+os.Getenv("PATH"))
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = w, &stderr
@@ -445,7 +445,6 @@ func TestRunVerifyListSurvivesAClosedStdout(t *testing.T) {
 // Notify form: a list command's pipeline producer still dies of SIGPIPE (141),
 // which an inherited signal.Ignore would turn into an EPIPE write error.
 func TestRunVerifyListKeepsSIGPIPEForCommands(t *testing.T) {
-	t.Setenv("FLOW_GUARD_CACHE_DIR", guardtest.GuardCache(t))
 	wt, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +506,7 @@ func rvlRunRows(t *testing.T, dir, path string, extra []string, dispatches func(
 	}
 	// FLOW_VERIFY_FULL= last: every run through here is a default run,
 	// whatever the process carries.
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+strings.Join(bare, ":"), "FLOW_VERIFY_FULL=", rvlOperatorFull+"=")
+	environ := append(os.Environ(), "PATH="+strings.Join(bare, ":"), "FLOW_VERIFY_FULL=", rvlOperatorFull+"=")
 	environ = append(environ, extra...)
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
@@ -720,7 +719,7 @@ func TestRunVerifyListRefusesAnOffContractKey(t *testing.T) {
 	}
 	wt := filepath.Join(tmp, "repo-x")
 	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -791,7 +790,7 @@ func TestRunVerifyListRecordsHead(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -882,7 +881,7 @@ func stampsGreen(t *testing.T, list string) {
 		}
 		return wt, strings.TrimSpace(string(out))
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
+	environ := os.Environ()
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -1002,7 +1001,7 @@ func TestRunVerifyListClassifiesAFailingTestCommand(t *testing.T) {
 	defect := `echo ran >> ` + g + `/d; echo '--- FAIL: TestBroken (0.00s)'; exit 1`
 	undecided := `echo 'make: no rule'; exit 2`
 	race := `echo ran >> ` + g + `/r; echo 'WARNING: DATA RACE'; exit 1`
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
+	environ := os.Environ()
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -1363,7 +1362,7 @@ func TestRunVerifyListRefusesAnUnsuffixedKeyInAMultiWorktreeChange(t *testing.T)
 	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n")
 	run := func(state, key string) (int, string, string) {
 		dir, log := rvlFlowStub(t, state, 0)
-		environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+		environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 		getenv := func(k string) string {
 			for i := len(environ) - 1; i >= 0; i-- {
 				if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -1402,7 +1401,7 @@ func TestRunVerifyListAppliesPrepareWorkspace(t *testing.T) {
 			"\n## lint\n\n```bash\ntouch ran\nprintf '%s\\n' \"$FRONTEND_URL\" > out.txt\n```\n"
 	}
 	run := func(wt string, extra ...string) (int, string) {
-		environ := append(append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "FRONTEND_URL=") }), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t)), extra...)
+		environ := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "FRONTEND_URL=") }), extra...)
 		getenv := func(k string) string {
 			for i := len(environ) - 1; i >= 0; i-- {
 				if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -1455,7 +1454,7 @@ func TestRunVerifyListAbortsTheSupersededOpenRow(t *testing.T) {
 	a := filepath.Join(wt, "a")
 	guardtest.FixtureRepo(t, a, guardtest.RepoShape{})
 	guardtest.WriteFile(t, filepath.Join(a, ".flow/project.md"), "## lint\n\n```bash\necho ran >> "+log+"\n```\n")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -1507,7 +1506,7 @@ func TestRunVerifyListPadsAFastCompletedRow(t *testing.T) {
 	if out, err := exec.Command(guardtest.FixtureGit, "-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x").CombinedOutput(); err != nil {
 		t.Fatalf("git commit: %v\n%s", err, out)
 	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+dir+":"+os.Getenv("PATH"))
+	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {

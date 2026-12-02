@@ -31,15 +31,14 @@ import (
 // icDriver is the session's own protocol: a marker line on stdout per
 // `sut` call, `check` verdict and `halt`.
 const icDriver = `set -u
-SCRIPT_DIR="$IC_SCRIPTS"
-SUT="$SCRIPT_DIR/flow-guard"
+SUT="$IC_GUARD"
 OUT=""; RC=0
 check() { if eval "$2"; then printf '\n__IC_PASS__ %s\n' "$1"; else printf '\n__IC_FAIL__ %s\n' "$1"; fi; }
 halt() { printf '%s\n%s\n' "$OUT" "$(cat "$WORK/stderr")" >&2; printf '\n__IC_HALT__ %s\n' "$1"; exit 1; }
 sut() {
   PATH="$WORK/bin:$PATH" GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid \
     GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid \
-    FLOW_GUARD_REPO_ROOT="$(dirname "$(dirname "$SUT")")" env -0 >"$IC_TMP/sut.env"
+    FLOW_GUARD_REPO_ROOT="$IC_REPO" env -0 >"$IC_TMP/sut.env"
   printf '%s\0' "$@" --harness test --session-token mf-test >"$IC_TMP/sut.args"
   printf '\n__IC_SUT__\n'
   read -r _ <"$IC_TMP/sut.ack"
@@ -143,7 +142,7 @@ func icRunCases(t *testing.T, cases []icCaseDef) {
 
 func icRun(t *testing.T, script string) {
 	tmp := t.TempDir()
-	scripts, err := filepath.Abs("../../../../scripts")
+	repo, err := filepath.Abs("../../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +154,7 @@ func icRun(t *testing.T, script string) {
 	cmd.Dir = tmp
 	// HOME is the test's own, so no guard's commit reads the operator's
 	// git config; the Go caches stay where the toolchain keeps them.
-	cmd.Env = append(os.Environ(), "IC_TMP="+tmp, "IC_STUBS="+tmp+"/stubs", "IC_SCRIPTS="+scripts,
-		"FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "FLOW_GUARD_TELEMETRY=off",
+	cmd.Env = append(os.Environ(), "IC_TMP="+tmp, "IC_STUBS="+tmp+"/stubs", "IC_GUARD="+guardtest.GuardBinary(t), "IC_REPO="+repo, "FLOW_GUARD_TELEMETRY=off",
 		"HOME="+tmp+"/home", "GIT_CONFIG_NOSYSTEM=1")
 	cmd.Env = append(cmd.Env, icGoEnv(t)...)
 	var stderr bytes.Buffer
@@ -375,7 +373,7 @@ check "run2_preflight: run 2's prepare begins no mark" '! grep -q "stage begin" 
 	})
 }
 
-// The bootstrap run outside sut, from inside the canonical
+// The flow-guard binary run outside sut, from inside the canonical
 // worktree, with a relative main checkout.
 func TestIntegrateChangeShim(t *testing.T) {
 	smoke.Heavy(t)

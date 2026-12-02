@@ -1,13 +1,11 @@
 // Command flow-guard runs the flow guards. Each is called as
-// `flow-guard <name> [arguments]`, through scripts/flow-guard, which builds
-// this command from its own checkout and execs it. The guards live in
+// `flow-guard <name> [arguments]`, the binary `setup.sh global` builds from
+// the main checkout into ~/.local/bin (installGuardBinary,
+// stats/cmd/flow/setup.go). The guards live in
 // internal/guard and its subpackages, one file each, registered by name in
 // guard.Registry; each guard's Go file's leading comment is its canonical
 // contract — arguments, environment overrides, verdict lines, the
-// stdout/stderr split and exit codes. This command only dispatches to them,
-// after the KAN-902 re-exec
-// (guard.CwdCheckout): a self-judging guard called from another worktree of
-// its checkout's repository runs that worktree's own scripts/flow-guard.
+// stdout/stderr split and exit codes. This command only dispatches to them.
 //
 // Exit 2 on a missing or unregistered guard name: a usage error, never read
 // as a guard's answer. Past the name, a failure of this command is the named
@@ -18,7 +16,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"syscall"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/caller"
@@ -33,36 +30,21 @@ const usage = "usage: flow-guard <name> [arguments]\n\nruns guard <name>; its co
 // run read the same map.
 var registry = guard.Registry
 
+// builtRepoRoot is the checkout setup.sh global built this binary from, set
+// with -ldflags -X; it is exported as FLOW_GUARD_REPO_ROOT, over any inherited
+// value, for the guards that read their skills and prompts from it.
+var builtRepoRoot string
+
 func main() {
-	if exe, err := os.Executable(); err == nil {
-		pruneCache(exe, time.Now())
+	if builtRepoRoot != "" {
+		_ = os.Setenv("FLOW_GUARD_REPO_ROOT", builtRepoRoot)
 	}
 	os.Args = append(os.Args[:1], callerArgs(os.Args[1:])...)
-	if len(os.Args) > 1 {
-		if cwd, err := os.Getwd(); err == nil {
-			env := core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd}
-			if path, ok := core.CwdCheckout(env, os.Args[1]); ok {
-				err := syscall.Exec(path, append([]string{path}, os.Args[1:]...), os.Environ())
-				fmt.Fprintf(os.Stderr, "%s: cannot run %s: %v\n", os.Args[1], path, err)
-				os.Exit(core.CannotAnswer(os.Args[1]))
-			}
-		}
-	}
-	// The bootstrap's stamp is this run's alone: a child guard is stamped by
-	// its own bootstrap, or not at all.
-	stamp := os.Getenv("FLOW_GUARD_START")
-	_ = os.Unsetenv("FLOW_GUARD_START")
-	getenv := func(k string) string {
-		if k == "FLOW_GUARD_START" {
-			return stamp
-		}
-		return os.Getenv(k)
-	}
-	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, getenv, workingDir))
+	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, workingDir))
 }
 
-// callerArgs is args less a `-caller-agent <id>` right after the guard name (scripts/flow-guard
-// reads the name first), the agent exported to this process and its children (internal/caller).
+// callerArgs is args less a `-caller-agent <id>` right after the guard name,
+// the agent exported to this process and its children (internal/caller).
 func callerArgs(args []string) []string {
 	if len(args) == 0 {
 		return args
@@ -111,12 +93,6 @@ func run(args []string, reasons *core.Reasons, stdout, stderr io.Writer) int {
 // nester is core.Env.Nest: a guard a driving guard runs in process, recorded
 // as its own run, as runAndRecord records a dispatched one.
 func nester(getenv func(string) string) func(string, core.Func, []string, core.Env, io.Writer, io.Writer) int {
-	own := func(k string) string { // the bootstrap stamp is the driver's alone
-		if k == "FLOW_GUARD_START" {
-			return ""
-		}
-		return getenv(k)
-	}
 	return func(name string, fn core.Func, args []string, env core.Env, stdout, stderr io.Writer) int {
 		start := time.Now()
 		reasons := &core.Reasons{}
@@ -126,7 +102,7 @@ func nester(getenv func(string) string) func(string, core.Func, []string, core.E
 		if !gitCheckout(wt) {
 			wt = env.Dir
 		}
-		recordRun(own, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+		recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
 		return code
 	}
 }

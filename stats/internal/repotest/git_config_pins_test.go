@@ -161,13 +161,6 @@ g status --porcelain > "$DIR/after.status"
 		}
 	})
 
-	t.Run("case 5: live corpus — every verdict-bearing git call is pinned", func(t *testing.T) {
-		t.Parallel()
-		if out, rc := runAudit(t, filepath.Join(repoRoot(t), "scripts")); rc != 0 || out != "" {
-			t.Errorf("live corpus is not pinned (rc=%d):\n%s", rc, out)
-		}
-	})
-
 	t.Run(`case 6: go — unpinned diff (incl. exec.Command(<var>, "diff")) and status are named; pinned, multi-line, composite-literal, map-index, diff(1)-program, flag-definition and _test.go are not`, func(t *testing.T) {
 		t.Parallel()
 		out, rc := runAudit(t, sandbox(t, map[string]string{

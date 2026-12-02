@@ -101,7 +101,6 @@ func kwNoRepo(t *testing.T, withFlow bool) kwFx {
 	store := kwStore(t)
 	fx.env = append(os.Environ(),
 		"PATH="+strings.Join(path, string(filepath.ListSeparator)),
-		"FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t),
 		"FLOW_ADDR="+store, "FLOW_RECORDS_ADDR="+store,
 		"FLOW_STATE_DIR="+tmp+"/state",
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",

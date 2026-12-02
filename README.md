@@ -249,7 +249,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
-| `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `docs/` | Project configuration authoring |
 | `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |

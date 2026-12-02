@@ -46,12 +46,12 @@ var ExecFixtures struct {
 }
 
 // repoRoot is the repository a test runs in: the nearest directory above the
-// test's package directory carrying scripts/flow-guard, so it holds whichever
-// guard package a test binary belongs to.
+// test's package directory carrying setup.sh, so it holds whichever guard
+// package a test binary belongs to.
 var repoRoot = func() string {
 	dir, _ := os.Getwd()
 	for d := dir; ; d = filepath.Dir(d) {
-		if core.IsFile(filepath.Join(d, "scripts/flow-guard")) {
+		if core.IsFile(filepath.Join(d, "setup.sh")) {
 			return d
 		}
 		if d == filepath.Dir(d) {
@@ -116,9 +116,6 @@ func Main(m *testing.M) {
 		os.Exit(2)
 	}
 	core.SiblingExe = bin
-	// Every guard a test runs through scripts/flow-guard builds into, and
-	// finds in, the cache above — never the operator's.
-	os.Setenv("FLOW_GUARD_CACHE_DIR", filepath.Dir(filepath.Dir(bin)))
 	repo := repoRoot
 	before, watched := TreeStatus(repo)
 	code := m.Run()
@@ -243,22 +240,10 @@ func idleMaster() string {
 	return filepath.Join(ExecFixtures.Dir, strconv.Itoa(ExecFixtures.n))
 }
 
-// GuardCache is the FLOW_GUARD_CACHE_DIR every test shares whose shim only
-// has to reach the guard, the binary built into it once per run. A cache of
-// its own costs each such test a `go build` of flow-guard and the first exec
-// of a new binary, which macOS assesses serialised machine-wide
-// (ExecFixtures). The cache holds one binary per checkout, so a shim run
-// from this checkout finds the one GuardBinary built. A test about the build
-// itself -- no go, a broken go -- keeps an empty cache of its own.
-// Lives in ExecFixtures.dir, which Main removes after the run.
-func GuardCache(t *testing.T) string {
-	t.Helper()
-	return filepath.Dir(filepath.Dir(GuardBinary(t)))
-}
-
-// GuardBinary is the one flow-guard GuardCache built. A test that execs the
-// binary itself takes this path, never a glob of the cache: a shim of another
-// checkout sharing the cache adds its own binary beside it.
+// GuardBinary is the flow-guard these sources build, built once per run into
+// ExecFixtures.Dir, which Main removes after the run. Built once because each
+// build costs a `go build` and the first exec of a new binary, which macOS
+// assesses serialised machine-wide (ExecFixtures).
 func GuardBinary(t *testing.T) string {
 	t.Helper()
 	bin, err := guardCacheBuilt()
@@ -269,18 +254,16 @@ func GuardBinary(t *testing.T) string {
 }
 
 var guardCacheBuilt = sync.OnceValues(func() (string, error) {
-	dir := filepath.Join(ExecFixtures.Dir, "flow-guard-cache")
-	boot := filepath.Join(repoRoot, "scripts/flow-guard")
-	// The bootstrap builds this checkout's binary, then execs it;
-	// spec-root's verdict is not read.
-	cmd := exec.Command(boot, "spec-root")
-	cmd.Env = append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+dir)
-	out, _ := cmd.CombinedOutput()
-	bins, _ := filepath.Glob(dir + "/*/flow-guard")
-	if len(bins) != 1 {
-		return "", fmt.Errorf("building the shared flow-guard cache left %d binaries in %s:\n%s", len(bins), dir, out)
+	bin := filepath.Join(ExecFixtures.Dir, "flow-guard")
+	// The checkout is baked in as setup.sh global bakes it, so a guard that
+	// reads FLOW_GUARD_REPO_ROOT reads this checkout.
+	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+repoRoot+"'", "-o", bin, "./cmd/flow-guard")
+	cmd.Dir = filepath.Join(repoRoot, "stats")
+	cmd.Env = append(os.Environ(), "GOOS=", "GOARCH=", "GOFLAGS=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("building flow-guard into %s: %v\n%s", bin, err, out)
 	}
-	return bins[0], nil
+	return bin, nil
 })
 
 // FixtureGit is the git binary every fixture runs, and every git stub a test
@@ -587,14 +570,13 @@ func BashUsage(s string) string {
 	return bashUsageRe.ReplaceAllString(s, "usage: flow-guard $1")
 }
 
-// GuardShim writes an executable that runs `scripts/flow-guard <name>` of
-// this checkout with its arguments, for a test that hands a guard to code
-// expecting one executable path — a sibling override, a PATH entry.
+// GuardShim writes an executable that runs `flow-guard <name>` (GuardBinary)
+// with its arguments, for a test that hands a guard to code expecting one
+// executable path — a sibling override, a PATH entry.
 func GuardShim(t *testing.T, name string) string {
 	t.Helper()
-	boot := filepath.Join(repoRoot, "scripts/flow-guard")
 	p := filepath.Join(t.TempDir(), name)
-	WriteExec(t, p, "#!/bin/sh\nexec '"+boot+"' "+name+" \"$@\"\n")
+	WriteExec(t, p, "#!/bin/sh\nexec '"+GuardBinary(t)+"' "+name+" \"$@\"\n")
 	return p
 }
 

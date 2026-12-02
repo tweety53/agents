@@ -167,9 +167,6 @@ func runMain(m *testing.M) int {
 		return die("%v", err)
 	}
 	fixtureBefore := treeFingerprint(fixture)
-	if err := buildGuardCache(); err != nil {
-		return die("%v", err)
-	}
 	if err := pinGoCaches(); err != nil {
 		return die("%v", err)
 	}
@@ -184,24 +181,6 @@ func runMain(m *testing.M) int {
 }
 
 // fpCheck is one close-out comparison: a fingerprint taken before the tests, and how to retake it.
-// buildGuardCache builds flow-guard once into the sandbox and points every child at it
-// through FLOW_GUARD_CACHE_DIR. A run through `scripts/flow-guard`, with HOME a fresh
-// sandbox and no shared cache, built flow-guard cold, Go caches included (~15s a run), and a shim run outside a
-// sandbox HOME wrote into the operator's own cache. Every fixture finds this one binary:
-// each links stats/ to the real tree, and the cache is named after the physical stats path.
-func buildGuardCache() error {
-	cache := filepath.Join(sandbox, "flow-guard-cache")
-	if err := os.Setenv("FLOW_GUARD_CACHE_DIR", cache); err != nil {
-		return err
-	}
-	// spec-root's verdict is not read: the call is for the build the bootstrap does first.
-	out, _ := exec.Command(filepath.Join(repoRoot, "scripts", "flow-guard"), "spec-root").CombinedOutput()
-	if bins, _ := filepath.Glob(filepath.Join(cache, "*", "flow-guard")); len(bins) == 0 {
-		return fmt.Errorf("building flow-guard into %s left no binary:\n%s", cache, out)
-	}
-	return nil
-}
-
 // pinGoCaches exports the operator's Go build and module caches to every child: setup.sh global
 // builds ~/.claude/hooks/flow-guard-hook, and under a sandbox HOME go's defaults would be empty
 // caches -- a cold build of minutes, and module downloads -- on every install a test runs.
@@ -304,31 +283,7 @@ func makeFixtureRepo(d string, badRule bool) error {
 	if err != nil {
 		return fmt.Errorf("cannot copy setup.sh into the fixture repo: %w", err)
 	}
-	// The shim installs onto `scripts/flow-guard`, the
-	// bootstrap that builds from the stats/ tree beside it — resolved relative to the
-	// fixture's own layout, so the fixture carries the bootstrap verbatim and links
-	// stats/ to the real tree.
-	for _, c := range []struct {
-		rel  string
-		mode os.FileMode
-	}{
-		{"scripts/flow-guard", 0o755},
-	} {
-		b, err := os.ReadFile(filepath.Join(repoRoot, c.rel))
-		if err != nil {
-			return fmt.Errorf("cannot copy %s into the fixture repo: %w", c.rel, err)
-		}
-		p := filepath.Join(d, c.rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(p, b, c.mode); err != nil {
-			return err
-		}
-		if err := os.Chmod(p, c.mode); err != nil {
-			return err
-		}
-	}
+	// stats/ links to the real tree, so global builds flow-guard and flow-guard-hook from it.
 	if err := os.Symlink(filepath.Join(repoRoot, "stats"), filepath.Join(d, "stats")); err != nil {
 		return fmt.Errorf("cannot link stats/ into the fixture repo: %w", err)
 	}

@@ -14,7 +14,7 @@ halves live in the one repo and are covered below.
 | flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
 | flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
 
-**This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `resolve-base-branch`, `check-visual-trigger`, `visual-verdict`, `check-foreign-staged`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
+**This repository is Go, with one bash file.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `resolve-base-branch`, `check-visual-trigger`, `visual-verdict`, `check-foreign-staged`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>`, the binary `setup.sh global` builds from the main checkout into `~/.local/bin`, so a guard edit is in force once it lands and the reinstall runs; `setup.sh` is the only bash file and stays bash.
 
 **Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change.
 
@@ -77,7 +77,7 @@ something every run executes, of a gate whose failure is silent, or of an operat
 or destroys; when no lighter test covers that path and `## lint` does not already run that guard
 over the real tree; and when no other core test already runs it for real.
 
-**The full suite is `scripts/flow-guard run-verify-list -full <worktree> test`**, the same list
+**The full suite is `flow-guard run-verify-list -full <worktree> test`**, the same list
 with `FLOW_VERIFY_FULL=1` exported, under which `smoke.Heavy` skips nothing and both Go lines also
 run `-race`. It runs only when the operator asks for it,
 never unasked as part of a `/flow` run.
@@ -94,8 +94,8 @@ refuses to compile without it, so `make -s web-dist` (`stats/Makefile`) opens ev
 The `flow-task-list` line runs the mod's tests on the harness's own runner: `claude plugin test <dir>` runs every `*.test.ts` and `*.test.tsx` under `<dir>` in an environment like the one the mod's hooks run in and supplies the `claude-code/testing` module they import, which nothing else in this repository resolves.
 
 The first Go line is `go test` over `stats/internal/guard/` and its subpackages — every guard's tests, a new one
-picked up with no edit here; the tests that exec a guard build `flow-guard` once per package run
-into a temp `FLOW_GUARD_CACHE_DIR`, never the operator's cache. Each package's `TestMain` (`guardtest.Main`) fails the run when it leaves the
+picked up with no edit here; the tests that exec a guard build `flow-guard` from these sources once per package run
+into a temp directory, never the installed one. Each package's `TestMain` (`guardtest.Main`) fails the run when it leaves the
 repository's `git status` changed — a test or reproducer writing into the checkout. The second Go line excludes
 `internal/guard` and its subpackages, which the first runs, so each package runs once per verify. A new `check-*` guard lands with its Go test in the same change — plans declare it and
 review panels look for it.
@@ -119,8 +119,7 @@ hand.
 
 **Every command in the list is currently expected to exit 0.**
 
-**Every line is `# concurrent`:** `gofmt -l` only reads, `scripts/flow-guard` installs
-its build by a rename, and `make -s web-dist` builds under a lock in the git dir — so the three run at
+**Every line is `# concurrent`:** `gofmt -l` only reads and `make -s web-dist` builds under a lock in the git dir — so the three run at
 once. `cd stats && gofmt -w .` is never added here as a `# concurrent` line.
 
 ## stop
@@ -149,7 +148,7 @@ flowd and the installed `flow` CLI never keep the build the landing replaced.
 
 **A workspace's own derived resources are not protected, and removing them is correct.** The
 `flow_<id_underscored>` database and the bucket an apply worktree derives are per-change artifacts:
-`scripts/flow-guard workspace remove <id>` drops them during the cleanup run exactly as the registry
+`flow-guard workspace remove <id>` drops them during the cleanup run exactly as the registry
 requires, and that must keep working. The line is the one **Workspace isolation**
 (`skills/flow-contracts/workspace.md`) already draws — what is isolated is the logical
 resource, never the service that holds it. This section protects the service and the dev workspace's
@@ -171,8 +170,7 @@ launchd agent.
 
 Every new script in this repository is written in Go: its logic goes in the `flow-guard` binary
 (`stats/internal/guard/[<package>/]<name>.go`, registered in `guard.Registry`, with its cases in a Go test
-beside it), called as `flow-guard <name>`. `scripts/flow-guard` is the one bash bootstrap that
-builds and runs that binary; it and `setup.sh` stay bash, and the patches landed changes carried
+beside it), called as `flow-guard <name>`. `setup.sh` stays bash, and the patches landed changes carried
 are readable only in history.
 
 ## standards
@@ -208,14 +206,14 @@ recommended
 the statement of that.** The record family (`flow record`, `flow stage`, `flow state`, `flow policy`, `flow self-review finding`, `flow self-review findings`, `flow self-review bundle`, `flow change save`, `flow change file`, `flow interactive land`) resolves
 its store address from it, so an apply worktree's dispatch and finding rows land in the
 persistent store the main checkout serves, and a deferred self-review bundle still finds them
-after `scripts/flow-guard workspace remove` has dropped the `database` row's resource; stage marks, state
+after `flow-guard workspace remove` has dropped the `database` row's resource; stage marks, state
 rows and settings must outlive the worktree's daemon as the records do. The cell could not use the `database` word: that row is
 taken, and cleanup removes what it names — the persistent store must never be a removal target.
 
 | Command | Runs |
 |---------|------|
-| `create` | `scripts/flow-guard workspace create <id>` |
-| `remove` | `scripts/flow-guard workspace remove <id>` |
+| `create` | `flow-guard workspace create <id>` |
+| `remove` | `flow-guard workspace remove <id>` |
 
 **`FLOW_STATE_DIR` and `FLOW_TRANSCRIPTS_DIR` are deliberately not isolated.** The `Resource`
 column above is a closed vocabulary — `database`, `bucket`, `cache index`, `port`, `url`, and no

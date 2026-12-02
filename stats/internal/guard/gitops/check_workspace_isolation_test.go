@@ -237,7 +237,7 @@ func TestCheckWorkspaceIsolation(t *testing.T) {
 
 	// 1d. Invoked with no argument at all, which is how the `## lint` list
 	//     runs it. Its root is FLOW_GUARD_REPO_ROOT, the repository
-	//     scripts/flow-guard exports — so a lint step is one word long.
+	//     flow-guard was built from — so a lint step is one word long.
 	wiSilent(t, wiRun(t, map[string]string{"FLOW_GUARD_REPO_ROOT": repo}),
 		"invoked bare, the guard checks its own repository")
 
@@ -749,10 +749,10 @@ Prose that is not a second declaration.
 	wiRefuses(t, wiRun(t, nil), "port: no argument and no FLOW_GUARD_REPO_ROOT")
 
 	// Called bare as `flow-guard check-workspace-isolation`: the root
-	// scripts/flow-guard exports is checked.
+	// flow-guard was built from is checked.
 	r = wiRun(t, map[string]string{"FLOW_GUARD_REPO_ROOT": project})
-	wiOK(t, r, "bare through the bootstrap: FLOW_GUARD_REPO_ROOT is the project root checked")
-	wiReports(t, r, "resource row(s) and", "bare through the bootstrap: the root's .flow/project.md was read and validated")
+	wiOK(t, r, "bare: FLOW_GUARD_REPO_ROOT is the project root checked")
+	wiReports(t, r, "resource row(s) and", "bare: the root's .flow/project.md was read and validated")
 }
 
 func TestWorkspaceIsolationIsUnregistered(t *testing.T) {

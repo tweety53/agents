@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,8 +37,8 @@ const (
 	claudeMDBegin = "<!-- flow:begin -->"
 	claudeMDEnd   = "<!-- flow:end -->"
 
-	// shimMarker is the second line of every exec shim an install writes into ~/.local/bin; only a
-	// file carrying it there is ever removed or rewritten.
+	// shimMarker is the second line of every exec shim an earlier install wrote into ~/.local/bin;
+	// only a file carrying it there is ever removed.
 	shimMarker = "# flow script shim — written by setup.sh global; do not edit"
 )
 
@@ -703,17 +704,15 @@ func (s *installer) swapInto(target, content string) {
 
 // --- global ---
 
-// installScriptShims writes the one exec shim, flow-guard, into bin (~/.local/bin, already on PATH),
-// so the `flow-guard <name>` the skills cite resolves onto scripts/flow-guard, the bootstrap every
-// guard runs through. A shim, not a symlink: exec keeps the bootstrap's own path, which it derives
-// its checkout from. Every marked shim is removed first (so a per-name .sh shim an earlier install
-// wrote goes), and a user's own file in the shim's place is SKIPPED, never touched.
-func (s *installer) installScriptShims(bin string) {
-	// ponytail: the exec target is single-quoted, so a checkout path holding ' is refused rather
-	// than escaped; escape it if such a checkout ever matters.
-	if strings.Contains(s.repo, "'") {
-		s.die("SCRIPT_DIR contains a single quote (%s) — cannot write script shims", s.repo)
-	}
+// guardPkg is the package the `flow-guard` on PATH is built from; an install overwrites a
+// ~/.local/bin/flow-guard only when its build info names it.
+const guardPkg = "github.com/tweety53/agents/stats/cmd/flow-guard"
+
+// installGuardBinary builds cmd/flow-guard into bin (~/.local/bin, already on PATH), so the
+// `flow-guard <name>` the skills cite resolves onto the binary built from this checkout, refreshed
+// by every reinstall. Every exec shim an earlier install wrote (shimMarker) is removed first, and a
+// file in the binary's place that is not a flow-guard build is SKIPPED, never touched.
+func (s *installer) installGuardBinary(bin string) {
 	s.mkdirAll(bin)
 	for _, f := range glob(bin) {
 		if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() {
@@ -723,19 +722,15 @@ func (s *installer) installScriptShims(bin string) {
 			_ = os.Remove(f)
 		}
 	}
-	shim := filepath.Join(bin, "flow-guard")
-	if _, err := os.Lstat(shim); err == nil {
-		s.warn("%s already exists and is not a flow shim — SKIPPED, no shim written", shim)
-		s.skipped++
-		return
+	dest := filepath.Join(bin, "flow-guard")
+	if _, err := os.Lstat(dest); err == nil {
+		if info, err := buildinfo.ReadFile(dest); err != nil || info.Path != guardPkg {
+			s.warn("%s already exists and is not a flow-guard build — SKIPPED, not rebuilt", dest)
+			s.skipped++
+			return
+		}
 	}
-	content := fmt.Sprintf("#!/bin/sh\n%s\nexec '%s' \"$@\"\n", shimMarker, filepath.Join(s.repo, "scripts/flow-guard"))
-	if err := os.WriteFile(shim, []byte(content), 0o666); err != nil {
-		s.die("cannot write %s: %v", shim, err)
-	}
-	if err := os.Chmod(shim, 0o755); err != nil {
-		s.die("chmod: %s: %v", shim, err)
-	}
+	s.goBuild(dest, "./cmd/flow-guard", "no `flow-guard <name>` the skills cite runs")
 }
 
 func (s *installer) installGlobal(home string, register bool) {
@@ -764,7 +759,7 @@ func (s *installer) installGlobal(home string, register bool) {
 	// does not exist yet.
 	s.installRulesClaude(filepath.Join(home, ".claude/rules"))
 	s.installHooks(filepath.Join(home, ".claude"), register)
-	s.installScriptShims(filepath.Join(home, ".local/bin"))
+	s.installGuardBinary(filepath.Join(home, ".local/bin"))
 	s.installManagedBlock(managed)
 	s.say("")
 	s.finishBanner("Global", before)
@@ -870,7 +865,7 @@ func (s *installer) installHooks(claudeDir string, register bool) {
 	s.info("Installing hooks into %s/hooks", claudeDir)
 	s.mkdirAll(filepath.Join(claudeDir, "hooks"))
 	s.pruneStaleLinks(filepath.Join(claudeDir, "hooks"))
-	s.installHookBinary(filepath.Join(claudeDir, "hooks/flow-guard-hook"))
+	s.goBuild(filepath.Join(claudeDir, "hooks/flow-guard-hook"), "./cmd/flow-guard-hook", "every hook registered on it lets its event through")
 	settings := filepath.Join(claudeDir, "settings.json")
 	if register {
 		if err := registerHooks(settings, s.stdout); err != nil {
@@ -882,23 +877,22 @@ func (s *installer) installHooks(claudeDir string, register bool) {
 	}
 }
 
-// installHookBinary builds cmd/flow-guard-hook from this checkout to dest, the binary every
-// registration runs directly as `"<dest>" hook <name> || true` — one Go start per tool call, where
-// scripts/flow-guard would add the bash bootstrap and its source hashing. It is built only from the
-// main checkout this installer runs in, and every landing there is followed by this reinstall, so it
-// needs no staleness check. The checkout is baked in with -ldflags -X (builtRepoRoot,
-// stats/cmd/flow-guard-hook/main.go), standing in for the bootstrap's FLOW_GUARD_REPO_ROOT. The build
-// goes to a pid-named file renamed into place, so a hook never execs a half-written binary; GOOS,
-// GOARCH and GOFLAGS are removed, as the bootstrap removes them. `|| true` keeps a registration
-// fail-open when dest is missing or dies; a failed build warns and leaves any earlier binary.
-func (s *installer) installHookBinary(dest string) {
+// goBuild builds pkg from this checkout's stats/ to dest — cmd/flow-guard-hook, the binary every
+// registration runs directly as `"<dest>" hook <name> || true`, and cmd/flow-guard, the
+// `flow-guard` on PATH. Each is built only from the main checkout this installer runs in, and every
+// landing there is followed by this reinstall, so it needs no staleness check. The checkout is baked
+// in with -ldflags -X (builtRepoRoot), exported by the binary as FLOW_GUARD_REPO_ROOT. The build goes
+// to a pid-named file renamed into place, so nothing execs a half-written binary; GOOS, GOARCH and
+// GOFLAGS are removed, so a cross-compiling shell never installs a foreign binary. A failed build
+// warns with lost, what its absence costs, and leaves any earlier binary.
+func (s *installer) goBuild(dest, pkg, lost string) {
 	if _, err := exec.LookPath("go"); err != nil {
-		s.warn("no go on PATH — %s not built, so every hook registered on it lets its event through", dest)
+		s.warn("no go on PATH — %s not built, so %s", dest, lost)
 		s.skipped++
 		return
 	}
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
-	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, "./cmd/flow-guard-hook")
+	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, pkg)
 	cmd.Dir = filepath.Join(s.repo, "stats")
 	cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
 	cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
@@ -909,7 +903,7 @@ func (s *installer) installHookBinary(dest string) {
 		}
 	}
 	_ = os.Remove(tmp)
-	s.warn("could not build %s from %s/stats — every hook registered on it lets its event through", dest, s.repo)
+	s.warn("could not build %s from %s/stats — %s", dest, s.repo, lost)
 	s.skipped++
 }
 

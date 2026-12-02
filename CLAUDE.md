@@ -53,20 +53,15 @@ Every new script, and any new logic added to an existing one, is Go in `flow-gua
 `stats/internal/guard/[<package>/]<name>.go`, registered in `guard.Registry`, tested beside it, called as
 `flow-guard <name>`. Every non-zero exit of a guard first records `core.Reason(env, <id>)`,
 `<id>` a kebab-case name of the verdict, never of its subject (`untasked`, not `fresh`); the Flow
-guards page shows these ids. `setup.sh` and `scripts/flow-guard` are the only bash files in
-this repository and stay that way; no guard checks it. The full rule is `rules/global.mdc`.
+guards page shows these ids. `setup.sh` is the only bash file in
+this repository and stays that way; no guard checks it. The full rule is `rules/global.mdc`.
 
 ---
 
 ### Naming a guard in skill prose
 
-**Prose describing this repository's own guard is not an invocation.** A guard invoked by name
-is written `flow-guard <name>`. Prose that describes **this repository's own** lint and test
-guards — resolved through `<agents repo>/.flow/project.md`'s `## lint` and `## test` lists
-rather than through `flow-guard` on `PATH` — names the guard as
-`<agents repo>/scripts/flow-guard <name>` instead of a bare repository-relative path: a bare path there
-resolves, for a reader standing in an installed project, against that project's own tree, so the
-sentence would name a file the reader may be able to write.
+A guard invoked by name is written `flow-guard <name>`: the binary `setup.sh global` builds into
+`~/.local/bin` from the main checkout, the only `flow-guard` there is.
 
 ---
 
@@ -80,7 +75,7 @@ and not to make a later step succeed. Bringing them back up does not repair a ru
 through to the on-disk journal.
 
 **Only those.** A worktree's own derived `flow_<id>` database and bucket are per-change artifacts,
-and `<project>/scripts/flow-guard workspace remove <id>` drops them during the cleanup run as it should.
+and `flow-guard workspace remove <id>` drops them during the cleanup run as it should.
 
 The reasoning and that boundary are the `## stop` section of `<project>/.flow/project.md` — canonical for it, and not
 restated here. Stopping the dev stack is an operator action; the commands live in that file's
@@ -95,7 +90,7 @@ Once a change to this repository has fully landed — on `/flow`, after run 2's 
 make -C stats restart
 ```
 
-`setup.sh global` reinstalls the rules, skills, hooks and guard symlinks every session reads, and
+`setup.sh global` reinstalls the rules, skills, hooks and the `flow-guard` binary every session reads, and
 `make restart` rebuilds the `flow` CLI and restarts `flowd`, so the next run acts on what just
 landed instead of the copies installed before it. This restart is the one stop of `flowd` the
 rule above allows: it brings the service straight back on the new build.

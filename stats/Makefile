@@ -42,7 +42,7 @@ policy-copy:
 	@dst=internal/modelpolicy/embedded/model-policy.md; \
 	cp ../skills/flow-contracts/model-policy.md "$$dst.tmp.$$$$" && mv -f "$$dst.tmp.$$$$" "$$dst"
 
-# The `## test` list's commands run concurrently (scripts/flow-guard run-verify-list),
+# The `## test` list's commands run concurrently (flow-guard run-verify-list),
 # and each opens with `make -s web-dist`, so the build takes a lock in the
 # git dir -- outside the tree, where the suites watch for changes -- and a
 # second caller waits for the first build instead of running `npm ci` over it.
@@ -80,8 +80,8 @@ internal/web/dist/index.html:
 #
 # bin/flow-guard is the Go ports of the guard scripts (cmd/flow-guard),
 # built here so `make build` compiles every binary; stats/internal/repotest/make_build_test.go
-# asserts its line too. Nothing runs this copy: scripts/flow-guard
-# builds its own from the checkout.
+# asserts its line too. Nothing runs this copy: `setup.sh global` builds
+# the `flow-guard` on PATH into ~/.local/bin.
 build: web-build policy-copy
 	go build ./...
 	go build -o bin/flowd ./cmd/flowd

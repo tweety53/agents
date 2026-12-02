@@ -46,7 +46,7 @@ func realHomeFingerprint(home string) string {
 	for _, f := range []string{"CLAUDE.md", "CLAUDE.md.flow.bak"} {
 		b.WriteString(statLine(filepath.Join(home, ".claude", f)))
 	}
-	// ~/.local/bin holds setup.sh's script shims: list it the way skills is listed, so a shim
+	// ~/.local/bin holds setup.sh's flow-guard: list it the way skills is listed, so a build
 	// leaking into the real home fails the closing comparison.
 	bin := filepath.Join(home, ".local/bin")
 	if entries, err := os.ReadDir(bin); err != nil {

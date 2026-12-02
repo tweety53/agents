@@ -42,13 +42,9 @@ run without Docker.
 
 `flow-guard` (`cmd/flow-guard`) runs the Go ports of the repository's guard
 scripts. Every guard is called as `flow-guard <name>`, which resolves on `PATH` to
-the bootstrap `scripts/flow-guard`; it runs the binary built from its own checkout:
-it builds into
-`${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<physical stats path, each / as %>/flow-guard`
-(`FLOW_GUARD_CACHE_DIR` overrides the directory) on the first call and whenever
-a source it is built from is newer than the binary, and execs the cached binary
-otherwise. Nothing is installed. With no `go` to build it, or a failed build,
-the shim exits 2 and names the cause.
+`~/.local/bin/flow-guard`, the binary `setup.sh global` builds from the main
+checkout, that checkout baked in as `FLOW_GUARD_REPO_ROOT`. A guard edit is in
+force once it lands and the reinstall runs; a worktree's tests build their own.
 
 Every guard `flow-guard` dispatches is also recorded in flowd's `guard_runs`
 table: the guard, its exit code

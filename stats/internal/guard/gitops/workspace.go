@@ -173,7 +173,7 @@ func wsExitCode(err error) int {
 //
 // Usage: the in-process workspace-isolation check (prepare-workspace) [<project root> ...]
 //
-// With no arguments it checks FLOW_GUARD_REPO_ROOT, the repository scripts/flow-guard exports. Each argument
+// With no arguments it checks FLOW_GUARD_REPO_ROOT, the checkout flow-guard was built from. Each argument
 // is a PROJECT ROOT — the directory holding `.flow/project.md` — never the
 // configuration file itself, because that is the path every caller already has.
 //
@@ -303,7 +303,7 @@ func checkWorkspaceIsolation(args []string, env core.Env, stdout, stderr io.Writ
 	printRows := rows != nil
 
 	// With no argument the root is FLOW_GUARD_REPO_ROOT, the physical
-	// checkout root scripts/flow-guard exports. Every other caller passes an
+	// checkout root flow-guard was built from. Every other caller passes an
 	// explicit project root and never reads it (F11).
 	if len(args) == 0 {
 		root := env.Getenv("FLOW_GUARD_REPO_ROOT")
@@ -399,7 +399,7 @@ func checkWorkspaceIsolation(args []string, env core.Env, stdout, stderr io.Writ
 		// per project. The bash ran its validator as an awk program and
 		// refused when that printed no `#SUMMARY` sentinel (no awk on the
 		// machine, a syntax error, a signal); this validator is in-process
-		// code with no such way to stop short, and scripts/flow-guard is what refuses when flow-guard itself cannot run.
+		// code with no such way to stop short.
 		p := ValidateIsolation(cfg, recs, IsolationSpace(utf8Locale), utf8Locale, printRows)
 		if len(p.Viol) > 0 {
 			// Sanitized at the ONE point they reach stdout, rather than at each

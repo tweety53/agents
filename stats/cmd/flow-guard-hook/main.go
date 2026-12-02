@@ -23,8 +23,8 @@ import (
 )
 
 // builtRepoRoot is the checkout setup.sh global built this binary from, set
-// with -ldflags -X; it stands in for scripts/flow-guard's export of
-// FLOW_GUARD_REPO_ROOT, over any inherited value as there.
+// with -ldflags -X, exported as FLOW_GUARD_REPO_ROOT over any inherited
+// value, as cmd/flow-guard does.
 var builtRepoRoot string
 
 func main() {
