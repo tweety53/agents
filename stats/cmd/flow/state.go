@@ -1027,8 +1027,7 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 // resolution included, the same course the sibling verbs' parsers take
 // for the same failure -- while a resolution failure of the -C target
 // itself (not a git repository, git missing) is one `flow:` line on
-// stderr and exit 1, the same course runStateResolve takes for its own
-// ProjectKey call -- an unresolvable directory never prints a path that
+// stderr and exit 1 -- an unresolvable directory never prints a path that
 // only looks resolved.
 func runStateDir(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state dir", flag.ContinueOnError)

@@ -1356,7 +1356,7 @@ func TestStateDirTakesNoPositionalArguments(t *testing.T) {
 
 // TestStateDirRejectsNonRepository: a -C target ProjectKey cannot resolve
 // is a resolution failure -- exactly one flow: line on stderr, nothing on
-// stdout, non-zero exit, the same course runStateResolve takes. A path
+// stdout, non-zero exit. A path
 // that cannot be resolved never prints a directory that only looks
 // resolved.
 func TestStateDirRejectsNonRepository(t *testing.T) {
