@@ -208,7 +208,6 @@ type Option func(*serverOptions)
 // caller reads what New optionally accepts in one place.
 type serverOptions struct {
 	spa             http.Handler
-	skillLoads      SkillLoadStore
 	repricer        Repricer
 	quotaReadings   QuotaReadingStore
 	policy          PolicyStore
@@ -443,7 +442,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/projects", ph.projects)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches", withChangeProject(cs, logger, rh.recordDispatch))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/end", withChangeProject(cs, logger, rh.endDispatch))
-	mux.HandleFunc("GET /api/v1/records/{project}/{change}/dispatches/wait", rh.waitDispatches)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/retime", withChangeProject(cs, logger, rh.retimeDispatchRow))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/findings", withChangeProject(cs, logger, rh.recordFinding))
 	mux.HandleFunc("PATCH /api/v1/records/{project}/{change}/findings/{ref}", withChangeProject(cs, logger, rh.setFindingStatus))
@@ -480,10 +478,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})
-	if so.skillLoads != nil {
-		slh := &skillLoadHandler{store: so.skillLoads, logger: logger}
-		mux.HandleFunc("GET /api/v1/skill-loads", slh.counts)
-	}
 	if so.runTimings != nil {
 		rth := &runTimingsHandler{store: so.runTimings, stateRoot: so.stateRoot, transcripts: so.transcriptsRoot, now: time.Now, log: logger}
 		mux.Handle("GET /api/v1/stats/run/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(rth.get), so.statsTimeout, statsTimeoutMessage))
