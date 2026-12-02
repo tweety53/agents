@@ -291,8 +291,7 @@ func TestCheckVisualTrigger(t *testing.T) {
 	}
 	t.Run("an unreadable stdin is a refusal, not a verdict", func(t *testing.T) {
 		t.Parallel()
-		// compose-mockup-frames refuses the same failure with exit 2; "no
-		// changed paths" would be a confident NO-MATCH on paths never read.
+		// "No changed paths" would be a confident NO-MATCH on paths never read.
 		root := t.TempDir()
 		guardtest.Mkdir(t, root+"/.flow")
 		guardtest.WriteFile(t, root+"/.flow/project.md", vtMinimal+"\n")

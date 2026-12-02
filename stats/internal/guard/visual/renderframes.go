@@ -54,8 +54,7 @@ import (
 // (`_gen/` and other sub-directories hold generator sources that repeat
 // ids). A review page (`<name> Changes.dc.html`) redraws canonical frames: an
 // id found in exactly one other page renders from that page, never refused. The renderer runs `node` with the program below on the `regression
-// checkout`'s own `@playwright/test` (the in-process visual-preflight check (visual-verify-pass prepare)'s
-// precedent): one page at DPR 2, requests to http://design.local/ fulfilled
+// checkout`'s own `@playwright/test`: one page at DPR 2, requests to http://design.local/ fulfilled
 // from the exported tree (no server process), the frame scrolled into view,
 // reported as intersecting — no other [data-frame] ever is, so the page's
 // lazy-fill queue holds this frame's panes alone, whatever was scrolled

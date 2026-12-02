@@ -70,15 +70,14 @@ import (
 //     inside one glob — only leading/trailing whitespace around each
 //     comma-separated element is trimmed.
 //
-// THE INPUT IS ATTACKER-INFLUENCED, exactly as the in-process visual-verification check (visual-verify-pass prepare)'s
-// own header states: `.flow/project.md` is tracked and editable in any pull
+// THE INPUT IS ATTACKER-INFLUENCED: `.flow/project.md` is tracked and editable in any pull
 // request. This guard never executes anything it reads — `ui paths` values
 // are matched as glob patterns, never interpolated into a shell command —
 // and every interpolated cell that reaches an exit-2 message or a MATCH line
 // passes through SanitizeDisplay (visualsection.go) first — see its comment
 // for the forged-verdict reason.
 //
-// THE HEADING SCAN AND TABLE PARSER ARE the in-process visual-verification check (visual-verify-pass prepare)'s OWN
+// THE HEADING SCAN AND TABLE PARSER ARE THE SHARED `## visual verification`
 // CONVENTIONS, reused rather than reinvented: the same `## visual
 // verification` heading regex, the same "a heading at or above this
 // section's own level ends it, a deeper one is prose" rule, and the same
@@ -91,12 +90,12 @@ import (
 // PARSE, via the same file's StripBOM — see its comment for why a BOM would
 // otherwise make this guard read a present `## visual verification` heading
 // as absent and exit 2 ("not configured"), which is worse here than in the
-// other two guards: this is the guard that decides whether flow.visual-verify
+// other section readers: this is the guard that decides whether flow.visual-verify
 // runs at all, so that misread is a silent skip of the whole stage, not
 // merely a misparse.
 //
-// `ui paths`' OWN PER-ELEMENT TRIM is TrimGlobElement in the same file,
-// shared with check-visual-verification — see its comment for the
+// `ui paths`' OWN PER-ELEMENT TRIM is TrimGlobElement in the same file —
+// see its comment for the
 // split-then-strip parse and the single-pass strip it performs.
 //
 // The guard is Go: stats/internal/guard/visual/visualtrigger.go.
@@ -222,9 +221,8 @@ func visualTrigger(env core.Env, root string, changed func() ([]string, error), 
 	}
 
 	// The whole of the "ui paths" extraction: the first two-cell `ui paths`
-	// row inside the section. This guard does not re-validate the rest of
-	// the section's shape; check-visual-verification already does that, and
-	// this guard's own job is narrower: resolve one field or say it cannot.
+	// row inside the section. This guard does not validate the rest of
+	// the section's shape; its job is narrower: resolve one field or say it cannot.
 	value := ""
 	for _, l := range core.SectionLines(text) {
 		if cells := core.SplitCells(l.Text); len(cells) == 2 && core.FoldCell(cells[0]) == "ui paths" {

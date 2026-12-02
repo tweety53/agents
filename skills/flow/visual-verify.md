@@ -39,7 +39,9 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
      siblings/consumers of any shared component or style changed.
    - **Task-only captures:** temporary captures taken only to verify a task are deleted and
      committed before landing.
-5. **Fix concrete defects and re-verify.** List every defect as `screen | defect | expected vs actual`.
+5. **Fix concrete defects and re-verify.** List every defect as `screen | defect | expected vs actual`
+   in `<changeRoot>/visual-verification.md`, beside each view's verdict and every accepted departure
+   or withdrawn item with its reason — the record the fix loop and the self-review bundle read.
    Route defects to a fixer (**The fix loop**, `skills/flow/verify.md`). Fix shared-source defects
    (styles, tokens, shared components, seed data) at their source, never by per-screen patches.
    Re-capture affected screens and re-verify until clean (the model decides when to change approach

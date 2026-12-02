@@ -162,42 +162,13 @@ Each passage below sat inline in a run-loaded phase file beside the rule it moti
 
 - *The test group skips what the list's last green run on a clean tree already covered* — The skip keys on the tree, never on time: a green sha is reused only for a command whose declared inputs the delta leaves untouched.
 
-### visual-verify.md — The verifier dispatch
-
-- ***A final report that is a block closes its dispatch `-outcome blocked -cause <cause>`, never `completed`.*** — The cause is what makes environment-caused blocks a query the store answers instead of a footnote in one run's ledger.
-
-### visual-verify.md — A pass over more than 10 frames runs as batches of at most 10, two at once
-
-- *…batches of at most 10, two at once* — Ten frames a verifier, two verifiers at once, was the shape that held up in the operator's own runs: one verifier over a long list loses accuracy on its later frames, and more than two at once over one stack and one machine slowed every verifier without finishing the pass sooner. Both numbers are constants, not knobs.
-- *Every surviving worktree is batched, and the two-at-once cap is the pass's, not a worktree's* — the cap exists for the one stack and one machine every verifier of the pass shares, which two checkouts' verifiers share as much as one checkout's do. A slice id carries its repository name in a set of more than one worktree, so keys, record parts and the next-batch queue stay one flat list in the stage file rather than per-worktree state in `close`; once any worktree is batched, every worktree with `mockups` is sliced, one of at most 10 frames as a batch of one, so its record is a part `close` joins rather than a `visual-verification.md` the join overwrites.
-- *A screenshot's frames stay in one batch* — two verifiers judging frames drawn on one screenshot would each compose and measure it, and the record would carry two entries for one view.
-- *Close names the next batch* — the stage file already holds every slice and every row, so the one serial `close` call can name the lowest slice with no row; a queue held by the parent would be state no guard checks.
-- *`prepare` runs step 8's `setup` and `capture` itself* — concurrent Playwright runs of one spec race on its PNGs, spec and sidecar, and a serial capture verifier ahead of the batches costs a dispatch of latency on every batched pass.
-- *The parent runs each batch's `close` one after another* — the parent never runs two at once, so a stage-file lock in `close` would guard a concurrency that never occurs.
-
-### visual-verify.md — Visual verification, step 3 (pre-flight)
-
-### visual-verify.md — Visual verification, step 6 (no fingerprint)
+### visual-verify.md — Loop, step 2 (stack)
 
 - *The stack freshness check runs once, in verify's test group* — the per-stage fingerprint and its `NEXT: restart-stack` branch were deleted; a stack visual verify starts is built from the current tree, `verify.md`'s step 3 re-runs the lint/test list when a visual fix changed code.
 
-- *Steps 1, 2, 3, 5, 6, 12 and 13 are the parent's* — Those steps run in the parent's own calls to `flow-guard visual-verify-pass prepare` and `close` — the same reason keeps them out of the verifier — and the parent still starts, restarts and stops the stack itself, since `start` carries placeholders and `## run` is prose no script can run.
-
-### visual-verify.md — Visual verification, step 10 (sidecar)
-
-- ***No sidecar is never a silent skip.*** — A mockups directory can sit unused, `mockups: no map` reported and accepted every round, when nothing requires the sidecar that triggers the compose step to exist.
-
-### visual-verify.md — Visual verification, step 11 (record)
-
-### visual-verify.md — Visual verification, step 12 (commit)
-
-### visual-verify.md — Visual verification (Blocking)
+### visual-verify.md — Loop, step 4 (inspect)
 
 - ***a defect the verifier reports in a captured screenshot — even when every assertion passed.*** — That last one is the whole point of this stage: a defect can be invisible to a diff, a review panel and the test suites, and obvious the moment the page is opened.
-
-### visual-verify.md — Visual verification, step 10 (frame-list reconciliation)
-
-- *The frame-list half of that reconciliation is a guard* — `flow-guard visual-verify-pass close --check-only` derives the declared list from the mockups directory's frames `design.md` names, so no second copy of the list exists to drift.
 
 ## review-panel.md and implement.md
 
@@ -733,15 +704,11 @@ Dispatching a mutating slot into the same worktree a reading slot concurrently r
 
 ## Moved — visual verification
 
-### visual-verify-verifier.md — Visual verification, step 8 (capture)
+### visual-verify.md — During `flow.implement` (capture state)
 
 **Every capture asserts the view is on screen before it is taken** — gymie-playwright's `expectRoom` — so a missed navigation fails the capture instead of becoming its baseline.
 
-### fix-visual.md — Measuring by hand (edge-to-edge measurement)
-
-Not `content.padding`: it boxes every non-fill pixel in the container, the other rows' text included, and a fill covering half the box flips which colour counts as `fill` (both shown by `TestMeasureVisualProperties` in `<agents repo>/stats/internal/guard/measure_visual_properties_test.go`).
-
-### visual-verify.md — Visual verification, step 12 (commit)
+### visual-verify.md — Loop, step 6 (commit)
 
 **Never push**: a file inside a repository cannot authorise a push to another repository, so no guard here grants one, worktree or not.
 
@@ -863,10 +830,6 @@ and **What still stops**.
 caps never stop the run, `## fix round ceiling`). The operator cut it: the model decides when to
 change approach or stop.
 
-**The verifier runs on opus at `low`, and no browser-driving rule moves it.** **Rejected — raising the verifier's effort to `medium`.**
-The operator kept it at `low`: completeness is enforced by the report guard, not by effort. **A
-partial report is refused mechanically** (`flow-guard visual-verify-pass close --check-only`), not by reading its prose.
-
 **Motion is recorded, not inferred from stills.** A still capture compared against a mockup has nothing to
 say about any of it. **Rejected — detecting motion by grepping the diff for animation APIs.** The
 API names are per-framework and per-project; the parent naming the motions from `design.md`,
@@ -913,8 +876,6 @@ rule is **Work end to end** (`rules/global.mdc`);
 - *The review-before-landing hold and the run-instructions step were removed* — a hold nobody set was a stop nobody needed, and a landing run never used the stack its instructions started .
 
 - The stage marks are seven — `flow.plan`, `flow.implement`, `flow.review`, `flow.verify`, `flow.land`, `flow.self-review`, `flow.cleanup` — because the old keys named steps, not phases, and a phase chart wants one mark per phase .
-
-- *The six visual-verify checks run inside `visual-verify-pass`* — `check-frame-list`, `check-verify-report`, `check-verify-green`, `check-visual-preflight`, `check-visual-verification` and `check-sidecar-reach` had one caller each; they are unexported functions now, prepare validates the `## visual verification` section first, and the verifier bundle carries one `close --check-only` line instead of two `check:` lines.
 
 ### fix.md — one fix procedure
 
