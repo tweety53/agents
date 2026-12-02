@@ -21,8 +21,15 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    rule is **`mockups`** (`skills/flow-contracts/project-configuration-visual.md`). Each screenshot
    no frame matches is printed `UNPAIRED:`; a capture meant to match a frame and printed so is
    misnamed, not unframed.
-4. **Inspect every view and side-by-side pair.** Read each `PAIR:` image (and any unpaired
-   `SCREENSHOT:`) with multimodal vision. Check both visual fidelity and non-pixel requirements:
+4. **Inspect every view and side-by-side pair** — an independent check: the stage dispatches one
+   fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
+   verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
+   (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
+   the `Role:` and `Key:` lines, every `PAIR:` and `SCREENSHOT:` path the capture printed, the
+   `<changeRoot>` path and this step's checklist. It reads each `PAIR:` image (and any unpaired
+   `SCREENSHOT:`) with multimodal vision, changes nothing, and replies with each view's verdict and
+   every defect as `screen | defect | expected vs actual`, which step 5 writes and routes. It checks
+   both visual fidelity and non-pixel requirements:
    - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
      radii, shadows, icons, literal copy (typos included), and requested states (empty, populated,
      interactive).
@@ -43,12 +50,12 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
      siblings/consumers of any shared component or style changed.
    - **Task-only captures:** temporary captures taken only to verify a task are deleted and
      committed before landing.
-5. **Fix concrete defects and re-verify.** List every defect as `screen | defect | expected vs actual`
+5. **Fix concrete defects and re-verify.** From the verifier's reply, list every defect as `screen | defect | expected vs actual`
    in `<changeRoot>/visual-verification.md`, beside each view's verdict and every accepted departure
    or withdrawn item with its reason — the record the fix loop and the self-review bundle read.
    Route defects to a fixer (**The fix loop**, `skills/flow/verify.md`). Fix shared-source defects
    (styles, tokens, shared components, seed data) at their source, never by per-screen patches.
-   Re-capture affected screens and re-verify until clean (the model decides when to change approach
+   Re-capture affected screens and re-verify with a fresh verifier (step 4, the next `<k>`) until clean (the model decides when to change approach
    or stop; no fixed round cap).
 6. **Commit baselines and record verdict.** First commit any updated baselines to `regression
    checkout` (when declared; never auto-push to its main checkout) or the change branch with
@@ -73,7 +80,8 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
 ## A request's visual list
 
 Binds step 4 of **One request** (`skills/flow-interactive/SKILL.md`), whose `run-verify-list
-<worktree> visual` run loads this section when the request's diff touches `ui paths`. A failure
+<worktree> visual` run loads this section when the request's diff touches `ui paths`. The executor
+dispatches no verifier: it reads the frames itself under the **Loop**'s step-4 checklist. A failure
 that is the request's intended look is recaptured with `capture` and committed before landing.
 Where `regression checkout` is declared, add its worktree on the change's branch first; never fall
 back to its main checkout.

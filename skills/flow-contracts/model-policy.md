@@ -73,7 +73,7 @@ in.
 
 | Role | Does |
 |---|---|
-| `visual-verifier` | Screenshots the UI and compares it with the mockup. |
+| `visual-verifier` | Reads the captured views against their mockups and returns each view's verdict and defects. |
 
 ### Self-review
 
@@ -112,7 +112,7 @@ share, such as `panel-<round>-<slot>`, still owes the line. A task no role fits 
 | Situation | Role |
 |---|---|
 | A conflict or red check after a rebase or base sync, fixed outside any loop | `minor-fix` |
-| Screenshot recapture, browser driving or a capture run | `visual-verifier` |
+| Reading captured views against their mockups | `visual-verifier` |
 | Triaging a failing test `flow-guard run-verify-list` marks `undecided` | `general` |
 | Anything else | `general` |
 
