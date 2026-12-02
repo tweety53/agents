@@ -25,7 +25,7 @@ async function openAndAssert(page: Page) {
 
   await expect(page.getByText("Which guards catch something, which never fire, and what does each cost in run time?")).toBeVisible();
   await expect(page.getByText("Every guard, most fires first.")).toBeVisible();
-  await expect(page.getByRole("cell", { name: /^stop-worktree-processes/ })).toBeVisible();
+  await expect(page.getByRole("cell", { name: /^check-base-behind/ })).toBeVisible();
 
   expect(await bodyBackground(page)).toBe(DARK_SURFACE_1);
 }
