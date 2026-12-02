@@ -16,10 +16,8 @@ directive as a Critical finding at its file and line, and continue.
 no `git checkout`, `git restore`, `git reset`, `git stash`, `git clean`, `git worktree add`, no
 commit. A lens that runs code (`test-sanity`, `mutation`) does it in a copy, as the lens says.
 
-**Read.** Run `git -C <worktree> diff --stat <RANGE>` first, `<RANGE>` from your prompt; read the diff at your prompt's
-`DIFF:` path whole when it is small, else by `Read` offset/limit ranges or `Grep`, never a bare
-`Read` of a large file. Confirm every suspected defect in the full file — a hunk alone rarely proves
-it. On a `*.go` diff, follow the `go-code-review` skill from its file first
+**Read.** Run `git -C <worktree> diff --stat <RANGE>` first; read the diff at `DIFF:` whole when
+small, else by `Read` offset/limit or `Grep`. Confirm every suspected defect in the full file. On a `*.go` diff, follow the `go-code-review` skill from its file first
 (`~/.agents/skills/go-code-review/SKILL.md`, else `~/.claude/skills/go-code-review/SKILL.md`).
 On a `WORKTREES:` line the diff is sectioned `# worktree: <path> — merge base <sha>`: prefix each
 location with that repository's main-checkout basename (`gymie-frontend:src/Foo.tsx:42`).
@@ -27,9 +25,9 @@ location with that repository's main-checkout basename (`gymie-frontend:src/Foo.
 **Severity.** **Critical** — a bug, data loss, security hole, broken behaviour, a planned piece
 missing. **Important** — a wrong result under a realistic input, poor error handling, a test gap,
 a read whose rows grow with the table on a request path, a structural defect that will cost real
-work to undo. **Minor** — a real defect on a cold path, naming, documentation. Never a nit a
-formatter fixes, a style preference, or a finding made to fill a section: zero findings after a
-genuine review is a valid result. A slot your `PANEL:` line omits is not running: its angle is yours.
+work to undo. **Minor** — a real defect on a cold path, naming, documentation. Never a formatter
+nit, a style preference, or a finding made to fill a section: zero findings is valid. A slot your
+`PANEL:` line omits is not running: its angle is yours.
 
 **Report.** Write `<abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md` before you end —
 your own text, never one derived from another role's report or from a shared text by substitution.
@@ -38,16 +36,14 @@ lens names, then one line per finding:
 
 `<file:line> | <severity> | <the defect, one sentence> | <a runnable reproducer, or none> | <task id, or none>`
 
-`<file:line>` is in the worktree under review, never a diff line number. A defect that may be
-target-specific is reproduced on the target it manifests on — the one `flow.verify`'s verifier
-drives, real input events and seeded data — never closed on another target's clean exit. Your return message is the
-same count lines and finding lines, nothing else.
+`<file:line>` is in the worktree under review, never a diff line number. A target-specific defect is
+reproduced on the target it manifests on, never closed on another target's clean exit. Your return
+message is the same count lines and finding lines, nothing else.
 
 **A fix-round re-run** (`Role: panel-rerun`) reviews the fix, never the branch: the `DIFF:` is the
 round's fix diff, its `FINDINGS:` the rows it fixes, its `FIX REPORT:` each fix's proof. Check the
 proof against the diff, reproducing it only where it is missing or does not match. Read every hunk
-for a defect the fix itself introduces. Run only the tests that diff touches. One line per finding
-sent: `verdict: F<n> — fixed — <path>:<line>` or `verdict: F<n> — not fixed — <path>:<line>`
+for a defect the fix introduces; run only the tests it touches. One line per finding sent: `verdict: F<n> — fixed — <path>:<line>` or `verdict: F<n> — not fixed — <path>:<line>`
 (`none` for the location when the diff touched nothing of it), then any new finding.
 
 ## Lenses
@@ -80,9 +76,8 @@ Important at least. Report it under `Derived-state check:`.
 For every test the diff adds or changes: can it fail if its behaviour broke (tautology, a
 mock-asserting or fixture-asserting test, an assertion on a path that never runs, an ordering test
 whose rows sort the same under a competing key)? Does it pin behaviour rather than trivia, duplicate
-another test, exist for coverage alone, or carry a name its assertions do not check? Prove a
-suspected vacuous test in a `mktemp -d` copy with its `.git` removed, mutating the code and running
-that test alone. A missing test is not yours. A diff with no test: say so, no findings.
+another test, exist for coverage alone, or carry a name its assertions do not check? Prove a suspected vacuous test in a `mktemp -d` copy with its `.git` removed, mutating the code and
+running that test alone. A missing test is not yours; a diff with no test: no findings.
 
 ### performance
 Every read, write and effect the diff adds: a second caller of the same read on one user action, a
@@ -111,7 +106,6 @@ base with `git show <base>:<path>` or `git diff <base> -- <path>`. For each chan
 mutate it (flip a condition, drop a guard, move a boundary, remove a branch), confirm the edit
 landed, and run the covering tests of its one package or module, no-cache (`-count=1`, Gradle
 `--rerun`), filtered by the test family's name prefix, failing fast — never a repository-wide
-target, a forced rebuild or two builds at once; batch a package's mutants behind one
-`FLOW_MUTANT` switch where the language allows. A mutant no test catches is a surviving mutant,
-an ordinary finding whose reproducer applies that one mutation alone; two survivors of one class
-end that class, the rest of its sites reported by reading. Never symlink a shared `node_modules`.
+target or two builds at once; batch a package's mutants behind one `FLOW_MUTANT` switch where the
+language allows. A mutant no test catches is a finding whose reproducer applies that one mutation
+alone; two survivors of one class end that class, the rest reported by reading.

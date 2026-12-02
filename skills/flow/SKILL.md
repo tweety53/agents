@@ -13,25 +13,22 @@ This file is the router: it resolves state and dispatches into the phase file in
 **Load `skills/flow-contracts/core.md` first** — canonical for the states, the transition table,
 stage marks, guard presence and resolution, the state record, project configuration, Jira,
 operator prompts and the handoff shape. **Stage keys** (`skills/flow-contracts/core.md`) names
-which phase file marks each key. Load every contract and phase file with the harness's file-read
-tool — Read on Claude Code — in offset chunks wherever one read cannot return the whole file,
-never with `cat`, whose output cap truncates it.
+which phase file marks each key. Load every contract and phase file with the file-read tool in offset chunks, never `cat`.
 
-**No flags.** The only argument is the optional change name or description on a creating or
-resuming run, or fix instructions at `IN_PROGRESS`; report anything else rather than ignoring it.
+**No flags** but one. The only argument is the optional change name or description on a creating or
+resuming run, or fix instructions at `IN_PROGRESS`; report anything else.
 
-**One exception: `--base <branch>` on a creating run** names the branch the change is cut from and
-lands on, in place of the one `origin/HEAD` points at. Kickoff records it on the change's branch
-(`flow-guard kickoff-worktree <project> <name> <base>`), first creating it from the default branch where origin lacks it, and `flow-guard resolve-base-branch` reads
-it back for every later phase, so it is never passed again.
-A recorded base gone from origin — merged and deleted — is refused by name by `flow-guard resolve-base-branch`: re-point every worktree of the change at the branch that absorbed it with the three commands land's `STOP: base-mismatch` answer names (`skills/flow/land.md`), then re-run.
+**`--base <branch>` on a creating run** names the branch the change is cut from and lands on, in
+place of `origin/HEAD`'s. Kickoff records it (`flow-guard kickoff-worktree <project> <name>
+<base>`) and `flow-guard resolve-base-branch` reads it back for every later phase. A recorded base
+gone from origin is refused by name: re-point every worktree with the three commands land's
+`STOP: base-mismatch` answer names (`skills/flow/land.md`), then re-run.
 
-**Models.** The implementer groups, the review panel and visual verification are decided per
-change by the plan check (**4. Plan check**, `skills/flow/plan.md`) and read from the recorded
-`decision.json`. Every dispatch runs on its role's pair, picked by `flow-guard pair-judge` at
-dispatch time (**Model and effort**,
-`skills/flow-contracts/model-policy.md`). A plain-language session instruction overrides the
-pair(s) it names for this run only, never rewriting the settings store.
+**Models.** The implementer groups, review panel and visual verification are decided per change by
+the plan check (**4. Plan check**, `skills/flow/plan.md`) from the recorded `decision.json`. Every
+dispatch runs on its role's pair, picked by `flow-guard pair-judge` at dispatch time (**Model and
+effort**, `skills/flow-contracts/model-policy.md`). A session instruction overrides the pairs it
+names for this run only, never rewriting the settings store.
 
 ## Reading the state
 
@@ -39,11 +36,10 @@ pair(s) it names for this run only, never rewriting the settings store.
 flow state get <name-or-best-guess> -C <repo-root>
 ```
 
-Run it as its own Bash call, never chained to another command. **No state** is exit 1 with
-`flow: no state recorded for <project>/<name>` on stderr; an exit 1 without that line is a failure
-to report, never a creating run. **This call is the health check**: its `⛔ flow: flowd
-unreachable` line stops the run before anything else runs — tell the operator to run
-`make -C <agents repo>/stats restart` and re-run `/flow`.
+Run it as its own Bash call, never chained to another command. **No state** is exit 1 with `flow: no state recorded for
+<project>/<name>` on stderr; any other exit 1 is a failure to report. **This call is the health
+check**: a `⛔ flow: flowd unreachable` line stops the run — tell the operator to run `make -C
+<agents repo>/stats restart` and re-run `/flow`.
 
 - **No state** as above, or exit 0 with `"synthetic": true` — a creating run:
   `skills/flow/plan.md`. It ends at the plan gate with a `/clear` handoff, and the next
@@ -60,8 +56,7 @@ unreachable` line stops the run before anything else runs — tell the operator 
 
 **Check guard presence** (**Guard presence check**, `skills/flow-contracts/core.md`).
 
-**Every mark's `<change>` is a resolved change name** — on a creating run, deferred until
-`skills/flow/plan.md` produces it. The state read above may use a best guess; a mark never does.
+**Every mark's `<change>` is a resolved change name**, deferred on a creating run until `skills/flow/plan.md` produces it.
 
 ## Guardrails
 
@@ -71,5 +66,3 @@ unreachable` line stops the run before anything else runs — tell the operator 
 - Never advance the state past what the phase in force is entitled to write — a fix never moves
   the state; an implementation run only ever writes `IN_PROGRESS`; only run 2 (`skills/flow/land.md`)
   writes `FINISHED`.
-- A blocking guard, hook, script, skill or contract of the flow tooling is never patched mid-run:
-  stop and report `BLOCKED` (**The flow tooling is never patched mid-run**, `skills/flow-contracts/core.md`).

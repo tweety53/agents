@@ -1,166 +1,108 @@
 # Plan
 
-`/flow`'s planning phase, from kickoff to the plan gate: resolve the change, write `STARTED`,
-create the worktree, settle the design with the operator, write the artifacts and the plan, check
-the plan, and hand off. Loaded by `skills/flow/SKILL.md` on a creating run and on a run finding
-`STARTED`.
+`/flow`'s planning phase, from kickoff to the plan gate. Loaded by `skills/flow/SKILL.md` on a
+creating run and on a run finding `STARTED`.
 
 ## 1. Kickoff
 
-**Resolve the linked Jira issue first** — a key in the arguments, else ask once, **none** a
-first-class answer — since it decides the change name. This is the only phase that resolves a key. Then the name:
-
-- **With a linked issue**, enumerate the candidate set (**Change name resolution**, `skills/flow-contracts/core.md`): exactly one candidate whose name starts with
-  `<lowercased-key>-` is this change, resumed at its recorded state, announcing which; more than
-  one is an **AskUserQuestion** listing each (name, state, last modified); none means the name is
-  `<lowercased-key>-<slug>` (**Jira integration**, `skills/flow-contracts/core.md`).
-- **Without one**, the descriptive slug alone, kebab-cased from the name or description given;
-  with neither given, the candidate set restricted to changes with incomplete planning artifacts.
-
-A name already recorded at `STARTED` continues at **Resuming at `STARTED`** below.
-
-**Transition the issue to In Progress now** (**Jira integration**, `skills/flow-contracts/core.md`). A
-failure is one skipped-with-reason line and planning continues.
-
-**Mark `flow.plan` begun and write `STARTED`** (**The change record**, `skills/flow-contracts/core.md`):
+Resolve the linked Jira issue first (a key in the arguments, else ask once; **none** is valid), then
+the change name (**Change name resolution**, **Jira integration**, `skills/flow-contracts/core.md`):
+with an issue, exactly one candidate starting `<lowercased-key>-` is this change, resumed at its
+recorded state (several: an **AskUserQuestion**; none: `<lowercased-key>-<slug>`); without one, the
+kebab-cased slug, and with neither given the candidates whose planning artifacts are incomplete. A name already at `STARTED`
+continues at **Resuming at `STARTED`**. Transition the issue to In Progress (a failure is one
+skipped-with-reason line). Then mark the stage and write `STARTED`
+(**The change record**, `skills/flow-contracts/core.md`):
 
 ```bash
 flow stage begin -command '/flow' -stage flow.plan <name>
 ```
 
 ```json
-{
-  "state": "STARTED",
-  "branch": null,
-  "worktrees": {},
-  "artifactUrl": null,
-  "jiraIssue": "<resolved key, or null>",
-  "prUrl": null,
-  "updatedBy": "/flow"
-}
+{ "state": "STARTED", "branch": null, "worktrees": {}, "artifactUrl": null,
+  "jiraIssue": "<resolved key, or null>", "prUrl": null, "updatedBy": "/flow" }
 ```
 
-**Then create the worktree, before any file is read or written for this change.** From here on
-the main checkout is never read, checked out, staged, committed or written by any phase of
-`/flow`; every path below resolves inside `<project>-worktrees/<name>`.
+**Create the worktree before any file is read or written**; from here no phase touches the main checkout.
 
 ```bash
 flow-guard kickoff-worktree <project> <name> [<base>]
 ```
 
-It adds the worktree on `spectre/<name>` — tracking the remote branch when an earlier run pushed
-it, else a new branch from `origin/<default-branch>` — records it in the state, runs the project's
-`## worktree setup` commands and pushes the branch (**Branch backup**,
-`skills/flow-contracts/core.md`). `<base>` is the run's `--base <branch>`
-(`skills/flow/SKILL.md`), omitted when none was given. Exit 0 prints `worktree: <abs-worktree>` and
-`merge-base: <sha>`. Exit 1 or 2 ends the turn, naming the command and its output.
+`<base>` is the run's `--base <branch>`, omitted when none was given. Exit 0 prints `worktree:
+<abs-worktree>` and `merge-base: <sha>`; exit 1 or 2 ends the turn naming the command and output.
 
 ## Resuming at `STARTED`
 
-`<sdd>` is `<abs-worktree>/.superpowers/sdd`. Take the first point that holds on disk and say
-"resuming `<name>` at `<point>`":
-
-1. **No worktree** — run the worktree step of **1. Kickoff**.
-2. **Design not approved** — `<sdd>/planner/draft.md` is absent, or its `## Answers` holds no
-   explicit approve: with no draft, dispatch the first design round; with `## Answers` empty, relay
-   its `## Questions`; else dispatch the next design round.
-3. **No recorded decision** (`flow record decisions -change <name>`) — a final planner keeping
-   what `<changeRoot>` already holds, then **4. Plan check**.
-4. **Otherwise** — `skills/flow/implement.md`.
+Take the first point that holds on disk (`<sdd>` is `<abs-worktree>/.superpowers/sdd`), saying
+"resuming `<name>` at `<point>`": no worktree — kickoff's worktree step; no explicit approve in
+`<sdd>/planner/draft.md`'s `## Answers` — `## Answers` empty: relay its `## Questions`, else the next design round; no `flow record decisions -change
+<name>` — a final planner, then **4. Plan check**; otherwise `skills/flow/implement.md`.
 
 ## 2. Design
 
-**The parent never brainstorms or writes the plan itself; a `planner` dispatch does.** Write the
-ticket — the Jira issue, or the operator's request verbatim — to
-`<sdd>/planner/ticket.md` first. Every planner dispatch is fresh and one-shot, on
-`subagent_type: flow-planner`, `model` and `effort` from the `planner` role's pair (**Model and
-effort**, `skills/flow-contracts/model-policy.md`); its prompt carries `Role: planner`, the two
-agent-baseline sentences, the report-tersely line, the change name, the absolute worktree, this
-file's path and the line **"Dispatch no agent: read the code yourself with Read, Grep, Glob and
-Bash."** Its `description` opens `plan-<n>`, `<n>` counting this run's planner dispatches from 1.
-No `fork` from kickoff to the plan gate.
+**A `planner` dispatch brainstorms and writes the plan, never the parent.** Write the ticket (Jira
+issue or the request verbatim) to `<sdd>/planner/ticket.md`. Each planner dispatch is fresh,
+`subagent_type: flow-planner`, pair from the `planner` role (`skills/flow-contracts/model-policy.md`),
+description `plan-<n>` (this run's count from 1), no `fork`; its prompt carries `Role: planner`, the
+two baseline sentences, the report-tersely line, the change name, the absolute worktree, this file's
+path and **"Dispatch no agent: read the code yourself with Read, Grep, Glob and Bash."**
 
-**A design round** reads the ticket, the code and `<sdd>/planner/draft.md`, and rewrites the draft
-in place — it is the design's one running file:
+**A design round** reads the ticket, the code and `<sdd>/planner/draft.md`, rewrites the draft in
+place and asks nothing: `## Facts` (each with `path:line`); the design with `### Settled` (answers,
+verbatim); `## Questions` (each `### Q<n>.`, plain sentences, two to four options with a one-line
+consequence, one marked recommended where honest, the convergence confirm last); `## Auto-taken`
+(`<decision id>: <chosen> — <over what>`); `## Undrawn`; `## Answers` (the parent's alone, moved into
+`### Settled` each round).
 
-- `## Facts` — what the code showed, each with its `path:line`, kept across rounds;
-- the design, with `### Settled` — each answer so far, the operator's words verbatim;
-- `## Questions` — the open ones, each `### Q<n>. <question>`, two to five plain sentences an
-  operator who has not read the code decides from, and two to four options with their one-line
-  consequence, one marked recommended where one honestly is; the convergence confirm last;
-- `## Auto-taken` — `<decision id>: <chosen> — <over what>`, one line each;
-- `## Undrawn` — while a UI element is undrawn (**UI and mockups**);
-- `## Answers` — written by the parent alone; each round moves them, verbatim, into `### Settled`
-  and leaves `## Answers` empty, so a non-empty one is always the latest relay's.
-
-It asks the operator nothing.
-
-**What is asked.** Ask when no option can honestly be recommended or a wrong pick is costly to undo
-once landed; otherwise take the recommended option and list it under `## Auto-taken`. Silence
-answers nothing; only the operator's answer closes a question. A design over about 15 tasks
-or 25 frames asks which slices to split into; the answer narrows this change to the first slice,
-and each other slice is filed once planning ends as its own Story opening `Split from <KEY>` and
-moved to **Slice queue** (**Jira integration**, `skills/flow-contracts/core.md`).
-
-**Relay.** A non-empty `## Undrawn` is settled first (**UI and mockups**). The parent prints the
-draft's absolute path, asks `## Questions` verbatim and no other — four to an **AskUserQuestion**
-call, in file order — and appends the answers verbatim under `## Answers`, as it does an operator
-message mid-planning. It never answers a question itself.
-
-**Convergence.** A round ends on **Anything unclear before I move on?** with **Approve the design
-and move on** *(recommended)* and **Another round — I have something**; asked alone, the approve
-option's `preview` carries the design. Only an explicit approve ends the rounds; any other answer,
-silence included, dispatches the next round. Under `## decisions: recommended` (**Auto-resolution**,
-`skills/flow-contracts/core.md`) approve is taken unasked.
+**Asking.** Ask when no option can honestly be recommended or a wrong pick is costly to undo;
+otherwise take the recommended option under `## Auto-taken`. A design over about 15 tasks or 25
+frames asks which slices to split into; each other slice becomes its own Story opening `Split from
+<KEY>`, moved to **Slice queue** (**Jira integration**). Settle a non-empty `## Undrawn` first,
+print the draft's path, ask `## Questions` verbatim (four per **AskUserQuestion**) and append the
+answers under `## Answers`. A round ends on **Anything unclear before I move on?** with **Approve
+the design and move on** *(recommended)* and **Another round — I have something**, the approve
+option's `preview` carrying the design; only an explicit approve ends the rounds (taken unasked under
+`## decisions: recommended`).
 
 ### UI and mockups
 
-Only when the change can alter what a user sees. The design follows the mockups `## visual
-verification` declares, read where they
-are, never copied into an app repository.
-
-**Every visible element a task builds is drawn before approval.** The draft's `## Undrawn` lists
-each element, state, icon, copy string and variant no declared mockup draws, and each icon the
-project's icon set lacks; the design is not approvable while it holds an item. With a `design repo`
-row declared, the parent dispatches **The designer** (`skills/flow/designer-brief.md`) for the
-whole list before asking anything. Without one, each item is put to the operator and stays
-listed until they settle it — a mockup added, or an explicit description, recorded in
-`## Answers` and carried into a `## Decisions` entry.
+When the change can alter what a user sees (`skills/flow-contracts/project-configuration-visual.md`),
+`## Undrawn` lists each element, state, icon, copy string and variant no declared mockup draws, and each icon the icon set lacks; the
+design is not approvable while it holds one. With a `design repo` row the parent dispatches **The
+designer** (`skills/flow/designer-brief.md`) for the list; without one each item goes to the operator
+until a mockup or description lands in `## Answers` and a `## Decisions` entry.
 
 ## 3. Artifacts and plan
 
-One final planner dispatch, after the approve, from the approved draft:
+One final planner dispatch after the approve:
 
 ```bash
 spectre new "<name>"   # in the worktree; exit 1 `already exists` on a resume: revise in place, never --force
 ```
 
-It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored, never
-staged):
+It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored):
 
-- **`proposal.md`** — `## Why` and `## What changes`.
-- **`design.md`** — `## Context`; `## Decisions`, each `### <the decision>`, its `**ID:**`
-  (kebab-case, assigned once) and one line: the choice and why; `## Verification`, naming how the
-  change is proven, each new or changed query's bound and index, and — for a change touching a
-  running service or stored state — a `### Live check` naming what to exercise; and `## Undrawn`
-  while it holds an item. An overturned decision gets a new entry naming the old ID, never an
-  edit.
-- **`tasks.md`** — written to superpowers:writing-plans quality (read from its file, on Claude Code
-  the newest `~/.claude/plugins/cache/*/superpowers/*/skills/writing-plans/SKILL.md`), in spectre's
-  shape: a column-0 `- [ ] <n>. <title>`, `<n>` a flat integer, its steps `  - [ ] **Step N: …**`
-  beneath. Each task carries, each on its own column-0 line, `**Files:**` (repo-relative,
-  backticked), `**Tests:**` (backticked, or `none`) and `**Commit:**` (the subject, its scope the module its files carry).
+- **`proposal.md`** — `## Why`, `## What changes`.
+- **`design.md`** — `## Context`; `## Decisions`, each `### <decision>` with its `**ID:**`
+  (kebab-case, assigned once) and one line: the choice and why; `## Verification` — how the change
+  is proven, each new or changed query's bound and index, a `### Live check` for a change touching a running
+  service or stored state; `## Undrawn` while it holds an item. An overturned decision gets a new
+  entry naming the old ID, never an edit.
+- **`tasks.md`** — superpowers:writing-plans quality (newest
+  `~/.claude/plugins/cache/*/superpowers/*/skills/writing-plans/SKILL.md`), spectre's shape: a
+  column-0 `- [ ] <n>. <title>`, `<n>` a flat integer, steps `  - [ ] **Step N: …**` beneath; each
+  task carries column-0 `**Files:**` (repo-relative, backticked), `**Tests:**` (backticked, or
+  `none`) and `**Commit:**` (subject, scope the module its files carry).
 
-**Keep the plan plain:** each decided behaviour is pinned by a named test; each task's verify step
-runs its own lint and tests; a change altering user-visible behaviour, a command, a flag, a file
-format or the pipeline plans a task naming `<project>/README.md`; a multi-repository plan sorts
-tasks under `## <repository>` headings.
+Each decided behaviour is pinned by a named test; each task's verify step runs its own lint and tests; a user-visible, command, flag, file-format or
+pipeline change plans a task naming `<project>/README.md`; a multi-repository plan sorts tasks
+under `## <repository>`.
 
 It runs `spectre validate "<name>"`, repairs every exit-1 finding (exit 2 stops the plan), and
-returns `PLAN-WRITTEN` — or `QUESTIONS` the moment writing surfaces an ambiguity **2. Design** would
-ask, written to the draft's `## Questions`; the parent relays it and a fresh final dispatch takes the
-answers. A dispatch returning a failure it could not clear is redispatched fresh once with that
-output; a second failure stops the run with both returns.
+returns `PLAN-WRITTEN` — or `QUESTIONS` the moment writing surfaces an ambiguity **2. Design**
+would ask, written to `## Questions`; the parent relays and a fresh final dispatch takes the
+answers. A failure is redispatched once; a second stops the run.
 
 ## 4. Plan check
 
@@ -168,41 +110,30 @@ output; a second failure stops the run with both returns.
 flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.superpowers/sdd/decision.json
 ```
 
-Its header is canonical for the call and its exits; `skills/flow/plan-check-prompt.md` is
-canonical for the checks and the decision. It writes `<sdd>/plan-check.md` and the decision —
-groups, panel slots and visual verification, no model: each dispatch's pair is picked by
-`flow-guard pair-judge` right before it runs. Exit 1 (the decision unusable twice — there is no
-made-up fallback) and exit 2 stop the run with its stderr. The report's last line decides:
+`skills/flow/plan-check-prompt.md` is canonical for the checks and the decision (groups, panel
+slots, visual verification, no model). Exit 1 and 2 stop the run with its stderr. The report's last
+line decides:
 
 - **`PLAN-CHECK-CLEAN`** — go on.
-- **`PLAN-CHECK-FINDINGS <n>`** — one fresh final planner, its prompt naming the report, triages:
-  it fixes in the artifacts each finding with one obvious fix; a finding whose fix would change a
-  `## Decisions` entry returns `QUESTIONS`, quoting it verbatim beside the options, relayed as a
-  round; each finding still standing goes into `design.md`'s `## Decisions` as `Accepted: <finding> —
-  <why>`, a contest naming the `path:line` it rests on. It re-runs `spectre validate` and returns
-  `PLAN-WRITTEN`.
-- **`PLAN-CHECK-NOT-RUN`** — say so on the `**Plan check:**` line and go on, never as clean.
+- **`PLAN-CHECK-FINDINGS <n>`** — one fresh final planner, its prompt naming the report, triages: it
+  fixes each finding with one obvious fix; a finding whose fix would change a `## Decisions` entry
+  returns `QUESTIONS` quoting it beside the options; each finding left standing goes into
+  `design.md`'s `## Decisions` as `Accepted: <finding> — <why>`, a contest naming the `path:line`
+  it rests on. It re-runs `spectre validate` and returns `PLAN-WRITTEN`.
+- **`PLAN-CHECK-NOT-RUN`** — say so on the `**Plan check:**` line, never as clean.
 
-**A changed `tasks.md` re-runs the check once**, whenever it changed after the check — triage or an
-operator's change: plain `flow-guard plan-check` runs again before the decision is recorded; its
-findings are not triaged again but reported on the `**Plan check:**` line.
-
-Record the decision, end the mark and print the handoff:
+**A `tasks.md` changed after the check re-runs it once**, before the decision is recorded; its
+findings are reported on the `**Plan check:**` line, not triaged again. An operator's plan change goes to `## Answers` for a fresh final planner, then one re-check and the handoff again.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.superpowers/sdd/decision.json
 flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```
 
-**A plan the operator wants changed** — a message before `/flow <name>` runs — is written verbatim
-to the draft's `## Answers` and taken by a fresh final planner as a `QUESTIONS` return is; then
-the check re-runs once (**A changed `tasks.md` re-runs the check once**) and print the handoff again.
-
 ## The `STARTED` handoff block
 
-**`/flow` has no gate question**: the run ends here, and the next `/flow <name>` implements on a
-fresh context. The block is the run's final message, whole; a conditional line prints only when
-its condition holds.
+`/flow` has no gate question: the run ends here and `/flow <name>` implements on a fresh context.
+The block is the run's final message, whole; a conditional line prints only when its condition holds.
 
 ````text
 ## Plan ready

@@ -20,37 +20,32 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    `mockups` whose stem is the screenshot's stem less a trailing `-darwin`, `-linux` or
    `-win32`, else less one further `-<project>` segment. A screenshot no frame matches is
    unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
-   The capture runs in its own process group under a 10-minute timeout; on timeout kill the whole
-   process group, so a hung browser is not left running. A non-zero capture exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
-   the stage as a defect — never a pass.
+   The capture runs in its own process group under a 10-minute timeout (kill the group on timeout). A
+   non-zero exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
+   the stage as a defect.
 4. **Inspect each screenshot beside its frame** — an independent check: the stage dispatches one
    fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
    verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
    (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
-   the two agent-baseline sentences, the report-tersely line, the `Role:` and `Key:` lines, every
-   screenshot path with its paired frame path, the worktree path, the merge base, the app URL,
-   the `<changeRoot>` path and this step's checklist. It reads each screenshot beside its frame (and any
-   unpaired screenshot) with multimodal vision, changes nothing, and replies with each view's verdict and
-   every defect as `screen | defect | expected vs actual`, which step 5 writes and routes. It checks
-   both visual fidelity and non-pixel requirements:
+   the two baseline sentences, the report-tersely line, the `Role:` and `Key:` lines, every
+   screenshot path with its paired frame path, the worktree, merge base, app URL, `<changeRoot>`
+   and this checklist. It reads each screenshot beside its frame (and any unpaired one) with
+   vision, changes nothing, and replies with each view's verdict and every defect as `screen |
+   defect | expected vs actual`:
    - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
      radii, shadows, icons, literal copy (typos included), and requested states (empty, populated,
      interactive).
-   - **No frame value without a model:** every displayed value must come from real model/store/API
-     data, never hardcoded.
-   - **Missing data is a defect:** an element absent because seeded/fixture data lacks it is fixed
-     by adding the data, never explained away as "seed difference".
+   - **No frame value without a model:** every displayed value comes from real data, never hardcoded.
+   - **Missing data is a defect:** an element absent because fixture data lacks it is fixed by adding the data.
    - **Decisions and Undrawn:** check departures against `design.md`'s `## Decisions` (declared
      decisions stand) and `## Undrawn` (undrawn states or copy are drawn first via
      `skills/flow/designer-brief.md`, never invented).
-   - **Motions:** for any animation, transition, or gesture added, changed, or removed, verify
-     start, intermediate, and settled states — no empty/flash frame, chrome and content change
-     together, removed motion shows no intermediate frame.
-   - **Wire-contract check:** when matched `ui paths` are web-layer files that draw nothing (DTOs,
-     converters, filters), verify the live API response shape and acceptance behaviour against
-     `proposal.md` and `design.md`.
-   - **Frozen verified frames:** a fix round must not regress a previously clean view; inspect
-     siblings/consumers of any shared component or style changed.
+   - **Motions:** for any animation, transition or gesture added, changed or removed, verify start,
+     intermediate and settled states — no empty/flash frame, chrome and content change together.
+   - **Wire-contract check:** when matched `ui paths` draw nothing (DTOs, converters, filters),
+     verify the live API response shape and acceptance behaviour against `proposal.md` and `design.md`.
+   - **Frozen verified frames:** a fix round must not regress a clean view; inspect consumers of any
+     shared component or style changed.
    - **Task-only captures:** temporary captures taken only to verify a task are deleted and
      committed before landing.
 5. **Fix concrete defects and re-verify.** From the verifier's reply, list every defect as `screen | defect | expected vs actual`
@@ -58,16 +53,15 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    or withdrawn item with its reason — the record the fix loop and the self-review bundle read.
    Route defects to a fixer (**The fix loop**, `skills/flow/verify.md`). Fix shared-source defects
    (styles, tokens, shared components, seed data) at their source, never by per-screen patches.
-   Re-capture affected screens and re-verify with a fresh verifier (step 4, the next `<k>`) until clean (the model decides when to change approach
-   or stop; no fixed round cap).
+   Re-capture affected screens and re-verify with a fresh verifier (step 4, the next `<k>`) until
+   clean; no fixed round cap.
 6. **Commit baselines and record verdict.** First commit any updated baselines to `regression
    checkout` (when declared; never auto-push to its main checkout) or the change branch with
    `--trailer "Flow-Key: flow.visual-verify"`. Then run `flow-guard visual-verdict <worktree> pass`
    at the resulting `HEAD` when every view is clean and every expected view captured (the step-3
-   list is non-empty and, when `mockups` is declared, every capture is paired), or `flow-guard visual-verdict <worktree> fail
-   <screen>...` when defects remain. A `fail` stands for its `HEAD`: `pass` at that same `HEAD` is
-   refused, and only a new commit — the fix, or the baselines and `visual-verification.md` entry
-   re-verification produced — lets the next verdict replace it.
+   list is non-empty and, when `mockups` is declared, every capture is paired), or `flow-guard
+   visual-verdict <worktree> fail <screen>...` when defects remain; after a `fail`, only a new
+   commit lets the next verdict replace it.
 7. **Stop the stack this stage started.** Stop any stack step 2 started; leave an operator-started
    stack alone.
 

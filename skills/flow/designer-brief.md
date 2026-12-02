@@ -6,11 +6,10 @@ Loaded by the session that dispatches a `designer` — the parent, when a planne
 Never by a planner.
 
 **The design repository** is the `design repo` row of `.flow/project.md`'s
-`## visual verification` table,
-`<clone path> <remote>`, read from the change's worktree, never the main checkout; a relative
-`<clone path>` resolves against that worktree's root. Before the
-dispatch, `git -C <clone> remote get-url origin` must equal `<remote>`; a mismatch is reported and
-the items are put to the operator as with no design repository (**UI and mockups**).
+`## visual verification` table (`skills/flow-contracts/project-configuration-visual.md`),
+`<clone path> <remote>`, read from the change's worktree; a relative `<clone path>` resolves
+against its root. Before the dispatch `git -C <clone> remote get-url origin` must equal `<remote>`;
+a mismatch is reported and the items go to the operator as with no design repository.
 
 **One `designer` dispatch draws every `## Undrawn` item**, in the same turn as the planner return
 that left them, unasked. Key `designer-<k>`, `<k>` counting from 1 per change, on the pair the pair
@@ -31,8 +30,8 @@ the operator's words verbatim. The designer:
    instructions say such a frame belongs to, each with the description its sibling frames carry,
    its copy in their voice (the simplest plausible copy where they give none, listed in its report
    — it never asks), and collects every drawn or changed frame on one review page named after the
-   change, rendered in full; it renders and reads each frame, fixes what the instructions' own
-   checks would flag, and checks every `#<frame id>` anchor resolves;
+   change; it renders and reads each frame, fixes what the instructions' own checks flag, and
+   checks every `#<frame id>` anchor resolves;
 5. commits, tags the commit `<change name>-designer-<k>` and pushes the branch and the tag —
    `flow-guard render-frames` resolves a frame at a tag only — and reports the review page's URL
    once with a `#<frame id>` anchor per drawn or changed frame (the only URL in the report), each
@@ -50,6 +49,6 @@ return. **Continue** stops the designer's server and lands the design branch. Un
 `## decisions: recommended` the review is not asked and the frames stand.
 
 **Landing the design branch is the approval's own step, unasked.** From the designer's worktree
-the parent pushes `HEAD:<default branch>` of the clone as a fast-forward — rebasing onto a fresher
-`origin/<default branch>` when refused — then runs `git -C <design clone> pull --ff-only`. The
-branch and its tags stay pushed. An unapproved branch is never landed.
+the parent pushes `HEAD:<default branch>` of the clone as a fast-forward (rebasing onto a fresher
+`origin/<default branch>` when refused), then `git -C <design clone> pull --ff-only`; branch and
+tags stay pushed. An unapproved branch is never landed.
