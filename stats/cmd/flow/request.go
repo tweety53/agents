@@ -23,6 +23,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/guard"
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/stages"
 )
@@ -251,7 +252,7 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 		return refuse("-commit %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), land that, and end again", commit, first)
 	}
 	if lintDeclared(wt, getenv) {
-		if green := lintGreenAt(wt); green != commit {
+		if green := land.LintGreen(nil, wt); green != commit {
 			return refuse("-commit %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint on it (step 4) and end again", commit, green, wt)
 		}
 	}
@@ -323,20 +324,6 @@ func scratchTracked(wt, commit string) (string, error) {
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(string(tracked)), "\n")
 	return first, nil
-}
-
-// lintGreenAt is the sha wt's `flow-lint-green` holds — the HEAD a green
-// lint list stamped (run-verify-list's THE LINT STAMP) — "" when absent.
-func lintGreenAt(wt string) string {
-	p, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green").Output()
-	if err != nil {
-		return ""
-	}
-	b, err := os.ReadFile(strings.TrimSpace(string(p)))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
 }
 
 // lintDeclared reports whether wt's .flow/project.md declares a `## lint`
