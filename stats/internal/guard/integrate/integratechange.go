@@ -53,7 +53,6 @@ type ic struct {
 	prArgs, subjects           []string
 
 	openStage, stopOutcome string
-	out                    string
 	rc                     int
 
 	wt, mb, repo, mains []string
@@ -365,7 +364,7 @@ func (c *ic) sibling(name string, args ...string) *exec.Cmd {
 }
 
 // run calls guard in process (core.Nested: its own guard run, its reasons
-// never the driver's): OUT its stdout, relayed; RC its exit code. Its
+// never the driver's): its stdout relayed, c.rc its exit code. Its
 // stderr goes straight through.
 func (c *ic) run(guard string, args ...string) {
 	env := c.env
@@ -413,11 +412,10 @@ func (c *ic) syncOntoBase(wt, baseRef, mergeBase string) (string, int) {
 	return onto, rc
 }
 
-// relay sets OUT to a sub-guard's stdout and prints it.
+// relay prints a sub-guard's stdout.
 func (c *ic) relay(out string) {
-	c.out = strings.TrimRight(out, "\n")
-	if c.out != "" {
-		fmt.Fprintln(c.stdout, c.out)
+	if out = strings.TrimRight(out, "\n"); out != "" {
+		fmt.Fprintln(c.stdout, out)
 	}
 }
 
