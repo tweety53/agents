@@ -1408,6 +1408,14 @@ type selfReviewRowDTO struct {
 	// CommitURL links a fixed finding's sha under commitBase; "" for a
 	// filed, declined or noted finding, or when the daemon has no commit base.
 	CommitURL string `json:"commitUrl"`
+	// Kind through Recurrence are an enriched finding's decision fields; absent on an older row.
+	Kind       string   `json:"kind,omitempty"`
+	Impact     string   `json:"impact,omitempty"`
+	Evidence   string   `json:"evidence,omitempty"`
+	RootCause  string   `json:"rootCause,omitempty"`
+	Proposal   string   `json:"proposal,omitempty"`
+	Files      []string `json:"files,omitempty"`
+	Recurrence int      `json:"recurrence,omitempty"`
 }
 
 func toSelfReviewDTOs(rows []store.SelfReviewFindingRow, commitBase string) []selfReviewRowDTO {
@@ -1429,6 +1437,13 @@ func toSelfReviewDTOs(rows []store.SelfReviewFindingRow, commitBase string) []se
 			Disposition:  r.Disposition,
 			Ref:          r.Ref,
 			BlastRadius:  r.BlastRadius,
+			Kind:         r.Kind,
+			Impact:       r.Impact,
+			Evidence:     r.Evidence,
+			RootCause:    r.RootCause,
+			Proposal:     r.Proposal,
+			Files:        r.Files,
+			Recurrence:   r.Recurrence,
 		}
 		if r.Disposition == "fixed" && commitBase != "" {
 			out[i].CommitURL = commitBase + "/" + r.Ref

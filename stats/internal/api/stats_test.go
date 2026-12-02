@@ -2406,6 +2406,22 @@ func TestSelfReviewPageEndpoint(t *testing.T) {
 	}
 }
 
+// TestSelfReviewPageCarriesEnrichedFields: an enriched finding's kind, impact, evidence, root cause,
+// proposal, files and recurrence reach the page's rows.
+func TestSelfReviewPageCarriesEnrichedFields(t *testing.T) {
+	t.Parallel()
+	row := store.SelfReviewFindingRow{ProjectKey: "p"}
+	row.SelfReviewFinding = records.SelfReviewFinding{ID: 1, Note: "title", Disposition: "suggested", Kind: "cut", Impact: "+2 rounds",
+		Evidence: "a.go:3", RootCause: "why", Proposal: "delete (S)", Files: []string{"a.go"}, Recurrence: 2}
+	ts := newStatsTestServer(t, &statsFake{selfReview: []store.SelfReviewFindingRow{row}})
+	_, body := doGetRaw(t, ts, "/api/v1/stats/self-review-findings?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&show=to-review&status=to-review")
+	for _, want := range []string{`"kind":"cut"`, `"impact":"+2 rounds"`, `"evidence":"a.go:3"`, `"rootCause":"why"`, `"proposal":"delete (S)"`, `"files":["a.go"]`, `"recurrence":2`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %s: %s", want, body)
+		}
+	}
+}
+
 // TestStatsDailyCostsKeysADayByItsStartInstant: a day's row carries the
 // instant its 24 hours start, not a UTC date, so the client's midnight decides the day.
 func TestStatsDailyCostsKeysADayByItsStartInstant(t *testing.T) {

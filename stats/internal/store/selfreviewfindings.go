@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/tweety53/agents/stats/internal/records"
@@ -13,7 +15,7 @@ import (
 // ErrSelfReviewFindingInvalid reports a RecordSelfReviewFinding whose
 // disposition is outside fixed/filed/declined/noted/suggested, whose ref does not fit its
 // disposition, whose change, angle or note is empty, whose blast radius
-// or is negative. The handler maps it
+// is negative, or an enriched finding missing a field. The handler maps it
 // to 400: a caller's mistake, never a store failure.
 var ErrSelfReviewFindingInvalid = errors.New("store: invalid self-review finding")
 
@@ -31,6 +33,11 @@ func validateSelfReviewFinding(f records.SelfReviewFinding) error {
 	if f.BlastRadius != nil && *f.BlastRadius < 0 {
 		return fmt.Errorf("%w: blast radius must be 0 or more, got %d", ErrSelfReviewFindingInvalid, *f.BlastRadius)
 	}
+	if f.Kind != "" {
+		if err := validateEnriched(f); err != nil {
+			return err
+		}
+	}
 	switch f.Disposition {
 	case "fixed":
 		if !records.SelfReviewSha.MatchString(f.Ref) {
@@ -44,7 +51,7 @@ func validateSelfReviewFinding(f records.SelfReviewFinding) error {
 		if f.Severity == "minor" {
 			return fmt.Errorf("%w: a minor finding is never suggested, only critical or important ones", ErrSelfReviewFindingInvalid)
 		}
-		if f.Ref != "" || strings.TrimSpace(f.Detail) == "" {
+		if f.Ref != "" || f.Kind == "" && strings.TrimSpace(f.Detail) == "" {
 			return fmt.Errorf("%w: suggested carries no ref and needs a detail, got ref %q", ErrSelfReviewFindingInvalid, f.Ref)
 		}
 	case "declined", "noted":
@@ -55,6 +62,33 @@ func validateSelfReviewFinding(f records.SelfReviewFinding) error {
 		return fmt.Errorf("%w: disposition must be fixed, filed, declined, noted or suggested, got %q", ErrSelfReviewFindingInvalid, f.Disposition)
 	}
 	return nil
+}
+
+// validateEnriched holds an enriched finding to the decision-ready shape: a suggestion of
+// critical or important severity, titled in at most 80 characters, with every field filled.
+func validateEnriched(f records.SelfReviewFinding) error {
+	switch {
+	case f.Kind != "fix" && f.Kind != "cut" && f.Kind != "simplify":
+		return fmt.Errorf("%w: kind must be fix, cut or simplify, got %q", ErrSelfReviewFindingInvalid, f.Kind)
+	case f.Disposition != "suggested" || f.Severity != "critical" && f.Severity != "important":
+		return fmt.Errorf("%w: an enriched finding is a critical or important suggestion, got %s %q", ErrSelfReviewFindingInvalid, f.Disposition, f.Severity)
+	case utf8.RuneCountInString(f.Note) > 80:
+		return fmt.Errorf("%w: the title is at most 80 characters", ErrSelfReviewFindingInvalid)
+	case strings.TrimSpace(f.Impact) == "" || strings.TrimSpace(f.Evidence) == "" || strings.TrimSpace(f.RootCause) == "" ||
+		strings.TrimSpace(f.Proposal) == "" || len(f.Files) == 0 || slices.Contains(f.Files, ""):
+		return fmt.Errorf("%w: an enriched finding needs impact, evidence, root cause, proposal and files", ErrSelfReviewFindingInvalid)
+	}
+	return nil
+}
+
+// srfEnrichedCols reads an enriched finding's fields from the row aliased f, and its recurrence:
+// the project's earlier findings naming one of its files.
+const srfEnrichedCols = `COALESCE(f.kind, ''), COALESCE(f.impact, ''), COALESCE(f.evidence, ''), COALESCE(f.root_cause, ''), COALESCE(f.proposal, ''), COALESCE(f.files, '{}'),
+	(SELECT count(*) FROM self_review_findings p WHERE p.project_key = f.project_key AND p.id < f.id AND p.files && f.files)`
+
+// srfEnrichedDest is where srfEnrichedCols scan to.
+func srfEnrichedDest(f *records.SelfReviewFinding) []any {
+	return []any{&f.Kind, &f.Impact, &f.Evidence, &f.RootCause, &f.Proposal, &f.Files, &f.Recurrence}
 }
 
 // RecordSelfReviewFinding validates and records one self-review finding,
@@ -69,14 +103,17 @@ func (s *Store) RecordSelfReviewFinding(ctx context.Context, projectKey string, 
 	}
 	out := in
 	if err := s.pool.QueryRow(ctx, `
-		INSERT INTO self_review_findings (project_key, change, angle, note, disposition, ref, blast_radius, severity, detail, review_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'suggested' THEN 'to-review' END)
+		INSERT INTO self_review_findings (project_key, change, angle, note, disposition, ref, blast_radius, severity, detail, review_status,
+		                                  kind, impact, evidence, root_cause, proposal, files)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'suggested' THEN 'to-review' END,
+		        $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (project_key, change, angle, disposition, (COALESCE(ref, '')), (md5(note)))
 		DO UPDATE SET blast_radius = COALESCE(self_review_findings.blast_radius, EXCLUDED.blast_radius),
 		              severity = COALESCE(self_review_findings.severity, EXCLUDED.severity),
 		              detail = COALESCE(self_review_findings.detail, EXCLUDED.detail)
 		RETURNING id, note, blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
 	`, projectKey, in.Change, in.Angle, in.Note, in.Disposition, nullIfEmpty(in.Ref), in.BlastRadius, nullIfEmpty(in.Severity), nullIfEmpty(in.Detail),
+		nullIfEmpty(in.Kind), nullIfEmpty(in.Impact), nullIfEmpty(in.Evidence), nullIfEmpty(in.RootCause), nullIfEmpty(in.Proposal), in.Files,
 	).Scan(&out.ID, &out.Note, &out.BlastRadius, &out.Severity, &out.Detail, &out.ReviewStatus, &out.RecordedAt); err != nil {
 		return records.SelfReviewFinding{}, fmt.Errorf("store: record self-review finding for %s/%s: %w", projectKey, in.Change, err)
 	}
@@ -87,8 +124,8 @@ func (s *Store) RecordSelfReviewFinding(ctx context.Context, projectKey string, 
 // order they were recorded.
 func (s *Store) ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
-		FROM self_review_findings
+		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, `+srfEnrichedCols+`
+		FROM self_review_findings f
 		WHERE project_key = $1 AND change = $2
 		ORDER BY id
 	`, projectKey, change)
@@ -100,7 +137,7 @@ func (s *Store) ListSelfReviewFindings(ctx context.Context, projectKey, change s
 	out := []records.SelfReviewFinding{}
 	for rows.Next() {
 		var f records.SelfReviewFinding
-		if err := rows.Scan(&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt); err != nil {
+		if err := rows.Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...); err != nil {
 			return nil, fmt.Errorf("store: list self-review findings for %s/%s: scan: %w", projectKey, change, err)
 		}
 		out = append(out, f)
@@ -214,8 +251,8 @@ func (s *Store) SelfReviewFindingsPage(ctx context.Context, period Period, proje
 		return out, fmt.Errorf("store: count self-review findings: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT project_key, id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, COALESCE(review_reason, ''), COALESCE(theme, ''), COALESCE(effort, '')
-		FROM self_review_findings
+		SELECT project_key, id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, COALESCE(review_reason, ''), COALESCE(theme, ''), COALESCE(effort, ''), `+srfEnrichedCols+`
+		FROM self_review_findings f
 		WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::text IS NULL OR project_key = $3)
 		  AND disposition = $4 AND ($5 = '' OR review_status = $5)
 		ORDER BY recorded_at DESC, id DESC
@@ -228,7 +265,7 @@ func (s *Store) SelfReviewFindingsPage(ctx context.Context, period Period, proje
 	out.Rows = []SelfReviewFindingRow{}
 	for rows.Next() {
 		var r SelfReviewFindingRow
-		if err := rows.Scan(&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt, &r.Reason, &r.Theme, &r.Effort); err != nil {
+		if err := rows.Scan(append([]any{&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt, &r.Reason, &r.Theme, &r.Effort}, srfEnrichedDest(&r.SelfReviewFinding)...)...); err != nil {
 			return out, fmt.Errorf("store: self-review findings page: scan: %w", err)
 		}
 		out.Rows = append(out.Rows, r)
@@ -245,10 +282,10 @@ var ErrSelfReviewFindingNotFound = errors.New("store: no such self-review findin
 func (s *Store) GetSelfReviewFinding(ctx context.Context, _ string, id int64) (records.SelfReviewFinding, error) {
 	var f records.SelfReviewFinding
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
-		FROM self_review_findings
+		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, `+srfEnrichedCols+`
+		FROM self_review_findings f
 		WHERE id = $1
-	`, id).Scan(&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt)
+	`, id).Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return records.SelfReviewFinding{}, fmt.Errorf("%w: %d", ErrSelfReviewFindingNotFound, id)
 	}

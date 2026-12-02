@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -499,6 +500,47 @@ func TestSimilarSelfReviewFindings(t *testing.T) {
 	}{{"", 5}, {"x", 0}, {"x", 51}} {
 		if _, err := st.SimilarSelfReviewFindings(ctx, projectKey, c.q, c.n); !errors.Is(err, store.ErrSelfReviewFindingInvalid) {
 			t.Fatalf("%q n=%d: err = %v, want ErrSelfReviewFindingInvalid", c.q, c.n, err)
+		}
+	}
+}
+
+// TestEnrichedSelfReviewFinding: an enriched finding (kind, impact, evidence, root cause, proposal,
+// files) is filed as a suggestion to review and reads back whole by id and on the page, its
+// recurrence counting the project's earlier findings naming one of its files; a minor one, one
+// missing a field, or one titled past 80 characters is invalid.
+func TestEnrichedSelfReviewFinding(t *testing.T) {
+	t.Parallel()
+	st, _, projectKey := newHazardStore(t)
+	ctx := context.Background()
+	enriched := func(title string, files ...string) records.SelfReviewFinding {
+		return records.SelfReviewFinding{Change: "kan-1", Angle: "cut", Note: title, Disposition: "suggested", Severity: "important",
+			Kind: "cut", Impact: "+2 fix rounds", Evidence: "a.go:3", RootCause: "why", Proposal: "delete it (S)", Files: files}
+	}
+	if _, err := st.RecordSelfReviewFinding(ctx, projectKey, enriched("first", "a.go")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.RecordSelfReviewFinding(ctx, projectKey, enriched("second", "b.go", "a.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := st.GetSelfReviewFinding(ctx, projectKey, got.ID)
+	if err != nil || read.Kind != "cut" || read.Impact != "+2 fix rounds" || read.Evidence != "a.go:3" || read.RootCause != "why" ||
+		read.Proposal != "delete it (S)" || !slices.Equal(read.Files, []string{"b.go", "a.go"}) || read.Recurrence != 1 || read.ReviewStatus != "to-review" {
+		t.Fatalf("read = %+v, err %v; want every enriched field, recurrence 1, to-review", read, err)
+	}
+	page, err := st.SelfReviewFindingsPage(ctx, store.Period{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, nil, "to-review", "to-review", 10, 0)
+	if err != nil || len(page.Rows) != 2 || page.Rows[0].Note != "second" || page.Rows[0].Recurrence != 1 || page.Rows[1].Recurrence != 0 || page.Rows[0].Kind != "cut" {
+		t.Fatalf("page = %+v, err %v; want both rows, newest first with recurrence 1 then 0", page.Rows, err)
+	}
+	minor := enriched("minor", "c.go")
+	minor.Severity = "minor"
+	noFiles := enriched("no files")
+	long := enriched(strings.Repeat("x", 81), "c.go")
+	badKind := enriched("bad kind", "c.go")
+	badKind.Kind = "rewrite"
+	for _, f := range []records.SelfReviewFinding{minor, noFiles, long, badKind} {
+		if _, err := st.RecordSelfReviewFinding(ctx, projectKey, f); !errors.Is(err, store.ErrSelfReviewFindingInvalid) {
+			t.Errorf("%q: err = %v, want ErrSelfReviewFindingInvalid", f.Note, err)
 		}
 	}
 }

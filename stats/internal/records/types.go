@@ -494,6 +494,16 @@ type SelfReviewFinding struct {
 	// ReviewStatus is to-review, approved or declined on a suggested finding, empty on every other.
 	ReviewStatus string    `json:"reviewStatus,omitempty"`
 	RecordedAt   time.Time `json:"recordedAt"`
+	// Kind is fix, cut or simplify on an enriched finding (Note is its title), empty on an older row.
+	// An enriched finding carries every one of Impact through Files.
+	Kind      string   `json:"kind,omitempty"`
+	Impact    string   `json:"impact,omitempty"`
+	Evidence  string   `json:"evidence,omitempty"`
+	RootCause string   `json:"rootCause,omitempty"`
+	Proposal  string   `json:"proposal,omitempty"`
+	Files     []string `json:"files,omitempty"`
+	// Recurrence is derived on read: how many earlier findings of the project name one of Files.
+	Recurrence int `json:"recurrence,omitempty"`
 }
 
 // Hazard is a proactive, per-project warning a dispatch bundle carries
