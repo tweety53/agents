@@ -840,13 +840,6 @@ var removedHooks = []string{"enforce-agent-baseline", "enforce-loop-dispatch", "
 
 var hookChecks = func() []hookCheck {
 	return []hookCheck{
-		{identifier: "flow-guard sync-base-behind", label: "sync-base-behind-permission",
-			warning: []string{
-				"  ⚠ The base-sync permission is not allowed, so the auto-mode classifier can stall /flow at",
-				"    implementation start. Add this to \"permissions.allow\" in {settings}:"},
-			snippet: `
-    "Bash(flow-guard sync-base-behind *)"`,
-			permission: "Bash(flow-guard sync-base-behind *)"},
 		{identifier: "dispatch-tracker", label: "dispatch-tracker",
 			warning: []string{
 				"  ⚠ The dispatch-tracker hook is installed but NOT registered, so nothing yet enforces",

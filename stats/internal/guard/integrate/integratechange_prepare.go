@@ -98,7 +98,7 @@ func (c *ic) prepare() error {
 	}
 
 	run1 := false
-	bm := make([]gitops.Preflight, len(c.wt)) // each RUN1 worktree's preflight, its base-moved answer included
+	ahead := make([]bool, len(c.wt)) // each RUN1 worktree
 	for i := range c.wt {
 		if !core.IsDir(c.wt[i]) {
 			return c.stopAs("worktree-missing", "preflight", c.wt[i]+" is not on disk — report it and ask the operator")
@@ -108,11 +108,11 @@ func (c *ic) prepare() error {
 		}
 		c.bases[i] = c.base
 		p, rc := gitops.FinishPreflight(core.QuietReasons(c.env), c.wt[i], "origin/"+c.base, c.mb[i], c.stderr)
-		c.relay(strings.TrimSpace(p.Line + "\n" + p.MovedLine))
+		c.relay(p.Line)
 		switch {
 		case rc == 0 && p.Kind == "RUN1":
 			run1 = true
-			bm[i] = p
+			ahead[i] = true
 		case rc == 0 && p.Kind == "RUN2":
 		default:
 			return c.stopAs("verdict-needs-operator", "preflight", "relay the verdict and its hand-verification procedure, then ask the operator")
@@ -186,27 +186,21 @@ func (c *ic) prepare() error {
 	if ask {
 		return c.stop("unfinished-work", "follow **Finish it — never a prompt** (skills/flow/verify.md): finish the unfinished work, asking nothing, then re-run prepare")
 	}
-	var moved []int
 	for i := range c.wt {
-		switch bm[i].Moved {
-		case "": // a RUN2 worktree, already landed: nothing to sync
+		if !ahead[i] { // a RUN2 worktree, already landed: nothing to sync
 			continue
-		case "CLEAR":
-			c.rb[i] = bm[i].MergeBase
-		case "MOVED":
-			moved = append(moved, i)
-		default:
-			return c.stop("base-moved", "report the verdict and ask the operator")
 		}
-	}
-	for _, i := range moved {
-		onto, rc := c.syncOntoBase(c.wt[i], c.bases[i], c.mb[i])
+		onto, rc := c.rebaseOntoBase(c.wt[i], c.bases[i])
 		switch rc {
 		case 0:
 		case 1:
-			return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), run 'flow-guard sync-onto-base --resume', the whole ## lint and ## test lists, then re-run prepare")
+			return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), finish it with git rebase --continue, run the whole ## lint and ## test lists, then re-run prepare")
 		default:
-			return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output and ask the operator", rc))
+			return c.stopAs("sync-failed", "sync", "git rebase origin/"+c.bases[i]+" did not start in "+c.wt[i]+" — report its output and ask the operator")
+		}
+		if onto == "" {
+			c.rb[i], _ = c.git("-C", c.wt[i], "merge-base", "HEAD", "origin/"+c.bases[i])
+			continue
 		}
 		c.rb[i] = onto
 		if err := c.rebaseLint(c.wt[i], ""); err != nil {

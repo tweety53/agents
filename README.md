@@ -251,7 +251,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `docs/` | Project configuration authoring |
-| `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 

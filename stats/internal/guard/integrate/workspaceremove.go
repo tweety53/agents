@@ -29,12 +29,6 @@ import (
 // Then, in order:
 //   - every process whose working directory lies inside the worktree is
 //     stopped (`STOPPED:` lines, flow-guard stop-worktree-processes);
-//   - <main>'s `## workspace isolation` `remove` row runs with
-//     <id> = the workspace id of <change> (integrate-change cleanup's
-//     removeWorkspace: `WORKSPACE-REMOVED:`, `WORKSPACE-REMOVE-FAILED:`, or a
-//     `WORKSPACE: … skipped` line when no row is declared). Only the
-//     per-change resource the row names is touched — never the dev
-//     workspace's flowd, flow-postgres or default `flow` database;
 //   - `git worktree remove` WITHOUT --force, then `worktree prune`;
 //   - `git branch -D <change>` when the branch exists;
 //   - `git push origin --delete <change>` only when origin carries it.
@@ -119,10 +113,6 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 	failed := false
 	if live {
 		gitops.StopProcesses(env, []string{wt}, stdout)
-	}
-	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "workspace-remove", childEnv: core.ChildEnv(env)}
-	if _, f := c.removeWorkspace(repo, gitops.WorkspaceID(branch)); f {
-		failed = true
 	}
 	switch {
 	case live:

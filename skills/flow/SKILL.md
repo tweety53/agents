@@ -21,9 +21,8 @@ never with `cat`, whose output cap truncates it.
 resuming run, or fix instructions at `IN_PROGRESS`; report anything else rather than ignoring it.
 
 **One exception: `--base <branch>` on a creating run** names the branch the change is cut from and
-lands on, in place of the one `origin/HEAD` points at. Kickoff records it on the change's branch in
-every repository (`flow-guard kickoff-worktree <project> <name> <base>`, and
-`flow-guard kickoff-worktree --from <this change's worktree>` for every worktree added after kickoff), first creating it from that repository's default branch where its origin lacks it, and `flow-guard resolve-base-branch` reads
+lands on, in place of the one `origin/HEAD` points at. Kickoff records it on the change's branch
+(`flow-guard kickoff-worktree <project> <name> <base>`), first creating it from the default branch where origin lacks it, and `flow-guard resolve-base-branch` reads
 it back for every later phase, so it is never passed again.
 A recorded base gone from origin — merged and deleted — is refused by name by `flow-guard resolve-base-branch`: re-point every worktree of the change at the branch that absorbed it with the three commands land's `STOP: base-mismatch` answer names (`skills/flow/land.md`), then re-run.
 

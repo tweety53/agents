@@ -34,9 +34,6 @@ type Env struct {
 	// wall time in (records.HookRunsPath); flow-guard's main sets it, so a
 	// test's zero Env writes nothing.
 	HookRuns string
-	// SurvivorsExpire, when non-nil, replaces the survivors bound's timer:
-	// the bound fires when it receives, so a test decides when (or never).
-	SurvivorsExpire <-chan time.Time
 	// Findings returns `flow record findings -change <name>`'s JSON; nil
 	// means exec the `flow` CLI on PATH, as the bash guard does.
 	Findings func(change string) ([]byte, error)

@@ -2,17 +2,12 @@ package gitops
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -142,24 +137,13 @@ func cut(s string, n int) string {
 	return s
 }
 
-// flow-guard kickoff-worktree [--from <worktree>] <project> <name> [<base>] — /flow's kickoff
+// flow-guard kickoff-worktree <project> <name> [<base>] — /flow's kickoff
 // worktree step (skills/flow/plan.md **1. Kickoff**), in order, in one call.
 //
 // <base> names the branch the change is cut from and lands on instead of origin/HEAD's; an
-// origin/<base> this origin lacks is first pushed from its default branch (one stderr line), so
-// every repository of the change records the same base, written as
-// `branch.spectre/<name>.flowBase` for resolve-base-branch. A name failing resolve-base-branch's
-// validation is exit 2.
-//
-// --from <worktree> names one of the change's existing worktrees, for a worktree added after
-// kickoff: with no <base> the base is that worktree's recorded flowBase (none: the default
-// branch, no flowBase written), and the state record is found through it. When
-// `<worktree>/spectre/changes/<name>/` exists, the new repository's `spectre/peers` name is
-// resolved before anything is cut (undeclared or unreadable: exit 2, nothing added), and after
-// step 4 `link.md` there gets a `## Merge order` naming every repository the state record holds,
-// in `spectre/peers` order: a new file lists `.` first, then the names, an existing section gets each
-// missing name appended, numbered, nothing reordered; a file with no such section is left alone.
-// It is never committed.
+// origin/<base> this origin lacks is first pushed from its default branch (one stderr line), and
+// it is written as `branch.spectre/<name>.flowBase` for resolve-base-branch. A name failing
+// resolve-base-branch's validation is exit 2.
 //
 //  0. `flow` must be on PATH: a worktree step 2 could not persist is never created.
 //  2. `git fetch origin`; `git worktree add <project>-worktrees/<name>` on spectre/<name>,
@@ -170,8 +154,7 @@ func cut(s string, n int) string {
 //  3. `## worktree setup`'s fenced lines run in order from the worktree root (KickoffSetup).
 //  4. `git -C <worktree> push -u origin spectre/<name>`.
 //
-// stdout on success: `worktree: <path>`, `merge-base: <sha>`, then `merge-order: <link.md>`
-// when that file changed. Exit 0 done; 1 a step stopped the run (its output relayed; the worktree
+// stdout on success: `worktree: <path>`, `merge-base: <sha>`. Exit 0 done; 1 a step stopped the run (its output relayed; the worktree
 // already persisted when step 2 got that far); 2 usage, no `flow`, no resolvable default branch,
 // project-get cannot answer, or an unresolvable path.
 func init() {
@@ -215,18 +198,7 @@ func Fenced(body string) []string {
 
 func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int {
 	const self = "kickoff-worktree"
-	const usage = "usage: flow-guard kickoff-worktree [--from <worktree>] <project> <name> [<base>]\n"
-	// --from names this change's existing worktree: the base defaults to the
-	// flowBase it records, and the state record is found through it.
-	from := ""
-	if len(args) > 0 && args[0] == "--from" {
-		if len(args) < 2 || args[1] == "" {
-			fmt.Fprint(stderr, usage)
-			core.Reason(env, "usage")
-			return 2
-		}
-		from, args = core.Abs(env, args[1]), args[2:]
-	}
+	const usage = "usage: flow-guard kickoff-worktree <project> <name> [<base>]\n"
 	if len(args) < 2 || len(args) > 3 || args[0] == "" || args[1] == "" || (len(args) == 3 && args[2] == "") {
 		fmt.Fprint(stderr, usage)
 		core.Reason(env, "usage")
@@ -245,26 +217,6 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		core.Reason(env, "git-unresolved")
 		return 2
 	}
-	if base == "" && from != "" {
-		// Outside a repository `config --get` still reads the global config
-		// and exits 1, so the worktree is checked first.
-		if rc, _ := core.RunCombined(env, "", git, "-C", from, "rev-parse", "--git-dir"); rc != 0 {
-			fmt.Fprintf(stderr, "%s: --from %s is not a git worktree — cannot read its base, so none is added\n", self, from)
-			core.Reason(env, "from-not-a-worktree")
-			return 2
-		}
-		// Exit 1 is no flowBase: the default branch, as without --from; any
-		// other failure cannot answer the base.
-		switch rc, out := core.RunCombined(env, "", git, "-C", from, "config", "--get", "branch.spectre/"+name+".flowBase"); rc {
-		case 0:
-			base = strings.TrimSpace(out)
-		case 1:
-		default:
-			fmt.Fprint(stderr, out)
-			core.Reason(env, "base-branch-unresolved")
-			return 2
-		}
-	}
 	if base != "" {
 		for i := 0; i < len(base); i++ {
 			if !rbbNameByte(base[i], i > 0) {
@@ -272,20 +224,6 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 				core.Reason(env, "base-branch-name-is-invalid")
 				return 2
 			}
-		}
-	}
-	// sr15 (kan-1017): with --from and the change's directory in that
-	// worktree, the new repository's name in its spectre/peers is resolved
-	// before anything is cut — a repository the file does not declare stops
-	// here, nothing added or recorded.
-	link, peerName := "", ""
-	if from != "" && core.IsDir(filepath.Join(from, "spectre/changes", name)) {
-		link = filepath.Join(from, "spectre/changes", name, "link.md")
-		var msg string
-		if peerName, msg = kwPeerName(env, git, from, project); msg != "" {
-			fmt.Fprintf(stderr, "%s: %s — cannot write %s's merge order, so no worktree is added\n", self, msg, link)
-			core.Reason(env, "peer-name-unresolved")
-			return 2
 		}
 	}
 	// Before step 1: a worktree step 2 could not persist is never created.
@@ -372,11 +310,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return relay("head-unresolved", 1, out)
 	}
 	mergeBase := strings.TrimSpace(out)
-	stateDir := project
-	if from != "" {
-		stateDir = from
-	}
-	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", stateDir, name, wt, mergeBase); rc != 0 {
+	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", project, name, wt, mergeBase); rc != 0 {
 		return relay("state-add-worktree-failed", 1, out)
 	}
 	// Recorded on the branch, so resolve-base-branch and every guard it
@@ -403,162 +337,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return relay("push-failed", 1, out)
 	}
 	fmt.Fprintf(stdout, "worktree: %s\nmerge-base: %s\n", wt, mergeBase)
-	if link != "" {
-		// Every repository the state record holds is listed, not only the
-		// one added now: a worktree added before the change directory
-		// existed would otherwise be left out of the merge order.
-		names := kwRecordedPeers(env, git, flow, from, name)
-		if !slices.Contains(names, peerName) {
-			names = append(names, peerName)
-		}
-		changed := false
-		for _, n := range names {
-			wrote, err := kwMergeOrder(link, n)
-			if err != nil {
-				fmt.Fprintf(stderr, "%s: cannot write %s: %v\n", self, link, err)
-				core.Reason(env, "cannot-write")
-				return 1
-			}
-			changed = changed || wrote
-		}
-		if changed {
-			fmt.Fprintf(stdout, "merge-order: %s\n", link)
-		}
-	}
 	return 0
-}
-
-// kwRecordedPeers is the spectre/peers name of every worktree from's state
-// record holds for name, in spectre/peers order; from's own repository and a
-// worktree no peer names are skipped. A record that cannot be read yields
-// none.
-func kwRecordedPeers(env core.Env, git, flow, from, name string) []string {
-	// stdout alone: a fallback warning on stderr is not part of the record.
-	get := exec.Command(flow, "state", "get", "-C", from, name)
-	get.Dir = env.Dir
-	out, err := get.Output()
-	if err != nil {
-		return nil
-	}
-	var rec struct {
-		Worktrees map[string]json.RawMessage `json:"worktrees"`
-	}
-	if json.Unmarshal(out, &rec) != nil {
-		return nil
-	}
-	peers, own, msg := kwPeers(env, git, from)
-	if msg != "" {
-		return nil
-	}
-	held := map[string]bool{}
-	for wt := range rec.Worktrees {
-		rc, out := core.RunCombined(env, "", git, "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if rc != 0 {
-			continue
-		}
-		if m := kwReal(filepath.Dir(strings.TrimSpace(out))); m != own {
-			held[m] = true
-		}
-	}
-	var names []string
-	for _, p := range peers {
-		if held[p[1]] {
-			names = append(names, p[0])
-		}
-	}
-	return names
-}
-
-// kwReal is p with symlinks resolved, or cleaned when it cannot be.
-func kwReal(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return filepath.Clean(p)
-}
-
-// kwPeers is from's spectre/peers as {name, resolved path} pairs in file
-// order, and from's own main checkout, resolved. A non-empty message is why
-// they cannot be read.
-func kwPeers(env core.Env, git, from string) ([][2]string, string, string) {
-	body, err := os.ReadFile(filepath.Join(from, "spectre/peers"))
-	if err != nil {
-		return nil, "", "cannot read " + filepath.Join(from, "spectre/peers")
-	}
-	rc, out := core.RunCombined(env, "", git, "-C", from, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if rc != 0 {
-		return nil, "", "cannot resolve " + from + "'s main checkout"
-	}
-	main := filepath.Dir(strings.TrimSpace(out))
-	var peers [][2]string
-	for _, line := range strings.Split(string(body), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 2 {
-			continue
-		}
-		p := f[1]
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(main, p)
-		}
-		peers = append(peers, [2]string{f[0], kwReal(p)})
-	}
-	return peers, kwReal(main), ""
-}
-
-// kwPeerName is project's name in from's spectre/peers: one `<name> <path>`
-// line per peer, the path relative to from's main checkout. A non-empty
-// message is why it cannot be named.
-func kwPeerName(env core.Env, git, from, project string) (string, string) {
-	peers, _, msg := kwPeers(env, git, from)
-	if msg != "" {
-		return "", msg
-	}
-	want := kwReal(project)
-	for _, p := range peers {
-		if p[1] == want {
-			return p[0], ""
-		}
-	}
-	return "", filepath.Join(from, "spectre/peers") + " declares no entry for " + project
-}
-
-// kwMergeOrder writes link with `## Merge order` naming `.` then peer, or
-// appends peer as the next numbered entry of an existing section that lacks
-// it; a file holding no such section is left alone. wrote is whether the
-// file changed.
-func kwMergeOrder(link, peer string) (bool, error) {
-	entry := "`" + peer + "`"
-	body, err := os.ReadFile(link)
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, os.WriteFile(link, []byte("## Merge order\n\n1. `.`\n2. "+entry+"\n"), 0o644)
-	}
-	if err != nil {
-		return false, err
-	}
-	lines := strings.Split(string(body), "\n")
-	in, last, n := false, -1, 0
-	for i, l := range lines {
-		if strings.HasPrefix(l, "## ") {
-			if in {
-				break
-			}
-			in = strings.TrimSpace(l) == "## Merge order"
-			continue
-		}
-		if num, rest, ok := strings.Cut(l, ". "); in && ok {
-			if v, err := strconv.Atoi(num); err == nil {
-				if strings.TrimSpace(rest) == entry {
-					return false, nil
-				}
-				last, n = i, v
-			}
-		}
-	}
-	if last < 0 {
-		return false, nil
-	}
-	lines = slices.Insert(lines, last+1, fmt.Sprintf("%d. %s", n+1, entry))
-	return true, os.WriteFile(link, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
 // KickoffSetup runs wt's `## worktree setup` fenced lines, in order, from wt:
@@ -619,159 +398,12 @@ func twDropCopyBranch(env core.Env, wt, cp string) error {
 	return err
 }
 
-// The helpers run 2's worktree cleanup (remove-change-worktrees), the
-// workspace guards and prepare-workspace share: the bound on a
-// project-supplied command, the workspace id, and the change's worktrees.
-
-const (
-	// ccDefaultTimeout is the bound on the project's `## stop` command under
-	// **Worktree cleanup** (`skills/flow/land.md`).
-	//
-	// ccDefaultGrace is the grace between the SIGTERM and the SIGKILL
-	// ccRunSurvivors sends, spent AFTER the bound has fired: two seconds is
-	// enough for a client that closes a socket on SIGTERM.
-	ccDefaultTimeout = 60 * time.Second
-	ccDefaultGrace   = 2 * time.Second
-)
-
-// CleanupHeading is the `## workspace isolation` heading rule, written once.
-var (
-	ccUnknownToken = regexp.MustCompile(`<[A-Za-z0-9_:.-]+>`)
-	CleanupHeading = regexp.MustCompile(`^##[ \t\n\v\f\r]+workspace isolation[ \t\n\v\f\r]*$`)
-	ccAnyHeading   = regexp.MustCompile(`^#+[ \t\n\v\f\r]`)
-)
-
-// WorkspaceID is the derivation skills/flow-contracts/workspace.md
-// carries as a runnable block, which is canonical: ASCII-lowercase, every
-// byte outside [a-z0-9] to `-`, drop trailing segments while longer than 12
-// and a `-` remains, cut to 12, strip every trailing `-`, then `-` and the
-// first four hex digits of the SHA-256 of the original name.
-//
-// Derived from the change name exactly as workspace.md derives it,
-// and from nothing else. This is a second implementation of that block; the
-// bash copy DID drift, in the three ways the three paragraphs below each
-// name.
-//
-// THE NORMALISATION RUNS FIRST, and the order is the whole of step 2 and step
-// 3 being separate steps. From there on the string is pure ASCII, so its
-// length and its first 12 bytes count the same thing in every locale — a
-// C-locale shell counts bytes and a UTF-8 one counts characters, and on an
-// ASCII string those are one number. Normalising LAST, as "truncate then
-// clean up" would have it, leaves that arithmetic running over the raw name
-// where the two disagree, and makes `.` and `_` opaque characters inside a
-// segment rather than the segment boundaries they are: `KAN-99-Fix.Thing`
-// keeps `kan-99-fix` under this order and `kan-99` under the other.
-//
-// THE CASE FOLD IS A-Z ONLY (ASCIILower), which is the whole of that step's
-// locale independence. The bash needed `LC_ALL=C` on both `tr` calls, since
-// without it `tr` consults the ambient locale's case table and does — the
-// canonical file records `İstanbul-test` yielding two different prefixes from
-// one script on one machine — and explicit `A-Z`/`a-z` ranges rather than
-// `[:upper:]`/`[:lower:]`, a character class being exactly the construct that
-// starts meaning something else in another locale. The digest is still taken
-// over the ORIGINAL name's bytes, with no trailing newline, so normalizing
-// can never merge two distinct names into one id.
-//
-// EVERY trailing `-` is removed, not one. Stripping a single one is
-// indistinguishable from this on every name whose normalised prefix ends in
-// exactly one separator — and differs on the first one that ends in two,
-// `Trailing.__` deriving `trailing---…` instead of `trailing-…`. The digest
-// comes from the repository's one sha256 helper (sha256.go).
-func WorkspaceID(name string) string {
-	b := []byte(core.ASCIILower(name))
-	for i, c := range b {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			b[i] = '-'
-		}
+// WorkspaceAbs is p resolved against the working directory. The empty path names nothing.
+func WorkspaceAbs(env core.Env, p string) string {
+	if p == "" || strings.HasPrefix(p, "/") {
+		return p
 	}
-	prefix := string(b)
-	for len(prefix) > 12 && strings.Contains(prefix, "-") {
-		prefix = prefix[:strings.LastIndex(prefix, "-")]
-	}
-	prefix = strings.TrimRight(prefix[:min(12, len(prefix))], "-")
-	return prefix + "-" + core.Sha256Hex(name)[:4]
-}
-
-// ccRunSurvivors runs a project-supplied command: `bash -o pipefail -c <cmd>`
-// from dir, stdin /dev/null, stdout into an unlinked-after-read scratch file
-// under TMPDIR, stderr inherited, in a process group of its own. On the bound,
-// SIGTERM to the group, the grace, then SIGKILL to the group. started is false
-// only when the scratch file could not be created.
-//
-// NO `timeout(1)`: it is absent from stock macOS. THE KILL GOES TO THE PROCESS
-// GROUP, not to the one pid, since `bash -c` forks for a pipeline; it reaches
-// nothing that left the group (a `docker exec` runs in another PID namespace),
-// but this function still returns, because Wait names the direct child alone
-// and WaitDelay stops it waiting on a stderr pipe an escaped descendant holds.
-// `-o pipefail` makes a failing earlier stage of a pipeline visible.
-func ccRunSurvivors(env core.Env, repo, cmdText string, timeout, grace time.Duration, stderr io.Writer) (out []byte, rc int, timedOut, started bool) {
-	tmpdir := env.Getenv("TMPDIR")
-	if tmpdir == "" {
-		tmpdir = "/tmp"
-	}
-	// The scratch file the command's stdout is captured in, removed on every
-	// return. It lives under TMPDIR and NEVER inside the worktree. An in-memory capture
-	// through a pipe cannot be used here, though — reading it to EOF blocks
-	// until every holder of the write end exits, which is precisely the wait
-	// that has to be bounded.
-	scratch, err := os.CreateTemp(tmpdir, "flow-survivors.*")
-	if err != nil {
-		return nil, 0, false, false
-	}
-	defer os.Remove(scratch.Name())
-	defer scratch.Close()
-
-	bash := "bash"
-	if p, ok := core.LookPath(env, "bash"); ok {
-		bash = p
-	}
-	cmd := exec.Command(bash, "-o", "pipefail", "-c", cmdText)
-	cmd.Args[0] = "bash" // $0 as the bash guard's `bash -c` gave it, in the command's own messages
-	cmd.Dir = repo
-	// stdin is /dev/null (a nil cmd.Stdin) because this guard is
-	// non-interactive: a client that prompts for a password fails immediately
-	// instead of waiting on a terminal nobody is watching. That is a NARROWER
-	// guarantee than the bound and not a substitute for it. stderr is
-	// deliberately NOT swallowed: the command's own message is the only thing
-	// that says why it failed.
-	cmd.Stdout, cmd.Stderr = scratch, stderr
-	// A non-file stderr is a pipe Go drains; a descendant that escaped the
-	// group still holds it, so Wait stops waiting for it after the grace.
-	cmd.WaitDelay = grace
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		// The bash subshell's exec failing: exit 127, its message on stderr.
-		fmt.Fprintf(stderr, "flow-guard: %v\n", err)
-		return nil, 127, false, true
-	}
-	pid := cmd.Process.Pid
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
-
-	expire := env.SurvivorsExpire
-	if expire == nil {
-		bound := time.NewTimer(timeout)
-		defer bound.Stop()
-		expire = bound.C
-	}
-	select {
-	case <-done:
-	case <-expire:
-		timedOut = true
-		if syscall.Kill(-pid, syscall.SIGTERM) != nil {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-		}
-		select {
-		case <-done:
-		case <-time.After(grace):
-		}
-		if syscall.Kill(-pid, syscall.SIGKILL) != nil {
-			_ = cmd.Process.Kill()
-		}
-		<-done
-	}
-	out, _ = os.ReadFile(scratch.Name())
-	return out, core.WaitExitCode(cmd.ProcessState), timedOut, true
+	return env.Dir + "/" + p
 }
 
 // changeWorktrees reads `git worktree list --porcelain` output: the

@@ -33,8 +33,8 @@ printf 'base side\n' >"$WORK/b/work-b.txt"
 g -C "$WORK/b" add work-b.txt && g -C "$WORK/b" commit -qm "base: work-b" && g -C "$WORK/b" push -q origin main
 sut prepare "$WORK/a" demo
 check "sync_conflict: prepare stops with exit 1" '[ "$RC" -eq 1 ]'
-check "sync_conflict: the stop line names the --resume call and what follows it" \
-  'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync-conflict — .*flow-guard sync-onto-base --resume., the whole ## lint and ## test lists, then re-run prepare$"'`},
+check "sync_conflict: the stop line names git rebase --continue and what follows it" \
+  'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync-conflict — .*git rebase --continue, run the whole ## lint and ## test lists, then re-run prepare$"'`},
 		{"rebase_lint", `# --- rebase_lint ---
 # b's base gains a .flow/project.md whose ## lint list fails and nothing this
 # change touches: the rebase is clean, and the rebased tree's lint list runs.
@@ -55,13 +55,6 @@ onto="$(git -C "$WORK/b" rev-parse HEAD)"
 sut prepare "$WORK/a" demo
 check "rebase_reshape_base: prepare exits 0" '[ "$RC" -eq 0 ]'
 check "rebase_reshape_base: the reshape base is the REBASED onto sha" 'printf "%s" "$OUT" | grep -qF "WORKTREE: $WORK/b-worktrees/demo — base main, reshape base $onto"'`},
-		{"rebase_lint_env", `# --- rebase_lint_env: the list runs under prepare-workspace.sh's exports ---
-fixture
-mkdir -p "$WORK/b/.flow"
-printf '# project\n\n## lint\n\n` + "`" + `` + "`" + `` + "`" + `bash\necho "lint-env:${DEMO_ADDR:-unset}"; exit 1\n` + "`" + `` + "`" + `` + "`" + `\n\n## workspace isolation\n\n| Resource | Variable | Default | In a workspace |\n|----------|----------|---------|----------------|\n| ` + "`" + `url` + "`" + ` | ` + "`" + `DEMO_ADDR` + "`" + ` | ` + "`" + `http://127.0.0.1:1` + "`" + ` | ` + "`" + `http://127.0.0.1:2` + "`" + ` |\n' >"$WORK/b/.flow/project.md"
-g -C "$WORK/b" add .flow/project.md && g -C "$WORK/b" commit -qm "base: lint list" && g -C "$WORK/b" push -q origin main
-sut prepare "$WORK/a" demo
-check "rebase_lint_env: the list saw the workspace's exported variable" 'printf "%s" "$OUT" | grep -q "lint-env:http://127.0.0.1:2"'`},
 		{"rebase_lint_rewrite", `# --- rebase_lint_rewrite: a passing list that rewrote tracked files stops ---
 fixture
 mkdir -p "$WORK/b/.flow"

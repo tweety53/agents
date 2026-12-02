@@ -12,11 +12,6 @@
 // runs in order, except that consecutive commands each under a `# concurrent`
 // line run at once, at most one per CPU.
 //
-// THE WORKSPACE. Before anything runs, `flow-guard prepare-workspace <worktree>`
-// gives every command its KEY=value lines, a variable the caller already sets
-// winning — save on a named branch that names no change (/flow-interactive's),
-// which carries no workspace. Its failure exits 2.
-//
 // THE VISUAL TAIL. A `test` list ends with the `## visual verification`
 // `verify` row, run after every other command, when the row is declared,
 // `<worktree>/.superpowers/sdd/decision.json` does not record `visual.verify`
@@ -89,7 +84,7 @@
 //
 //	0  every command exited 0
 //	1  a command exited non-zero, or the visual row could not run
-//	2  usage, a template line, project-get exit 2, prepare-workspace failed, a key
+//	2  usage, a template line, project-get exit 2, a key
 //	   that does not fold, no flow binary for the recording, or -full refused
 //	3  the list is not declared (project-get exit 1): the caller auto-detects
 //	4  the store refused the recording begin: no command ran
@@ -487,25 +482,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	wt, list := args[0], args[1]
 	childEnv := core.ChildEnv(env)
-	// The workspace's KEY=value lines, a variable the caller sets winning. A
-	// worktree on a branch that names no change carries no workspace, and
-	// prepare-workspace would refuse it.
-	branch, _ := core.Capture(core.EnvGit(env)("-C", abs(wt), "symbolic-ref", "--quiet", "--short", "HEAD"))
-	if _, change := gitops.ChangeName(strings.TrimSpace(branch)); change || strings.TrimSpace(branch) == "" {
-		prep := core.RunSibling(env, "prepare-workspace", abs(wt))
-		prep.Env, prep.Stderr = childEnv, stderr
-		prepOut, prepErr := prep.Output()
-		if prepErr != nil {
-			fmt.Fprintf(stderr, "run-verify-list: flow-guard prepare-workspace failed on %s — no command ran:\n%s", wt, prepOut)
-			core.Reason(env, "prepare-workspace-failed")
-			return 2
-		}
-		for _, kv := range core.ReadLines(string(prepOut)) {
-			if k, _, ok := strings.Cut(kv, "="); ok && core.Exportable.MatchString(kv) && env.Getenv(k) == "" {
-				childEnv = append(childEnv, kv)
-			}
-		}
-	}
 	rawVerify := ""
 	if b, err := os.ReadFile(filepath.Join(abs(wt), ".flow", "project.md")); err == nil {
 		rawVerify = core.Cells(string(b))["verify"]

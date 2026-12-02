@@ -120,7 +120,7 @@ its header is canonical for its output and exit codes.
 
 ### Hand-verifying a guard verdict
 
-A gate verdict (`DRIFT-DIRTY`, `REFUSE`, `MOVED`) that contradicts the pipeline's
+A gate verdict (`DRIFT-DIRTY`, `REFUSE`) that contradicts the pipeline's
 conventions is relayed with its guard header's hand-verification paragraph before a course is
 chosen; verification never rewrites the verdict. A confirmed false positive is relayed to the
 operator with the evidence that shows it.
@@ -155,7 +155,7 @@ printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # the whole record
 ```
 
 - `worktrees`: absolute path → 40-hex merge base, or `null` (never inferred). One record per change,
-  across repositories too (merge order in `link.md`'s `## Merge order`).
+  one repository.
 - `jiraIssue` is written only by the creating run; `prUrl` non-null means fixes are pushed, not
   staged.
 - **Every write carries the record forward**: `state get`, re-emit every field you do not own,
@@ -194,7 +194,6 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## default landing route` | Optional. `pull request`, `merge and push` or `manual` — integrate's recommended landing; absent or unmatched: `pull request`. |
 | `## handoff` | Optional. `required` or `none`; read by `/flow-interactive` alone — `required` ends the session before it starts. |
 | `## decisions` | Optional. `recommended` widens auto-resolution to planning (**Auto-resolution**). |
-| `## workspace isolation` | Optional. Per-worktree resources (`project-configuration-isolation.md`, `workspace.md`). Absent: not isolated. |
 | `## visual verification` | Optional. UI paths, capture and verify commands (`project-configuration-visual.md`). Absent: the visual stage is not configured. |
 | `## security paths` | Optional. Comma-separated globs; a matching `**Files:**` or diff path adds the `security` review slot. |
 | `## panel diff exclude` | Optional. A fenced list of pathspecs left out of the panel diff. |
@@ -253,9 +252,9 @@ A blocked verify is never turned into questions; the run takes the fix procedure
 
 - **A failure this branch introduced**: fix the branch, smallest change.
 - **A failure already on the base**: fixed in this run like the branch's own (agent-baseline.md,
-  "Every defect you notice is fixed"); a feature
-  base behind its tracked branch is synced first (`flow-guard check-base-behind`, `flow-guard
-  sync-base-behind`), never merged into the change branch.
+  "Every defect you notice is fixed"); the change
+  branch is rebased onto the fetched base (`git fetch origin`, `git rebase origin/<base>`), never
+  merged with it.
 - **A departure from the mockup**: match the mockup, over a written spec or a `## Decisions` entry;
   restyle a shared token only where a decision chose that. No landing with a departure open.
 - **A declared frame not captured**: capture it.
@@ -277,6 +276,6 @@ the same subject arising again, outside a fix, re-review or re-verify round, is 
   run was not given, and the flow tooling itself (**The flow tooling is never patched mid-run**). A
   failing project command or environment is not: it is cured in the run.
 - **Outward-facing or irreversible actions** — push, merge, opening a PR, deleting, every Jira
-  write. Not asked: creating a missing `--base` from the default branch's tip, the fast-forward base
-  sync of `flow-guard sync-base-behind` and its conflict resolution (`skills/flow/implement.md`),
+  write. Not asked: creating a missing `--base` from the default branch's tip, the rebase onto the
+  fetched base and its conflict resolution (`skills/flow/land.md`),
   and the self-review pass's filing of new issues.

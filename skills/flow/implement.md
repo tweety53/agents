@@ -47,13 +47,11 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 | visual verifier, one per inspection of the captured views | `visual-verifier` | `visual-verify-<k>` | `skills/flow/visual-verify.md`, **Loop** step 4 |
 | departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
 | triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the lint and test lists** |
-| base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
 a pair that role's **Allowed pairs** (**Model and effort**, `skills/flow-contracts/model-policy.md`)
 admit: picked by `flow-guard pair-judge <role> <digest-file>`. **Everything else is the parent's own Bash and Read work, never
-delegated** — every `flow-guard check-*`, `flow-guard
-prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
+delegated** — every `flow-guard check-*`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
 remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
 fork**: every dispatch is a fresh agent whose prompt carries paths, never the parent's context;
 `flow-guard hook dispatch-tracker` denies a fork in a flow session.
@@ -97,7 +95,6 @@ findings.
 ```bash
 flow stage begin -C <main-checkout> -command /flow -stage flow.implement <name>
 (cd <canonical-worktree> && spectre validate <name>)
-flow-guard check-base-behind <worktree> [<worktree>…]   # exit 1: flow-guard sync-base-behind <worktree> [<worktree>…]
 (cd <canonical-worktree> && spectre list --json)       # this change's done and total
 ```
 
@@ -105,9 +102,7 @@ The worktree set is **Resolving a change's worktrees** (`skills/flow-contracts/c
 path no longer on disk; the canonical worktree is the one whose change directory holds `tasks.md` —
 none is an empty set: report it and stop. `spectre validate` exiting 1 names findings in this
 change's artifacts: repair them before any code, then validate again; `no such change "<name>"`
-(any other non-zero exit): stop and suggest `/flow <name>`. `check-base-behind` exiting 1 runs
-`sync-base-behind` over the same set, whose non-zero exit is **Base conflict**; its exit 2 is named
-in the handoff and the run continues. A change with no tasks in `spectre list --json` resumes at
+(any other non-zero exit): stop and suggest `/flow <name>`. A change with no tasks in `spectre list --json` resumes at
 `skills/flow/plan.md`; one with every task checked ends `flow.implement` `completed` and continues
 into `skills/flow/review-panel.md`, then `skills/flow/verify.md` — never straight to integrate.
 A stop ends `flow.implement` with `flow stage end … -outcome stopped -reason "<why>"`.
@@ -116,33 +111,6 @@ Read `<changeRoot>/proposal.md`, `tasks.md` and, when present, `design.md` (**A 
 directory**, `skills/flow-contracts/core.md`). Repair a `tasks.md` below writing-plans quality with
 superpowers:writing-plans before touching code. Extract `design.md`'s **Global constraints**
 verbatim for the reviewers.
-
-### Base conflict
-
-**Every recorded base is compared with the branch it tracks before task 1 runs** —
-`flow-guard check-base-behind`, and on its exit 1 `flow-guard sync-base-behind`, which merges the
-tracked branch into the base, pushes it and syncs the worktree; never a raw `git push`. A conflict
-is resolved by the run, unasked, never handed to the operator. On a non-zero `sync-base-behind`
-read its lines:
-
-- **`CONFLICT: <wt> — onto <sha>; unmerged: …`** — take **Conflict**
-  (`skills/flow/land.md`), then run the base check again.
-- **`BASE-CONFLICT: <wt> — …`** — dispatch one agent per conflicting repository, `Role: minor-fix`,
-  `Key: base-conflict-<k>`, its pair from `flow-guard pair-judge minor-fix <digest-file>`, carrying the baseline
-  pointer and these steps: `git fetch origin`; add a detached worktree of `origin/<base>` named
-  `base-sync-<name>` in that repository's worktrees directory (never a main checkout or the change
-  branch); `git merge --no-edit origin/<tracked>`, resolving every path so it keeps both sides —
-  never `-X ours`/`-X theirs`; run `## lint` and the targeted + smoke tests the merge touched, fixing
-  what it broke; `git push origin HEAD:refs/heads/<base>`, fast-forward only, never `--force`
-  (fetch, merge and repeat when `<base>` moved); remove the worktree; report the pushed sha and each
-  conflicted file with what its resolution kept. It reports `BLOCKED`, pushing nothing, only where
-  both sides cannot ship, the run cannot be made green, or the push is refused — that alone stops
-  the run. Then, for that worktree, `git fetch origin` and `flow-guard sync-onto-base <wt>
-  origin/<base> <git merge-base HEAD origin/<base>>`, and run the base check again.
-- **Anything else** (exit 2, a refused push) — name its stderr in the handoff and stop.
-
-`check-base-behind`'s exit 2 is named in the handoff and the run continues. The handoff names the
-conflicted files and what each resolution kept.
 
 ## 2. Isolate the workspace
 
@@ -155,32 +123,17 @@ creating run with no worktrees:
 flow state add-worktree <name> <abs-path> <merge-base-sha>
 ```
 
-It keeps every peer's entry and the state as read; exit 2 is a relative path or malformed sha,
+It keeps every other entry and the state as read; exit 2 is a relative path or malformed sha,
 exit 1 no `STARTED` record, writing nothing either way. The kickoff worktree is recorded at
 **1. Kickoff** (`skills/flow/plan.md`); a fix run with a non-empty `worktrees` map takes that map as
 its resolved set and adds only a missing entry.
 
 **This run's resolved worktree set — the set `skills/flow/verify.md` iterates — is the worktree
-resumed above plus every other worktree this change affects** (**Resolving a change's worktrees**,
-`skills/flow-contracts/core.md`). **Every `## apps` entry is resolved here, before any
-implementation**: an entry whose repository already holds a worktree of this change records it and
-creates nothing; any other gets `flow-guard kickoff-worktree --from <this change's worktree> <that
-repo> <name>` — never a bare `git worktree add` — whose header is canonical for cutting from the
-recorded base, the merge base it persists, the repository's `## worktree setup` and the push. A
-worktree carrying no commit is still recorded, its HEAD the merge base.
+resumed above** (**Resolving a change's worktrees**, `skills/flow-contracts/core.md`): a change is
+single-repository. A worktree carrying no commit is still recorded, its HEAD the merge base.
 
-**Cross-repository changes.** A worktree created for a linked peer runs `flow-guard project-get
-<that worktree> "worktree setup"` first, as `kickoff-worktree` does, then `spectre link --root
-<abs-worktree>/spectre <canonical-peer>:<name>` from that repository's primary checkout; a refused
-link or a failed worktree add stops the run. The `regression checkout` worktree runs `##
-visual verification`'s `setup` command from its root — never a symlinked `node_modules`. The
-canonical `link.md`'s `## Merge order` names every repository of the set, numbered and backticked
-(`1. \`.\``, `2. \`<peer>\``), appended in `## apps` order, never reordered; each name is the
-repository's in `<project>/spectre/peers`, and an undeclared one stops the run.
-`kickoff-worktree --from` writes that record itself once the worktree holds `<changeRoot>`.
-
-**This worktree's workspace id is the one `flow-guard prepare-workspace` derives from its branch**
-(**The workspace id**, `skills/flow-contracts/workspace.md`).
+The `regression checkout` worktree runs `## visual verification`'s `setup` command from its
+root — never a symlinked `node_modules`.
 
 **Cited design frames are rendered here, before the first dispatch**, on every run, a resumed or
 fix run included: rendered frames are never committed. For each worktree whose `.flow/project.md`

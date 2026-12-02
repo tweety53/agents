@@ -12,17 +12,17 @@ import (
 // registration lost in a move — drops its names from guard.Registry and
 // fails here.
 var registryKeys = []string{
-	"check-base-behind", "check-dev-stack-fresh",
+	"check-dev-stack-fresh",
 	"check-visual-trigger",
 	"hook",
 	"integrate-change", "kickoff-worktree",
 	"pair-judge",
-	"plan-check", "prepare-workspace", "project-get",
+	"plan-check", "project-get",
 	"render-frames", "resolve-base-branch",
 	"review-decide",
-	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
+	"run-verify-list", "stop-worktree-processes",
 	"visual-verdict",
-	"workspace", "workspace-remove",
+	"workspace-remove",
 }
 
 func TestRegistryKeySet(t *testing.T) {

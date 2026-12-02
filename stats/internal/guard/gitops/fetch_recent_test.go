@@ -93,31 +93,6 @@ func TestResolveBaseBranchSkipsAFetchUnder60s(t *testing.T) {
 	}
 }
 
-// TestCheckBaseBehindSkipsAFetchUnder60s: check-base-behind skips its fetch
-// after a recent one; sync-base-behind, which pushes the base, never does.
-func TestCheckBaseBehindSkipsAFetchUnder60s(t *testing.T) {
-	t.Parallel()
-	fx, err := rbbMasters()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt := rbbCopy(t, fx.wt)
-	rbbGit(t, wt, "config", "branch.spectre/fixture.flowBase", "feature/offline-mode")
-	head := wt + "/.git/FETCH_HEAD"
-	env := core.Env{Getenv: os.Getenv}
-	for _, force := range []bool{false, true} {
-		setFetchHead(t, head, true, 10*time.Second)
-		before := time.Now().Add(-time.Second)
-		var out, errb bytes.Buffer
-		if code := baseBehind([]string{wt}, env, &out, &errb, force); code != 0 {
-			t.Fatalf("force %v: exit %d stdout %q stderr %q", force, code, out.String(), errb.String())
-		}
-		if got := fetchedSince(t, head, before); got != force {
-			t.Fatalf("force %v: fetched %v", force, got)
-		}
-	}
-}
-
 // TestFetchedRecentlyNeedsAFullOriginFetch: a fresh FETCH_HEAD counts only
 // when a fetch of origin's every branch wrote it -- a single-ref fetch or
 // another remote's fetch leaves origin's other refs as old as they were.

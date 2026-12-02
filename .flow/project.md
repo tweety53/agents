@@ -14,7 +14,7 @@ halves live in the one repo and are covered below.
 | flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
 | flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
 
-**This repository is Go, with one bash file.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `resolve-base-branch`, `check-visual-trigger`, `visual-verdict`, `check-foreign-staged`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>`, the binary `setup.sh global` builds from the main checkout into `~/.local/bin`, so a guard edit is in force once it lands and the reinstall runs; `setup.sh` is the only bash file and stays bash.
+**This repository is Go, with one bash file.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `resolve-base-branch`, `check-visual-trigger`, `visual-verdict`, and `check-foreign-staged` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>`, the binary `setup.sh global` builds from the main checkout into `~/.local/bin`, so a guard edit is in force once it lands and the reinstall runs; `setup.sh` is the only bash file and stays bash.
 
 **Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change.
 
@@ -128,8 +128,7 @@ once. `cd stats && gofmt -w .` is never added here as a `# concurrent` line.
 no `/flow` step runs this key before removing a worktree; there is
 nothing here for a stack start or restart to run.
 
-**What is protected is the dev workspace's service and its storage, and only those** — the empty-id
-case of `## workspace isolation` below, which is what the main checkout resolves:
+**What is protected is the dev workspace's service and its storage, and only those:**
 
 | Protected — never stopped, dropped or removed by any agent action | Why |
 |---|---|
@@ -146,16 +145,7 @@ run 2's main-checkout refresh (`flow-guard integrate-change cleanup`) runs `make
 restart` — after the push, from the landed code, at the end of the run that landed it — so the live
 flowd and the installed `flow` CLI never keep the build the landing replaced.
 
-**A workspace's own derived resources are not protected, and removing them is correct.** The
-`flow_<id_underscored>` database and the bucket an apply worktree derives are per-change artifacts:
-`flow-guard workspace remove <id>` drops them during the cleanup run exactly as the registry
-requires, and that must keep working. The line is the one **Workspace isolation**
-(`skills/flow-contracts/workspace.md`) already draws — what is isolated is the logical
-resource, never the service that holds it. This section protects the service and the dev workspace's
-own logical resources; it says nothing about anyone else's.
-
-**Nothing worktree-local exists to stop.** A worktree gets its own database and port, and
-no `/flow` step starts a daemon against them.
+**Nothing worktree-local exists to stop.** No `/flow` step starts a daemon in a worktree.
 
 Stopping the dev stack is an **operator** action, deliberately. The commands live where the operator
 starts it: `## run` above, and `stats/README.md`'s "Running the daemon at login" section for the
@@ -192,33 +182,3 @@ none
 ## decisions
 
 recommended
-
-## workspace isolation
-
-| Resource | Variable | Default | In a workspace |
-|----------|----------|---------|----------------|
-| `database` | `FLOWD_DSN` | `postgres://flow:flow@localhost:5433/flow?sslmode=disable` | `postgres://flow:flow@localhost:5433/flow_<id_underscored>?sslmode=disable` |
-| `port` | `FLOWD_PORT` | `4173` | `+<offset>` |
-| `url` | `FLOW_ADDR` | `http://127.0.0.1:4173` | `http://127.0.0.1:<value:FLOWD_PORT>` |
-| `url` | `FLOW_RECORDS_ADDR` | `http://127.0.0.1:4173` | `http://127.0.0.1:4173` |
-
-**The `FLOW_RECORDS_ADDR` row is deliberately not isolated, and its token-free workspace cell is
-the statement of that.** The record family (`flow record`, `flow stage`, `flow state`, `flow policy`, `flow self-review finding`, `flow self-review findings`, `flow self-review bundle`, `flow change save`, `flow change file`, `flow interactive land`) resolves
-its store address from it, so an apply worktree's dispatch and finding rows land in the
-persistent store the main checkout serves, and a deferred self-review bundle still finds them
-after `flow-guard workspace remove` has dropped the `database` row's resource; stage marks, state
-rows and settings must outlive the worktree's daemon as the records do. The cell could not use the `database` word: that row is
-taken, and cleanup removes what it names — the persistent store must never be a removal target.
-
-| Command | Runs |
-|---------|------|
-| `create` | `flow-guard workspace create <id>` |
-| `remove` | `flow-guard workspace remove <id>` |
-
-**`FLOW_STATE_DIR` and `FLOW_TRANSCRIPTS_DIR` are deliberately not isolated.** The `Resource`
-column above is a closed vocabulary — `database`, `bucket`, `cache index`, `port`, `url`, and no
-other word — and a directory path is none of those five, so neither variable gets a row; this is a
-decision, not an oversight. The consequence is bounded: every worktree's `flowd` still harvests
-from the one real transcripts root, but each writes the result into its *own* isolated database from
-the table above, so the harvested data ends up duplicated across worktrees rather than shared through
-one database. Neither variable crosses the boundary this section exists to protect.

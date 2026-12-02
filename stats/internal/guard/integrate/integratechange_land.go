@@ -57,8 +57,8 @@ func (c *ic) recordLandBase(w string) {
 // mergeAndPush lands worktree o (path w) onto origin/<base> through
 // land.Landing, the sequence `flow interactive land` runs: under the landing
 // lock, a HEAD no green ## lint list stamped runs the list first, the branch
-// is pushed, and a rejection re-syncs onto the moved base (sync-onto-base)
-// once and pushes again.
+// is pushed, and a rejection re-syncs onto the moved base (fetch and
+// rebase) once and pushes again.
 func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
 	if err := c.baseOf(o); err != nil {
 		return err
@@ -75,14 +75,13 @@ func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
 			if err := c.baseOf(o); err != nil {
 				return hook(err)
 			}
-			fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
-			switch _, rc := c.syncOntoBase(w, c.base, fork); rc {
+			switch _, rc := c.rebaseOntoBase(w, c.base); rc {
 			case 0:
 				return nil
 			case 1:
-				return hook(c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry"))
+				return hook(c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), git rebase --continue, run the whole ## lint and ## test lists, then re-run land — that push is the one retry"))
 			default:
-				return hook(c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", rc)))
+				return hook(c.stopAs("sync-failed", "sync", "git rebase origin/"+c.base+" did not start in "+w+" — report its output"))
 			}
 		},
 		Lint: func() error { return hook(c.rebaseLint(w, prefix())) },

@@ -15,15 +15,13 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    Never reuse a stale build (check `fingerprint` when declared).
 3. **Capture and pair.** Run the `## visual verification` `capture` command, `<spec>` replaced by
    the spec, in the worktree (the `regression checkout`'s worktree on the change's branch when
-   declared, never its main checkout), with the `KEY=VALUE` lines `flow-guard prepare-workspace
-   <worktree>` prints exported on a change branch. List every PNG it wrote under `screenshots`
+   declared, never its main checkout). List every PNG it wrote under `screenshots`
    (for a spec, only under `<spec basename>-snapshots/`) and pair each with the frame under
    `mockups` its stem names — the pairing rule is **`mockups`**
    (`skills/flow-contracts/project-configuration-visual.md`). A screenshot no frame matches is
    unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
    The capture runs in its own process group under a 10-minute timeout; on timeout kill the whole
-   process group, so a hung browser is not left running. A failed `prepare-workspace`, a non-zero
-   capture exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
+   process group, so a hung browser is not left running. A non-zero capture exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
    the stage as a defect — never a pass.
 4. **Inspect each screenshot beside its frame** — an independent check: the stage dispatches one
    fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's

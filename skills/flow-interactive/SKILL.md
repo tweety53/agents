@@ -23,8 +23,7 @@ branch.<branch>.flowBase <base>`), else `origin/HEAD`'s; later `flow-guard resol
 the run `BLOCKED` with the exact `git status` output. Dispatch only a request's executor, its
 reviewers, the self-review pass (`skills/flow-self-review/SKILL.md`) and a subagent the operator
 asks for (**Operator-asked subagents**). Never write `<project>/spectre/`. Push to no
-branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. A request worktree gets its own
-workspace isolation (`skills/flow-contracts/workspace.md`), removed with it. Blocking flow
+branch but `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`. Blocking flow
 tooling is never patched mid-session: report `BLOCKED` (**The flow tooling is never patched mid-run**, `core.md`).
 
 ## Stage keys
@@ -136,11 +135,8 @@ git -C <project> worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> ori
 
 The executor runs the project's `## worktree setup` there, exactly as **Worktree.** runs it, then
 `mkdir -p <wt-n>/.superpowers/sdd/<name>/` — that request's `<changeRoot>`, holding its edit
-scripts and its step-7 screenshot. Its environment is its own: `run-verify-list` and
-`flow-guard prepare-workspace` derive the request's database, bucket and ports from the branch
-`<name>-r<n>` per `skills/flow-contracts/workspace.md`, and whatever starts the
-applications creates them on demand. Once the request is ended (step 8, any outcome), the
-coordinator removes it all — the worktree's processes, its workspace, the worktree and the branch:
+scripts and its step-7 screenshot. Once the request is ended (step 8, any outcome), the coordinator removes it all — the worktree's
+processes, the worktree and the branch:
 
 ```bash
 flow-guard workspace-remove <project> <name>-r<n>

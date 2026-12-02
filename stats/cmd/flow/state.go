@@ -52,16 +52,11 @@ func resolveDefaultAddr(getenv func(string) string) string {
 // non-empty value, then FLOW_ADDR, then defaultAddr -- the same
 // empty-means-unset reading resolveDefaultAddr applies.
 //
-// The record family gets its own variable because the two addresses legitimately
-// differ inside an apply worktree: the workspace resolves FLOW_ADDR to the
-// workspace daemon, whose database `flow-guard workspace remove` drops at
-// cleanup, while the run record -- dispatches, findings, and everything else
-// `flow record` writes and `flow self-review bundle` renders -- has to outlive
-// that cleanup, so a deferred self-review bundle is complete regardless of
-// worktree cleanup. Declaring the records address in the project's
-// `## workspace isolation` table (a no-token `url` row) is what puts
-// FLOW_RECORDS_ADDR in a worktree's environment; without the row the record
-// family follows FLOW_ADDR, which keeps a main checkout and a session pointed
+// The record family gets its own variable because the two addresses can
+// differ: FLOW_ADDR may point at a second daemon while the run record --
+// dispatches, findings, and everything else `flow record` writes and
+// `flow self-review bundle` renders -- stays in the persistent store. Unset,
+// the record family follows FLOW_ADDR, which keeps a main checkout and a session pointed
 // at a second daemon (the ui-test stack) exactly where they are today.
 func resolveRecordsAddr(getenv func(string) string) string {
 	if v := getenv("FLOW_RECORDS_ADDR"); v != "" {

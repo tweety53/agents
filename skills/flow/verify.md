@@ -7,12 +7,10 @@ write `IN_PROGRESS`**. Every "you" is the parent (**The parent orchestrates dire
 
 ## Verify
 
-**Begin the stage, prepare each worktree, then run both lists per worktree:**
+**Begin the stage, then run both lists per worktree:**
 
 ```bash
 flow stage begin -C <main-checkout> -command /flow -stage flow.verify <name>
-flow-guard prepare-workspace <worktree>                 # per worktree of the resolved set
-flow-guard check-base-behind <worktree> [<worktree>…]   # the run's first verify only; exit 1: flow-guard sync-base-behind <worktree> [<worktree>…]
 d=<worktree>/.superpowers/sdd; mkdir -p "$d"
 flow-guard run-verify-list <worktree> lint <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-lint.out" 2>&1 & l=$!
 flow-guard run-verify-list <worktree> test <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-test.out" 2>&1 & t=$!
@@ -25,12 +23,6 @@ pair; `<canonical-worktree>` is passed for every worktree but the canonical one.
 is the session's own (`core.EnvToken`), the one a hand `flow record dispatch end` infers. Read each
 list's output from its `verify-<list>.out`.
 
-- `prepare-workspace` non-zero — relay its lines verbatim and stop before `## lint` and `## test`,
-  writing no change record (exit 1 the dropped row, exit 2 cannot answer). Its stderr naming a
-  `(cache index)` row — claim an index per **The cache index**
-  (`skills/flow-contracts/workspace.md`) before any list runs.
-- `sync-base-behind` non-zero — **Base conflict** (`skills/flow/implement.md`);
-  `check-base-behind`'s exit 2 is named in the handoff and the run continues.
 - A printed `<list>: exit 3` (no list declared; the list prints nothing) — run that list's
   auto-detected commands by hand. Any other printed non-zero exit — **A failing command**, after every worktree ran; `flow.verify` stays open and
   **The fix loop** step 1 closes it.

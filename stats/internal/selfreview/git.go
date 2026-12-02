@@ -218,61 +218,6 @@ func requestsLog(g Runner, repo string, requests []records.Request, dispatches [
 	return strings.TrimSpace(b.String())
 }
 
-// mergeOrderEntry is one `## Merge order` line of a link.md: a numbered
-// entry naming `.` or a peer in backticks — the syntax spectre validate
-// accepts.
-var mergeOrderEntry = regexp.MustCompile("^[0-9]+\\. `([^`]+)`$")
-
-// peerLogs renders each satellite repository's change-branch log — a
-// cross-repo change's implementation commits outside repo — under a
-// `### <peer>` heading, in link.md's `## Merge order`. Peers resolve through
-// repo's spectre/peers (`<name> <path>`, a relative path joined to repo's
-// main checkout, the directory the file's paths are written against). A
-// change with no link.md, a peer the file does not declare and a branch
-// that resolves nothing all contribute nothing: a missing source is never
-// fatal.
-func peerLogs(g Runner, repo, name string) string {
-	link, ok := changeFile(repo, name, "link.md")
-	if !ok {
-		return ""
-	}
-	peersFile, _ := os.ReadFile(filepath.Join(repo, "spectre", "peers"))
-	main := repo
-	if common := trimmedOutput(g.Output(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")); common != "" {
-		main = filepath.Dir(common)
-	}
-	paths := map[string]string{}
-	for l := range strings.Lines(string(peersFile)) {
-		if f := strings.Fields(l); len(f) == 2 {
-			paths[f[0]] = f[1]
-		}
-	}
-	var b strings.Builder
-	inOrder := false
-	for l := range strings.Lines(string(link)) {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "## ") {
-			inOrder = l == "## Merge order"
-			continue
-		}
-		m := mergeOrderEntry.FindStringSubmatch(l)
-		if !inOrder || m == nil || m[1] == "." {
-			continue
-		}
-		p, ok := paths[m[1]]
-		if !ok {
-			continue
-		}
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(main, p)
-		}
-		if log := changeBranchLog(g, p, changeBranchPrefix+name); log != "" {
-			fmt.Fprintf(&b, "### %s\n\n%s\n\n", m[1], log)
-		}
-	}
-	return b.String()
-}
-
 // finishLog renders the change's finish-run commits in repo, the worktree on
 // spectre/<name>: the first-parent `git log --stat` of merge-base..HEAD
 // against the branch's base (baseRef). After a land HEAD equals the base, so
@@ -536,7 +481,7 @@ func Bundle(change string, run records.Run, summary string, summaryFound bool, p
 			gitLog = requestsLog(g, mainRepo, requests, run.Dispatches, siblings...)
 		}
 	} else if repo != "" {
-		gitLog = strings.TrimSpace(finishLog(g, repo, change) + "\n\n" + peerLogs(g, repo, change))
+		gitLog = strings.TrimSpace(finishLog(g, repo, change))
 	} else if mainRepo := firstReadableRepo(g, repos); mainRepo != "" {
 		gitLog = changeBranchLog(g, mainRepo, change)
 	}

@@ -99,16 +99,15 @@ Its stops:
 
 **Resolve it in place, automatically.** For every path `git status` lists as unmerged, read both
 sides and write the file that keeps the upstream change *and* this change's intent, no marker left;
-`git add` it; `git -C <worktree> rebase --continue` until the rebase finishes; then `flow-guard
-sync-onto-base --resume <worktree> <base> <sha>`, `<sha>` from the `CONFLICT:` line. Never `rebase
+`git add` it; `git -C <worktree> rebase --continue` until the rebase finishes. Never `rebase
 --abort`, `--skip`, `-X ours`/`-X theirs`, or a resolution that drops one side wholesale.
 
 - A modify/delete conflict on a file this change deleted and replaced: carry the upstream edit's
   intent into the replacement (or show it needs nothing), keep it deleted, name it in the handoff.
 - **Stop and ask** only where no honest resolution exists — any other modify/delete, a binary file
-  no `RECAPTURE:` line names, an upstream commit removing something this change depends on: leave
+  other than a visual baseline, an upstream commit removing something this change depends on: leave
   the rebase as git left it, report the files and why, and hand off `rebase --continue` or `--abort`.
-- **A `RECAPTURE: <path>` PNG** is recaptured, never merged: serve the change's synced app worktrees
+- **A conflicted visual-baseline PNG** is recaptured, never merged: serve the change's synced app worktrees
   (`skills/flow/visual-verify.md`), run only the owning specs through `capture` with
   `--update-snapshots=all`, `git add` the PNGs, stop a stack you started, continue. A screen file
   whose hand resolution already cost a visual fix round is restored whole (`git checkout
@@ -118,8 +117,7 @@ sync-onto-base --resume <worktree> <base> <sha>`, `<sha>` from the `CONFLICT:` l
 - **After a resolved rebase** run the project's whole `## lint` and `## test` lists once, after the
   last round; a failure stops before landing. Recapture any recorded baseline — a pre-rebase proof is
   void. The handoff names every conflicted file and what its resolution kept; a rebase that changed
-  nothing is reported as such, not omitted. On every stop-and-ask, an aside `sync-onto-base` still
-  holds set aside is named in the handoff with `git stash list` as the recovery path.
+  nothing is reported as such, not omitted.
 
 No other verification gate runs before landing: a clean rebase runs only the `## lint` list.
 

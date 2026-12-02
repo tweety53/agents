@@ -20,7 +20,7 @@ func ReadString(path string) string {
 // that case's own "no KEY=value line" check.
 func ProjectRepo(t *testing.T, name, cfg string) string {
 	t.Helper()
-	repo, err := os.MkdirTemp("", "prepare-workspace-test.")
+	repo, err := os.MkdirTemp("", "project-repo-test.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,13 +37,6 @@ func ProjectRepo(t *testing.T, name, cfg string) string {
 	}
 	return repo
 }
-
-const ProjectCommands = `
-| Command | Runs |
-|---------|------|
-| ` + "`create`" + ` | ` + "`./scripts/workspace create`" + ` |
-| ` + "`remove`" + ` | ` + "`./scripts/workspace remove`" + ` |
-`
 
 func Exists(p string) bool {
 	_, err := os.Stat(p)

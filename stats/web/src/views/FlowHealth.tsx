@@ -61,32 +61,27 @@ const total = (rows: GuardHealthRow[]) => rows.reduce((s, r) => s + r.totalMs, 0
 /** What each guard does, and whether the operator approved it as useful. Edited by hand: a guard missing here shows neither. */
 const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "render-frames": { does: "Renders the design repo's tagged frames a plan cites into the project's mockups folder", approved: true },
-  "check-base-behind": { does: "Compares each worktree's recorded base with the branch origin tracks, before a stale base fails things", approved: true },
   "end-dispatch-row": { does: "Closes a stopping subagent's dispatch row with its outcome and commit", approved: true },
   "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
   "check-dev-stack-fresh": { does: "Before a handoff prints a dev stack's URL, checks it serves the worktree's own build", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
-  "prepare-workspace": { does: "Prepares a worktree for a change: its own database, cache index and ports, then its lint list", approved: true },
-  "workspace": { does: "Creates and removes a change's own database and bucket", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
-  "sync-onto-base": { does: "Syncs a finishing worktree onto its base's tip, with a resume after a conflict", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
-  "sync-base-behind": { does: "Runs the whole base sync that check-base-behind prints the commands for, so no raw git push is typed", approved: false },
   "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
 };
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-base-behind", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
+  { title: "Checks", guards: ["check-visual-trigger", "check-dev-stack-fresh"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "test-two-streams", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames"] },
-  { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "resolve-base-branch", "sync-onto-base", "project-get", "sync-base-behind", "stop-worktree-processes"] },
+  { title: "Workspace and git", guards: ["kickoff-worktree", "resolve-base-branch", "project-get", "stop-worktree-processes"] },
   { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {

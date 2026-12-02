@@ -350,61 +350,6 @@ func TestKickoffWorktree(t *testing.T) {
 		return fx.git(t, other, "rev-parse", "HEAD")
 	}
 
-	t.Run("--from: cut from the recorded base, recorded under the change's project", func(t *testing.T) {
-		t.Parallel()
-		canon, peer := kwNew(t, "", true), kwNew(t, "", true)
-		kwPushFeature(t, canon)
-		tip := kwPushFeature(t, peer)
-		canon.started(t)
-		if r := canon.run(t, canon.project, kwName, "feature/x"); r.Rc != 0 {
-			t.Fatalf("kickoff rc=%d out=%s", r.Rc, r.Out)
-		}
-		r := canon.run(t, "--from", canon.project+"-worktrees/"+kwName, peer.project, kwName)
-		wt := peer.project + "-worktrees/" + kwName
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if got := canon.git(t, wt, "config", "--get", "branch.spectre/"+kwName+".flowBase"); got != "feature/x" {
-			t.Errorf("flowBase = %q", got)
-		}
-		if got := canon.flow(t, "", "state", "get", "-C", canon.project, kwName); !strings.Contains(got, wt) {
-			t.Errorf("state record lacks %s: %s", wt, got)
-		}
-	})
-
-	t.Run("--from: base missing on that origin: created there and recorded", func(t *testing.T) {
-		t.Parallel()
-		canon, peer := kwNew(t, "", true), kwNew(t, "", true)
-		kwPushFeature(t, canon)
-		canon.started(t)
-		if r := canon.run(t, canon.project, kwName, "feature/x"); r.Rc != 0 {
-			t.Fatalf("kickoff rc=%d out=%s", r.Rc, r.Out)
-		}
-		r := canon.run(t, "--from", canon.project+"-worktrees/"+kwName, peer.project, kwName)
-		if r.Rc != 0 || !strings.Contains(r.Err, "origin/feature/x did not exist") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(peer.project + "-worktrees/" + kwName); err != nil {
-			t.Errorf("no worktree added: %v", err)
-		}
-		if got := canon.git(t, peer.project+"-worktrees/"+kwName, "config", "--get", "branch.spectre/"+kwName+".flowBase"); got != "feature/x" {
-			t.Errorf("flowBase = %q", got)
-		}
-	})
-
-	t.Run("--from a non-worktree path: exit 2, nothing added", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.started(t)
-		r := fx.run(t, "--from", t.TempDir(), fx.project, kwName)
-		if r.Rc != 2 || !strings.Contains(r.Err, "is not a git worktree") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("a worktree was added off an unreadable base")
-		}
-	})
-
 	t.Run("pushed branch not on the named base: exit 1, rebase named, nothing added", func(t *testing.T) {
 		t.Parallel()
 		fx := kwNew(t, "", true)
@@ -424,7 +369,7 @@ func TestKickoffWorktree(t *testing.T) {
 		t.Parallel()
 		fx := kwNoRepo(t, true)
 		r := fx.run(t, fx.project)
-		if r.Rc != 2 || r.Err != "usage: flow-guard kickoff-worktree [--from <worktree>] <project> <name> [<base>]\n" {
+		if r.Rc != 2 || r.Err != "usage: flow-guard kickoff-worktree <project> <name> [<base>]\n" {
 			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 		}
 	})
@@ -473,125 +418,6 @@ func TestKickoffWorktreeSymlinkedProject(t *testing.T) {
 	wt := fx.project + "-worktrees/" + kwName
 	if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "worktree: "+wt+"\n") {
 		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-	}
-}
-
-// kan-1017 (sr15): the hand-written merge-order record failed `spectre
-// validate` twice, so kickoff --from writes it into the canonical worktree.
-func TestKickoffWorktreeFromWritesMergeOrder(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	for _, tc := range []struct {
-		name        string
-		peers, link string // "" link: none written beforehand
-		changeDir   bool
-		rc          int
-		want        string // link.md afterwards; "" none
-	}{
-		{"no link.md: written", "peer", "", true, 0, "## Merge order\n\n1. `.`\n2. `peer`\n"},
-		{"appended after the entries found", "peer", "# link\n\n## Merge order\n\n1. `.`\n2. `other`\n\n## Notes\n\nx\n", true, 0,
-			"# link\n\n## Merge order\n\n1. `.`\n2. `other`\n3. `peer`\n\n## Notes\n\nx\n"},
-		{"already named: unchanged", "peer", "## Merge order\n\n1. `.`\n2. `peer`\n", true, 0, "## Merge order\n\n1. `.`\n2. `peer`\n"},
-		{"missing from peers: exit 2", "", "", true, 2, ""},
-		{"no change directory: nothing written", "peer", "", false, 0, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			canon, peer := kwNew(t, "", true), kwNew(t, "", true)
-			canon.started(t)
-			if r := canon.run(t, canon.project, kwName); r.Rc != 0 {
-				t.Fatalf("kickoff rc=%d out=%s", r.Rc, r.Out)
-			}
-			from := canon.project + "-worktrees/" + kwName
-			rel, err := filepath.Rel(canon.project, peer.project)
-			if err != nil {
-				t.Fatal(err)
-			}
-			peers := "frontend ../frontend\n"
-			if tc.peers != "" {
-				peers += tc.peers + " " + rel + "\n"
-			}
-			guardtest.WriteFile(t, from+"/spectre/peers", peers)
-			link := from + "/spectre/changes/" + kwName + "/link.md"
-			if tc.changeDir {
-				guardtest.Mkdir(t, filepath.Dir(link))
-			}
-			if tc.link != "" {
-				guardtest.WriteFile(t, link, tc.link)
-			}
-			r := canon.run(t, "--from", from, peer.project, kwName)
-			if r.Rc != tc.rc {
-				t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-			}
-			got, _ := os.ReadFile(link)
-			if string(got) != tc.want {
-				t.Errorf("link.md:\n%s\nwant:\n%s", got, tc.want)
-			}
-			if tc.rc == 2 {
-				if _, err := os.Stat(peer.project + "-worktrees/" + kwName); err == nil {
-					t.Errorf("a worktree was added")
-				}
-				if st := canon.flow(t, "", "state", "get", "-C", canon.project, kwName); strings.Contains(st, peer.project) {
-					t.Errorf("worktree recorded: %s", st)
-				}
-			}
-		})
-	}
-}
-
-// TestKickoffWorktreeFromListsEveryRecordedWorktree: a peer added with
-// --from before the change directory existed is still listed when a later
-// peer's kickoff writes link.md, in spectre/peers order.
-func TestKickoffWorktreeFromListsEveryRecordedWorktree(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	canon, a, b := kwNew(t, "", true), kwNew(t, "", true), kwNew(t, "", true)
-	canon.started(t)
-	if r := canon.run(t, canon.project, kwName); r.Rc != 0 {
-		t.Fatalf("kickoff rc=%d out=%s", r.Rc, r.Out)
-	}
-	from := canon.project + "-worktrees/" + kwName
-	peers := ""
-	for _, p := range []struct{ name, dir string }{{"alpha", a.project}, {"beta", b.project}} {
-		rel, err := filepath.Rel(canon.project, p.dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		peers += p.name + " " + rel + "\n"
-	}
-	guardtest.WriteFile(t, from+"/spectre/peers", peers)
-	if r := canon.run(t, "--from", from, a.project, kwName); r.Rc != 0 {
-		t.Fatalf("alpha rc=%d out=%s", r.Rc, r.Out)
-	}
-	link := from + "/spectre/changes/" + kwName + "/link.md"
-	guardtest.Mkdir(t, filepath.Dir(link))
-	if r := canon.run(t, "--from", from, b.project, kwName); r.Rc != 0 {
-		t.Fatalf("beta rc=%d out=%s", r.Rc, r.Out)
-	}
-	got, _ := os.ReadFile(link)
-	if want := "## Merge order\n\n1. `.`\n2. `alpha`\n3. `beta`\n"; string(got) != want {
-		t.Errorf("link.md:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-// TestKwPeerNameNamesWhichReadFailed pins the kan-1024 self-review fix: a
-// missing spectre/peers and an unresolvable main checkout are reported as
-// the two distinct causes they are.
-func TestKwPeerNameNamesWhichReadFailed(t *testing.T) {
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-	from := t.TempDir()
-	if _, msg := kwPeerName(env, "git", from, "/p"); !strings.HasPrefix(msg, "cannot read ") {
-		t.Errorf("no peers file: %q", msg)
-	}
-	if err := os.MkdirAll(filepath.Join(from, "spectre"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(from, "spectre/peers"), []byte("p ../p\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, msg := kwPeerName(env, "git", from, "/p"); !strings.HasPrefix(msg, "cannot resolve ") {
-		t.Errorf("no main checkout: %q", msg)
 	}
 }
 

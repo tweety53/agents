@@ -26,17 +26,7 @@ make it lazily instead.
 
 ## .flow/project.md — lint
 
-**Its place in this list is a self-check on this repository, not how it covers the projects flow
-is installed into** — and conflating the two made a permanently vacuous lint step read as
-enforcement. The run here checks this repository's own `## workspace isolation` section below; a
-green lint run therefore says nothing whatever about any other project's declaration. What covers
-those is `/flow`, which runs this guard against
-each apply worktree before it resolves the section, per **Verify** in `skills/flow/verify.md` —
-so a declaration is validated where it is read, in whichever repository holds it. The lint entry
-stays because this repository's own configuration is one more configuration worth checking, and
-because it keeps the guard runnable from a bare tree.
-
-**`flow-guard check-foreign-staged`, check-finish-preflight and the unfinished-work gate (both run in process by `integrate-change`)
+**`flow-guard check-foreign-staged`, FinishPreflight and the unfinished-work gate (both run in process by `integrate-change`)
 are deliberately not lint steps.**
 All three are `/flow` integrate/cleanup helpers that need a change in flight and a real worktree, a
 main checkout, a repository or a state directory passed in as arguments; they answer a question

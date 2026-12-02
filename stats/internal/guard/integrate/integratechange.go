@@ -10,12 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // The contract below moved here from the header of the deleted
@@ -94,13 +92,13 @@ type ic struct {
 //	switching a checkout whose only drift is DRIFT-BRANCH back to its
 //	default branch (switch_back below) and re-reading its drift; any
 //	DRIFT-DIRTY, unswitched DRIFT-BRANCH or unreadable checkout is
-//	STOP: main-checkout. Then check-finish-preflight per worktree. Every
+//	STOP: main-checkout. Then FinishPreflight per worktree. Every
 //	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first
 //	stops at STOP: base-mismatch when one worktree records a flowBase
 //	another resolves away from while that one's origin carries it, then
 //	the unfinished-work gate (land.Unfinished per worktree, each
-//	OUTSTANDING: line printed), check-base-moved and
-//	sync-onto-base on MOVED (then
+//	OUTSTANDING: line printed), git rebase origin/<base>
+//	when the base moved (then
 //	the rebased worktree's ## lint list — rebase_lint below), and the
 //	default landing route (project-get.sh). Prints per worktree its
 //	reshape base and the diffstat the commit subjects are written from,
@@ -384,22 +382,30 @@ func (c *ic) runIn(fn core.Func, args ...string) {
 	c.relay(b.String())
 }
 
-// syncOntoBase runs gitops.SyncOntoBase in `/`, recorded as sync-onto-base's
-// own guard run (core.NestedFunc), its lines relayed: the sha a REBASED names
-// (empty on CLEAN) and its exit code.
-func (c *ic) syncOntoBase(wt, baseRef, mergeBase string) (string, int) {
-	env := c.env
-	env.Dir = "/"
-	var b bytes.Buffer
-	var onto string
-	sync := func(args []string, env core.Env, stdout, stderr io.Writer) int {
-		var rc int
-		onto, rc = gitops.SyncOntoBase(env, args[0], args[1], args[2], false, stdout, stderr)
-		return rc
+// rebaseOntoBase is `git rebase origin/<base>`, the base already fetched
+// (baseOf): onto the sha it rebased onto, empty when origin/<base> is already
+// an ancestor of HEAD. rc 0 done, 1 a conflict left in place for **Conflict**
+// (skills/flow/land.md), 2 a rebase git refused to start (a dirty tree).
+func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
+	if c.gitPass("-C", w, "merge-base", "--is-ancestor", "origin/"+base, "HEAD") {
+		c.say("CLEAN: " + w + " — nothing to rebase")
+		return "", 0
 	}
-	rc := core.NestedFunc("sync-onto-base", sync, []string{wt, baseRef, mergeBase}, env, &b, c.stderr)
-	c.relay(b.String())
-	return onto, rc
+	onto, ok := c.git("-C", w, "rev-parse", "--verify", "origin/"+base+"^{commit}")
+	if !ok {
+		return "", 2
+	}
+	rebase := c.cmd("/", "git", "-C", w, "rebase", onto)
+	rebase.Stdout = c.stderr
+	if rebase.Run() == nil {
+		c.say("REBASED: " + w + " — onto " + onto)
+		return onto, 0
+	}
+	if p, _ := c.git("-C", w, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"); core.IsDir(p) {
+		c.say("CONFLICT: " + w + " — onto " + onto)
+		return "", 1
+	}
+	return "", 2
 }
 
 // relay prints a sub-guard's stdout.
@@ -574,74 +580,13 @@ func (c *ic) idxOf(w string) int {
 	return -1
 }
 
-var icMergeItem = regexp.MustCompile("^[0-9]+\\. `")
-
-// mergeOrder: order the worktree indexes in the canonical link.md's
-// `## Merge order` (`.` the canonical repository, a peer through
-// <spec>/peers), every worktree it does not name after them in map order.
+// mergeOrder: the worktree indexes in the set's order — a change is
+// single-repository, so there is no cross-repository merge order to read.
 func (c *ic) mergeOrder() {
 	c.order = nil
-	b, err := os.ReadFile(c.canon + "/" + c.spec + "/changes/" + c.name + "/link.md")
-	if err == nil {
-		on := false
-		for _, l := range core.ReadLines(string(b)) {
-			if strings.HasPrefix(l, "## ") {
-				on = l == "## Merge order"
-			}
-			if !on || !icMergeItem.MatchString(l) {
-				continue
-			}
-			item := l[strings.Index(l, "`")+1:]
-			if j := strings.Index(item, "`"); j >= 0 {
-				item = item[:j]
-			}
-			var root string
-			if item == "." {
-				root, _ = c.mainOf(c.canon)
-			} else {
-				rel := icPeer(c.canon+"/"+c.spec+"/peers", item)
-				if rel == "" {
-					continue
-				}
-				m, _ := c.mainOf(c.canon)
-				var ok bool
-				if root, ok = icPhys("/", m+"/"+rel); !ok {
-					continue
-				}
-			}
-			for i := range c.wt {
-				if c.repo[i] == root {
-					c.order = append(c.order, i)
-				}
-			}
-		}
-	}
 	for i := range c.wt {
-		have := false
-		for _, j := range c.order {
-			have = have || j == i
-		}
-		if !have {
-			c.order = append(c.order, i)
-		}
+		c.order = append(c.order, i)
 	}
-}
-
-// icPeer is `awk -v n=<item> '$1==n {print $2; exit}' <peers>`.
-func icPeer(peers, item string) string {
-	b, err := os.ReadFile(peers)
-	if err != nil {
-		return ""
-	}
-	for _, l := range core.ReadLines(string(b)) {
-		if f := strings.Fields(l); len(f) > 0 && f[0] == item {
-			if len(f) > 1 {
-				return f[1]
-			}
-			return ""
-		}
-	}
-	return ""
 }
 
 // baseOf: c.base the worktree's base branch, resolve-base-branch.sh's
@@ -761,10 +706,7 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 
 // rebaseLint: a textually clean rebase can still break the build — one
 // dropped a Go import no exit code caught (KAN-900) — so the rebased tree
-// runs its project's ## lint list (run-verify-list.sh) under the KEY=value
-// lines prepare-workspace.sh prints for it. run-verify-list applies them
-// itself, the caller's values winning; this call reads them first only to
-// stop with its own reason when prepare-workspace fails. A failure stops with the list's report above the stop
+// runs its project's ## lint list (run-verify-list). A failure stops with the list's report above the stop
 // line; a project declaring no list (exit 3) has nothing to run. A passing
 // list that rewrote tracked files (a formatter pre-step) stops too: the
 // rewrite would otherwise ride into the reshape unreviewed or be left
@@ -775,22 +717,11 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 // what it already pushed.
 func (c *ic) rebaseLint(w, prefix string) error {
 	before, _ := c.git("-C", w, "diff", "--no-renames", "HEAD")
-	out, rc := c.call("prepare-workspace", w)
-	if rc != 0 {
-		fmt.Fprintln(c.stdout, out)
-		return c.stopAs("rebase-workspace-failed", "rebase-lint", prefix+"flow-guard prepare-workspace failed on "+w+" after its rebase, so its ## lint list did not run — report its output above; the change stays IN_PROGRESS")
-	}
 	cmd := c.sibling("run-verify-list", w, "lint")
 	cmd.Env = append([]string{}, c.childEnv...)
-	for _, kv := range core.ReadLines(out) {
-		// `export "$kv"` refused a name that is no identifier.
-		if core.Exportable.MatchString(kv) {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
-	rc = rcOf(cmd.Run())
+	rc := rcOf(cmd.Run())
 	switch rc {
 	case 0:
 		if after, _ := c.git("-C", w, "diff", "--no-renames", "HEAD"); after != before {

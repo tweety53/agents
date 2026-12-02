@@ -591,14 +591,14 @@ var (
 // isDevWorkspaceDB reports whether dsn names the dev workspace's own
 // `flow` database, the one store the shared hook-runs and guard-runs files
 // under fallback.StateRoot(os.Getenv) are ingested into. A workspace
-// database (flow_<id>, .flow/project.md's ## workspace isolation) never is.
+// database (flow_<id>) never is.
 func isDevWorkspaceDB(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && u.Path == "/flow"
 }
 
 // seedsWorkspaceProject reports whether dsn names a workspace database
-// (flow_<id>, .flow/project.md's ## workspace isolation) whose daemon seeds
+// (flow_<id>) whose daemon seeds
 // its own project row at startup. The dev workspace's flow database never
 // does -- its writers bootstrap rows -- nor does a flow_<id>_uitest
 // database, whose rows cmd/uitest-seed owns.

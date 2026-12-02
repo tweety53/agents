@@ -7,30 +7,26 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// wrFx is a main checkout whose project declares a `remove` workspace row
-// logging the id it is given, with a parallel request's worktree on
+// wrFx is a main checkout with a parallel request's worktree on
 // demo-r2 merged into main and pushed to a bare origin -- the state a
 // coordinator tears a request worktree down in.
 type wrFx struct {
-	dir, repo, wt, log string
-	g                  guardtest.FxGit
+	dir, repo, wt string
+	g             guardtest.FxGit
 }
 
 func wrNewFx(t *testing.T) *wrFx {
 	t.Helper()
 	dir := t.TempDir()
-	fx := &wrFx{dir: dir, repo: dir + "/repo", wt: dir + "/repo-worktrees/demo-r2", log: dir + "/removed.log"}
+	fx := &wrFx{dir: dir, repo: dir + "/repo", wt: dir + "/repo-worktrees/demo-r2"}
 	fx.g.CopyShape(dir+"/origin.git", guardtest.RepoShape{Branch: "main", Bare: true})
 	fx.g.CopyShape(fx.repo, guardtest.RepoShape{Branch: "main"})
 	for _, kv := range [][2]string{{"user.name", "Test"}, {"user.email", "test@example.invalid"}, {"commit.gpgsign", "false"}} {
 		fx.g.Git(fx.repo, "config", kv[0], kv[1])
 	}
-	guardtest.Mkdir(t, fx.repo+"/.flow")
-	fx.g.Write(fx.repo+"/.flow/project.md", "# demo\n\n## workspace isolation\n\n| Command | Runs |\n|---------|------|\n| `remove` | `echo <id> >>"+fx.log+"` |")
 	fx.g.Write(fx.repo+"/.gitignore", "*.log")
 	fx.g.Git(fx.repo, "add", "-A")
 	fx.g.Git(fx.repo, "commit", "-qm", "base")
@@ -71,15 +67,12 @@ func (fx *wrFx) assertUntouched(t *testing.T) {
 	if !fx.remoteBranch() {
 		t.Error("the remote branch was deleted")
 	}
-	if guardtest.Exists(fx.log) {
-		t.Error("the workspace was removed")
-	}
 }
 
 func TestWorkspaceRemove(t *testing.T) {
 	t.Parallel()
 
-	t.Run("landed clean worktree is removed with its workspace, branch and remote branch", func(t *testing.T) {
+	t.Run("landed clean worktree is removed with its branch and remote branch", func(t *testing.T) {
 		t.Parallel()
 		fx := wrNewFx(t)
 		code, out, errs := fx.run(t)
@@ -94,12 +87,6 @@ func TestWorkspaceRemove(t *testing.T) {
 		}
 		if fx.remoteBranch() {
 			t.Error("the remote branch survived")
-		}
-		if b, _ := os.ReadFile(fx.log); strings.TrimSpace(string(b)) != gitops.WorkspaceID("demo-r2") {
-			t.Errorf("remove row got %q, want %q", b, gitops.WorkspaceID("demo-r2"))
-		}
-		if !strings.Contains(out, "WORKSPACE-REMOVED: "+fx.repo) {
-			t.Errorf("stdout %q lacks WORKSPACE-REMOVED", out)
 		}
 	})
 

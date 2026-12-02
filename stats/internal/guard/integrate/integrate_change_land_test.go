@@ -3,7 +3,6 @@ package integrate
 import (
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
@@ -23,7 +22,7 @@ touch "$WORK/sr-completed"
 printf '\n## lint\n\n` + "`" + `` + "`" + `` + "`" + `bash\necho land-lint-output; exit 1\n` + "`" + `` + "`" + `` + "`" + `\n' >>"$WORK/a/.flow/project.md"
 g -C "$WORK/a" add .flow/project.md && g -C "$WORK/a" commit -qm "base: lint list" && g -C "$WORK/a" push -q origin main
 sut land "$WORK/a" demo
-check "rebase_lint_land: land stops at rebase-lint naming what was already pushed" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: $WORK/b-worktrees/demo; the ## lint list failed on $WORK/a-worktrees/demo"'
+check "rebase_lint_land: land stops at rebase-lint naming what was already pushed" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: none; the ## lint list failed on $WORK/a-worktrees/demo"'
 check "rebase_lint_land: the list's own output is relayed" 'printf "%s" "$OUT" | grep -q "land-lint-output"'
 check "rebase_lint_land: a was not pushed to its base" '[ "$(git --git-dir="$WORK/a-origin.git" log --format=%s main -1)" = "base: lint list" ]'`},
 		{"lint_at_head_land", `# --- lint_at_head_land: merge and push runs the ## lint list on a HEAD no green list stamped ---
@@ -32,7 +31,7 @@ printf '\n## lint\n\n` + "`" + `` + "`" + `` + "`" + `bash\necho head-lint-outpu
 g -C "$WORK/a-worktrees/demo" commit -qam "feat: a lint list that fails"
 to_land "lint_at_head_land: "
 sut land "$WORK/a" demo
-check "lint_at_head_land: land stops at rebase-lint before a reaches its base" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: $WORK/b-worktrees/demo; the ## lint list failed on $WORK/a-worktrees/demo"'
+check "lint_at_head_land: land stops at rebase-lint before a reaches its base" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: none; the ## lint list failed on $WORK/a-worktrees/demo"'
 check "lint_at_head_land: the list's own output is relayed" 'printf "%s" "$OUT" | grep -q "head-lint-output"'
 check "lint_at_head_land: a was not pushed to its base" '! git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'`},
 		{"push_rejected_once_land", `# --- push_rejected_once_land: a rejected push onto the base re-syncs and pushes once more ---
@@ -84,11 +83,11 @@ printf '#!/usr/bin/env bash\necho "gh: no forge" >&2\nexit 1\n' >"$WORK/bin/gh"
 chmod +x "$WORK/bin/gh"
 to_land "pr_url: "
 sut land "$WORK/a" demo --route "pull request"
-check "pr_url: no usable gh stops at STOP: pr for b first" \
-  '[ "$RC" -eq 1 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: pr — no usable gh for $WORK/b-worktrees/demo "'
-sut land "$WORK/a" demo --route "pull request" --pr-url "$WORK/b-worktrees/demo=https://forge.invalid/b/1"
-check "pr_url: b's answer does not answer for a" \
+check "pr_url: no usable gh stops at STOP: pr for a first" \
   '[ "$RC" -eq 1 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: pr — no usable gh for $WORK/a-worktrees/demo "'
+sut land "$WORK/a" demo --route "pull request" --pr-url "$WORK/a-worktrees/demo=https://forge.invalid/a/1"
+check "pr_url: a's answer does not answer for b" \
+  '[ "$RC" -eq 1 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: pr — no usable gh for $WORK/b-worktrees/demo "'
 sut land "$WORK/a" demo --route "pull request" --pr-url "$WORK/b-worktrees/demo=https://forge.invalid/b/1" --pr-url "$WORK/a-worktrees/demo=https://forge.invalid/a/1"
 check "pr_url: with both answered, IN_PROGRESS records the canonical PR" \
   '[ "$RC" -eq 0 ] && [ "$(jq -r "[.state, .prUrl] | join(\" \")" "$WORK/state.json")" = "IN_PROGRESS https://forge.invalid/a/1" ]'
@@ -114,26 +113,5 @@ check "refresh_on_recorded_base: a's main checkout on its recorded base is refre
 sut cleanup "$WORK/a" demo
 check "refresh_on_recorded_base: a cleanup re-run after worktree removal still refreshes onto feature/x" \
   'printf "%s\n" "$OUT" | grep -qE "^REFRESH-(DONE|CURRENT): $WORK/a( |\$)" && ! printf "%s\n" "$OUT" | grep -q "^REFRESH-REFUSED: $WORK/a "'`},
-		{"orphan_sweep", `# --- orphan_sweep ---
-fixture
-printf '\n## workspace isolation\n\n| Command | Runs |\n|---------|------|\n| ` + "`" + `remove` + "`" + ` | ` + "`" + `echo <id> >>%s/removed.log; [ <id> != orph-bad ]` + "`" + ` |\n| ` + "`" + `orphans` + "`" + ` | ` + "`" + `printf "orph-1\\norph-bad\\n"` + "`" + ` |\n' "$WORK" >>"$WORK/a/.flow/project.md"
-g -C "$WORK/a" commit -qam "chore: workspace commands" && g -C "$WORK/a" push -q origin main
-to_land "orphan_sweep: "
-sut land "$WORK/a" demo
-sut cleanup "$WORK/a" demo
-check "orphan_sweep: the change's own workspace is removed" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-REMOVED: $WORK/a"'
-check "orphan_sweep: each orphan id goes through the remove command" '[ "$(cat "$WORK/removed.log")" = "$(printf "` + gitops.WorkspaceID("demo") + `\norph-1\norph-bad")" ]'
-check "orphan_sweep: a removed orphan is reported" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ORPHAN-REMOVED: orph-1"'
-check "orphan_sweep: a failed orphan removal is reported and cleanup still finishes" \
-  'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ORPHAN-REMOVE-FAILED: orph-bad — exit 1" && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'`},
-		{"padded_orphan", `# --- padded_orphan ---
-fixture
-printf '\n## workspace isolation\n\n| Command | Runs |\n|---------|------|\n| ` + "`" + `remove` + "`" + ` | ` + "`" + `echo "[<id>]" >>%s/removed.log` + "`" + ` |\n| ` + "`" + `orphans` + "`" + ` | ` + "`" + `printf " orph-1\\n"` + "`" + ` |\n' "$WORK" >>"$WORK/a/.flow/project.md"
-g -C "$WORK/a" commit -qam "chore: workspace commands" && g -C "$WORK/a" push -q origin main
-to_land "padded_orphan: "
-sut land "$WORK/a" demo
-sut cleanup "$WORK/a" demo
-check "padded_orphan: cleanup exits 0" '[ "$RC" -eq 0 ]'
-check "padded_orphan: a padded orphan id is refused and never removed" 'printf "%s\n" "$OUT" | grep -qx "WORKSPACE-ORPHAN-REMOVE-FAILED:  orph-1 — refused, not an id" && ! grep -q "orph-1" "$WORK/removed.log"'`},
 	})
 }

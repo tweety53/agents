@@ -4,40 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
-
-var (
-	icCellOpen  = regexp.MustCompile("^[ ]*`")
-	icCellClose = regexp.MustCompile("`[ ]*$")
-)
-
-// workspaceCommand: the Runs cell of <verb>'s row in <main>'s
-// `## workspace isolation` command table, or nothing.
-func (c *ic) workspaceCommand(m, verb string) string {
-	get := c.sibling("project-get", m, "workspace isolation")
-	get.Stderr = nil
-	out, _ := c.capture(get)
-	for _, l := range core.ReadLines(out) {
-		f := strings.Split(l, "|")
-		if len(f) < 2 {
-			continue
-		}
-		if strings.NewReplacer(" ", "", "`", "").Replace(f[1]) != verb {
-			continue
-		}
-		r := ""
-		if len(f) > 2 {
-			r = f[2]
-		}
-		return icCellClose.ReplaceAllString(icCellOpen.ReplaceAllString(r, ""), "")
-	}
-	return ""
-}
 
 // selfReviewCompleted asks flowd whether the change holds a completed
 // flow.self-review stage run -- the self-review pass's land marker, in
@@ -73,16 +44,6 @@ func (c *ic) selfReviewPassRow() (bool, error) {
 	}
 	return false, nil
 }
-
-// icWithID: <command> with the workspace id tokens substituted.
-func icWithID(command, id string) string {
-	command = strings.ReplaceAll(command, "<id_underscored>", strings.ReplaceAll(id, "-", "_"))
-	return strings.ReplaceAll(command, "<id>", id)
-}
-
-// icWorkspaceID is the id alphabet; anything outside it never reaches a
-// shell command.
-var icWorkspaceID = regexp.MustCompile(`^[A-Za-z0-9_.-]*$`)
 
 func (c *ic) cleanup() error {
 	rbase := map[int]string{}
@@ -129,37 +90,6 @@ func (c *ic) cleanup() error {
 		c.runIn(gitops.RemoveChangeWorktrees, m, c.name)
 		if c.rc != 0 {
 			return c.stopAs("worktree-removal-failed", "worktree-cleanup", fmt.Sprintf("remove-change-worktrees exit %d for %s — report its lines; every worktree it refused is left alone", c.rc, m))
-		}
-	}
-	id := gitops.WorkspaceID(c.name)
-	for _, m := range c.mains {
-		row, _ := c.removeWorkspace(m, id)
-		if row == "" {
-			continue
-		}
-		orow := c.workspaceCommand(m, "orphans")
-		if orow == "" {
-			continue
-		}
-		out, rc := c.capture(c.cmd(m, "bash", "-c", orow))
-		if rc != 0 {
-			c.say(fmt.Sprintf("WORKSPACE-ORPHANS-FAILED: %s — exit %d", m, rc))
-			continue
-		}
-		for _, o := range strings.Split(out, "\n") {
-			if o == "" {
-				continue
-			}
-			// The id reaches a shell command; anything outside the id alphabet is refused.
-			if !icWorkspaceID.MatchString(o) {
-				c.say("WORKSPACE-ORPHAN-REMOVE-FAILED: " + o + " — refused, not an id")
-				continue
-			}
-			if rc := c.bashIn(m, icWithID(row, o)); rc == 0 {
-				c.say("WORKSPACE-ORPHAN-REMOVED: " + o)
-			} else {
-				c.say(fmt.Sprintf("WORKSPACE-ORPHAN-REMOVE-FAILED: %s — exit %d", o, rc))
-			}
 		}
 	}
 	sd, _ := c.capture(c.cmd("/", "flow", "state", "dir", "-C", c.main))
@@ -209,30 +139,4 @@ func (c *ic) cleanup() error {
 	c.markEnd("flow.cleanup", "completed")
 	c.say("NEXT: print the Finished handoff (skills/flow/land.md)")
 	return nil
-}
-
-// removeWorkspace runs <m>'s `remove` row for workspace id, printing its
-// verdict line: the row, "" when none is declared or id is empty, and
-// whether the row ran and failed. Both integrate-change cleanup and
-// workspace-remove tear a change's workspace down through it.
-func (c *ic) removeWorkspace(m, id string) (row string, failed bool) {
-	row = c.workspaceCommand(m, "remove")
-	if row == "" || id == "" {
-		c.say("WORKSPACE: " + m + " — skipped, no remove command declared")
-		return "", false
-	}
-	if rc := c.bashIn(m, icWithID(row, id)); rc != 0 {
-		c.say(fmt.Sprintf("WORKSPACE-REMOVE-FAILED: %s — exit %d", m, rc))
-		return row, true
-	}
-	c.say("WORKSPACE-REMOVED: " + m)
-	return row, false
-}
-
-// bashIn is `(cd <dir> && bash -c <command>)`, both streams passed
-// through: its exit code.
-func (c *ic) bashIn(dir, command string) int {
-	cmd := c.cmd(dir, "bash", "-c", command)
-	cmd.Stdout = c.stdout
-	return rcOf(cmd.Run())
 }

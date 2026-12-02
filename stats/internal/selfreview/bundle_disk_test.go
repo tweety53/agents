@@ -65,30 +65,16 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 
 // TestBundleFinishRangeIsMergeBaseToHead pins the git-log source: the
 // worktree's first-parent merge-base..HEAD, the base's own commit out of it,
-// every commit of the change branch in, followed by the merge-order peer
-// spectre/peers names relative to the main checkout, not the worktree.
+// every commit of the change branch in.
 func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 	t.Parallel()
-	peer := gitRepo(t)
-	runGit(t, peer, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, peer, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, peer, "checkout", "-q", "-b", "spectre/demo")
-	peerSHA := commitAll(t, peer, "app.go", "package main\n", "feat(app): the satellite's half")
 	main, wt := changeWorktree(t, "demo")
-	rel, err := filepath.Rel(main, peer)
-	if err != nil {
-		t.Fatal(err)
-	}
 	baseSHA := strings.TrimSpace(string(must(ExecRunner{}.Output(main, "rev-parse", "HEAD"))))
-	first := commitAll(t, wt, "spectre/peers", "front "+rel+"\n", "chore: declare the peer")
+	first := commitAll(t, wt, "a.go", "package a\n", "feat(demo): first")
 	second := commitAll(t, wt, "b.go", "package a\n", "fix(demo): second")
 	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(wt, "spectre/changes/demo/link.md"), []byte("## Merge order\n\n1. `.`\n2. `front`\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", []string{wt}, nil, ExecRunner{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
@@ -101,9 +87,6 @@ func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 	}
 	if strings.Contains(gitLog, "commit "+baseSHA) {
 		t.Errorf("git log carries the merge base %s:\n%s", baseSHA, gitLog)
-	}
-	if !strings.Contains(gitLog, "### front") || !strings.Contains(gitLog, "commit "+peerSHA) {
-		t.Errorf("git log missing the peer's commit %s under ### front:\n%s", peerSHA, gitLog)
 	}
 }
 

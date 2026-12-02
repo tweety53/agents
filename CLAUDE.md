@@ -74,9 +74,6 @@ or drops them: not `docker compose down`, not `launchctl unload`, not a `kill` o
 and not to make a later step succeed. Bringing them back up does not repair a run that already fell
 through to the on-disk journal.
 
-**Only those.** A worktree's own derived `flow_<id>` database and bucket are per-change artifacts,
-and `flow-guard workspace remove <id>` drops them during the cleanup run as it should.
-
 The reasoning and that boundary are the `## stop` section of `<project>/.flow/project.md` — canonical for it, and not
 restated here. Stopping the dev stack is an operator action; the commands live in that file's
 `## run` section and in `<project>/stats/README.md`.
@@ -113,7 +110,7 @@ none — reading a spectre tree, or a contract file, is reading markdown.
 | `skills/flow/` | `/flow` | Single-command pipeline: planning behind a design gate, implementation under SDD + TDD behind the decided review panel, and integrate/cleanup across the same three-state pipeline, pausing only at the human gates. Re-run to resume, fix, or integrate. Carries the reviewer prompts + `engineering-principles.md` |
 | `skills/flow-interactive/` | `/flow-interactive` | Conversational session: one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates — it looks at each live, records, dispatches and reports, and one pair-judged `operator-asked` subagent per code request implements it test-first, verifies it with the project's lint and targeted tests, the coordinator reviews it with the panel the decider picks (at most two reviewers), it lands it by merge and push, reinstalls and, when it touches `ui paths`, checks the live page — until an explicit stop runs one self-review pass, cleanup and `FINISHED`. Every request is recorded in flowd; no spectre artifacts |
 | `skills/flow-self-review/` | *(run by the pipeline)* | Runs a change's self-review pass, a one-shot dispatch — inside `/flow`'s integrate and `/flow-interactive`'s stop, or standalone from the context bundle flowd saved at cleanup; read-only: files at most three high-impact findings in the flow store, fixes and lands nothing. Standalone, not a pipeline stage |
-| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira and operator prompts) and `workspace.md` when a run needs a worktree's own database, cache index, bucket or ports. Load the one file you need |
+| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira and operator prompts) and `workspace.md` for the git boundaries. Load the one file you need |
 
 ### Superpowers general skills
 

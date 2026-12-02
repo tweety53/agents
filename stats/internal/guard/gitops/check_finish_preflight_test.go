@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,8 +17,6 @@ import (
 // subtest per ok: label, over the same main-checkout-plus-linked-worktree
 // repositories, built fresh per case: a linked worktree records absolute
 // paths, so it cannot be copied from a template. The guard runs in-process.
-// The shared plumbing (FxGit, StubGit, runGuard, the bm* checks) is
-// check_base_moved_test.go's.
 
 // fpFx is one case's sandbox: main is new_repo's MAIN_REPO, repo its linked
 // worktree REPO on demo/branch.
@@ -128,14 +127,12 @@ func TestCheckFinishPreflight(t *testing.T) {
 			bmRC("zero-commit clean branch: exit 0", 0)}},
 		{setup: merged, checks: []bmCheck{
 			bmPrefix("merged with clean tree -> RUN2", "RUN2"),
-			bmLacks("RUN2 carries no base-moved line", "CLEAR:"),
 			bmRC("merged clean: exit 0", 0)}},
 		{setup: func(fx *fpFx) { merged(fx); fx.g.Write(fx.repo+"/file.txt", "dirty") }, checks: []bmCheck{
 			bmPrefix("merged but dirty -> REFUSE", "REFUSE"),
 			bmRC("merged dirty: exit 0 — the verdict carries the answer", 0)}},
 		{setup: func(fx *fpFx) { fx.newRepo(""); fx.work(); fx.g.Write(fx.repo+"/file.txt", "dirty") }, checks: []bmCheck{
-			bmPrefix("unmerged and dirty -> RUN1", "RUN1"),
-			bmHas("RUN1 is followed by check-base-moved's verdict line", "\nCLEAR: ")}},
+			bmPrefix("unmerged and dirty -> RUN1", "RUN1")}},
 		// 5: the reason, not just the prefix — `-^{commit}` would REFUSE too.
 		{setup: merged, args: func(fx *fpFx) []string { return []string{fx.repo, "main", "-"} }, checks: []bmCheck{
 			bmPrefix("absent merge base -> REFUSE", "REFUSE"),
@@ -176,11 +173,6 @@ func TestCheckFinishPreflight(t *testing.T) {
 				shimFired("unresolvable HEAD")}},
 		{args: func(*fpFx) []string { return []string{"", "", ""} }, checks: []bmCheck{
 			bmRC("missing arguments -> exit 2", 2)}},
-		{args: func(*fpFx) []string { return nil }, checks: []bmCheck{
-			{"missing arguments: stdout is empty", func(r guardtest.GuardResult, _ *bmFx) bool { return r.Stdout == "" }},
-			{"missing arguments: stderr is exactly the usage message", func(r guardtest.GuardResult, _ *bmFx) bool {
-				return r.Err == baseRefUsageWant("flow-guard check-finish-preflight")
-			}}}},
 		// 10: merged into origin/main, local main left behind; handed the
 		// bare name — the KAN-88 regression.
 		{setup: func(fx *fpFx) { fx.withOrigin(); fx.work(); fx.mergeOrigin() }, checks: []bmCheck{
@@ -235,12 +227,6 @@ func TestCheckFinishPreflight(t *testing.T) {
 			{"F14: superstring argument left no .fired sentinel", func(_ guardtest.GuardResult, fx *bmFx) bool {
 				_, err := os.Stat(fx.stub + "/.fired")
 				return os.IsNotExist(err)
-			}}}},
-		// 16 (KAN-298): the harness grepped the script; the text now lives in
-		// Go, so the printed usage is read instead.
-		{args: func(*fpFx) []string { return nil }, checks: []bmCheck{
-			{"usage message states the base-ref rule", func(r guardtest.GuardResult, _ *bmFx) bool {
-				return strings.Contains(r.Err, "prefers refs/remotes/origin/<base-ref>")
 			}}}},
 		// 17-18: the main checkout's branch and tracked state are not
 		// asserted — run 2 only fast-forwards it — so neither turns a RUN2
@@ -307,14 +293,134 @@ func TestCheckFinishPreflight(t *testing.T) {
 	}
 }
 
-// TestFinishPreflightIsAValue: integrate-change prepare reads the verdict,
-// the base-moved answer and the merge base from fields, never from lines.
+// TestFinishPreflightIsAValue: integrate-change prepare reads the verdict
+// from a field, never from a line.
 func TestFinishPreflightIsAValue(t *testing.T) {
 	fx := &fpFx{bmFx: bmFx{dir: t.TempDir()}}
 	fx.newRepo("")
 	fx.work()
 	p, rc := FinishPreflight(fpEnv(fx.dir, ""), fx.repo, "main", fx.recorded, os.Stderr)
-	if rc != 0 || p.Kind != "RUN1" || p.Moved != "CLEAR" || p.MergeBase != fx.recorded {
-		t.Fatalf("FinishPreflight = %+v, %d; want RUN1, CLEAR, merge base %s", p, rc, fx.recorded)
+	if rc != 0 || p.Kind != "RUN1" {
+		t.Fatalf("FinishPreflight = %+v, %d; want RUN1", p, rc)
+	}
+}
+
+type bmCheck struct {
+	label string
+	ok    func(r guardtest.GuardResult, fx *bmFx) bool
+}
+
+func bmRC(label string, want int) bmCheck {
+	return bmCheck{label, func(r guardtest.GuardResult, _ *bmFx) bool { return r.Rc == want }}
+}
+
+func bmPrefix(label, p string) bmCheck {
+	return bmCheck{label, func(r guardtest.GuardResult, _ *bmFx) bool { return strings.HasPrefix(r.Out, p) }}
+}
+
+func bmHas(label, s string) bmCheck {
+	return bmCheck{label, func(r guardtest.GuardResult, _ *bmFx) bool { return strings.Contains(r.Out, s) }}
+}
+
+func bmLacks(label, s string) bmCheck {
+	return bmCheck{label, func(r guardtest.GuardResult, _ *bmFx) bool { return !strings.Contains(r.Out, s) }}
+}
+
+// noVerdict is the harness's `case "$OUT" in <verdict>*) fail`.
+func noVerdict(label string, prefixes ...string) bmCheck {
+	return bmCheck{label, func(r guardtest.GuardResult, _ *bmFx) bool {
+		for _, p := range prefixes {
+			if strings.HasPrefix(r.Out, p) {
+				return false
+			}
+		}
+		return true
+	}}
+}
+
+// shimFired is assert_shim_fired.
+func shimFired(label string) bmCheck {
+	return bmCheck{label + ": shim actually intercepted the call", func(_ guardtest.GuardResult, fx *bmFx) bool {
+		_, err := os.Stat(fx.stub + "/.fired")
+		return err == nil
+	}}
+}
+
+// bmFx is one case's sandbox: repo is new_repo's REPO (a copy of the
+// template), recorded its RECORDED_BASE, stub the case's shim directory.
+type bmFx struct {
+	dir, repo, recorded, stub string
+	g                         guardtest.FxGit
+}
+
+// advanceBase is advance_base: one commit per file on main, then back to demo.
+func (fx *bmFx) advanceBase(files ...string) {
+	fx.g.Git(fx.repo, "checkout", "-q", "main")
+	for _, f := range files {
+		fx.g.AppendLine(fx.repo+"/"+f, "moved")
+		fx.g.Git(fx.repo, "add", f)
+		fx.g.Git(fx.repo, "commit", "-qm", "advance: "+f)
+	}
+	fx.g.Git(fx.repo, "checkout", "-q", "demo")
+}
+
+// withOrigin is new_repo_with_origin, built fresh: a clone carries its
+// origin's absolute path, so it cannot be copied from a template.
+func (fx *bmFx) withOrigin() {
+	origin := fx.dir + "/origin"
+	fx.repo = fx.dir + "/clone"
+	fx.g.CopyShape(origin, guardtest.RepoShape{Branch: "main", Bare: true})
+	fx.g.Git("", "clone", "-q", origin, fx.repo)
+	fx.g.Write(fx.repo+"/base.txt", "base")
+	fx.g.Write(fx.repo+"/shared.txt", "shared-base")
+	fx.g.Git(fx.repo, "add", "base.txt", "shared.txt")
+	fx.g.Git(fx.repo, "commit", "-qm", "base")
+	fx.g.Git(fx.repo, "push", "-q", "origin", "main")
+	fx.recorded = fx.g.Git(fx.repo, "rev-parse", "HEAD")
+	fx.g.Git(fx.repo, "checkout", "-q", "-b", "demo")
+}
+
+// wide is case 6's files: n tracked files, each touched by the base and by
+// this change.
+func (fx *bmFx) wide(n int) {
+	var files []string
+	for i := 1; i <= n; i++ {
+		files = append(files, fmt.Sprintf("wide%02d.txt", i))
+	}
+	fx.overlap(files...)
+}
+
+// overlap commits files on both sides: added, then touched by the base and
+// by this change.
+func (fx *bmFx) overlap(files ...string) {
+	for _, f := range files {
+		fx.g.Write(fx.repo+"/"+f, "wide-base")
+	}
+	fx.g.Git(fx.repo, append([]string{"add"}, files...)...)
+	fx.g.Git(fx.repo, "commit", "-qm", "add wide files")
+	fx.advanceBase(files...)
+	for _, f := range files {
+		fx.g.AppendLine(fx.repo+"/"+f, "demo-wide")
+		fx.g.Git(fx.repo, "add", f)
+	}
+	fx.g.Git(fx.repo, "commit", "-qm", "demo touches all wide files")
+}
+
+// TestRunGuardMergesAChildsTwoStreams pins the lock on runGuard's merged
+// buffer: a child process given both writers copies each on its own
+// goroutine, which the race detector reports without the lock.
+func TestRunGuardMergesAChildsTwoStreams(t *testing.T) {
+	core.Registry["test-two-streams"] = func(_ []string, _ core.Env, stdout, stderr io.Writer) int {
+		c := exec.Command("sh", "-c", "i=0; while [ $i -lt 200 ]; do echo out; echo err >&2; i=$((i+1)); done")
+		c.Stdout, c.Stderr = stdout, stderr
+		if c.Run() != nil {
+			return 1
+		}
+		return 0
+	}
+	t.Cleanup(func() { delete(core.Registry, "test-two-streams") })
+	r := runGuard("test-two-streams", nil, core.Env{})
+	if r.Rc != 0 || strings.Count(r.Out, "out")+strings.Count(r.Out, "err") != 400 {
+		t.Fatalf("runGuard = rc %d, %d lines merged; want rc 0 and 400", r.Rc, strings.Count(r.Out, "out")+strings.Count(r.Out, "err"))
 	}
 }

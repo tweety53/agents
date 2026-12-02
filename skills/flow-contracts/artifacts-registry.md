@@ -17,11 +17,4 @@ of the rule.
 | Local branch | implement phase | the repository | run 2, `git branch -d` |
 | Remote branch | run 1 | `origin` | run 2 |
 | Change directory | creating run | `<project>/spectre/changes/<name>/`, gitignored; `tasks.md` saved to flowd at cleanup | with the worktree |
-| Workspace database and bucket (isolation only) | the project's `create` command | the shared data services | run 2, the project's `remove` command |
-| Claimed cache index | implement phase, by probing | a shared cache index | nothing — never guess an index to sweep |
 | Mutation's throwaway worktree copy | review panel | `<worktree>-<slot>-<round>` | the panel, right after the slot closes |
-
-The workspace row exists only for a project declaring `## workspace isolation`; its resources and
-derivations are **What the id derives** (`workspace.md`). The claimed cache index is never
-written into the state record and the project's `remove` command never touches it; guessing an index
-to sweep risks flushing another workspace's.

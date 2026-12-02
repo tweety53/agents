@@ -343,8 +343,6 @@ check "land exits 0" '[ "$RC" -eq 0 ]'
 check "land stops at the self-review NEXT" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: run the self-review pass .*then flow-guard integrate-change cleanup"'
 check "prepare, commit and land begin one flow.land and end it completed, then land begins flow.self-review" \
   '[ "$(grep -c "stage begin" "$WORK/stages.log")" = 2 ] && grep -q "stage begin .*-stage flow.self-review" "$WORK/stages.log" && grep -q "stage begin .*-stage flow.land" "$WORK/stages.log" && grep -q "stage end .*-stage flow.land -outcome completed" "$WORK/stages.log"'
-check "b was pushed before a (merge order)" \
-  'printf "%s\n" "$OUT" | grep "^PUSHED: " | head -1 | grep -q "/b-worktrees/demo"'
 sut cleanup "$WORK/a" demo
 check "cleanup exits 0" '[ "$RC" -eq 0 ]'
 check "cleanup saved the change from its canonical worktree" 'grep -qx "change save -C $WORK/a-worktrees/demo demo" "$WORK/saves.log"'
