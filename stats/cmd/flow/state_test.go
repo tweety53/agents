@@ -231,9 +231,7 @@ func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 		{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"},
 		{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
 		{"policy", "get", "-addr", addr},
-		{"policy", "grants", "-addr", addr, "-change", "kan-16"},
 		{"record", "dispatches", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"record", "verdicts", "-addr", addr, "-C", repo},
 		{"record", "decisions", "-addr", addr, "-C", repo, "-change", "kan-16"},
 		{"self-review", "bundle", "-addr", addr, "-C", repo, "-change", "kan-16"},
 	} {

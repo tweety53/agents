@@ -121,8 +121,8 @@ its header is canonical for its output and exit codes.
 
 A gate verdict (`DRIFT-DIRTY`, `REFUSE`, `MOVED`) that contradicts the pipeline's
 conventions is relayed with its guard header's hand-verification paragraph before a course is
-chosen; verification never rewrites the verdict. A confirmed false positive is recorded with `flow
-record verdict false-positive` and the operator's reason.
+chosen; verification never rewrites the verdict. A confirmed false positive is relayed to the
+operator with the evidence that shows it.
 
 The unfinished-work gate (`land.Unfinished`, run by `integrate-change prepare`) keeps no verdict
 row and has no such paragraph: each `OUTSTANDING:` line names the change's unticked column-0

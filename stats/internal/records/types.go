@@ -390,7 +390,7 @@ type Verdict struct {
 	FlaggedAt           *time.Time `json:"flaggedAt,omitempty"`
 }
 
-// VerdictFlag is the payload `flow record verdict false-positive` sends: an
+// VerdictFlag is the payload a false-positive flag carries: an
 // operator's judgment that the most recent verdict a named guard reached
 // for a change was wrong, and why. It names no verdict id, deliberately --
 // see FlagVerdictFalsePositive's own doc comment for why "the latest one

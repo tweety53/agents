@@ -16,23 +16,16 @@ import (
 	"github.com/tweety53/agents/stats/internal/fallback"
 )
 
-const policyUsage = `usage: flow policy get    [-addr url] [-timeout dur]
-       flow policy grants [-addr url] [-timeout dur] -change <name>
-       flow policy grant  [-addr url] [-timeout dur] -change <name> -roles <role>[,<role>...]
-       flow policy revoke [-addr url] [-timeout dur] -change <name> -roles <role>[,<role>...]
+const policyUsage = `usage: flow policy get [-addr url] [-timeout dur]
 
 Every role's allowed pairs live in flowd's store (kan-1103); the Agent roles
 view edits them. get prints them as one JSON object,
 {role: {base: [...], optin: [...]}}, and caches
 every good answer at <state dir>/policy-cache.json; with flowd unreachable
-it prints that cache, one warning on stderr. grants prints the JSON list of
-roles <name> holds a live grant for. grant records the operator's say-so
-that <name>'s dispatches of each role may run its opt-in pairs (each
-carrying the line ` + "`Operator pair: <role>`" + `); revoke removes it, and a
-grant lapses when the change reaches FINISHED.
+it prints that cache, one warning on stderr.
 
-Exit codes: 0 done; 1 the store refused, or could not be reached (get:
-and no cache exists); 2 usage.
+Exit codes: 0 done; 1 the store could not be reached and no cache exists;
+2 usage.
 `
 
 // storeConnFlags is `flow policy`'s store connection.
@@ -59,11 +52,7 @@ func runPolicy(ctx context.Context, args []string, getenv func(string) string, s
 	var f storeConnFlags
 	fset := flag.NewFlagSet("flow policy "+args[0], flag.ContinueOnError)
 	registerStoreConnFlags(fset, &f, getenv)
-	change := fset.String("change", "", "the change the grant is for")
-	roles := fset.String("roles", "", "comma-separated role ids")
-	switch args[0] {
-	case "get", "grants", "grant", "revoke":
-	default:
+	if args[0] != "get" {
 		fmt.Fprintf(stderr, "flow: unknown policy command %q\n", args[0])
 		fmt.Fprint(stderr, policyUsage)
 		return 2
@@ -74,40 +63,7 @@ func runPolicy(ctx context.Context, args []string, getenv func(string) string, s
 		return 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	needChange := args[0] != "get"
-	needRoles := args[0] == "grant" || args[0] == "revoke"
-	if needChange && *change == "" || needRoles && *roles == "" || !needChange && (*change != "" || *roles != "") {
-		fmt.Fprintf(stderr, "flow: policy %s: wrong flags\n", args[0])
-		fmt.Fprint(stderr, policyUsage)
-		return 2
-	}
-	switch args[0] {
-	case "get":
-		return runPolicyGet(ctx, f, stdout, stderr, getenv)
-	case "grants":
-		list, err := withFlowdClient(ctx, f, func(ctx context.Context, cl *client.Client) ([]string, error) {
-			return cl.Grants(ctx, *change)
-		})
-		if err != nil {
-			return storeFailed(stderr, "policy grants", err)
-		}
-		if list == nil {
-			list = []string{}
-		}
-		b, _ := json.Marshal(list)
-		fmt.Fprintf(stdout, "%s\n", b)
-		return 0
-	default:
-		revoke := args[0] == "revoke"
-		_, err := withFlowdClient(ctx, f, func(ctx context.Context, cl *client.Client) (struct{}, error) {
-			return struct{}{}, cl.Grant(ctx, *change, strings.Split(*roles, ","), revoke)
-		})
-		if err != nil {
-			return storeFailed(stderr, "policy "+args[0], err)
-		}
-		fmt.Fprintf(stdout, "policy %s %s %s\n", args[0], *change, *roles)
-		return 0
-	}
+	return runPolicyGet(ctx, f, stdout, stderr, getenv)
 }
 
 // runPolicyGet prints the store's pairs and caches them; with the store

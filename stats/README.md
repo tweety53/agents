@@ -166,8 +166,7 @@ second `make ui-test-down` is not an error.
 Every role's allowed pairs live in flowd's store, seeded once by migration
 `0061_role_pairs.sql`; `skills/flow-contracts/model-policy.md`'s **Allowed pairs** section is
 canonical for what the tiers mean. `flow policy get` prints them (and caches them for when flowd is
-down), `flow policy grants|grant|revoke -change <name> [-roles …]` manage the operator grants that
-admit opt-in pairs, and flowd serves them on `GET /api/v1/policy`,
+down), and flowd serves them on `GET /api/v1/policy`,
 `PUT /api/v1/policy/roles/{role}`, `POST /api/v1/policy/roles` (several roles in one edit) and
 `GET`/`PUT`/`DELETE /api/v1/policy/grants`.
 

@@ -278,12 +278,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name
        flow record next-ref [-addr url] [-timeout dur] [-C dir]
                              -change name
-       flow record verdict  [-addr url] [-timeout dur] [-C dir]
-                             -change name -guard guard -worktree path -verdict line
-       flow record verdict false-positive [-addr url] [-timeout dur] [-C dir]
-                             -change name -guard guard -reason text
-       flow record verdicts [-addr url] [-timeout dur] [-C dir]
-                             [-guard guard] [-false-positive]
        flow record render   [-addr url] [-timeout dur] [-C dir]
                              -change name -kind ledger|panel|all -repo dir
        flow record decision  [-addr url] [-timeout dur] [-C dir]
@@ -339,15 +333,10 @@ records its first finding under: F<n>, n one more than the highest held,
 or F1. Both come from the store, so a later run never reuses an earlier
 run's round or overwrites its findings.
 
-findings, dispatches, verdicts and decisions print the change's rows (the
-project's, for verdicts) as a JSON array on stdout. A change the store has
-never heard of prints exactly "[]" and exits 0; a store that cannot answer
-exits non-zero, never a silent empty array.
-
-verdict writes a guard's whole verdict line, verbatim, on one change;
-verdict false-positive is an operator's judgment that the most recent
-verdict a named guard reached for that change was wrong, refused when the
-pair holds none.
+findings, dispatches and decisions print the change's rows as a JSON array
+on stdout. A change the store has never heard of prints exactly "[]" and
+exits 0; a store that cannot answer exits non-zero, never a silent empty
+array.
 
 decision carries one run's ` + "`## Decision`" + ` block, read from -file (a path,
 or "-" for stdin), so a resumed run recovers the roster and model a stopped
@@ -412,10 +401,6 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordNextRound(ctx, args[1:], getenv, stdout, stderr)
 	case "next-ref":
 		return runRecordNextRef(ctx, args[1:], getenv, stdout, stderr)
-	case "verdict":
-		return runRecordVerdict(ctx, args[1:], getenv, stdout, stderr)
-	case "verdicts":
-		return runRecordVerdicts(ctx, args[1:], getenv, stdout, stderr)
 	case "status":
 		return runRecordStatus(ctx, args[1:], getenv, stdout, stderr)
 	case "render":
@@ -477,10 +462,7 @@ type recordIdentityFlags struct {
 // registerRecordConnFlags registers the store connection and project flags
 // every record subcommand takes -- -addr, -timeout and -C -- without
 // -change, which belongs only to a subcommand whose record is scoped to a
-// change. `verdicts` and `incidents` are project-scoped, not change-scoped
-// (design.md's guard-log routes take {project} alone), so they register
-// this set and nothing else; `incident` registers it plus its own optional
-// -change.
+// change.
 //
 // The -addr default is resolveRecordsAddr(getenv), and this registration is the
 // one place that decision is wired: the record family's rows must outlive an
@@ -554,27 +536,6 @@ func parseRecordFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []string,
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
 	if err := finishRecordIdentityFlags(fset, f); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		fmt.Fprint(stderr, recordUsage)
-		return false, 2
-	}
-	return true, 0
-}
-
-// parseRecordConnFlags is parseRecordFlags for a subcommand that takes no
-// -change at all -- `verdicts` and `incidents`, which design.md's
-// guard-log routes scope to {project} rather than {project}/{change}.
-func parseRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (ok bool, code int) {
-	if err := fset.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return false, 0
-		}
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		fmt.Fprint(stderr, recordUsage)
-		return false, 2
-	}
-	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if err := finishRecordConnFlags(fset, f); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		fmt.Fprint(stderr, recordUsage)
 		return false, 2
@@ -1872,140 +1833,6 @@ func readNextRecord(ctx context.Context, name string, args []string, getenv func
 	return run, 0, true
 }
 
-// runRecordVerdict implements `flow record verdict`: one guard's verdict on
-// one change. It dispatches its own "false-positive" sub-verb the way
-// runRecordDispatchVerb splits "begin"/"end" -- `flow record verdict
-// false-positive` is a distinct write with its own flags, not a variant of
-// this one's.
-//
-// RecordedAt is stamped here, from time.Now(): the CLI is the one caller
-// that knows when the guard actually reached this verdict.
-func runRecordVerdict(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "false-positive" {
-		return runRecordVerdictFalsePositive(ctx, args[1:], getenv, stdout, stderr)
-	}
-
-	fset := flag.NewFlagSet("flow record verdict", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	guard := fset.String("guard", "", "the guard that reached this verdict (required)")
-	worktree := fset.String("worktree", "", "the worktree the guard ran against (required)")
-	verdict := fset.String("verdict", "", "the guard's whole verdict line, verbatim (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-guard", *guard},
-		[2]string{"-worktree", *worktree},
-		[2]string{"-verdict", *verdict},
-	) {
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in := records.Verdict{
-		Guard:      *guard,
-		Worktree:   *worktree,
-		Verdict:    *verdict,
-		RecordedAt: time.Now(),
-	}
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Verdict, error) {
-		return cl.RecordVerdict(ctx, projectKey, f.change, in)
-	})
-	if callErr == nil {
-		fmt.Fprintln(stdout, "recorded: verdict")
-	}
-	return classifyRecordWrite(callErr, "verdict", stderr)
-}
-
-// runRecordVerdictFalsePositive implements `flow record verdict
-// false-positive`: an operator's judgment that the most recent verdict a
-// named guard reached for a change was wrong, and why. It names no verdict
-// id -- design.md's flag-latest-verdict decision means "the latest one for
-// this change and guard" is always the row meant.
-//
-// A (change, guard) pair the store holds no verdict for is ErrNotFound
-// (404), classified by classifyRecordWrite as a refusal and exited
-// non-zero.
-func runRecordVerdictFalsePositive(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record verdict false-positive", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	guard := fset.String("guard", "", "the guard whose latest verdict is being flagged (required)")
-	reason := fset.String("reason", "", "why the verdict was wrong (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr, [2]string{"-guard", *guard}, [2]string{"-reason", *reason}) {
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	in := records.VerdictFlag{Guard: *guard, Reason: *reason}
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Verdict, error) {
-		return cl.FlagVerdictFalsePositive(ctx, projectKey, f.change, in)
-	})
-	if callErr == nil {
-		fmt.Fprintln(stdout, "updated: verdict")
-	}
-	return classifyRecordWrite(callErr, "verdict-false-positive", stderr)
-}
-
-// runRecordVerdicts implements `flow record verdicts`: a project's guard
-// verdicts, newest first, as a JSON array -- `findings`' own read contract,
-// verbatim (see runRecordFindings' doc comment for the whole of it). It
-// takes no -change: design.md's guard-log routes scope this read to
-// {project} alone, since a verdict list spans every change on the project.
-func runRecordVerdicts(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record verdicts", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	guard := fset.String("guard", "", "restrict to one guard; empty means every guard")
-	falsePositive := fset.Bool("false-positive", false, "restrict to verdicts an operator has flagged as false positives")
-
-	if ok, code := parseRecordConnFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Verdict, error) {
-		return cl.ListVerdicts(ctx, projectKey, *guard, *falsePositive)
-	})
-	if callErr != nil {
-		return storeFailed(stderr, "verdicts", callErr)
-	}
-	if out == nil {
-		out = []records.Verdict{}
-	}
-	body, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: encode verdicts: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(body))
-	return 0
-}
-
 // runRecordDecision implements `flow record decision`: one run's dynamic
 // decision, recorded once per -session-token so a resumed run can read it
 // back rather than re-rolling. -file names the whole JSON body -- a path,
@@ -2126,8 +1953,7 @@ func runRecordDecisions(ctx context.Context, args []string, getenv func(string) 
 // Append-only -- every call inserts a new row, exactly the guard-log
 // writes' shape -- so there is no key, no created/updated split and no
 // dedup: a pass entry is a line spoken once, and a replayed write can at
-// worst duplicate a line, the same cosmetic risk verdicts and incidents
-// already carry.
+// worst duplicate a line.
 func runRecordPass(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record pass", flag.ContinueOnError)
 	fset.SetOutput(stderr)
