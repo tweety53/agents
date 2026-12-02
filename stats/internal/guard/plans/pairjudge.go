@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/url"
 	"os"
 	"os/exec"
@@ -25,14 +24,12 @@ import (
 // base pairs in flowd (`flow policy get`, core.PolicyTable), in row order, an unparseable pair
 // dropped; marked and opt-in pairs are never candidates.
 //
-// Prints one line, `<model> <effort> <judge|split|fallback|single> <reason>`, and saves it, overwriting,
+// Prints one line, `<model> <effort> <judge|fallback|single> <reason>`, and saves it, overwriting,
 // beside the digest as `<digest less its extension>.pick`, the row's -pair-pick dispatch-tracker
 // reads; a failed save is one stderr line and leaves the exit 0.
 //
 //   - single: one candidate, no model call;
 //   - judge: the judge answered `PAIR: <one candidate, verbatim>` and `REASON: <one line>`;
-//   - split: half the implementer's judged opus/flow-low picks become sonnet/flow-low when the row
-//     admits it (Env.PairJudgeCoin in tests);
 //   - fallback: the first candidate, the reason naming why the judge's answer is unusable.
 //
 // The judge is headless `claude -p` (pjClaudeArgv; FLOW_PAIR_JUDGE_CMD replaces the binary) on the
@@ -142,7 +139,6 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 	} else {
 		line = pick.line("judge", reason)
 	}
-	line = pjSplitImplementer(env, role, cands, line)
 	line += "\n"
 	pickFile := strings.TrimSuffix(args[1], filepath.Ext(args[1])) + ".pick"
 	if err := os.WriteFile(pickFile, []byte(line), 0o644); err != nil {
@@ -150,28 +146,6 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, line)
 	return 0
-}
-
-// pjSplitImplementer turns half of the implementer's opus/flow-low picks, the
-// judge's or the only candidate's, into sonnet/flow-low when the row admits
-// it; any other pick is returned as it was. The reason names the swap.
-func pjSplitImplementer(env core.Env, role string, cands []pjCandidate, line string) string {
-	const from = "opus low judge "
-	if role != "implementer" || !strings.HasPrefix(line, from) {
-		return line
-	}
-	i := slices.IndexFunc(cands, func(c pjCandidate) bool { return c.pair == "sonnet/flow-low" })
-	if i < 0 {
-		return line
-	}
-	coin := env.PairJudgeCoin
-	if coin == nil {
-		coin = func() bool { return rand.IntN(2) == 0 }
-	}
-	if !coin() {
-		return line
-	}
-	return cands[i].line("split", "opus low pick moved to sonnet low, a 50/50 split")
 }
 
 // pjCandidates is role's base row, parsed.

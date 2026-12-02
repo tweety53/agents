@@ -24,8 +24,6 @@ type Env struct {
 	Environ func() []string
 	// PairJudgeTimeout is pair-judge's model-call deadline; zero means 60 s.
 	PairJudgeTimeout time.Duration
-	// PairJudgeCoin is the 50/50 draw of the implementer's opus/flow-low pick; nil is a fair coin.
-	PairJudgeCoin func() bool
 	// SlotGate turns HeavySlot on: flow-guard's main sets it, so a test's
 	// zero Env never waits on flowd. SlotPoll is the gate's re-ask interval,
 	// zero 2 s; SlotRenew a held slot's renewal interval, zero 20 s.
