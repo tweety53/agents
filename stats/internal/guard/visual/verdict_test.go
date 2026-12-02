@@ -33,7 +33,21 @@ func TestVisualVerdictLifecycle(t *testing.T) {
 		t.Fatalf("check after fail: rc=%d err=%q, want 1 and FAIL home", r.Rc, r.Err)
 	}
 
-	// Recording pass exits 0 and check passes at current HEAD.
+	// A pass at the HEAD the FAIL was recorded at is refused; the FAIL stands.
+	if r := runGuard("visual-verdict", []string{repo, "pass"}, env); r.Rc != 1 || !strings.Contains(r.Err, "commit the fix first") {
+		t.Fatalf("pass over a FAIL at the same HEAD: rc=%d out=%q err=%q, want 1 refused", r.Rc, r.Stdout, r.Err)
+	}
+	if r := runGuard("visual-verdict", []string{repo, "check"}, env); r.Rc != 1 || !strings.Contains(r.Err, "FAIL") {
+		t.Fatalf("check after refused pass: rc=%d err=%q, want the FAIL to stand", r.Rc, r.Err)
+	}
+
+	// The fix's commit moves HEAD; pass then exits 0 and check passes.
+	g.Write(repo+"/fix.txt", "fixed")
+	g.Git(repo, "add", "fix.txt")
+	g.Git(repo, "commit", "-q", "-m", "fix")
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
 	if r := runGuard("visual-verdict", []string{repo, "pass"}, env); r.Rc != 0 || !strings.Contains(r.Stdout, "VISUAL-VERDICT: PASS") {
 		t.Fatalf("record pass: rc=%d out=%q err=%q", r.Rc, r.Stdout, r.Err)
 	}
