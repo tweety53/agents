@@ -233,6 +233,26 @@ func TestInteractiveLand(t *testing.T) {
 			t.Errorf("end = %v, want a reason", p[1].body)
 		}
 	})
+	t.Run("rejected once, retried", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		head := commit(t, fx, "docs/a.md")
+		stamp(t, fx, head)
+		// The first push is refused as a moved base would be; the landing
+		// re-syncs and pushes once more, inside one flow.land stage.
+		hook := filepath.Join(fx.origin, "hooks/pre-receive")
+		writeTestFile(t, hook, "#!/bin/sh\n[ -e once ] && exit 0\ntouch once\necho non-fast-forward >&2\nexit 1\n")
+		if err := os.Chmod(hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, stderr := landCall(fx)
+		if code != 0 || originMain(fx) != head || !strings.Contains(stdout, "commit: "+head) {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+		if p := fx.posts(); len(p) != 2 || p[1].body["outcome"] != "completed" {
+			t.Fatalf("posts = %v, want one begin and one completed end", p)
+		}
+	})
 	t.Run("usage", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

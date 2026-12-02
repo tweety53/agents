@@ -9,23 +9,23 @@ package main
 //
 // -C is the request's worktree (default: cwd); -n is required, a positive
 // integer; -change defaults to the change the worktree carries (inferChange),
-// -harness and -session-token to what `flow stage begin` infers. In order, each refusal one
+// -harness and -session-token to what `flow stage begin` infers. The
+// landing is land.Landing — the lock, sync, lint, push and retry sequence
+// /flow's merge and push runs too — with these hooks; each refusal one
 // stderr line and exit 1:
-//   1. `git status --porcelain --untracked-files=all` non-empty — refused;
-//      then it waits for the landing lock (land.Lock) and holds it to exit;
-//   2. the base is flow-guard resolve-base-branch's answer; `git fetch
-//      origin`, then `git rebase origin/<base>` — a failing rebase is
+//   1. `git status --porcelain --untracked-files=all` non-empty — refused
+//      before the landing lock is taken;
+//   2. the base is flow-guard resolve-base-branch's answer; Sync is `git
+//      fetch origin` + `git rebase origin/<base>` — a failing rebase is
 //      refused and left in place for **Conflict** (skills/flow/land.md);
-//   3. base := `git rev-parse origin/<base>`;
-//   4. HEAD tracking a path under .superpowers/ — refused, naming it;
-//   5. a declared `## lint` list whose flow-lint-green does not hold HEAD —
-//      refused: a rebase that moved HEAD needs the list run again;
-//   6. `flow stage begin -command /flow-interactive -stage
-//      flow.land -request <n>`, then land.PushToBase — `git push origin
-//      HEAD:<base>`, `git fetch origin` and `git merge-base
-//      --is-ancestor HEAD origin/<base>` — a failure of any ends the stage
+//   3. Check: HEAD tracking a path under .superpowers/ — refused, naming it;
+//   4. a declared `## lint` list whose flow-lint-green does not hold HEAD —
+//      refused (no Lint hook): a rebase that moved HEAD needs the list run again;
+//   5. BeforePush begins `flow stage begin -command /flow-interactive -stage
+//      flow.land -request <n>` once; a push the moved base rejects re-syncs
+//      and pushes once more; any failure after the begin ends the stage
 //      `failed` with a one-line -reason, exit 1;
-//   7. otherwise the stage ends `completed` and stdout carries
+//   6. otherwise the stage ends `completed` and stdout carries
 //      `commit: <HEAD>` and `base: <base>`, exit 0.
 // Exit 2 is usage.
 
@@ -113,38 +113,11 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	if st != "" {
 		return refuse("%s is not clean — commit or remove: %s", *wt, strings.SplitN(st, "\n", 2)[0])
 	}
-	release, err := land.Lock(nil, *wt, stderr)
-	if err != nil {
-		return refuse("landing lock: %v", err)
-	}
-	defer release()
 	var out, errBuf strings.Builder
 	if code := guard.Registry["resolve-base-branch"]([]string{*wt}, core.Env{Getenv: getenv, Dir: *wt}, &out, &errBuf); code != 0 {
 		return refuse("resolve-base-branch exited %d on %s: %s", code, *wt, strings.TrimSpace(errBuf.String()))
 	}
 	baseBranch := strings.TrimSpace(out.String())
-	if _, err := git("fetch", "origin"); err != nil {
-		return refuse("%v", err)
-	}
-	if _, err := git("rebase", "origin/"+baseBranch); err != nil {
-		return refuse("%v — resolve it per Conflict (skills/flow/land.md), then land again", err)
-	}
-	base, err := git("rev-parse", "origin/"+baseBranch)
-	if err != nil {
-		return refuse("%v", err)
-	}
-	head, err := git("rev-parse", "HEAD")
-	if err != nil {
-		return refuse("%v", err)
-	}
-	if first, err := scratchTracked(*wt, head); err != nil {
-		return refuse("%v", err)
-	} else if first != "" {
-		return refuse("HEAD %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), commit, and land again", head, first)
-	}
-	if green := land.LintGreen(nil, *wt); lintDeclared(*wt, getenv) && green != head {
-		return refuse("HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint (step 4), then land again", head, green, *wt)
-	}
 
 	conn := []string{"-addr", addr, "-timeout", timeout.String(), "-C", *wt, "-command", "/flow-interactive", "-stage", "flow.land", "-request", strconv.Itoa(*n)}
 	begin := append([]string{}, conn...)
@@ -155,20 +128,51 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 		begin = append(begin, "-session-token", *token)
 	}
 	begin = append(begin, *change)
-	if code := runStageBegin(ctx, begin, getenv, stderr); code != 0 {
-		return refuse("flow stage begin flow.land exited %d", code)
-	}
 	end := func(outcome string, extra ...string) int {
 		return runStageEnd(ctx, append(append(append([]string{}, conn...), "-outcome", outcome), append(extra, *change)...), getenv, stderr)
 	}
-	if err := land.PushToBase(nil, *wt, baseBranch); err != nil {
+	errBegin := errors.New("flow stage begin flow.land failed")
+	begun := false
+	l := land.Landing{Wt: *wt, Base: baseBranch, Stderr: stderr,
+		Sync: func(bool) error {
+			if err := land.Rebase(nil, *wt, baseBranch); err != nil {
+				return fmt.Errorf("%v — resolve it per Conflict (skills/flow/land.md), then land again", err)
+			}
+			return nil
+		},
+		Check: func(head string) error {
+			first, err := scratchTracked(*wt, head)
+			if err == nil && first != "" {
+				err = fmt.Errorf("HEAD %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), commit, and land again", head, first)
+			}
+			return err
+		},
+		NeedLint: func() bool { return lintDeclared(*wt, getenv) },
+		BeforePush: func(bool) error {
+			if begun {
+				return nil
+			}
+			if code := runStageBegin(ctx, begin, getenv, stderr); code != 0 {
+				return fmt.Errorf("%w: exit %d", errBegin, code)
+			}
+			begun = true
+			return nil
+		}}
+	got, err := l.Run()
+	if errors.Is(err, land.ErrStaleLint) {
+		err = fmt.Errorf("%v — run flow-guard run-verify-list %s lint (step 4), then land again", err, *wt)
+	}
+	if err != nil {
 		reason := strings.Join(strings.Fields(err.Error()), " ")
-		end("failed", "-reason", reason)
+		if begun {
+			end("failed", "-reason", reason)
+		}
 		return refuse("%s", reason)
 	}
 	if code := end("completed"); code != 0 {
 		return refuse("flow stage end flow.land exited %d after the push", code)
 	}
+	head, base := got.Head, got.Base
 	fmt.Fprintf(stdout, "commit: %s\nbase: %s\n", head, base)
 	return 0
 }

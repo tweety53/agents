@@ -307,7 +307,10 @@ request's **base**, the parent of its first landed commit. A rebase conflict is 
 step 4 re-runs the `lint` list plus the `## test` commands scoped to the union of the request's diff
 and the conflicted paths — not the whole `## test` list that file's **After a resolved rebase**
 runs, the full suite being the operator's alone — and the call is made again. A refusal naming `flow-lint-green` re-runs step 4 on the rebased `HEAD`, then the
-call; a rejected push leaves the request open and the session says why (⛔ blocked).
+call. A push the moved base rejects is re-synced (fetch, rebase) and pushed once more by the
+same call (`land.Landing`, the sequence `/flow`'s merge and push runs); a re-synced `HEAD` the stamp
+does not name is the `flow-lint-green` refusal above, and a second rejection leaves the request open
+and the session says why (⛔ blocked).
 
 **6. Reinstall** (under the landing grant). `git -C <project> pull --ff-only` when the main checkout is on `<base>` and
 clean, then the reinstall the project's instruction file requires after a landing, each command

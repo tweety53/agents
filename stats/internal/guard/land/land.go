@@ -15,6 +15,10 @@
 // ancestor of the fetched origin/<base>. A push origin rejected as not a
 // fast-forward is ErrRejected, so a caller can re-sync once; any other
 // failure is an error naming the step.
+//
+// Landing.Run is the whole sequence both landings run — lock, sync, lint
+// check, push, one re-sync and retry on a rejection — each caller supplying
+// its own hooks.
 package land
 
 import (
@@ -115,4 +119,102 @@ func LintGreen(env []string, wt string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// ErrStaleLint is a HEAD the worktree's flow-lint-green stamp does not name,
+// with no Landing.Lint to run the list on it.
+var ErrStaleLint = errors.New("stale lint stamp")
+
+// Landing is one push of a worktree's HEAD onto origin/<Base>, the sequence
+// both landings run: under the landing lock, Sync, the lint check, BeforePush
+// and PushToBase; a push the moved base rejects re-syncs, re-checks lint and
+// pushes once more. Every hook may be nil.
+type Landing struct {
+	Env    []string
+	Wt     string
+	Base   string
+	Stderr io.Writer // the lock's waiting line
+	// Sync brings HEAD onto origin/<Base>; it runs first and again after a
+	// rejection. nil: `git fetch origin` and `git rebase origin/<Base>`.
+	Sync func(retry bool) error
+	// Check runs after each Sync, on the synced HEAD (the scratch check).
+	Check func(head string) error
+	// Lint runs the ## lint list on a HEAD flow-lint-green does not name;
+	// nil refuses that HEAD with ErrStaleLint. Skipped when !NeedLint().
+	Lint     func() error
+	NeedLint func() bool
+	// BeforePush runs before each push attempt.
+	BeforePush func(retry bool) error
+}
+
+// Landed is what a successful Run pushed: HEAD, the origin/<Base> it was
+// synced onto, and whether the one retry was needed.
+type Landed struct {
+	Head, Base string
+	Retried    bool
+}
+
+// Run lands l. A second rejection is returned wrapping ErrRejected with
+// Retried set; the other errors are the hooks' own or name the git step.
+func (l Landing) Run() (Landed, error) {
+	release, err := Lock(l.Env, l.Wt, l.Stderr)
+	if err != nil {
+		return Landed{}, fmt.Errorf("landing lock: %w", err)
+	}
+	defer release()
+	var got Landed
+	for {
+		if err := l.sync(got.Retried); err != nil {
+			return got, err
+		}
+		if got.Base, err = Git(l.Env, l.Wt, "rev-parse", "origin/"+l.Base); err != nil {
+			return got, err
+		}
+		if got.Head, err = Git(l.Env, l.Wt, "rev-parse", "HEAD"); err != nil {
+			return got, err
+		}
+		if l.Check != nil {
+			if err := l.Check(got.Head); err != nil {
+				return got, err
+			}
+		}
+		if (l.NeedLint == nil || l.NeedLint()) && LintGreen(l.Env, l.Wt) != got.Head {
+			if l.Lint == nil {
+				return got, fmt.Errorf("%w: HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q)", ErrStaleLint, got.Head, LintGreen(l.Env, l.Wt))
+			}
+			if err := l.Lint(); err != nil {
+				return got, err
+			}
+		}
+		if l.BeforePush != nil {
+			if err := l.BeforePush(got.Retried); err != nil {
+				return got, err
+			}
+		}
+		err = PushToBase(l.Env, l.Wt, l.Base)
+		if err == nil || got.Retried || !errors.Is(err, ErrRejected) {
+			return got, err
+		}
+		if l.Stderr != nil {
+			fmt.Fprintln(l.Stderr, err)
+		}
+		got.Retried = true
+	}
+}
+
+func (l Landing) sync(retry bool) error {
+	if l.Sync != nil {
+		return l.Sync(retry)
+	}
+	return Rebase(l.Env, l.Wt, l.Base)
+}
+
+// Rebase is Landing's default Sync: `git fetch origin`, then `git rebase
+// origin/<base>`, a failing rebase left in place for **Conflict**.
+func Rebase(env []string, wt, base string) error {
+	if _, err := Git(env, wt, "fetch", "origin"); err != nil {
+		return err
+	}
+	_, err := Git(env, wt, "rebase", "origin/"+base)
+	return err
 }

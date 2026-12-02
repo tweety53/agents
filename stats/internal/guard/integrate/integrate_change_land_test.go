@@ -35,6 +35,15 @@ sut land "$WORK/a" demo
 check "lint_at_head_land: land stops at rebase-lint before a reaches its base" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: $WORK/b-worktrees/demo; the ## lint list failed on $WORK/a-worktrees/demo"'
 check "lint_at_head_land: the list's own output is relayed" 'printf "%s" "$OUT" | grep -q "head-lint-output"'
 check "lint_at_head_land: a was not pushed to its base" '! git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'`},
+		{"push_rejected_once_land", `# --- push_rejected_once_land: a rejected push onto the base re-syncs and pushes once more ---
+fixture
+to_land "push_rejected_once_land: "
+printf '#!/bin/sh\nwhile read o n r; do\n  if [ "$r" = refs/heads/main ] && [ ! -e once ]; then touch once; echo non-fast-forward >&2; exit 1; fi\ndone\n' >"$WORK/a-origin.git/hooks/pre-receive"
+chmod +x "$WORK/a-origin.git/hooks/pre-receive"
+sut land "$WORK/a" demo
+check "push_rejected_once_land: land exits 0" '[ "$RC" -eq 0 ]'
+check "push_rejected_once_land: the rejection is re-synced once" '[ "$(printf "%s\n" "$OUT" | grep -c "^PUSH-REJECTED: $WORK/a-worktrees/demo")" = 1 ]'
+check "push_rejected_once_land: a reached its base" 'git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'`},
 		{"gh_open_merged", `# --- gh_open_merged ---
 fixture
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "pr view" ] && { echo OPEN; exit 0; }\nexit 1\n' >"$WORK/bin/gh"

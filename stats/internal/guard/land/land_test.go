@@ -131,3 +131,73 @@ func TestLintGreenReadsTheWorktreesOwnStamp(t *testing.T) {
 		t.Fatalf("LintGreen of the main checkout = %q, want empty", got)
 	}
 }
+
+func stampAt(t *testing.T, wt, sha string) {
+	t.Helper()
+	p := run(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
+	if err := os.WriteFile(p, []byte(sha+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// moveBase lands one more commit on origin/main from clone.
+func moveBase(t *testing.T, clone, msg string) {
+	t.Helper()
+	run(t, clone, "pull", "-q", "--rebase", "origin", "main")
+	commit(t, clone, msg)
+	run(t, clone, "push", "-q", "origin", "HEAD:main")
+}
+
+// TestRunRetriesOnceOnRejection: a base that moves between the sync and
+// the push is re-synced, re-linted and pushed once more; a base that moves
+// again is the second rejection, returned as ErrRejected.
+func TestRunRetriesOnceOnRejection(t *testing.T) {
+	origin, clone, linked := repo(t)
+	commit(t, linked, "work")
+	lints := 0
+	l := Landing{Wt: linked, Base: "main",
+		Lint: func() error { lints++; return nil },
+		BeforePush: func(retry bool) error {
+			if !retry {
+				moveBase(t, clone, "moved")
+			}
+			return nil
+		}}
+	got, err := l.Run()
+	if err != nil || !got.Retried {
+		t.Fatalf("Run = %+v, %v; want a retried landing", got, err)
+	}
+	if o := run(t, origin, "rev-parse", "main"); o != got.Head || lints != 2 {
+		t.Errorf("origin/main = %s, head %s, lints %d; want the re-synced head, linted twice", o, got.Head, lints)
+	}
+	if got.Base != run(t, origin, "rev-parse", "main~1") {
+		t.Errorf("Base = %s, want the moved base", got.Base)
+	}
+
+	commit(t, linked, "again")
+	n := 0
+	l.BeforePush = func(bool) error { n++; moveBase(t, clone, "moved"+strconv.Itoa(n)); return nil }
+	got, err = l.Run()
+	if !errors.Is(err, ErrRejected) || !got.Retried || n != 2 {
+		t.Errorf("Run = %+v, %v after %d pushes; want the second rejection", got, err, n)
+	}
+}
+
+// TestRunRefusesAStaleStampWithoutLint: no Lint hook refuses a HEAD the
+// stamp does not name and pushes nothing; a stamp naming HEAD lands.
+func TestRunRefusesAStaleStampWithoutLint(t *testing.T) {
+	origin, _, linked := repo(t)
+	commit(t, linked, "work")
+	before := run(t, origin, "rev-parse", "main")
+	l := Landing{Wt: linked, Base: "main"}
+	if _, err := l.Run(); !errors.Is(err, ErrStaleLint) {
+		t.Fatalf("err = %v, want ErrStaleLint", err)
+	}
+	if got := run(t, origin, "rev-parse", "main"); got != before {
+		t.Fatalf("a refused landing moved origin/main to %s", got)
+	}
+	stampAt(t, linked, run(t, linked, "rev-parse", "HEAD"))
+	if got, err := l.Run(); err != nil || run(t, origin, "rev-parse", "main") != got.Head {
+		t.Errorf("Run = %+v, %v; want the stamped HEAD landed", got, err)
+	}
+}

@@ -54,62 +54,61 @@ func (c *ic) recordLandBase(w string) {
 }
 
 // mergeAndPush lands worktree o (path w) onto origin/<base> through
-// land.PushToBase, the code /flow-interactive's request landing pushes
-// through: a HEAD no green ## lint list ran on runs the list first (flow
-// interactive land's flow-lint-green == HEAD check), and a rejection
-// re-syncs onto the moved base once and pushes again.
+// land.Landing, the sequence `flow interactive land` runs: under the landing
+// lock, a HEAD no green ## lint list stamped runs the list first, the branch
+// is pushed, and a rejection re-syncs onto the moved base (sync-onto-base)
+// once and pushes again.
 func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
-	if err := c.lintAtHead(w, "already pushed: "+alreadyPushed()+"; "); err != nil {
-		return err
-	}
-	c.recordLandBase(w)
-	err := land.PushToBase(c.childEnv, w, c.base)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, land.ErrRejected) {
-		return c.stopAs("push-unverified", "push", err.Error()+" — report it; the change stays IN_PROGRESS")
-	}
-	fmt.Fprintln(c.stderr, err)
-	c.say("PUSH-REJECTED: " + w + " — re-syncing onto origin/" + c.base + " once")
 	if err := c.baseOf(o); err != nil {
 		return err
 	}
-	fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
-	_, rc := c.syncOntoBase(w, c.base, fork)
-	switch rc {
-	case 0:
-	case 1:
-		return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
-	default:
-		return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", rc))
-	}
-	if err := c.rebaseLint(w, "already pushed: "+alreadyPushed()+"; "); err != nil {
-		return err
-	}
-	if err := c.pushBranch(w); err != nil {
-		return err
-	}
-	c.recordLandBase(w)
-	if err := land.PushToBase(c.childEnv, w, c.base); err != nil {
-		fmt.Fprintln(c.stderr, err)
-		if errors.Is(err, land.ErrRejected) {
-			return c.stopAs("push-rejected", "push", "origin/"+c.base+" moved again and rejected the second push of "+w+" — report git's output; the change stays IN_PROGRESS")
-		}
-		return c.stopAs("push-unverified", "push", "the second push of "+w+" to origin/"+c.base+" failed or could not be proven landed: "+err.Error()+" — report it; the change stays IN_PROGRESS")
-	}
-	return nil
-}
-
-// lintAtHead: w's HEAD is the commit a green ## lint list stamped
-// (flow-lint-green), else the list runs on it now through rebaseLint — a
-// pass there is the same proof when the tree's uncommitted planning paths
-// kept run-verify-list from stamping it.
-func (c *ic) lintAtHead(w, prefix string) error {
-	if head, ok := c.git("-C", w, "rev-parse", "HEAD"); ok && head == land.LintGreen(c.childEnv, w) {
+	var hookErr error
+	hook := func(err error) error { hookErr = err; return err }
+	prefix := func() string { return "already pushed: " + alreadyPushed() + "; " }
+	l := land.Landing{Env: c.childEnv, Wt: w, Base: c.base, Stderr: c.stderr,
+		Sync: func(retry bool) error {
+			if !retry {
+				return nil
+			}
+			c.say("PUSH-REJECTED: " + w + " — re-syncing onto origin/" + c.base + " once")
+			if err := c.baseOf(o); err != nil {
+				return hook(err)
+			}
+			fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
+			switch _, rc := c.syncOntoBase(w, c.base, fork); rc {
+			case 0:
+				return nil
+			case 1:
+				return hook(c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry"))
+			default:
+				return hook(c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", rc)))
+			}
+		},
+		Lint: func() error { return hook(c.rebaseLint(w, prefix())) },
+		BeforePush: func(bool) error {
+			if err := c.pushBranch(w); err != nil {
+				return hook(err)
+			}
+			c.recordLandBase(w)
+			return nil
+		}}
+	got, err := l.Run()
+	switch {
+	case err == nil:
 		return nil
+	case err == hookErr:
+		return err
+	case strings.HasPrefix(err.Error(), "landing lock: "):
+		return c.stopAs("landing-lock-failed", "push", "no landing lock for "+w+": "+err.Error())
 	}
-	return c.rebaseLint(w, prefix)
+	fmt.Fprintln(c.stderr, err)
+	if !got.Retried {
+		return c.stopAs("push-unverified", "push", err.Error()+" — report it; the change stays IN_PROGRESS")
+	}
+	if errors.Is(err, land.ErrRejected) {
+		return c.stopAs("push-rejected", "push", "origin/"+c.base+" moved again and rejected the second push of "+w+" — report git's output; the change stays IN_PROGRESS")
+	}
+	return c.stopAs("push-unverified", "push", "the second push of "+w+" to origin/"+c.base+" failed or could not be proven landed: "+err.Error()+" — report it; the change stays IN_PROGRESS")
 }
 
 func (c *ic) land() error {
@@ -140,24 +139,12 @@ func (c *ic) land() error {
 	}
 	for _, o := range c.order {
 		w := c.wt[o]
-		// Merge and push holds the landing lock across the base fetch, the
-		// branch push, the re-sync and the push onto the base.
-		unlock := func() {}
+		var err error
 		if c.route == "merge and push" {
-			r, err := land.Lock(c.childEnv, w, c.stderr)
-			if err != nil {
-				return c.stopAs("landing-lock-failed", "push", "no landing lock for "+w+": "+err.Error())
-			}
-			unlock = r
-		}
-		err := c.baseOf(o)
-		if err == nil {
+			err = c.mergeAndPush(o, w, alreadyPushed)
+		} else if err = c.baseOf(o); err == nil {
 			err = c.pushBranch(w)
 		}
-		if err == nil && c.route == "merge and push" {
-			err = c.mergeAndPush(o, w, alreadyPushed)
-		}
-		unlock()
 		if err != nil {
 			return err
 		}
