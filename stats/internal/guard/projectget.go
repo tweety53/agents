@@ -35,8 +35,7 @@ import (
 //      ambiguity refusal flow-guard check-visual-trigger makes: a second
 //      declaration is ambiguous, so neither is read.
 //
-// --enum RESOLVES A SINGLE-LINE-LITERAL KEY (skills/flow-contracts/
-// project-configuration.md). The body's head — its first non-blank line,
+// --enum RESOLVES A SINGLE-LINE-LITERAL KEY. The body's head — its first non-blank line,
 // whitespace-trimmed, surrounding backticks removed, trimmed again — matches
 // a <literal> on equality, or when the literal leads it at a word boundary
 // (the byte after it cannot extend it into a longer word); the rest of the

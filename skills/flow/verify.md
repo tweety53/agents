@@ -268,7 +268,7 @@ then push `--force-with-lease`.
    changed since step 3. A run leaving a `?` line prints the block below and ends — an open
    question is never landed past; any other run prints only its 🤖 lines under `**Decisions:**`
    and continues at **Deciding which run this is** (`skills/flow/land.md`) in the same turn,
-   the one chain into integrate **Command surface and transitions** sanctions.
+   the one chain into integrate **States and transitions** sanctions.
 
 ````
 **Summary:**

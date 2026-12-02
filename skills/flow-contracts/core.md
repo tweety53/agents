@@ -68,7 +68,7 @@ flow state get [-C dir] <name>
 printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # the whole record
 ```
 
-Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → merge-base sha),
+Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → merge-base sha, or `null` — never inferred),
 `artifactUrl`, `jiraIssue` (creating run only), `prUrl` (non-null: fixes are pushed), `updatedAt`,
 `updatedBy`. Every write re-emits the fields it does not own. **An unreachable flowd stops the
 run**: the operator runs `make -C <agents repo>/stats restart`.
@@ -76,7 +76,7 @@ run**: the operator runs `make -C <agents repo>/stats restart`.
 **Change name resolution**: `flow state list -C <main-checkout>`, `FINISHED` dropped; one match is
 used, several asked. **Resolving a change's worktrees**: the record's `worktrees` keys, else
 `git worktree list --porcelain` on `refs/heads/spectre/<name>`; never guess a path, and an empty set
-is never a pass. A change's directory is `<project>/spectre/changes/<name>/`, gitignored.
+is never a pass. **A change's directory** is `<project>/spectre/changes/<name>/`, gitignored.
 
 `<agents repo>` is `$AGENTS_DATA`, else two levels above the physical path of the skill directory.
 
@@ -99,9 +99,25 @@ is never a pass. A change's directory is `<project>/spectre/changes/<name>/`, gi
 | `## default landing route` | `pull request` (default), `merge and push` or `manual`. |
 | `## handoff` | `required` or `none` (`/flow-interactive`). |
 | `## decisions` | `recommended` widens **Auto-resolution** to planning. |
-| `## visual verification` | UI paths and capture/verify commands; vocabulary in `flow-guard check-visual-trigger`'s header. |
+| `## visual verification` | UI paths and capture/verify commands (**Visual verification**). |
 | `## security paths` | Globs that add the `security` review slot. |
 | `## panel diff exclude` | Pathspecs left out of the panel diff. |
+
+### Visual verification
+
+One `| Setting | Value |` table, then one `| Command | Runs |` table; closed vocabularies.
+
+- Settings: `ui paths` (required; globs per `## apps` root), `screenshots` (required; PNG root),
+  `regression checkout` (repo the captures are committed to), `regression repo` (its `origin` URL),
+  `mockups` (`<frame id>.png` directory), `design repo` (`<clone path> <remote>` for
+  `flow-guard render-frames`).
+- Commands: `setup` (install the toolchain), `verify` (required; baseline suite, `<specs>` or
+  `--grep @smoke`), `capture` (required; writes the change's baselines), `fingerprint` (exits 0 when
+  the app serves this worktree), `start` (starts the stack; absent: `## run`), `smoke` (toolchain
+  check), `specs` (specs covering the touched ui paths), `dev loop` (iteration server, never
+  evidence).
+
+**No push to a `regression checkout` is ever automatic.**
 
 ## Jira integration
 
@@ -145,3 +161,12 @@ taken, never asked, 🤖-listed under `**Decisions:**` and recorded with `flow r
 <round> -note 'auto-resolved: <question> → <option>'`. Still stops: planning, manual testing the
 operator asked for, no honest recommendation, anything out of reach, and outward-facing or
 irreversible actions (push, merge, PR, delete, Jira write) — save the rebase onto the base.
+
+- A blocked verify is fixed in the same turn: a failure already on the base too, the branch rebased
+  onto the fetched base (`git rebase origin/<base>`), never merged with it.
+- A mockup departure is matched to the mockup, over the spec or a `## Decisions` entry; no landing
+  with a departure open. A declared frame not captured is captured.
+- On `/flow`, each auto-resolution is also a `## Decisions` entry in `design.md`, the affected tasks
+  amended.
+- The same prompt for the same subject arising again, outside a fix, re-review or re-verify round,
+  is asked.

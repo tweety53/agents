@@ -1,8 +1,7 @@
 package repotest
 
 // The always-on rule layer is one file, rules/global.mdc, with a self-contained
-// summary for dispatched agents, rules/agent-baseline.md; the flow-contracts
-// SKILL.md index must name every contract file, and the text every session's
+// summary for dispatched agents, rules/agent-baseline.md, and the text every session's
 // prompt carries must stay under a ceiling.
 
 import (

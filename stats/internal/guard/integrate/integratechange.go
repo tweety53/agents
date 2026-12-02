@@ -663,7 +663,7 @@ func (c *ic) implPaths(w, rev string) []string {
 // linkOnly: worktree <i> is the canonical one and every path implPaths
 // gives it is a link.md — the merge-order record alone, whose
 // implementation commit takes the literal subject `chore(spectre): merge
-// order` (core.md, Planning commits) rather than one asked for.
+// order` rather than one asked for.
 func (c *ic) linkOnly(i int, rev string) bool {
 	if c.wt[i] != c.canon {
 		return false

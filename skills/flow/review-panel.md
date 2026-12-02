@@ -156,8 +156,8 @@ settling it with no design repo — and binds to that; a fixer's `undrawn:` line
 -note 'auto-decided F<n>: another round — <defect>'` or `'… withdrawn — <reason>'`: a defect a
 change can resolve takes another round; one no change can resolve is withdrawn, a "test passes"
 reason naming its command and exit. Only a finding the run cannot judge, or a fix needing an
-irreversible or outward-facing action, reaches the operator — once, batched, per **Operator
-prompts** (`skills/flow-contracts/core.md`).
+irreversible or outward-facing action, reaches the operator — once, batched, per **Auto-resolution**
+(`skills/flow-contracts/core.md`).
 
 ## Close
 
