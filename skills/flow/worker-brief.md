@@ -83,7 +83,7 @@ paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer â
 > question and leave the element out until the operator settles it.
 
 > **REWRITTEN BASELINES:** a capture that rewrites a baseline PNG follows **No rewritten baseline is
-> staged unread** (**The sweep**, `skills/flow-contracts/known-bugs.md`) before you stage it.
+> staged unread** (**Stale snapshot baselines**, `skills/flow/verify.md`) before you stage it.
 
 > **FILE EDITS:** change a file with the Edit or Write tool, never an inline script (`sed -i`,
 > `perl -i`, a heredoc or `cat >` redirect): a shell edit falls to the permission classifier.

@@ -18,7 +18,7 @@ var registryKeys = []string{
 	"close-task", "hook",
 	"implement-change", "integrate-change", "kickoff-worktree",
 	"pair-judge",
-	"plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
+	"plan-check", "prepare-workspace", "project-get",
 	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",

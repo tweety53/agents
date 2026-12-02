@@ -109,8 +109,8 @@ sync-onto-base --resume <worktree> <base> <sha>`, `<sha>` from the `CONFLICT:` l
   `--update-snapshots=all`, `git add` the PNGs, stop a stack you started, continue. A screen file
   whose hand resolution already cost a visual fix round is restored whole (`git checkout
   <pre-rebase sha> -- <path>`) and the base's one behaviour re-applied on it. A spec outside those
-  failing on a screenshot later is a stale base baseline: re-baselined per **the sweep**
-  (`skills/flow-contracts/known-bugs.md`).
+  failing on a screenshot later is a stale base baseline: re-baselined per **Stale snapshot
+  baselines** (`skills/flow/verify.md`).
 - **After a resolved rebase** run the project's whole `## lint` and `## test` lists once, after the
   last round; a failure stops before landing. Recapture any recorded baseline — a pre-rebase proof is
   void. The handoff names every conflicted file and what its resolution kept; a rebase that changed
@@ -132,7 +132,8 @@ flow stage end -command '/flow' -stage flow.self-review -outcome completed <name
 ```
 
 A product defect the pass met ends it `-outcome stopped` at the end of its step 2 and the run goes
-straight into the fix run **the sweep** (`skills/flow-contracts/known-bugs.md`) names; before the
+straight into the fix run that defect names (`skills/flow-self-review/SKILL.md`, step 2) and continues as
+`/flow <name> <the defect, one line>` would, writing in the change directory still on disk; before the
 later pass whose `completed` end follows, `flow stage begin -C <main-checkout> -command '/flow'
 -stage flow.self-review <name>` with the run's harness and token.
 

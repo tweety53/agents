@@ -50,6 +50,8 @@ its change directory is skipped (`SKIPPED:`). On a change whose diff touches `ui
 group ends with the project's `## visual verification` `verify` row on the specs its `specs` row
 maps (`--grep @smoke` when none), unless decision.json records the visual verify skipped. **Nothing
 runs these later** — integrate has no verification gate — so a non-zero exit blocks this handoff.
+Both lists already ran green before the panel (**The parent runs the lint and test lists**,
+`skills/flow/implement.md`); this run covers what the panel's fixes changed.
 While a stack is up for this run, the driver starts only after `flow-guard check-dev-stack-fresh
 <worktree>` exits 0 or 2; exit 1 restarts the stack (`## stop`, then `## run`) first.
 
@@ -85,8 +87,8 @@ and take **The fix loop** — or, in a test of the flow tooling, stop the run `B
 - a failure the run traced to nondeterminism in code or a test;
 - a `failing:` line marked `defect`, or an `undecided` one its triage answered `defect` — after
   the whole list has run, the command's `full output:` path on the fixer's `FIX INPUT:` line;
-- a failing test this change did not introduce, unless its guard proves it pre-existing and
-  unrelated (**the sweep**, `skills/flow-contracts/known-bugs.md`).
+- a failing test this change did not introduce: fixed in this run like its own, never skipped, worked
+  around or tolerance-widened (agent-baseline.md, "Every defect you notice is fixed").
 
 A missing build prerequisite ends the turn with `## Question` naming the command and its output.
 A test runner's own timeout with no failed assertion and no race, while `uptime`'s one-minute load
@@ -96,6 +98,23 @@ timeout is raised to absorb load. `flow-guard integrate-change commit` refuses a
 that leaves a failing or flaky test open. **The confirm run:** after a fix round only the failing
 commands re-run until they pass, then the default list runs once in full, and only that run's green
 lets the change land.
+
+**Stale snapshot baselines.** A screenshot mismatch is a failure whose run produced an `-actual.png`
+or `-diff.png` attachment; a "waiting for stable screenshot" timeout is a timeout, never a mismatch.
+A mismatch met during a sync's targeted recapture onto a moved base (**Conflict**,
+`skills/flow/land.md`) is the base's baselines lagging the base's own code only when the same tests
+also fail against the base's committed baselines on captures of the base's own code — a spec's being
+untouched by this change is not enough, because the change's own app code can move its pixels. Any
+other mismatch, a `verify` run's among them, is the branch's own defect and takes The fix loop.
+Whoever ran it recaptures exactly the failing tests — `capture` with `<spec>` substituted by each
+failing test's `<file>:<line>` — stages only the PNGs the failing run named, restores every other file
+the capture rewrote, commits them on the change branch as their own `test(fidelity): re-baseline
+<spec basenames>` commit, and re-runs the failing tests. **No rewritten baseline is staged unread.**
+Each PNG a capture rewrote is read against its old baseline, and against its mockup frame when
+declared, before it is staged; one showing another screen than the test meant is restored, never
+committed — `--update-snapshots` writes whatever the run captured, a missed click included. A failure
+that is no screenshot mismatch — a timeout, a screen only production serves, a missing service — is
+never re-baselined: it is reported, and blocks as above.
 
 **Recording.** `run-verify-list` records one `dispatches` row per worktree itself — `-role verifier
 -key verify -model <model> -effort <effort> -agent-id inline`, suffixed `-<repository name>` when the

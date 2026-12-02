@@ -232,8 +232,7 @@ place.
 
 Then `flow-guard run-verify-list <wt-n> visual` runs the `## visual verification` `verify` row when the diff touches `ui paths` — the committed baselines a `lint` list never checks — under **A request's visual list** (`skills/flow/visual-verify.md`), loaded only then.
 
-A failure is fixed, committed and re-run; the request never lands red, a failing test it did not introduce included unless its guard proves it pre-existing and unrelated (**the sweep**,
-`skills/flow-contracts/known-bugs.md`).
+A failure is fixed, committed and re-run; the request never lands red, a failing test it did not introduce included (agent-baseline.md, "Every defect you notice is fixed"). A re-baselined screenshot follows **Stale snapshot baselines** (`skills/flow/verify.md`).
 
 The `lint` list,
 exiting 0 on a tree clean before and after it, writes `HEAD` to the worktree's `git rev-parse

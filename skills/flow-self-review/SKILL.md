@@ -60,8 +60,13 @@ disproved, it is `noted` with the evidence. Every angle is reported, an empty on
 | One that can go: it never fires, never loads, or costs more than it saves | `flow-cut` |
 
 The pass covers the pipeline and the project's dev tooling, nothing else. A product-code defect is
-never filed: inside a run the pass stops at the end of this step and the run fixes it (**the
-sweep**, `skills/flow-contracts/known-bugs.md`).
+never filed. **It is never dropped:** inside a run the pass stops at the end of this step — no fix,
+no filing, no store row, no report, nothing committed — and the `flow.self-review` mark closes
+`-outcome stopped`, the change keeps its state and the run continues straight into the fix run that
+defect names, in the same invocation, never a handoff; the next run meets no committed report and
+runs the pass again. A UI-path commit that landed after the last HEAD `visual-verdict` passed is
+such a defect, never a risk line or a `noted` finding. Met by a standalone pass over a saved bundle,
+the closing report names it for the operator to start that fix run.
 
 ### 3. File at most three findings
 

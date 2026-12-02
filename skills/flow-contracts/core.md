@@ -251,7 +251,8 @@ A blocked verify is never turned into questions; the run takes the fix procedure
 (`skills/flow/verify.md`) in the same turn:
 
 - **A failure this branch introduced**: fix the branch, smallest change.
-- **A failure already on the base**: **The sweep** (`skills/flow-contracts/known-bugs.md`); a feature
+- **A failure already on the base**: fixed in this run like the branch's own (agent-baseline.md,
+  "Every defect you notice is fixed"); a feature
   base behind its tracked branch is synced first (`flow-guard check-base-behind`, `flow-guard
   sync-base-behind`), never merged into the change branch.
 - **A departure from the mockup**: match the mockup, over a written spec or a `## Decisions` entry;
