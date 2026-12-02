@@ -754,7 +754,7 @@ var RetiredGuards = []string{
 	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
 	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
 	"plan-triage", "visual-capture", "pre-existing-failure", "implement-change", "verify-change",
-	"close-task",
+	"close-task", "write-panel-diff",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
@@ -778,7 +778,6 @@ var GuardHelpers = []string{
 	"sync-onto-base",
 	"throwaway-worktree",
 	"workspace",
-	"write-panel-diff",
 }
 
 // RequestBegin is the opening half of one /flow-interactive request's

@@ -207,8 +207,8 @@ or Important finding of step 4 opens fix `<k+1>`.
    branch HEAD and re-runs the defect's exact scenario; a defect that build exposes is reported as
    any stage-found defect. A scoped re-run with no fixable defect closes the check; a `-full` run is
    the operator's to ask for.
-4. **One reviewer** under `flow.review`: `flow-guard write-panel-diff late-fix <abs-worktree>
-   <worktree> <fix-start sha> […]` writes `late-fix.diff`, and the `primary` slot reads it — role
+4. **One reviewer** under `flow.review`: `late-fix.diff`, written over each worktree's `<fix-start
+   sha>` (**Number and diff**, `skills/flow/review-panel.md`), and the `primary` slot reads it — role
    `panel-reviewer`, key `fix-<k>-review`, its pair from `flow-guard pair-judge panel-reviewer <digest-file>`,
    its prompt as **A round** (`skills/flow/review-panel.md`) step 2 writes it, `DIFF` that file.
    A clean read ends `flow.review` `completed`. The fix's `verify` re-run always follows.

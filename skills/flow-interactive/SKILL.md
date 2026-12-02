@@ -255,11 +255,12 @@ picks the panel, `primary` plus at most one other reviewer; the decider may skip
    `<wt-n>`, the merge base `git -C <wt-n> merge-base HEAD origin/<base>`, and decide:
 
    ```bash
-   flow-guard write-panel-diff final <wt-n> <wt-n> <merge-base>
+   d=<wt-n>/.superpowers/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; { echo "# worktree: <wt-n> — merge base <merge-base>"; git -C <wt-n> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >"$d/final-review.diff" || echo "DIFF-FAILED: <wt-n>"
    flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md <wt-n>/.superpowers/sdd/final-review.diff
    ```
 
-   `review-decide` (its header, `stats/internal/guard/plans/reviewdecide.go`, is canonical) asks
+   `<excludes>` and a `DIFF-FAILED:` line are as **A round** step 1 (`skills/flow/review-panel.md`)
+   states them. `review-decide` (its header, `stats/internal/guard/plans/reviewdecide.go`, is canonical) asks
    the `decider` role's pair once, with `skills/flow-interactive/review-decide-prompt.md` and the
    catalog `skills/flow/fragments/review-catalog.md`. `security` is picked for a security-related
    request — a diff file matching `## security paths` is evidence the guard enforces. It prints
@@ -279,8 +280,7 @@ picks the panel, `primary` plus at most one other reviewer; the decider may skip
    (**Reuse**) — "fix: <the findings, one block each>" — which fixes them in `<wt-n>` as its own
    commits, re-runs step 4 and reports `ready:` again. A round that raised a Critical or Important
    then re-runs, as **The fix round** (`skills/flow/review-panel.md`) states, the raising reviewers
-   on role `panel-rerun` against `fix-round-<N>.diff` (`flow-guard write-panel-diff fix-round <N>
-   <wt-n> <wt-n> <fix-base>`), each on the pair `flow-guard pair-judge` picks, until a round raises
+   on role `panel-rerun` against `fix-round-<N>.diff` (step 1's line over `<fix-base>..HEAD`), each on the pair `flow-guard pair-judge` picks, until a round raises
    none; a round of Minors alone releases the request once fixed. Each re-run's round `<N>` is again
    the number `flow record next-round` prints: with several requests in flight another may hold the
    next one.

@@ -101,9 +101,9 @@ flow self-review finding -change kan-1167-panel-diff -kind fix -severity importa
   -title 'Reviewer prompts over 256 KB fail their first read' \
   -impact 'every reviewer of the change re-read its prompt in pages; 2 dispatches, ~40k tokens' \
   -evidence 'dispatch 38: 421.9 KB diff read failed; dispatch 39: 269.9 KB prompt read failed' \
-  -root-cause 'write-panel-diff inlines the whole diff into the prompt whatever its size.' \
+  -root-cause 'review-decide inlines the whole diff into the prompt whatever its size.' \
   -proposal 'over 200 KB, the prompt names the diff file by path instead of inlining it. Effort: S' \
-  -files stats/internal/guard/plans/writepaneldiff.go,skills/flow/review-panel.md
+  -files stats/internal/guard/plans/reviewdecide.go,skills/flow/review-panel.md
 ```
 
 ### 4. Record every finding in the flow store

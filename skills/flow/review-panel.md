@@ -32,14 +32,20 @@ from the first round decided after it lands; a closed round is never re-decided.
    prints, never one carried from memory; its first finding ref is the one `flow record next-ref`
    prints. Write the round's diff from every worktree of the resolved set (**Resolving a change's
    worktrees**, `skills/flow-contracts/core.md`), in one Bash call with the principles and standards
-   resolution below; its exit is captured bare, never through a pipe:
+   resolution below — the first line empties the file and drops a stale `late-fix.diff`, then one
+   line per worktree, in order, appends its section:
 
    ```bash
-   flow-guard write-panel-diff final <abs-worktree> <worktree> <merge-base> [<worktree> <merge-base>…]
+   d=<abs-worktree>/.superpowers/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; : >"$d/final-review.diff"
+   { echo "# worktree: <worktree> — merge base <merge-base>"; git -C <worktree> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >>"$d/final-review.diff" || echo "DIFF-FAILED: <worktree>"
    ```
 
-   Its header (`stats/internal/guard/plans/writepaneldiff.go`) is canonical for the file; exit 2
-   stops the run with its stderr. Every slot reads that one combined diff, never once per worktree.
+   `<excludes>` is one `':(glob,exclude)<glob>'` per line inside the fence `flow-guard project-get
+   <worktree> "panel diff exclude"` prints, none when it exits 1. `--irreversible-delete` shows a
+   deleted file as its header alone; its body is `git show <merge-base>:<path>`. A `DIFF-FAILED:`
+   line stops the run with git's stderr. The other two diffs are the same lines: `late-fix.diff`
+   over `<fix-start sha>` (no `rm`), and `fix-round-<N>.diff` over `<fix-base>..HEAD`. Every slot
+   reads that one combined diff, never once per worktree.
 2. **Prompts.** Each slot's prompt — the dispatch's whole text — is these lines and nothing else:
 
    ```text
@@ -98,7 +104,7 @@ from the first round decided after it lands; a closed round is never re-decided.
 A worked `findings-0.jsonl`, one line per severity:
 
 ```jsonl
-{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"stats/internal/guard/plans/writepaneldiff.go:88","reproducer":"scripts/flow-guard write-panel-diff","note":"the diff of a second worktree overwrites the first's section, so a two-repository panel reads one repository"}
+{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"stats/internal/guard/plans/reviewdecide.go:88","reproducer":"scripts/flow-guard review-decide","note":"the diff of a second worktree overwrites the first's section, so a two-repository panel reads one repository"}
 {"round":0,"slot":"failure-modes","dispatch-seq":39,"status":"open","severity":"Important","location":"stats/internal/guard/plans/reviewdecide.go:51","reproducer":"none — read from the code","note":"a decider call that times out leaves no pick file, so the dispatch records no pair"}
 {"round":0,"slot":"principles","dispatch-seq":40,"status":"open","severity":"Minor","location":"skills/flow/review-panel.md:30","reproducer":"none — prose","note":"the paragraph names the diff file but not the guard that writes it"}
 ```
@@ -141,7 +147,7 @@ result carries one test that fails without it.
    before the round's re-run launches: `flow record mutation -change <name> -round <round> -path
    <path> -mutated '<the mutation>' -test '<the failing test>'`; `-mutated none -test '<reason>'`
    where no mutation applies, `-late '<reason>'` once the re-run already began.
-4. **Re-run.** `flow-guard write-panel-diff fix-round <N> <abs-worktree> <worktree> <fix-base> […]`,
+4. **Re-run.** Write `fix-round-<N>.diff` over each worktree's `<fix-base>..HEAD` (step 1),
    then only the slots that raised a finding the round fixed (a `-supersedes` row counts as its
    first's), on role `panel-rerun`, each reading `fix-round-N.diff` with its `FINDINGS` and `FIX
    REPORT`; a test-list defect also re-runs `primary`. A slot whose delta is empty is not dispatched.

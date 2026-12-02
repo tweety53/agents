@@ -152,10 +152,10 @@ func TestMigration0130ArchivesWrapperGuardRuns(t *testing.T) {
 		}
 		return n
 	}
-	retired := "('pre-existing-failure', 'implement-change', 'verify-change', 'close-task')"
+	retired := "('pre-existing-failure', 'implement-change', 'verify-change', 'close-task', 'write-panel-diff')"
 	exec(`INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/tmp/p')`)
 	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at)
-		SELECT 'p', g, '/w', 1, 'fired', 7, now() FROM unnest(ARRAY['pre-existing-failure', 'implement-change', 'verify-change', 'close-task', 'run-verify-list']) AS g`)
+		SELECT 'p', g, '/w', 1, 'fired', 7, now() FROM unnest(ARRAY['pre-existing-failure', 'implement-change', 'verify-change', 'close-task', 'write-panel-diff', 'run-verify-list']) AS g`)
 	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at,
 		headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms)
 		VALUES ('p', 'verify-change', '/w', 0, 'clear', 9, now(), 'r', 'opus', 'low', 0.5, 8)`)
@@ -172,8 +172,8 @@ func TestMigration0130ArchivesWrapperGuardRuns(t *testing.T) {
 	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'verify-change'`); n != 1 {
 		t.Errorf("guard_runs holds %d headless verify-change rows, want 1", n)
 	}
-	if n := count(`SELECT count(*) FROM archive_guard_runs`) - before; n != 4 {
-		t.Errorf("archive_guard_runs gained %d rows over two runs, want 4", n)
+	if n := count(`SELECT count(*) FROM archive_guard_runs`) - before; n != 5 {
+		t.Errorf("archive_guard_runs gained %d rows over two runs, want 5", n)
 	}
 	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'run-verify-list'`); n != 1 {
 		t.Errorf("guard_runs holds %d live-guard rows, want 1", n)
