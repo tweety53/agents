@@ -68,7 +68,7 @@ Nobody running `go test` needs to bring up the UI-test stack first.
 scripts. Every guard is called as `flow-guard <name>`, which resolves on `PATH` to
 the bootstrap `scripts/flow-guard`; it runs the binary built from its own checkout:
 it builds into
-`${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<stats path, each / as %>/flow-guard`
+`${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<physical stats path, each / as %>/flow-guard`
 (`FLOW_GUARD_CACHE_DIR` overrides the directory) on the first call and whenever
 a source it is built from is newer than the binary, and execs the cached binary
 otherwise. Nothing is installed. With no `go` to build it, or a failed build,

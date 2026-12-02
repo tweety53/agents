@@ -304,6 +304,25 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		call("a deleted file", 5)
 		call("unchanged after the delete", 5)
 	})
+	t.Run("case 15: checkouts whose stats/ links to one tree share one build", func(t *testing.T) {
+		t.Parallel()
+		fix := newBootstrapFixture(t, "v15")
+		linked := t.TempDir()
+		copyBootstrap(t, linked)
+		if err := os.Symlink(filepath.Join(fix, "stats"), filepath.Join(linked, "stats")); err != nil {
+			t.Fatal(err)
+		}
+		goPath, log := loggedGoPath(t, path, "")
+		env := withPath(bootstrapEnv(t.TempDir()), goPath)
+		for _, root := range []string{fix, linked} {
+			if r := runBootstrap(t, root, env, filepath.Join(root, "scripts", "flow-guard"), "check-x"); r.rc != 0 {
+				t.Fatalf("%s: rc=%d out=%s", root, r.rc, r.out())
+			}
+		}
+		if got := builds(t, log); got != 1 {
+			t.Fatalf("%d builds, want 1", got)
+		}
+	})
 	t.Run("case 6: no go and no cached binary exits the cannot-answer code naming the missing go", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v6")

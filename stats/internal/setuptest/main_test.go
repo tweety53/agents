@@ -192,8 +192,8 @@ func runMain(m *testing.M) int {
 // through FLOW_GUARD_CACHE_DIR. setup.sh resolves {{lint-commands}} through
 // `scripts/flow-guard project-get`; with HOME a fresh sandbox and no shared cache, each such
 // run built flow-guard cold, Go caches included (~15s a run), and a shim run outside a
-// sandbox HOME wrote into the operator's own cache. Every fixture keys to this one binary:
-// each links stats/ to the real tree, and the key hashes only the sources.
+// sandbox HOME wrote into the operator's own cache. Every fixture finds this one binary:
+// each links stats/ to the real tree, and the cache is named after the physical stats path.
 func buildGuardCache() error {
 	cache := filepath.Join(sandbox, "flow-guard-cache")
 	if err := os.Setenv("FLOW_GUARD_CACHE_DIR", cache); err != nil {
