@@ -259,12 +259,11 @@ func TestStageCompletedPrintsTheUnreachableLine(t *testing.T) {
 	}
 }
 
-// TestStateListAndResolveNameThemselvesOnAStrayArgument: the shared flag
-// parser names the verb it parsed for, so `state resolve x` never answers
-// as `state list`.
-func TestStateListAndResolveNameThemselvesOnAStrayArgument(t *testing.T) {
+// TestStateListNamesItselfOnAStrayArgument: the shared flag parser names
+// the verb it parsed for.
+func TestStateListNamesItselfOnAStrayArgument(t *testing.T) {
 	t.Parallel()
-	for _, verb := range []string{"list", "resolve"} {
+	for _, verb := range []string{"list"} {
 		var stdout, stderr bytes.Buffer
 		code := run(context.Background(), []string{"state", verb, "-addr", deadPortAddr(t), "x"},
 			newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
@@ -752,7 +751,7 @@ func TestStateGetDoesNotMarkGenuineRecordSynthetic(t *testing.T) {
 // Change names are always "<key>-<slug>", never a bare Jira key, so a
 // caller holding only "kan-574" misses the exact lookup by construction.
 // resolvePrefixCandidate is state get's one retry: it lists the board (the
-// same call `state resolve` makes) and looks for exactly one row whose name
+// same call `state list` makes) and looks for exactly one row whose name
 // is the requested name or starts with "<name>-".
 
 // stateGetPrefixServer answers the state-board GET with rowsJSON, a GET
@@ -837,8 +836,7 @@ func TestStateGetPrefixMatchIncludesFinishedRows(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	// resolveCandidates (state resolve's own helper) drops FINISHED rows,
-	// but a get-time retry must not: a caller landing here by way of a
+	// A get-time retry keeps FINISHED rows: a caller landing here by way of a
 	// bare-key miss needs to learn a FINISHED change already exists under
 	// that key, not have it silently filtered out of consideration.
 	srv := httptest.NewServer(stateGetPrefixServer(`{"view":"state-board","rows":[
@@ -935,123 +933,6 @@ func TestStateListSucceedsAgainstReachableStore(t *testing.T) {
 	out := decodeStateListOutput(t, stdout.Bytes())
 	if len(out.Records) != 1 || out.Records[0].Name != "kan-1" || out.Records[0].State != "STARTED" {
 		t.Errorf("records = %+v", out.Records)
-	}
-}
-
-// --- state resolve: the change-name candidate set ---
-
-// stateResolveOutputForTest mirrors stateResolveOutput's JSON shape.
-type stateResolveOutputForTest struct {
-	Candidates []struct {
-		Name  string `json:"name"`
-		State string `json:"state"`
-	} `json:"candidates"`
-}
-
-func decodeStateResolveOutput(t *testing.T, raw []byte) stateResolveOutputForTest {
-	t.Helper()
-	var out stateResolveOutputForTest
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decode state resolve output: %v (%s)", err, raw)
-	}
-	return out
-}
-
-func candidateNames(out stateResolveOutputForTest) []string {
-	names := make([]string, len(out.Candidates))
-	for i, c := range out.Candidates {
-		names[i] = c.Name
-	}
-	return names
-}
-
-func containsName(names []string, name string) bool {
-	for _, n := range names {
-		if n == name {
-			return true
-		}
-	}
-	return false
-}
-
-// changesDirFixture creates the worktrees <mainCheckout>-worktrees/kan-a
-// and kan-b, each holding its own spectre/changes/<name>/, plus
-// <mainCheckout>-worktrees/other holding no change directory and
-// <mainCheckout>/spectre/changes/kan-z, which a gitignored change directory
-// in the main checkout never makes a candidate.
-func changesDirFixture(t *testing.T, mainCheckout string) {
-	t.Helper()
-	wts := mainCheckout + "-worktrees"
-	for _, dir := range []string{
-		filepath.Join(wts, "kan-a", "spectre", "changes", "kan-a"),
-		filepath.Join(wts, "kan-b", "spectre", "changes", "kan-b"),
-		filepath.Join(wts, "other"),
-		filepath.Join(mainCheckout, "spectre", "changes", "kan-z"),
-	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", dir, err)
-		}
-	}
-}
-
-func TestStateResolveStoreDropsFinished(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[
-			{"projectKey":"proj","name":"kan-1","state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow"},
-			{"projectKey":"proj","name":"kan-2","state":"FINISHED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow-fast"}
-		]}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "resolve", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateResolveOutput(t, stdout.Bytes())
-	names := candidateNames(out)
-	if !containsName(names, "kan-1") {
-		t.Errorf("candidates = %v, want kan-1 present", names)
-	}
-	if containsName(names, "kan-2") {
-		t.Errorf("candidates = %v, want kan-2 (FINISHED) dropped", names)
-	}
-}
-
-// resolveFallback runs `flow state resolve` against a dead daemon, so the
-// fallback path answers.
-func resolveFallback(t *testing.T, repo string, env testEnv) stateResolveOutputForTest {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "resolve", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	return decodeStateResolveOutput(t, stdout.Bytes())
-}
-
-func TestStateResolveTakesNoPositionalArguments(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "resolve", "-C", repo, "unexpected-arg"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (usage error)", code)
 	}
 }
 

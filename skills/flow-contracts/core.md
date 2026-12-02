@@ -219,7 +219,7 @@ issue it splits off to **Slice queue**; a status at or past the target is left a
 
 ## Change name resolution
 
-Candidates come from `flow state resolve -C <main-checkout>` only; `FINISHED` is never one. One match is used, several are asked, none falls
+Candidates come from `flow state list -C <main-checkout>` only, its `FINISHED` rows dropped. One match is used, several are asked, none falls
 back to the command's no-change handling.
 
 ## A change's directory

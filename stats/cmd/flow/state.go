@@ -150,12 +150,11 @@ const stateUsage = `usage: flow state get     [-addr url] [-timeout dur] [-C dir
        flow state add-worktree [-addr url] [-timeout dur] [-C dir] <name> <abs-path> <merge-base>
        flow state list    [-addr url] [-timeout dur] [-C dir]
        flow state find    [-addr url] [-timeout dur] [-C dir] <name>
-       flow state resolve [-addr url] [-timeout dur] [-C dir]
        flow state dir     [-C dir]
 
 state get resolves <name> as an exact change name first; when the store holds no
 change under that exact name, it retries against the resolved project's
-candidate set (the same set 'state resolve' prints) for exactly one change
+board rows (FINISHED included) for exactly one change
 whose name is <name> or starts with "<name>-" -- so a bare Jira key such as
 "kan-574" finds "kan-574-step-1-frontend-..." without the caller spelling out
 the slug. Exactly one match prints that change's record, same as an exact hit.
@@ -177,9 +176,6 @@ the answer is an array, never one -- each naming its projectKey, name,
 state, worktrees, updatedAt and updatedBy.
 state list prints every change the store holds for the resolved project
 as {"records":[...]}.
-state resolve prints the change-name candidate set a caller resolves a
-bare change name against, {"candidates":[...]}: every board row whose
-state is not FINISHED.
 state dir prints the resolved project's state directory as one line --
 the same project key state get/state set resolve (-C dir, default: cwd),
 with no store contact anywhere on the path. It is the one resolvable
@@ -208,8 +204,6 @@ func runState(ctx context.Context, args []string, getenv func(string) string, st
 		return runStateList(ctx, args[1:], getenv, stdout, stderr)
 	case "find":
 		return runStateFind(ctx, args[1:], getenv, stdout, stderr)
-	case "resolve":
-		return runStateResolve(ctx, args[1:], getenv, stdout, stderr)
 	case "dir":
 		return runStateDir(args[1:], getenv, stdout, stderr)
 	default:
@@ -736,70 +730,6 @@ func findState(ctx context.Context, addr string, timeout time.Duration, name str
 	return cl.FindState(reqCtx, name)
 }
 
-// stateResolveOutput is the one JSON object `state resolve` prints to
-// stdout: the change-name candidate set a caller resolves a bare name
-// against, always an array, never null.
-type stateResolveOutput struct {
-	Candidates []stateListRecord `json:"candidates"`
-}
-
-// runStateResolve implements `flow state resolve`: `state list`'s rows,
-// FINISHED dropped (resolveCandidates).
-func runStateResolve(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow state resolve", flag.ContinueOnError)
-	f, err := parseStateListFlags(fset, args, getenv, stderr)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		fmt.Fprint(stderr, stateUsage)
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	rows, listErr := listStateBoard(ctx, f.addr, f.timeout, projectKey)
-	if listErr == nil {
-		return writeStateResolveOutput(stdout, stderr, stateResolveOutput{Candidates: resolveCandidates(toStateListRecords(rows))})
-	}
-
-	return storeUnreachable(stderr, listErr)
-}
-
-// resolveCandidates turns the store's board rows into the change-name
-// candidate set: every name once, FINISHED rows dropped.
-func resolveCandidates(rows []stateListRecord) (cands []stateListRecord) {
-	seen := map[string]bool{}
-	for _, r := range rows {
-		if r.State != "FINISHED" && !seen[r.Name] {
-			seen[r.Name] = true
-			cands = append(cands, r)
-		}
-	}
-	return cands
-}
-
-// writeStateResolveOutput encodes out as one line of JSON to stdout,
-// Candidates normalised to an empty slice so the JSON never carries null.
-func writeStateResolveOutput(stdout, stderr io.Writer, out stateResolveOutput) int {
-	if out.Candidates == nil {
-		out.Candidates = []stateListRecord{}
-	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: state resolve: encode output: %v\n", err)
-		return 1
-	}
-	_, _ = stdout.Write(encoded)
-	fmt.Fprintln(stdout)
-	return 0
-}
-
 // toStateListRecords converts the store's own row shape into this
 // command's output shape -- a one-to-one field copy, kept as its own
 // small function so runStateList's success branch reads as one line.
@@ -857,10 +787,9 @@ func isJSONObject(body []byte) bool {
 // STARTED. Matching here, once, is cheaper than every caller re-deriving
 // the same candidate set by hand.
 //
-// It lists the resolved project's board (the same call `state resolve`
+// It lists the resolved project's board (the same call `state list`
 // makes) and keeps every row whose Name equals name or has the "name-"
-// prefix -- FINISHED rows included, deliberately not resolveCandidates'
-// filtered set: a caller landing here by way of an exact-name miss needs to
+// prefix -- FINISHED rows included: a caller landing here by way of an exact-name miss needs to
 // know a FINISHED change already exists under that key just as much as an
 // open one, so it can report "already done" instead of quietly proposing a
 // duplicate.
