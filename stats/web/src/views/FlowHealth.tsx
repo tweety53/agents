@@ -60,7 +60,6 @@ const total = (rows: GuardHealthRow[]) => rows.reduce((s, r) => s + r.totalMs, 0
 
 /** What each guard does, and whether the operator approved it as useful. Edited by hand: a guard missing here shows neither. */
 const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
-  "check-guard-calls": { does: "Lint: every flow-guard call in docs, skills and hooks names a real guard and has its own test", approved: true },
   "render-frames": { does: "Renders the design repo's tagged frames a plan cites into the project's mockups folder", approved: true },
   "check-base-behind": { does: "Compares each worktree's recorded base with the branch origin tracks, before a stale base fails things", approved: true },
   "end-dispatch-row": { does: "Closes a stopping subagent's dispatch row with its outcome and commit", approved: true },
@@ -69,12 +68,8 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "break-and-prove": { does: "Flips a file with a sed or patch, runs the test command and restores the file, proving the test fails without the fix", approved: true },
   "check-dev-stack-fresh": { does: "Before a handoff prints a dev stack's URL, checks it serves the worktree's own build", approved: true },
   "check-finish-preflight": { does: "Decides whether /flow should integrate, from the worktree, its base and the recorded merge base", approved: true },
-  "run-reproducer": { does: "Runs a reviewer's command in a throwaway copy of the worktree, so it touches neither the worktree nor the machine", approved: true },
-  "smoke-keep": { does: "Prints the heavy tests the files a branch touched keep in a default test run", approved: true },
-  "test-cost": { does: "Reads go test -json on stdin and prints what each top-level test costs the run", approved: true },
   "visual-capture": { does: "Runs the project's capture command, locates screenshots, and writes side-by-side mockup pairs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
-  "unchanged": { does: "Tells a test line whether the branch left every path it reads untouched, so the suite can be skipped", approved: true },
   "write-panel-diff": { does: "Writes one review-panel diff and its touched-files list", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
   "prepare-workspace": { does: "Prepares a worktree for a change: its own database, cache index and ports, then its lint list", approved: true },
@@ -84,32 +79,27 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
   "sync-onto-base": { does: "Syncs a finishing worktree onto its base's tip, with a resume after a conflict", approved: true },
   "refresh-main-checkout": { does: "Fast-forwards a main checkout onto origin once a change has landed, only when nothing in it can be lost", approved: true },
-  "live-store-copy": { does: "Copies the dev database into a scratch one so a live check runs on real data without touching the dev stack", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
   "close-task": { does: "Ticks and pushes every task a returning implementer committed", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
   "pipeline-fix": { does: "The in-run fix loop for a pipeline defect: begin, land and end", approved: true },
-  "recover-guard-incident": { does: "Aborts a stuck git revert after printing the reflog diagnosis", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
   "check-loop-dispatch": { does: "Begins and ends the dispatch rows of a pipeline-fix or self-review loop under the change it belongs to", approved: true },
   "check-fix-revert": { does: "After a fix commit, refuses one that undoes an earlier fix of the same change", approved: false },
-  "await-rows": { does: "The parent's one bounded wait for its children's dispatch rows to end", approved: false },
-  "run-detached": { does: "Starts a command that can outrun the shell's foreground limit, detached, recording its log and exit code", approved: false },
-  "await-detached": { does: "Waits one short call for a detached command, printing RUNNING, EXITED with its exit code, or LOST", approved: false },
   "sync-base-behind": { does: "Runs the whole base sync that check-base-behind prints the commands for, so no raw git push is typed", approved: false },
   "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
 };
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-guard-calls", "check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation", "check-fix-revert"] },
-  { title: "Dispatch bookkeeping", guards: ["end-dispatch-row", "check-loop-dispatch", "await-rows"] },
-  { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "run-reproducer", "smoke-keep", "test-cost", "test-two-streams", "visual-capture", "visual-verdict", "unchanged", "run-detached", "await-detached"] },
+  { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation", "check-fix-revert"] },
+  { title: "Dispatch bookkeeping", guards: ["end-dispatch-row", "check-loop-dispatch"] },
+  { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-capture", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },
-  { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "throwaway-worktree", "remove-change-worktrees", "resolve-base-branch", "sync-onto-base", "refresh-main-checkout", "live-store-copy", "project-get", "sync-base-behind", "stop-worktree-processes"] },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge", "pipeline-fix", "recover-guard-incident"] },
+  { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "throwaway-worktree", "remove-change-worktrees", "resolve-base-branch", "sync-onto-base", "refresh-main-checkout", "project-get", "sync-base-behind", "stop-worktree-processes"] },
+  { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge", "pipeline-fix"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",

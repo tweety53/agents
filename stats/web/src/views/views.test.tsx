@@ -1909,7 +1909,7 @@ describe("flow health", () => {
 
   it("flow guards: a known guard shows its what-it-does hint, and approved ones their badge", async () => {
     answerGuards([
-      gh("check-guard-calls", 10, 1, 0, 100, 1000, "2026-01-10T00:00:00Z"),
+      gh("check-base-behind", 10, 1, 0, 100, 1000, "2026-01-10T00:00:00Z"),
       gh("end-dispatch-row", 5, 0, 0, 10, 50, null),
       gh("some-other-guard", 5, 0, 0, 10, 50, null),
     ]);
@@ -1917,8 +1917,8 @@ describe("flow health", () => {
     // One panel per group: Checks, Dispatch bookkeeping and Other each hold one of the three.
     expect(await screen.findAllByRole("table")).toHaveLength(3);
     const row = (name: string) => screen.getByText(name, { selector: "td *" }).closest("tr") as HTMLElement;
-    expect(within(row("check-guard-calls")).getByText("approved")).toBeInTheDocument();
-    expect(within(row("check-guard-calls")).getByLabelText(/names a real guard/)).toHaveTextContent("i");
+    expect(within(row("check-base-behind")).getByText("approved")).toBeInTheDocument();
+    expect(within(row("check-base-behind")).getByLabelText(/recorded base/)).toHaveTextContent("i");
     expect(within(row("end-dispatch-row")).getByText("approved")).toBeInTheDocument();
     expect(within(row("end-dispatch-row")).getByLabelText(/stopping subagent/)).toHaveTextContent("i");
     expect(within(row("some-other-guard")).queryByText("approved")).not.toBeInTheDocument();
@@ -1926,7 +1926,7 @@ describe("flow health", () => {
 
   it("flow guards: one panel per group, no tiles, and no fire columns on a panel of helpers", async () => {
     answerGuards([
-      gh("check-guard-calls", 10, 1, 0, 100, 1000, "2026-01-10T00:00:00Z"),
+      gh("check-base-behind", 10, 1, 0, 100, 1000, "2026-01-10T00:00:00Z"),
       { ...gh("project-get", 50, 0, 0, 5, 250, null), helper: true },
       { ...gh("kickoff-worktree", 2, 0, 0, 900, 1800, null), helper: true },
     ]);
@@ -1944,7 +1944,7 @@ describe("flow health", () => {
   });
 
   it("flow guards: every group table lays out the same columns, so they line up", async () => {
-    answerGuards([gh("check-guard-calls", 10, 1, 0, 100, 1000, null), { ...gh("project-get", 50, 0, 0, 5, 250, null), helper: true }]);
+    answerGuards([gh("check-base-behind", 10, 1, 0, 100, 1000, null), { ...gh("project-get", 50, 0, 0, 5, 250, null), helper: true }]);
     render(<FlowHealth />);
     const tables = await screen.findAllByRole("table");
     const cols = (t: HTMLElement) => [...t.querySelectorAll("col")].map((c) => c.className);
@@ -2080,7 +2080,7 @@ describe("flow health", () => {
   });
 
   it("flow health opens on the 7d chip and requests its 7-day window", async () => {
-    answerGuards([gh("check-guard-calls", 10, 1, 0, 100, 1000, null)]);
+    answerGuards([gh("check-base-behind", 10, 1, 0, 100, 1000, null)]);
     render(<FlowHealth />);
     await screen.findByRole("table");
     const day = 24 * 60 * 60 * 1000;

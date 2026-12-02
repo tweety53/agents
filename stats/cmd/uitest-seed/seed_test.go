@@ -506,8 +506,8 @@ func TestSeedGuardRunsDrawEveryState(t *testing.T) {
 	if r := byGuard["check-task-commit-fields"]; r.Runs != 25 || r.CannotAnswer != 6 {
 		t.Errorf("check-task-commit-fields = %+v, want Runs 25 CannotAnswer 6", r)
 	}
-	if r := byGuard["check-guard-calls"]; r.Runs != 8 || r.CannotAnswer != 2 {
-		t.Errorf("check-guard-calls = %+v, want Runs 8 CannotAnswer 2", r)
+	if r := byGuard["check-fix-revert"]; r.Runs != 8 || r.CannotAnswer != 2 {
+		t.Errorf("check-fix-revert = %+v, want Runs 8 CannotAnswer 2", r)
 	}
 	if top.Guard != "run-guard-tests" || top.TotalMs != 4200000 {
 		t.Errorf("largest TotalMs = %+v, want run-guard-tests 4200000", top)

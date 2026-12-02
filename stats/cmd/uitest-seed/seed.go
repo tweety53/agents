@@ -448,7 +448,7 @@ func guardRuns() []guardRunsFixture {
 		{"uitest-alpha", "check-markdown-integrity", 10, 0, 0, 50, recent},
 		{"uitest-alpha", "project-get", 50, 30, 0, 20, recent},        // helper: no fire columns
 		{"uitest-alpha", "run-verify-list", 4, 1, 0, 7200000, recent}, // helper: no fire columns
-		{"uitest-beta", "check-guard-calls", 8, 0, 2, 2000, recent},
+		{"uitest-beta", "check-fix-revert", 8, 0, 2, 2000, recent},
 		{"uitest-beta", "check-dispatch-paragraphs", 5, 1, 0, 150, recent},
 		{"uitest-beta", "check-references", 1, 1, 0, 120, fixtureNow.Add(-3 * time.Hour)},         // the fire the old fixture recorded
 		{"uitest-beta", "check-spec-reach", 4, 0, 0, 10000, fixtureNow.Add(-20 * 24 * time.Hour)}, // outside 7d
