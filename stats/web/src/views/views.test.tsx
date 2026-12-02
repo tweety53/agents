@@ -2334,6 +2334,19 @@ describe("daily costs", () => {
     await waitFor(() => expect(within(form).getByLabelText("Quota %")).toHaveValue(null));
   });
 
+  it("daily costs keeps a % typed before the chosen day's stored reading arrives", async () => {
+    let resolveDay: (r: { day: string; pct: number }[]) => void = () => {};
+    quotaGetMock.mockImplementation((from: string, to: string) =>
+      from === "2026-06-18" && to === from ? new Promise((r) => (resolveDay = r)) : Promise.resolve([]),
+    );
+    await renderDaily();
+    const form = screen.getByRole("group", { name: "Weekly quota" });
+    fireEvent.change(within(form).getByLabelText("Day"), { target: { value: "2026-06-18" } });
+    await userEvent.type(within(form).getByLabelText("Quota %"), "70");
+    await act(async () => resolveDay([{ day: "2026-06-18", pct: 55 }]));
+    expect(within(form).getByLabelText("Quota %")).toHaveValue(70);
+  });
+
   it("daily costs offers no Clear without a day", async () => {
     await renderDaily();
     const form = screen.getByRole("group", { name: "Weekly quota" });

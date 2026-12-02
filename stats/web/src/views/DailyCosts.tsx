@@ -7,7 +7,7 @@
 // (the cumulative % the Claude usage page shows), stored in flowd; each bar then
 // carries the quota % that day used -- its reading less the day before's, or the
 // reading itself when it dropped, a new quota week -- and its dollars per 1 %.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { deleteQuotaReading, getQuotaReadings, putQuotaReading, type QuotaReading, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
 import { StackedBars, type Series } from "../components/StackedBars";
@@ -111,13 +111,16 @@ export function DailyCosts() {
   });
   const [qDay, setQDay] = useState(() => ymd(new Date(end)));
   const [qPct, setQPct] = useState("");
+  // Set once the operator types a %; a stored reading arriving later never overwrites it.
+  const typed = useRef(false);
   // The chosen day's stored reading fills the % field, empty when it has none.
   useEffect(() => {
     if (!qDay) return;
     let cancelled = false;
+    typed.current = false;
     getQuotaReadings(qDay, qDay)
       .then((r) => {
-        if (!cancelled) setQPct(r.length ? String(r[0].pct) : "");
+        if (!cancelled && !typed.current) setQPct(r.length ? String(r[0].pct) : "");
       })
       .catch(() => {
         // The window's own load reports a failing store.
@@ -174,7 +177,20 @@ export function DailyCosts() {
       >
         <span className="dynamics-lbl">Weekly quota</span>
         <input type="date" aria-label="Day" required value={qDay} onChange={(e) => setQDay(e.target.value)} />
-        <input type="number" aria-label="Quota %" placeholder="%" required min={0} max={100} step="any" value={qPct} onChange={(e) => setQPct(e.target.value)} />
+        <input
+          type="number"
+          aria-label="Quota %"
+          placeholder="%"
+          required
+          min={0}
+          max={100}
+          step="any"
+          value={qPct}
+          onChange={(e) => {
+            typed.current = true;
+            setQPct(e.target.value);
+          }}
+        />
         <button type="submit">Save</button>
         <button type="button" disabled={!qDay} onClick={() => void send(deleteQuotaReading(qDay))}>
           Clear
