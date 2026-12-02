@@ -20,7 +20,7 @@ const vcHelpers = `vc_fixture() {
 }
 `
 
-// Cost: 3.74 s — nine cases over the two-repository fixture, each running the sibling guards the driver sequences.
+// Cost: 3.74 s — ten cases over the two-repository fixture, each running the sibling guards the driver sequences.
 func TestVerifyChange(t *testing.T) {
 	smoke.Heavy(t)
 	icRunCases(t, []icCaseDef{
@@ -73,6 +73,15 @@ sut "$WORK/a" demo --model opus --effort flow-low
 check "exits 0" '[ "$RC" -eq 0 ]'
 check "skips both lists of the stamped worktree" '[ "$(printf "%s\n" "$OUT" | grep -c "^VERIFY: $WORK/a-worktrees/demo .* — skipped, green at this HEAD$")" -eq 2 ]'
 check "runs only the other worktree" '! grep -q "^$WORK/a-worktrees/demo " "$WORK/rvl.log" && [ "$(wc -l <"$WORK/rvl.log")" -eq 2 ]'`},
+		{"list_stamped_at_an_older_head_is_re_run", vcHelpers + `vc_fixture
+w="$WORK/a-worktrees/demo"
+old=$(g -C "$w" rev-parse HEAD)
+g -C "$w" commit -q --allow-empty -m later
+for l in lint test; do printf '%s\n' "$old" >"$(g -C "$w" rev-parse --path-format=absolute --git-path flow-$l-green)"; done
+sut "$WORK/a" demo --model opus --effort flow-low
+check "exits 0" '[ "$RC" -eq 0 ]'
+check "skips nothing" '! printf "%s\n" "$OUT" | grep -q "skipped, green at this HEAD"'
+check "runs every list" '[ "$(wc -l <"$WORK/rvl.log")" -eq 4 ]'`},
 		{"missing_pair_is_usage", vcHelpers + `vc_fixture
 sut "$WORK/a" demo
 check "exits 2" '[ "$RC" -eq 2 ]'

@@ -843,12 +843,19 @@ func TestProjectTestListRunsGoSuitesOnACoreShare(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListStampsLintGreen pins the kan-1081 self-review fix (F1): a
+// TestRunVerifyListStampsGreen pins the kan-1081 self-review fix (F1): a
 // `lint` list that exits 0 on a tree clean before and after it writes HEAD to
 // the worktree's `flow-lint-green`, the evidence a landed request end reads;
-// a failing or dirty run writes nothing.
-func TestRunVerifyListStampsLintGreen(t *testing.T) {
+// a failing or dirty run writes nothing. A `test` list does the same into
+// `flow-test-green`, which verify-change reads to skip a list already green.
+func TestRunVerifyListStampsGreen(t *testing.T) {
 	t.Parallel()
+	for _, list := range []string{"lint", "test"} {
+		t.Run(list, func(t *testing.T) { stampsGreen(t, list) })
+	}
+}
+
+func stampsGreen(t *testing.T, list string) {
 	head := func(t *testing.T, d string) string {
 		out, err := exec.Command("git", "-C", d, "rev-parse", "HEAD").Output()
 		if err != nil {
@@ -861,11 +868,11 @@ func TestRunVerifyListStampsLintGreen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\n"+cmd+"\n```\n")
+		guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## "+list+"\n\n```bash\n"+cmd+"\n```\n")
 		guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
 		guardtest.GitRun(t, wt, "add", "-A")
 		guardtest.GitRun(t, wt, "commit", "-qm", "a")
-		out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green").Output()
+		out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green").Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -882,7 +889,7 @@ func TestRunVerifyListStampsLintGreen(t *testing.T) {
 	}
 	lint := func(wt string) (int, string) {
 		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{wt, "lint"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
+		rc := RunVerifyList([]string{wt, list}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
 		return rc, o.String() + e.String()
 	}
 	stamp := func(f string) (string, bool) {
