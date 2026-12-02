@@ -2562,196 +2562,6 @@ func readFindingsOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[int6
 	return out, nil
 }
 
-// verdictColumns is the column list every read of a guard_verdicts row
-// selects, in the order scanVerdictRow scans them -- the same
-// one-list-shared-by-every-reader shape dispatchColumns gives insertDispatch,
-// EndDispatch and readDispatches. Callers reading through a join qualify it
-// with qualifiedVerdictColumns; FlagVerdictFalsePositive's UPDATE has only
-// one table in scope and uses it bare.
-const verdictColumns = `id, guard, worktree, verdict, recorded_at,
-	          false_positive, false_positive_reason, flagged_at`
-
-// qualifiedVerdictColumns is verdictColumns with every name qualified by
-// alias, for RecordVerdict's and ListVerdicts' joins -- the same reasoning
-// qualifiedDispatchColumns carries.
-func qualifiedVerdictColumns(alias string) string {
-	cols := strings.Split(verdictColumns, ",")
-	for i, c := range cols {
-		cols[i] = alias + "." + strings.TrimSpace(c)
-	}
-	return strings.Join(cols, ", ")
-}
-
-// scanVerdictRow decodes one row of verdictColumns, plus a change name
-// joined in ahead of it, into a records.Verdict.
-func scanVerdictRow(row dispatchRowScanner) (records.Verdict, error) {
-	var (
-		v      records.Verdict
-		change string
-		reason *string
-	)
-	if err := row.Scan(
-		&change, &v.ID, &v.Guard, &v.Worktree, &v.Verdict, &v.RecordedAt,
-		&v.FalsePositive, &reason, &v.FlaggedAt,
-	); err != nil {
-		return records.Verdict{}, err
-	}
-	v.Change = change
-	v.FalsePositiveReason = derefOrEmpty(reason)
-	return v, nil
-}
-
-// RecordVerdict records one guard's verdict against a change and worktree.
-// Unlike RecordDispatch it allocates no seq and dedups on nothing: a guard
-// that runs the same check twice (retried by an operator, or re-entered
-// mid-flight) is two distinct verdicts, not one replayed write, so every
-// call inserts a new row.
-//
-// RecordedAt is the caller's own timestamp, exactly as in.StartedAt is on
-// RecordDispatch -- the CLI stamps time.Now() before the call, rather than
-// this method defaulting it, so the row carries the moment the guard
-// actually ran.
-//
-// An unknown (projectKey, change) pair is ErrChangeNotFound, the same
-// sentinel RecordDispatch returns for the same shape of failure.
-func (s *Store) RecordVerdict(ctx context.Context, projectKey, change string, in records.Verdict) (records.Verdict, error) {
-	row := s.pool.QueryRow(ctx, `
-		WITH ins AS (
-			INSERT INTO guard_verdicts (change_id, guard, worktree, verdict, recorded_at)
-			SELECT c.id, $3, $4, $5, $6
-			FROM changes c
-			WHERE c.project_key = $1 AND c.name = $2
-			RETURNING `+verdictColumns+`
-		)
-		SELECT $2, `+qualifiedVerdictColumns("ins")+`
-		FROM ins
-	`, projectKey, change, in.Guard, in.Worktree, in.Verdict, in.RecordedAt)
-
-	out, err := scanVerdictRow(row)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return records.Verdict{}, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
-		}
-		return records.Verdict{}, fmt.Errorf("store: record verdict for %s/%s: %w", projectKey, change, err)
-	}
-	return out, nil
-}
-
-// FlagVerdictFalsePositive marks the most recent verdict a change recorded
-// for the named guard as a false positive, with the operator's reason.
-//
-// "The most recent one" is deliberate -- see design.md's
-// flag-latest-verdict decision -- because the operator at the gate has no
-// row id to name: they know the change, the guard and their own
-// adjudication, and the newest verdict for that pair is always the one the
-// gate just showed them.
-//
-// Re-flagging the same row is not an error: it overwrites reason and
-// flagged_at, so an operator correcting their own wording does not have to
-// go through a store-side unflag first.
-//
-// A (change, guard) pair the store holds no verdict for is
-// ErrDispatchNotFound -- not a new sentinel, but a reuse of the one
-// EndDispatch already returns for "no row answers to this key", since a
-// flag naming no verdict is the same shape of failure: an operator, or a
-// guard's advisory call, pointing at a row that never existed.
-func (s *Store) FlagVerdictFalsePositive(ctx context.Context, projectKey, change string, in records.VerdictFlag) (records.Verdict, error) {
-	row := s.pool.QueryRow(ctx, `
-		UPDATE guard_verdicts gv
-		SET false_positive = true, false_positive_reason = $4, flagged_at = now()
-		WHERE gv.id = (
-			SELECT gv2.id
-			FROM guard_verdicts gv2
-			JOIN changes c ON c.id = gv2.change_id
-			WHERE c.project_key = $1 AND c.name = $2 AND gv2.guard = $3
-			ORDER BY gv2.recorded_at DESC, gv2.id DESC
-			LIMIT 1
-		)
-		RETURNING `+verdictColumns+`
-	`, projectKey, change, in.Guard, in.Reason)
-
-	out, err := scanFlaggedVerdictRow(row, change)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return records.Verdict{}, fmt.Errorf("%w: verdict for guard %q in %s/%s", ErrDispatchNotFound, in.Guard, projectKey, change)
-		}
-		return records.Verdict{}, fmt.Errorf("store: flag verdict false positive for %s/%s guard %q: %w", projectKey, change, in.Guard, err)
-	}
-	return out, nil
-}
-
-// UnflagVerdict clears the false-positive flag, reason and flagged_at of the
-// verdict with the given row id -- the repair for a flag that landed on the
-// wrong row (kan-1003: verdict 646). An id no row has is ErrDispatchNotFound.
-func (s *Store) UnflagVerdict(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE guard_verdicts
-		SET false_positive = false, false_positive_reason = NULL, flagged_at = NULL
-		WHERE id = $1
-	`, id)
-	if err != nil {
-		return fmt.Errorf("store: unflag verdict %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: verdict %d", ErrDispatchNotFound, id)
-	}
-	return nil
-}
-
-// scanFlaggedVerdictRow decodes a verdictColumns row that carries no joined
-// change name of its own -- FlagVerdictFalsePositive's UPDATE ... RETURNING
-// already knows the change from its caller, unlike a read that joins it in.
-func scanFlaggedVerdictRow(row dispatchRowScanner, change string) (records.Verdict, error) {
-	var (
-		v      records.Verdict
-		reason *string
-	)
-	if err := row.Scan(
-		&v.ID, &v.Guard, &v.Worktree, &v.Verdict, &v.RecordedAt,
-		&v.FalsePositive, &reason, &v.FlaggedAt,
-	); err != nil {
-		return records.Verdict{}, err
-	}
-	v.Change = change
-	v.FalsePositiveReason = derefOrEmpty(reason)
-	return v, nil
-}
-
-// ListVerdicts reads a project's guard verdicts, newest first. guard == ""
-// means every guard; falsePositiveOnly restricts to rows an operator has
-// flagged. The two filters compose independently, since a guard's
-// advisory line needs exactly "this guard,
-// flagged only" while a future per-project view would want "every guard,
-// flagged only".
-func (s *Store) ListVerdicts(ctx context.Context, projectKey, guard string, falsePositiveOnly bool) ([]records.Verdict, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.name, `+qualifiedVerdictColumns("gv")+`
-		FROM guard_verdicts gv
-		JOIN changes c ON c.id = gv.change_id
-		WHERE c.project_key = $1
-		  AND ($2 = '' OR gv.guard = $2)
-		  AND (NOT $3 OR gv.false_positive)
-		ORDER BY gv.recorded_at DESC, gv.id DESC
-	`, projectKey, guard, falsePositiveOnly)
-	if err != nil {
-		return nil, fmt.Errorf("store: list verdicts for %s: %w", projectKey, err)
-	}
-	defer rows.Close()
-
-	var out []records.Verdict
-	for rows.Next() {
-		v, err := scanVerdictRow(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list verdicts for %s: scan: %w", projectKey, err)
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list verdicts for %s: %w", projectKey, err)
-	}
-	return out, nil
-}
-
 // substitutionColumns is the column list every read of a guard_substitutions
 // row selects, in the order scanSubstitutionRow scans them.
 // ListSubstitutions qualifies it with qualifiedSubstitutionColumns;
@@ -2761,7 +2571,7 @@ const substitutionColumns = `id, guard, shape, substitution, recorded_at`
 
 // qualifiedSubstitutionColumns is substitutionColumns with every name
 // qualified by alias, for the joins -- the same reasoning
-// qualifiedVerdictColumns carries.
+// qualifiedDispatchColumns carries.
 func qualifiedSubstitutionColumns(alias string) string {
 	cols := strings.Split(substitutionColumns, ",")
 	for i, c := range cols {
@@ -2786,17 +2596,17 @@ func scanSubstitutionRow(row dispatchRowScanner) (records.Substitution, error) {
 
 // RecordSubstitution records one guard hand-substitution against a change:
 // which guard could not be run, on which project topology, and what
-// substitution was used instead (KAN-417). Like RecordVerdict it allocates
+// substitution was used instead (KAN-417). It allocates
 // no seq and dedups on nothing: a guard hand-substituted five times in one
 // run is five rows of evidence, never one replayed write, so every call
 // inserts a new row.
 //
-// RecordedAt is the caller's own timestamp, exactly as on RecordVerdict --
+// RecordedAt is the caller's own timestamp --
 // the CLI stamps time.Now() before the call, so the row carries the moment
 // the substitution actually happened.
 //
 // An unknown (projectKey, change) pair is ErrChangeNotFound, the same
-// sentinel RecordVerdict returns for the same shape of failure.
+// sentinel RecordDispatch returns for the same shape of failure.
 func (s *Store) RecordSubstitution(ctx context.Context, projectKey, change string, in records.Substitution) (records.Substitution, error) {
 	row := s.pool.QueryRow(ctx, `
 		WITH ins AS (
@@ -2822,7 +2632,7 @@ func (s *Store) RecordSubstitution(ctx context.Context, projectKey, change strin
 
 // ListSubstitutions reads a project's guard substitutions, newest first.
 // guard == "" means every guard; shape == "" means every topology. The two
-// filters compose independently, mirroring ListVerdicts' own pair.
+// filters compose independently.
 func (s *Store) ListSubstitutions(ctx context.Context, projectKey, guard, shape string) ([]records.Substitution, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.name, `+qualifiedSubstitutionColumns("gs")+`

@@ -16,9 +16,6 @@ import (
 type PolicyStore interface {
 	RolePairs(ctx context.Context) (map[string]store.RolePolicy, error)
 	ReplaceRolePairs(ctx context.Context, role string, base, optin []string) error
-	Grant(ctx context.Context, change string, roles []string) error
-	Revoke(ctx context.Context, change string, roles []string) error
-	Grants(ctx context.Context, change string) ([]string, error)
 }
 
 var _ PolicyStore = (*store.Store)(nil)
@@ -26,11 +23,6 @@ var _ PolicyStore = (*store.Store)(nil)
 type rolePairsDTO struct {
 	Base  []string `json:"base"`
 	Optin []string `json:"optin"`
-}
-
-type grantDTO struct {
-	Change string   `json:"change"`
-	Roles  []string `json:"roles"`
 }
 
 // tableRoles is the role ids of the roles table, nil when it is unwired or
@@ -50,14 +42,11 @@ func tableRoles(table []byte) map[string]bool {
 	return out
 }
 
-// policyError writes err's status: a malformed pair or grant 400, a
-// revoke of a grant never made 404, anything else mapStoreError's answer.
+// policyError writes err's status: a malformed pair 400, anything else mapStoreError's answer.
 func (h *policyHandler) policyError(w http.ResponseWriter, action string, err error) {
 	switch {
 	case errors.Is(err, store.ErrInvalidPair):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrGrantNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
 	default:
 		status, msg := mapStoreError(h.logger, action, err)
 		writeError(w, status, msg)
@@ -138,55 +127,4 @@ func (h *policyHandler) putRoles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.policy(w, r)
-}
-
-// grants serves GET /api/v1/policy/grants?change=<name>: the roles the
-// change holds a live grant for.
-func (h *policyHandler) grants(w http.ResponseWriter, r *http.Request) {
-	change := r.URL.Query().Get("change")
-	if change == "" {
-		writeError(w, http.StatusBadRequest, "grants need ?change=<name>")
-		return
-	}
-	roles, err := h.store.Grants(r.Context(), change)
-	if err != nil {
-		h.policyError(w, "read grants", err)
-		return
-	}
-	if roles == nil {
-		roles = []string{}
-	}
-	writeJSON(w, http.StatusOK, grantDTO{Change: change, Roles: roles})
-}
-
-// putGrant serves PUT /api/v1/policy/grants and DELETE /api/v1/policy/grants:
-// grant or revoke {change, roles}. A grant naming a role the roles table
-// lacks is 400.
-func (h *policyHandler) putGrant(w http.ResponseWriter, r *http.Request) {
-	var dto grantDTO
-	if err := decodeJSONBody(w, r, &dto); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if dto.Change == "" || len(dto.Roles) == 0 {
-		writeError(w, http.StatusBadRequest, "a grant names a change and at least one role")
-		return
-	}
-	if known := tableRoles(h.table); known != nil {
-		for _, role := range dto.Roles {
-			if !known[role] {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("role %q is not in the Allowed pairs table", role))
-				return
-			}
-		}
-	}
-	write, action := h.store.Grant, "grant"
-	if r.Method == http.MethodDelete {
-		write, action = h.store.Revoke, "revoke"
-	}
-	if err := write(r.Context(), dto.Change, dto.Roles); err != nil {
-		h.policyError(w, action, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct{}{})
 }

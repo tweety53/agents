@@ -169,8 +169,7 @@ Every role's allowed pairs live in flowd's store, seeded once by migration
 `0061_role_pairs.sql`; `skills/flow-contracts/model-policy.md`'s **Allowed pairs** section is
 canonical for what the tiers mean. `flow policy get` prints them (and caches them for when flowd is
 down), and flowd serves them on `GET /api/v1/policy`,
-`PUT /api/v1/policy/roles/{role}`, `POST /api/v1/policy/roles` (several roles in one edit) and
-`GET`/`PUT`/`DELETE /api/v1/policy/grants`.
+`PUT /api/v1/policy/roles/{role}` and `POST /api/v1/policy/roles` (several roles in one edit).
 
 flowd serves the current roles with their pairs on `GET /api/v1/roles` — the role ids, groups and
 `Does` lines embedded from `internal/modelpolicy/embedded/model-policy.md`, which

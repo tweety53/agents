@@ -20,8 +20,7 @@ import (
 // fakePolicy is an in-memory api.PolicyStore: it validates like the real
 // store and answers with whatever the test configured.
 type fakePolicy struct {
-	pairs  map[string]store.RolePolicy
-	grants map[string][]string
+	pairs map[string]store.RolePolicy
 }
 
 func (f *fakePolicy) RolePairs(_ context.Context) (map[string]store.RolePolicy, error) {
@@ -42,26 +41,6 @@ func (f *fakePolicy) ReplaceRolePairs(_ context.Context, role string, base, opti
 	}
 	f.pairs[role] = store.RolePolicy{Base: base, Optin: optin}
 	return nil
-}
-
-func (f *fakePolicy) Grant(_ context.Context, change string, roles []string) error {
-	if f.grants == nil {
-		f.grants = map[string][]string{}
-	}
-	f.grants[change] = append(f.grants[change], roles...)
-	return nil
-}
-
-func (f *fakePolicy) Revoke(_ context.Context, change string, roles []string) error {
-	if len(f.grants[change]) == 0 {
-		return store.ErrGrantNotFound
-	}
-	delete(f.grants, change)
-	return nil
-}
-
-func (f *fakePolicy) Grants(_ context.Context, change string) ([]string, error) {
-	return f.grants[change], nil
 }
 
 func newPolicyTestServer(t *testing.T, fe *fakePolicy) *httptest.Server {
@@ -212,38 +191,5 @@ func TestPolicyPutUnknownRole(t *testing.T) {
 	status, body := doJSON(t, http.MethodPut, ts.URL+"/api/v1/policy/roles/plannr", `{"base":["opus/flow-low"]}`)
 	if status != http.StatusBadRequest || !strings.Contains(body, "plannr") || fe.pairs["plannr"].Base != nil {
 		t.Fatalf("PUT unknown role = %d %s, want 400 naming it and no write", status, body)
-	}
-}
-
-// TestPolicyGrantEndpoints: grant, read back, revoke; a revoke of a grant
-// never made is 404, a grant naming no change or an unknown role 400.
-func TestPolicyGrantEndpoints(t *testing.T) {
-	t.Parallel()
-	fe := &fakePolicy{}
-	ts := newPolicyTestServer(t, fe)
-	g := ts.URL + "/api/v1/policy/grants"
-	if status, body := doJSON(t, http.MethodPut, g, `{"change":"kan-1","roles":["planner","plan-designer"]}`); status != http.StatusOK {
-		t.Fatalf("PUT grant = %d %s", status, body)
-	}
-	if status, body := doJSON(t, http.MethodGet, g+"?change=kan-1", ""); status != http.StatusOK || body != `{"change":"kan-1","roles":["planner","plan-designer"]}`+"\n" {
-		t.Fatalf("GET grants = %d %q", status, body)
-	}
-	if status, body := doJSON(t, http.MethodGet, g+"?change=kan-2", ""); status != http.StatusOK || !strings.Contains(body, `"roles":[]`) {
-		t.Fatalf("GET grants of kan-2 = %d %s, want an empty list", status, body)
-	}
-	if status, body := doJSON(t, http.MethodGet, g, ""); status != http.StatusBadRequest {
-		t.Fatalf("GET grants with no change = %d %s, want 400", status, body)
-	}
-	if status, body := doJSON(t, http.MethodDelete, g, `{"change":"kan-1","roles":["planner"]}`); status != http.StatusOK {
-		t.Fatalf("DELETE grant = %d %s", status, body)
-	}
-	if status, body := doJSON(t, http.MethodDelete, g, `{"change":"kan-1","roles":["planner"]}`); status != http.StatusNotFound {
-		t.Fatalf("DELETE grant twice = %d %s, want 404", status, body)
-	}
-	if status, body := doJSON(t, http.MethodPut, g, `{"change":"","roles":["planner"]}`); status != http.StatusBadRequest {
-		t.Fatalf("PUT grant with no change = %d %s, want 400", status, body)
-	}
-	if status, body := doJSON(t, http.MethodPut, g, `{"change":"kan-1","roles":["nobody"]}`); status != http.StatusBadRequest || !strings.Contains(body, "nobody") {
-		t.Fatalf("PUT grant unknown role = %d %s, want 400", status, body)
 	}
 }

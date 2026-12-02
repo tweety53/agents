@@ -446,9 +446,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/retime", withChangeProject(cs, logger, rh.retimeDispatchRow))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/findings", withChangeProject(cs, logger, rh.recordFinding))
 	mux.HandleFunc("PATCH /api/v1/records/{project}/{change}/findings/{ref}", withChangeProject(cs, logger, rh.setFindingStatus))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/verdicts", withChangeProject(cs, logger, rh.recordVerdict))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/verdicts/false-positive", withChangeProject(cs, logger, rh.flagVerdict))
-	mux.HandleFunc("GET /api/v1/verdicts/{project}", rh.listVerdicts)
 	mux.HandleFunc("POST /api/v1/incidents/{project}", rh.recordIncident)
 	mux.HandleFunc("GET /api/v1/incidents/{project}", rh.listIncidents)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/substitutions", withChangeProject(cs, logger, rh.recordSubstitution))
@@ -516,9 +513,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 		mux.HandleFunc("GET /api/v1/policy", eh.policy)
 		mux.HandleFunc("PUT /api/v1/policy/roles/{role}", eh.putRole)
 		mux.HandleFunc("POST /api/v1/policy/roles", eh.putRoles)
-		mux.HandleFunc("GET /api/v1/policy/grants", eh.grants)
-		mux.HandleFunc("PUT /api/v1/policy/grants", eh.putGrant)
-		mux.HandleFunc("DELETE /api/v1/policy/grants", eh.putGrant)
 		mux.HandleFunc("GET /api/v1/roles", eh.roles)
 	}
 	if so.spa != nil {

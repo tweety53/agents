@@ -36,8 +36,8 @@ A pair is a model and an agent type joined by `/`: `opus/flow-low` is `subagent_
 
 **flowd's store is canonical for which pairs a role may run on** (`flow policy get`, edited in the
 Agent roles view); the tables below name the roles. A dispatch names its role with a `Role: <role
-id>` line. **base** pairs are always admitted; **opt-in** pairs only on the operator's say-so for the
-dispatch, carried as `Operator pair: <role>` in the prompt. With flowd down `flow policy get` answers from its
+id>` line. **base** pairs are always admitted; **opt-in** pairs are listed for the operator to edit and are never a
+dispatch's candidates. With flowd down `flow policy get` answers from its
 cache, else the dispatch runs on the session's own pair. Each `###` heading is the stage a role runs
 in.
 

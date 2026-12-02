@@ -33,7 +33,7 @@ var ErrProjectNotFound = errors.New("store: project not found")
 var ErrInvalidGuardRun = errors.New("store: invalid guard run")
 
 // RecordGuardRun records one flow-guard invocation against projectKey.
-// Every call inserts a new row, as RecordVerdict does. A key the store does
+// Every call inserts a new row. A key the store does
 // not hold falls back to the project of the newest change whose worktrees map
 // names the run's worktree, a directory under it: a
 // guard run from a peer repository's worktree keys to that repository, which

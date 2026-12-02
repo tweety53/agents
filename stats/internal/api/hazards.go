@@ -17,7 +17,7 @@ var hazardApplies = map[string]bool{"all": true, "cross-repo": true, "single-rep
 
 // ApplyHazardRecord records one hazard against rw, refusing an empty name
 // or body, or an applies outside the closed vocabulary, before the store is
-// touched. See ApplyVerdictRecord for why it takes RecordStore.
+// touched. See ApplyIncidentRecord for why it takes RecordStore.
 func ApplyHazardRecord(ctx context.Context, rw RecordStore, projectKey string, in records.Hazard) (records.Hazard, error) {
 	if in.Name == "" || in.Body == "" {
 		return records.Hazard{}, fmt.Errorf("%w: name and body are required", ErrInvalidRecord)

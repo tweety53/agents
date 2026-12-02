@@ -9,7 +9,7 @@ A **pair** is a model plus an effort level. Each role has a list of pairs it may
 stats service and edited in the dashboard's **Agent roles** view. A pair is either:
 
 - **base** — always allowed; or
-- **opt-in** — allowed only once you say so for a given change.
+- **opt-in** — listed for you to edit; a dispatch never picks one.
 
 No pair is written into a prompt or a skill, so changing which model a role uses is one edit in one
 place.

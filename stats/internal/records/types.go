@@ -363,49 +363,10 @@ type ChangeSummary struct {
 	RecordedAt time.Time `json:"recordedAt"`
 }
 
-// Verdict is one recorded outcome a guard reached against one worktree, at
-// one point in time -- the record a guard leaves behind so that "this guard tripped here before" stops
-// being a fact only memory or chat holds.
-//
-// Change is the change name on the read side (joined from `changes`, the
-// way ListVerdicts and RunRecord report it) and is left empty on the write
-// side, where the URL already names the change.
-//
-// Verdict carries the guard's whole verdict line verbatim -- e.g.
-// "OUTSTANDING: <worktree> -- <breakdown>" -- rather than a structured
-// breakdown of its own, so the reason the guard gave survives exactly as an
-// operator saw it, without a second schema to keep in sync with the first.
-//
-// FlaggedAt is a pointer because a verdict starts unflagged: nil means "no
-// operator has said this was a false positive", not "flagged at the zero
-// time", and it is only ever set together with FalsePositiveReason.
-type Verdict struct {
-	ID                  int64      `json:"id"`
-	Change              string     `json:"change,omitempty"`
-	Guard               string     `json:"guard"`
-	Worktree            string     `json:"worktree"`
-	Verdict             string     `json:"verdict"`
-	RecordedAt          time.Time  `json:"recordedAt"`
-	FalsePositive       bool       `json:"falsePositive"`
-	FalsePositiveReason string     `json:"falsePositiveReason,omitempty"`
-	FlaggedAt           *time.Time `json:"flaggedAt,omitempty"`
-}
-
-// VerdictFlag is the payload a false-positive flag carries: an
-// operator's judgment that the most recent verdict a named guard reached
-// for a change was wrong, and why. It names no verdict id, deliberately --
-// see FlagVerdictFalsePositive's own doc comment for why "the latest one
-// for this change and guard" is the row it always means.
-type VerdictFlag struct {
-	Guard  string `json:"guard"`
-	Reason string `json:"reason"`
-}
-
 // Substitution is one recorded guard hand-substitution: a guard a run's
 // conductor could not run, the project topology it failed on, and the
-// substitution that was used in its place (KAN-417). Verdict is the record
-// a guard that RAN leaves behind; Substitution is the record for the guard
-// that never got that far -- the evidence that would justify and shape a
+// substitution that was used in its place (KAN-417). It is the record for the
+// guard that never got that far -- the evidence that would justify and shape a
 // cross-repo fix, which before this row lived only in the handoff prose.
 //
 // Shape is the pipeline's own topology vocabulary for a change --
@@ -414,11 +375,10 @@ type VerdictFlag struct {
 // at the store rather than free text: "three-repo" is a kind of cross-repo,
 // and Substitution is where the specifics belong.
 //
-// Change is the change name on the read side (joined from `changes`, the
-// way ListVerdicts reports it) and is left empty on the write side, where
+// Change is the change name on the read side (joined from `changes`) and is left empty on the write side, where
 // the URL already names the change.
 //
-// Every write inserts a new row, exactly as RecordVerdict does: a guard
+// Every write inserts a new row: a guard
 // hand-substituted five times in one run is five rows of evidence, never
 // one replayed write.
 type Substitution struct {

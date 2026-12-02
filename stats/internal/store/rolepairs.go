@@ -10,8 +10,7 @@ import (
 )
 
 // RolePolicy is one role's pairs (kan-1103, decision pairs-in-db): Base is
-// always admitted; Optin only on the operator's say-so for a dispatch, which
-// no guard checks. Each list keeps the order it was written in -- Base[0] is
+// always admitted; Optin is kept for the Agent roles view to edit. Each list keeps the order it was written in -- Base[0] is
 // the role's default.
 type RolePolicy struct {
 	Base  []string `json:"base"`
@@ -21,9 +20,6 @@ type RolePolicy struct {
 // ErrInvalidPair is returned by ReplaceRolePairs for a pair not shaped
 // <model>/<type>[@<effort>], an empty role, or a pair named twice in a tier.
 var ErrInvalidPair = errors.New("store: invalid pair")
-
-// ErrGrantNotFound is returned by Revoke when change holds no grant for role.
-var ErrGrantNotFound = errors.New("store: grant not found")
 
 // ValidPair reports whether p is shaped <model>/<type>[@<effort>] -- the
 // only check an edited pair gets (decision syntax-only-validation).
@@ -109,59 +105,4 @@ func (s *Store) ReplaceRolePairs(ctx context.Context, role string, base, optin [
 		}
 		return nil
 	})
-}
-
-// Grant records the operator's say-so that change's dispatches of each role
-// may run that role's opt-in pairs. Granting twice is a no-op.
-func (s *Store) Grant(ctx context.Context, change string, roles []string) error {
-	if change == "" || len(roles) == 0 {
-		return fmt.Errorf("%w: a grant needs a change and at least one role", ErrInvalidPair)
-	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		for _, role := range roles {
-			if role == "" {
-				return fmt.Errorf("%w: empty role", ErrInvalidPair)
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO policy_grants (change, role) VALUES ($1, $2) ON CONFLICT DO NOTHING`, change, role); err != nil {
-				return fmt.Errorf("store: grant %q %q: %w", change, role, err)
-			}
-		}
-		return nil
-	})
-}
-
-// Revoke removes change's grants for roles; every role must hold one, or
-// nothing is removed and the error wraps ErrGrantNotFound.
-func (s *Store) Revoke(ctx context.Context, change string, roles []string) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		for _, role := range roles {
-			tag, err := tx.Exec(ctx, `DELETE FROM policy_grants WHERE change = $1 AND role = $2`, change, role)
-			if err != nil {
-				return fmt.Errorf("store: revoke %q %q: %w", change, role, err)
-			}
-			if tag.RowsAffected() == 0 {
-				return fmt.Errorf("%w: change %q holds no grant for role %q", ErrGrantNotFound, change, role)
-			}
-		}
-		return nil
-	})
-}
-
-// Grants returns the roles change holds a live grant for, sorted; a change
-// recorded FINISHED holds none -- its grants lapse with it.
-func (s *Store) Grants(ctx context.Context, change string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT g.role FROM policy_grants g
-		WHERE g.change = $1
-		  AND NOT EXISTS (SELECT 1 FROM changes c WHERE c.name = g.change AND c.state = 'FINISHED')
-		ORDER BY g.role
-	`, change)
-	if err != nil {
-		return nil, fmt.Errorf("store: grants of %q: %w", change, err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("store: grants of %q: %w", change, err)
-	}
-	return out, nil
 }
