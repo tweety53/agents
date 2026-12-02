@@ -5,18 +5,21 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
+	"github.com/tweety53/agents/stats/internal/store"
 )
 
 // TestMigration0128ArchivesRetiredGuardRuns pins 0128: a guard_runs row of
 // every records.RetiredGuards name moves to archive_guard_runs, column for
-// column, and leaves guard_runs; a live guard's row stays where it is; a
-// second run moves nothing more. Seeding every RetiredGuards name makes the
+// column, and leaves guard_runs; a live guard's row stays where it is, and
+// so does a retired guard's row carrying a headless model call, whose spend
+// the role-costs view reads from guard_runs; a second run moves nothing more. Seeding every RetiredGuards name makes the
 // test fail when that list names a guard the migration's literal lacks.
 func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	t.Parallel()
-	_, pool := newRecordStore(t)
+	st, pool := newRecordStore(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -43,6 +46,9 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at, reasons, wait_ms, bootstrap_ms)
 		SELECT 'p', g, '/w', 1, 'fired', 7, now(), ARRAY['r'], 3, 5 FROM unnest($1::text[] || $2::text[]) AS g`,
 		records.RetiredGuards, live)
+	exec(`INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at,
+		headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms)
+		VALUES ('p', 'plan-triage', '/w', 0, 'clear', 9, now(), 'plan-triage', 'opus', 'low', 0.5, 8)`)
 	before := count(`SELECT count(*) FROM archive_guard_runs`)
 
 	sql, err := os.ReadFile("migrations/0128_drop_retired_guard_runs.sql")
@@ -52,8 +58,18 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 	exec(string(sql))
 	exec(string(sql))
 
-	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = ANY($1::text[])`, records.RetiredGuards); n != 0 {
-		t.Errorf("guard_runs still holds %d retired-guard rows", n)
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = ANY($1::text[]) AND headless_role IS NULL`, records.RetiredGuards); n != 0 {
+		t.Errorf("guard_runs still holds %d retired-guard rows without a headless call", n)
+	}
+	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = 'plan-triage' AND headless_role = 'plan-triage'`); n != 1 {
+		t.Errorf("guard_runs holds %d plan-triage rows with a headless call, want 1", n)
+	}
+	roles, err := st.RoleDispatches(ctx, store.Period{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roles) != 1 || roles[0].Key != "plan-triage" || roles[0].CostUSD == nil || *roles[0].CostUSD != 0.5 {
+		t.Errorf("RoleDispatches = %+v, want the plan-triage headless call at $0.50", roles)
 	}
 	if n := count(`SELECT count(*) FROM guard_runs WHERE guard = ANY($1::text[])`, live); n != len(live) {
 		t.Errorf("guard_runs holds %d live-guard rows, want %d", n, len(live))
