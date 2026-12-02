@@ -121,7 +121,7 @@ func visualCapture(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		listOut, err := git("-C", regMain, "worktree", "list", "--porcelain").CombinedOutput()
 		if err != nil {
-			core.Reason(env, "regression-worktree-unlisted")
+			core.Reason(env, "worktree-list-failed")
 			fmt.Fprintf(stderr, "visual-capture: cannot list the worktrees of regression checkout %s: %v\n%s", regMain, err, listOut)
 			return 2
 		}
