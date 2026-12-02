@@ -104,9 +104,9 @@ from the first round decided after it lands; a closed round is never re-decided.
 A worked `findings-0.jsonl`, one line per severity:
 
 ```jsonl
-{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"stats/internal/guard/plans/reviewdecide.go:88","reproducer":"scripts/flow-guard review-decide","note":"the diff of a second worktree overwrites the first's section, so a two-repository panel reads one repository"}
+{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"skills/flow/review-panel.md:40","reproducer":"none — read from the prose","note":"the diff line writes each worktree with `>`, so a second worktree overwrites the first's section and a two-repository panel reads one repository"}
 {"round":0,"slot":"failure-modes","dispatch-seq":39,"status":"open","severity":"Important","location":"stats/internal/guard/plans/reviewdecide.go:51","reproducer":"none — read from the code","note":"a decider call that times out leaves no pick file, so the dispatch records no pair"}
-{"round":0,"slot":"principles","dispatch-seq":40,"status":"open","severity":"Minor","location":"skills/flow/review-panel.md:30","reproducer":"none — prose","note":"the paragraph names the diff file but not the guard that writes it"}
+{"round":0,"slot":"principles","dispatch-seq":40,"status":"open","severity":"Minor","location":"skills/flow/review-panel.md:30","reproducer":"none — prose","note":"the paragraph names the diff file but not the exclude list it applies"}
 ```
 
 **Mutation.** Each round that runs it gives it one of the first three places. The parent creates its
