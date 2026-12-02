@@ -14,9 +14,9 @@ halves live in the one repo and are covered below.
 | flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
 | flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
 
-**This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `check-unfinished-work`, `check-guard-calls`, `check-finish-preflight`, `recover-guard-incident`, `resolve-base-branch`, `check-visual-trigger`, `visual-capture`, `visual-verdict`, `check-foreign-staged`, `refresh-main-checkout`, `break-and-prove`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
+**This repository is Go, with two bash files.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `check-unfinished-work`, `check-finish-preflight`, `resolve-base-branch`, `check-visual-trigger`, `visual-capture`, `visual-verdict`, `check-foreign-staged`, `refresh-main-checkout`, `break-and-prove`, and `prepare-workspace` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>` through `scripts/flow-guard`, the one bash bootstrap, which runs the binary built from this checkout; `setup.sh` is the only other bash file and stays bash.
 
-**Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change — `check_guard_calls_test.go` for `flow-guard check-guard-calls` — and `flow-guard check-guard-calls`'s rule C fails lint while it is missing.
+**Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change.
 
 ### artifact tree
 
@@ -56,14 +56,6 @@ protected daemon. Neither target is isolated by the
 `## workspace isolation` section below — that section covers apply worktrees, and this stack is a
 single, main-checkout-only fixture instead.
 
-**A live check against real data runs on a copy of the dev store**, never on the store itself:
-`scripts/flow-guard live-store-copy up <name> [<port>]` copies the dev `flow` database into
-`flow_<name>_live`, builds `flowd` and `flow` from the checkout it runs from and starts it on `<port>`
-(default 4175) against the copy, printing the `FLOW_ADDR`/`FLOW_RECORDS_ADDR` exports and a `PATH` led by the copy's directory, so its `flow` is the one run, that point a
-session at it and registers a scratch change named `<name>` in the copy — a STARTED state record and `.superpowers/sdd/<name>/` in that checkout — so `flow record -change <name>` writes there; `scripts/flow-guard live-store-copy down <name>` stops that daemon and drops only that copy.
-It refuses ports 4173 and 4174, and its Go file's leading comment (`stats/internal/guard/livestorecopy.go`) carries its exit codes. A design's `### Live check`
-names it rather than re-specifying the copy.
-
 **This is the stack `flow.visual-verify` (`skills/flow/visual-verify.md`) starts and stops.**
 That stage's step 5 probes a URL and, if nothing answers, "starts the stack from `## run`" — a
 project with more than one candidate stack has to say which one that means, so this paragraph is
@@ -76,12 +68,10 @@ forbids any agent action touching it at all.
 ## test
 
 ```bash
-scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...; }
-scripts/flow-guard unchanged . ':!docs/' ':!spectre/' ':!stats/web/' || { keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/ scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/ setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/) && cd stats && make -s web-dist && FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/'); }
-# inputs: stats/web/ stats/Makefile
-scripts/flow-guard unchanged stats/web/ stats/Makefile || { cd stats && make -s web-dist && cd web && npm test; }
-# inputs: mods/flow-task-list/
-scripts/flow-guard unchanged mods/flow-task-list/ || claude plugin test mods/flow-task-list
+cd stats && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...
+cd stats && make -s web-dist && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/')
+cd stats && make -s web-dist && cd web && npm test
+claude plugin test mods/flow-task-list
 ```
 
 The four suites run at once, so each Go suite runs on a third of the cores, rounded up —
@@ -89,12 +79,7 @@ The four suites run at once, so each Go suite runs on a third of the cores, roun
 threads and `-parallel` — beside the SPA's two worker threads (`stats/web/vite.config.ts`), so no
 suite starves another.
 
-Each suite runs only when the branch changed, since its merge-base on `origin/main`, a path it
-reads (`scripts/flow-guard unchanged`): a change to `docs/` or `spectre/` alone runs no suite, and one to
-`stats/web/` alone runs only the SPA's. A suite its guard skipped prints the guard's line in the
-`## Report`.
-
-**This list is the smoke set — the default run.** Both Go lines run under `-short`, and three kinds
+**This list is the smoke set — the default run.** Both Go lines run under `-short`, and two kinds
 of test run in it:
 
 - **every light test.** A test is heavy when its cost is 1 s or more — its own `Elapsed` plus that
@@ -105,35 +90,17 @@ of test run in it:
   line of the comment directly above its `func` and never calls `smoke.Heavy`;
   `git grep -n '^// smoke: core' -- stats ':!stats/internal/smoke'` lists the set with its reasons,
   and the static test of `stats/internal/smoke` fails a test carrying both the tag and the call.
-- **the heavy tests of what the branch touched.** `flow-guard smoke-keep` reads the diff
-  `flow-guard unchanged` reads and prints the paths `FLOW_SMOKE_KEEP` carries to `smoke.Heavy`: a
-  changed `_test.go` file, the test files paired by name with a changed Go source, and the kept
-  path of each `<path prefix>=<kept path>` argument a changed path falls under — the rows on the
-  two Go lines. A changed Go source that pairs with no test file keeps its package directory and is named on
-  stderr, at the top of its suite's block.
 
 **A core test is gathered by one rubric.** Keep a heavy test only when it is the cheapest
 success-path proof — through the registered command, the CLI's `run` or a real script — of
 something every run executes, of a gate whose failure is silent, or of an operation that rewrites
 or destroys; when no lighter test covers that path and `## lint` does not already run that guard
-over the real tree; and when no other core test already runs it for real. A heavy test that is the
-only reader of a repository input nearly every change touches is kept under the same rule, in
-place of a keep row on that input.
+over the real tree; and when no other core test already runs it for real.
 
 **The full suite is `scripts/flow-guard run-verify-list -full <worktree> test`**, the same list
-with every skip off: it exports `FLOW_VERIFY_FULL=1`, under which `flow-guard unchanged` answers
-"changed" without looking and `smoke.Heavy` skips nothing, skips no command on a green run and
-runs the visual `verify` row whole; under it both Go lines also run `-race`. It runs only when the operator asks for it, never unasked as
-part of a `/flow` run. A command it fails that the default list passed at the same HEAD prints
-`escaped the default list — it passed at <sha>` in its block: the fix tags the failing test core,
-or a cheaper sibling proving the same behaviour, by the rubric above.
-
-**Re-profiling is a Go line's `go test` command with `-json` added, piped into
-`scripts/flow-guard test-cost -min 1`**: every non-skipped top-level test's cost, heaviest
-first, read against the 1 s heavy mark and the 2 s ceiling — a test at 2 s or more is cut below it,
-or its doc comment records why its cost is the operation it proves. A marked test is skipped and so
-not printed; what prints is the core set plus whatever grew heavy — each new row meets the rubric
-and is tagged, or gains the `smoke.Heavy(t)` call.
+with `FLOW_VERIFY_FULL=1` exported, under which `smoke.Heavy` skips nothing and both Go lines also
+run `-race`, and the visual `verify` row runs whole. It runs only when the operator asks for it,
+never unasked as part of a `/flow` run.
 
 **`/flow-interactive` scopes these commands by hand**, and `smoke.Heavy` follows
 the scope: a command naming tests with `-run` runs every test it names whatever else it carries,
@@ -144,10 +111,6 @@ refuses to compile without it, so `make -s web-dist` (`stats/Makefile`) opens ev
 `## lint` that compiles `internal/web` or needs `stats/web/node_modules`: it runs `make web-build`,
 `npm ci && npm run build` in `stats/web`, only when the build is absent.
 
-Only the SPA and `flow-task-list` lines declare `# inputs:` (`skills/flow-contracts/core.md`): the Go
-tests read files across the whole repository — `stats/internal/guard`'s tests
-open `skills/`, `scripts/` and `setup.sh` through `../../../`, a subpackage's through one `../` more — so both always run.
-
 The `flow-task-list` line runs the mod's tests on the harness's own runner: `claude plugin test <dir>` runs every `*.test.ts` and `*.test.tsx` under `<dir>` in an environment like the one the mod's hooks run in and supplies the `claude-code/testing` module they import, which nothing else in this repository resolves.
 
 The first Go line is `go test` over `stats/internal/guard/` and its subpackages — every guard's tests, a new one
@@ -155,16 +118,13 @@ picked up with no edit here; the tests that exec a guard build `flow-guard` once
 into a temp `FLOW_GUARD_CACHE_DIR`, never the operator's cache. Each package's `TestMain` (`guardtest.Main`) fails the run when it leaves the
 repository's `git status` changed — a test or reproducer writing into the checkout. The second Go line excludes
 `internal/guard` and its subpackages, which the first runs, so each package runs once per verify. A new `check-*` guard lands with its Go test in the same change — plans declare it and
-review panels look for it, and `flow-guard check-guard-calls`'s rule C fails `## lint` while it is
-missing.
+review panels look for it.
 
 ## lint
 
 ```bash
 # concurrent
 printf 'stats/web/src/App.tsx\n' | scripts/flow-guard check-visual-trigger .
-# concurrent
-scripts/flow-guard check-guard-calls
 # concurrent
 cd stats && gofmt -l .
 # concurrent
@@ -184,7 +144,7 @@ hand like a guard-script one.
 **Every guard in the list is currently expected to exit 0.**
 
 **Every line is `# concurrent`:** the guards and `gofmt -l` only read, `scripts/flow-guard` installs
-its build by a rename, and `make -s web-dist` builds under a lock in the git dir — so the six run at
+its build by a rename, and `make -s web-dist` builds under a lock in the git dir — so the four run at
 once. `cd stats && gofmt -w .` is never added here as a `# concurrent` line.
 
 ## stop

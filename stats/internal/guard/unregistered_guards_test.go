@@ -13,7 +13,6 @@ import (
 // its one caller, and the tests reach it through runGuard by its former name.
 var inProcessGuards = map[string]core.Func{
 	"check-main-checkout-drift": integrate.CheckMainCheckoutDrift, // integrate-change prepare
-	"end-stale-dispatch-rows":   EndStaleDispatchRows,             // await-rows
 }
 
 func TestInProcessGuardsAreUnregistered(t *testing.T) {
@@ -25,12 +24,16 @@ func TestInProcessGuardsAreUnregistered(t *testing.T) {
 	}
 }
 
-// TestNoLongerRunGuardsAreHidden: the dispatch-row sweeps (in process only) and capture-workers
-// (folded into the visual-verify bundle) record no run any more, so their past guard_runs rows are
-// hidden from guard health and prune-candidates' never-fired.
+// TestNoLongerRunGuardsAreHidden: the dispatch-row sweeps, capture-workers and the deleted guards
+// record no run any more, so their past guard_runs rows are hidden from guard health.
 func TestNoLongerRunGuardsAreHidden(t *testing.T) {
 	t.Parallel()
-	for _, n := range []string{"sweep-dispatch-rows", "end-stale-dispatch-rows", "capture-workers"} {
+	for _, n := range []string{"sweep-dispatch-rows", "end-stale-dispatch-rows", "capture-workers",
+		"await-detached", "await-rows", "check-guard-calls", "live-store-copy", "prune-candidates",
+		"recover-guard-incident", "run-detached", "run-reproducer", "smoke-keep", "test-cost", "unchanged"} {
+		if _, ok := Registry[n]; ok {
+			t.Errorf("%s is a guard.Registry key", n)
+		}
 		if !slices.Contains(records.RetiredGuards, n) {
 			t.Errorf("%s is not in records.RetiredGuards", n)
 		}

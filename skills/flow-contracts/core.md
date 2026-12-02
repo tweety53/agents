@@ -179,7 +179,7 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## run` | How to start the stack and each service locally. |
 | `## stop` | Optional. Fenced commands, run in order from the worktree, that stop the stack before the implement phase starts it. Absent: nothing is stopped. |
 | `## credentials` | Local-development sign-in credentials only, and what seeds them. |
-| `## test` | The test list (smoke by default). `flow-guard run-verify-list -full <worktree> test` exports `FLOW_VERIFY_FULL=1`: the full suite, run only when the operator asks. `# inputs:` annotates the command below. |
+| `## test` | The test list (smoke by default). `flow-guard run-verify-list -full <worktree> test` exports `FLOW_VERIFY_FULL=1`: the full suite, run only when the operator asks. |
 | `## worktree setup` | Optional. Fenced commands run once per new worktree, from its root, before anything else touches it. |
 | `## lint` | The lint commands, auto-fix first, run in order; consecutive commands under `# concurrent` run at once and must rewrite nothing another reads. |
 | `## standards` | The files the principles reviewer receives (`project-configuration-standards.md`). Absent: none. |

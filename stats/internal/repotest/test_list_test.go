@@ -25,48 +25,25 @@ func TestTestListRunsTheGuardPackageOnce(t *testing.T) {
 
 // TestTestListRunsTheModTests pins the kan-1104 self-review's F12: the
 // `flow-task-list` mod's tests run in the `## test` list, on the harness's own
-// runner, as a line of their own declaring the mod's directory as its inputs.
+// runner, as a line of their own.
 func TestTestListRunsTheModTests(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), ".flow/project.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, ok := strings.Cut(string(b), "\n## test\n")
-	if !ok {
-		t.Fatal(".flow/project.md has no ## test section")
-	}
-	section, _, _ = strings.Cut(section, "\n```\n")
-	want := "# inputs: mods/flow-task-list/\n" +
-		"scripts/flow-guard unchanged mods/flow-task-list/ || claude plugin test mods/flow-task-list\n"
-	if !strings.Contains(section+"\n", want) {
-		t.Errorf("## test fence lacks the flow-task-list suite:\n%s", want)
+	if line := testListCommands(t)["flow-task-list"]; line != "claude plugin test mods/flow-task-list" {
+		t.Errorf("## test flow-task-list line is %q, want %q", line, "claude plugin test mods/flow-task-list")
 	}
 }
 
-// TestTestListRunsTheSmokeSet pins smoke-is-short-on-the-existing-lines and
-// keep-rows-are-arguments-on-the-line: both Go lines of `## test` run under
-// -short with the keep list flow-guard smoke-keep prints, and the SPA and mod
-// lines carry neither.
+// TestTestListRunsTheSmokeSet pins smoke-is-short-on-the-existing-lines: both
+// Go lines of `## test` run under -short, and the SPA and mod lines do not.
 func TestTestListRunsTheSmokeSet(t *testing.T) {
 	suites := testListCommands(t)
-	keep := "keep=$(scripts/flow-guard smoke-keep stats/go.mod=stats/ stats/go.sum=stats/" +
-		" scripts/=stats/internal/repotest/ scripts/=stats/internal/setuptest/" +
-		" setup.sh=stats/internal/setuptest/ stats/cmd/flow/setup=stats/internal/setuptest/"
-	ordered := []string{keep, ") && cd stats && ", `FLOW_SMOKE_KEEP="$keep" GOMAXPROCS=`, " ${FLOW_VERIFY_FULL:+-race} -short -count=1 "}
 	for _, name := range []string{"guard-tests", "stats-go"} {
-		line, at := suites[name], 0
-		for _, part := range ordered {
-			i := strings.Index(line[at:], part)
-			if i < 0 {
-				t.Errorf("## test %s line %q lacks %q after offset %d", name, line, part, at)
-				break
-			}
-			at += i + len(part)
+		if line := suites[name]; !strings.Contains(line, " -short -count=1 ") {
+			t.Errorf("## test %s line %q does not run -short", name, line)
 		}
 	}
 	for _, name := range []string{"stats-spa", "flow-task-list"} {
-		if line := suites[name]; line == "" || strings.Contains(line, "smoke-keep") || strings.Contains(line, "-short") {
-			t.Errorf("## test %s line %q is missing or carries smoke-keep or -short", name, line)
+		if line := suites[name]; line == "" || strings.Contains(line, "-short") {
+			t.Errorf("## test %s line %q is missing or carries -short", name, line)
 		}
 	}
 }
@@ -102,7 +79,7 @@ func testListCommands(t *testing.T) map[string]string {
 	}
 	section, _, _ = strings.Cut(section, "\n```\n")
 	marks := []struct{ name, mark string }{
-		{"guard-tests", "./internal/guard/...;"},
+		{"guard-tests", " ./internal/guard/..."},
 		{"stats-go", "$(go list ./..."},
 		{"stats-spa", "npm test"},
 		{"flow-task-list", "claude plugin test"},

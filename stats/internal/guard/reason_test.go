@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/visual"
 )
 
 // TestReasonKeepsDistinctIDsInFirstSeenOrder pins Reason's contract: distinct
@@ -41,22 +40,4 @@ func TestReasonKeepsDistinctIDsInFirstSeenOrder(t *testing.T) {
 		t.Errorf("IDs() after mutating the returned slice = %q, want %q", again, want)
 	}
 	core.Reason(core.Env{}, "x")
-}
-
-// TestProbeRecordsNoReasonIntoTheCaller: run-verify-list's unchanged probe
-// answers "do not skip" with a non-zero exit, which is not run-verify-list's
-// refusal, so the parent run's collector stays empty.
-func TestProbeRecordsNoReasonIntoTheCaller(t *testing.T) {
-	t.Parallel()
-	r := &core.Reasons{}
-	env := core.Env{Getenv: func(k string) string {
-		if k == "FLOW_VERIFY_FULL" {
-			return "1"
-		}
-		return ""
-	}, Reasons: r}
-	visual.GuardSkip(env, t.TempDir(), "flow-guard unchanged a/ || go test -count=1 ./...")
-	if ids := r.IDs(); len(ids) != 0 {
-		t.Fatalf("probe recorded %v into the parent run's reasons", ids)
-	}
 }

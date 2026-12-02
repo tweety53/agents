@@ -72,7 +72,7 @@ from, builds on the first call for a hash into
 `${XDG_CACHE_HOME:-$HOME/.cache}/flow-guard/<hash>/flow-guard`
 (`FLOW_GUARD_CACHE_DIR` overrides the directory), and execs the cached binary
 after that. Nothing is installed. With no `go` to build it, or a failed build,
-the shim exits that guard's own cannot-answer code — 4 for `run-reproducer`,
+the shim exits that guard's own cannot-answer code — 4 for `break-and-prove`,
 2 for the others — and names the cause.
 
 Every guard `flow-guard` dispatches is also recorded in flowd's `guard_runs`
@@ -195,7 +195,7 @@ that migration were never stored. The stats SPA's
 ordered by their latest stage run) spent wall-clock time, from rows already recorded: ended
 `stage_runs` by stage key, ended `dispatches` by role and by `dispatch_class(role)`, `guard_runs` by
 guard (claimed by worktree as the per-run page claims them) — a run's work, `duration_ms` less
-`wait_ms` (the time it spent on a heavy slot or blocked in `await-rows`, migration
+`wait_ms` (the time it spent on a heavy slot, migration
 `0112_guard_run_wait.sql`), the wait ranked apart under `guard-wait` and the `scripts/flow-guard`
 bootstrap before the run (`bootstrap_ms`, `0113_guard_run_bootstrap.sql`, from the
 `$EPOCHREALTIME` stamp it exports as `FLOW_GUARD_START`) under `guard-bootstrap` —, `hook_runs` by

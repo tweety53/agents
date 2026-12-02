@@ -62,12 +62,9 @@ The parent shows the `## Report` as this stage's output:
 ```
 
 **A command that can outrun the shell tool's 10-minute limit** is started with
-`flow-guard run-detached <state-dir> -- <command>`, `<state-dir>` a fresh directory under
-`<abs-worktree>/.superpowers/sdd/run/`, and waited on by `flow-guard await-detached <state-dir>`,
-re-issued back to back on `RUNNING` until `EXITED <code>` or `LOST` (exit 1, a `defect` unless the
-log shows an `environment` cause). Never a `kill -0`, `pgrep` or `sleep` loop, never
-`run_in_background`, never a re-launch of a running state-dir, and never a suite split into
-hand-chosen chunks.
+`run_in_background: true` and waited on through the harness's completion notification. Never a
+`kill -0`, `pgrep` or `sleep` loop, never a re-launch of a running command, and never a suite split
+into hand-chosen chunks.
 
 **Only the operator starts the full suite.** It is `flow-guard run-verify-list -full <worktree>
 test`, refused unless `FLOW_OPERATOR_FULL_SUITE=1` is in its environment — set by the operator,
@@ -77,17 +74,17 @@ lacks the variable hands the operator `FLOW_OPERATOR_FULL_SUITE=1 flow-guard run
 <worktree> test` and goes on with the default list. Every other run is targeted plus smoke
 (`~/.claude/rules/global.md`).
 
-**A failing command.** `run-verify-list` re-runs a failing `test` command once and marks it
-`flaky`, `defect` or `undecided` in its `VERDICT:` block; an `undecided` one is triaged by one
+**A failing command.** `run-verify-list` runs each `test` command once and marks a failing one
+`defect` or `undecided` in its `VERDICT:` block; an `undecided` one is triaged by one
 `general` agent (**The parent runs the test list**, `skills/flow/implement.md`), which answers
-`defect` or `environment`. These are never environmental, whatever the re-run exits,
+`defect` or `environment`. These are never environmental
 and take **The fix loop** — or, in a test of the flow tooling, stop the run `BLOCKED`:
 
 - output carrying `WARNING: DATA RACE` or `race detected during execution of test` (marked
   `data race — never environmental`);
 - a failure the run traced to nondeterminism in code or a test;
-- a second non-zero exit of the same command — after the whole list has run, the first run's
-  `result files:` and `full output:` paths on the fixer's `FIX INPUT:` line;
+- a non-zero exit of a command — after the whole list has run, its `full output:` path on the
+  fixer's `FIX INPUT:` line;
 - a failing test this change did not introduce, unless its guard proves it pre-existing and
   unrelated (**the sweep**, `skills/flow-contracts/known-bugs.md`).
 

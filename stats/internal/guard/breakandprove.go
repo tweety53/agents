@@ -55,8 +55,7 @@ import (
 //
 // THE TEST COMMAND IS AN ARGV VECTOR, NEVER A STRING THROUGH A SHELL, and
 // it runs from the repository root with its arguments passed verbatim —
-// give it paths relative to that root, the same way flow-guard run-reproducer
-// passes its reproducer argv through untouched. A restored-run failure names
+// give it paths relative to that root. A restored-run failure names
 // that root, since a command written for a subdirectory fails both legs there
 // (kan-1124 self-review, F1).
 //
@@ -65,8 +64,8 @@ import (
 // (the snapshot restore needs no git), while a `--patch` target must not
 // (git apply is repository-bound).
 //
-// Exit codes (the same philosophy as flow-guard run-reproducer: the code reports this script's own mechanics and the
-// proof's legs, never a richer verdict):
+// Exit codes (the code reports this script's own mechanics and the proof's
+// legs, never a richer verdict):
 //   0  proof held — the mutation was applied, run 1 exited non-zero, the
 //      file was restored byte-exact, and run 2 exited zero. Both runs'
 //      output is printed above the verdict in labeled blocks.

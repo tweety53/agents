@@ -13,7 +13,7 @@ superpowers:verification-before-completion before claiming done. **Never** invok
 | 1 | `flow-guard implement-change prepare` (**1. Load context and validate the plan**) | `NEXT: execute` → 2; `NEXT: review-panel` → `skills/flow/review-panel.md`; `STOP:` → its handoff |
 | 2 | Resume and record the worktrees, resolve `## apps` (**2. Isolate the workspace**) | 3 |
 | 3 | Follow **The fix loop** (`verify.md`) on a fix run, `visual-verify.md` on a `ui paths` match (**3. Fixing**) | 4 |
-| 4 | Launch the next group's implementer, wait with `await-rows` (**4. Execute (SDD + TDD)**) | 5 |
+| 4 | Launch the next group's implementer, wait for its completion notification (**4. Execute (SDD + TDD)**) | 5 |
 | 5 | Close the returned group with `flow-guard close-task` (**A group boundary**) | groups left → 4; else 6 |
 | 6 | Push every worktree, `flow stage end` (**Push at the stage boundary**) | `skills/flow/review-panel.md` |
 
@@ -52,7 +52,7 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
 a pair that role's **Allowed pairs** (**Model and effort**, `skills/flow-contracts/model-policy.md`)
 admit: picked by `flow-guard pair-judge <role> <digest-file>`. **Everything else is the parent's own Bash and Read work, never
-delegated** — every `flow-guard check-*`, `flow-guard run-reproducer`, `flow-guard
+delegated** — every `flow-guard check-*`, `flow-guard
 prepare-workspace`, `## lint`, `## test`, `flow record` and `flow stage` call, worktree add and
 remove, report read and diff walk. A call that names no row above is not made. **No row is ever a
 fork**: every dispatch is a fresh agent whose prompt carries paths, never the parent's context;
@@ -79,7 +79,7 @@ re-commit**: when `flow-guard close-task` exits 1 on a group whose implementer s
 minutes ago, begin
 `flow record dispatch begin -C <worktree> -key task-<n>-implementer-resume-<k> -role implementer -agent-id <its agent id> -model <its model> -effort <its effort>`,
 send the `SendMessage` — first line `Key: task-<n>-implementer-resume-<k>` at column 0, then the
-guard's lines as `FIX INPUT:` — and wait with `await-rows`. A second exit 1, or an older
+guard's lines as `FIX INPUT:` — and wait for its completion notification. A second exit 1, or an older
 implementer, goes to the fresh re-commit fixer.
 
 **NO DELEGATION.** Every leaf reads the NO DELEGATION paragraph of `skills/flow/worker-brief.md`,
@@ -87,7 +87,7 @@ and the `flow-<effort>` agents (`agents/flow-low.md`, `agents/flow-medium.md`,
 `agents/flow-high.md`, each carrying `effort:` and no `model:`) carry a `tools:` allowlist without
 `Agent`, so nothing exists below these rows.
 
-**The return.** Once `await-rows` reports a key `ENDED`, read its verdict from its final message.
+**The return.** Once the harness notifies that an agent finished, read its verdict from its final message.
 **A dispatch whose agent dies is ended `aborted` by the hook, reported, and not retried**: print
 `/flow <name>` — a re-run resumes from the checkboxes, the record's worktrees and the stored
 findings.
@@ -243,10 +243,10 @@ full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/wor
 
 ### A group boundary
 
-**One `ENDED`, one Bash call and one launch message**, in order:
+**One completion, one Bash call and one launch message**, in order:
 
-1. The returned group's implementer commits, writes its report and ends; `await-rows` reports it
-   `ENDED` and the parent reads its summary head.
+1. The returned group's implementer commits, writes its report and ends; the harness notifies
+   its completion and the parent reads its summary head.
 2. One Bash call closes the group:
 
    ```bash
@@ -258,8 +258,8 @@ full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/wor
    it finds (`flow tasks tick`), never pushes, stashes, reverts or resets. **Exit 1** is a
    re-commit, nothing ticked — **The immediate re-commit**, else the re-commit fixer — then it
    re-runs. **Exit 2 stops the run** — a re-commit cannot repair an inability.
-3. The next message launches the next group with `run_in_background: true` and waits with
-   `await-rows`.
+3. The next message launches the next group with `run_in_background: true` and waits for its
+   completion notification.
 
 **A pivot reconciles the three artifacts together.** A reality discovered mid-run that redesigns
 remaining tasks stops the task before the colliding code is written; the redesign is resolved per
@@ -273,9 +273,8 @@ round after pass 1 dispatched, on a red branch.
 **Turn discipline.** Independent calls share one Bash call and independent launches one message;
 `flow stage begin` rides a stage's first command and `flow stage end` its last. **A wait on
 children is one bounded call, never the end of the turn**: every child goes out with
-`run_in_background: true`, and the parent waits with `flow-guard await-rows <abs-worktree> <key>
-[<key>…]` (`-any` to act on one at a time), re-issued on `WAITING` — never a `sleep` or `until`
-loop. Once a key is `ENDED`, one `test -s` settles its report; a child still running after its
+`run_in_background: true`, and the parent waits for the harness's completion notification —
+never a `sleep` or `until` loop. Once a child has finished, one `test -s` settles its report; a child still running after its
 report exists is stopped with `TaskStop`, its row ended by hand. A finished phase is never a stop.
 
 **Read discipline**, cited from `skills/flow/review-panel.md` and `skills/flow/verify.md`:

@@ -70,9 +70,8 @@ spectre tree, or a contract file, is reading markdown.
 
 The files each phase loads, in load order, and the condition under which each is loaded. Every
 row indexes the load directive in the file named under **Loaded by**; that directive is canonical.
-`TestPhaseLoadTableMatchesTheTree` (`stats/internal/guard/load_table_test.go`) fails when a file
-named here does not exist or a conditional load set (`stats/internal/guard/loadsets.go`) lists a
-file this table omits.
+`TestPhaseLoadTableMatchesTheTree` (`stats/internal/guard/core/load_table_test.go`) fails when a file
+named here does not exist.
 
 | Phase | File | Condition | Loaded by |
 |---|---|---|---|

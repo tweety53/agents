@@ -18,8 +18,7 @@ var (
 
 // AgentTranscript is an agent transcript's last user prompt carrying a `Key:` line, else its first
 // user prompt, and its last assistant text -- a SubagentHandback call's message included. The
-// dispatch-tracker hook ends a row from it, and end-stale-dispatch-rows reads a killed agent's
-// report from it.
+// dispatch-tracker hook ends a row from it.
 func AgentTranscript(path string) (prompt, final string, err error) {
 	f, err := os.Open(path)
 	if err != nil {

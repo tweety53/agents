@@ -12,7 +12,7 @@
 // Exit 2 on a missing or unregistered guard name: a usage error, never read
 // as a guard's answer. Past the name, a failure of this command is the named
 // guard's own cannot-answer code (guard.CannotAnswer) -- not a flat 2, which
-// run-reproducer's contract reads as "refused".
+// break-and-prove's contract reads as "refused".
 package main
 
 import (

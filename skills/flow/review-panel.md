@@ -15,7 +15,7 @@ flow stage begin -command '/flow' -stage flow.review <name>
 | Step | Action | Next |
 |---|---|---|
 | 1 | Check for an operator-named id, write the diff and its groups (`write-panel-diff`, `diff-groups`), resolve the placeholders (**The panel**) | 2 |
-| 2 | Build each slot's brief (`build-slot-prompt`), launch the round's dispatches, run the test list beside pass 1, `await-rows` (**One dispatch per slot**) | 3 |
+| 2 | Build each slot's brief (`build-slot-prompt`), launch the round's dispatches, run the test list beside pass 1, wait for their completion notifications (**One dispatch per slot**) | 3 |
 | 3 | Read the round through `merge-panel-findings` (**The findings merger**) | 4 |
 | 4 | Record every finding and confirm every report (**Recording findings, and the record's format**) | a Critical or Important, or a test-list `defect` → 5; only Minors → the `minor-fix` dispatch, then 6; none → 6 |
 | 5 | The fix round (**Panel re-runs**, `skills/flow/review-panel-fix-round.md`) | its re-run round → 2 |
@@ -132,7 +132,7 @@ never dispatched once per worktree: one pass reads every worktree's section, so 
 
 **Pass 1 runs beside the test list.** The message that launches pass 1's dispatches is followed, in the
 same turn, by the parent's test-list run (**The parent runs the test list**, `skills/flow/implement.md`),
-then by `await-rows` on them. Both read the committed HEAD and neither writes the tree: a slot
+then by the wait for their completion notifications. Both read the committed HEAD and neither writes the tree: a slot
 writes under `<abs-worktree>/.superpowers/sdd/` and its reproducers under `mktemp -d`, and the list
 writes its green files into the git directory. Three orders stay:
 
@@ -200,7 +200,7 @@ flow record dispatch end -change <name> -key panel-<round>-<slot> \
 
 **A round whose roster holds `mutation` gives it one of the first three slots**; nothing waits for it to end.
 
-**At most three reviewers run at once** — across every round in flight, `/flow`'s panel passes, re-runs and `mutation` dispatch and `/flow-interactive`'s **4b. Review** over all requests under review: the first three dispatches launch in one message, and each further one launches as a running reviewer's key ends, waited for with `flow-guard await-rows … -any` on the running keys (the turn discipline of **4. Execute
+**At most three reviewers run at once** — across every round in flight, `/flow`'s panel passes, re-runs and `mutation` dispatch and `/flow-interactive`'s **4b. Review** over all requests under review: the first three dispatches launch in one message, and each further one launches as a running reviewer finishes, waited for through the harness's completion notification (the turn discipline of **4. Execute
 (SDD + TDD)**, `skills/flow/implement.md`).
 A parent-recorded `end` — any harness but claude-code, whose daemon reads no agent transcript — passes its own slot's report-file modification time as `-ended-at`.
 

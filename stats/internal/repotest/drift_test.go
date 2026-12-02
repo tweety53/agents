@@ -145,11 +145,6 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 // registryKey is a guard's registration: `Registry["<name>"] = `.
 var registryKey = regexp.MustCompile(`Registry\["([a-z0-9-]+)"\] = `)
 
-// operatorGuards are registered guards only the operator runs, by hand.
-var operatorGuards = map[string]string{
-	"recover-guard-incident": "the operator's recovery from a stuck guard revert; no flow step runs it",
-}
-
 // TestEveryRegisteredGuardIsInvoked: every guard.Registry key is run from somewhere — a
 // `flow-guard <name>` call in a skill, rule, hook, mod, script or project file, or its name as a
 // string literal in another Go file — so a guard nothing calls is retired rather than kept.
@@ -174,9 +169,6 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 		t.Fatal("no guard.Registry key found: the scan is broken")
 	}
 	for name, home := range registered {
-		if _, ok := operatorGuards[name]; ok {
-			continue
-		}
 		if regexp.MustCompile(`flow-guard ` + regexp.QuoteMeta(name) + `(?:[^a-z0-9-]|$)`).MatchString(text.String()) {
 			continue
 		}

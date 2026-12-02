@@ -269,7 +269,7 @@ func TestFlowGuardBootstrap(t *testing.T) {
 	})
 	t.Run("case 14: ./flow-guard run from scripts/ answers every real guard from the cache", func(t *testing.T) {
 		for _, name := range []string{"check-finish-preflight",
-			"close-task", "run-reproducer"} {
+			"close-task", "break-and-prove"} {
 			r := runBootstrap(t, filepath.Join(realTree, "scripts"), withPath(realEnv, noGoPath), "./flow-guard", name)
 			out := r.out()
 			if !(strings.HasPrefix(out, name+": ") || strings.HasPrefix(out, "usage:")) || strings.Contains(out, "cannot build flow-guard") {
@@ -344,8 +344,8 @@ func TestFlowGuardBootstrap(t *testing.T) {
 	t.Run("case 6: no go and no cached binary exits the cannot-answer code naming the missing go", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v6")
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(t.TempDir()), noGoPath), filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
-		if r.rc != 4 || !strings.HasPrefix(r.out(), "run-reproducer: cannot build flow-guard from ") || !strings.HasSuffix(r.out(), "no go on PATH") {
+		r := runBootstrap(t, fix, withPath(bootstrapEnv(t.TempDir()), noGoPath), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
+		if r.rc != 4 || !strings.HasPrefix(r.out(), "break-and-prove: cannot build flow-guard from ") || !strings.HasSuffix(r.out(), "no go on PATH") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
@@ -354,16 +354,16 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		fix := newBootstrapFixture(t, "v7")
 		writeFile(t, filepath.Join(fix, "stats/cmd/flow-guard/main.go"), "package main\n\nfunc main() { undefined() }\n", 0o644)
 		cache := t.TempDir()
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), path), filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
+		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), path), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
 		if r.rc != 4 || r.stdout != "" || !strings.Contains(r.stderr, "undefined") ||
-			!strings.Contains(r.stderr, "run-reproducer: could not build flow-guard from") || len(cachedBinaries(t, cache)) != 0 {
+			!strings.Contains(r.stderr, "break-and-prove: could not build flow-guard from") || len(cachedBinaries(t, cache)) != 0 {
 			t.Fatalf("rc=%d stdout=%q stderr=%s cached=%v", r.rc, r.stdout, r.stderr, cachedBinaries(t, cache))
 		}
 	})
 	t.Run("case 8: with no FLOW_GUARD_CACHE_DIR, XDG_CACHE_HOME or HOME the bootstrap exits the cannot-answer code", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v8")
-		r := runBootstrap(t, fix, []string{"PATH=" + path}, filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
+		r := runBootstrap(t, fix, []string{"PATH=" + path}, filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
 		if r.rc != 4 || !strings.Contains(r.out(), "no cache location") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
@@ -383,7 +383,7 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(fix, "stats")); err != nil {
 			t.Fatal(err)
 		}
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(t.TempDir()), path), filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
+		r := runBootstrap(t, fix, withPath(bootstrapEnv(t.TempDir()), path), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
 		if r.rc != 4 || !strings.Contains(r.out(), "no stats/ source tree") {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
@@ -393,7 +393,7 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		fix := newBootstrapFixture(t, "v11")
 		goPath := fakeGoPath(t, path, fmt.Sprintf("printf '// edited mid-build\\n' >> '%s'\n", filepath.Join(fix, "stats/cmd/flow-guard/main.go"))+fakeGoBuild)
 		cache := t.TempDir()
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
+		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
 		if r.rc != 4 || !strings.Contains(r.out(), "changed during its build") || len(cachedBinaries(t, cache)) != 0 {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
@@ -481,11 +481,11 @@ func TestFlowGuardBootstrap(t *testing.T) {
 		fix := newBootstrapFixture(t, "v13")
 		goPath := fakeGoPath(t, path, "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && ln -s /usr/bin/true \"$2\" && chmod 555 \"$(dirname \"$2\")\"; shift; done\n")
 		cache := t.TempDir()
-		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "run-reproducer")
+		r := runBootstrap(t, fix, withPath(bootstrapEnv(cache), goPath), filepath.Join(fix, "scripts", "flow-guard"), "break-and-prove")
 		for _, k := range cacheKeys(t, cache) {
 			_ = os.Chmod(filepath.Join(cache, k), 0o755)
 		}
-		if r.rc != 4 || !strings.Contains(r.out(), "run-reproducer: could not install flow-guard into") || len(cachedBinaries(t, cache)) != 0 {
+		if r.rc != 4 || !strings.Contains(r.out(), "break-and-prove: could not install flow-guard into") || len(cachedBinaries(t, cache)) != 0 {
 			t.Fatalf("rc=%d out=%s", r.rc, r.out())
 		}
 	})
@@ -528,7 +528,7 @@ func TestFlowGuardBootstrapRepoRootAndCodes(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		code int
-	}{{"run-reproducer", 4}, {"check-guard-calls", 2}} {
+	}{{"break-and-prove", 4}, {"check-fix-revert", 2}} {
 		t.Run(c.name+" cannot answer with no go and nothing cached", func(t *testing.T) {
 			fresh := newBootstrapFixture(t, "codes")
 			r := runBootstrap(t, fresh, withPath(bootstrapEnv(t.TempDir()), noGoPath), filepath.Join(fresh, "scripts", "flow-guard"), c.name)

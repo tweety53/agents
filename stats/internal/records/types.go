@@ -535,8 +535,7 @@ type SuiteRun struct {
 }
 
 // SuiteRunTest is one top-level test's cost within a suite run: its own
-// elapsed time plus that of every descendant that paused for t.Parallel,
-// by `flow-guard test-cost`'s rule.
+// elapsed time plus that of every descendant that paused for t.Parallel.
 type SuiteRunTest struct {
 	Package string `json:"package"`
 	Test    string `json:"test"`
@@ -762,10 +761,12 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // process only and so recording no run: their past runs stay in guard_runs, and the
 // guard-health view leaves them out at read time, as it does a helper.
 var RetiredGuards = []string{
-	"affected-specs", "capture-workers", "check-gated-verdicts", "check-open-requests",
-	"compose-mockup-frames", "draft-departures", "end-dispatch-row", "end-stale-dispatch-rows",
-	"measure-visual-properties", "parallel-groups", "rebuild-full-app-suite-zip", "recapture",
-	"resolve-visual-screenshots", "sweep-dispatch-rows", "visual-verify-pass",
+	"affected-specs", "await-detached", "await-rows", "capture-workers", "check-gated-verdicts",
+	"check-guard-calls", "check-open-requests", "compose-mockup-frames", "draft-departures",
+	"end-dispatch-row", "end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties",
+	"parallel-groups", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",
+	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
+	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
@@ -776,30 +777,21 @@ var RetiredGuards = []string{
 // where importing guard into flowd would pull every guard's init into the
 // daemon (decision guard-helpers-in-records).
 var GuardHelpers = []string{
-	"await-detached",
 	"close-task",
 	"hook",
 	"integrate-change",
 	"kickoff-worktree",
-	"live-store-copy",
 	"pair-judge",
 	"plan-check",
-	"prune-candidates",
 	"prepare-workspace",
 	"project-get",
-	"recover-guard-incident",
 	"refresh-main-checkout",
 	"remove-change-worktrees",
 	"resolve-base-branch",
-	"run-detached",
-	"run-reproducer",
 	"run-verify-list",
-	"smoke-keep",
 	"stop-worktree-processes",
 	"sync-onto-base",
-	"test-cost",
 	"throwaway-worktree",
-	"unchanged",
 	"visual-capture",
 	"workspace",
 	"write-panel-diff",

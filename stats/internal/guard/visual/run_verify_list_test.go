@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,305 +20,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
-
-// TestRunVerifyList carries the cases of the retired
-// scripts/test-run-verify-list.sh, in its order and over its fixtures. Every
-// step runs twice, on twin roots: through the Go guard and through the bash
-// at 8c54d6d3, whose project-get.sh sibling is the live shim. Each step asserts the harness's expectations on the Go output
-// and byte-for-byte stdout/stderr/exit parity with the bash, each twin's root
-// written as <ROOT>.
-// bashSpecReachRow is the row the bash twin appends for its check-spec-reach.sh sibling, which no longer exists.
-var bashSpecReachRow = regexp.MustCompile("- `check-spec-reach\\.sh <ROOT>` — exit [0-9]+\n(  .*\n)*")
-
-var rvlVerdictLines = regexp.MustCompile(`(?m)^(?:  flake-or-defect: .*|VERDICT: .*|  failing: .*)\n`)
-
-func TestRunVerifyList(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	repo, err := filepath.Abs("../../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bashDir := t.TempDir()
-	guardtest.WriteExec(t, filepath.Join(bashDir, "run-verify-list.sh"),
-		string(guardtest.HistoricalFile(t, repo, "8c54d6d3", "scripts/run-verify-list.sh")))
-	// The bash's sibling, now run through the bootstrap; its check-spec-reach.sh row is dropped from the comparison.
-	for _, l := range []string{"project-get"} {
-		guardtest.WriteExec(t, filepath.Join(bashDir, l+".sh"), "#!/bin/sh\nexec '"+filepath.Join(repo, "scripts/flow-guard")+"' "+l+" \"$@\"\n")
-	}
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
-	goEnviron := environ
-	getenv := func(k string) string {
-		for i := len(goEnviron) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(goEnviron[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	gitIn := func(t *testing.T, dir string, args ...string) {
-		t.Helper()
-		cmd := exec.Command(guardtest.FixtureGit, append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
-		// A pinned date gives both twins the same shas, so the skip lines
-		// naming one compare byte for byte.
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	gitOutIn := func(t *testing.T, dir string, args ...string) string {
-		t.Helper()
-		out, err := exec.Command(guardtest.FixtureGit, append([]string{"-C", dir}, args...)...).Output()
-		if err != nil {
-			t.Fatalf("git %v: %v", args, err)
-		}
-		return strings.TrimRight(string(out), "\n")
-	}
-
-	// Two twin roots, built as the harness built $ROOT; the root's physical
-	// path, so `pwd` and git's absolute paths agree with it.
-	newRoot := func() string {
-		r, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		guardtest.WriteFile(t, filepath.Join(r, ".flow/project.md"), "## lint\n\nProse outside the fence is never run.\n\n```bash\n# a comment line is never run\nprintf 'one\\n'\nprintf 'to-stderr\\n' >&2; exit 3\ncat\nseq 1 25\npwd\n```\n\n## test\n\n```bash\nprintf 'ok\\n'\nprintf nonl\necho next\n```\n")
-		return r
-	}
-	gr, br := newRoot(), newRoot()
-	both := func(f func(root string)) { f(gr); f(br) }
-
-	type res struct {
-		rc  int
-		out string // stdout then stderr, <ROOT> for the twin's root
-	}
-	run := func(t *testing.T, args ...string) res {
-		t.Helper()
-		norm := func(root string, s ...string) string { return strings.ReplaceAll(strings.Join(s, ""), root, "<ROOT>") }
-		gargs := make([]string, len(args))
-		for i, a := range args {
-			gargs[i] = strings.ReplaceAll(a, "<ROOT>", gr)
-		}
-		var o, e bytes.Buffer
-		grc := core.Registry["run-verify-list"](gargs, core.Env{Getenv: getenv, Environ: func() []string { return goEnviron },
-			Dir: gr, Stdin: strings.NewReader("LEAKED-STDIN\n")}, &o, &e)
-		// The recording arguments (kan-1033) and the visual list (kan-1052
-		// self-review, F2) postdate the bash: its usage line lacks them.
-		g := res{grc, strings.NewReplacer(" [<change> <key> <session-token> <model> <effort> [<canonical-worktree>]]", "", "lint|test|visual", "lint|test").Replace(norm(gr, o.String(), e.String()))}
-		// THE ONE RE-RUN's lines postdate the bash too.
-		g.out = rvlVerdictLines.ReplaceAllString(g.out, "")
-
-		bargs := make([]string, len(args))
-		for i, a := range args {
-			bargs[i] = strings.ReplaceAll(a, "<ROOT>", br)
-		}
-		cmd := exec.Command("bash", append([]string{filepath.Join(bashDir, "run-verify-list.sh")}, bargs...)...)
-		cmd.Dir, cmd.Env, cmd.Stdin = br, append(environ[:len(environ):len(environ)], "PWD="+br), strings.NewReader("LEAKED-STDIN\n")
-		var bo, be bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &bo, &be
-		brc := 0
-		if err := cmd.Run(); err != nil {
-			var ee *exec.ExitError
-			if !errors.As(err, &ee) {
-				t.Fatal(err)
-			}
-			brc = ee.ExitCode()
-		}
-		// The port spells its usage as a flow-guard call, and runs no check-spec-reach row, which the bash twin still appends.
-		respell := strings.NewReplacer("usage: run-verify-list.sh", "usage: flow-guard run-verify-list", "run-verify-list.sh: ", "run-verify-list: ")
-		bashOut := bashSpecReachRow.ReplaceAllString(respell.Replace(norm(br, bo.String(), be.String())), "")
-		// The port also names an exit-2 refusal on stdout, which the bash twin never did.
-		if brc == 2 {
-			bashOut = "- `run-verify-list` — exit 2, no command ran (stderr says why)\n" + bashOut
-		}
-		if b := (res{brc, bashOut}); g != b {
-			t.Errorf("port rc=%d out=%q\nbash rc=%d out=%q", g.rc, g.out, b.rc, b.out)
-		}
-		return g
-	}
-	rc := func(t *testing.T, r res, want int) {
-		t.Helper()
-		if r.rc != want {
-			t.Errorf("exit %d, want %d; out=%q", r.rc, want, r.out)
-		}
-	}
-	has := func(t *testing.T, r res, s string) {
-		t.Helper()
-		if !strings.Contains(r.out, s) {
-			t.Errorf("missing %q in %q", s, r.out)
-		}
-	}
-	lacks := func(t *testing.T, r res, s string) {
-		t.Helper()
-		if strings.Contains(r.out, s) {
-			t.Errorf("unexpected %q in %q", s, r.out)
-		}
-	}
-	project := func(dir, body string) { guardtest.WriteFile(t, filepath.Join(dir, ".flow/project.md"), body) }
-
-	t.Run("a failing command fails the list", func(t *testing.T) {
-		r := run(t, "<ROOT>", "lint")
-		rc(t, r, 1)
-		has(t, r, "- `printf 'one\\n'` — exit 0\n  one")
-		has(t, r, "exit 3\n  to-stderr")
-		has(t, r, "- `pwd` — exit 0")
-		lacks(t, r, "LEAKED-STDIN")
-		lacks(t, r, "comment line")
-		has(t, r, "(truncated — last 20 of 25 lines)\n  6\n")
-		lacks(t, r, "\n  5\n")
-		has(t, r, "  <ROOT>")
-		lacks(t, r, "check-spec-reach")
-		lacks(t, r, "full output:")
-	})
-
-	t.Run("a passing list", func(t *testing.T) {
-		r := run(t, "<ROOT>", "test")
-		rc(t, r, 0)
-		has(t, r, "- `printf 'ok\\n'` — exit 0\n  ok")
-		has(t, r, "  nonl\n- `echo next` — exit 0")
-		lacks(t, r, "check-spec-reach")
-	})
-
-	// Beyond the harness: the threshold itself, which 25 lines never pinned.
-	t.Run("21 lines are truncated", func(t *testing.T) {
-		both(func(root string) { project(root, "## test\n\n```bash\nseq 1 21\nseq 1 20\n```\n") })
-		r := run(t, "<ROOT>", "test")
-		has(t, r, "(truncated — last 20 of 21 lines)\n  2\n")
-		has(t, r, "- `seq 1 20` — exit 0\n  1\n")
-	})
-
-	t.Run("a list with a race fails", func(t *testing.T) {
-		both(func(root string) {
-			project(root, "## test\n\n```bash\nprintf 'WARNING: DATA RACE\\n'; seq 1 25; exit 1\nprintf 'testing.go:1: race detected during execution of test\\n'; exit 1\nprintf 'plain\\n'; exit 1\n```\n")
-		})
-		r := run(t, "<ROOT>", "test")
-		rc(t, r, 1)
-		has(t, r, "  25\n  data race — never environmental")
-		if n := strings.Count(r.out, "data race — never environmental"); n != 2 {
-			t.Errorf("race marks: %d", n)
-		}
-	})
-
-	// The first command waits for a file only the second creates: run one
-	// after the other it gives up after five seconds and fails the list.
-	t.Run("test commands run concurrently", func(t *testing.T) {
-		both(func(root string) {
-			project(root, "## test\n\n```bash\nfor i in $(seq 50); do [ -f made-by-two ] && echo saw-two && exit 0; sleep 0.1; done; exit 1\ntouch made-by-two\n```\n")
-		})
-		r := run(t, "<ROOT>", "test")
-		both(func(root string) { os.Remove(filepath.Join(root, "made-by-two")) })
-		rc(t, r, 0)
-		has(t, r, "  saw-two\n- `touch made-by-two` — exit 0")
-	})
-
-	t.Run("an undeclared list", func(t *testing.T) {
-		both(func(root string) { project(root, "## lint\n\n```bash\ntrue\n```\n") })
-		rc(t, run(t, "<ROOT>", "test"), 3)
-	})
-
-	t.Run("a placeholder line refuses the list", func(t *testing.T) {
-		both(func(root string) {
-			project(root, "## test\n\n```bash\nprintf ran-first\n./gradlew verifyChange :<module>:test --tests '<selectors>'\n```\n")
-		})
-		r := run(t, "<ROOT>", "test")
-		rc(t, r, 2)
-		has(t, r, "test line is a template, not a command — move it out of the fence: ./gradlew verifyChange :<module>:test --tests '<selectors>'")
-		lacks(t, r, "ran-first")
-	})
-
-	// THE GREEN SHA: a git worktree whose `test` list counts its own runs.
-	t.Run("the green sha", func(t *testing.T) {
-		both(func(root string) {
-			g := filepath.Join(root, "git")
-			project(g, "## test\n\n```bash\n# inputs: web/\necho ran >> \"$(git rev-parse --git-dir)/web-runs\"; echo web\n# inputs: go/\necho go\necho all\n```\n")
-			guardtest.WriteFile(t, filepath.Join(g, "web/a"), "a\n")
-			guardtest.WriteFile(t, filepath.Join(g, "go/b"), "b\n")
-			guardtest.FixtureRepo(t, g, guardtest.RepoShape{})
-			gitIn(t, g, "add", "-A")
-			gitIn(t, g, "commit", "-q", "-m", "one")
-		})
-		g := filepath.Join(gr, "git")
-		sha1 := gitOutIn(t, g, "rev-parse", "HEAD")
-		if b := gitOutIn(t, filepath.Join(br, "git"), "rev-parse", "HEAD"); b != sha1 {
-			t.Fatalf("twin shas differ: %s, %s", sha1, b)
-		}
-
-		r := run(t, "<ROOT>/git", "test")
-		rc(t, r, 0)
-		has(t, r, "- `echo all` — exit 0")
-		green := gitOutIn(t, g, "rev-parse", "--path-format=absolute", "--git-path", "flow-test-green")
-		if b, _ := os.ReadFile(green); strings.TrimSpace(string(b)) != sha1 {
-			t.Errorf("green sha: %q", b)
-		}
-		if st := gitOutIn(t, g, "status", "--porcelain"); st != "" {
-			t.Errorf("the record dirtied the tree: %q", st)
-		}
-
-		r = run(t, "<ROOT>/git", "test")
-		rc(t, r, 0)
-		has(t, r, "- `echo all` — skipped, no input changed since "+sha1+" passed the list")
-		runs, _ := os.ReadFile(filepath.Join(gitOutIn(t, g, "rev-parse", "--absolute-git-dir"), "web-runs"))
-		if strings.Count(string(runs), "\n") != 1 {
-			t.Errorf("a command re-ran at the green sha: %q", runs)
-		}
-
-		both(func(root string) {
-			guardtest.WriteFile(t, filepath.Join(root, "git/go/b"), "c\n")
-			gitIn(t, filepath.Join(root, "git"), "commit", "-q", "-am", "two")
-		})
-		r = run(t, "<ROOT>/git", "test")
-		has(t, r, "- `echo ran >> \"$(git rev-parse --git-dir)/web-runs\"; echo web` — skipped, no input changed since "+sha1)
-		has(t, r, "- `echo go` — exit 0")
-		has(t, r, "- `echo all` — exit 0")
-
-		both(func(root string) { guardtest.WriteFile(t, filepath.Join(root, "git/web/a"), "dirty\n") })
-		has(t, run(t, "<ROOT>/git", "test"), "echo web` — exit 0")
-
-		both(func(root string) { gitIn(t, filepath.Join(root, "git"), "checkout", "-q", "--", "web/a") })
-		run(t, "<ROOT>/git", "test")
-		both(func(root string) {
-			p := filepath.Join(root, "git/.flow/project.md")
-			b, _ := os.ReadFile(p)
-			guardtest.WriteFile(t, p, strings.Replace(string(b), "\necho go\n", "\necho go2\n", 1))
-			gitIn(t, filepath.Join(root, "git"), "commit", "-q", "-am", "three")
-		})
-		has(t, run(t, "<ROOT>/git", "test"), "- `echo go2` — exit 0")
-	})
-
-	// A failing command's full output is kept in the git dir, never the tree.
-	t.Run("a failing list in a git worktree", func(t *testing.T) {
-		both(func(root string) {
-			f := filepath.Join(root, "fail")
-			project(f, "## test\n\n```bash\nseq 1 25; exit 4\ntrue\n```\n")
-			guardtest.FixtureRepo(t, f, guardtest.RepoShape{})
-			gitIn(t, f, "add", "-A")
-			gitIn(t, f, "commit", "-q", "-m", "one")
-		})
-		f := filepath.Join(gr, "fail")
-		r := run(t, "<ROOT>/fail", "test")
-		kept := gitOutIn(t, f, "rev-parse", "--path-format=absolute", "--git-path", "flow-verify-failed") + "/test-0.log"
-		rc(t, r, 1)
-		has(t, r, "  full output: "+strings.ReplaceAll(kept, gr, "<ROOT>"))
-		if b, _ := os.ReadFile(kept); !strings.HasPrefix(string(b), "1\n") {
-			t.Errorf("kept output: %q", b)
-		}
-		lacks(t, r, "test-1.log")
-		if st := gitOutIn(t, f, "status", "--porcelain"); st != "" {
-			t.Errorf("the kept output dirtied the tree: %q", st)
-		}
-		both(func(root string) {
-			project(filepath.Join(root, "fail"), "## test\n\n```bash\ntrue\n```\n")
-			gitIn(t, filepath.Join(root, "fail"), "commit", "-q", "-am", "two")
-		})
-		run(t, "<ROOT>/fail", "test")
-		if _, err := os.Stat(kept); err == nil {
-			t.Error("a stale kept output survived")
-		}
-	})
-
-	t.Run("an unknown list", func(t *testing.T) { rc(t, run(t, "<ROOT>", "build"), 2) })
-	t.Run("a missing worktree", func(t *testing.T) { rc(t, run(t, "<ROOT>/missing", "lint"), 2) })
-}
 
 // TestRunVerifyListRecordsTheVerifyRow pins kan-1033's self-review: given
 // the five trailing arguments the list records its own verify row — begin
@@ -369,7 +69,7 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 	}
 
 	project("echo ran >> " + log + "; exit 1")
-	if rc, calls := run(append([]string{wt, "test"}, rec...)...); rc != 1 || calls != begin+"ran\nran\n"+strings.Replace(end, "-outcome completed", "-outcome blocked -cause test-failure", 1) {
+	if rc, calls := run(append([]string{wt, "test"}, rec...)...); rc != 1 || calls != begin+"ran\n"+strings.Replace(end, "-outcome completed", "-outcome blocked -cause test-failure", 1) {
 		t.Errorf("a failing list: exit %d, calls:\n%s", rc, calls)
 	}
 
@@ -487,7 +187,7 @@ func TestRunVerifyListRecordsAgainstTheCanonicalWorktree(t *testing.T) {
 
 // TestRunVerifyListEndsEveryRun pins kan-1017's self-review: every list that
 // began its row ends it -- blocked with cause test-failure on a failure,
-// skipped when every command of a test list was skipped, completed otherwise -- and no end
+// completed otherwise -- and no end
 // carries -tokens.
 func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	smoke.Heavy(t)
@@ -540,9 +240,6 @@ func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	commit("true", "two")
 	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
 		t.Errorf("a green list: exit %d, calls:\n%s", rc, calls)
-	}
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome skipped")) {
-		t.Errorf("an all-skipped list: exit %d, calls:\n%s", rc, calls)
 	}
 	// Every test command skipped but the visual verify ran: a check ran, so the
 	// row ends completed.
@@ -690,48 +387,6 @@ func TestRunVerifyListLeavesTheRowOpenWhileASiblingRuns(t *testing.T) {
 	}
 	if c := calls(); strings.Contains(c, "dispatch end") {
 		t.Errorf("a green lint group beside a killed test group's mark must not end the row, calls:\n%s", c)
-	}
-}
-
-// TestRunVerifyListKeepsResultFiles pins kan-1017's self-review: a failing
-// command's JUnit result files are copied out of the tree into a per-run
-// directory the next run does not overwrite.
-func TestRunVerifyListKeepsResultFiles(t *testing.T) {
-	t.Parallel()
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\nmkdir -p build/test-results && echo \"<x n='$$'/>\" > build/test-results/TEST-a.xml; exit 1\n```\n")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	var dirs []string
-	for range 2 {
-		var o, e bytes.Buffer
-		if rc := RunVerifyList([]string{wt, "test"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e); rc != 1 {
-			t.Fatalf("exit %d: %s %s", rc, o.String(), e.String())
-		}
-		_, dir, ok := strings.Cut(o.String(), "  result files: ")
-		if !ok {
-			t.Fatalf("no result files line:\n%s", o.String())
-		}
-		dirs = append(dirs, strings.TrimSpace(strings.SplitN(dir, "\n", 2)[0]))
-	}
-	for _, d := range dirs {
-		if _, err := os.Stat(filepath.Join(d, "build/test-results/TEST-a.xml")); err != nil {
-			t.Errorf("%s: %v", d, err)
-		}
-	}
-	if dirs[0] == dirs[1] {
-		t.Errorf("both runs kept into %s", dirs[0])
 	}
 }
 
@@ -1303,67 +958,10 @@ func TestRunVerifyListRunsConcurrentLintTogether(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListSkipsACommandGreenAtHead: a `test` re-run at the same
-// clean HEAD skips each command an earlier run passed while another failed,
-// and a new commit runs it again (kan-1103 self-review, F10).
-// smoke: core — the green-commands skip at an unchanged HEAD
-func TestRunVerifyListSkipsACommandGreenAtHead(t *testing.T) {
-	t.Parallel()
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := `echo ran >> "$(git rev-parse --git-dir)/a-runs"; echo a`
-	b := `test -f "$(git rev-parse --git-dir)/b-ok"`
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n"+a+"\n"+b+"\n```\n")
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	guardtest.GitRun(t, wt, "add", "-A")
-	guardtest.GitRun(t, wt, "commit", "-qm", "a")
-	gitDir := filepath.Join(wt, ".git")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	test := func() (int, string) {
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{wt, "test"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-		return rc, o.String() + e.String()
-	}
-	runs := func() int {
-		b, _ := os.ReadFile(filepath.Join(gitDir, "a-runs"))
-		return strings.Count(string(b), "\n")
-	}
-
-	if rc, out := test(); rc != 1 || runs() != 1 {
-		t.Fatalf("run 1: exit %d, a-runs %d; want 1, 1\n%s", rc, runs(), out)
-	}
-	guardtest.WriteFile(t, filepath.Join(gitDir, "b-ok"), "")
-	head, err := exec.Command("git", "-C", wt, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rc, out := test()
-	if want := "- `" + a + "` — skipped, passed at " + strings.TrimSpace(string(head)) + "\n"; rc != 0 || !strings.Contains(out, want) || runs() != 1 || !strings.Contains(out, "- `"+b+"` — exit 0\n") {
-		t.Fatalf("run 2: exit %d, a-runs %d; want 0, 1, %q and b exit 0\n%s", rc, runs(), want, out)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, "more.txt"), "x")
-	guardtest.GitRun(t, wt, "add", "-A")
-	guardtest.GitRun(t, wt, "commit", "-qm", "b")
-	if rc, out := test(); runs() != 2 {
-		t.Fatalf("run 3: exit %d, a-runs %d; want 2\n%s", rc, runs(), out)
-	}
-}
-
-// TestRunVerifyListClassifiesAFailingTestCommand: THE ONE RE-RUN — a failing
-// `test` command runs once more at the same HEAD: passing then, it is flaky
-// and the list exits by the re-run; failing again with a failing Go test
-// named, a defect; failing again naming none, undecided; a data race is a
-// defect never re-run. The list ends with its VERDICT block.
+// TestRunVerifyListClassifiesAFailingTestCommand: THE VERDICT — a failing
+// `test` command runs once: each Go test it names failed is a defect; naming
+// none, the command is undecided, or a defect when it carries a data race. No
+// command is re-run.
 func TestRunVerifyListClassifiesAFailingTestCommand(t *testing.T) {
 	t.Parallel()
 	wt, err := filepath.EvalSymlinks(t.TempDir())
@@ -1371,7 +969,6 @@ func TestRunVerifyListClassifiesAFailingTestCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := `"$(git rev-parse --git-dir)"`
-	flaky := `test -f ` + g + `/f && exit 0; touch ` + g + `/f; exit 1`
 	defect := `echo ran >> ` + g + `/d; echo '--- FAIL: TestBroken (0.00s)'; exit 1`
 	undecided := `echo 'make: no rule'; exit 2`
 	race := `echo ran >> ` + g + `/r; echo 'WARNING: DATA RACE'; exit 1`
@@ -1396,47 +993,12 @@ func TestRunVerifyListClassifiesAFailingTestCommand(t *testing.T) {
 		return strings.Count(string(b), "\n")
 	}
 
-	rc, out := test(flaky)
-	if rc != 0 || !strings.Contains(out, "  flake-or-defect: flaky — passed on its re-run\n") || !strings.HasSuffix(out, "VERDICT: PASS\n") {
-		t.Errorf("flaky: exit %d\n%s", rc, out)
+	rc, out := test(defect, undecided, race)
+	if want := "VERDICT: FAIL\n  failing: TestBroken — defect\n  failing: `" + undecided + "` — undecided\n  failing: `" + race + "` — defect\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("missing %q", want)
 	}
-	rc, out = test(defect, undecided, race)
-	for _, want := range []string{
-		"  flake-or-defect: defect — failed again\n",
-		"  flake-or-defect: undecided — failed again naming no failing test: triage it by a `general` agent\n",
-		"  flake-or-defect: defect — data race, not re-run\n",
-		"VERDICT: FAIL\n  failing: TestBroken — defect\n  failing: `" + undecided + "` — undecided\n  failing: `" + race + "` — defect\n",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing %q", want)
-		}
-	}
-	if rc != 1 || runs("d") != 2 || runs("r") != 1 {
-		t.Errorf("exit %d, defect runs %d, race runs %d; want 1, 2, 1\n%s", rc, runs("d"), runs("r"), out)
-	}
-}
-
-// rvlSummary is a Playwright 1.62.1 list-reporter run: passing lines, an error
-// header, and the failed / interrupted / flaky summary blocks, one block
-// header wrapped in ANSI colour codes.
-const rvlSummary = "  ✓  1 [fidelity] › fidelity/a.spec.ts:3:1 › a\n" +
-	"  1) [fidelity] › fidelity/templates.spec.ts:97:3 › templates › list\n" +
-	"\n" +
-	"\x1b[31m  2 failed\x1b[39m\n" +
-	"    [fidelity] › fidelity/templates.spec.ts:97:3 › templates › list\n" +
-	"    [functional] › tests/auth.spec.ts:132:1 › signs in @smoke\n" +
-	"  1 interrupted\n" +
-	"    [fidelity] › fidelity/b.spec.ts:8:1 › b\n" +
-	"  1 flaky\n" +
-	"    [fidelity] › fidelity/kan-754-offline-l3.spec.ts:380:5 › offline\n" +
-	"  140 passed (3.2m)\n"
-
-var rvlSummaryFailures = []string{"fidelity/templates.spec.ts:97", "tests/auth.spec.ts:132", "fidelity/b.spec.ts:8", "fidelity/kan-754-offline-l3.spec.ts:380"}
-
-func TestRvlVisualFailuresReadsTheSummaryBlocks(t *testing.T) {
-	t.Parallel()
-	if got := rvlVisualFailures([]byte(rvlSummary + rvlSummary)); !slices.Equal(got, rvlSummaryFailures) {
-		t.Errorf("rvlVisualFailures = %q, want %q", got, rvlSummaryFailures)
+	if rc != 1 || runs("d") != 1 || runs("r") != 1 || strings.Contains(out, "flake-or-defect") {
+		t.Errorf("exit %d, defect runs %d, race runs %d; want 1, 1, 1 and no re-run line\n%s", rc, runs("d"), runs("r"), out)
 	}
 }
 
@@ -1449,245 +1011,20 @@ func rvlScript(t *testing.T, body string) string {
 	return "bash " + p
 }
 
-// rvlFailingList is the worktree's kept visual-failing.txt path.
-func rvlFailingList(t *testing.T, wt string) string {
-	t.Helper()
-	return filepath.Join(rvlGit(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-verify-failed"), "visual-failing.txt")
-}
-
-func TestRunVerifyListWritesTheFailingVisualTests(t *testing.T) {
-	t.Parallel()
-	summary := filepath.Join(t.TempDir(), "summary")
-	guardtest.WriteFile(t, summary, rvlSummary)
-	wt, _ := rvlVisualSetup(t, rvlScript(t, "cat "+summary+"\nexit 1\n")+" <specs>", "web/src/a.tsx", "", "", false, false, false)
-	rc, out := rvlRunIn(t, wt, "", wt, "visual")
-	list := rvlFailingList(t, wt)
-	b, _ := os.ReadFile(list)
-	if rc != 1 || string(b) != strings.Join(rvlSummaryFailures, "\n")+"\n" || !strings.Contains(out, "  failing list: "+list+"\n") {
-		t.Errorf("exit %d, %s holds %q, output:\n%s", rc, list, b, out)
-	}
-}
-
-func TestRunVerifyListGroupsFailuresByTheChangeSpecs(t *testing.T) {
-	t.Parallel()
-	summary := filepath.Join(t.TempDir(), "summary")
-	guardtest.WriteFile(t, summary, rvlSummary)
-	verify := rvlScript(t, "cat "+summary+"\nexit 1\n") + " <specs>"
-	wt, _ := rvlVisualSetup(t, verify, "web/src/a.tsx", "", "echo fidelity/templates.spec.ts:12 tests/auth.spec.ts", false, false, false)
-	_, out := rvlRunIn(t, wt, "", wt, "visual")
-	for _, want := range []string{
-		"  failing in the change's specs (2): fidelity/templates.spec.ts:97 tests/auth.spec.ts:132\n",
-		"  failing elsewhere (2): fidelity/b.spec.ts:8 fidelity/kan-754-offline-l3.spec.ts:380\n",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
-	}
-	// With no `specs` row every failure is in the change's specs.
-	wt, _ = rvlVisualSetup(t, verify, "web/src/a.tsx", "", "", false, false, false)
-	if _, out := rvlRunIn(t, wt, "", wt, "visual"); !strings.Contains(out, "  failing in the change's specs (4): "+strings.Join(rvlSummaryFailures, " ")+"\n") || !strings.Contains(out, "  failing elsewhere (0):\n") {
-		t.Errorf("no specs row: output:\n%s", out)
-	}
-}
-
-func TestRunVerifyListEmptiesTheFailingListWhenNoneParse(t *testing.T) {
-	t.Parallel()
-	wt, _ := rvlVisualSetup(t, rvlScript(t, "echo boom\nexit 1\n")+" <specs>", "web/src/a.tsx", "", "", false, false, false)
-	list := rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "fidelity/old.spec.ts:1\n")
-	rc, out := rvlRunIn(t, wt, "", wt, "visual")
-	b, err := os.ReadFile(list)
-	if rc != 1 || err != nil || len(b) != 0 || !strings.Contains(out, "  failing list: none parsed\n") {
-		t.Errorf("exit %d, %s holds %q (%v), output:\n%s", rc, list, b, err, out)
-	}
-}
-
-func TestRunVerifyListReportsAnUnwritableFailingList(t *testing.T) {
-	t.Parallel()
-	summary := filepath.Join(t.TempDir(), "summary")
-	guardtest.WriteFile(t, summary, rvlSummary)
-	wt, _ := rvlVisualSetup(t, rvlScript(t, "cat "+summary+"\nexit 1\n")+" <specs>", "web/src/a.tsx", "", "", false, false, false)
-	list := rvlFailingList(t, wt)
-	if err := os.MkdirAll(list, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	_, out := rvlRunIn(t, wt, "", wt, "visual")
-	if strings.Contains(out, "  failing list: "+list+"\n") || !strings.Contains(out, "  failing list: not written — ") {
-		t.Errorf("an unwritten list was reported as written:\n%s", out)
-	}
-}
-
-// rvlNarrowFixture is a visual-verify fixture whose `verify` cell writes its
-// argv to argv and prints out, exiting rc, and whose `specs` cell touches
-// marker and prints fidelity/a.spec.ts.
-func rvlNarrowFixture(t *testing.T, out string, rc int) (wt, argv, marker string) {
-	t.Helper()
-	d := t.TempDir()
-	argv, marker = filepath.Join(d, "argv"), filepath.Join(d, "marker")
-	guardtest.WriteFile(t, filepath.Join(d, "out"), out)
-	verify := rvlScript(t, "echo \"$*\" > "+argv+"\ncat "+filepath.Join(d, "out")+"\nexit "+strconv.Itoa(rc)+"\n") + " <specs>"
-	specs := rvlScript(t, "touch "+marker+"\necho fidelity/a.spec.ts\n")
-	wt, _ = rvlVisualSetup(t, verify, "web/src/a.tsx", "", specs, false, false, false)
-	return wt, argv, marker
-}
-
-func TestRunVerifyListOnlyRunsTheFailingList(t *testing.T) {
-	t.Parallel()
-	wt, argv, _ := rvlNarrowFixture(t, "", 0)
-	list := rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "fidelity/b.spec.ts:8\ntests/c.spec.ts:4\n")
-	rc, out := rvlRunIn(t, wt, "", "-only", list, wt, "visual")
-	got, _ := os.ReadFile(argv)
-	if want := "fidelity/b.spec.ts:8 tests/c.spec.ts:4 --retries=1\n"; rc != 0 || string(got) != want {
-		t.Errorf("exit %d, argv %q, want %q\n%s", rc, got, want, out)
-	}
-	for _, f := range []string{"flow-test-green", "flow-test-green-cmds"} {
-		if _, err := os.Stat(rvlGit(t, wt, "rev-parse", "--path-format=absolute", "--git-path", f)); err == nil {
-			t.Errorf("-only wrote %s", f)
-		}
-	}
-}
-
-// TestRunVerifyListOnlyGroupsFailuresByTheChangeSpecs: a -only round groups
-// its failures by the `specs` row's specs, so a failure outside them counts
-// as elsewhere, while the list alone picks what runs (panel-fix-1, F9).
-func TestRunVerifyListOnlyGroupsFailuresByTheChangeSpecs(t *testing.T) {
-	t.Parallel()
-	wt, argv, _ := rvlNarrowFixture(t, "  2 failed\n    [fidelity] › fidelity/a.spec.ts:20:3 › a\n    [fidelity] › tests/c.spec.ts:4:3 › c\n", 1)
-	list := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, list, "fidelity/a.spec.ts:20\ntests/c.spec.ts:4\n")
-	_, out := rvlRunIn(t, wt, "", "-only", list, wt, "visual")
-	got, _ := os.ReadFile(argv)
-	if want := "fidelity/a.spec.ts:20 tests/c.spec.ts:4 --retries=1\n"; string(got) != want {
-		t.Errorf("argv %q, want %q\n%s", got, want, out)
-	}
-	for _, want := range []string{"  failing in the change's specs (1): fidelity/a.spec.ts:20\n", "  failing elsewhere (1): tests/c.spec.ts:4\n"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestRvlNextRoundIsNumericAndClaimsTheRound(t *testing.T) {
-	t.Parallel()
-	keep := t.TempDir()
-	guardtest.WriteFile(t, filepath.Join(keep, "visual-plain-r2.log"), "")
-	guardtest.WriteFile(t, filepath.Join(keep, "visual-plain-r10.log"), "")
-	// r10 sorts before r2: the highest is taken numerically (F12), and a
-	// second claim before any log is written takes the next round (F14).
-	if a, b := rvlNextRound(keep), rvlNextRound(keep); a != 11 || b != 12 {
-		t.Errorf("rounds %d, %d, want 11, 12", a, b)
-	}
-}
-
-// TestRunVerifyListOnlyReportsARetryPassAsFlaky pins the collapsed
-// failing-run protocol (kan-1091: plain 40 minutes, a detector 36, a
-// five-repeat 49): the failing list runs once with one retry, a test that
-// passes on it is reported flaky and never fails the run, and a test that
-// fails twice still does.
-func TestRunVerifyListOnlyReportsARetryPassAsFlaky(t *testing.T) {
-	t.Parallel()
-	wt, argv, _ := rvlNarrowFixture(t, "  1 flaky\n    [fidelity] › fidelity/a.spec.ts:20:3 › a\n", 0)
-	list := rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "fidelity/a.spec.ts:20\n")
-	rc, out := rvlRunIn(t, wt, "", "-only", list, wt, "visual")
-	got, _ := os.ReadFile(argv)
-	if want := "fidelity/a.spec.ts:20 --retries=1\n"; rc != 0 || string(got) != want {
-		t.Errorf("exit %d, argv %q, want 0 and %q\n%s", rc, got, want, out)
-	}
-	if !strings.Contains(out, "  flaky (1): fidelity/a.spec.ts:20 — passed on retry: fix each at its source\n") {
-		t.Errorf("the retry-pass is not reported flaky:\n%s", out)
-	}
-	if b, _ := os.ReadFile(list); string(b) != "fidelity/a.spec.ts:20\n" {
-		t.Errorf("a flaky-only run left %q in the failing list, want its entry kept for the fixer", b)
-	}
-	wt, _, _ = rvlNarrowFixture(t, "  1 failed\n    [fidelity] › tests/c.spec.ts:4:3 › c\n  1 flaky\n    [fidelity] › fidelity/a.spec.ts:20:3 › a\n", 1)
-	list = rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "fidelity/a.spec.ts:20\ntests/c.spec.ts:4\ntests/d.spec.ts:9\n")
-	rc, out = rvlRunIn(t, wt, "", "-only", list, wt, "visual")
-	if rc != 1 || !strings.Contains(out, "  flaky (1): fidelity/a.spec.ts:20 — ") {
-		t.Errorf("a twice-failed test beside a flaky one: exit %d, want 1 and the flaky line\n%s", rc, out)
-	}
-	if b, _ := os.ReadFile(list); string(b) != "tests/c.spec.ts:4\nfidelity/a.spec.ts:20\n" {
-		t.Errorf("the red run left %q, want what is still to fix", b)
-	}
-}
-
-func TestRunVerifyListNarrowedRunRefusals(t *testing.T) {
-	t.Parallel()
-	wt, argv, marker := rvlNarrowFixture(t, "", 0)
-	empty := filepath.Join(t.TempDir(), "empty")
-	guardtest.WriteFile(t, empty, "")
-	full := filepath.Join(t.TempDir(), "full")
-	guardtest.WriteFile(t, full, "tests/c.spec.ts:4\n")
-	missing := filepath.Join(t.TempDir(), "missing")
-	noSpecs, _ := rvlVisualSetup(t, "echo whole", "web/src/a.tsx", "", "", false, false, false)
-	for _, tc := range []struct {
-		name, want string
-		args       []string
-	}{
-		{"-only with a missing file", missing, []string{"-only", missing, wt, "visual"}},
-		{"-only with an empty file", "is empty", []string{"-only", empty, wt, "visual"}},
-		{"a verify cell with no <specs>", "echo whole", []string{"-only", full, noSpecs, "visual"}},
-		{"the retired detector flag", "usage", []string{"-detect-flaky", wt, "visual"}},
-		{"-only with the test list", "usage", []string{"-only", full, wt, "test"}},
-		{"-only with the lint list", "usage", []string{"-only", full, wt, "lint"}},
-		{"-only with recording arguments", "usage", []string{"-only", full, wt, "visual", "kan-1", "verify", "tok", "opus", "low"}},
-	} {
-		rc, out := rvlRunIn(t, wt, "", tc.args...)
-		_, a := os.Stat(argv)
-		_, m := os.Stat(marker)
-		if rc != 2 || !strings.Contains(out, tc.want) || a == nil || m == nil {
-			t.Errorf("%s: exit %d, ran verify %v, ran specs %v, output:\n%s", tc.name, rc, a == nil, m == nil, out)
-		}
-	}
-}
-
-func TestRunVerifyListKeepsEveryVisualRound(t *testing.T) {
-	t.Parallel()
-	counter := filepath.Join(t.TempDir(), "n")
-	// Each run writes test-results/<n>/shot-diff.png holding its own n.
-	verify := rvlScript(t, "n=$(( $(cat "+counter+" 2>/dev/null || echo 0) + 1 ))\necho $n > "+counter+"\nmkdir -p test-results/$n\necho $n > test-results/$n/shot-diff.png\nexit 1\n") + " <specs>"
-	wt, _ := rvlVisualSetup(t, verify, "web/src/a.tsx", "", "", false, false, false)
-	keep := filepath.Dir(rvlFailingList(t, wt))
-	rvlRunIn(t, wt, "", wt, "visual")
-	only := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, only, "tests/c.spec.ts:4\n")
-	_, out := rvlRunIn(t, wt, "", "-only", only, wt, "visual")
-	for f, want := range map[string]string{
-		"visual-plain-r1.log":             "",
-		"visual-only-r2.log":              "",
-		"visual-results-r1/shot-diff.png": "1\n",
-		"visual-results-r2/shot-diff.png": "2\n",
-	} {
-		b, err := os.ReadFile(filepath.Join(keep, f))
-		if err != nil || (want != "" && string(b) != want) {
-			t.Errorf("%s: %q (%v), want %q\n%s", f, b, err, want, out)
-		}
-	}
-	if !strings.Contains(out, "  result files: "+filepath.Join(keep, "visual-results-r2")+"\n") {
-		t.Errorf("output does not name the kept results:\n%s", out)
-	}
-	rvlRunIn(t, wt, "", wt, "visual")
-	for _, f := range []string{"visual-plain-r1.log", "visual-only-r2.log", "visual-plain-r3.log", "visual-results-r1", "visual-results-r2", "visual-results-r3"} {
-		if _, err := os.Stat(filepath.Join(keep, f)); err != nil {
-			t.Errorf("a third run left no %s: %v", f, err)
-		}
-	}
-}
-
+// TestRunVerifyListKeepsTheTestListsRunStartCleanup: a run removes its own
+// list's earlier failure logs, never another list's.
 func TestRunVerifyListKeepsTheTestListsRunStartCleanup(t *testing.T) {
 	t.Parallel()
 	wt, _ := rvlVisualSetup(t, "true <specs>", "docs/a.md", "", "", false, false, false)
-	keep := filepath.Dir(rvlFailingList(t, wt))
+	keep := filepath.Join(wt, ".git", "flow-verify-failed")
 	guardtest.WriteFile(t, filepath.Join(keep, "test-0.log"), "stale\n")
-	guardtest.WriteFile(t, filepath.Join(keep, "visual-plain-r1.log"), "round 1\n")
+	guardtest.WriteFile(t, filepath.Join(keep, "lint-0.log"), "lint\n")
 	rvlRunIn(t, wt, "", wt, "test")
 	if _, err := os.Stat(filepath.Join(keep, "test-0.log")); err == nil {
 		t.Error("a test run left the stale test-0.log")
 	}
-	if _, err := os.Stat(filepath.Join(keep, "visual-plain-r1.log")); err != nil {
-		t.Errorf("a test run removed visual-plain-r1.log: %v", err)
+	if _, err := os.Stat(filepath.Join(keep, "lint-0.log")); err != nil {
+		t.Errorf("a test run removed lint-0.log: %v", err)
 	}
 }
 
@@ -1774,14 +1111,11 @@ func TestRunVerifyListReadsTheRecordFromTheCanonicalWorktree(t *testing.T) {
 	wt, _ := rvlVisualSetup(t, "echo VISUAL [<specs>]", "web/src/a.tsx", "", "echo <merge-base>", false, false, false)
 	rvlGit(t, wt, "branch", "-m", "spectre/demo")
 	canon := t.TempDir()
-	only := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, only, "tests/c.spec.ts:4\n")
 	for _, tc := range []struct {
 		want string
 		args []string
 	}{
 		{"state get -C " + canon + " kan-9\n", []string{wt, "visual", "kan-9", "verify", "mf-t", "opus", "low", canon}},
-		{"state get -C " + canon + " demo\n", []string{"-only", only, wt, "visual", canon}},
 		{"state get -C " + wt + " demo\n", []string{wt, "visual"}},
 	} {
 		stub, log := rvlFlowStub(t, "{}", 0)
@@ -1871,73 +1205,6 @@ func TestRunVerifyListRunsSpecsFromANamedSiblingFrontend(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListSkipsAGuardSkippedLine pins that a `flow-guard unchanged
-// <pathspecs> ||` line the guard skips runs in process and prints a skip
-// line; a line of another shape, or whose `||` is followed by more than one
-// command, runs as before.
-func TestRunVerifyListSkipsAGuardSkippedLine(t *testing.T) {
-	t.Parallel()
-	// fixture: the base commit holds the list, origin/main; one commit adds docs/a.md.
-	fixture := func(t *testing.T, list string) (repo, base string) {
-		t.Helper()
-		repo, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		guardtest.WriteFile(t, filepath.Join(repo, ".flow/project.md"), "## test\n\n```bash\n"+list+"```\n")
-		guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
-		rvlGit(t, repo, "add", "-A")
-		rvlGit(t, repo, "commit", "-q", "-m", "base")
-		rvlGit(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-		base = rvlGit(t, repo, "rev-parse", "HEAD")
-		guardtest.WriteFile(t, filepath.Join(repo, "docs/a.md"), "a\n")
-		rvlGit(t, repo, "add", "-A")
-		rvlGit(t, repo, "commit", "-q", "-m", "docs")
-		return repo, base
-	}
-	const quiet = "flow-guard unchanged . ':!docs/' || { echo QUIET-RAN; }\n"
-	t.Run("only the guard-skipped line is skipped", func(t *testing.T) {
-		t.Parallel()
-		repo, base := fixture(t, quiet+
-			"flow-guard unchanged docs/ || { echo LOUD-RAN; }\n"+
-			"flow-guard unchanged $(echo src/) || { echo ODD-RAN; }\n"+
-			"flow-guard unchanged . ':!docs' || echo A && echo CHAIN-RAN\n")
-		stub, _ := rvlFlowStub(t, "", 1)
-		guardLog := filepath.Join(stub, "guard-calls")
-		guardtest.WriteExec(t, filepath.Join(stub, "flow-guard"), "#!/usr/bin/env bash\necho \"$*\" >> "+guardLog+"\nexit 1\n")
-
-		rc, out := rvlRunIn(t, repo, stub, repo, "test")
-		if rc != 0 {
-			t.Fatalf("exit %d, want 0\n%s", rc, out)
-		}
-		if want := "`flow-guard unchanged . ':!docs/' || { echo QUIET-RAN; }` — skipped, unchanged: nothing under . :!docs/ changed since " + base + " — suite skipped\n"; !strings.Contains(out, want) || strings.Contains(out, "QUIET-RAN\n") {
-			t.Errorf("the quiet suite was not skipped by its guard, want %q:\n%s", want, out)
-		}
-		for _, c := range []string{"`flow-guard unchanged docs/ || { echo LOUD-RAN; }` — exit 0\n  LOUD-RAN", "`flow-guard unchanged $(echo src/) || { echo ODD-RAN; }` — exit 0\n  ODD-RAN", "CHAIN-RAN"} {
-			if !strings.Contains(out, c) {
-				t.Errorf("output lacks %q:\n%s", c, out)
-			}
-		}
-		if g, _ := os.ReadFile(guardLog); strings.Contains(string(g), ":!docs/") {
-			t.Errorf("the quiet suite's guard ran as a child:\n%s", g)
-		}
-	})
-
-	t.Run("a list the guard skips whole ends its row skipped", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := fixture(t, quiet)
-		stub, flowLog := rvlFlowStub(t, "", 1)
-		guardtest.WriteExec(t, filepath.Join(stub, "flow-guard"), "#!/usr/bin/env bash\necho \"$*\" >> "+filepath.Join(stub, "guard-calls")+"\nexit 1\n")
-		if rc, out := rvlRunIn(t, repo, stub, repo, "test", "kan-1", "verify", "mf-k1", "opus", "low"); rc != 0 {
-			t.Fatalf("quiet alone: exit %d, want 0\n%s", rc, out)
-		}
-		calls, _ := os.ReadFile(flowLog)
-		if !strings.Contains(string(calls), "-outcome skipped") || strings.Contains(string(calls), "-outcome completed") {
-			t.Errorf("the row of a guard-skipped list did not end skipped:\n%s", calls)
-		}
-	})
-}
-
 // rvlFullRepo is a clean repository whose origin/main is its HEAD and whose
 // `## test` fence is list.
 func rvlFullRepo(t *testing.T, list string) string {
@@ -1954,67 +1221,26 @@ func rvlFullRepo(t *testing.T, list string) string {
 	return repo
 }
 
-// TestRunVerifyListFullRunsEverySuite pins full-is-the-list-unskipped and
-// full-rows-carry-a-suffix.
+// TestRunVerifyListFullRunsEverySuite: a default run puts FLOW_VERIFY_FULL=
+// in every command's environment, -full puts FLOW_VERIFY_FULL=1 there and
+// records its row like any run.
 func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
-	repo := rvlFullRepo(t, guardtest.GuardBinary(t)+" unchanged . || { echo QUIET-RAN; }\necho \"FULL=$FLOW_VERIFY_FULL\"\n")
+	repo := rvlFullRepo(t, "echo \"FULL=$FLOW_VERIFY_FULL\"\n")
 	stub, log := rvlFlowStub(t, "", 1)
-	rc, out := rvlRunIn(t, repo, stub, repo, "test")
-	if rc != 0 || !strings.Contains(out, "— suite skipped") || strings.Contains(out, "  QUIET-RAN\n") || !strings.Contains(out, "  FULL=\n") {
-		t.Fatalf("default run: exit %d, want 0, quiet skipped by its guard and FULL= printed:\n%s", rc, out)
+	if rc, out := rvlRunIn(t, repo, stub, repo, "test"); rc != 0 || !strings.Contains(out, "  FULL=\n") {
+		t.Fatalf("default run: exit %d, want 0 and FULL= printed:\n%s", rc, out)
 	}
-	rvlGit(t, repo, "commit", "-q", "--allow-empty", "-m", "empty")
-	head := rvlGit(t, repo, "rev-parse", "HEAD")
 	os.Remove(log)
-	rc, out = rvlRunEnv(t, repo, stub, rvlOperator, "-full", repo, "test", "kan-1", "verify", "mf-k1", "opus", "low")
-	if rc != 0 || strings.Contains(out, "skipped") || !strings.Contains(out, "  QUIET-RAN\n") || !strings.Contains(out, "  FULL=1\n") {
-		t.Errorf("-full run: exit %d, want 0, nothing skipped, QUIET-RAN and FULL=1:\n%s", rc, out)
+	if rc, out := rvlRunEnv(t, repo, stub, rvlOperator, "-full", repo, "test", "kan-1", "verify", "mf-k1", "opus", "low"); rc != 0 || !strings.Contains(out, "  FULL=1\n") {
+		t.Errorf("-full run: exit %d, want 0 and FULL=1:\n%s", rc, out)
 	}
 	calls, _ := os.ReadFile(log)
 	for _, want := range []string{"dispatch begin", "-role verifier", "-outcome completed"} {
 		if !strings.Contains(string(calls), want) {
 			t.Errorf("flow log lacks %q:\n%s", want, calls)
 		}
-	}
-	rc, out = rvlRunIn(t, repo, stub, repo, "test")
-	if want := " — skipped, no input changed since " + head + " passed the list\n"; rc != 0 || strings.Count(out, want) != 2 {
-		t.Errorf("default run after -full: exit %d, want both commands skipped on %s:\n%s", rc, head, out)
-	}
-}
-
-// TestRunVerifyListFullNamesAnEscape pins full-failure-names-its-escape.
-func TestRunVerifyListFullNamesAnEscape(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	const a, b, c = `test -z "$FLOW_VERIFY_FULL"`, `test -n "$FLOW_VERIFY_FULL"`, "test -f .git/never"
-	repo := rvlFullRepo(t, a+"\n"+b+"\n"+c+"\n")
-	head := rvlGit(t, repo, "rev-parse", "HEAD")
-	if rc, out := rvlRunIn(t, repo, "", repo, "test"); rc != 1 || !strings.Contains(out, "`"+a+"` — exit 0") {
-		t.Fatalf("default run: exit %d, want 1 with a passed:\n%s", rc, out)
-	}
-	rc, out := rvlRunEnv(t, repo, "", rvlOperator, "-full", repo, "test")
-	escape := "  escaped the default list — it passed at " + head + "\n"
-	block := func(cmd, next string) string {
-		_, rest, _ := strings.Cut(out, "- `"+cmd+"` — ")
-		if next != "" {
-			rest, _, _ = strings.Cut(rest, "- `"+next+"`")
-		}
-		return rest
-	}
-	if rc != 1 || !strings.Contains(block(a, b), escape) || !strings.Contains(out, "`"+b+"` — exit 0") ||
-		strings.Contains(block(c, ""), "escaped") || strings.Count(out, "escaped the default list") != 1 {
-		t.Errorf("-full run: exit %d, want 1 and the escape line in a's block alone:\n%s", rc, out)
-	}
-
-	repo = rvlFullRepo(t, a+"\n")
-	head = rvlGit(t, repo, "rev-parse", "HEAD")
-	if rc, out := rvlRunIn(t, repo, "", repo, "test"); rc != 0 {
-		t.Fatalf("default run of a alone: exit %d:\n%s", rc, out)
-	}
-	if rc, out := rvlRunEnv(t, repo, "", rvlOperator, "-full", repo, "test"); rc != 1 || !strings.Contains(out, "  escaped the default list — it passed at "+head+"\n") {
-		t.Errorf("-full run of a alone: exit %d, want 1 and the escape line on the green sha:\n%s", rc, out)
 	}
 }
 
@@ -2055,38 +1281,6 @@ func TestRunVerifyListFullUsage(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListReRunsTheVisualRowWhenASiblingMoves pins kan-1087 self-review F7: the visual
-// row's green keys on every sibling worktree's HEAD, since its specs read the siblings' code.
-func TestRunVerifyListReRunsTheVisualRowWhenASiblingMoves(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	wt, _ := rvlVisualSetup(t, "echo VISUAL <specs>", "docs/a.md", "", "", false, false, false)
-	sib := filepath.Join(t.TempDir(), "web")
-	guardtest.WriteFile(t, filepath.Join(sib, "README"), "x\n")
-	guardtest.FixtureRepo(t, sib, guardtest.RepoShape{Branch: "main"})
-	rvlGit(t, sib, "add", "-A")
-	rvlGit(t, sib, "commit", "-q", "-m", "base")
-	sibBase := rvlGit(t, sib, "rev-parse", "HEAD")
-	guardtest.WriteFile(t, filepath.Join(sib, "src/a.tsx"), "x\n")
-	rvlGit(t, sib, "add", "-A")
-	rvlGit(t, sib, "commit", "-q", "-m", "ui")
-	stub, _ := rvlFlowStub(t, rvlStateJSON(t, map[string]string{wt: rvlGit(t, wt, "merge-base", "HEAD", "origin/main"), sib: sibBase}), 0)
-	ran := "`echo VISUAL --grep @smoke` — exit 0"
-	args := []string{wt, "test", "demo", "verify-" + filepath.Base(wt), "mf-test", "opus", "low"}
-	if rc, out := rvlRunIn(t, wt, stub, args...); rc != 0 || !strings.Contains(out, ran) {
-		t.Fatalf("run 1: exit %d, the visual row did not run:\n%s", rc, out)
-	}
-	if rc, out := rvlRunIn(t, wt, stub, args...); rc != 0 || strings.Contains(out, ran) {
-		t.Fatalf("run 2: exit %d, the visual row ran with nothing moved:\n%s", rc, out)
-	}
-	guardtest.WriteFile(t, filepath.Join(sib, "src/b.tsx"), "x\n")
-	rvlGit(t, sib, "add", "-A")
-	rvlGit(t, sib, "commit", "-q", "-m", "more ui")
-	if rc, out := rvlRunIn(t, wt, stub, args...); rc != 0 || !strings.Contains(out, ran) {
-		t.Fatalf("run 3: exit %d, the visual row was skipped after the sibling moved:\n%s", rc, out)
-	}
-}
-
 // TestRunVerifyListFullNeedsTheOperator pins THE OPERATOR'S SWITCH: -full
 // runs nothing unless FLOW_OPERATOR_FULL_SUITE=1 is set, and a default run
 // drops an inherited FLOW_VERIFY_FULL.
@@ -2106,118 +1300,6 @@ func TestRunVerifyListFullNeedsTheOperator(t *testing.T) {
 	}
 }
 
-// rvlWideFixture is a worktree whose change edits tests/s7.spec.ts beside a
-// UI file, and whose `specs` row prints n spec files for a non-empty diff and
-// tests/smoke.spec.ts:1, its smoke tail, for any diff. The `verify` row writes
-// its arguments to argv.
-func rvlWideFixture(t *testing.T, n int) (wt, argv string) {
-	t.Helper()
-	argv = filepath.Join(t.TempDir(), "argv")
-	verify := rvlScript(t, "echo \"$*\" > "+argv+"\n") + " <specs>"
-	specs := rvlScript(t, `[ -z "$(git -C "$1" diff --name-only "$2")" ] || for i in $(seq 0 `+strconv.Itoa(n-1)+`); do echo "tests/s$i.spec.ts:3"; done
-echo tests/smoke.spec.ts:1
-`) + " <frontend-root> <merge-base>"
-	wt, _ = rvlVisualSetup(t, verify, "web/src/a.tsx", "", specs, false, false, false)
-	guardtest.WriteFile(t, filepath.Join(wt, "tests/s7.spec.ts"), "x\n")
-	rvlGit(t, wt, "add", "-A")
-	rvlGit(t, wt, "commit", "-q", "-m", "spec")
-	return wt, argv
-}
-
-// TestRunVerifyListNarrowsAWideSelection pins A WIDE SELECTION (kan-1089,
-// kan-1091, kan-1099: a change touching every screen selected 646-679 of 680
-// tests, 17 runs of 35-50 minutes): a selection naming more than
-// rvlWideSelection spec files runs the specs the change edits plus the
-// `specs` row's tail, and is never refused; one naming that many or fewer,
-// and a -only list of any size, runs as it is.
-func TestRunVerifyListNarrowsAWideSelection(t *testing.T) {
-	t.Parallel()
-	wt, argv := rvlWideFixture(t, 500)
-	for _, tc := range []struct {
-		want string
-		args []string
-	}{
-		{"tests/s7.spec.ts:3 tests/smoke.spec.ts:1\n", []string{wt, "visual"}},
-		{"tests/s7.spec.ts:3 tests/smoke.spec.ts:1\n", []string{wt, "test"}},
-	} {
-		os.Remove(argv)
-		rc, out := rvlRunIn(t, wt, "", tc.args...)
-		got, _ := os.ReadFile(argv)
-		if note := "- visual selection: 501 spec files reached, more than 40 — narrowed to the 1 the change edits plus the smoke tail"; rc != 0 || string(got) != tc.want || !strings.Contains(out, note) {
-			t.Errorf("%v: exit %d, argv %q, want %q and %q:\n%.900s", tc.args, rc, got, tc.want, note, out)
-		}
-	}
-	var b strings.Builder
-	for i := range 500 {
-		fmt.Fprintf(&b, "tests/s%d.spec.ts:3 ", i)
-	}
-	only := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, only, b.String())
-	if rc, out := rvlRunIn(t, wt, "", "-only", only, wt, "visual"); rc != 0 || strings.Contains(out, "narrowed") {
-		t.Errorf("-only: exit %d, want 0 and no narrowing:\n%.600s", rc, out)
-	}
-	if got, _ := os.ReadFile(argv); !strings.Contains(string(got), "tests/s499.spec.ts:3 --retries=1") {
-		t.Errorf("-only ran %.200q, want all 500 entries", got)
-	}
-	wt, argv = rvlWideFixture(t, 39) // 39 files and the tail's: 40, not over
-	if rc, out := rvlRunIn(t, wt, "", wt, "visual"); rc != 0 || strings.Contains(out, "narrowed") {
-		t.Errorf("40 spec files: exit %d, want 0 and no narrowing:\n%.600s", rc, out)
-	}
-	if got, _ := os.ReadFile(argv); !strings.Contains(string(got), "tests/s38.spec.ts:3 tests/smoke.spec.ts:1") {
-		t.Errorf("40 spec files ran %.200q, want the whole selection", got)
-	}
-}
-
-// TestRunVerifyListWideSelectionWithNothingOfItsOwnRunsTheSmokeSet: a wide
-// selection whose change edits no selected spec, under a `specs` row that
-// prints no tail, runs the smoke set (THE SMOKE FALLBACK), never nothing.
-func TestRunVerifyListWideSelectionWithNothingOfItsOwnRunsTheSmokeSet(t *testing.T) {
-	t.Parallel()
-	specs := rvlScript(t, `[ -z "$(git -C "$1" diff --name-only "$2")" ] || for i in $(seq 0 60); do echo "tests/s$i.spec.ts"; done
-`) + " <frontend-root> <merge-base>"
-	wt, _ := rvlVisualSetup(t, "echo VISUAL-RAN [<specs>]", "web/src/a.tsx", "", specs, false, false, false)
-	if rc, out := rvlRunIn(t, wt, "", wt, "visual"); rc != 0 || !strings.Contains(out, "VISUAL-RAN [--grep @smoke]") {
-		t.Errorf("exit %d, want 0 and the smoke set:\n%.900s", rc, out)
-	}
-}
-
-// TestRunVerifyListWideTailOverDirtyTreeIsLeftOut: a wide selection's tail,
-// the `specs` row over HEAD, reads the working tree too, so an uncommitted
-// edit makes it the wide selection again; it is left out, said on stderr, and
-// the run is the specs the change edits, then the smoke set in a second
-// invocation -- targeted plus smoke always, never the whole suite unprompted.
-func TestRunVerifyListWideTailOverDirtyTreeIsLeftOut(t *testing.T) {
-	t.Parallel()
-	wt, argv := rvlWideFixture(t, 500)
-	guardtest.WriteFile(t, filepath.Join(wt, "tests/s7.spec.ts"), "y\n")
-	rc, out := rvlRunIn(t, wt, "", wt, "visual")
-	got, _ := os.ReadFile(argv) // the second invocation's arguments
-	if note := "tail over HEAD names 501 spec files, more than 40"; rc != 0 || string(got) != "--grep @smoke\n" || !strings.Contains(out, note) || !strings.Contains(out, "tests/s7.spec.ts:3\n}; rvl_rc=$?; {") {
-		t.Errorf("exit %d, argv %q, want the edited spec then %q and %q:\n%.1200s", rc, got, "--grep @smoke\n", note, out)
-	}
-}
-
-// rvlRoundFixture is a worktree whose change touches a theme file, so the
-// `specs` row maps every spec from the kickoff base, and whose fix round then
-// touches screen b alone. The `verify` row writes its arguments to argv and
-// exits rc; h1 is the HEAD the first verify ran at.
-func rvlRoundFixture(t *testing.T, rc int) (wt, argv, h1 string) {
-	t.Helper()
-	argv = filepath.Join(t.TempDir(), "argv")
-	verify := rvlScript(t, "echo \"$*\" > "+argv+"\ncat "+argv+".summary 2>/dev/null\nexit "+strconv.Itoa(rc)+"\n") + " <specs>"
-	specs := rvlScript(t, `for f in $(git -C "$1" diff --name-only "$2"); do case $f in
-web/src/theme.css) echo a.spec.ts; echo b.spec.ts; echo c.spec.ts;;
-web/src/*.tsx) f=${f##*/}; echo "${f%.tsx}.spec.ts";;
-esac; done | sort -u
-`) + " <frontend-root> <merge-base>"
-	wt, _ = rvlVisualSetup(t, verify, "web/src/theme.css", "", specs, false, false, false)
-	h1 = rvlGit(t, wt, "rev-parse", "HEAD")
-	guardtest.WriteFile(t, filepath.Join(wt, "web/src/b.tsx"), "x\n")
-	rvlGit(t, wt, "add", "-A")
-	rvlGit(t, wt, "commit", "-q", "-m", "fix")
-	return wt, argv, h1
-}
-
 // rvlRows is a `flow record dispatches` answer of verifier rows, key then
 // diffBase.
 func rvlRows(t *testing.T, pairs ...string) func(string) ([]byte, error) {
@@ -2231,64 +1313,6 @@ func rvlRows(t *testing.T, pairs ...string) func(string) ([]byte, error) {
 		t.Fatal(err)
 	}
 	return func(string) ([]byte, error) { return b, nil }
-}
-
-// TestRunVerifyListReRunSelectsFromTheRoundBase pins THE ROUND'S SELECTION
-// (kan-1099): a first verify selects from the kickoff base -- every spec, the
-// change touching the theme -- and a re-run from the HEAD the previous verify
-// row recorded, never from a row of its own round.
-func TestRunVerifyListReRunSelectsFromTheRoundBase(t *testing.T) {
-	t.Parallel()
-	wt, argv, h1 := rvlRoundFixture(t, 0)
-	head := rvlGit(t, wt, "rev-parse", "HEAD")
-	stub, _ := rvlFlowStub(t, "{}", 1)
-	rows := rvlRows(t, "verify", h1, "verify-fix-1-"+filepath.Base(wt), head)
-	for key, want := range map[string]string{"verify": "a.spec.ts b.spec.ts c.spec.ts\n", "verify-fix-1": "b.spec.ts\n"} {
-		rc, out := rvlRunRows(t, wt, stub, nil, rows, wt, "visual", "work", key, "tok", "opus", "low")
-		if got, _ := os.ReadFile(argv); rc != 0 || string(got) != want {
-			t.Errorf("key %s: exit %d, argv %q, want %q\n%s", key, rc, got, want, out)
-		}
-	}
-}
-
-// TestRunVerifyListReRunCoversTheFailingList: a plain re-run adds the spec
-// file of each visual-failing.txt entry to the round's selection, and a green
-// one empties the file.
-func TestRunVerifyListReRunCoversTheFailingList(t *testing.T) {
-	t.Parallel()
-	wt, argv, h1 := rvlRoundFixture(t, 0)
-	list := rvlFailingList(t, wt)
-	guardtest.WriteFile(t, list, "b.spec.ts:8\ntests/c.spec.ts:4\n")
-	stub, _ := rvlFlowStub(t, "{}", 1)
-	rc, out := rvlRunRows(t, wt, stub, nil, rvlRows(t, "verify", h1), wt, "visual", "work", "verify-fix-1", "tok", "opus", "low")
-	got, _ := os.ReadFile(argv)
-	if want := "b.spec.ts tests/c.spec.ts\n"; rc != 0 || string(got) != want {
-		t.Errorf("exit %d, argv %q, want %q\n%s", rc, got, want, out)
-	}
-	if b, _ := os.ReadFile(list); len(b) != 0 {
-		t.Errorf("a green re-run left %q in the failing list", b)
-	}
-}
-
-// TestRunVerifyListOnlyGroupsAsTheFailingRowDid: -only carries no key, so
-// its `specs` row selects as the newest verify row did -- from the kickoff
-// base after a first verify, from the round base after a re-run.
-func TestRunVerifyListOnlyGroupsAsTheFailingRowDid(t *testing.T) {
-	t.Parallel()
-	wt, argv, h1 := rvlRoundFixture(t, 1)
-	head := rvlGit(t, wt, "rev-parse", "HEAD")
-	guardtest.WriteFile(t, argv+".summary", "  1 failed\n    [p] › a.spec.ts:1:1 › a\n")
-	only := filepath.Join(t.TempDir(), "only")
-	guardtest.WriteFile(t, only, "a.spec.ts:1\n")
-	for want, rows := range map[string]func(string) ([]byte, error){
-		"  failing in the change's specs (1): a.spec.ts:1\n": rvlRows(t, "verify", head),
-		"  failing elsewhere (1): a.spec.ts:1\n":             rvlRows(t, "verify", h1, "verify-fix-1", head),
-	} {
-		rc, out := rvlRunRows(t, wt, "", nil, rows, "-only", only, wt, "visual")
-		if rc != 1 || !strings.Contains(out, want) {
-			t.Errorf("exit %d, want 1 and %q\n%s", rc, want, out)
-		}
-	}
 }
 
 // TestRunVerifyListRefusesAnUnsuffixedKeyInAMultiWorktreeChange pins
@@ -2521,5 +1545,21 @@ func TestRgtRunStopsItsCommandsWhenTheGuardIsKilled(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the command's child %d outlived the killed guard", pid)
 		}
+	}
+}
+
+// TestRunVerifyListRefusesAnUnlistableRegressionCheckout: a `regression
+// checkout` whose `git worktree list` fails is refused naming the failure,
+// never read as a checkout holding no worktree.
+func TestRunVerifyListRefusesAnUnlistableRegressionCheckout(t *testing.T) {
+	t.Parallel()
+	wt, appWT := rvlVisualSetup(t, "echo VISUAL-RAN <specs>", "web/src/a.tsx", "", "", false, true, false)
+	app := filepath.Join(filepath.Dir(appWT), "app")
+	if err := os.RemoveAll(filepath.Join(app, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	rc, out := rvlRunIn(t, wt, "", wt, "visual")
+	if rc != 1 || strings.Contains(out, "VISUAL-RAN") || !strings.Contains(out, "cannot list its worktrees") {
+		t.Fatalf("exit %d, want 1 and a not-run line naming the failed listing\n%s", rc, out)
 	}
 }

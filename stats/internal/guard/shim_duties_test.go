@@ -19,7 +19,6 @@ import (
 func TestCannotAnswerCodes(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]int{
-		"run-reproducer":        4,
 		"break-and-prove":       4,
 		"close-task":            2,
 		"check-unfinished-work": 2,
@@ -97,10 +96,10 @@ func cwdEnv(root, dir string) core.Env {
 func TestCwdCheckoutReexec(t *testing.T) {
 	t.Parallel()
 	main, wt, bare := cwdFixture(t)
-	if got, ok := core.CwdCheckout(cwdEnv(main, wt), "check-guard-calls"); !ok || got != wt+"/scripts/flow-guard" {
+	if got, ok := core.CwdCheckout(cwdEnv(main, wt), "check-dev-stack-fresh"); !ok || got != wt+"/scripts/flow-guard" {
 		t.Errorf("from another worktree: %q %v; want %s/scripts/flow-guard", got, ok, wt)
 	}
-	if got, ok := core.CwdCheckout(cwdEnv(main, wt+"/scripts"), "check-guard-calls"); !ok || got != wt+"/scripts/flow-guard" {
+	if got, ok := core.CwdCheckout(cwdEnv(main, wt+"/scripts"), "check-dev-stack-fresh"); !ok || got != wt+"/scripts/flow-guard" {
 		t.Errorf("from inside another worktree: %q %v; want %s/scripts/flow-guard", got, ok, wt)
 	}
 
@@ -121,7 +120,7 @@ func TestCwdCheckoutReexec(t *testing.T) {
 		{"a worktree without scripts/flow-guard", main, bare},
 		{"no FLOW_GUARD_REPO_ROOT", "", wt},
 	} {
-		if got, ok := core.CwdCheckout(cwdEnv(c.root, c.dir), "check-guard-calls"); ok {
+		if got, ok := core.CwdCheckout(cwdEnv(c.root, c.dir), "check-dev-stack-fresh"); ok {
 			t.Errorf("from %s: re-exec'd %q; want no re-exec", c.what, got)
 		}
 	}
@@ -132,13 +131,13 @@ func TestCwdCheckoutReexec(t *testing.T) {
 func TestCwdCheckoutGuardSet(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"check-dev-stack-fresh", "check-guard-calls",
+		"check-dev-stack-fresh",
 	}
 	if got := slices.Sorted(maps.Keys(core.SelfJudging)); !slices.Equal(got, want) {
 		t.Fatalf("selfJudging = %q, want %q", got, want)
 	}
 	main, wt, _ := cwdFixture(t)
-	for _, name := range []string{"check-unfinished-work", "run-reproducer", "integrate-change"} {
+	for _, name := range []string{"check-unfinished-work", "break-and-prove", "integrate-change"} {
 		if got, ok := core.CwdCheckout(cwdEnv(main, wt), name); ok {
 			t.Errorf("%s is not self-judging but re-exec'd %q", name, got)
 		}
