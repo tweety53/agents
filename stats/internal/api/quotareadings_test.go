@@ -73,6 +73,10 @@ func TestQuotaReadingsRoutes(t *testing.T) {
 		body != `[{"day":"2026-06-10","pct":40},{"day":"2026-06-11","pct":47.5}]`+"\n" {
 		t.Errorf("GET = %d %s", status, body)
 	}
+	// 2024-01-01..2024-12-31 (a leap year) inclusive is 366 days, exactly the limit.
+	if status, body := do("GET", "/api/v1/quota-readings?from=2024-01-01&to=2024-12-31", ""); status != http.StatusOK {
+		t.Errorf("GET of a 366-day window = %d %s, want 200", status, body)
+	}
 	if status, body := do("DELETE", "/api/v1/quota-readings/2026-06-10", ""); status != http.StatusNoContent {
 		t.Errorf("DELETE status %d, body %s", status, body)
 	}
@@ -88,6 +92,8 @@ func TestQuotaReadingsRoutes(t *testing.T) {
 		{"DELETE", "/api/v1/quota-readings/nope", ""},
 		{"GET", "/api/v1/quota-readings?from=2026-06-10", ""},
 		{"GET", "/api/v1/quota-readings?from=2025-01-01&to=2026-06-12", ""},
+		// 2025-01-01..2026-01-02 inclusive is 367 days, one more than the limit.
+		{"GET", "/api/v1/quota-readings?from=2025-01-01&to=2026-01-02", ""},
 	} {
 		if status, body := do(c.method, c.path, c.body); status != http.StatusBadRequest {
 			t.Errorf("%s %s %s = %d %s, want 400", c.method, c.path, c.body, status, body)

@@ -2293,7 +2293,7 @@ describe("daily costs", () => {
       { day: "2026-06-17", pct: 20 },
     ]);
     await renderDaily();
-    expect(quotaGetMock).toHaveBeenLastCalledWith("2026-06-12", "2026-06-19");
+    expect(quotaGetMock).toHaveBeenCalledWith("2026-06-12", "2026-06-19");
     const bars = screen.getAllByTestId("dc-bar");
     await waitFor(() => expect(note(bars[0])).toEqual(["+10%", "$1.30/%"])); // $13 / 10 %
     expect(note(bars[1])).toEqual(["+5%", "$2.80/%"]); // $14 / 5 %
@@ -2319,6 +2319,45 @@ describe("daily costs", () => {
     await waitFor(() => expect(quotaGetMock.mock.calls.length).toBeGreaterThan(gets));
     await userEvent.click(within(form).getByRole("button", { name: "Clear" }));
     expect(quotaDeleteMock).toHaveBeenCalledWith("2026-06-18");
+  });
+
+  it("daily costs fills the % with the chosen day's stored reading", async () => {
+    quotaGetMock.mockImplementation((from: string, to: string) =>
+      Promise.resolve(from === to ? (from === "2026-06-18" ? [{ day: from, pct: 55 }] : []) : []),
+    );
+    await renderDaily();
+    const form = screen.getByRole("group", { name: "Weekly quota" });
+    expect(within(form).getByLabelText("Quota %")).toHaveValue(null);
+    fireEvent.change(within(form).getByLabelText("Day"), { target: { value: "2026-06-18" } });
+    await waitFor(() => expect(within(form).getByLabelText("Quota %")).toHaveValue(55));
+    fireEvent.change(within(form).getByLabelText("Day"), { target: { value: "2026-06-17" } });
+    await waitFor(() => expect(within(form).getByLabelText("Quota %")).toHaveValue(null));
+  });
+
+  it("daily costs offers no Clear without a day", async () => {
+    await renderDaily();
+    const form = screen.getByRole("group", { name: "Weekly quota" });
+    fireEvent.change(within(form).getByLabelText("Day"), { target: { value: "" } });
+    expect(within(form).getByRole("button", { name: "Clear" })).toBeDisabled();
+  });
+
+  it("daily costs drops a failed readings load's notes and its alert once a later load succeeds", async () => {
+    quotaGetMock.mockResolvedValue([
+      { day: "2026-06-05", pct: 10 },
+      { day: "2026-06-06", pct: 20 },
+      { day: "2026-06-12", pct: 30 },
+      { day: "2026-06-13", pct: 40 },
+    ]);
+    await renderDaily();
+    await waitFor(() => expect(note(screen.getAllByTestId("dc-bar")[0])).toEqual(["+10%", "$1.30/%"]));
+    // The earlier window's load fails: no alert left behind later, and no reading of the window before shown.
+    quotaGetMock.mockRejectedValueOnce(new Error("boom"));
+    await press("Earlier");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Quota: boom"));
+    expect(screen.queryAllByTestId("wc-note")).toHaveLength(0);
+    await press("Later");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(note(screen.getAllByTestId("dc-bar")[0])).toEqual(["+10%", "$1.30/%"]));
   });
 });
 

@@ -20,7 +20,7 @@ type QuotaReadingStore interface {
 
 var _ QuotaReadingStore = (*store.Store)(nil)
 
-// maxQuotaWindowDays bounds one GET's window.
+// maxQuotaWindowDays bounds one GET's inclusive window, in days.
 const maxQuotaWindowDays = 366
 
 // WithQuotaReadings registers the /api/v1/quota-readings routes against s.
@@ -56,7 +56,7 @@ func (h *quotaReadingHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "to: "+err.Error())
 		return
 	}
-	if to.Before(from) || to.Sub(from) > maxQuotaWindowDays*24*time.Hour {
+	if to.Before(from) || to.Sub(from) >= maxQuotaWindowDays*24*time.Hour {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("the window must run forwards and span at most %d days", maxQuotaWindowDays))
 		return
 	}

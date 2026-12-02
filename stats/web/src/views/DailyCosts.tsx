@@ -87,10 +87,15 @@ export function DailyCosts() {
     let cancelled = false;
     getQuotaReadings(qFrom, qTo)
       .then((r) => {
-        if (!cancelled) setReadings(r);
+        if (cancelled) return;
+        setReadings(r);
+        setQuotaError(null);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setQuotaError(err instanceof Error ? err.message : String(err));
+        if (cancelled) return;
+        // Another window's readings would match this window's day keys.
+        setReadings([]);
+        setQuotaError(err instanceof Error ? err.message : String(err));
       });
     return () => {
       cancelled = true;
@@ -106,6 +111,21 @@ export function DailyCosts() {
   });
   const [qDay, setQDay] = useState(() => ymd(new Date(end)));
   const [qPct, setQPct] = useState("");
+  // The chosen day's stored reading fills the % field, empty when it has none.
+  useEffect(() => {
+    if (!qDay) return;
+    let cancelled = false;
+    getQuotaReadings(qDay, qDay)
+      .then((r) => {
+        if (!cancelled) setQPct(r.length ? String(r[0].pct) : "");
+      })
+      .catch(() => {
+        // The window's own load reports a failing store.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qDay, saved]);
   const send = (p: Promise<void>) =>
     p.then(
       () => {
@@ -156,7 +176,7 @@ export function DailyCosts() {
         <input type="date" aria-label="Day" required value={qDay} onChange={(e) => setQDay(e.target.value)} />
         <input type="number" aria-label="Quota %" placeholder="%" required min={0} max={100} step="any" value={qPct} onChange={(e) => setQPct(e.target.value)} />
         <button type="submit">Save</button>
-        <button type="button" onClick={() => void send(deleteQuotaReading(qDay))}>
+        <button type="button" disabled={!qDay} onClick={() => void send(deleteQuotaReading(qDay))}>
           Clear
         </button>
         {quotaError && <span role="alert">Quota: {quotaError}</span>}
