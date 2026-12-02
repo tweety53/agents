@@ -249,7 +249,7 @@ func TestPairJudgeFallsBack(t *testing.T) {
 	}{
 		{name: "missing command", missing: true, policy: pjPolicy(row), cause: "not runnable"},
 		{name: "non-zero exit", answer: "exit 1\n", policy: pjPolicy(row), cause: "exit 1"},
-		{name: "timeout", answer: "exec sleep 5\n", policy: pjPolicy(row), timeout: 200 * time.Millisecond, cause: "timed out after 200ms (judge "},
+		{name: "timeout", answer: "exec sleep 86400\n", policy: pjPolicy(row), timeout: 200 * time.Millisecond, cause: "timed out after 200ms (judge "},
 		{name: "no PAIR line", answer: pjJSON("REASON: r", ""), policy: pjPolicy(row), cause: "no PAIR"},
 		{name: "pick outside the candidates", answer: pjJSON("PAIR: opus/flow-high\nREASON: r", ""), policy: pjPolicy(row), cause: "outside the candidates"},
 		{name: "no pair-judge row", answer: pjAnswer, policy: "{" + row + "}", cause: "no pair-judge pair"},
@@ -263,13 +263,11 @@ func TestPairJudgeFallsBack(t *testing.T) {
 				env = guardtest.PolicyFlowEnv(t, c.policy, "FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.dir+"/absent")
 			}
 			env.PairJudgeTimeout = c.timeout
-			start := time.Now()
+			// The timeout stub never exits on its own: only the deadline's kill ends the run,
+			// and a missing kill fails the package's -timeout rather than a wall-clock bound.
 			r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "a plan")}, env)
 			if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "opus low fallback ") || !strings.Contains(r.Stdout, c.cause) || strings.Count(r.Stdout, "\n") != 1 {
 				t.Fatalf("rc=%d stdout=%q, want 0 and one `opus low fallback …%s…` line", r.Rc, r.Stdout, c.cause)
-			}
-			if c.timeout > 0 && time.Since(start) > 4*time.Second {
-				t.Errorf("a %v deadline took %v", c.timeout, time.Since(start))
 			}
 			if c.name == "no pair-judge row" && stub.ran() {
 				t.Error("the judge ran with no pair-judge pair to run on")
