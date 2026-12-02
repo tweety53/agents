@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,53 +16,43 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/write-panel-diff.sh shim (KAN-1058).
-//
-// flow-guard write-panel-diff — write one review-panel diff and its touched list
-// (skills/flow/review-panel.md).
+// flow-guard write-panel-diff — write one review-panel diff (skills/flow/review-panel.md).
 //
 // Usage:
-//   flow-guard write-panel-diff final      <canonical-wt> <wt> <merge-base> [<wt> <merge-base>...]
-//   flow-guard write-panel-diff late-fix   <canonical-wt> <wt> <fix-start-sha> [...]
-//   flow-guard write-panel-diff fix-round <N> <canonical-wt> <wt> <fix-base> [...]
 //
-// Writes two files into <canonical-wt>/.superpowers/sdd/, each atomically
-// (a temp file renamed over the target), and prints both paths, one per line:
-//   final-review.diff | late-fix.diff | fix-round-<N>.diff
-//   <that file>.touched — the [TOUCHED_FILES] list
-// A `final` write also removes any late-fix.diff and its .touched: a full
-// pass 1 makes them stale, and a slot must never read them in its place.
+//	flow-guard write-panel-diff final      <canonical-wt> <wt> <merge-base> [<wt> <merge-base>...]
+//	flow-guard write-panel-diff late-fix   <canonical-wt> <wt> <fix-start-sha> [...]
+//	flow-guard write-panel-diff fix-round <N> <canonical-wt> <wt> <fix-base> [...]
 //
-// Both are sectioned per worktree, in argument order, each section opened by
-//   # worktree: <wt> — merge base <sha>
-// naming the worktree's own second argument (its merge base, fix-start sha
-// or fix base). final-review.diff alone opens with the semantics line
-//   # final-review.diff — working tree vs merge-base, unstaged changes included
-// Each diff section is that worktree's `git diff` over the kind's range, and
-// each .touched section `git diff --name-status` over the same range:
-//   final       git diff <merge-base>          (the working tree: staged and unstaged)
-//   late-fix    git diff <fix-start-sha>       (the working tree)
-//   fix-round   git diff <fix-base>..HEAD
-// Every diff section (never the .touched one) runs with --irreversible-delete,
+// Writes final-review.diff | late-fix.diff | fix-round-<N>.diff into
+// <canonical-wt>/.superpowers/sdd/ atomically (a temp file renamed over the
+// target) and prints its path. A `final` write also removes any late-fix.diff:
+// a full pass 1 makes it stale, and a slot must never read it in its place.
+//
+// The diff is sectioned per worktree, in argument order, each section opened by
+//
+//	# worktree: <wt> — merge base <sha>
+//
+// naming the worktree's own second argument. final-review.diff alone opens with
+//
+//	# final-review.diff — working tree vs merge-base, unstaged changes included
+//
+// Each section is that worktree's `git diff --irreversible-delete` over:
+//
+//	final       git diff <merge-base>          (the working tree: staged and unstaged)
+//	late-fix    git diff <fix-start-sha>       (the working tree)
+//	fix-round   git diff <fix-base>..HEAD
+//
 // so a deleted file shows as its header alone; its old body is
-// `git show <sha>:<path>`, the sha its section's `# worktree:` header names.
+// `git show <sha>:<path>`, the sha its section's header names.
 //
 // A worktree whose own .flow/project.md declares `## panel diff exclude`
-// has every path one of that fence's globs matches left out of both its
-// sections: each git diff above then ends `-- . ':(glob,exclude)<glob>'...`,
-// one per non-blank fence line (skills/flow-contracts/core.md).
+// has every path one of that fence's globs matches left out: each git diff
+// ends `-- . ':(glob,exclude)<glob>'...` (skills/flow-contracts/core.md).
 //
-// Exit codes:
-//   0  both files written
-//   2  cannot answer — a usage error, a worktree/sha pair that fails
-//      ValidateWorktree (stats/internal/guard/plans/paneltouchedpaths.go), or a git
-//      failure; nothing is written
-
-// writePanelDiff is `flow-guard write-panel-diff`: the comment above is the contract -- one panel diff file and its `.touched` list
-// (the `[TOUCHED_FILES]` list), both sectioned per worktree and written
-// atomically into <canonical-wt>/.superpowers/sdd/, both paths printed;
-// exit 0 written, 2 cannot answer with nothing written.
+// Exit 0 written; 2 cannot answer — a usage error, a worktree that is no
+// directory or no git worktree, a sha that does not resolve in it, or a git
+// failure — with nothing written.
 func init() {
 	core.Registry["write-panel-diff"] = writePanelDiff
 }
@@ -111,13 +102,13 @@ func writePanelDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	var diff, touched bytes.Buffer
+	var diff bytes.Buffer
 	if kind == "final" {
 		diff.WriteString("# final-review.diff — working tree vs merge-base, unstaged changes included\n")
 	}
 	for i := 0; i < len(rest); i += 2 {
 		wt, base := rest[i], rest[i+1]
-		if !ValidateWorktree(env, "write-panel-diff", wt, base, gitBin, stderr) {
+		if !wpdValid(env, wt, base, gitBin, stderr) {
 			core.Reason(env, "invalid-worktree")
 			return 2
 		}
@@ -129,21 +120,14 @@ func writePanelDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 		case "fix-round":
 			rng = []string{base + "..HEAD"}
 		}
-		excludes := wpdExcludes(core.Abs(env, wt))
-		header := fmt.Sprintf("# worktree: %s — merge base %s\n", wt, base)
-		for _, o := range []struct {
-			buf   *bytes.Buffer
-			flags []string
-		}{{&diff, []string{"--irreversible-delete"}}, {&touched, []string{"--name-status"}}} {
-			out, err := panelGit(env, gitBin, wt, append(append(append([]string{"diff"}, o.flags...), rng...), excludes...)...).Output()
-			if err != nil {
-				fmt.Fprintf(stderr, "write-panel-diff: git diff %v failed in %s\n", append(o.flags, rng...), wt)
-				core.Reason(env, "git-diff-failed")
-				return 2
-			}
-			o.buf.WriteString(header)
-			o.buf.Write(out)
+		out, err := panelGit(env, gitBin, wt, append(append([]string{"diff", "--irreversible-delete"}, rng...), wpdExcludes(core.Abs(env, wt))...)...).Output()
+		if err != nil {
+			fmt.Fprintf(stderr, "write-panel-diff: git diff %v failed in %s\n", rng, wt)
+			core.Reason(env, "git-diff-failed")
+			return 2
 		}
+		fmt.Fprintf(&diff, "# worktree: %s — merge base %s\n", wt, base)
+		diff.Write(out)
 	}
 
 	dir := core.Abs(env, canon) + "/.superpowers/sdd"
@@ -153,29 +137,22 @@ func writePanelDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "cannot-write-diff")
 		return 2
 	}
-	for _, f := range []struct {
-		name string
-		body []byte
-	}{{file, diff.Bytes()}, {file + ".touched", touched.Bytes()}} {
-		if err := wpdWriteAtomic(filepath.Join(dir, f.name), f.body); err != nil {
-			fmt.Fprintf(stderr, "write-panel-diff: %v\n", err)
-			core.Reason(env, "cannot-write-diff")
-			return 2
-		}
+	if err := wpdWriteAtomic(filepath.Join(dir, file), diff.Bytes()); err != nil {
+		fmt.Fprintf(stderr, "write-panel-diff: %v\n", err)
+		core.Reason(env, "cannot-write-diff")
+		return 2
 	}
 	// A final write opens a full pass 1, so a late-fix.diff left by an
 	// earlier run is stale by construction: removed, so no slot can read it
 	// in place of final-review.diff.
 	if kind == "final" {
-		for _, f := range []string{"late-fix.diff", "late-fix.diff.touched"} {
-			if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				fmt.Fprintf(stderr, "write-panel-diff: %v\n", err)
-				core.Reason(env, "cannot-write-diff")
-				return 2
-			}
+		if err := os.Remove(filepath.Join(dir, "late-fix.diff")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintf(stderr, "write-panel-diff: %v\n", err)
+			core.Reason(env, "cannot-write-diff")
+			return 2
 		}
 	}
-	fmt.Fprintf(stdout, "%s\n%s.touched\n", path, path)
+	fmt.Fprintln(stdout, path)
 	return 0
 }
 
@@ -217,4 +194,42 @@ func wpdWriteAtomic(path string, body []byte) error {
 		_ = os.Remove(f.Name())
 	}
 	return err
+}
+
+// wpdValid is true when worktree is a directory, a git worktree, and
+// mergebase resolves to a commit inside it; false, with stderr naming the
+// failed check, otherwise.
+func wpdValid(env core.Env, worktree, mergebase, gitBin string, stderr io.Writer) bool {
+	const prog = "write-panel-diff"
+	switch {
+	case worktree == "" || mergebase == "":
+		fmt.Fprint(stderr, wpdUsage)
+	case !core.IsDir(core.Abs(env, worktree)):
+		fmt.Fprintf(stderr, "%s: %s is not a directory — cannot determine anything\n", prog, worktree)
+	case panelGit(env, gitBin, worktree, "rev-parse", "--git-dir").Run() != nil:
+		fmt.Fprintf(stderr, "%s: %s is not a git worktree — cannot determine anything\n", prog, worktree)
+	// --end-of-options: a merge base shaped like an option is read as a
+	// revision, fails to resolve, and is reported as such.
+	case panelGit(env, gitBin, worktree, "rev-parse", "--verify", "--end-of-options", mergebase+"^{commit}").Run() != nil:
+		fmt.Fprintf(stderr, "%s: merge base '%s' does not resolve in %s\n", prog, mergebase, worktree)
+	default:
+		return true
+	}
+	return false
+}
+
+// panelGit runs gitBin -C worktree args from env's directory, its stderr
+// discarded, as the library's `2>/dev/null` calls do. core.quotePath=false
+// prints a non-ASCII path as itself, not as a quoted octal escape.
+func panelGit(env core.Env, gitBin, worktree string, args ...string) *exec.Cmd {
+	cmd := exec.Command(gitBin, append([]string{"-C", worktree, "-c", "core.quotePath=false"}, args...)...)
+	cmd.Dir = env.Dir
+	// GIT_CONFIG_GLOBAL is forwarded from env: a
+	// no-op in production, the tests' /dev/null under test.
+	if env.LookupEnv != nil {
+		if v, ok := env.LookupEnv("GIT_CONFIG_GLOBAL"); ok {
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+v)
+		}
+	}
+	return cmd
 }

@@ -105,7 +105,7 @@ func TestWritePanelDiffParity(t *testing.T) {
 			t.Run(tc.label+" over "+string(rune('0'+n))+" worktree(s)", func(t *testing.T) {
 				// Subtests share the worktrees and write into canon, so
 				// they run in order.
-				var want, wantTouched string
+				var want string
 				scratch := t.TempDir()
 				for i := 0; i < len(tc.triples); i += 3 {
 					sem := ""
@@ -113,21 +113,20 @@ func TestWritePanelDiffParity(t *testing.T) {
 						sem = tc.sem
 					}
 					want += wpdHand(t, scratch+"/d", sem, "--irreversible-delete", tc.shape, tc.triples[i:i+3])
-					wantTouched += wpdHand(t, scratch+"/t", "", "--name-status", tc.shape, tc.triples[i:i+3])
 				}
 				r := runGuard("write-panel-diff", tc.args, core.Env{Dir: dir, Getenv: os.Getenv})
 				if r.Rc != 0 {
 					t.Fatalf("exit %d, want 0\n%s", r.Rc, r.Out)
 				}
 				path := canon + "/.superpowers/sdd/" + tc.file
-				if r.Stdout != path+"\n"+path+".touched\n" {
-					t.Errorf("stdout %q, want both paths", r.Stdout)
+				if r.Stdout != path+"\n" {
+					t.Errorf("stdout %q, want the diff's path", r.Stdout)
 				}
 				if got := guardtest.ReadString(path); got != want {
 					t.Errorf("%s differs from the hand recipe\n got %q\nwant %q", tc.file, got, want)
 				}
-				if got := guardtest.ReadString(path + ".touched"); got != wantTouched {
-					t.Errorf("%s.touched differs from --name-status sections\n got %q\nwant %q", tc.file, got, wantTouched)
+				if _, err := os.Stat(path + ".touched"); !os.IsNotExist(err) {
+					t.Errorf("%s.touched was written; nothing reads it (err %v)", tc.file, err)
 				}
 			})
 		}
@@ -147,10 +146,8 @@ func TestWritePanelDiffFinalRemovesStaleLateFix(t *testing.T) {
 			t.Fatalf("%s: exit %d\n%s", args[0], r.Rc, r.Out)
 		}
 	}
-	for _, f := range []string{"late-fix.diff", "late-fix.diff.touched"} {
-		if _, err := os.Stat(w.path + "/.superpowers/sdd/" + f); !os.IsNotExist(err) {
-			t.Errorf("%s survived a final write (err %v)", f, err)
-		}
+	if _, err := os.Stat(w.path + "/.superpowers/sdd/late-fix.diff"); !os.IsNotExist(err) {
+		t.Errorf("late-fix.diff survived a final write (err %v)", err)
 	}
 }
 
@@ -163,7 +160,7 @@ func TestWritePanelDiffRefusals(t *testing.T) {
 		t.Fatal(g.Err)
 	}
 	stub := t.TempDir()
-	guardtest.StubGit(t, stub, `has --name-status "$@"`, "name-status refused")
+	guardtest.StubGit(t, stub, `has --irreversible-delete "$@"`, "diff refused")
 	for _, tc := range []struct {
 		label string
 		args  []string
@@ -196,7 +193,7 @@ func TestWritePanelDiffRefusals(t *testing.T) {
 }
 
 // A deleted file shows in a panel diff as its header alone: its body is
-// never sent to a reviewer, and the .touched list still names it.
+// never sent to a reviewer.
 func TestWritePanelDiffOmitsDeletedBodies(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -218,13 +215,10 @@ func TestWritePanelDiffOmitsDeletedBodies(t *testing.T) {
 			t.Errorf("diff carries the deleted body line -gone:\n%s", diff)
 		}
 	}
-	if touched := guardtest.ReadString(w.path + "/.superpowers/sdd/final-review.diff.touched"); !strings.Contains(touched, "D\tgone.txt") {
-		t.Errorf(".touched lacks D\\tgone.txt:\n%s", touched)
-	}
 }
 
 // A worktree's `## panel diff exclude` globs leave matching paths out of
-// both the diff and its .touched list; every other path stays (kan-1012: the
+// the diff; every other path stays (kan-1012: the
 // vendored handoff_* directories were a third of final-review.diff).
 func TestWritePanelDiffHonoursProjectExcludes(t *testing.T) {
 	t.Parallel()
@@ -246,47 +240,11 @@ func TestWritePanelDiffHonoursProjectExcludes(t *testing.T) {
 	if r.Rc != 0 {
 		t.Fatalf("exit %d, want 0\n%s", r.Rc, r.Out)
 	}
-	for _, f := range []string{"final-review.diff", "final-review.diff.touched"} {
-		body := guardtest.ReadString(w.path + "/.superpowers/sdd/" + f)
-		if strings.Contains(body, "handoff_x/") {
-			t.Errorf("%s carries the excluded handoff_x/:\n%s", f, body)
-		}
-		if !strings.Contains(body, "b.txt") || !strings.Contains(body, ".flow/project.md") {
-			t.Errorf("%s lost a path no glob matches:\n%s", f, body)
-		}
+	body := guardtest.ReadString(w.path + "/.superpowers/sdd/final-review.diff")
+	if strings.Contains(body, "handoff_x/") {
+		t.Errorf("final-review.diff carries the excluded handoff_x/:\n%s", body)
 	}
-}
-
-// The size cap leaves a worktree's `## panel diff exclude` paths out as the
-// panel diff does (kan-1012 self-review): a 40-line vendored
-// handoff_x/screen.html beside a Markdown-only change counts toward neither
-// the cap nor the .touched list.
-func TestPanelDiffHonoursProjectExcludes(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	var g guardtest.FxGit
-	wt := dir + "/wt"
-	g.CopyShape(wt, guardtest.RepoShape{Branch: "work"})
-	g.Write(wt+"/README.md", "base")
-	g.Git(wt, "add", ".")
-	g.Git(wt, "commit", "-qm", "base")
-	mb := g.Git(wt, "rev-parse", "HEAD")
-	for _, d := range []string{"/.flow", "/handoff_x"} {
-		guardtest.Mkdir(t, wt+d)
-	}
-	g.Write(wt+"/.flow/project.md", "# p\n\n## panel diff exclude\n\n```text\nhandoff_*/**\n```\n")
-	g.Write(wt+"/handoff_x/screen.html", strings.Repeat("vendored\n", 40))
-	g.Git(wt, "add", ".")
-	g.Git(wt, "commit", "-qm", "change")
-	if g.Err != nil {
-		t.Fatal(g.Err)
-	}
-	env := core.Env{Dir: dir, Getenv: os.Getenv, LookupEnv: guardtest.HermeticGitLookup}
-	r := runGuard("write-panel-diff", []string{"final", wt, wt, mb}, env)
-	if r.Rc != 0 {
-		t.Fatalf("write-panel-diff: exit %d, want 0\n%s", r.Rc, r.Out)
-	}
-	if touched := guardtest.ReadString(wt + "/.superpowers/sdd/final-review.diff.touched"); strings.Contains(touched, "handoff_x") {
-		t.Errorf(".touched names the excluded path:\n%s", touched)
+	if !strings.Contains(body, "b.txt") || !strings.Contains(body, ".flow/project.md") {
+		t.Errorf("final-review.diff lost a path no glob matches:\n%s", body)
 	}
 }
