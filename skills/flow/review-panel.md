@@ -144,10 +144,6 @@ result carries one test that fails without it.
    test-only, comment-only for a comment finding, or a history repair for a commit finding. Each
    verified finding's status is recorded in one call. Every fixed Critical or Important leaves a
    tracked regression test; a draw or geometry fix lands a PIXEL PROBE (`skills/flow/worker-brief.md`).
-   Each regression test's proof — the fixed code mutated back, that test failing — is recorded
-   before the round's re-run launches: `flow record mutation -change <name> -round <round> -path
-   <path> -mutated '<the mutation>' -test '<the failing test>'`; `-mutated none -test '<reason>'`
-   where no mutation applies, `-late '<reason>'` once the re-run already began.
 4. **Re-run.** Write `fix-round-<N>.diff` over each worktree's `<fix-base>..HEAD` (step 1),
    then only the slots that raised a finding the round fixed (a `-supersedes` row counts as its
    first's), on role `panel-rerun`, each reading `fix-round-N.diff` with its `FINDINGS` and `FIX

@@ -12,15 +12,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-func (f *fakeStore) RecordConfidenceEstimate(_ context.Context, projectKey string, in records.ConfidenceEstimate) (records.ConfidenceEstimate, error) {
-	if in.Score < 1 || in.Score > 99 {
-		return records.ConfidenceEstimate{}, fmt.Errorf("%w: score", store.ErrConfidenceEstimateInvalid)
-	}
-	in.ID, in.Project, in.ReviewStatus = int64(len(f.confidence)+1), projectKey, "to-review"
-	f.confidence = append(f.confidence, in)
-	return in, nil
-}
-
 func (f *fakeStore) ConfidenceTags(context.Context) ([]records.ConfidenceTag, error) {
 	return []records.ConfidenceTag{{Tag: "missing-fixture", Count: len(f.confidence)}}, nil
 }
@@ -68,9 +59,7 @@ func (f *fakeStore) ReviewConfidenceEstimate(_ context.Context, projectKey strin
 	return store.ErrConfidenceEstimateNotFound
 }
 
-// TestConfidenceRoutes: POST records an estimate under the path's project and
-// change (201), to-review, and refuses a store-invalid one (400); the tags
-// route lists the tags; the page route answers the rows of one review status
+// TestConfidenceRoutes: the tags route lists the tags; the page route answers the rows of one review status
 // with the total, the paging echo and every status's count, and refuses a
 // bad limit or a missing status (400); PATCH review moves the row to another
 // status with its reason (204) and answers 404 for an unknown id.
@@ -78,19 +67,7 @@ func TestConfidenceRoutes(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()
 	ts := newTestServer(t, fs)
-	post := ts.URL + "/api/v1/confidence/proj/kan-1"
-
-	resp, raw := postJSON(t, post, map[string]any{"change": "ignored", "stage": "implement", "task": "2+3", "score": 80, "gaps": []string{"g"}, "tags": []string{"missing-fixture"}})
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST = %d (%s), want 201", resp.StatusCode, raw)
-	}
-	var got records.ConfidenceEstimate
-	if err := json.Unmarshal(raw, &got); err != nil || got.ID != 1 || got.Change != "kan-1" || got.Project != "proj" || got.Task != "2+3" || got.ReviewStatus != "to-review" {
-		t.Errorf("POST echoed %s (%v), want id 1, change kan-1 from the path, project proj, to-review", raw, err)
-	}
-	if resp, raw := postJSON(t, post, map[string]any{"stage": "implement", "task": "1", "score": 100, "gaps": []string{"g"}, "tags": []string{"x"}}); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("POST score 100 = %d (%s), want 400", resp.StatusCode, raw)
-	}
+	fs.confidence = []records.ConfidenceEstimate{{ID: 1, Project: "proj", Change: "kan-1", Stage: "implement", Task: "2+3", Score: 80, Gaps: []string{"g"}, Tags: []string{"missing-fixture"}, ReviewStatus: "to-review"}}
 
 	if code, body := doGet(t, ts, "/api/v1/confidence/proj/kan-1"); code != http.StatusOK || !strings.Contains(body, `"score":80`) {
 		t.Errorf("GET change estimates = %d %q, want the recorded row", code, body)

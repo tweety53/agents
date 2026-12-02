@@ -938,24 +938,6 @@ func (stubStageStore) RunRecord(context.Context, string, string) (records.Run, e
 	return records.Run{}, errStageStoreNotImplemented
 }
 
-// stubStageStore's incident methods (KAN-451) -- see the
-// doc comment above for why every one of these is unreachable here.
-func (stubStageStore) RecordIncident(context.Context, string, records.Incident) (records.Incident, error) {
-	return records.Incident{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListIncidents(context.Context, string) ([]records.Incident, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) RecordSubstitution(context.Context, string, string, records.Substitution) (records.Substitution, error) {
-	return records.Substitution{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListSubstitutions(context.Context, string, string, string) ([]records.Substitution, error) {
-	return nil, errStageStoreNotImplemented
-}
-
 func (stubStageStore) RecordVerifyRun(context.Context, string, string, records.VerifyRun) (records.VerifyRun, error) {
 	return records.VerifyRun{}, errStageStoreNotImplemented
 }
@@ -968,63 +950,11 @@ func (stubStageStore) ListVerifyRuns(context.Context, string, string) ([]records
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) ListFindingPatterns(context.Context, string) ([]records.FindingPatternSummary, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListFindingPatternOccurrences(context.Context, string, string) ([]records.FindingPatternOccurrence, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) AddHazard(context.Context, string, records.Hazard) (records.Hazard, error) {
-	return records.Hazard{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListHazards(context.Context, string, string, bool) ([]records.Hazard, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) RetireHazard(context.Context, string, string) (records.Hazard, error) {
-	return records.Hazard{}, errStageStoreNotImplemented
-}
-
 func (stubStageStore) RecordSelfReviewFinding(context.Context, string, records.SelfReviewFinding) (records.SelfReviewFinding, error) {
 	return records.SelfReviewFinding{}, errStageStoreNotImplemented
 }
 
 func (stubStageStore) ListSelfReviewFindings(context.Context, string, string) ([]records.SelfReviewFinding, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) InsertSuiteRun(context.Context, string, records.SuiteRun) (records.SuiteRun, error) {
-	return records.SuiteRun{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListSuiteRuns(context.Context, string, string, int) ([]records.SuiteRun, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) LatestSuiteRunTests(context.Context, string, string, int) (*records.SuiteRun, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-// RecordSpecRun and ListSpecLastRuns are here for the same reason
-// ListSuiteRuns is: api.RecordStore gained the spec last-run pair (KAN-418)
-// and every implementer must keep compiling -- this file's tests never
-// exercise the spec routes through stubStageStore itself.
-func (stubStageStore) RecordSpecRun(context.Context, string, string, time.Time) (records.SpecLastRun, error) {
-	return records.SpecLastRun{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListSpecLastRuns(context.Context, string, []string) ([]records.SpecLastRun, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) RecordTaskCount(context.Context, string, string, records.TaskCount) (records.TaskCount, error) {
-	return records.TaskCount{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListTaskCounts(context.Context, string, string) ([]records.TaskCount, error) {
 	return nil, errStageStoreNotImplemented
 }
 
@@ -1044,10 +974,6 @@ func (stubStageStore) RecordDecision(context.Context, string, string, records.De
 	return records.Decision{}, false, errStageStoreNotImplemented
 }
 
-func (stubStageStore) RecordChangeSummary(context.Context, string, string, string) (records.ChangeSummary, bool, error) {
-	return records.ChangeSummary{}, false, errStageStoreNotImplemented
-}
-
 func (stubStageStore) ChangeSummary(context.Context, string, string) (records.ChangeSummary, error) {
 	return records.ChangeSummary{}, errStageStoreNotImplemented
 }
@@ -1062,10 +988,6 @@ func (stubStageStore) ListDecisions(context.Context, string, string) ([]records.
 
 func (stubStageStore) RecordPass(context.Context, string, string, records.Pass) (records.Pass, error) {
 	return records.Pass{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) RecordMutation(context.Context, string, string, records.Mutation) (records.Mutation, error) {
-	return records.Mutation{}, errStageStoreNotImplemented
 }
 
 var _ api.RecordStore = stubStageStore{}

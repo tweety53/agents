@@ -15,7 +15,6 @@ import (
 // write. New registers the routes when its RecordStore also satisfies this,
 // which *store.Store does.
 type confidenceStore interface {
-	RecordConfidenceEstimate(ctx context.Context, projectKey string, in records.ConfidenceEstimate) (records.ConfidenceEstimate, error)
 	ConfidenceTags(ctx context.Context) ([]records.ConfidenceTag, error)
 	ConfidenceEstimatesPage(ctx context.Context, status string, limit, offset int) (store.ConfidencePage, error)
 	ConfidenceEstimatesForChange(ctx context.Context, projectKey, change string) ([]records.ConfidenceEstimate, error)
@@ -27,26 +26,6 @@ var _ confidenceStore = (*store.Store)(nil)
 type confidenceHandler struct {
 	store  confidenceStore
 	logger *slog.Logger
-}
-
-// record serves POST /api/v1/confidence/{project}/{change}: one estimate
-// below 100%. The change comes from the path, never the body. A store
-// validation refusal is 400 through mapStoreError.
-func (h *confidenceHandler) record(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	var in records.ConfidenceEstimate
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	in.Change = change
-	out, err := h.store.RecordConfidenceEstimate(r.Context(), project, in)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record confidence estimate for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
 }
 
 // forChange serves GET /api/v1/confidence/{project}/{change}: the change's

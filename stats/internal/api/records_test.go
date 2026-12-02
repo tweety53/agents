@@ -3,7 +3,6 @@ package api_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -238,28 +237,15 @@ func (f *fakeStore) RunRecord(_ context.Context, projectKey, change string) (rec
 			out.Passes = append(out.Passes, p.pass)
 		}
 	}
-	for _, m := range f.mutations {
-		if m.projectKey == projectKey && m.changeName == change {
-			out.Mutations = append(out.Mutations, m.mutation)
-		}
-	}
 	sort.Slice(out.Dispatches, func(i, j int) bool { return out.Dispatches[i].Seq < out.Dispatches[j].Seq })
 	sort.Slice(out.Findings, func(i, j int) bool { return refLess(out.Findings[i].Ref, out.Findings[j].Ref) })
 	sort.Slice(out.Passes, func(i, j int) bool { return passOrderLess(out.Passes[i], out.Passes[j]) })
-	sort.Slice(out.Mutations, func(i, j int) bool { return mutationOrderLess(out.Mutations[i], out.Mutations[j]) })
 	return out, nil
 }
 
 // passOrderLess and mutationOrderLess order the pass-log rows the way
 // store.RunRecord's ORDER BY does: by round, then row id.
 func passOrderLess(a, b records.Pass) bool {
-	if a.Round != b.Round {
-		return a.Round < b.Round
-	}
-	return a.ID < b.ID
-}
-
-func mutationOrderLess(a, b records.Mutation) bool {
 	if a.Round != b.Round {
 		return a.Round < b.Round
 	}
@@ -302,84 +288,6 @@ func refDigits(ref string) (int, bool) {
 	return n, true
 }
 
-// incidentRecord is fakeStore's in-memory stand-in for an incidents row.
-// An incident belongs to a project directly (its
-// change_id is nullable), so only the project key is kept beside it.
-type incidentRecord struct {
-	incident   records.Incident
-	projectKey string
-}
-
-// RecordIncident mirrors store.Store.RecordIncident: in.Change, when
-// non-empty, must name a change this fake already knows about -- an unknown
-// name is store.ErrChangeNotFound -- and left empty stores no change at
-// all, exactly as the real store's nullable change_id does.
-func (f *fakeStore) RecordIncident(_ context.Context, projectKey string, in records.Incident) (records.Incident, error) {
-	f.recordCalls++
-	if f.recordIncidentErr != nil {
-		return records.Incident{}, f.recordIncidentErr
-	}
-	if in.Change != "" {
-		if _, ok := f.changes[changeKey(projectKey, in.Change)]; !ok {
-			return records.Incident{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, in.Change)
-		}
-	}
-	f.nextIncidentID++
-	out := in
-	out.ID = f.nextIncidentID
-	if out.OccurredAt.IsZero() {
-		out.OccurredAt = time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC).Add(time.Duration(f.nextIncidentID) * time.Second)
-	}
-	f.incidents = append(f.incidents, incidentRecord{incident: out, projectKey: projectKey})
-	return out, nil
-}
-
-// ListIncidents mirrors store.Store.ListIncidents' ordering: newest first.
-// ListIncidents mirrors store.Store.ListIncidents' filtering: guard == ""
-// means every guard, and falsePositiveOnly restricts to flagged rows.
-func (f *fakeStore) ListIncidents(_ context.Context, projectKey string) ([]records.Incident, error) {
-	f.recordCalls++
-	if f.listIncidentsErr != nil {
-		return nil, f.listIncidentsErr
-	}
-	var out []records.Incident
-	for i := len(f.incidents) - 1; i >= 0; i-- {
-		if f.incidents[i].projectKey == projectKey {
-			out = append(out, f.incidents[i].incident)
-		}
-	}
-	return out, nil
-}
-
-// substitutionRecord is fakeStore's in-memory stand-in for a
-// guard_substitutions row. See dispatchRecord's doc comment for why the
-// owning identity sits beside the row rather than inside it.
-type substitutionRecord struct {
-	substitution records.Substitution
-	projectKey   string
-	changeName   string
-}
-
-// RecordSubstitution mirrors store.Store.RecordSubstitution: every call
-// inserts a new row (a guard hand-substituted five times in one run is
-// five rows of evidence), and an unknown (projectKey, change) pair is
-// store.ErrChangeNotFound, the condition the handler must answer 404 to.
-func (f *fakeStore) RecordSubstitution(_ context.Context, projectKey, change string, in records.Substitution) (records.Substitution, error) {
-	f.recordCalls++
-	if f.recordSubstitutionErr != nil {
-		return records.Substitution{}, f.recordSubstitutionErr
-	}
-	if _, ok := f.changes[changeKey(projectKey, change)]; !ok {
-		return records.Substitution{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
-	}
-	f.nextSubstitutionID++
-	out := in
-	out.ID = f.nextSubstitutionID
-	out.Change = change
-	f.substitutions = append(f.substitutions, substitutionRecord{substitution: out, projectKey: projectKey, changeName: change})
-	return out, nil
-}
-
 // RecordVerifyRun mirrors store.Store.RecordVerifyRun: every call inserts
 // a new row; an unknown change is store.ErrChangeNotFound.
 func (f *fakeStore) RecordVerifyRun(_ context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error) {
@@ -401,34 +309,6 @@ func (f *fakeStore) ListVerifyRuns(_ context.Context, projectKey, change string)
 	return f.verifyRuns[changeKey(projectKey, change)], nil
 }
 
-// ListSubstitutions mirrors store.Store.ListSubstitutions' filtering:
-// guard == "" means every guard, shape == "" means every topology. It also
-// records the args it was called with, so a test can assert the handler
-// parsed and forwarded the query rather than merely that some filter fired.
-func (f *fakeStore) ListSubstitutions(_ context.Context, projectKey, guard, shape string) ([]records.Substitution, error) {
-	f.recordCalls++
-	f.lastListSubstitutionsGuard = guard
-	f.lastListSubstitutionsShape = shape
-	if f.listSubstitutionsErr != nil {
-		return nil, f.listSubstitutionsErr
-	}
-	var out []records.Substitution
-	for i := len(f.substitutions) - 1; i >= 0; i-- {
-		s := &f.substitutions[i]
-		if s.projectKey != projectKey {
-			continue
-		}
-		if guard != "" && s.substitution.Guard != guard {
-			continue
-		}
-		if shape != "" && s.substitution.Shape != shape {
-			continue
-		}
-		out = append(out, s.substitution)
-	}
-	return out, nil
-}
-
 // --- decisions ---
 
 // decisionRecord is fakeStore's in-memory stand-in for a decisions row. See
@@ -438,37 +318,6 @@ type decisionRecord struct {
 	decision   records.Decision
 	projectKey string
 	changeName string
-}
-
-// summaryRecord is fakeStore's in-memory stand-in for a change_summaries
-// row: one per (project, change), the last write replacing the earlier
-// one, exactly as the store's per-change unique constraint behaves.
-type summaryRecord struct {
-	summary    records.ChangeSummary
-	projectKey string
-	changeName string
-}
-
-func (f *fakeStore) RecordChangeSummary(_ context.Context, projectKey, change, summary string) (records.ChangeSummary, bool, error) {
-	f.recordCalls++
-	if f.recordChangeSummaryErr != nil {
-		return records.ChangeSummary{}, false, f.recordChangeSummaryErr
-	}
-	if _, ok := f.changes[changeKey(projectKey, change)]; !ok {
-		return records.ChangeSummary{}, false, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
-	}
-
-	for i := range f.changeSummaries {
-		s := &f.changeSummaries[i]
-		if s.projectKey == projectKey && s.changeName == change {
-			s.summary.Summary = summary
-			return s.summary, false, nil
-		}
-	}
-	f.nextSummaryID++
-	out := records.ChangeSummary{ID: f.nextSummaryID, Summary: summary, RecordedAt: time.Now()}
-	f.changeSummaries = append(f.changeSummaries, summaryRecord{summary: out, projectKey: projectKey, changeName: change})
-	return out, true, nil
 }
 
 func (f *fakeStore) ChangeSummary(_ context.Context, projectKey, change string) (records.ChangeSummary, error) {
@@ -510,12 +359,6 @@ type passRecord struct {
 	changeName string
 }
 
-type mutationRecord struct {
-	mutation   records.Mutation
-	projectKey string
-	changeName string
-}
-
 // RecordPass mirrors store.Store.RecordPass: append-only, every call a new
 // row, and an unknown (projectKey, change) pair is store.ErrChangeNotFound,
 // the condition the handler must answer 404 to.
@@ -531,23 +374,6 @@ func (f *fakeStore) RecordPass(_ context.Context, projectKey, change string, in 
 	out := in
 	out.ID = f.nextPassID
 	f.passes = append(f.passes, passRecord{pass: out, projectKey: projectKey, changeName: change})
-	return out, nil
-}
-
-// RecordMutation is RecordPass's mutation-proof counterpart: append-only,
-// every call a new row, same ErrChangeNotFound shape.
-func (f *fakeStore) RecordMutation(_ context.Context, projectKey, change string, in records.Mutation) (records.Mutation, error) {
-	f.recordCalls++
-	if f.recordMutationErr != nil {
-		return records.Mutation{}, f.recordMutationErr
-	}
-	if _, ok := f.changes[changeKey(projectKey, change)]; !ok {
-		return records.Mutation{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
-	}
-	f.nextMutationID++
-	out := in
-	out.ID = f.nextMutationID
-	f.mutations = append(f.mutations, mutationRecord{mutation: out, projectKey: projectKey, changeName: change})
 	return out, nil
 }
 
@@ -1396,88 +1222,6 @@ func incidentBody(guard, symptom, recovery string, minutesLost int) map[string]a
 	}
 }
 
-// TestRecordIncidentRouteAnswers201AndValidatesMinutes pins that a recorded
-// incident is created (201) with its allocated id, and that a negative
-// minutesLost or a missing guard/symptom/recovery is refused as a caller
-// mistake before the store is touched at all.
-func TestRecordIncidentRouteAnswers201AndValidatesMinutes(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + "/api/v1/incidents/proj"
-
-	resp, body := postJSON(t, url, incidentBody("check-task-commit-fields", "Baseline revert re-entered mid-flight", "aborted revert, restored dir from stash", 55))
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST incidents = %d (%s), want 201", resp.StatusCode, body)
-	}
-	var got records.Incident
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if got.ID == 0 || got.MinutesLost != 55 {
-		t.Errorf("response = %+v, want an allocated id and minutesLost 55", got)
-	}
-	if len(fs.incidents) != 1 {
-		t.Errorf("store holds %d incidents, want 1", len(fs.incidents))
-	}
-
-	before := fs.recordCalls
-	resp, body = postJSON(t, url, incidentBody("check-task-commit-fields", "s", "r", -1))
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("POST incidents with minutesLost=-1 = %d (%s), want 400", resp.StatusCode, body)
-	}
-	if fs.recordCalls != before {
-		t.Errorf("the store was reached for a negative minutesLost")
-	}
-
-	for _, field := range []string{"guard", "symptom", "recovery"} {
-		t.Run("missing "+field, func(t *testing.T) {
-			before := fs.recordCalls
-			b := incidentBody("g", "s", "r", 1)
-			delete(b, field)
-			resp, respBody := postJSON(t, url, b)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("POST incidents missing %s = %d (%s), want 400", field, resp.StatusCode, respBody)
-			}
-			if fs.recordCalls != before {
-				t.Errorf("the store was reached for a body missing %s", field)
-			}
-		})
-	}
-}
-
-// TestListIncidentsRouteReturnsNewestFirst pins that the route hands back
-// exactly the array the store returned, in the newest-first order
-// ListIncidents documents.
-func TestListIncidentsRouteReturnsNewestFirst(t *testing.T) {
-	t.Parallel()
-	ts, _ := recordTestServer(t, "proj", "kan-1")
-	incidentsURL := ts.URL + "/api/v1/incidents/proj"
-
-	first, firstBody := postJSON(t, incidentsURL, incidentBody("check-task-commit-fields", "first", "r1", 10))
-	if first.StatusCode != http.StatusCreated {
-		t.Fatalf("first POST incidents = %d (%s), want 201", first.StatusCode, firstBody)
-	}
-	second, secondBody := postJSON(t, incidentsURL, incidentBody("check-unfinished-work", "second", "r2", 20))
-	if second.StatusCode != http.StatusCreated {
-		t.Fatalf("second POST incidents = %d (%s), want 201", second.StatusCode, secondBody)
-	}
-
-	status, body := doGet(t, ts, "/api/v1/incidents/proj")
-	if status != http.StatusOK {
-		t.Fatalf("GET incidents = %d (%s), want 200", status, body)
-	}
-	var got []records.Incident
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("incidents = %d, want 2", len(got))
-	}
-	if got[0].Symptom != "second" || got[1].Symptom != "first" {
-		t.Errorf("incidents = %+v, want newest (\"second\") first", got)
-	}
-}
-
 // --- decisions ---
 
 // TestRecordDecisionRouteCreatesThenReplaces pins that the route follows
@@ -1662,41 +1406,10 @@ func TestRecordPanelPassRoute(t *testing.T) {
 	}
 }
 
-// TestRecordPanelMutationRoute pins the mutation-proof write route the same
-// way: append-only, 201, and visible on the run-record GET beside the
-// passes.
-func TestRecordPanelMutationRoute(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/mutations"
-
-	in := map[string]any{"round": 1, "path": "stats/internal/records/render.go", "mutated": "flipped the guard", "test": "TestRenderPanelPassLog"}
-	resp, body := postJSON(t, url, in)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST mutations = %d (%s), want 201", resp.StatusCode, body)
-	}
-	if len(fs.mutations) != 1 {
-		t.Fatalf("store holds %d mutations, want 1", len(fs.mutations))
-	}
-
-	status, runBody := doGet(t, ts, recordsPath("proj", "kan-1"))
-	if status != http.StatusOK {
-		t.Fatalf("GET run record = %d (%s), want 200", status, runBody)
-	}
-	var got records.Run
-	if err := json.Unmarshal([]byte(runBody), &got); err != nil {
-		t.Fatalf("decode run record %s: %v", runBody, err)
-	}
-	if len(got.Mutations) != 1 || got.Mutations[0].Path != in["path"] || got.Mutations[0].Mutated != in["mutated"] || got.Mutations[0].Test != in["test"] {
-		t.Fatalf("run record mutations = %+v, want the one recorded row", got.Mutations)
-	}
-}
-
-// TestRecordPanelPassAndMutationRejectEmptyFields pins the 400 shape: an
-// empty note, and any empty mutation field, are refused before the store is
-// reached -- a pass-log line with a missing field records nothing, and the
-// contract's fix-mutation line has exactly three fields.
-func TestRecordPanelPassAndMutationRejectEmptyFields(t *testing.T) {
+// TestRecordPanelPassRejectsEmptyNote pins the 400 shape: an empty note is
+// refused before the store is reached -- a pass-log line with a missing
+// field records nothing.
+func TestRecordPanelPassRejectsEmptyNote(t *testing.T) {
 	t.Parallel()
 	ts, fs := recordTestServer(t, "proj", "kan-1")
 
@@ -1706,9 +1419,6 @@ func TestRecordPanelPassAndMutationRejectEmptyFields(t *testing.T) {
 		body map[string]any
 	}{
 		{"empty note", "passes", map[string]any{"round": 0, "note": ""}},
-		{"missing path", "mutations", map[string]any{"round": 1, "mutated": "x", "test": "y"}},
-		{"missing mutated", "mutations", map[string]any{"round": 1, "path": "p", "test": "y"}},
-		{"missing test", "mutations", map[string]any{"round": 1, "path": "p", "mutated": "none"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := fs.recordCalls
@@ -1797,174 +1507,11 @@ func TestSetFindingStatusRouteAnswers409ForABareWithdrawn(t *testing.T) {
 	}
 }
 
-// taskCountRecord is fakeStore's in-memory stand-in for a
-// change_task_counts row. See dispatchRecord's doc comment for why the
-// owning identity sits beside the row rather than inside it.
-type taskCountRecord struct {
-	count      records.TaskCount
-	projectKey string
-	changeName string
-}
-
-// RecordTaskCount mirrors store.Store.RecordTaskCount's contract: rows are
-// allocated ids, an unknown change is store.ErrChangeNotFound, and every
-// call appends -- no upsert, the series is the trend.
-func (f *fakeStore) RecordTaskCount(_ context.Context, projectKey, change string, in records.TaskCount) (records.TaskCount, error) {
-	f.recordCalls++
-	if f.recordTaskCountErr != nil {
-		return records.TaskCount{}, f.recordTaskCountErr
-	}
-	if _, ok := f.changes[changeKey(projectKey, change)]; !ok {
-		return records.TaskCount{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
-	}
-	f.nextTaskCountID++
-	in.ID = f.nextTaskCountID
-	in.ObservedAt = time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
-	f.taskCounts = append(f.taskCounts, taskCountRecord{count: in, projectKey: projectKey, changeName: change})
-	return in, nil
-}
-
-// ListTaskCounts mirrors store.Store.ListTaskCounts' ordering: oldest
-// first -- the order the planned/appended derivations read.
-func (f *fakeStore) ListTaskCounts(_ context.Context, projectKey, change string) ([]records.TaskCount, error) {
-	if f.listTaskCountsErr != nil {
-		return nil, f.listTaskCountsErr
-	}
-	var out []records.TaskCount
-	for _, tc := range f.taskCounts {
-		if tc.projectKey == projectKey && tc.changeName == change {
-			out = append(out, tc.count)
-		}
-	}
-	return out, nil
-}
-
-// TestRecordTaskCountRouteAnswers201 pins the write route's shape: the
-// stored row comes back 201-carried with the store's own stamps, and a
-// second POST is a second observation, never a replacement.
-func TestRecordTaskCountRouteAnswers201(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/task-counts"
-
-	resp, body := postJSON(t, url, map[string]any{"totalTasks": 22})
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("first POST task-counts = %d (%s), want 201", resp.StatusCode, body)
-	}
-	var got records.TaskCount
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if got.ID == 0 || got.TotalTasks != 22 || got.ObservedAt.IsZero() {
-		t.Errorf("response row = %+v, want the recorded row with id and observedAt stamps", got)
-	}
-
-	second, secondBody := postJSON(t, url, map[string]any{"totalTasks": 46})
-	if second.StatusCode != http.StatusCreated {
-		t.Fatalf("second POST task-counts = %d (%s), want 201", second.StatusCode, secondBody)
-	}
-	if len(fs.taskCounts) != 2 {
-		t.Errorf("store holds %d observations, want 2 -- the second write replaced instead of appending", len(fs.taskCounts))
-	}
-}
-
-// TestRecordTaskCountRouteRejectsANonPositiveTotal: a total that counts no
-// plan is a caller mistake answered 400 before the store is reached, so
-// the refusal is the handler's own message, not a store error remapped.
-func TestRecordTaskCountRouteRejectsANonPositiveTotal(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/task-counts"
-
-	for _, total := range []int{0, -3} {
-		resp, body := postJSON(t, url, map[string]any{"totalTasks": total})
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("POST totalTasks %d = %d (%s), want 400", total, resp.StatusCode, body)
-		}
-	}
-	if len(fs.taskCounts) != 0 || fs.recordCalls != 0 {
-		t.Errorf("store reached for a refused body: %d rows, %d calls, want none", len(fs.taskCounts), fs.recordCalls)
-	}
-}
-
-// TestListTaskCountsRouteOldestFirst pins that the route hands back exactly
-// the array the store returned, in the oldest-first order ListTaskCounts
-// documents -- the order planned and appended are derived in.
-func TestListTaskCountsRouteOldestFirst(t *testing.T) {
-	t.Parallel()
-	ts, _ := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/task-counts"
-
-	for _, total := range []int{22, 30, 46} {
-		resp, body := postJSON(t, url, map[string]any{"totalTasks": total})
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("POST task-counts %d = %d (%s), want 201", total, resp.StatusCode, body)
-		}
-	}
-
-	status, body := doGet(t, ts, recordsPath("proj", "kan-1")+"/task-counts")
-	if status != http.StatusOK {
-		t.Fatalf("GET task-counts = %d (%s), want 200", status, body)
-	}
-	var got []records.TaskCount
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if len(got) != 3 {
-		t.Fatalf("task counts = %d, want 3", len(got))
-	}
-	for i, want := range []int{22, 30, 46} {
-		if got[i].TotalTasks != want {
-			t.Errorf("task counts[%d].TotalTasks = %d, want %d (oldest first)", i, got[i].TotalTasks, want)
-		}
-	}
-}
-
 // --- guard hand-substitutions (KAN-417) ---
 
 // substitutionBody builds a substitutions POST body, the way incidentBody does.
 func substitutionBody(guard, shape, substitution string) map[string]any {
 	return map[string]any{"guard": guard, "shape": shape, "substitution": substitution}
-}
-
-// TestApplySubstitutionRecord pins api.ApplySubstitutionRecord's validation: a
-// shape outside the pipeline's own topology vocabulary is refused as
-// ErrInvalidRecord before the store is touched -- `all` included, since it
-// is a bundle-composition wildcard, never a shape a change has -- exactly
-// as an empty guard or substitution is.
-func TestApplySubstitutionRecord(t *testing.T) {
-	t.Parallel()
-	fs := &fakeStore{changes: map[string]store.Change{}}
-	fs.changes[changeKey("proj", "kan-1")] = store.Change{Name: "kan-1"}
-	ctx := context.Background()
-
-	in := records.Substitution{Guard: "gather-dispatch-context", Shape: "cross-repo", Substitution: "composed the bundle by hand"}
-	out, err := api.ApplySubstitutionRecord(ctx, fs, "proj", "kan-1", in)
-	if err != nil {
-		t.Fatalf("ApplySubstitutionRecord: %v", err)
-	}
-	if out.ID == 0 || out.Change != "kan-1" {
-		t.Errorf("ApplySubstitutionRecord = %+v, want an allocated id and the change joined in", out)
-	}
-
-	for _, bad := range []string{"", "all", "three-repo", "cross_repo"} {
-		shape := bad
-		_, err := api.ApplySubstitutionRecord(ctx, fs, "proj", "kan-1",
-			records.Substitution{Guard: "g", Shape: shape, Substitution: "s"})
-		if !errors.Is(err, api.ErrInvalidRecord) {
-			t.Errorf("shape %q: error = %v, want errors.Is(_, ErrInvalidRecord)", shape, err)
-		}
-	}
-	_, err = api.ApplySubstitutionRecord(ctx, fs, "proj", "kan-1",
-		records.Substitution{Guard: "", Shape: "cross-repo", Substitution: "s"})
-	if !errors.Is(err, api.ErrInvalidRecord) {
-		t.Errorf("empty guard: error = %v, want errors.Is(_, ErrInvalidRecord)", err)
-	}
-	_, err = api.ApplySubstitutionRecord(ctx, fs, "proj", "kan-1",
-		records.Substitution{Guard: "g", Shape: "cross-repo", Substitution: ""})
-	if !errors.Is(err, api.ErrInvalidRecord) {
-		t.Errorf("empty substitution: error = %v, want errors.Is(_, ErrInvalidRecord)", err)
-	}
 }
 
 // TestRecordVerifyRunHandler pins the runs routes: 201 with the stored row,
@@ -2019,254 +1566,4 @@ func TestRecordVerifyRunHandler(t *testing.T) {
 	}
 }
 
-// TestRecordSubstitutionHandler pins the route's outcomes: 201 with the
-// stored row for a real change, 400 for a body missing a field or carrying
-// a shape outside the closed vocabulary (a caller mistake judged before
-// the store), and 404 -- not 500 -- for an unknown change, the mapping
-// internal/client's classification depends on.
-func TestRecordSubstitutionHandler(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/substitutions"
-
-	resp, body := postJSON(t, url, substitutionBody("gather-dispatch-context", "cross-repo", "ran git rev-parse in each repo by hand"))
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST substitutions = %d (%s), want 201", resp.StatusCode, body)
-	}
-	var got records.Substitution
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if got.ID == 0 {
-		t.Errorf("id = 0, want the stored row's own id")
-	}
-	if got.Guard != "gather-dispatch-context" || got.Shape != "cross-repo" || got.Substitution == "" {
-		t.Errorf("response = %+v, want the recorded substitution round-tripped", got)
-	}
-	if len(fs.substitutions) != 1 {
-		t.Errorf("store holds %d substitutions, want 1", len(fs.substitutions))
-	}
-
-	before := fs.recordCalls
-	resp, respBody := postJSON(t, url, substitutionBody("gather-dispatch-context", "all", "s"))
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("POST substitutions with shape=all = %d (%s), want 400", resp.StatusCode, respBody)
-	}
-	if fs.recordCalls != before {
-		t.Errorf("the store was reached for a shape outside the closed vocabulary")
-	}
-
-	for _, field := range []string{"guard", "substitution"} {
-		t.Run("missing "+field, func(t *testing.T) {
-			before := fs.recordCalls
-			b := substitutionBody("gather-dispatch-context", "cross-repo", "s")
-			delete(b, field)
-			resp, respBody := postJSON(t, url, b)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("POST substitutions missing %s = %d (%s), want 400", field, resp.StatusCode, respBody)
-			}
-			if fs.recordCalls != before {
-				t.Errorf("the store was reached for a body missing %s", field)
-			}
-		})
-	}
-
-	resp, respBody = postJSON(t, ts.URL+recordsPath("proj", "kan-nope")+"/substitutions",
-		substitutionBody("gather-dispatch-context", "cross-repo", "s"))
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("POST substitutions for an unknown change = %d (%s), want 404", resp.StatusCode, respBody)
-	}
-}
-
-// TestListSubstitutionsHandler pins that the route parses guard and shape
-// from the query string and forwards exactly what it parsed to the store,
-// and that the array it hands back is the store's own newest-first order.
-func TestListSubstitutionsHandler(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/substitutions"
-
-	first, firstBody := postJSON(t, url, substitutionBody("gather-dispatch-context", "cross-repo", "first"))
-	if first.StatusCode != http.StatusCreated {
-		t.Fatalf("first POST substitutions = %d (%s), want 201", first.StatusCode, firstBody)
-	}
-	second, secondBody := postJSON(t, url, substitutionBody("check-task-commit-fields", "single-repo", "second"))
-	if second.StatusCode != http.StatusCreated {
-		t.Fatalf("second POST substitutions = %d (%s), want 201", second.StatusCode, secondBody)
-	}
-
-	status, body := doGet(t, ts, "/api/v1/substitutions/proj")
-	if status != http.StatusOK {
-		t.Fatalf("GET substitutions = %d (%s), want 200", status, body)
-	}
-	if fs.lastListSubstitutionsGuard != "" || fs.lastListSubstitutionsShape != "" {
-		t.Errorf("no query: store called with (%q, %q), want (\"\", \"\")", fs.lastListSubstitutionsGuard, fs.lastListSubstitutionsShape)
-	}
-	var got []records.Substitution
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if len(got) != 2 || got[0].Substitution != "second" || got[1].Substitution != "first" {
-		t.Errorf("substitutions = %+v, want newest (\"second\") first", got)
-	}
-
-	status, body = doGet(t, ts, "/api/v1/substitutions/proj?guard=gather-dispatch-context&shape=cross-repo")
-	if status != http.StatusOK {
-		t.Fatalf("GET substitutions?guard=...&shape=... = %d (%s), want 200", status, body)
-	}
-	if fs.lastListSubstitutionsGuard != "gather-dispatch-context" || fs.lastListSubstitutionsShape != "cross-repo" {
-		t.Errorf("store called with (%q, %q), want (\"gather-dispatch-context\", \"cross-repo\")", fs.lastListSubstitutionsGuard, fs.lastListSubstitutionsShape)
-	}
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode filtered response body %s: %v", body, err)
-	}
-	if len(got) != 1 || got[0].Substitution != "first" {
-		t.Errorf("filtered substitutions = %+v, want only the cross-repo gather-dispatch-context row", got)
-	}
-}
-
 // --- finding-pattern registry (KAN-416) ---
-
-func (f *fakeStore) ListFindingPatterns(_ context.Context, projectKey string) ([]records.FindingPatternSummary, error) {
-	f.recordCalls++
-	f.lastListedPatternsProject = projectKey
-	if f.listFindingPatternsErr != nil {
-		return nil, f.listFindingPatternsErr
-	}
-	return f.findingPatterns, nil
-}
-
-func (f *fakeStore) ListFindingPatternOccurrences(_ context.Context, projectKey, pattern string) ([]records.FindingPatternOccurrence, error) {
-	f.recordCalls++
-	f.lastListedOccProject = projectKey
-	f.lastListedOccPattern = pattern
-	if f.listFindingOccurrencesErr != nil {
-		return nil, f.listFindingOccurrencesErr
-	}
-	return f.findingPatternOccurrences, nil
-}
-
-// TestListFindingPatternsEndpoint pins that the registry route forwards the
-// project it parsed and answers the store's summary rows verbatim as a 200.
-func TestListFindingPatternsEndpoint(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	want := []records.FindingPatternSummary{
-		{Pattern: "restyled-row-loses-its-handler", Occurrences: 3, Changes: 2,
-			FirstSeen: time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC), LastSeen: time.Date(2026, 9, 12, 9, 0, 0, 0, time.UTC)},
-		{Pattern: "shared-decode-swallow", Occurrences: 1, Changes: 1,
-			FirstSeen: time.Date(2026, 9, 10, 9, 0, 0, 0, time.UTC), LastSeen: time.Date(2026, 9, 10, 9, 0, 0, 0, time.UTC)},
-	}
-	fs.findingPatterns = want
-
-	status, body := doGet(t, ts, "/api/v1/finding-patterns/proj")
-	if status != http.StatusOK {
-		t.Fatalf("GET finding-patterns = %d (%s), want 200", status, body)
-	}
-	if fs.lastListedPatternsProject != "proj" {
-		t.Errorf("store called with project %q, want %q", fs.lastListedPatternsProject, "proj")
-	}
-	var got []records.FindingPatternSummary
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if len(got) != 2 || got[0].Pattern != want[0].Pattern || got[0].Occurrences != 3 || got[0].Changes != 2 {
-		t.Errorf("response rows = %+v, want the two seeded summaries verbatim", got)
-	}
-}
-
-// TestListFindingPatternOccurrencesEndpoint pins that the detail route
-// forwards both path values -- the pattern verbatim, un-normalized, since
-// normalizing is the store's rule -- and answers the joined occurrence rows
-// as a 200.
-func TestListFindingPatternOccurrencesEndpoint(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	fs.findingPatternOccurrences = []records.FindingPatternOccurrence{
-		{Change: "kan-1", Ref: "F1", Severity: "major", Status: "open",
-			Note: "the restyled row lost its handler", RecordedAt: time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)},
-		{Change: "kan-2", Ref: "F3", Severity: "minor", Status: "fixed",
-			Note: "same swallow, second instance", RecordedAt: time.Date(2026, 9, 12, 9, 0, 0, 0, time.UTC)},
-	}
-
-	status, body := doGet(t, ts, "/api/v1/finding-patterns/proj/Restyled%20Row")
-	if status != http.StatusOK {
-		t.Fatalf("GET finding-patterns detail = %d (%s), want 200", status, body)
-	}
-	if fs.lastListedOccProject != "proj" || fs.lastListedOccPattern != "Restyled Row" {
-		t.Errorf("store called with (%q, %q), want (%q, %q) -- the pattern forwarded verbatim",
-			fs.lastListedOccProject, fs.lastListedOccPattern, "proj", "Restyled Row")
-	}
-	var got []records.FindingPatternOccurrence
-	if err := json.Unmarshal([]byte(body), &got); err != nil {
-		t.Fatalf("decode response body %s: %v", body, err)
-	}
-	if len(got) != 2 || got[0].Change != "kan-1" || got[0].Ref != "F1" {
-		t.Errorf("response rows = %+v, want the two seeded occurrences verbatim", got)
-	}
-}
-
-// TestFindingPatternRefusalAnswersBadRequest pins the sentinel's mapping
-// (KAN-416 panel F1): store.ErrFindingPatternInvalid is a caller mistake --
-// a name that normalizes to nothing -- so both routes that can surface it
-// answer 400, never a 500 the CLI would misread as the store being
-// unavailable and journal for a replay that can never succeed.
-func TestFindingPatternRefusalAnswersBadRequest(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-
-	fs.upsertFindingErr = fmt.Errorf("%w: finding F1 in proj/kan-1 carries pattern %q",
-		store.ErrFindingPatternInvalid, " --- !!! ---")
-	resp, body := postJSON(t, ts.URL+recordsPath("proj", "kan-1")+"/findings", findingBody("F1", 0, "open"))
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("POST findings with a separators-only pattern = %d (%s), want 400", resp.StatusCode, body)
-	}
-
-	fs.listFindingOccurrencesErr = store.ErrFindingPatternInvalid
-	status, sbody := doGet(t, ts, "/api/v1/finding-patterns/proj/!!!")
-	if status != http.StatusBadRequest {
-		t.Fatalf("GET finding-patterns detail with a separators-only pattern = %d (%s), want 400", status, sbody)
-	}
-}
-
-// TestRecordSummaryRoute pins the change-summary write route's shape: 201
-// on insert, 200 on the second write for the same change (last write wins,
-// the response carrying the replaced row), 400 on an empty summary before
-// the store is touched, and 404 for a change the store has never heard of.
-func TestRecordSummaryRoute(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/summary"
-
-	first, firstBody := postJSON(t, url, map[string]any{"summary": "first run's summary"})
-	if first.StatusCode != http.StatusCreated {
-		t.Fatalf("first POST summary = %d (%s), want 201", first.StatusCode, firstBody)
-	}
-
-	second, secondBody := postJSON(t, url, map[string]any{"summary": "fix run's summary"})
-	if second.StatusCode != http.StatusOK {
-		t.Fatalf("second POST summary = %d (%s), want 200", second.StatusCode, secondBody)
-	}
-	var got records.ChangeSummary
-	if err := json.Unmarshal(secondBody, &got); err != nil {
-		t.Fatalf("decode response body %s: %v", secondBody, err)
-	}
-	if got.Summary != "fix run's summary" {
-		t.Errorf("response summary = %q, want the last write's own text", got.Summary)
-	}
-	if len(fs.changeSummaries) != 1 {
-		t.Errorf("store holds %d change summaries, want exactly 1 -- the second write appended instead of replacing", len(fs.changeSummaries))
-	}
-
-	before := fs.recordCalls
-	if resp, respBody := postJSON(t, url, map[string]any{"summary": "   "}); resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("POST summary with a whitespace body = %d (%s), want 400", resp.StatusCode, respBody)
-	}
-	if fs.recordCalls != before {
-		t.Errorf("the store was reached for a whitespace-only summary")
-	}
-
-	if resp, respBody := postJSON(t, ts.URL+recordsPath("proj", "kan-none")+"/summary", map[string]any{"summary": "s"}); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("POST summary for an unknown change = %d (%s), want 404", resp.StatusCode, respBody)
-	}
-}

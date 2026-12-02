@@ -75,36 +75,7 @@ type fakeStore struct {
 	setFindingStatusErr error
 	runRecordErr        error
 
-	// --- incident bookkeeping (KAN-451,
-	// internal/api/records_test.go's fakeStore methods operate on these)
-	// ---
-	incidents      []incidentRecord
-	nextIncidentID int64
-
-	recordIncidentErr error
-	listIncidentsErr  error
-
-	// --- guard hand-substitution bookkeeping (KAN-417,
-	// internal/api/records_test.go's fakeStore methods operate on these)
-	// ---
-	substitutions      []substitutionRecord
-	verifyRuns         map[string][]records.VerifyRun
-	nextSubstitutionID int64
-
-	recordSubstitutionErr error
-	listSubstitutionsErr  error
-
-	// lastListSubstitutionsGuard and lastListSubstitutionsShape record the
-	// args ListSubstitutions was last called with.
-	lastListSubstitutionsGuard string
-	lastListSubstitutionsShape string
-
-	// --- hazard bookkeeping (KAN-452, internal/api/hazards_test.go's
-	// fakeStore methods operate on these) ---
-	hazards        []hazardRecord
-	nextHazardID   int64
-	addHazardErr   error
-	listHazardsErr error
+	verifyRuns map[string][]records.VerifyRun
 
 	// --- self-review findings (KAN-875, internal/api/selfreview_test.go's
 	// fakeStore methods operate on these) ---
@@ -112,23 +83,6 @@ type fakeStore struct {
 
 	// --- confidence estimates (KAN-1130, internal/api/confidence_test.go) ---
 	confidence []records.ConfidenceEstimate
-
-	// --- suite-run bookkeeping (KAN-252, internal/api/suites_test.go's
-	// fakeStore methods operate on these) ---
-	suiteRuns         []suiteRunRecord
-	nextSuiteRunID    int64
-	insertSuiteRunErr error
-	listSuiteRunsErr  error
-	// testsSuite and testsLimit are what the last LatestSuiteRunTests call
-	// asked for (KAN-1124).
-	testsSuite string
-	testsLimit int
-
-	// --- spec last-run bookkeeping (KAN-418,
-	// internal/api/specs_test.go's fakeStore methods operate on these) ---
-	specRuns         []specRunRecord
-	recordSpecRunErr error
-	listSpecRunsErr  error
 
 	// --- decision bookkeeping (internal/api/records_test.go's fakeStore
 	// methods operate on these) ---
@@ -139,13 +93,6 @@ type fakeStore struct {
 	// fakeStore methods operate on these), keyed by changeKey then n ---
 	requests        map[string]map[int]records.Request
 	listRequestsErr error
-
-	// --- change-summary bookkeeping (internal/api/records_test.go's
-	// fakeStore methods operate on these) ---
-	changeSummaries []summaryRecord
-	nextSummaryID   int64
-
-	recordChangeSummaryErr error
 
 	// changeSummaryErr, when set, is what ChangeSummary answers with —
 	// the read's failure seam, so a test can drive the handler's 5xx
@@ -175,34 +122,10 @@ type fakeStore struct {
 
 	// --- pass-log bookkeeping (KAN-331, internal/api/records_test.go's
 	// fakeStore methods operate on these) ---
-	passes         []passRecord
-	mutations      []mutationRecord
-	nextPassID     int64
-	nextMutationID int64
+	passes     []passRecord
+	nextPassID int64
 
-	recordPassErr     error
-	recordMutationErr error
-
-	// --- task-count bookkeeping (KAN-415, internal/api/records_test.go's
-	// fakeStore methods operate on these) ---
-	taskCounts         []taskCountRecord
-	nextTaskCountID    int64
-	recordTaskCountErr error
-	listTaskCountsErr  error
-
-	// --- finding-pattern registry bookkeeping (KAN-416,
-	// internal/api/records_test.go's fakeStore methods operate on these)
-	// --- the canned rows are returned verbatim; the last* fields record
-	// the args the routes forwarded, so a test can assert the handler
-	// passed the project and pattern it parsed rather than merely that
-	// some list came back.
-	findingPatterns           []records.FindingPatternSummary
-	findingPatternOccurrences []records.FindingPatternOccurrence
-	lastListedPatternsProject string
-	lastListedOccProject      string
-	lastListedOccPattern      string
-	listFindingPatternsErr    error
-	listFindingOccurrencesErr error
+	recordPassErr error
 
 	// recordCalls counts every call that reached one of the record
 	// methods, so a test can assert that a request rejected on its way in

@@ -307,34 +307,6 @@ type Finding struct {
 	TaskID       string `json:"taskId,omitempty"`
 }
 
-// FindingPatternSummary is one row of the finding-pattern registry: the
-// recurrence facts about one pattern across a whole project -- how many
-// findings carry it, across how many changes, and when the first and last
-// occurrences were labeled. Changes counts distinct change names, so one
-// change restating a finding under a new ref counts once.
-type FindingPatternSummary struct {
-	Pattern     string    `json:"pattern"`
-	Occurrences int       `json:"occurrences"`
-	Changes     int       `json:"changes"`
-	FirstSeen   time.Time `json:"firstSeen"`
-	LastSeen    time.Time `json:"lastSeen"`
-}
-
-// FindingPatternOccurrence is one past finding behind a pattern: the
-// finding-identity a panel reads to judge recurrence, joined from the
-// labeled occurrence's own change and finding. RecordedAt is when the
-// occurrence was labeled, not when the finding was raised -- the findings
-// table carries no raise instant, and the labeling instant is the one fact
-// the registry itself can vouch for.
-type FindingPatternOccurrence struct {
-	Change     string    `json:"change"`
-	Ref        string    `json:"ref"`
-	Severity   string    `json:"severity"`
-	Status     string    `json:"status"`
-	Note       string    `json:"note"`
-	RecordedAt time.Time `json:"recordedAt"`
-}
-
 // Decision is one run's dynamic decision: the whole `## Decision` block as
 // JSON. SessionToken is unique per change -- a run's decision is recorded
 // once and updated in place on replay, the same idempotency
@@ -363,33 +335,6 @@ type ChangeSummary struct {
 	RecordedAt time.Time `json:"recordedAt"`
 }
 
-// Substitution is one recorded guard hand-substitution: a guard a run's
-// conductor could not run, the project topology it failed on, and the
-// substitution that was used in its place (KAN-417). It is the record for the
-// guard that never got that far -- the evidence that would justify and shape a
-// cross-repo fix, which before this row lived only in the handoff prose.
-//
-// Shape is the pipeline's own topology vocabulary for a change --
-// "single-repo" or "cross-repo", the same words flow-guard gather-dispatch-context's
-// eighth argument validates and Hazard.Applies composes with -- constrained
-// at the store rather than free text: "three-repo" is a kind of cross-repo,
-// and Substitution is where the specifics belong.
-//
-// Change is the change name on the read side (joined from `changes`) and is left empty on the write side, where
-// the URL already names the change.
-//
-// Every write inserts a new row: a guard
-// hand-substituted five times in one run is five rows of evidence, never
-// one replayed write.
-type Substitution struct {
-	ID           int64     `json:"id"`
-	Change       string    `json:"change,omitempty"`
-	Guard        string    `json:"guard"`
-	Shape        string    `json:"shape"`
-	Substitution string    `json:"substitution"`
-	RecordedAt   time.Time `json:"recordedAt"`
-}
-
 // VerifyRun is one verify run of a change -- a run-verify-list or a
 // recapture -- with its wall-clock seconds and test counts, so a run's cost
 // is visible. Every write inserts a new row.
@@ -403,27 +348,6 @@ type VerifyRun struct {
 	ExitCode   int       `json:"exitCode"`
 	Flaky      *int      `json:"flaky,omitempty"` // tests passed only on retry; nil when not recorded
 	RecordedAt time.Time `json:"recordedAt"`
-}
-
-// Incident is one per-project record of a guard actually costing time: what
-// guard, what went wrong, what recovery was taken and how many minutes it
-// cost. Unlike Verdict, an incident is written by hand -- see this change's
-// design.md decision "incident-written-by-hand" -- because most verdicts
-// are unremarkable and only a fraction ever become an incident worth
-// keeping.
-//
-// Change is optional on both sides: an incident can be recorded against a
-// project with no change in flight, or after the change that produced it
-// has archived, so a NULL/empty Change is a legitimate case rather than a
-// missing value.
-type Incident struct {
-	ID          int64     `json:"id"`
-	Change      string    `json:"change,omitempty"`
-	Guard       string    `json:"guard"`
-	Symptom     string    `json:"symptom"`
-	Recovery    string    `json:"recovery"`
-	MinutesLost int       `json:"minutesLost"`
-	OccurredAt  time.Time `json:"occurredAt"`
 }
 
 // SelfReviewSha and IssueKey are the shapes a self-review finding's ref
@@ -477,63 +401,6 @@ func SplitFiles(list string) []string {
 		}
 	}
 	return out
-}
-
-// Hazard is a proactive, per-project warning a dispatch bundle carries
-// before it costs time -- incidents' proactive sibling (KAN-452). Applies
-// is a closed vocabulary matching how the pipeline classifies a change:
-// "all" injects into every bundle, "cross-repo"/"single-repo" only into
-// bundles whose caller passed that shape. Active is the retire flag: rows
-// are retired, never deleted, so the record of what warnings a project
-// carried survives.
-type Hazard struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Body      string    `json:"body"`
-	Applies   string    `json:"applies"`
-	Active    bool      `json:"active"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// SuiteRun is one timed suite execution on one machine, posted to flowd's
-// suite-runs endpoint (the `flow suite` CLI that posted it is removed). ExitCode is the child's own exit status, so a
-// failed run's duration can be stored without ever presenting itself as a
-// runtime figure: the reader's summary counts passing runs only.
-type SuiteRun struct {
-	ID         int64     `json:"id"`
-	Suite      string    `json:"suite"`
-	Host       string    `json:"host"`
-	DurationMs int64     `json:"durationMs"`
-	ExitCode   int       `json:"exitCode"`
-	RanAt      time.Time `json:"ranAt"`
-	// Tests is the run's per-test costs (KAN-1124); empty for a run
-	// whose output carried no `go test -json` event, and on every row the
-	// summary reads return.
-	Tests []SuiteRunTest `json:"tests,omitempty"`
-	// MainCheckoutPath is the recording checkout's main checkout, sent so
-	// the store registers a project no change ever
-	// created; empty on every read.
-	MainCheckoutPath string `json:"mainCheckoutPath,omitempty"`
-}
-
-// SuiteRunTest is one top-level test's cost within a suite run: its own
-// elapsed time plus that of every descendant that paused for t.Parallel.
-type SuiteRunTest struct {
-	Package string `json:"package"`
-	Test    string `json:"test"`
-	CostMs  int64  `json:"costMs"`
-}
-
-// SpecLastRun is one spec file's inventory row: when it last ran and how
-// many changes the project has recorded since -- the unrun-for-N stat
-// KAN-418 wants surfaced rather than discovered by accident. LastRanAt is
-// nil for a spec the inventory named that has no recorded run; its
-// ChangesSince is then the project's whole change count, because the spec
-// has been unrun for every change there is.
-type SpecLastRun struct {
-	Spec         string     `json:"spec"`
-	LastRanAt    *time.Time `json:"lastRanAt"`
-	ChangesSince int        `json:"changesSince"`
 }
 
 // TaskCount is one observation of a change plan's total column-0 task

@@ -887,22 +887,6 @@ func (c *Client) RecordDecision(ctx context.Context, project, change string, in 
 	return out, status == http.StatusCreated, nil
 }
 
-// PostChangeSummary records project/change's change summary -- the run's
-// handoff report the self-review bundle serves as its first source -- or
-// replaces the one already recorded for the change, returning the row the
-// daemon stored together with which of the two it did. The route's 201/200
-// split means an insert and a last-write-wins replacement, never two rows:
-// the summary is one per change by construction.
-func (c *Client) PostChangeSummary(ctx context.Context, project, change, summary string) (out records.ChangeSummary, created bool, err error) {
-	status, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/summary",
-		records.ChangeSummary{Summary: summary},
-		map[int]bool{http.StatusCreated: true, http.StatusOK: true}, &out)
-	if err != nil {
-		return records.ChangeSummary{}, false, err
-	}
-	return out, status == http.StatusCreated, nil
-}
-
 // ListDecisions fetches project/change's recorded decisions, newest first
 // -- what a resumed run reads to recover a stopped run's own choice. See
 // GetRunRecord's own doc comment for how every outcome other than 200 is
@@ -933,37 +917,6 @@ func (c *Client) RecordPass(ctx context.Context, project, change string, in reco
 	if _, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/passes", in,
 		map[int]bool{http.StatusCreated: true}, &out); err != nil {
 		return records.Pass{}, err
-	}
-	return out, nil
-}
-
-// RecordMutation records one fix-mutation: line of the fix round's
-// mutation proof (KAN-331). Append-only like RecordPass.
-func (c *Client) RecordMutation(ctx context.Context, project, change string, in records.Mutation) (records.Mutation, error) {
-	var out records.Mutation
-	if _, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/mutations", in,
-		map[int]bool{http.StatusCreated: true}, &out); err != nil {
-		return records.Mutation{}, err
-	}
-	return out, nil
-}
-
-// incidentsURL is KAN-451's incident endpoint -- project scoped rather than
-// change scoped, per design.md §4, since an incident can be recorded against
-// a project with no change in flight at all.
-func (c *Client) incidentsURL(project string) string {
-	return c.baseURL + "/api/v1/incidents/" + url.PathEscape(project)
-}
-
-// RecordIncident records one per-project incident -- a guard, what went
-// wrong, the recovery taken and how many minutes it cost -- and returns the
-// row the daemon stored, carrying the id it allocated.
-func (c *Client) RecordIncident(ctx context.Context, project string, in records.Incident) (records.Incident, error) {
-	var out records.Incident
-	_, err := c.writeRecord(ctx, http.MethodPost, c.incidentsURL(project), in,
-		map[int]bool{http.StatusCreated: true}, &out)
-	if err != nil {
-		return records.Incident{}, err
 	}
 	return out, nil
 }

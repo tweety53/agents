@@ -284,9 +284,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name
        flow record pass     [-addr url] [-timeout dur] [-C dir]
                              -change name [-round n] -note text
-       flow record mutation [-addr url] [-timeout dur] [-C dir]
-                             -change name [-round n] -path path
-                             -mutated what -test test
        flow record request begin [-addr url] [-timeout dur] [-C dir]
                              -change name -n n [-title line] [-brainstorm-reason why]
        flow record request end [-addr url] [-timeout dur] [-C dir]
@@ -308,10 +305,8 @@ Every subcommand here, and the self-review bundle command, resolves its
 store address from FLOW_RECORDS_ADDR when it is set, then FLOW_ADDR: the run
 record must outlive an apply worktree. An explicit -addr still wins.
 
-pass and mutation carry the review panel's pass log (KAN-331); "flow record
-render -kind panel" renders them into the committed panel record. -round is
-0 for the initial panel's entries and 1..n for a fix round's; on
-mutation's exemption form, -mutated carries "none" and -test the reason.
+pass carries the review panel's pass log (KAN-331). -round is 0 for the
+initial panel's entries and 1..n for a fix round's.
 
 request begin and request end record one /flow-interactive request
 (KAN-1061), each an upsert by -change and -n: begin needs -title or
@@ -407,8 +402,6 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordDecisions(ctx, args[1:], getenv, stdout, stderr)
 	case "pass":
 		return runRecordPass(ctx, args[1:], getenv, stdout, stderr)
-	case "mutation":
-		return runRecordMutation(ctx, args[1:], getenv, stdout, stderr)
 	case "request":
 		return runRecordRequest(ctx, args[1:], getenv, stdout, stderr)
 	default:
@@ -1879,7 +1872,7 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 	// the structural row the line meant to be.
 	for _, label := range records.MarkerLabels() {
 		if strings.HasPrefix(strings.TrimSpace(*note), label+":") {
-			fmt.Fprintf(stderr, "flow: record pass: -note opens with the marker label %s: — record a fix-mutation line with `flow record mutation` and a finding line with `flow record finding`, never as a pass note\n", label)
+			fmt.Fprintf(stderr, "flow: record pass: -note opens with the marker label %s: — record a finding line with `flow record finding`, never as a pass note\n", label)
 			return 2
 		}
 	}
@@ -1902,106 +1895,6 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 		fmt.Fprintf(stdout, "recorded: pass %d\n", out.ID)
 	}
 	return classifyRecordWrite(callErr, "pass", stderr)
-}
-
-// runRecordMutation implements `flow record mutation`: one fix-mutation:
-// line of the fix round's mutation proof, transcribed by the parent from
-// the fix subagent's report. Append-only like runRecordPass. The three
-// fields are the contract line's own -- `fix-mutation: <path> — <what was
-// mutated> — <the test that failed>` -- and the exemption form fills all
-// three too, -mutated carrying "none" and -test the reason, so all three
-// are required here.
-func runRecordMutation(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record mutation", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	round := fset.Int("round", 0, "the fix round that performed the mutation: 0 is never a mutation round, but carried verbatim like pass's")
-	path := fset.String("path", "", "the path that was mutated (required)")
-	mutated := fset.String("mutated", "", "what was mutated -- the literal \"none\" on the exemption form (required)")
-	test := fset.String("test", "", "the test that failed -- the reason, where -mutated is none (required)")
-	late := fset.String("late", "", "admit a row for a round whose re-review already began, with the reason it was missed; recorded beside it as a pass note")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr,
-		[2]string{"-path", *path},
-		[2]string{"-mutated", *mutated},
-		[2]string{"-test", *test},
-	) {
-		return 2
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	if roundBeyondNext(ctx, f, projectKey, "mutation", *round, stderr) {
-		return 2
-	}
-
-	// The mutated path names a file some worktree of the change holds
-	// (decision mutation-path-exists): the -C repository's top level, and
-	// every worktree the change's state record names. A failed read of
-	// that record adds no root.
-	roots := mutationRoots(ctx, f, projectKey)
-	if !mutationPathExists(*path, roots) {
-		fmt.Fprintf(stderr, "flow: record mutation: -path %q is no file in %s, nor one their git history knows — name the mutated file (a deleted one too) relative to its worktree\n", *path, strings.Join(roots, ", "))
-		return 2
-	}
-
-	// A proof precedes the re-review it feeds: once a reviewer row of panel
-	// round -round has begun, a proof recorded now could contradict what
-	// that re-review saw (kan-1046 self-review, 1d). A failed read refuses
-	// nothing.
-	// -late on a round whose re-review has not begun writes no late note;
-	// a -late retry whose mutation row already landed skips that write.
-	began, landed := false, false
-	in := records.Mutation{Round: *round, Path: *path, Mutated: *mutated, Test: *test}
-	if run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-		return cl.GetRunRecord(ctx, projectKey, f.change)
-	}); err == nil {
-		for _, m := range run.Mutations {
-			landed = landed || (m.Round == in.Round && m.Path == in.Path && m.Mutated == in.Mutated && m.Test == in.Test)
-		}
-		now := time.Now()
-		for _, d := range run.Dispatches {
-			if n, ok := records.PanelDispatchRound(d); ok && n == *round && !d.StartedAt.After(now) {
-				began = true
-			}
-			if began && *late == "" {
-				fmt.Fprintf(stderr, "flow: record mutation: panel round %d's re-review began %s -- a mutation proof is recorded before the re-review it precedes, or with -late '<reason>' when it was missed (skills/flow/review-panel.md, The fix round, step 3)\n", *round, d.StartedAt.UTC().Format(time.RFC3339))
-				return 2
-			}
-		}
-	}
-
-	if !(landed && *late != "") {
-		out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Mutation, error) {
-			return cl.RecordMutation(ctx, projectKey, f.change, in)
-		})
-		if callErr == nil {
-			fmt.Fprintf(stdout, "recorded: mutation %d\n", out.ID)
-		}
-		if code := classifyRecordWrite(callErr, "mutation", stderr); code != 0 || *late == "" || !began {
-			return code
-		}
-	} else if !began {
-		return 0
-	}
-	// A late row says so in the pass log: the proof came after the
-	// re-review began, and why (kan-1047 pipeline fix).
-	note := records.Pass{Round: *round, Note: fmt.Sprintf("late mutation proof for %s: %s", *path, *late)}
-	pout, passErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Pass, error) {
-		return cl.RecordPass(ctx, projectKey, f.change, note)
-	})
-	if passErr == nil {
-		fmt.Fprintf(stdout, "recorded: pass %d\n", pout.ID)
-	}
-	return classifyRecordWrite(passErr, "pass", stderr)
 }
 
 // requireChangeCheckout refuses a run-record write -- a dispatch row, a
@@ -2175,33 +2068,6 @@ func mutationRoots(ctx context.Context, f recordIdentityFlags, projectKey string
 	}
 	peers := slices.Sorted(maps.Keys(state.Worktrees))
 	return append(roots, peers...)
-}
-
-// mutationPathExists reports whether path, absolute as given or relative
-// joined to one of roots, is a regular file — or, relative, a path some
-// root's git history knows (`git log -1 -- path`), so a fix that deleted
-// the file still records its row.
-func mutationPathExists(path string, roots []string) bool {
-	candidates := []string{path}
-	if !filepath.IsAbs(path) {
-		candidates = nil
-		for _, r := range roots {
-			candidates = append(candidates, filepath.Join(r, path))
-		}
-	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
-			return true
-		}
-	}
-	if !filepath.IsAbs(path) {
-		for _, r := range roots {
-			if out, err := exec.Command("git", "-C", r, "log", "-1", "--format=%H", "--", path).Output(); err == nil && len(bytes.TrimSpace(out)) > 0 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // panelFixKeyRE is a well-formed panel-fix key: the round counts fix rounds

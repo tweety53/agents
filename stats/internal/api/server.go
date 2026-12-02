@@ -212,8 +212,6 @@ type serverOptions struct {
 	quotaReadings   QuotaReadingStore
 	policy          PolicyStore
 	roleCosts       RoleCostsStore
-	bottlenecks     BottlenecksStore
-	trace           TraceStore
 	roleCostsSince  time.Time
 	changeFiles     ChangeFileStore
 	runTimings      RunTimingsStore
@@ -384,9 +382,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	rh := &recordHandler{store: rs, logger: logger, agentEnd: so.agentEnd}
 	srb := &selfreviewHandler{store: rs, git: selfreview.ExecRunner{}, build: so.build, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
-	hz := &hazardHandler{store: rs, logger: logger}
-	suh := &suiteHandler{store: rs, logger: logger}
-	sph := &specHandler{store: rs, logger: logger}
 	// The Jira transition endpoint exists whenever the daemon has the
 	// FLOWD_JIRA_* block; without it the handler is built with a nil
 	// transitioner and answers 503 per request, keeping "no Jira access"
@@ -432,7 +427,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("PATCH /api/v1/self-review/{project}/findings/{id}/review", srb.reviewFinding)
 	if cst, ok := rs.(confidenceStore); ok {
 		ch := &confidenceHandler{store: cst, logger: logger}
-		mux.HandleFunc("POST /api/v1/confidence/{project}/{change}", ch.record)
 		mux.HandleFunc("GET /api/v1/confidence/{project}/{change}", ch.forChange)
 		mux.HandleFunc("GET /api/v1/confidence-tags", ch.tags)
 		mux.HandleFunc("PATCH /api/v1/confidence/{project}/estimates/{id}/review", ch.review)
@@ -444,32 +438,14 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/retime", withChangeProject(cs, logger, rh.retimeDispatchRow))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/findings", withChangeProject(cs, logger, rh.recordFinding))
 	mux.HandleFunc("PATCH /api/v1/records/{project}/{change}/findings/{ref}", withChangeProject(cs, logger, rh.setFindingStatus))
-	mux.HandleFunc("POST /api/v1/incidents/{project}", rh.recordIncident)
-	mux.HandleFunc("GET /api/v1/incidents/{project}", rh.listIncidents)
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/substitutions", withChangeProject(cs, logger, rh.recordSubstitution))
-	mux.HandleFunc("GET /api/v1/substitutions/{project}", rh.listSubstitutions)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/runs", withChangeProject(cs, logger, rh.recordVerifyRun))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/runs", rh.listVerifyRuns)
-	mux.HandleFunc("GET /api/v1/finding-patterns/{project}", rh.listFindingPatterns)
-	mux.HandleFunc("GET /api/v1/finding-patterns/{project}/{pattern}", rh.listFindingPatternOccurrences)
-	mux.HandleFunc("POST /api/v1/hazards/{project}", hz.addHazard)
-	mux.HandleFunc("GET /api/v1/hazards/{project}", hz.listHazards)
-	mux.HandleFunc("PATCH /api/v1/hazards/{project}/{name}", hz.retireHazard)
-	mux.HandleFunc("POST /api/v1/suites/{project}/runs", suh.recordSuiteRun)
-	mux.HandleFunc("GET /api/v1/suites/{project}/runs", suh.listSuiteRuns)
-	mux.HandleFunc("GET /api/v1/suites/{project}/tests", suh.listSuiteTests)
-	mux.HandleFunc("POST /api/v1/specs/{project}/runs", sph.recordSpecRun)
-	mux.HandleFunc("GET /api/v1/specs/{project}/lastruns", sph.listSpecRuns)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/decisions", withChangeProject(cs, logger, rh.recordDecision))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/decisions", rh.listDecisions)
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/summary", withChangeProject(cs, logger, rh.recordSummary))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/task-counts", withChangeProject(cs, logger, rh.recordTaskCount))
-	mux.HandleFunc("GET /api/v1/records/{project}/{change}/task-counts", rh.listTaskCounts)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/requests", withChangeProject(cs, logger, rh.recordRequestBegin))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/requests/end", withChangeProject(cs, logger, rh.recordRequestEnd))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/requests", rh.listRequests)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/passes", withChangeProject(cs, logger, rh.recordPass))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/mutations", withChangeProject(cs, logger, rh.recordMutation))
 	mux.HandleFunc("POST /api/v1/jira/transition", jh.transition)
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
@@ -497,14 +473,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	if so.roleCosts != nil {
 		rch := &roleCostsHandler{store: so.roleCosts, since: so.roleCostsSince, table: so.rolesTable, log: logger}
 		mux.Handle("GET /api/v1/stats/role-costs", http.TimeoutHandler(http.HandlerFunc(rch.get), so.statsTimeout, statsTimeoutMessage))
-	}
-	if so.bottlenecks != nil {
-		bh := &bottlenecksHandler{store: so.bottlenecks, log: logger}
-		mux.Handle("GET /api/v1/stats/bottlenecks", http.TimeoutHandler(http.HandlerFunc(bh.get), so.statsTimeout, statsTimeoutMessage))
-	}
-	if so.trace != nil {
-		th := &traceHandler{store: so.trace, log: logger}
-		mux.Handle("GET /api/v1/stats/trace", http.TimeoutHandler(http.HandlerFunc(th.get), so.statsTimeout, statsTimeoutMessage))
 	}
 	if so.policy != nil {
 		eh := &policyHandler{store: so.policy, table: so.rolesTable, logger: logger}
@@ -719,12 +687,6 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		errors.Is(err, store.ErrTokensOnHarvestedSession), errors.Is(err, store.ErrPlannerKeyOutOfSequence),
 		errors.Is(err, store.ErrOperatorKeyReused), errors.Is(err, store.ErrOperatorAskedNoRequest):
 		return http.StatusConflict, err.Error()
-	case errors.Is(err, store.ErrHazardDuplicate):
-		return http.StatusConflict, err.Error()
-	case errors.Is(err, store.ErrHazardNotFound):
-		return http.StatusNotFound, err.Error()
-	case errors.Is(err, store.ErrInvalidHazardShape):
-		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrTooManyAttemptCollisions):
 		return http.StatusServiceUnavailable, err.Error()
 	case errors.Is(err, store.ErrTooManyDispatchSeqCollisions):

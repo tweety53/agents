@@ -99,37 +99,9 @@ migration `0082_guard_run_headless.sql`) and counted as one run of its role; cal
 that migration were never stored. The stats SPA's
 **Role costs** view draws it.
 
-## Bottlenecks
+## Time split
 
-`GET /api/v1/stats/bottlenecks?last=N[&project=]` ranks where the last N changes (default 20,
-ordered by their latest stage run) spent wall-clock time, from rows already recorded: ended
-`stage_runs` by stage key, ended `dispatches` by role and by `dispatch_class(role)`, `guard_runs` by
-guard (claimed by worktree as the per-run page claims them) — a run's work, `duration_ms` less
-`wait_ms` (the time it spent waiting for a heavy slot, migration
-`0112_guard_run_wait.sql`), the wait ranked apart under `guard-wait` and the `scripts/flow-guard`
-bootstrap before the run (`bootstrap_ms`, `0113_guard_run_bootstrap.sql`, from the
-`$EPOCHREALTIME` stamp it exports as `FLOW_GUARD_START`) under `guard-bootstrap` —, `hook_runs` by
-hook (`0114_hook_runs.sql`: each `flow-guard hook <name>` run appends its wall time to the state
-root's `hook-runs.jsonl` with no flowd call — about 17 µs a run — and the dev daemon ingests the file
-on its harvest tick; a hook run carries no project or worktree, so it counts once when it ended inside
-any ranked change's wall clock), `verify_runs` by label, and the transcript time splits flowd
-stored (`0115_time_splits.sql`, see Trace) — every dispatch's under the name `agent`, every stage
-run's parent split under `parent` (`0117_parent_splits.sql`: the split of the session transcript
-its `session_id` names, `<session>.jsonl`, over the run's own window, whichever agent marked it;
-each run counts its one session's transcript once, so overlapping runs each count what they
-share, as their durations do on the `stage` rows) — as `llm` and `human` by those names and `tool`
-by tool. A stage run or dispatch with outcome `aborted` adds to no dimension — not its stage,
-role or time split — and the response's `abortedRows`/`abortedMs` count what was left out, printed
-beside the wall clock; the wall clock still spans them. Each dimension reports name, runs, total,
-share of the changes' summed wall clock (first stage-run start to last end), p50 and p95.
-Dimensions overlap, so shares do not add up across them. Ranking only; no UI; the `flow stats`
-CLI that printed it is removed.
-
-## Trace
-
-`GET /api/v1/stats/trace?project=P&change=C` returns one change's `stage_runs`, `requests`,
-`dispatches`, `guard_runs` (claimed by worktree, as **Bottlenecks** claims them) and `verify_runs`
-(the `flow stats trace` CLI that rendered it as Chrome trace JSON is removed). Every stage run and dispatch row carries
+Every stage run and dispatch row carries
 the time split flowd stored for it: `llmMs`, `toolMs` (`toolMsBy` per tool, Bash by
 command word) and `humanMs`. The rule (`harvest.TimeSplit`): each gap between two consecutive
 timestamped transcript lines belongs to the line that ends it — an assistant line ends LLM time, and

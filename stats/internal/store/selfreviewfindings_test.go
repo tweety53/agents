@@ -18,7 +18,7 @@ import (
 // blast radius of a declined row staying nil rather than reading back 0.
 func TestSelfReviewFindingsRoundTrip(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	three := 3
@@ -70,7 +70,7 @@ func TestSelfReviewFindingsRoundTrip(t *testing.T) {
 // and writes nothing.
 func TestSelfReviewFindingRefusesBadDisposition(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	const a, n = "myflow-fix", "a finding"
@@ -110,7 +110,7 @@ func TestSelfReviewFindingRefusesBadDisposition(t *testing.T) {
 // ref and blast radius.
 func TestSelfReviewFindingsInPeriod(t *testing.T) {
 	t.Parallel()
-	st, pool, projectA := newHazardStore(t)
+	st, pool, projectA := newProjectStore(t)
 	ctx := context.Background()
 
 	projectB := projectA + "-b"
@@ -187,7 +187,7 @@ func TestSelfReviewFindingsInPeriod(t *testing.T) {
 // a different refless note are new findings.
 func TestSelfReviewFindingRecordedOnce(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	one := 1
@@ -235,7 +235,7 @@ func TestSelfReviewFindingRecordedOnce(t *testing.T) {
 // them, and leaves distinct findings alone.
 func TestSelfReviewFindingsMigrationCollapsesRepeats(t *testing.T) {
 	t.Parallel()
-	st, pool, projectKey := newHazardStore(t)
+	st, pool, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	if _, err := pool.Exec(ctx, `DROP INDEX self_review_findings_once`); err != nil {
@@ -315,7 +315,7 @@ func TestRecordSelfReviewFindingSeverity(t *testing.T) {
 // their row: a shared ref never hides a note.
 func TestSelfReviewFindingsSharingARefStayDistinct(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	for _, note := range []string{"first cost finding", "second cost finding"} {
@@ -338,7 +338,7 @@ func TestSelfReviewFindingsSharingARefStayDistinct(t *testing.T) {
 // to-review, is reviewed by id, and a finding of any other disposition cannot be reviewed.
 func TestSelfReviewSuggestionsAreReviewed(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	if _, err := st.RecordSelfReviewFinding(ctx, projectKey, records.SelfReviewFinding{Change: "kan-1", Angle: "flow-improvement", Note: "x", Disposition: "suggested"}); !errors.Is(err, store.ErrSelfReviewFindingInvalid) {
@@ -387,7 +387,7 @@ func TestSelfReviewSuggestionsAreReviewed(t *testing.T) {
 // newest first, with the list's total and the suggestion counts by status.
 func TestSelfReviewFindingsPagePagesAndCounts(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
 		if _, err := st.RecordSelfReviewFinding(ctx, projectKey, records.SelfReviewFinding{Change: "kan-1", Angle: "flow-fix", Note: fmt.Sprintf("fix %d", i), Disposition: "fixed", Ref: "abc1234", Severity: "important"}); err != nil {
@@ -427,7 +427,7 @@ func TestSelfReviewFindingsPagePagesAndCounts(t *testing.T) {
 // has is ErrSelfReviewFindingNotFound.
 func TestGetSelfReviewFinding(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	got, err := st.RecordSelfReviewFinding(ctx, projectKey, records.SelfReviewFinding{Change: "kan-1", Angle: "flow-improvement", Note: "cache the guard", Disposition: "suggested", Severity: "important", Detail: "## Proposal\nx"})
 	if err != nil {
@@ -450,7 +450,7 @@ func TestGetSelfReviewFinding(t *testing.T) {
 // theme prefix and the detail's Effort line, and are empty when the text carries neither.
 func TestSelfReviewFindingThemeAndEffortColumns(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	for _, f := range []records.SelfReviewFinding{
 		{Change: "kan-1", Angle: "flow-improvement", Note: "[theme: guard-false-pass] cache it", Disposition: "suggested", Severity: "important", Detail: "## Effort and risk\nEffort: M\nTouches: x"},
@@ -479,7 +479,7 @@ func TestSelfReviewFindingThemeAndEffortColumns(t *testing.T) {
 // missing a field, or one titled past 80 characters is invalid.
 func TestEnrichedSelfReviewFinding(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	enriched := func(title string, files ...string) records.SelfReviewFinding {
 		return records.SelfReviewFinding{Change: "kan-1", Angle: "cut", Note: title, Disposition: "suggested", Severity: "important",
@@ -522,7 +522,7 @@ func TestEnrichedSelfReviewFinding(t *testing.T) {
 // suggestions that name one of the given files, newest first.
 func TestDeclinedSelfReviewFindings(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	file := func(change, title string, files ...string) int64 {
 		got, err := st.RecordSelfReviewFinding(ctx, projectKey, records.SelfReviewFinding{Change: change, Angle: "flow-cut", Note: title, Disposition: "suggested",

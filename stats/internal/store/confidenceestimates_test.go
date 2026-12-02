@@ -3,12 +3,33 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
+
+// newProjectStore returns a freshly-migrated store and a raw pool, plus a
+// project row alone: PutChange bootstraps a project only as a side effect of
+// a change, and these tests want no change.
+func newProjectStore(t *testing.T) (*store.Store, *pgxpool.Pool, string) {
+	t.Helper()
+
+	st, pool := newRecordStore(t)
+	projectKey := fmt.Sprintf("proj-p-%d", time.Now().UnixNano())
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO projects (project_key, main_checkout_path) VALUES ($1, $2)
+		 ON CONFLICT (project_key) DO NOTHING`,
+		projectKey, t.TempDir(),
+	); err != nil {
+		t.Fatalf("seed project %s: %v", projectKey, err)
+	}
+	return st, pool, projectKey
+}
 
 // pageOf reads the status's whole list and keeps the rows of one project:
 // the table is read across projects, so a test looks only at its own.
@@ -37,7 +58,7 @@ func pageOf(t *testing.T, st *store.Store, status, projectKey string) []records.
 // this test: the table is read across projects.
 func TestConfidenceEstimatesRoundTrip(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	shared, only := "rt-"+projectKey, "rt-only-"+projectKey
 
@@ -88,7 +109,7 @@ func TestConfidenceEstimatesRoundTrip(t *testing.T) {
 // status is invalid and another project's id is not found.
 func TestReviewConfidenceEstimate(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	row, err := st.RecordConfidenceEstimate(ctx, projectKey, records.ConfidenceEstimate{Change: "kan-1", Stage: "implement", Task: "1", Score: 80, Gaps: []string{"g"}, Tags: []string{"rv-" + projectKey}})
 	if err != nil {
@@ -135,7 +156,7 @@ func TestReviewConfidenceEstimate(t *testing.T) {
 // ErrConfidenceEstimateInvalid and writes nothing.
 func TestConfidenceEstimateRefusals(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ok := records.ConfidenceEstimate{Change: "kan-1", Stage: "implement", Task: "1", Score: 80, Gaps: []string{"g"}, Tags: []string{"refusal-" + projectKey}}
 	for name, mutate := range map[string]func(*records.ConfidenceEstimate){
 		"no change":                func(e *records.ConfidenceEstimate) { e.Change = "" },
@@ -168,7 +189,7 @@ func TestConfidenceEstimateRefusals(t *testing.T) {
 // whatever their review status, and none of another change's or project's.
 func TestConfidenceEstimatesForChange(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	for _, e := range []records.ConfidenceEstimate{
 		{Change: "kan-7", Stage: "plan", Score: 70, Disposition: "later", Gaps: []string{"a"}, Tags: []string{"fc-" + projectKey}},
@@ -195,7 +216,7 @@ func TestConfidenceEstimatesForChange(t *testing.T) {
 // read back for its change, and no review list or count holds it.
 func TestConfidenceHundredIsKeptOutsideTheReviewList(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	before, err := st.ConfidenceEstimatesPage(ctx, "to-review", 100, 0)
 	if err != nil {
@@ -219,7 +240,7 @@ func TestConfidenceHundredIsKeptOutsideTheReviewList(t *testing.T) {
 // count holds it.
 func TestConfidenceGaplessEstimateIsKeptOutsideTheReviewList(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	before, err := st.ConfidenceEstimatesPage(ctx, "to-review", 100, 0)
 	if err != nil {
@@ -247,7 +268,7 @@ func TestConfidenceGaplessEstimateIsKeptOutsideTheReviewList(t *testing.T) {
 // only below 90%; one at 90-99 is stored and read back for its change; a plan estimate below 100% still reaches it.
 func TestConfidenceToReviewHoldsOnlyLowImplementEstimates(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newHazardStore(t)
+	st, _, projectKey := newProjectStore(t)
 	ctx := context.Background()
 	for _, e := range []records.ConfidenceEstimate{
 		{Change: "kan-90", Stage: "implement", Task: "1", Score: 92, Gaps: []string{"g"}, Tags: []string{"t"}},

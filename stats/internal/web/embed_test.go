@@ -3,7 +3,6 @@ package web_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -459,33 +458,6 @@ func (fakeStore) RunRecord(context.Context, string, string) (records.Run, error)
 	return records.Run{}, nil
 }
 
-// RecordIncident and ListIncidents (KAN-451) are here for the same reason RunRecord above is:
-// api.New requires a full api.RecordStore, and this file's fakeStore never
-// exercises an incident route.
-func (fakeStore) RecordIncident(context.Context, string, records.Incident) (records.Incident, error) {
-	return records.Incident{}, nil
-}
-
-func (fakeStore) ListFindingPatterns(context.Context, string) ([]records.FindingPatternSummary, error) {
-	return nil, errors.New("not implemented")
-}
-
-func (fakeStore) ListFindingPatternOccurrences(context.Context, string, string) ([]records.FindingPatternOccurrence, error) {
-	return nil, errors.New("not implemented")
-}
-
-func (fakeStore) ListIncidents(context.Context, string) ([]records.Incident, error) {
-	return nil, nil
-}
-
-func (fakeStore) RecordSubstitution(context.Context, string, string, records.Substitution) (records.Substitution, error) {
-	return records.Substitution{}, nil
-}
-
-func (fakeStore) ListSubstitutions(context.Context, string, string, string) ([]records.Substitution, error) {
-	return nil, nil
-}
-
 func (fakeStore) RecordVerifyRun(context.Context, string, string, records.VerifyRun) (records.VerifyRun, error) {
 	return records.VerifyRun{}, nil
 }
@@ -494,55 +466,11 @@ func (fakeStore) ListVerifyRuns(context.Context, string, string) ([]records.Veri
 	return nil, nil
 }
 
-func (fakeStore) AddHazard(context.Context, string, records.Hazard) (records.Hazard, error) {
-	return records.Hazard{}, nil
-}
-
-func (fakeStore) ListHazards(context.Context, string, string, bool) ([]records.Hazard, error) {
-	return nil, nil
-}
-
-func (fakeStore) RetireHazard(context.Context, string, string) (records.Hazard, error) {
-	return records.Hazard{}, nil
-}
-
 func (fakeStore) RecordSelfReviewFinding(context.Context, string, records.SelfReviewFinding) (records.SelfReviewFinding, error) {
 	return records.SelfReviewFinding{}, nil
 }
 
 func (fakeStore) ListSelfReviewFindings(context.Context, string, string) ([]records.SelfReviewFinding, error) {
-	return nil, nil
-}
-
-func (fakeStore) InsertSuiteRun(context.Context, string, records.SuiteRun) (records.SuiteRun, error) {
-	return records.SuiteRun{}, nil
-}
-
-func (fakeStore) ListSuiteRuns(context.Context, string, string, int) ([]records.SuiteRun, error) {
-	return nil, nil
-}
-
-func (fakeStore) LatestSuiteRunTests(context.Context, string, string, int) (*records.SuiteRun, error) {
-	return nil, nil
-}
-
-// RecordSpecRun and ListSpecLastRuns are here for the same reason
-// ListSuiteRuns is: api.RecordStore gained the spec last-run pair (KAN-418)
-// and every implementer must keep compiling -- this file's tests never
-// exercise the spec routes through fakeStore itself.
-func (fakeStore) RecordSpecRun(context.Context, string, string, time.Time) (records.SpecLastRun, error) {
-	return records.SpecLastRun{}, nil
-}
-
-func (fakeStore) ListSpecLastRuns(context.Context, string, []string) ([]records.SpecLastRun, error) {
-	return nil, nil
-}
-
-func (fakeStore) RecordTaskCount(context.Context, string, string, records.TaskCount) (records.TaskCount, error) {
-	return records.TaskCount{}, nil
-}
-
-func (fakeStore) ListTaskCounts(context.Context, string, string) ([]records.TaskCount, error) {
 	return nil, nil
 }
 
@@ -562,10 +490,6 @@ func (fakeStore) RecordDecision(context.Context, string, string, records.Decisio
 	return records.Decision{}, false, nil
 }
 
-func (fakeStore) RecordChangeSummary(context.Context, string, string, string) (records.ChangeSummary, bool, error) {
-	return records.ChangeSummary{}, false, nil
-}
-
 func (fakeStore) ChangeSummary(context.Context, string, string) (records.ChangeSummary, error) {
 	return records.ChangeSummary{}, nil
 }
@@ -576,10 +500,6 @@ func (fakeStore) StageCompleted(context.Context, string, string, string) (bool, 
 
 func (fakeStore) RecordPass(context.Context, string, string, records.Pass) (records.Pass, error) {
 	return records.Pass{}, nil
-}
-
-func (fakeStore) RecordMutation(context.Context, string, string, records.Mutation) (records.Mutation, error) {
-	return records.Mutation{}, nil
 }
 
 func (fakeStore) ListDecisions(context.Context, string, string) ([]records.Decision, error) {

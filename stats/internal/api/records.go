@@ -32,16 +32,7 @@ type RecordWriter interface {
 	RecordDecision(ctx context.Context, projectKey, change string, in records.Decision) (records.Decision, bool, error)
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 
-	// RecordPass and RecordMutation carry the review panel's pass log --
-	// the pass-by-pass metadata lines and the fix round's fix-mutation:
-	// proof lines (KAN-331).
 	RecordPass(ctx context.Context, projectKey, change string, in records.Pass) (records.Pass, error)
-	RecordMutation(ctx context.Context, projectKey, change string, in records.Mutation) (records.Mutation, error)
-
-	// RecordChangeSummary carries the change's recorded summary -- the
-	// run's handoff report the self-review bundle serves as its first
-	// source.
-	RecordChangeSummary(ctx context.Context, projectKey, change, summary string) (records.ChangeSummary, bool, error)
 }
 
 // RecordStore is the store dependency the run-record endpoints need,
@@ -70,18 +61,6 @@ type RecordStore interface {
 	// records-loss note (KAN-621).
 	StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error)
 
-	// RecordIncident and ListIncidents are KAN-451's guard-log methods --
-	// see design.md's schema section for what the table records.
-	RecordIncident(ctx context.Context, projectKey string, in records.Incident) (records.Incident, error)
-	ListIncidents(ctx context.Context, projectKey string) ([]records.Incident, error)
-
-	// RecordSubstitution and ListSubstitutions are KAN-417's guard
-	// hand-substitution log -- the record for a guard that never reached a
-	// verdict -- on RecordStore for the reason the verdict methods above
-	// state.
-	RecordSubstitution(ctx context.Context, projectKey, change string, in records.Substitution) (records.Substitution, error)
-	ListSubstitutions(ctx context.Context, projectKey, guard, shape string) ([]records.Substitution, error)
-
 	// RecordVerifyRun and ListVerifyRuns are a change's verify-run cost log.
 	RecordVerifyRun(ctx context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error)
 	// RetimeDispatch is flowd's dispatches/retime endpoint's write: a row's
@@ -89,19 +68,6 @@ type RecordStore interface {
 	// retimed audit (decision retime-jsonb-drop-old).
 	RetimeDispatch(ctx context.Context, projectKey, change string, in records.DispatchRetime) (records.Dispatch, error)
 	ListVerifyRuns(ctx context.Context, projectKey, change string) ([]records.VerifyRun, error)
-
-	// ListFindingPatterns and ListFindingPatternOccurrences are KAN-416's
-	// registry reads -- per-project like the guard-log pair above, and on
-	// RecordStore for the reason that pair states.
-	ListFindingPatterns(ctx context.Context, projectKey string) ([]records.FindingPatternSummary, error)
-	ListFindingPatternOccurrences(ctx context.Context, projectKey, pattern string) ([]records.FindingPatternOccurrence, error)
-
-	// AddHazard, ListHazards and RetireHazard are KAN-452's hazard
-	// methods -- the proactive sibling of the guard-log pair above, and on
-	// RecordStore for the same reason.
-	AddHazard(ctx context.Context, projectKey string, h records.Hazard) (records.Hazard, error)
-	ListHazards(ctx context.Context, projectKey, shape string, includeInactive bool) ([]records.Hazard, error)
-	RetireHazard(ctx context.Context, projectKey, name string) (records.Hazard, error)
 
 	// RecordSelfReviewFinding and ListSelfReviewFindings are KAN-875's
 	// self-review outcome rows, on RecordStore for the reason the hazard
@@ -111,27 +77,6 @@ type RecordStore interface {
 	GetSelfReviewFinding(ctx context.Context, projectKey string, id int64) (records.SelfReviewFinding, error)
 	DeclinedSelfReviewFindings(ctx context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error)
 	ReviewSelfReviewFinding(ctx context.Context, projectKey string, id int64, status, reason string) error
-
-	// InsertSuiteRun and ListSuiteRuns are KAN-252's suite-runtime
-	// methods -- per-run, per-machine figures project.md cites instead of
-	// pasting measured durations into prose -- and on RecordStore for the
-	// reason the hazard methods state above.
-	InsertSuiteRun(ctx context.Context, projectKey string, run records.SuiteRun) (records.SuiteRun, error)
-	ListSuiteRuns(ctx context.Context, projectKey, suite string, limit int) ([]records.SuiteRun, error)
-	// LatestSuiteRunTests is KAN-1124's per-test cost read: the newest run
-	// of one suite that carries test rows, its tests heaviest first.
-	LatestSuiteRunTests(ctx context.Context, projectKey, suite string, limit int) (*records.SuiteRun, error)
-
-	// RecordSpecRun and ListSpecLastRuns are KAN-418's per-spec last-run
-	// inventory -- the store answering which spec files have and have not
-	// been run, rather than that surfacing by accident.
-	RecordSpecRun(ctx context.Context, projectKey, spec string, ranAt time.Time) (records.SpecLastRun, error)
-	ListSpecLastRuns(ctx context.Context, projectKey string, specs []string) ([]records.SpecLastRun, error)
-
-	// RecordTaskCount and ListTaskCounts are KAN-415's per-change
-	// plan-growth observations -- append-only rows read back as a series.
-	RecordTaskCount(ctx context.Context, projectKey, change string, in records.TaskCount) (records.TaskCount, error)
-	ListTaskCounts(ctx context.Context, projectKey, change string) ([]records.TaskCount, error)
 
 	// BeginRequest, EndRequest and ListRequests are KAN-1061's
 	// /flow-interactive request rows, written through
@@ -297,19 +242,6 @@ func ApplyDecisionRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	return rw.RecordDecision(ctx, projectKey, change, in)
 }
 
-// ApplyChangeSummaryRecord records a change's summary against rw,
-// refusing an empty or whitespace-only summary before the store is
-// touched -- a row that says nothing is not a summary, and a recorded
-// blank would read in the bundle as the change having said so. See
-// ApplyDispatchRecord for why the checks live here rather than in the
-// handler.
-func ApplyChangeSummaryRecord(ctx context.Context, rw RecordWriter, projectKey, change, summary string) (records.ChangeSummary, bool, error) {
-	if strings.TrimSpace(summary) == "" {
-		return records.ChangeSummary{}, false, fmt.Errorf("%w: summary is required", ErrInvalidRecord)
-	}
-	return rw.RecordChangeSummary(ctx, projectKey, change, summary)
-}
-
 // ApplyPassRecord records one panel pass-log entry against rw, refusing an
 // empty note before the store is touched. Round carries no check: 0 is the
 // initial panel and a meaningful value, the same shape Finding.Round
@@ -320,19 +252,6 @@ func ApplyPassRecord(ctx context.Context, rw RecordWriter, projectKey, change st
 		return records.Pass{}, fmt.Errorf("%w: note is required: a pass entry with no line records nothing", ErrInvalidRecord)
 	}
 	return rw.RecordPass(ctx, projectKey, change, in)
-}
-
-// ApplyMutationRecord records one fix-mutation: line of the fix round's
-// mutation proof against rw, refusing an empty path, mutated or test field
-// before the store is touched -- the contract's line has exactly three
-// fields, and the exemption form still fills all three ("none" and the
-// reason). See ApplyDispatchRecord for why the checks live here rather
-// than in the handler.
-func ApplyMutationRecord(ctx context.Context, rw RecordWriter, projectKey, change string, in records.Mutation) (records.Mutation, error) {
-	if in.Path == "" || in.Mutated == "" || in.Test == "" {
-		return records.Mutation{}, fmt.Errorf("%w: path, mutated and test are all required: the contract's fix-mutation line has exactly three fields", ErrInvalidRecord)
-	}
-	return rw.RecordMutation(ctx, projectKey, change, in)
 }
 
 // ApplyFindingStatus rewrites one finding's status, and its deferral
@@ -352,19 +271,6 @@ func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change
 		return fmt.Errorf("%w: status is required", ErrInvalidRecord)
 	}
 	return rw.SetFindingStatus(ctx, projectKey, change, ref, status, category)
-}
-
-// ApplyIncidentRecord records one per-project incident against rw, refusing
-// an empty guard, symptom or recovery, or a negative minutesLost, before the
-// store is touched. It takes RecordStore rather than RecordWriter: KAN-451's guard-log methods sit on RecordStore alone.
-func ApplyIncidentRecord(ctx context.Context, rw RecordStore, projectKey string, in records.Incident) (records.Incident, error) {
-	if in.Guard == "" || in.Symptom == "" || in.Recovery == "" {
-		return records.Incident{}, fmt.Errorf("%w: guard, symptom and recovery are all required", ErrInvalidRecord)
-	}
-	if in.MinutesLost < 0 {
-		return records.Incident{}, fmt.Errorf("%w: minutesLost must not be negative", ErrInvalidRecord)
-	}
-	return rw.RecordIncident(ctx, projectKey, in)
 }
 
 // substitutionShapes is the closed set a substitution's Shape accepts: the
@@ -399,22 +305,6 @@ func ApplyVerifyRunRecord(ctx context.Context, rw RecordStore, projectKey, chang
 		return records.VerifyRun{}, err
 	}
 	return rw.RecordVerifyRun(ctx, projectKey, change, in)
-}
-
-// ApplySubstitutionRecord records one guard hand-substitution against rw
-// (KAN-417), refusing an empty guard or substitution, or a shape outside
-// substitutionShapes, before the store is touched -- the CLI's own
-// pre-store check mirrors it rather than replacing it. It takes RecordStore
-// rather than RecordWriter -- KAN-451's guard-log methods sit on
-// RecordStore alone (see ApplyIncidentRecord).
-func ApplySubstitutionRecord(ctx context.Context, rw RecordStore, projectKey, change string, in records.Substitution) (records.Substitution, error) {
-	if in.Guard == "" || in.Substitution == "" {
-		return records.Substitution{}, fmt.Errorf("%w: guard and substitution are both required", ErrInvalidRecord)
-	}
-	if !slices.Contains(substitutionShapes, in.Shape) {
-		return records.Substitution{}, fmt.Errorf("%w: shape %q is not one of: %s", ErrInvalidRecord, in.Shape, strings.Join(substitutionShapes, ", "))
-	}
-	return rw.RecordSubstitution(ctx, projectKey, change, in)
 }
 
 // recordHandler serves the four run-record endpoints. Each is thin: decode
@@ -656,39 +546,6 @@ func (h *recordHandler) recordDecision(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// recordSummary serves POST /api/v1/records/{project}/{change}/summary:
-// the change's recorded summary -- the run's handoff report the self-review
-// bundle serves as its first source. It answers 201 when the write inserted
-// and 200 when it replaced the summary already recorded for the change --
-// the same split recordDecision's route makes, since a fix run restating
-// the change's verdict is the designed last-write-wins, never a second
-// row.
-func (h *recordHandler) recordSummary(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	var in records.ChangeSummary
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	out, created, err := ApplyChangeSummaryRecord(r.Context(), h.store, project, change, in.Summary)
-	if err != nil {
-		if errors.Is(err, ErrInvalidRecord) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record summary for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	if created {
-		writeJSON(w, http.StatusCreated, out)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // listDecisions serves GET /api/v1/records/{project}/{change}/decisions:
 // a change's recorded decisions, newest first -- what a resumed run reads
 // to recover a stopped run's own choice.
@@ -698,53 +555,6 @@ func (h *recordHandler) listDecisions(w http.ResponseWriter, r *http.Request) {
 	out, err := h.store.ListDecisions(r.Context(), project, change)
 	if err != nil {
 		status, msg := mapStoreError(h.logger, fmt.Sprintf("list decisions for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// recordTaskCount serves POST /api/v1/records/{project}/{change}/task-counts:
-// one observation of the change plan's total task count (KAN-415). Every
-// insert is a new row -- an observation is recorded once as the fact
-// arises, and the 201/200 split the upsert routes make has no meaning
-// here, exactly as recordPass says. A total that is not a positive
-// integer counts no plan and is a 400 before the store is touched.
-func (h *recordHandler) recordTaskCount(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	var in records.TaskCount
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if in.TotalTasks <= 0 {
-		writeError(w, http.StatusBadRequest, "totalTasks must be a positive integer")
-		return
-	}
-
-	out, err := h.store.RecordTaskCount(r.Context(), project, change, in)
-	if err != nil {
-		if errors.Is(err, store.ErrInvalidTaskCount) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record task count for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
-}
-
-// listTaskCounts serves GET /api/v1/records/{project}/{change}/task-counts:
-// the change's observations oldest first -- the series the planned and
-// appended derivations read.
-func (h *recordHandler) listTaskCounts(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	out, err := h.store.ListTaskCounts(r.Context(), project, change)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list task counts for %s/%s", project, change), err)
 		writeError(w, status, msg)
 		return
 	}
@@ -771,31 +581,6 @@ func (h *recordHandler) recordPass(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status, msg := mapStoreError(h.logger, fmt.Sprintf("record pass for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
-}
-
-// recordMutation serves POST /api/v1/records/{project}/{change}/mutations:
-// one fix-mutation: line of the fix round's mutation proof (KAN-331).
-// Append-only like recordPass.
-func (h *recordHandler) recordMutation(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	var in records.Mutation
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	out, err := ApplyMutationRecord(r.Context(), h.store, project, change, in)
-	if err != nil {
-		if errors.Is(err, ErrInvalidRecord) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record mutation for %s/%s", project, change), err)
 		writeError(w, status, msg)
 		return
 	}
@@ -855,76 +640,6 @@ func (h *recordHandler) costStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, records.CostStatusOf(rec))
 }
 
-// recordIncident serves POST /api/v1/incidents/{project}: a per-project
-// record of one guard actually costing time -- what went wrong, the
-// recovery taken and how many minutes it cost. guard, symptom and recovery
-// are refused empty, and a negative minutesLost is refused before the
-// store is touched -- both caller mistakes a different request would have
-// avoided.
-func (h *recordHandler) recordIncident(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-
-	var in records.Incident
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	out, err := ApplyIncidentRecord(r.Context(), h.store, project, in)
-	if err != nil {
-		if errors.Is(err, ErrInvalidRecord) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record incident for %s", project), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
-}
-
-// listIncidents serves GET /api/v1/incidents/{project}: a project's
-// incidents, newest first, exactly as store.ListIncidents returns them.
-func (h *recordHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-
-	out, err := h.store.ListIncidents(r.Context(), project)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list incidents for %s", project), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// recordSubstitution serves POST
-// /api/v1/records/{project}/{change}/substitutions: one guard
-// hand-substitution on one change (KAN-417). Every call inserts a new row
-// -- a guard hand-substituted five times in one run is five rows of
-// evidence, never one replayed write -- so this always answers 201,
-// exactly as recordVerdict does.
-func (h *recordHandler) recordSubstitution(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	var in records.Substitution
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	out, err := ApplySubstitutionRecord(r.Context(), h.store, project, change, in)
-	if err != nil {
-		if errors.Is(err, ErrInvalidRecord) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record substitution for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
-}
-
 // recordVerifyRun serves POST /api/v1/records/{project}/{change}/runs:
 // one verify run on one change, always a new row (201).
 func (h *recordHandler) recordVerifyRun(w http.ResponseWriter, r *http.Request) {
@@ -959,58 +674,6 @@ func (h *recordHandler) listVerifyRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	if out == nil {
 		out = []records.VerifyRun{}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// listSubstitutions serves GET
-// /api/v1/substitutions/{project}?guard=&shape=: a project's guard
-// substitutions, newest first, exactly as store.ListSubstitutions returns
-// them. guard absent means every guard; shape absent means every topology.
-func (h *recordHandler) listSubstitutions(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-
-	out, err := h.store.ListSubstitutions(r.Context(), project,
-		r.URL.Query().Get("guard"), r.URL.Query().Get("shape"))
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list substitutions for %s", project), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// listFindingPatterns serves GET /api/v1/finding-patterns/{project}: the
-// finding-pattern registry's summary rows, one per pattern labeled anywhere
-// in the project with its recurrence facts. A project with no labeled
-// findings answers an empty list, not an error -- "no pattern yet" is the
-// ordinary state of a young project, not a missing route.
-func (h *recordHandler) listFindingPatterns(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-
-	out, err := h.store.ListFindingPatterns(r.Context(), project)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list finding patterns for %s", project), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// listFindingPatternOccurrences serves GET
-// /api/v1/finding-patterns/{project}/{pattern}: every finding behind one
-// pattern, the recurrence evidence a panel reads instead of recalling it.
-// The pattern arrives URL-escaped and is forwarded verbatim -- normalizing
-// it is the store's rule, applied identically to reads and writes so the
-// two cannot disagree about what a name means.
-func (h *recordHandler) listFindingPatternOccurrences(w http.ResponseWriter, r *http.Request) {
-	project, pattern := r.PathValue("project"), r.PathValue("pattern")
-
-	out, err := h.store.ListFindingPatternOccurrences(r.Context(), project, pattern)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list occurrences of finding pattern %s for %s", pattern, project), err)
-		writeError(w, status, msg)
-		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }

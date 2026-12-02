@@ -2289,56 +2289,6 @@ func TestGuardLogMigrationAppliesTwiceIdempotently(t *testing.T) {
 	}
 }
 
-func baseSubstitution(guard, shape, substitution string, recordedAt time.Time) records.Substitution {
-	return records.Substitution{
-		Guard:        guard,
-		Shape:        shape,
-		Substitution: substitution,
-		RecordedAt:   recordedAt,
-	}
-}
-
-// TestRecordSubstitutionRoundTrip asserts RecordSubstitution returns an
-// allocated ID and that ListSubstitutions reads the row back with Change
-// joined in, exactly as a verdict round-trips -- a substitution is the
-// same shape of row, one per hand-substitution, never deduplicated.
-func TestRecordSubstitutionRoundTrip(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-substitution-roundtrip-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	in := baseSubstitution("gather-dispatch-context", "cross-repo",
-		"ran git -C each repo rev-parse HEAD by hand and composed the bundle",
-		time.Date(2026, 9, 13, 10, 0, 0, 0, time.UTC))
-	got, err := st.RecordSubstitution(ctx, projectKey, "kan-1", in)
-	if err != nil {
-		t.Fatalf("RecordSubstitution: %v", err)
-	}
-	if got.ID == 0 {
-		t.Errorf("RecordSubstitution returned ID 0, want an allocated id")
-	}
-
-	list, err := st.ListSubstitutions(ctx, projectKey, "", "")
-	if err != nil {
-		t.Fatalf("ListSubstitutions: %v", err)
-	}
-	if len(list) != 1 {
-		t.Fatalf("ListSubstitutions returned %d rows, want 1", len(list))
-	}
-	row := list[0]
-	if row.Change != "kan-1" {
-		t.Errorf("Change = %q, want %q", row.Change, "kan-1")
-	}
-	if row.Guard != in.Guard || row.Shape != in.Shape || row.Substitution != in.Substitution {
-		t.Errorf("ListSubstitutions row = %+v, want guard/shape/substitution of %+v round-tripped", row, in)
-	}
-	if !row.RecordedAt.Equal(in.RecordedAt) {
-		t.Errorf("RecordedAt = %v, want %v", row.RecordedAt, in.RecordedAt)
-	}
-}
-
 // TestRecordVerifyRunRoundTrip asserts RecordVerifyRun allocates an id,
 // ListVerifyRuns reads rows back oldest first, and an unknown change is
 // ErrChangeNotFound.
@@ -2405,164 +2355,6 @@ func TestStoreRejectsSubstitutionShapeOutsideVocabulary(t *testing.T) {
 	`, projectKey)
 	if err == nil || !strings.Contains(err.Error(), "guard_substitutions_shape_check") {
 		t.Fatalf("INSERT with shape 'all' error = %v, want the guard_substitutions_shape_check violation", err)
-	}
-}
-
-// TestRecordSubstitutionReportsUnknownChange asserts an unknown
-// (projectKey, change) pair is ErrChangeNotFound -- the same sentinel
-// RecordDispatch returns for the same shape of failure.
-func TestRecordSubstitutionReportsUnknownChange(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-substitution-missing-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	_, err := st.RecordSubstitution(ctx, projectKey, "kan-nope", baseSubstitution(
-		"gather-dispatch-context", "cross-repo", "n/a", time.Now()))
-	if !errors.Is(err, store.ErrChangeNotFound) {
-		t.Errorf("RecordSubstitution error = %v, want errors.Is(_, store.ErrChangeNotFound)", err)
-	}
-}
-
-// TestListSubstitutionsFilters asserts ListSubstitutions' two filters
-// compose independently and that, whichever filter is applied, the result
-// is newest first.
-func TestListSubstitutionsFilters(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-substitution-filter-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	a, err := st.RecordSubstitution(ctx, projectKey, "kan-1", baseSubstitution(
-		"gather-dispatch-context", "cross-repo", "first", time.Date(2026, 9, 13, 9, 0, 0, 0, time.UTC)))
-	if err != nil {
-		t.Fatalf("RecordSubstitution a: %v", err)
-	}
-	b, err := st.RecordSubstitution(ctx, projectKey, "kan-1", baseSubstitution(
-		"gather-dispatch-context", "single-repo", "second", time.Date(2026, 9, 13, 10, 0, 0, 0, time.UTC)))
-	if err != nil {
-		t.Fatalf("RecordSubstitution b: %v", err)
-	}
-	c, err := st.RecordSubstitution(ctx, projectKey, "kan-1", baseSubstitution(
-		"check-task-commit-fields", "cross-repo", "third", time.Date(2026, 9, 13, 11, 0, 0, 0, time.UTC)))
-	if err != nil {
-		t.Fatalf("RecordSubstitution c: %v", err)
-	}
-
-	byGuard, err := st.ListSubstitutions(ctx, projectKey, "gather-dispatch-context", "")
-	if err != nil {
-		t.Fatalf("ListSubstitutions by guard: %v", err)
-	}
-	if len(byGuard) != 2 || byGuard[0].ID != b.ID || byGuard[1].ID != a.ID {
-		t.Errorf("by guard = %+v, want newest first [%d, %d]", byGuard, b.ID, a.ID)
-	}
-
-	byShape, err := st.ListSubstitutions(ctx, projectKey, "", "cross-repo")
-	if err != nil {
-		t.Fatalf("ListSubstitutions by shape: %v", err)
-	}
-	if len(byShape) != 2 || byShape[0].ID != c.ID || byShape[1].ID != a.ID {
-		t.Errorf("by shape = %+v, want newest first [%d, %d]", byShape, c.ID, a.ID)
-	}
-
-	all, err := st.ListSubstitutions(ctx, projectKey, "", "")
-	if err != nil {
-		t.Fatalf("ListSubstitutions unfiltered: %v", err)
-	}
-	if len(all) != 3 || all[0].ID != c.ID || all[1].ID != b.ID || all[2].ID != a.ID {
-		t.Errorf("unfiltered = %+v, want newest first [%d, %d, %d]", all, c.ID, b.ID, a.ID)
-	}
-}
-
-// TestRecordIncidentWithAndWithoutAChange asserts Change is optional on the
-// write side -- empty stores NULL and reads back empty, a known change
-// resolves to its name, and an unknown change name is the same not-found
-// error RecordDispatch gives for the same shape of failure -- and that a
-// zero OccurredAt takes the column's own now() default instead of storing
-// the zero time literally.
-func TestRecordIncidentWithAndWithoutAChange(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-incident-change-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	before := time.Now().Add(-time.Minute)
-
-	noChange, err := st.RecordIncident(ctx, projectKey, records.Incident{
-		Guard: "check-task-commit-fields", Symptom: "planning dir wiped",
-		Recovery: "restored from stash", MinutesLost: 55,
-	})
-	if err != nil {
-		t.Fatalf("RecordIncident without a change: %v", err)
-	}
-	if noChange.Change != "" {
-		t.Errorf("Change = %q, want empty for an incident recorded with no change", noChange.Change)
-	}
-	if noChange.OccurredAt.Before(before) {
-		t.Errorf("OccurredAt = %v, want the column default (roughly now), not the zero time", noChange.OccurredAt)
-	}
-
-	withChange, err := st.RecordIncident(ctx, projectKey, records.Incident{
-		Change: "kan-1", Guard: "check-unfinished-work", Symptom: "false OUTSTANDING",
-		Recovery: "hand-verified and overridden", MinutesLost: 5,
-	})
-	if err != nil {
-		t.Fatalf("RecordIncident with a known change: %v", err)
-	}
-	if withChange.Change != "kan-1" {
-		t.Errorf("Change = %q, want %q", withChange.Change, "kan-1")
-	}
-
-	_, err = st.RecordIncident(ctx, projectKey, records.Incident{
-		Change: "kan-does-not-exist", Guard: "check-unfinished-work", Symptom: "x", Recovery: "y",
-	})
-	if !errors.Is(err, store.ErrChangeNotFound) {
-		t.Errorf("RecordIncident with an unknown change error = %v, want errors.Is(_, store.ErrChangeNotFound)", err)
-	}
-}
-
-// TestListIncidentsNewestFirst asserts ListIncidents orders newest first
-// and that the project filter excludes another project's rows.
-func TestListIncidentsNewestFirst(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-incident-list-%d", time.Now().UnixNano())
-	otherProjectKey := fmt.Sprintf("proj-incident-list-other-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-	seedChange(t, st, otherProjectKey, "kan-2")
-
-	older, err := st.RecordIncident(ctx, projectKey, records.Incident{
-		Guard: "check-unfinished-work", Symptom: "older", Recovery: "r", MinutesLost: 1,
-	})
-	if err != nil {
-		t.Fatalf("RecordIncident older: %v", err)
-	}
-	time.Sleep(2 * time.Millisecond)
-	newer, err := st.RecordIncident(ctx, projectKey, records.Incident{
-		Guard: "check-unfinished-work", Symptom: "newer", Recovery: "r", MinutesLost: 2,
-	})
-	if err != nil {
-		t.Fatalf("RecordIncident newer: %v", err)
-	}
-	if _, err := st.RecordIncident(ctx, otherProjectKey, records.Incident{
-		Change: "kan-2", Guard: "check-unfinished-work", Symptom: "other project", Recovery: "r", MinutesLost: 3,
-	}); err != nil {
-		t.Fatalf("RecordIncident other project: %v", err)
-	}
-
-	list, err := st.ListIncidents(ctx, projectKey)
-	if err != nil {
-		t.Fatalf("ListIncidents: %v", err)
-	}
-	if len(list) != 2 {
-		t.Fatalf("ListIncidents returned %d rows, want 2 (the other project's row must be excluded)", len(list))
-	}
-	if list[0].ID != newer.ID || list[1].ID != older.ID {
-		t.Errorf("ListIncidents = [%d, %d], want newest first [%d, %d]", list[0].ID, list[1].ID, newer.ID, older.ID)
 	}
 }
 
@@ -2762,46 +2554,6 @@ func TestRecordDispatchStoresEffort(t *testing.T) {
 
 // --- pass log (KAN-331) ---
 
-// TestRecordPanelPassAndMutation pins the two pass-log writes: append-only
-// inserts that allocate ids in call order, carry round verbatim, and refuse
-// an unknown change with ErrChangeNotFound.
-func TestRecordPanelPassAndMutation(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-passlog-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	first, err := st.RecordPass(ctx, projectKey, "kan-1", records.Pass{Round: 0, Note: "roster: full"})
-	if err != nil {
-		t.Fatalf("RecordPass: %v", err)
-	}
-	second, err := st.RecordPass(ctx, projectKey, "kan-1", records.Pass{Round: 1, Note: "not re-run — nothing new"})
-	if err != nil {
-		t.Fatalf("second RecordPass: %v", err)
-	}
-	if second.ID <= first.ID {
-		t.Errorf("second pass ID = %d, want greater than %d (append order)", second.ID, first.ID)
-	}
-
-	mut, err := st.RecordMutation(ctx, projectKey, "kan-1", records.Mutation{
-		Round: 1, Path: "src/foo.go", Mutated: "flipped the guard", Test: "TestFoo",
-	})
-	if err != nil {
-		t.Fatalf("RecordMutation: %v", err)
-	}
-	if mut.Round != 1 || mut.Path != "src/foo.go" || mut.Mutated != "flipped the guard" || mut.Test != "TestFoo" {
-		t.Errorf("mutation row = %+v, want the fields verbatim", mut)
-	}
-
-	if _, err := st.RecordPass(ctx, projectKey, "kan-404", records.Pass{Note: "x"}); !errors.Is(err, store.ErrChangeNotFound) {
-		t.Errorf("RecordPass on an unknown change = %v, want ErrChangeNotFound", err)
-	}
-	if _, err := st.RecordMutation(ctx, projectKey, "kan-404", records.Mutation{Path: "p", Mutated: "m", Test: "t"}); !errors.Is(err, store.ErrChangeNotFound) {
-		t.Errorf("RecordMutation on an unknown change = %v, want ErrChangeNotFound", err)
-	}
-}
-
 // TestRecordPassDropsAnIdenticalNote pins kan-1040's doubled pass line: a
 // note recorded twice for one round keeps one row, while a different note or
 // round is still added.
@@ -2848,7 +2600,7 @@ func TestRecordPassDropsAnIdenticalNote(t *testing.T) {
 // id, inside the same REPEATABLE READ snapshot.
 func TestRunRecordCarriesPassLog(t *testing.T) {
 	t.Parallel()
-	st, _ := newRecordStore(t)
+	st, pool := newRecordStore(t)
 	ctx := context.Background()
 	projectKey := fmt.Sprintf("proj-passlog-run-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, "kan-1")
@@ -2861,10 +2613,11 @@ func TestRunRecordCarriesPassLog(t *testing.T) {
 			t.Fatalf("RecordPass: %v", err)
 		}
 	}
-	if _, err := st.RecordMutation(ctx, projectKey, "kan-1", records.Mutation{
-		Round: 1, Path: "p", Mutated: "none", Test: "equivalent",
-	}); err != nil {
-		t.Fatalf("RecordMutation: %v", err)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO panel_mutations (change_id, round, path, mutated, test)
+		SELECT c.id, 1, 'p', 'none', 'equivalent' FROM changes c WHERE c.project_key = $1 AND c.name = 'kan-1'`,
+		projectKey); err != nil {
+		t.Fatalf("seed panel mutation: %v", err)
 	}
 
 	run, err := st.RunRecord(ctx, projectKey, "kan-1")
@@ -3783,140 +3536,6 @@ func TestRunRecordCarriesPattern(t *testing.T) {
 	}
 }
 
-// TestListFindingPatternsSummarizesRecurrence pins the registry summary:
-// occurrences counted across every change of the project, distinct change
-// names counted once, first and last seen bracketing them, and the rows
-// ordered most-recurring first -- the answer to "is this a fourth
-// instance" a panel queries instead of recalling.
-func TestListFindingPatternsSummarizesRecurrence(t *testing.T) {
-	t.Parallel()
-	st := newTestStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-pattern-registry-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-	seedChange(t, st, projectKey, "kan-2")
-	other := fmt.Sprintf("proj-pattern-registry-other-%d", time.Now().UnixNano())
-	seedChange(t, st, other, "kan-9")
-
-	label := func(project, change, ref, pattern string) {
-		t.Helper()
-		f := baseFinding(ref, 0)
-		f.Pattern = pattern
-		if _, _, err := st.UpsertFinding(ctx, project, change, records.Finding(f)); err != nil {
-			t.Fatalf("UpsertFinding %s/%s %s with pattern %s: %v", project, change, ref, pattern, err)
-		}
-	}
-	// restyled-row-loses-its-handler: three occurrences across two
-	// changes; shared-decode-swallow: one; the other project: one the
-	// summary must never count.
-	label(projectKey, "kan-1", "F1", "Restyled Row Loses its Handler!")
-	label(projectKey, "kan-1", "F2", "restyled-row-loses-its-handler")
-	label(projectKey, "kan-2", "F1", "restyled row loses its handler")
-	label(projectKey, "kan-2", "F2", "shared-decode-swallow")
-	label(other, "kan-9", "F1", "restyled-row-loses-its-handler")
-
-	got, err := st.ListFindingPatterns(ctx, projectKey)
-	if err != nil {
-		t.Fatalf("ListFindingPatterns: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("ListFindingPatterns returned %d rows, want 2", len(got))
-	}
-	if got[0].Pattern != "restyled-row-loses-its-handler" {
-		t.Errorf("first row = %q, want the most-recurring pattern", got[0].Pattern)
-	}
-	if got[0].Occurrences != 3 {
-		t.Errorf("occurrences = %d, want 3 -- three spellings are one pattern", got[0].Occurrences)
-	}
-	if got[0].Changes != 2 {
-		t.Errorf("changes = %d, want 2 -- kan-1 and kan-2, counted once each", got[0].Changes)
-	}
-	if got[0].FirstSeen.After(got[0].LastSeen) {
-		t.Errorf("first seen %v after last seen %v", got[0].FirstSeen, got[0].LastSeen)
-	}
-	if got[1].Pattern != "shared-decode-swallow" || got[1].Occurrences != 1 || got[1].Changes != 1 {
-		t.Errorf("second row = %+v, want shared-decode-swallow once in one change", got[1])
-	}
-
-	empty, err := st.ListFindingPatterns(ctx, fmt.Sprintf("proj-pattern-none-%d", time.Now().UnixNano()))
-	if err != nil {
-		t.Fatalf("ListFindingPatterns on a project with no patterns: %v", err)
-	}
-	if len(empty) != 0 {
-		t.Errorf("ListFindingPatterns on an unlabeled project = %d rows, want 0", len(empty))
-	}
-}
-
-// TestListFindingPatternOccurrencesListsPastFindings pins the detail read:
-// every past finding behind one pattern, joined with its change and
-// finding identity, oldest labeling first -- the recurrence evidence
-// itself, not a count of it.
-func TestListFindingPatternOccurrencesListsPastFindings(t *testing.T) {
-	t.Parallel()
-	st := newTestStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-pattern-occur-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-	seedChange(t, st, projectKey, "kan-2")
-
-	raised := baseFinding("F1", 0)
-	raised.Pattern = "restyled-row-loses-its-handler"
-	if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", raised); err != nil {
-		t.Fatalf("first occurrence: %v", err)
-	}
-	again := raised
-	again.Status = "fixed"
-	if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-2", again); err != nil {
-		t.Fatalf("second occurrence: %v", err)
-	}
-
-	got, err := st.ListFindingPatternOccurrences(ctx, projectKey, "Restyled Row Loses its Handler")
-	if err != nil {
-		t.Fatalf("ListFindingPatternOccurrences: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("ListFindingPatternOccurrences returned %d rows, want 2", len(got))
-	}
-	if got[0].Change != "kan-1" || got[0].Ref != "F1" {
-		t.Errorf("first occurrence = %s/%s, want kan-1/F1 -- ordered oldest labeling first", got[0].Change, got[0].Ref)
-	}
-	if got[0].Severity != raised.Severity || got[0].Note != raised.Note {
-		t.Errorf("first occurrence carries severity %q note %q, want the finding's own", got[0].Severity, got[0].Note)
-	}
-	if got[1].Change != "kan-2" || got[1].Status != "fixed" {
-		t.Errorf("second occurrence = %s/%s status %q, want kan-2/F1 at its current status", got[1].Change, got[1].Ref, got[1].Status)
-	}
-
-	// A name nothing carries is an empty list, not an error -- the read
-	// contract every findings query shares.
-	none, err := st.ListFindingPatternOccurrences(ctx, projectKey, "pattern-nobody-labeled")
-	if err != nil {
-		t.Fatalf("ListFindingPatternOccurrences on an unknown pattern: %v", err)
-	}
-	if len(none) != 0 {
-		t.Errorf("unknown pattern returned %d rows, want 0", len(none))
-	}
-}
-
-// TestListFindingPatternOccurrencesRefusesSeparatorsOnly pins the read
-// path's refusal (KAN-416 panel F6): a name that normalizes to nothing is
-// ErrFindingPatternInvalid, symmetric with the write path -- never a
-// silent empty list a caller would read as "no recurrence".
-func TestListFindingPatternOccurrencesRefusesSeparatorsOnly(t *testing.T) {
-	t.Parallel()
-	st := newTestStore(t)
-	_, err := st.ListFindingPatternOccurrences(context.Background(), "proj-pattern-refuse", "!!! --- !!!")
-	if !errors.Is(err, store.ErrFindingPatternInvalid) {
-		t.Fatalf("err = %v, want store.ErrFindingPatternInvalid", err)
-	}
-	// The message quotes the caller's own spelling, not the normalized
-	// (empty) name -- an identifier-dropping refusal tells the caller
-	// nothing about what it refused (round-1 F11).
-	if !strings.Contains(err.Error(), `"!!! --- !!!"`) {
-		t.Errorf("err = %v, want it to quote the caller input verbatim", err)
-	}
-}
-
 func TestEndDispatchRefusesTokensOnAHarvestedSession(t *testing.T) {
 	t.Parallel()
 	st, _ := newRecordStore(t)
@@ -4709,77 +4328,6 @@ func TestStampDispatchAgentStillAcceptsHarnessShapes(t *testing.T) {
 	}
 }
 
-// TestRecordChangeSummaryUpsertsLastWriteWins asserts the per-change
-// identity the change_summaries table states: recording twice for one
-// change leaves exactly one row, the second call's summary is the one that
-// survives, and the created flag reports the update -- the fix run's
-// summary replacing the first run's is the designed outcome, never an
-// accumulation of two.
-func TestRecordChangeSummaryUpsertsLastWriteWins(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-summary-upsert-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	first, created, err := st.RecordChangeSummary(ctx, projectKey, "kan-1", "first run's summary")
-	if err != nil {
-		t.Fatalf("first RecordChangeSummary: %v", err)
-	}
-	if !created {
-		t.Errorf("first RecordChangeSummary created = false, want true")
-	}
-	if first.Summary != "first run's summary" {
-		t.Errorf("first RecordChangeSummary summary = %q, want the recorded text", first.Summary)
-	}
-
-	second, created, err := st.RecordChangeSummary(ctx, projectKey, "kan-1", "fix run's summary")
-	if err != nil {
-		t.Fatalf("second RecordChangeSummary: %v", err)
-	}
-	if created {
-		t.Errorf("second RecordChangeSummary created = true, want false (same change row updated)")
-	}
-	if second.ID != first.ID {
-		t.Errorf("second RecordChangeSummary ID = %d, want %d (same row, updated)", second.ID, first.ID)
-	}
-
-	got, err := st.ChangeSummary(ctx, projectKey, "kan-1")
-	if err != nil {
-		t.Fatalf("ChangeSummary: %v", err)
-	}
-	if got.Summary != "fix run's summary" {
-		t.Errorf("ChangeSummary summary = %q, want the last write's text", got.Summary)
-	}
-	if got.ID != first.ID {
-		t.Errorf("ChangeSummary ID = %d, want %d", got.ID, first.ID)
-	}
-	if got.RecordedAt.IsZero() {
-		t.Errorf("ChangeSummary RecordedAt = zero, want the row's stamp")
-	}
-}
-
-// TestRecordChangeSummaryRequiresNonEmpty asserts the store refuses an
-// empty or whitespace-only summary with ErrInvalidChangeSummary: a row
-// that says nothing is not a summary, and a recorded blank would read in
-// the bundle as the change having said so.
-func TestRecordChangeSummaryRequiresNonEmpty(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-summary-empty-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	for _, body := range []string{"", "   \n\t  "} {
-		if _, _, err := st.RecordChangeSummary(ctx, projectKey, "kan-1", body); !errors.Is(err, store.ErrInvalidChangeSummary) {
-			t.Errorf("RecordChangeSummary(%q) = %v, want ErrInvalidChangeSummary", body, err)
-		}
-	}
-	if _, _, err := st.RecordChangeSummary(ctx, "proj-summary-none", "kan-1", "a summary"); !errors.Is(err, store.ErrChangeNotFound) {
-		t.Errorf("RecordChangeSummary for an unknown change = %v, want ErrChangeNotFound", err)
-	}
-}
-
 // TestChangeSummaryNotFoundWithoutRow asserts the read's missing-source
 // shape: a change the store knows but no run ever summarised, and an
 // unknown change, both answer ErrChangeNotFound rather than an empty row
@@ -5553,34 +5101,6 @@ func TestEndDispatchByTheSameAgentExtendsTheEnd(t *testing.T) {
 	}
 	if want := t1.Add(time.Hour); got.EndedAt == nil || !got.EndedAt.Equal(want) {
 		t.Errorf("ended_at = %v, want the latest stop %v", got.EndedAt, want)
-	}
-}
-
-// TestDropMutation pins flowd drop-mutation's store half (kan-1046
-// self-review, 1d): a recorded mutation is gone after DropMutation, and a
-// second drop of the same id is an error.
-func TestDropMutation(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-dropmutation-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-	m, err := st.RecordMutation(ctx, projectKey, "kan-1", records.Mutation{Round: 1, Path: "p", Mutated: "x", Test: "y"})
-	if err != nil {
-		t.Fatalf("RecordMutation: %v", err)
-	}
-	if err := st.DropMutation(ctx, m.ID); err != nil {
-		t.Fatalf("DropMutation: %v", err)
-	}
-	run, err := st.RunRecord(ctx, projectKey, "kan-1")
-	if err != nil {
-		t.Fatalf("RunRecord: %v", err)
-	}
-	if len(run.Mutations) != 0 {
-		t.Errorf("mutations = %+v, want none", run.Mutations)
-	}
-	if err := st.DropMutation(ctx, m.ID); err == nil || !strings.Contains(err.Error(), "no such mutation") {
-		t.Errorf("second DropMutation = %v, want no such mutation", err)
 	}
 }
 

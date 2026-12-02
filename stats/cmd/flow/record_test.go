@@ -2250,69 +2250,16 @@ func TestRecordPassCommand(t *testing.T) {
 	}
 }
 
-// TestRecordMutationCommand pins the mutation-proof write the same way: a
-// POST to .../mutations carrying all three of the contract line's fields,
-// one stdout line, exit 0.
-func TestRecordMutationCommand(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	if err := os.WriteFile(filepath.Join(repo, "render.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var gotPath string
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":12,"round":1,"path":"render.go","mutated":"none","test":"guard was equivalent"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "mutation", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-round", "1", "-path", "render.go",
-			"-mutated", "none", "-test", "guard was equivalent"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "recorded: mutation 12") {
-		t.Errorf("stdout = %q, want it to name the recorded row id 12", stdout.String())
-	}
-	if !strings.HasSuffix(gotPath, "/kan-258/mutations") {
-		t.Errorf("request path = %s, want it to end in /kan-258/mutations", gotPath)
-	}
-
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-	}
-	if sent["path"] != "render.go" || sent["mutated"] != "none" || sent["test"] != "guard was equivalent" {
-		t.Errorf("body = %v, want the three contract fields verbatim", sent)
-	}
-}
-
-// TestRecordPassAndMutationMissingFlagsExitTwo pins that a missing required
+// TestRecordPassMissingFlagsExitTwo pins that a missing required
 // field is refused before the store is contacted and writes nothing -- the same caller-mistake contract every other record write
 // carries.
-func TestRecordPassAndMutationMissingFlagsExitTwo(t *testing.T) {
+func TestRecordPassMissingFlagsExitTwo(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
 	}{
 		{"pass without note", []string{"record", "pass", "-change", "kan-258"}},
-		{"mutation without path", []string{"record", "mutation", "-change", "kan-258", "-mutated", "x", "-test", "y"}},
-		{"mutation without test", []string{"record", "mutation", "-change", "kan-258", "-path", "p", "-mutated", "none"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_ = recordRepo(t, "kan-258")
@@ -2327,14 +2274,14 @@ func TestRecordPassAndMutationMissingFlagsExitTwo(t *testing.T) {
 	}
 }
 
-// TestRecordPassAndMutationMissingFlagsRefuseWithoutChange pins KAN-590:
-// `flow record pass` and `flow record mutation` refuse a dropped -change
+// TestRecordPassMissingFlagsRefuseWithoutChange pins KAN-590:
+// `flow record pass` refuses a dropped -change
 // before the store is ever contacted -- non-zero exit, nothing recorded --
 // so a dropped flag is a loud error rather than a mis-associated
 // pass-log row discovered later. The contacted stub is the load-bearing
 // half: were the identity flags ever swapped for the conn-only set, the
 // refusal would vanish and the call would reach the store, and either way this test must name the mechanism.
-func TestRecordPassAndMutationMissingFlagsRefuseWithoutChange(t *testing.T) {
+func TestRecordPassMissingFlagsRefuseWithoutChange(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -2342,7 +2289,6 @@ func TestRecordPassAndMutationMissingFlagsRefuseWithoutChange(t *testing.T) {
 		args []string
 	}{
 		{"pass without change", "pass", []string{"-note", "guard rc=1 (scripts/test-setup.sh)"}},
-		{"mutation without change", "mutation", []string{"-path", "render.go", "-mutated", "none", "-test", "guard was equivalent"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := gitRepo(t)
@@ -2983,8 +2929,8 @@ func TestRecordPassRefusesMarkerNote(t *testing.T) {
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
 			}
-			if !strings.Contains(stderr.String(), "flow record mutation") || !strings.Contains(stderr.String(), "flow record finding") {
-				t.Errorf("stderr = %q, want it to name flow record mutation and flow record finding", stderr.String())
+			if !strings.Contains(stderr.String(), "flow record finding") {
+				t.Errorf("stderr = %q, want it to name flow record finding", stderr.String())
 			}
 		})
 	}
@@ -3372,100 +3318,6 @@ func TestRecordDispatchRefusesAnAbbreviatedCommit(t *testing.T) {
 	if code != 0 {
 		t.Errorf("full sha exit = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
-}
-
-// TestRecordMutationRefusesAPathNoWorktreeHolds pins decision
-// mutation-path-exists: a mutation row names a regular file in the -C
-// repository or in a worktree the change's state record names.
-func TestRecordMutationRefusesAPathNoWorktreeHolds(t *testing.T) {
-	t.Parallel()
-	write := func(root, rel string) {
-		t.Helper()
-		p := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	peer := t.TempDir()
-	write(repo, "local/Fixed.kt")
-	write(peer, "peer/Fixed.kt")
-	top, err := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := strings.TrimSpace(string(top))
-
-	mutate := func(t *testing.T, changeFound bool, path string) (int, string, int) {
-		t.Helper()
-		posts := 0
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet {
-				if !changeFound {
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = w.Write([]byte(`{"error":"not found"}`))
-					return
-				}
-				body, _ := json.Marshal(map[string]any{"worktrees": map[string]string{peer: "abc123"}})
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(body)
-				return
-			}
-			posts++
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1,"round":1,"path":"x","mutated":"m","test":"t"}`))
-		}))
-		defer srv.Close()
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "mutation", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-258", "-round", "1", "-path", path, "-mutated", "m", "-test", "t"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stderr.String(), posts
-	}
-
-	t.Run("a path no worktree holds is refused", func(t *testing.T) {
-		code, stderr, posts := mutate(t, true, "src/Missing.kt")
-		if code != 2 || posts != 0 {
-			t.Fatalf("exit %d, posts %d; want 2, 0; stderr:\n%s", code, posts, stderr)
-		}
-		for _, want := range []string{"-path", root, peer} {
-			if !strings.Contains(stderr, want) {
-				t.Errorf("stderr does not name %q:\n%s", want, stderr)
-			}
-		}
-	})
-	for _, p := range []string{"local/Fixed.kt", "peer/Fixed.kt", filepath.Join(root, "local/Fixed.kt")} {
-		t.Run("admits "+p, func(t *testing.T) {
-			if code, stderr, posts := mutate(t, true, p); code != 0 || posts != 1 {
-				t.Fatalf("exit %d, posts %d; want 0, 1; stderr:\n%s", code, posts, stderr)
-			}
-		})
-	}
-	t.Run("admits a file a commit deleted", func(t *testing.T) {
-		write(repo, "gone/Deleted.kt")
-		for _, args := range [][]string{{"add", "gone/Deleted.kt"}, {"commit", "-q", "-m", "add"}, {"rm", "-q", "gone/Deleted.kt"}, {"commit", "-q", "-m", "delete"}} {
-			cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@e"}, args...)...)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v: %v\n%s", args, err, out)
-			}
-		}
-		if code, stderr, posts := mutate(t, true, "gone/Deleted.kt"); code != 0 || posts != 1 {
-			t.Fatalf("exit %d, posts %d; want 0, 1; stderr:\n%s", code, posts, stderr)
-		}
-	})
-	t.Run("a change read answering 404 names no peer", func(t *testing.T) {
-		if code, stderr, _ := mutate(t, false, "peer/Fixed.kt"); code != 2 {
-			t.Fatalf("peer path: exit %d, want 2; stderr:\n%s", code, stderr)
-		}
-		if code, stderr, _ := mutate(t, false, "local/Fixed.kt"); code != 0 {
-			t.Fatalf("local path: exit %d, want 0; stderr:\n%s", code, stderr)
-		}
-	})
 }
 
 // TestRecordFindingFromAssignsRefs pins -from's numbering of a ref-less
@@ -3952,126 +3804,6 @@ func reportsDaemonKeyed(t *testing.T, lateKey, mutationEnd string) (*httptest.Se
 	return srv, &posts, &bodies
 }
 
-// TestRecordMutationRefusesAfterReReviewBegan pins the kan-1046 self-review
-// fix (1d): a mutation proof for round r is refused, exit 2 with no store
-// write, once a reviewer row of panel round r has begun; a round with no
-// reviewer row yet passes.
-func TestRecordMutationRefusesAfterReReviewBegan(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	if err := os.WriteFile(filepath.Join(repo, "render.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	record := `{"change":"kan-258","dispatches":[` +
-		`{"key":"panel-1-primary","agentId":"a1","role":"reviewer","slot":"primary","startedAt":"2026-10-28T14:38:10Z"}]}`
-	posts := 0
-	lastBody := ""
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		posts++
-		body, _ := io.ReadAll(r.Body)
-		lastBody = string(body)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":12,"round":2,"path":"render.go","mutated":"x","test":"y"}`))
-	}))
-	defer srv.Close()
-	args := func(round string) []string {
-		return []string{"record", "mutation", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-round", round, "-path", "render.go", "-mutated", "x", "-test", "y"}
-	}
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), args("1"), env.get, strings.NewReader(""), &stdout, &stderr); code != 2 || posts != 0 {
-		t.Fatalf("round 1: exit %d, posts %d; want 2 and none (stderr %q)", code, posts, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "panel round 1's re-review began") {
-		t.Errorf("round 1: stderr %q does not name panel round 1", stderr.String())
-	}
-	stderr.Reset()
-	if code := run(context.Background(), args("2"), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 1 {
-		t.Fatalf("round 2: exit %d, posts %d; want 0 and one (stderr %q)", code, posts, stderr.String())
-	}
-	// The late form admits round 1 and records its reason as a pass note
-	// (kan-1047 pipeline fix).
-	stderr.Reset()
-	if code := run(context.Background(), append(args("1"), "-late", "missed before re-review"), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 3 {
-		t.Fatalf("late round 1: exit %d, posts %d; want 0 and three (stderr %q)", code, posts, stderr.String())
-	}
-	if !strings.Contains(lastBody, "late mutation proof for render.go: missed before re-review") {
-		t.Errorf("late round 1: pass body %q carries no late note", lastBody)
-	}
-}
-
-// TestRecordMutationLateEdges pins the kan-1047 pipeline-fix review's
-// Minors: a failed mutation write writes no pass row; -late on a round whose
-// re-review has not begun writes no late note; a -late retry whose mutation
-// row already landed writes only the pass note.
-func TestRecordMutationLateEdges(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	if err := os.WriteFile(filepath.Join(repo, "render.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dispatch := `{"key":"panel-1-primary","agentId":"a1","role":"reviewer","slot":"primary","startedAt":"2026-10-28T14:38:10Z"}`
-	record, failMutation := "", false
-	var posts []string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		posts = append(posts, r.URL.Path)
-		if failMutation && strings.Contains(r.URL.Path, "mutation") {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"bad"}`))
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":12}`))
-	}))
-	defer srv.Close()
-	args := func(round string) []string {
-		return []string{"record", "mutation", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-round", round, "-path", "render.go", "-mutated", "x", "-test", "y", "-late", "missed"}
-	}
-	var stdout, stderr bytes.Buffer
-	cases := []struct {
-		name, record string
-		fail         bool
-		wantZero     bool
-		want         []string
-	}{
-		{"failed mutation write", `{"change":"kan-258","dispatches":[` + dispatch + `]}`, true, false, []string{"mutation"}},
-		{"re-review not begun", `{"change":"kan-258"}`, false, true, []string{"mutation"}},
-		{"retry after landed row", `{"change":"kan-258","dispatches":[` + dispatch + `],"mutations":[{"round":1,"path":"render.go","mutated":"x","test":"y"}]}`, false, true, []string{"pass"}},
-	}
-	for _, c := range cases {
-		record, failMutation, posts = c.record, c.fail, nil
-		stderr.Reset()
-		code := run(context.Background(), args("1"), env.get, strings.NewReader(""), &stdout, &stderr)
-		if (code == 0) != c.wantZero || len(posts) != len(c.want) {
-			t.Fatalf("%s: exit %d, posts %v; want zero=%v and %v (stderr %q)", c.name, code, posts, c.wantZero, c.want, stderr.String())
-		}
-		for i, w := range c.want {
-			if !strings.Contains(posts[i], w) {
-				t.Errorf("%s: post %d = %q, want %s", c.name, i, posts[i], w)
-			}
-		}
-	}
-}
-
 // recordServer serves *record on GET, records each POST body and answers it
 // as a written dispatch (kan-1044 self-review, F1-b).
 func recordServer(t *testing.T, record *string) (*httptest.Server, *[]map[string]any) {
@@ -4256,9 +3988,8 @@ func TestRecordRefusesARoundBeyondTheNext(t *testing.T) {
 	defer srv.Close()
 	base := []string{"-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-258"}
 	cmds := map[string][]string{
-		"pass":     {"-note", "not re-run — nothing new"},
-		"finding":  {"-ref", "F1", "-slot", "primary", "-severity", "Minor", "-status", "open", "-reproducer", "none — prose", "-note", "a finding"},
-		"mutation": {"-path", "render.go", "-mutated", "x", "-test", "y"},
+		"pass":    {"-note", "not re-run — nothing new"},
+		"finding": {"-ref", "F1", "-slot", "primary", "-severity", "Minor", "-status", "open", "-reproducer", "none — prose", "-note", "a finding"},
 	}
 	var stdout, stderr bytes.Buffer
 	if code := run(context.Background(), append(append([]string{"record", "pass"}, base...), append(cmds["pass"], "-round", "0")...), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 1 {
