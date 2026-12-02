@@ -3,7 +3,7 @@
 // static routes plus a redirect are well inside what `window.location.hash`
 // can carry, and pulling in a router library for that would be exactly the
 // "config switch/registry with one implementation" KISS violation
-// (engineering-principles.md) for a change this size.
+// (the principles lens, skills/flow/reviewers.md) for a change this size.
 //
 // The live state board is the default route (task 13's own requirement:
 // it is the view that replaces reading the record by hand, so it is what

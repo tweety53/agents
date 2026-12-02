@@ -87,22 +87,3 @@ func TestRenderedCoreUnderCeiling(t *testing.T) {
 		t.Errorf("always-on rule core is %d bytes, over the %d-byte ceiling", total, coreBytesCeiling)
 	}
 }
-
-func TestFlowContractsIndexNamesEveryContract(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(repoRoot(t), "skills", "flow-contracts")
-	index := repoText(t, "skills/flow-contracts/SKILL.md")
-	paths, err := filepath.Glob(filepath.Join(dir, "*.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range paths {
-		name := filepath.Base(p)
-		if name == "SKILL.md" {
-			continue
-		}
-		if want := "[" + name + "](" + name + ")"; !strings.Contains(index, want) {
-			t.Errorf("skills/flow-contracts/SKILL.md's index has no row for %s", name)
-		}
-	}
-}

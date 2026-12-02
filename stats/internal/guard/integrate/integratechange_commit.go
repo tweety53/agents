@@ -90,7 +90,7 @@ func icReadTrimmed(f string) string {
 	return strings.TrimRight(string(b), "\n")
 }
 
-// commitTwo is the guarded commit chain of skills/flow-contracts/workspace.md
+// commitTwo is the guarded commit chain of skills/flow-contracts/core.md
 // in wt, refused (false, its verdict printed) where wt is a main checkout or
 // not on spectre/<name>: it stages everything and commits it under subj — skipped, not
 // failed, when nothing is staged — with `Flow-Key: flow.commit-two` and each

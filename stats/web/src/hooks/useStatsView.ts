@@ -4,7 +4,7 @@
 // period/project restriction task 13's own non-negotiable requirement
 // insists on always happens on the server, once, per request. Sharing this
 // hook rather than duplicating its effect in eight components is what
-// keeps that guarantee in one place (DRY, engineering-principles.md).
+// keeps that guarantee in one place (DRY, the principles lens, skills/flow/reviewers.md).
 import { useEffect, useState } from "react";
 import { fetchStatsView, type ProjectSpend, type StatsResponse, type StatsViewParams, type StatsViewSlug } from "../api";
 

@@ -107,10 +107,10 @@ none — reading a spectre tree, or a contract file, is reading markdown.
 
 | Skill directory | Trigger | Purpose |
 |-----------------|---------|---------|
-| `skills/flow/` | `/flow` | Single-command pipeline: planning behind a design gate, implementation under SDD + TDD behind the decided review panel, and integrate/cleanup across the same three-state pipeline, pausing only at the human gates. Re-run to resume, fix, or integrate. Carries the reviewer prompts + `engineering-principles.md` |
+| `skills/flow/` | `/flow` | Single-command pipeline: planning behind a design gate, implementation under SDD + TDD behind the decided review panel, and integrate/cleanup across the same three-state pipeline, pausing only at the human gates. Re-run to resume, fix, or integrate. Carries the reviewer prompts |
 | `skills/flow-interactive/` | `/flow-interactive` | Conversational session: one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates — it looks at each live, records, dispatches and reports, and one pair-judged `operator-asked` subagent per code request implements it test-first, verifies it with the project's lint and targeted tests, the coordinator reviews it with the panel the decider picks (at most two reviewers), it lands it by merge and push, reinstalls and, when it touches `ui paths`, checks the live page — until an explicit stop runs one self-review pass, cleanup and `FINISHED`. Every request is recorded in flowd; no spectre artifacts |
 | `skills/flow-self-review/` | *(run by the pipeline)* | Runs a change's self-review pass, a one-shot dispatch — inside `/flow`'s integrate and `/flow-interactive`'s stop, or standalone from the context bundle flowd saved at cleanup; read-only: files at most three high-impact findings in the flow store, fixes and lands nothing. Standalone, not a pipeline stage |
-| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira and operator prompts) and `workspace.md` for the git boundaries. Load the one file you need |
+| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira, operator prompts and the git boundaries) and `model-policy.md` (the pair-judge call and the role tables). No `SKILL.md`: a contracts directory, not a skill |
 
 ### Superpowers general skills
 

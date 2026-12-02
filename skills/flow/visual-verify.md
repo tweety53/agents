@@ -18,7 +18,7 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    declared, never its main checkout). List every PNG it wrote under `screenshots`
    (for a spec, only under `<spec basename>-snapshots/`) and pair each with the frame under
    `mockups` its stem names — the pairing rule is **`mockups`**
-   (`skills/flow-contracts/project-configuration-visual.md`). A screenshot no frame matches is
+   (`skills/flow-contracts/core.md`). A screenshot no frame matches is
    unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
    The capture runs in its own process group under a 10-minute timeout; on timeout kill the whole
    process group, so a hung browser is not left running. A non-zero capture exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops

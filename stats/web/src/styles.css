@@ -122,7 +122,7 @@ th button {
    panels (RunPanel, in RunDetail.tsx), which is why that selector -- and
    the div/dt/dd rules that styled it -- is gone: an unused rule left
    behind by a recomposition is a stale second description of a fact
-   (Single Source of Truth, engineering-principles.md) with nothing left
+   (Single Source of Truth, the principles lens, skills/flow/reviewers.md) with nothing left
    rendering to match it. Follows the same muted/italic treatment as
    .metric-unavailable so an open run reads distinctly from a measured
    duration, never as a zero. */

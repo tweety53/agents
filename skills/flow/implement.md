@@ -197,7 +197,7 @@ a `defect` line is fixed by a fresh `full-suite-fix-<n>`; an `undecided`
 line goes first to one triage agent, `Role: general`, `Key: triage-<n>`, its prompt the `failing:`
 line and `full output:` path, answering `defect` or `environment`. After a fix only what failed
 re-runs, then the list once. A full-suite fix's commit carries `--trailer "Flow-Key:
-full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/workspace.md`).
+full-suite-fix-<n>"` (**Commits outside every task**, `skills/flow-contracts/core.md`).
 
 ### A group boundary
 
@@ -256,7 +256,7 @@ The parent's own runs are bound by FOREGROUND BUILDS and SCRUB A REPRODUCED ARTI
 
 **Push at the stage boundary.** Before `flow stage end`, and before any stop or handoff inside this
 stage, run `git -C <worktree> push origin spectre/<name>` once per worktree, each its own call with
-its exit checked (**Branch backup**, `skills/flow-contracts/workspace.md`); a failed push stops the
+its exit checked (**Branch backup**, `skills/flow-contracts/core.md`); a failed push stops the
 run with git's output.
 
 On BLOCKED: pause and report, never guess. A `question:` line `edit denied — <file> — <edit>` is not

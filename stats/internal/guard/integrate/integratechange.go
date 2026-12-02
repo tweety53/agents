@@ -119,7 +119,7 @@ type ic struct {
 //	link.md takes `chore(spectre): merge order`; any other without
 //	one stops `commit-two`.
 //	Then the --force-with-lease branch push per worktree, in merge
-//	order — the reshape's push (Branch backup, workspace.md).
+//	order — the reshape's push (Branch backup, core.md).
 //
 // land     the route (merge and push: the --force-with-lease branch push then
 //
@@ -494,7 +494,7 @@ func (c *ic) mainOf(w string) (string, bool) {
 
 // mainOfGone: the main checkout of a worktree no longer on disk, derived
 // from the layout every worktree is created in (<main>-worktrees/<name>,
-// workspace.md) — accepted only when it is the top of a git
+// core.md) — accepted only when it is the top of a git
 // repository that is not itself a linked worktree.
 func (c *ic) mainOfGone(w string) (string, bool) {
 	p := core.Dirname(w)
@@ -663,7 +663,7 @@ func (c *ic) implPaths(w, rev string) []string {
 // linkOnly: worktree <i> is the canonical one and every path implPaths
 // gives it is a link.md — the merge-order record alone, whose
 // implementation commit takes the literal subject `chore(spectre): merge
-// order` (workspace.md, Planning commits) rather than one asked for.
+// order` (core.md, Planning commits) rather than one asked for.
 func (c *ic) linkOnly(i int, rev string) bool {
 	if c.wt[i] != c.canon {
 		return false

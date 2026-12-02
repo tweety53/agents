@@ -65,8 +65,11 @@ line that writes it, unchanged ones included; a writer that still sets it for it
 a defect here. Report it under `Shared-state check:` (`None — <why>` when empty).
 
 ### principles
-The engineering principles at your prompt's `PRINCIPLES:` path and the hard invariants of the
-`STANDARDS:` files (none: say so) — layer boundaries, a new suppression, weakened lint config.
+The lens: Single Source of Truth (derive, never store twice); DRY across the whole repository;
+YAGNI — no abstraction before a second caller, no speculative configurability; KISS — the boring
+version a reader decodes at once; SOLID boundaries — one reason to change per unit, dependencies
+pointing inward. Plus the hard invariants of the `STANDARDS:` files (none: say so) — layer
+boundaries, a new suppression, weakened lint config.
 Every finding names the principle or quotes the rule; a deliberate, defensible tradeoff is no
 violation. Search the whole repository before calling new code a duplicate or new. **Required
 step — derived state:** list every stored value computable from other state (a failed flag, a

@@ -181,8 +181,8 @@ or Important finding of step 4 opens fix `<k+1>`.
    implementer stub with a `FIX INPUT:` line naming `fix-<k>.md`. Its commit is `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer
    "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>" -- <the changed paths>`, no
    `Task-Id:` and no tick (**Commits outside every task**,
-   `skills/flow-contracts/workspace.md`), pushed per **Branch backup**
-   (`skills/flow-contracts/workspace.md`). A report naming many
+   `skills/flow-contracts/core.md`), pushed per **Branch backup**
+   (`skills/flow-contracts/core.md`). A report naming many
    visual departures is split one fixer per family, in series; a fix spanning groups amends each
    group into its one commit (`git commit --amend --no-edit -- <files>`), a resumed dispatch reading
    `git show --stat HEAD` for the groups done. Every `not-fixed:` line, and every item dismissed as
@@ -228,7 +228,7 @@ shows one commit per task plus each fix's commits — a pushed branch takes a fi
 `fixup!` left unsquashed unless a PR exists — and that `git -C <worktree> status` shows nothing of
 `<project>/spectre/changes/`. **When the change record holds a `prUrl`**, and only then, in this
 order: **The guarded
-commit chain** (`skills/flow-contracts/workspace.md`) in each worktree, `<impl-msg>` a
+commit chain** (`skills/flow-contracts/core.md`) in each worktree, `<impl-msg>` a
 `fix(<module>): <what changed since the last task commit>` for the operator's unstaged gate edits;
 then push `--force-with-lease`.
 

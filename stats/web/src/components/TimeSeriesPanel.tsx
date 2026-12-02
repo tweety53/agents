@@ -2,7 +2,7 @@
 // inline SVG (task 19, step 3). No charting dependency is added: a single
 // line with axes is well inside what SVG does directly, and pulling in a
 // library for it is the "config switch with one implementation" KISS
-// violation engineering-principles.md names -- this app already draws
+// violation the principles lens (skills/flow/reviewers.md) names -- this app already draws
 // two other charts this way (Trend.tsx's bar chart, StageTimeline.tsx's
 // duration bars), so a third inline-SVG chart is the established pattern,
 // not a new one.

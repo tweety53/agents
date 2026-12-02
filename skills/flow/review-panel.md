@@ -56,14 +56,12 @@ from the first round decided after it lands; a closed round is never re-decided.
    DIFF: <abs path>    RANGE: <merge-base> (pass 1) | <fix-base>..HEAD (re-run)
    WORKTREE: <worktree> [WORKTREES: <each worktree> <its range>]
    ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or the request brief>   (primary)
-   PRINCIPLES: <path>    STANDARDS: <paths, or none>                               (principles)
+   STANDARDS: <paths, or none>                                                     (principles)
    COPIES: <throwaway copies>    TESTS: <the plan's **Tests:** and touched test files>  (mutation)
    FINDINGS: <its F<n> rows>    FIX REPORT: <panel-fix-report paths>               (re-run)
    REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
    ```
 
-   `PRINCIPLES` is the absolute path of `engineering-principles.md` beside this file, resolved
-   from where this file was read and confirmed to exist — absent, stop and report.
    `STANDARDS` resolves `flow-guard project-get <worktree> standards` and resolves relative entries against the project root (the apply worktree when one exists, else the main checkout). It keeps only entries
    that, normalized (`..`, symlinks resolved), are regular files under the project root; any other
    entry is reported by name and dropped, never read. Record which.
@@ -124,7 +122,7 @@ Important, or a test-list `defect`, opens a fix round carrying all its findings;
 alone has them fixed by one `minor-fix` subagent, key `panel-<round>-minor-fix`, one commit per
 worktree, `git -C <worktree> commit -m "fix(<module>): review Minors" -m "Flow-Key:
 flow.review-panel" -- <paths>`, re-running no slot; the parent pushes it per **Branch backup**
-(`skills/flow-contracts/workspace.md`) and the row ends with it as `-commit`. A Minor names a defect only when it completes
+(`skills/flow-contracts/core.md`) and the row ends with it as `-commit`. A Minor names a defect only when it completes
 *given X, `<location>` does Y; it should Z* with Y true at HEAD; else it is withdrawn `withdrawn
 names no defect: <the half it lacks>`, or `withdrawn <mechanism>` when no change to the tree can
 resolve it — out of scope, pre-existing and cosmetic are not reasons. A Minor whose Y is a run-time

@@ -136,7 +136,7 @@ func TestGlobalInstallPopulatesSkillDirs(t *testing.T) {
 	// flow-contracts must install like any other skill, through install_skills, and must NOT be
 	// inlined into the managed block — that is the whole point of extracting it from the
 	// always-on rule.
-	g.assertExists("flow-contracts installs into .claude/skills", filepath.Join(home, ".claude/skills/flow-contracts/SKILL.md"))
+	g.assertExists("flow-contracts installs into .claude/skills", filepath.Join(home, ".claude/skills/flow-contracts/model-policy.md"))
 	g.assertExists("flow-contracts installs core.md", filepath.Join(home, ".claude/skills/flow-contracts/core.md"))
 	g.assertNotContains("the managed CLAUDE.md does not inline the project-key derivation",
 		filepath.Join(home, ".claude/CLAUDE.md"), `PROJECT_KEY="$(basename`)

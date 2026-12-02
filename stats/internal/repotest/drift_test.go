@@ -53,25 +53,6 @@ func readTree(t *testing.T, root string, dirs []string, exts ...string) map[stri
 	return out
 }
 
-// TestEveryContractIsIndexed: every skills/flow-contracts/*.md is named in that directory's
-// SKILL.md index, so no contract is reachable only by someone who already knows its name.
-func TestEveryContractIsIndexed(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	root := repoRoot(t)
-	dir := filepath.Join(root, "skills/flow-contracts")
-	index, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-	for _, f := range files {
-		if n := filepath.Base(f); n != "SKILL.md" && !strings.Contains(string(index), n) {
-			t.Errorf("skills/flow-contracts/%s is not named in skills/flow-contracts/SKILL.md", n)
-		}
-	}
-}
-
 // slashCommand is a `/flow…` slash command in prose: preceded by nothing a path segment carries.
 var slashCommand = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./~-])/(flow(?:-[a-z]+)*)`)
 

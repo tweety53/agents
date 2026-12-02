@@ -8,7 +8,7 @@
 // Unavailable.tsx -- the one place this app already turns a `null` into
 // "unavailable" rather than a zero -- instead of re-deriving that rule
 // here (this app's own Single Source of Truth principle;
-// engineering-principles.md). The three cases `0`, `null` and
+// the principles lens, skills/flow/reviewers.md). The three cases `0`, `null` and
 // `undefined` are tested separately (Panel.test.tsx) precisely because
 // they must not collapse into one another.
 import { Unavailable } from "./Unavailable";
@@ -36,7 +36,7 @@ const SPARKLINE_HEIGHT = 28;
  * line with no scale, and giving it TimeSeriesPanel's own axis/label
  * machinery would be exactly the kind of forced-shared abstraction WET
  * warns against for two shapes that only coincidentally both draw lines
- * (engineering-principles.md).
+ * (the principles lens, skills/flow/reviewers.md).
  */
 function sparklinePath(points: StatPanelSparklinePoint[]): string | null {
   const measured = points
@@ -69,7 +69,7 @@ export function StatPanel({ label, value, format, unit, sparkline }: StatPanelPr
   // panel heading is the better owner: every other panel type gets its
   // title that way, so a stat panel carrying its own would be the one
   // inconsistent case (Single Source of Truth,
-  // engineering-principles.md). `label` is still taken as a prop and
+  // the principles lens, skills/flow/reviewers.md). `label` is still taken as a prop and
   // still used for the sparkline's own aria-label below.
   return (
     <div className="stat-panel">

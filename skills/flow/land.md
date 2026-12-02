@@ -64,7 +64,7 @@ closed-unmerged); the answer is never remembered between runs:
 
 ## Run 1 — commit and land
 
-**Load `skills/flow-contracts/workspace.md`** before writing the subjects.
+**Load `skills/flow-contracts/core.md`** before writing the subjects.
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <what the implementation does>"...
