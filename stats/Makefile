@@ -158,7 +158,7 @@ override LIVE_LOG := /tmp/flow-live.log
 
 # The live daemon runs hybrid self-review similarity (README: "Hybrid self-review
 # similarity"), so `restart` hands it the sidecar and pgvector addresses; a caller's
-# own value wins. A sidecar or container that is down degrades `similar` to BM25
+# own value wins. A sidecar or container that is down degrades the endpoint to BM25
 # with a warning, never to an error.
 export FLOW_EMBED_URL ?= http://127.0.0.1:8099
 export FLOW_PGVECTOR_DSN ?= postgres://flow:flow@localhost:5434/flowvec?sslmode=disable
