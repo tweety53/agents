@@ -32,15 +32,11 @@ func TestTestListRunsTheModTests(t *testing.T) {
 	}
 }
 
-// TestTestListRunsTheSmokeSet pins smoke-is-short-on-the-existing-lines: both
-// Go lines of `## test` run under -short, and the SPA and mod lines do not.
+// TestTestListRunsTheSmokeSet pins smoke-is-short-on-the-existing-lines for
+// the lines that are not Go: the SPA and mod lines carry no -short (the Go
+// lines' -short is TestTestListRacesOnlyUnderFull's).
 func TestTestListRunsTheSmokeSet(t *testing.T) {
 	suites := testListCommands(t)
-	for _, name := range []string{"guard-tests", "stats-go"} {
-		if line := suites[name]; !strings.Contains(line, " -short -count=1 ") {
-			t.Errorf("## test %s line %q does not run -short", name, line)
-		}
-	}
 	for _, name := range []string{"stats-spa", "flow-task-list"} {
 		if line := suites[name]; line == "" || strings.Contains(line, "-short") {
 			t.Errorf("## test %s line %q is missing or carries -short", name, line)

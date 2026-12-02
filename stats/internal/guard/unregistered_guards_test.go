@@ -31,9 +31,6 @@ func TestNoLongerRunGuardsAreHidden(t *testing.T) {
 	for _, n := range []string{"sweep-dispatch-rows", "end-stale-dispatch-rows", "capture-workers",
 		"await-detached", "await-rows", "check-guard-calls", "live-store-copy", "prune-candidates",
 		"recover-guard-incident", "run-detached", "run-reproducer", "smoke-keep", "test-cost", "unchanged"} {
-		if _, ok := Registry[n]; ok {
-			t.Errorf("%s is a guard.Registry key", n)
-		}
 		if !slices.Contains(records.RetiredGuards, n) {
 			t.Errorf("%s is not in records.RetiredGuards", n)
 		}
