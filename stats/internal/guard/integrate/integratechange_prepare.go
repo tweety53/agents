@@ -126,7 +126,7 @@ func (c *ic) prepare() error {
 	// A worktree off the base another worktree records would land the change
 	// on two different branches. One on its default branch whose origin lacks
 	// that base gets it: created from the default branch at the same commit, so
-	// the recorded merge base stands and the base-moved sync below moves the
+	// the recorded merge base stands and the base sync below moves the
 	// branch. Any other mismatch stops.
 	flowBase := "branch.spectre/" + c.name + ".flowBase"
 	for fi := range c.wt {

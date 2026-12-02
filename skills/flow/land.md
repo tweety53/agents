@@ -32,7 +32,7 @@ worktree, and on run 1 runs the unfinished-work gate, syncs a moved base and pri
 - **`STOP: main-checkout`** — a main checkout holds staged or dirty work, or is off its default
   branch: report every repository's lines together and stop at `IN_PROGRESS`; the operator cleans
   it and re-runs. A `DRIFT-SWITCHED:` line is relayed and asks nothing.
-- **`STOP: preflight`, `STOP: base`, `STOP: base-moved`** — report the lines and
+- **`STOP: preflight`, `STOP: base`** — report the lines and
   the guard's hand-verification procedure (**Hand-verifying a guard verdict**,
   `skills/flow-contracts/core.md`) and ask the operator; an empty resolved set is never a vacuous
   pass.
@@ -71,12 +71,12 @@ flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<mo
 flow-guard integrate-change land <main-checkout> <name> [--route "<route>"]
 ```
 
-`commit` folds every commit since the merge base into one implementation commit per worktree in
-`## Merge order` (the `Task-Id:` trailers it squashed carried along), commits nothing under
+`commit` folds every commit since the merge base into one implementation commit per worktree, in
+the set's order (the `Task-Id:` trailers it squashed carried along), commits nothing under
 `.superpowers/sdd/` or the change directory, and pushes each branch `--force-with-lease`. Each
 subject is derived from the diffstat `prepare` printed under that `WORKTREE:` line, one per worktree
 `NEXT:` names; a worktree with an empty reshaped diff takes none. `land` runs the route per worktree
-in merge order and writes `IN_PROGRESS`:
+in the same order and writes `IN_PROGRESS`:
 
 - **merge and push** — fast-forwards `<base>` under the repository's landing lock
   (`<project>/.git/flow-landing.lock`, the one `flow interactive land` takes), held across the branch
@@ -178,7 +178,7 @@ inside it, and a kill partway leaves it down. Run 2 commits and pushes nothing.
   `REFUSED: … check 3` means the branch is not merged — this is run 1 again.
 - **`STOP: state`** — report it; the change stays at `IN_PROGRESS`.
 
-`WORKSPACE-*` failures are reported and never stop it. **Transition the issue to Done** on the
+**Transition the issue to Done** on the
 `JIRA: transition <KEY> to Done` line, after the state write (**Jira integration**, `skills/flow-contracts/core.md`).
 
 ```

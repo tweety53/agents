@@ -112,7 +112,7 @@ type ic struct {
 //
 //	the Task-Id trailers it folds carried into the implementation
 //	commit), the ledger render, commitTwo per
-//	worktree in `## Merge order`, then the push of each reshaped
+//	worktree in the set's order, then the push of each reshaped
 //	branch. A
 //	worktree with nothing on the implementation side takes no
 //	subject; the canonical one whose only implementation path is a
@@ -387,6 +387,10 @@ func (c *ic) runIn(fn core.Func, args ...string) {
 // an ancestor of HEAD. rc 0 done, 1 a conflict left in place for **Conflict**
 // (skills/flow/land.md), 2 a rebase git refused to start (a dirty tree).
 func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
+	if c.midOperation(w) { // a re-run before `git rebase --continue` finished
+		c.say("CONFLICT: " + w + " — a rebase or merge is still in progress")
+		return "", 1
+	}
 	if c.gitPass("-C", w, "merge-base", "--is-ancestor", "origin/"+base, "HEAD") {
 		c.say("CLEAN: " + w + " — nothing to rebase")
 		return "", 0
@@ -401,11 +405,22 @@ func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
 		c.say("REBASED: " + w + " — onto " + onto)
 		return onto, 0
 	}
-	if p, _ := c.git("-C", w, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"); core.IsDir(p) {
+	if c.midOperation(w) {
 		c.say("CONFLICT: " + w + " — onto " + onto)
 		return "", 1
 	}
 	return "", 2
+}
+
+// midOperation: w holds an unfinished rebase (either backend), merge or
+// cherry-pick.
+func (c *ic) midOperation(w string) bool {
+	for _, n := range []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"} {
+		if p, ok := c.git("-C", w, "rev-parse", "--path-format=absolute", "--git-path", n); ok && (core.IsDir(p) || core.IsFile(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // relay prints a sub-guard's stdout.

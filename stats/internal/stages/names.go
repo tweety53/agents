@@ -64,7 +64,7 @@ var Table = []Stage{
 	{Key: "flow.plan", Name: "Plan — kickoff to the plan gate", Commands: []Command{Flow, FlowFast, FlowInteractive, FlowPlan}},
 	{Key: "flow.implement", Name: "Implement", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.review", Name: "Review", Commands: []Command{Flow, FlowFast}},
-	{Key: "flow.verify", Name: "Verify: workspace isolation, lint and test", Commands: []Command{Flow, FlowFast, FlowInteractive}},
+	{Key: "flow.verify", Name: "Verify: lint and test", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowFast, FlowInteractive}},
 	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowFast, FlowInteractive}},

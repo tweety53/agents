@@ -35,6 +35,15 @@ sut prepare "$WORK/a" demo
 check "sync_conflict: prepare stops with exit 1" '[ "$RC" -eq 1 ]'
 check "sync_conflict: the stop line names git rebase --continue and what follows it" \
   'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync-conflict — .*git rebase --continue, run the whole ## lint and ## test lists, then re-run prepare$"'`},
+		{"sync_failed", `# --- sync_failed: a dirty RUN1 worktree cannot rebase onto a moved base ---
+fixture
+printf 'other\n' >"$WORK/a/other.txt"
+g -C "$WORK/a" add other.txt && g -C "$WORK/a" commit -qm "base: other" && g -C "$WORK/a" push -q origin main
+printf 'dirty\n' >>"$WORK/a-worktrees/demo/work-a.txt"
+sut prepare "$WORK/a" demo
+check "sync_failed: prepare stops non-zero" '[ "$RC" -ne 0 ]'
+check "sync_failed: the stop is STOP: sync naming the worktree" \
+  'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync — git rebase origin/main did not start in $WORK/a-worktrees/demo"'`},
 		{"rebase_lint", `# --- rebase_lint ---
 # b's base gains a .flow/project.md whose ## lint list fails and nothing this
 # change touches: the rebase is clean, and the rebased tree's lint list runs.

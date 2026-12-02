@@ -148,7 +148,7 @@ ends after this check. The stack stays up for **Visual verification**.
 ## Visual verification
 
 Run `git -C <worktree> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <worktree>`
-(and with `--repo <repo-name>` for cross-repo diffs). If exit 0 and `decision.json` does not record
+If exit 0 and `decision.json` does not record
 `visual.verify: skipped`, load `skills/flow/visual-verify.md`, run its loop, and confirm
 `flow-guard visual-verdict <worktree> check` exits 0 before writing `IN_PROGRESS`. Otherwise skip
 visual verification.

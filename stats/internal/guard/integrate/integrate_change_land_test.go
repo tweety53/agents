@@ -43,6 +43,22 @@ sut land "$WORK/a" demo
 check "push_rejected_once_land: land exits 0" '[ "$RC" -eq 0 ]'
 check "push_rejected_once_land: the rejection is re-synced once" '[ "$(printf "%s\n" "$OUT" | grep -c "^PUSH-REJECTED: $WORK/a-worktrees/demo")" = 1 ]'
 check "push_rejected_once_land: a reached its base" 'git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'`},
+		{"retry_sync_conflict_land", `# --- retry_sync_conflict_land: the re-sync after a rejected push conflicts ---
+fixture
+to_land "retry_sync_conflict_land: "
+g -C "$WORK/a" switch -q -c moved && printf 'base side\n' >"$WORK/a/work-a.txt" && g -C "$WORK/a" add work-a.txt && g -C "$WORK/a" commit -qm "base: work-a" && g -C "$WORK/a" push -q origin moved && g -C "$WORK/a" switch -q main
+printf '#!/bin/sh\nwhile read o n r; do\n  if [ "$r" = refs/heads/main ]; then env -u GIT_QUARANTINE_PATH git update-ref refs/heads/main refs/heads/moved; echo non-fast-forward >&2; exit 1; fi\ndone\n' >"$WORK/a-origin.git/hooks/pre-receive"
+chmod +x "$WORK/a-origin.git/hooks/pre-receive"
+sut land "$WORK/a" demo
+check "retry_sync_conflict_land: land stops at sync-conflict" '[ "$RC" -eq 1 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync-conflict — .*git rebase --continue.*then re-run land"'`},
+		{"retry_sync_failed_land", `# --- retry_sync_failed_land: the re-sync after a rejected push cannot start ---
+fixture
+to_land "retry_sync_failed_land: "
+g -C "$WORK/a" switch -q -c moved && printf 'other\n' >"$WORK/a/other.txt" && g -C "$WORK/a" add other.txt && g -C "$WORK/a" commit -qm "base: other" && g -C "$WORK/a" push -q origin moved && g -C "$WORK/a" switch -q main
+printf '#!/bin/sh\nwhile read o n r; do\n  if [ "$r" = refs/heads/main ]; then env -u GIT_QUARANTINE_PATH git update-ref refs/heads/main refs/heads/moved; echo dirty >>"%s/a-worktrees/demo/work-a.txt"; echo non-fast-forward >&2; exit 1; fi\ndone\n' "$WORK" >"$WORK/a-origin.git/hooks/pre-receive"
+chmod +x "$WORK/a-origin.git/hooks/pre-receive"
+sut land "$WORK/a" demo
+check "retry_sync_failed_land: land stops at sync-failed" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: sync — git rebase origin/main did not start in $WORK/a-worktrees/demo"'`},
 		{"gh_open_merged", `# --- gh_open_merged ---
 fixture
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "pr view" ] && { echo OPEN; exit 0; }\nexit 1\n' >"$WORK/bin/gh"

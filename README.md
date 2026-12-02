@@ -232,7 +232,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `flow.plan` | Plan — kickoff to the plan gate |
 | `flow.implement` | Implement |
 | `flow.review` | Review |
-| `flow.verify` | Verify: workspace isolation, lint and test |
+| `flow.verify` | Verify: lint and test |
 | `flow.land` | Land |
 | `flow.self-review` | Run the self-review pass (run 1) |
 | `flow.cleanup` | Cleanup (run 2) ▸ |
