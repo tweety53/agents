@@ -32,8 +32,8 @@ stops. Inside a run the bundle is already at `<sr-dir>/bundle.md` and the pass s
 A change already holding a completed `self-review-<name>-pass` row (`flow record dispatches
 -change <name>`) keeps `<sr-dir>` whole, dispatches nothing and resumes at step 3 from
 `<sr-dir>/findings.md`. Otherwise empty `<sr-dir>` of all but `bundle.md` and dispatch one fresh
-read-only subagent, key `self-review-<name>-pass`, on the pair `flow-guard pair-judge
-self-review-pass <prompt>` picks, its prompt naming the bundle and `<sr-dir>` and carrying this step
+read-only subagent, key `self-review-<name>-pass`, on the pair
+`flow-guard pair-judge self-review-pass <prompt>` picks, its prompt naming the bundle and `<sr-dir>` and carrying this step
 and the baseline pointer. This session — never the subagent; the dispatch hook leaves
 `self-review-…` keys to it — opens the row just before the dispatch and closes it on the hand-back:
 
