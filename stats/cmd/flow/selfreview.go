@@ -43,26 +43,24 @@ on stdout that a caller could mistake for the change's own. The only other
 non-zero exits are caller mistakes: a missing -change, or a stray
 positional argument.
 
-usage: flow self-review finding [-addr url] [-timeout dur] [-C dir]
-                              -change name -angle label
-                              -disposition fixed|declined|noted|suggested -note text
-                              [-detail markdown] [-ref sha] [-blast-radius N]
-                              [-severity critical|important|minor]
+usage: flow self-review finding [-addr url] [-timeout dur] [-C dir] -change name
+                              -kind fix|cut|simplify -title text -severity critical|important
+                              -impact text -evidence text -root-cause text -proposal text
+                              -files path[,path...]
+       flow self-review finding [-addr url] [-timeout dur] [-C dir] -change name
+                              -angle label -note text [-severity critical|important|minor]
 
-Records one self-review finding and its outcome (KAN-875): -ref is the
-landed sha for fixed and omitted for declined, noted and suggested (the old
-filed, with an issue key, still reads back); -detail is the finding's full
-markdown body -- what was found, why it matters, how it was fixed or how to
-fix it, the definition of done, its evidence -- required for suggested, a
-(critical or important, never minor) proposal the operator approves or declines on the Self-review dashboard;
--blast-radius is the finding's file count, omitted when none was counted;
--severity is the finding's grade, required for fixed and suggested and omitted for declined and noted when none was given;
+The first form files one decision-ready finding the operator approves or
+declines on the Self-review dashboard: a suggestion under angle flow-<kind>,
+its title (at most 80 characters) the row's note, with the quantified impact,
+the evidence anchors, the root cause, the proposal and its S/M/L effort, and
+the files it touches; the dashboard derives its recurrence from those files.
+The second form records a finding not filed, as noted.
 
 A store that cannot be reached, or that fails the write for any reason
-but a refusal, exits 1 with one loud line. A store
-refusal (a disposition outside the closed set, a ref that does not fit it)
-is the caller's mistake and exits 2 with the store's message, as does a
-missing required flag or a negative -blast-radius.
+but a refusal, exits 1 with one loud line. A store refusal is the caller's
+mistake and exits 2 with the store's message, as does a missing required
+flag.
 
 usage: flow self-review findings [-addr url] [-timeout dur] [-C dir]
                                -change name
@@ -88,15 +86,6 @@ finding leaves the dashboard's To review list as approved, its reason reading
 "implemented in <sha>". Repeating it changes nothing; exit 1 when the store
 cannot be reached or holds no suggested finding with that id; exit 2 on a
 missing or non-numeric id, or a -commit that is no 7-40 character hex sha.
-
-usage: flow self-review similar [-addr url] [-timeout dur] [-C dir] [-n N] <text...>
-
-Prints the N (default 5) recorded self-review findings of the project most
-similar to the text, ranked by BM25 over each finding's note and detail, as a
-JSON array of {id, change, theme, severity, disposition, score, note}; [] when
-nothing matches. Run it before filing a finding to see earlier findings about
-the same thing. Exit 1 when the store cannot be reached; exit 2 on missing
-text or an N outside 1..50.
 `
 
 // runSelfReview implements `flow self-review`: `bundle`, the read run 1's
@@ -118,8 +107,6 @@ func runSelfReview(ctx context.Context, args []string, getenv func(string) strin
 		return runSelfReviewFindingGet(ctx, args[1:], getenv, stdout, stderr)
 	case "finding-implement":
 		return runSelfReviewFindingImplement(ctx, args[1:], getenv, stderr)
-	case "similar":
-		return runSelfReviewSimilar(ctx, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown self-review command %q\n", args[0])
 		fmt.Fprint(stderr, selfReviewUsage)
@@ -250,41 +237,39 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	var in records.SelfReviewFinding
-	blastRadius := -1
+	var files string
 	registerRecordConnFlags(fset, &f, getenv)
 	fset.StringVar(&f.change, "change", "", "the change the finding belongs to (required)")
-	fset.StringVar(&in.Angle, "angle", "", "the finding's angle label (required)")
-	fset.StringVar(&in.Disposition, "disposition", "", "fixed, declined, noted or suggested (required)")
-	fset.StringVar(&in.Detail, "detail", "", "the finding's full markdown body (required for suggested)")
-	fset.StringVar(&in.Note, "note", "", "the finding, one line (required)")
-	fset.StringVar(&in.Ref, "ref", "", "the landed sha for fixed")
-	fset.IntVar(&blastRadius, "blast-radius", -1, "the finding's file count (optional)")
-	fset.StringVar(&in.Severity, "severity", "", "critical, important or minor (required for fixed and suggested)")
+	fset.StringVar(&in.Kind, "kind", "", "fix, cut or simplify: files a decision-ready suggestion")
+	fset.StringVar(&in.Note, "title", "", "the suggestion's title, at most 80 characters")
+	fset.StringVar(&in.Severity, "severity", "", "critical or important (minor only on a noted row)")
+	fset.StringVar(&in.Impact, "impact", "", "the pain this run showed, quantified")
+	fset.StringVar(&in.Evidence, "evidence", "", "path:line, exit codes, finding or round numbers")
+	fset.StringVar(&in.RootCause, "root-cause", "", "why it happened, one or two sentences")
+	fset.StringVar(&in.Proposal, "proposal", "", "what to change or delete, and its effort S|M|L")
+	fset.StringVar(&files, "files", "", "comma-separated paths the proposal touches")
+	angle := fset.String("angle", "", "a noted row's angle label")
+	note := fset.String("note", "", "a noted row's finding, one line")
 
 	projectKey, _, code := parseSelfReviewFlags(fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
-	for _, req := range []struct{ name, val string }{{"-angle", in.Angle}, {"-disposition", in.Disposition}, {"-note", in.Note}} {
+	required := []struct{ name, val string }{{"-angle", *angle}, {"-note", *note}}
+	if in.Kind != "" {
+		required = []struct{ name, val string }{{"-title", in.Note}, {"-severity", in.Severity}, {"-impact", in.Impact}, {"-evidence", in.Evidence},
+			{"-root-cause", in.RootCause}, {"-proposal", in.Proposal}, {"-files", files}}
+		in.Angle, in.Disposition = "flow-"+in.Kind, "suggested"
+		in.Files = strings.Split(files, ",")
+	} else {
+		in.Angle, in.Note, in.Disposition = *angle, *note, "noted"
+	}
+	for _, req := range required {
 		if req.val == "" {
 			fmt.Fprintf(stderr, "flow: %s is required\n", req.name)
 			fmt.Fprint(stderr, selfReviewUsage)
 			return 2
 		}
-	}
-	if (in.Disposition == "fixed" || in.Disposition == "filed" || in.Disposition == "suggested") && in.Severity == "" {
-		fmt.Fprintf(stderr, "flow: -severity is required for -disposition %s\n", in.Disposition)
-		fmt.Fprint(stderr, selfReviewUsage)
-		return 2
-	}
-	setByCaller := false
-	fset.Visit(func(fl *flag.Flag) { setByCaller = setByCaller || fl.Name == "blast-radius" })
-	if setByCaller {
-		if blastRadius < 0 {
-			fmt.Fprintf(stderr, "flow: -blast-radius must be 0 or more, got %d\n", blastRadius)
-			return 2
-		}
-		in.BlastRadius = &blastRadius
 	}
 
 	_, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SelfReviewFinding, error) {
@@ -423,88 +408,6 @@ func runSelfReviewFindingImplement(ctx context.Context, args []string, getenv fu
 	})
 	if err != nil {
 		return storeFailed(stderr, "self-review finding-implement", err)
-	}
-	return 0
-}
-
-func runSelfReviewSimilar(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow self-review similar", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	n := fset.Int("n", 5, "how many findings to print (1..50)")
-
-	// The text is every positional, accepted before or after the flags.
-	var words []string
-	rest := args
-	for {
-		if err := fset.Parse(rest); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return 0
-			}
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			fmt.Fprint(stderr, selfReviewUsage)
-			return 2
-		}
-		if fset.NArg() == 0 {
-			break
-		}
-		words, rest = append(words, fset.Arg(0)), fset.Args()[1:]
-	}
-	text := strings.Join(words, " ")
-	if strings.TrimSpace(text) == "" || *n < 1 || *n > 50 {
-		fmt.Fprint(stderr, "flow: similar needs text and an -n between 1 and 50\n")
-		fmt.Fprint(stderr, selfReviewUsage)
-		return 2
-	}
-	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return 1
-		}
-		f.dir = wd
-	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-	type simRes struct {
-		rows         []records.SimilarSelfReviewFinding
-		mode, reason string
-	}
-	res, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (simRes, error) {
-		rows, mode, reason, err := cl.SimilarSelfReviewFindingsMode(ctx, projectKey, text, *n)
-		return simRes{rows, mode, reason}, err
-	})
-	if err != nil {
-		return storeFailed(stderr, "self-review similar", err)
-	}
-	rows := res.rows
-	if res.mode == "bm25-fallback" {
-		fmt.Fprintf(stderr, "⚠ flow: hybrid similarity unavailable, BM25 only: %s\n", res.reason)
-	}
-	type hit struct {
-		ID           int64   `json:"id"`
-		Change       string  `json:"change"`
-		Theme        string  `json:"theme"`
-		Severity     string  `json:"severity"`
-		Disposition  string  `json:"disposition"`
-		ReviewStatus string  `json:"reviewStatus,omitempty"`
-		Score        float64 `json:"score"`
-		Note         string  `json:"note"`
-	}
-	out := []hit{}
-	for _, r := range rows {
-		out = append(out, hit{r.ID, r.Change, r.Theme, r.Severity, r.Disposition, r.ReviewStatus, r.Score, r.Note})
-	}
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(out); err != nil {
-		fmt.Fprintf(stderr, "flow: self-review similar: %v\n", err)
-		return 1
 	}
 	return 0
 }

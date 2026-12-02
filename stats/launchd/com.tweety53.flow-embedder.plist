@@ -6,7 +6,7 @@
   POST /embed and GET /healthz on 127.0.0.1:8099 via stats/embedder/server.py.
 
   Starts at login and restarts if it exits with a non-zero status. While it
-  is down `flow self-review similar` falls back to BM25 with a warning.
+  is down flowd's similar-findings endpoint falls back to BM25 with a warning.
   Loading is an operator step, like the flowd agent beside it:
 
       cp stats/launchd/com.tweety53.flow-embedder.plist ~/Library/LaunchAgents/

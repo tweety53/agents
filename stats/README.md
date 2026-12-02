@@ -28,10 +28,11 @@ running container.
 
 ## Hybrid self-review similarity (optional)
 
-`flow self-review similar` ranks by BM25; with an embedding sidecar and a pgvector
-database it fuses BM25 with embedding similarity (reciprocal rank fusion). Both
-`FLOW_EMBED_URL` and `FLOW_PGVECTOR_DSN` set means hybrid; either unset means BM25
-only. If the embedding half fails, the CLI prints a warning and answers BM25 only.
+flowd's `GET /api/v1/self-review-similar/{project}` ranks findings by BM25; with an embedding
+sidecar and a pgvector database it fuses BM25 with embedding similarity (reciprocal rank fusion).
+Both `FLOW_EMBED_URL` and `FLOW_PGVECTOR_DSN` set means hybrid; either unset means BM25 only. If
+the embedding half fails, the answer is BM25 only and its `X-Similar-Mode` header says
+`bm25-fallback`.
 
 `make restart` and the flowd launchd agent set both variables for the live daemon. The sidecar has its own
 agent, `stats/launchd/com.tweety53.flow-embedder.plist` (copy it to `~/Library/LaunchAgents/` and

@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,29 +146,28 @@ func TestRunSelfReviewBundleUnreachableStoreExitsNonZero(t *testing.T) {
 	}
 }
 
-// TestSelfReviewFindingCLI drives `flow self-review finding`: every flag
-// lands in the posted JSON on the findings route; a missing required flag
-// or a negative -blast-radius is exit 2 naming it, before any request; a
-// store refusal (400) is exit 2; and an unreachable store is exit 0 with
-// exactly one warning line -- the write never blocks.
+// TestSelfReviewFindingCLI drives `flow self-review finding`: with -kind every enriched flag lands in
+// the posted JSON as a suggestion, its angle flow-<kind> and its title the note; without -kind it
+// posts a noted row. A missing required flag is exit 2 naming it, before any request; a store
+// refusal (400) is exit 2; an unreachable store is exit 1 with exactly the flowd-unreachable line.
 func TestSelfReviewFindingCLI(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
 	var gotPath string
-	var gotBody map[string]any
+	var got records.SelfReviewFinding
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		gotBody = nil
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		if gotBody["disposition"] == "bogus" {
+		got = records.SelfReviewFinding{}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if got.Note == "refuse" {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":"store: invalid self-review finding"}`))
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(gotBody)
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer srv.Close()
 
@@ -176,7 +177,8 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String(), stderr.String()
 	}
-	full := []string{"-change", "demo", "-angle", "myflow-fix", "-disposition", "fixed", "-ref", "abc1234", "-blast-radius", "3", "-severity", "important", "-note", "guard gap"}
+	full := []string{"-change", "demo", "-kind", "cut", "-title", "verify re-ran the UI suite", "-severity", "important",
+		"-impact", "+2 fix rounds", "-evidence", "a.go:3", "-root-cause", "why", "-proposal", "delete it (S)", "-files", "a.go,b.go"}
 
 	if code, _, stderr := finding(srv.URL, full...); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr)
@@ -184,25 +186,17 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 	if !strings.HasPrefix(gotPath, "/api/v1/self-review/") || !strings.HasSuffix(gotPath, "/demo/findings") {
 		t.Errorf("request path = %s", gotPath)
 	}
-	for k, want := range map[string]any{"angle": "myflow-fix", "disposition": "fixed", "ref": "abc1234", "blastRadius": float64(3), "severity": "important", "note": "guard gap"} {
-		if gotBody[k] != want {
-			t.Errorf("posted %s = %v, want %v", k, gotBody[k], want)
-		}
+	want := records.SelfReviewFinding{Change: "demo", Angle: "flow-cut", Note: "verify re-ran the UI suite", Disposition: "suggested", Severity: "important",
+		Kind: "cut", Impact: "+2 fix rounds", Evidence: "a.go:3", RootCause: "why", Proposal: "delete it (S)", Files: []string{"a.go", "b.go"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("posted %+v, want %+v", got, want)
 	}
 
-	gotPath = ""
-	if code, _, _ := finding(srv.URL, "-change", "demo", "-angle", "myflow-fix", "-disposition", "declined", "-note", "n"); code != 0 {
-		t.Fatalf("declined exit = %d", code)
-	}
-	if _, ok := gotBody["blastRadius"]; ok {
-		t.Errorf("unset -blast-radius posted %v, want it absent", gotBody["blastRadius"])
+	if code, _, _ := finding(srv.URL, "-change", "demo", "-angle", "flow-improvement", "-note", "n"); code != 0 || got.Disposition != "noted" || got.Angle != "flow-improvement" {
+		t.Fatalf("noted: exit = %d, posted %+v", code, got)
 	}
 
-	if code, _, _ := finding(srv.URL, "-change", "demo", "-angle", "flow-improvement", "-disposition", "noted", "-note", "n"); code != 0 || gotBody["disposition"] != "noted" {
-		t.Fatalf("noted: exit = %d, posted disposition %v", code, gotBody["disposition"])
-	}
-
-	for _, missing := range []string{"-change", "-angle", "-disposition", "-note"} {
+	for _, missing := range []string{"-change", "-title", "-severity", "-impact", "-evidence", "-root-cause", "-proposal", "-files"} {
 		var args []string
 		for i := 0; i < len(full); i += 2 {
 			if full[i] != missing {
@@ -211,19 +205,20 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 		}
 		gotPath = ""
 		code, _, stderr := finding(srv.URL, args...)
-		if code != 2 || !strings.Contains(stderr, missing+" is required") {
-			t.Errorf("without %s: exit %d, stderr %q; want 2 naming it", missing, code, stderr)
+		if code != 2 || !strings.Contains(stderr, missing+" is required") || gotPath != "" {
+			t.Errorf("without %s: exit %d, stderr %q, request %q; want 2 naming it and no request", missing, code, stderr, gotPath)
 		}
-		if gotPath != "" {
-			t.Errorf("without %s: a request went out", missing)
+	}
+	for _, missing := range []string{"-angle", "-note"} {
+		args := []string{"-change", "demo", "-angle", "a", "-note", "n"}
+		i := slices.Index(args, missing)
+		args = slices.Delete(args, i, i+2)
+		if code, _, stderr := finding(srv.URL, args...); code != 2 || !strings.Contains(stderr, missing+" is required") {
+			t.Errorf("noted without %s: exit %d, stderr %q; want 2 naming it", missing, code, stderr)
 		}
 	}
 
-	if code, _, stderr := finding(srv.URL, "-change", "demo", "-angle", "a", "-disposition", "declined", "-note", "n", "-blast-radius", "-1"); code != 2 || !strings.Contains(stderr, "-blast-radius") {
-		t.Errorf("negative -blast-radius: exit %d, stderr %q; want 2 naming it", code, stderr)
-	}
-
-	if code, _, stderr := finding(srv.URL, "-change", "demo", "-angle", "a", "-disposition", "bogus", "-note", "n"); code != 2 || !strings.Contains(stderr, "invalid self-review finding") {
+	if code, _, stderr := finding(srv.URL, "-change", "demo", "-angle", "a", "-note", "refuse"); code != 2 || !strings.Contains(stderr, "invalid self-review finding") {
 		t.Errorf("refused write: exit %d, stderr %q; want 2 with the store's message", code, stderr)
 	}
 
@@ -236,52 +231,6 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 	}
 	if stdout != "" {
 		t.Errorf("unreachable store stdout = %q, want nothing", stdout)
-	}
-}
-
-// TestSelfReviewFindingRefusesUngradedFixedOrFiled: a fixed or filed row
-// with no -severity is refused, exit 2, before any request goes out; a
-// declined row still records ungraded.
-func TestSelfReviewFindingRefusesUngradedFixedOrFiled(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	reached := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		reached = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	for _, tc := range []struct {
-		disposition, ref string
-		wantCode         int
-	}{
-		{"fixed", "abc1234", 2},
-		{"filed", "KAN-1", 2},
-		{"suggested", "", 2},
-		{"declined", "", 0},
-	} {
-		reached = false
-		args := []string{"self-review", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo", "-angle", "a", "-disposition", tc.disposition, "-note", "n"}
-		if tc.ref != "" {
-			args = append(args, "-ref", tc.ref)
-		}
-		var stdout, stderr strings.Builder
-		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != tc.wantCode {
-			t.Errorf("%s with no -severity: exit %d, want %d (stderr %q)", tc.disposition, code, tc.wantCode, stderr.String())
-		}
-		refused := tc.wantCode == 2
-		if refused && !strings.Contains(stderr.String(), "-severity is required") {
-			t.Errorf("%s with no -severity: stderr %q, want it to name -severity", tc.disposition, stderr.String())
-		}
-		if reached == refused {
-			t.Errorf("%s with no -severity: server reached = %v, want %v", tc.disposition, reached, !refused)
-		}
 	}
 }
 
@@ -321,28 +270,6 @@ func TestSelfReviewFindingsCLI(t *testing.T) {
 
 	if code, stdout := read("http://127.0.0.1:1"); code == 0 || stdout != "" {
 		t.Errorf("unreachable: exit %d, stdout %q; want non-zero and nothing", code, stdout)
-	}
-}
-
-// TestSelfReviewFindingSendsItsDetail: a suggested finding's -detail reaches the store whole.
-func TestSelfReviewFindingSendsItsDetail(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	var got records.SelfReviewFinding
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-	detail := "## Why\nslow\n## How\ncache\n## DoD\nfaster"
-	var stdout, stderr strings.Builder
-	code := run(context.Background(), []string{"self-review", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "demo", "-angle", "flow-improvement", "-disposition", "suggested", "-severity", "important", "-note", "cache it", "-detail", detail},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 || got.Detail != detail || got.Disposition != "suggested" {
-		t.Errorf("exit %d (stderr %q), sent %+v; want 0 and the detail %q", code, stderr.String(), got, detail)
 	}
 }
 
@@ -392,73 +319,6 @@ func TestSelfReviewFindingGetCLI(t *testing.T) {
 		if code, _ := get(args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
-	}
-}
-
-// TestSelfReviewSimilarCLI drives `flow self-review similar <text...>`: the words join into one query,
-// the output is the short JSON array, an unreachable store is 1, and missing text or a bad -n is 2.
-func TestSelfReviewSimilarCLI(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotQuery string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.Query().Get("q") + "|" + r.URL.Query().Get("n")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"id":7,"change":"demo","angle":"a","note":"n","disposition":"noted","detail":"long","theme":"t","severity":"minor","reviewStatus":"declined","score":1.5,"recordedAt":"2026-10-04T00:00:00Z"}]`))
-	}))
-	defer srv.Close()
-
-	sim := func(args ...string) (int, string) {
-		var stdout, stderr strings.Builder
-		code := run(context.Background(), append([]string{"self-review", "similar"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stdout.String()
-	}
-	code, stdout := sim("stale", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "cache", "-n", "3")
-	var rows []map[string]any
-	if code != 0 || json.Unmarshal([]byte(stdout), &rows) != nil || len(rows) != 1 || rows[0]["id"] != float64(7) || rows[0]["score"] != 1.5 || rows[0]["theme"] != "t" || rows[0]["reviewStatus"] != "declined" {
-		t.Errorf("exit %d, stdout %q; want the one hit", code, stdout)
-	}
-	if _, has := rows[0]["detail"]; has || gotQuery != "stale cache|3" {
-		t.Errorf("detail present %v, query %q; want no detail and %q", has, gotQuery, "stale cache|3")
-	}
-	if code, stdout := sim("-addr", "http://127.0.0.1:1", "-timeout", "500ms", "-C", repo, "x"); code == 0 || stdout != "" {
-		t.Errorf("unreachable: exit %d, stdout %q; want non-zero and nothing", code, stdout)
-	}
-	for _, args := range [][]string{{"-C", repo}, {"-C", repo, "x", "-n", "0"}, {"-C", repo, "x", "-n", "51"}} {
-		if code, _ := sim(args...); code != 2 {
-			t.Errorf("%v: exit %d, want 2", args, code)
-		}
-	}
-}
-
-// TestSelfReviewSimilarFallbackWarning: an X-Similar-Mode of bm25-fallback prints the one warning line on
-// stderr and still the JSON array on stdout; any other mode prints no warning.
-func TestSelfReviewSimilarFallbackWarning(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	mode := "bm25-fallback"
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Similar-Mode", mode)
-		w.Header().Set("X-Similar-Error", "embed: connection refused")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[]`))
-	}))
-	defer srv.Close()
-	sim := func() (int, string, string) {
-		var stdout, stderr strings.Builder
-		code := run(context.Background(), []string{"self-review", "similar", "x", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stdout.String(), stderr.String()
-	}
-	code, stdout, stderr := sim()
-	if code != 0 || strings.TrimSpace(stdout) != "[]" || !strings.Contains(stderr, "⚠ flow: hybrid similarity unavailable, BM25 only: embed: connection refused\n") {
-		t.Errorf("fallback: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	mode = "hybrid"
-	if _, _, stderr := sim(); strings.Contains(stderr, "hybrid similarity unavailable") {
-		t.Errorf("hybrid: stderr %q, want no warning", stderr)
 	}
 }
 

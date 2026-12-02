@@ -28,42 +28,29 @@ func fenced(t *testing.T, rel, marker, lang string) string {
 	return body
 }
 
-// TestSelfReviewDetailExampleHasTheHeadings: the worked `suggested` -detail body in
-// skills/flow-self-review/SKILL.md carries the required headings, in order, with only the two
-// optional ones allowed absent, and the guard line its Effort and risk section asks for.
-func TestSelfReviewDetailExampleHasTheHeadings(t *testing.T) {
-	body := fenced(t, "skills/flow-self-review/SKILL.md", "A worked `suggested` `-detail`", "markdown")
-	order := []string{"Proposal", "What happened", "Examples", "Current text", "Proposed change", "Effort and risk", "Benefit", "Done when", "Trace"}
-	optional := map[string]bool{"Current text": true, "Proposed change": true}
-	var got []string
-	for _, m := range regexp.MustCompile(`(?m)^## (.+)$`).FindAllStringSubmatch(body, -1) {
-		got = append(got, m[1])
+// TestSelfReviewFindingExampleIsComplete: the worked filed finding in
+// skills/flow-self-review/SKILL.md passes every flag `flow self-review finding`'s enriched form
+// requires, with a kind and severity the store accepts, a title within 80 characters and a
+// proposal ending in its effort.
+func TestSelfReviewFindingExampleIsComplete(t *testing.T) {
+	body := strings.ReplaceAll(fenced(t, "skills/flow-self-review/SKILL.md", "A worked filed finding", "bash"), "\\\n", "")
+	flags := map[string]string{}
+	for _, m := range regexp.MustCompile(`-([a-z-]+) ('[^']*'|\S+)`).FindAllStringSubmatch(body, -1) {
+		flags[m[1]] = strings.Trim(m[2], "'")
 	}
-	var want []string
-	for _, h := range order {
-		if !optional[h] || slices.Contains(got, h) {
-			want = append(want, h)
+	for _, f := range []string{"change", "kind", "title", "severity", "impact", "evidence", "root-cause", "proposal", "files"} {
+		if flags[f] == "" {
+			t.Errorf("worked finding lacks -%s", f)
 		}
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("detail example headings = %q, want %q", got, want)
+	if !slices.Contains([]string{"fix", "cut", "simplify"}, flags["kind"]) || !slices.Contains([]string{"critical", "important"}, flags["severity"]) {
+		t.Errorf("worked finding's -kind %q / -severity %q are outside what the store accepts", flags["kind"], flags["severity"])
 	}
-	for _, l := range []string{"Effort: ", "Touches: ", "Risk: ", "Guard: "} {
-		if !strings.Contains(body, "\n"+l) {
-			t.Errorf("detail example's Effort and risk lacks a %q line", l)
-		}
+	if n := len([]rune(flags["title"])); n > 80 {
+		t.Errorf("worked finding's -title is %d characters, over 80", n)
 	}
-	if !strings.Contains(body, "\n- [ ] ") {
-		t.Error("detail example's Done when has no - [ ] item")
-	}
-	if !regexp.MustCompile(`(?m)^Guard: (new — |extends )\S`).MatchString(body) {
-		t.Error("detail example's Guard: line is neither `new — <guard>` nor `extends <guard>`")
-	}
-	skill := repoText(t, "skills/flow-self-review/SKILL.md")
-	for _, rule := range []string{"`Effort: S|M|L`", "`Guard: new — <guard>|extends <guard>`", "`[theme: <tag>]`"} {
-		if !strings.Contains(skill, rule) {
-			t.Errorf("SKILL.md no longer states the rule %s that the store and dashboard parse", rule)
-		}
+	if !regexp.MustCompile(`Effort: [SML]$`).MatchString(flags["proposal"]) {
+		t.Errorf("worked finding's -proposal %q does not end in its effort", flags["proposal"])
 	}
 }
 
