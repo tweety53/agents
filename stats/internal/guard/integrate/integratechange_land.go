@@ -2,8 +2,11 @@ package integrate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/tweety53/agents/stats/internal/guard/land"
 )
 
 // prArg: the --pr-url answer given for worktree <i>, by its path or its
@@ -50,6 +53,46 @@ func (c *ic) recordLandBase(w string) {
 	}
 }
 
+// mergeAndPush lands worktree o (path w) onto origin/<base> through
+// land.PushToBase, the code /flow-interactive's request landing pushes
+// through: a rejection re-syncs onto the moved base once and pushes again.
+func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
+	c.recordLandBase(w)
+	err := land.PushToBase(c.childEnv, w, c.base)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, land.ErrRejected) {
+		return c.stopAs("push-unverified", "push", err.Error()+" — report it; the change stays IN_PROGRESS")
+	}
+	fmt.Fprintln(c.stderr, err)
+	c.say("PUSH-REJECTED: " + w + " — re-syncing onto origin/" + c.base + " once")
+	if err := c.baseOf(o); err != nil {
+		return err
+	}
+	fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
+	c.run("sync-onto-base", w, c.base, fork)
+	switch c.rc {
+	case 0:
+	case 1:
+		return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
+	default:
+		return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", c.rc))
+	}
+	if err := c.rebaseLint(w, "already pushed: "+alreadyPushed()+"; "); err != nil {
+		return err
+	}
+	if err := c.pushBranch(w); err != nil {
+		return err
+	}
+	c.recordLandBase(w)
+	if err := land.PushToBase(c.childEnv, w, c.base); err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return c.stopAs("push-rejected", "push", "the second push of "+w+" to origin/"+c.base+" failed — report git's output; the change stays IN_PROGRESS")
+	}
+	return nil
+}
+
 func (c *ic) land() error {
 	c.canonBase = ""
 	if err := c.loadSet(); err != nil {
@@ -89,31 +132,14 @@ func (c *ic) land() error {
 		}
 		switch c.route {
 		case "merge and push":
-			c.recordLandBase(w)
-			if !c.gitPass("-C", w, "push", "origin", "HEAD:"+c.base) {
-				c.say("PUSH-REJECTED: " + w + " — re-syncing onto origin/" + c.base + " once")
-				if err := c.baseOf(o); err != nil {
-					return err
-				}
-				fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
-				c.run("sync-onto-base", w, c.base, fork)
-				switch c.rc {
-				case 0:
-				case 1:
-					return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
-				default:
-					return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", c.rc))
-				}
-				if err := c.rebaseLint(w, "already pushed: "+alreadyPushed()+"; "); err != nil {
-					return err
-				}
-				if err := c.pushBranch(w); err != nil {
-					return err
-				}
-				c.recordLandBase(w)
-				if !c.gitPass("-C", w, "push", "origin", "HEAD:"+c.base) {
-					return c.stopAs("push-rejected", "push", "the second push of "+w+" to origin/"+c.base+" was rejected — report git's output; the change stays IN_PROGRESS")
-				}
+			release, err := land.Grant(c.childEnv, w)
+			if err != nil {
+				return c.stopAs("landing-grant-failed", "push", "no landing grant for "+w+": "+err.Error())
+			}
+			err = c.mergeAndPush(o, w, alreadyPushed)
+			release()
+			if err != nil {
+				return err
 			}
 			c.say("PUSHED: " + w + " — spectre/" + c.name + " onto origin/" + c.base)
 			if pushed != "" {

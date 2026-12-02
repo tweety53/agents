@@ -298,6 +298,8 @@ push:
 flow interactive land -change <name> -C <wt-n> -n <n>
 ```
 
+The call holds the repository's landing grant — an flock on `<project>/.git/flow-landing-grant.lock`,
+the lock `/flow`'s merge and push takes too — from its fetch to its push; a second landing waits.
 Exit 0 prints `commit: <sha>` and `base: <sha>`; on the request's first landing that `base:` is the
 request's **base**, the parent of its first landed commit. A rebase conflict is resolved per
 **Conflict** (`skills/flow/land.md`), then

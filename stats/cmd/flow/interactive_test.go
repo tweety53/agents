@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
@@ -91,7 +93,7 @@ func TestInteractiveLand(t *testing.T) {
 		t.Helper()
 		writeTestFile(t, fx.git(fx.wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green"), sha+"\n")
 	}
-	land := func(fx fixture, extra ...string) (int, string, string) {
+	landCall := func(fx fixture, extra ...string) (int, string, string) {
 		args := []string{"interactive", "land", "-addr", fx.srv.URL, "-timeout", "2s", "-C", fx.wt}
 		if extra == nil {
 			extra = []string{"-change", "kan-1-x", "-n", "3", "-harness", "claude-code", "-session-token", "fi-k1-20261109T100000Z"}
@@ -119,13 +121,36 @@ func TestInteractiveLand(t *testing.T) {
 		}
 	}
 
+	t.Run("waits for the landing grant", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		head := commit(t, fx, "docs/g.md")
+		stamp(t, fx, head)
+		release, err := land.Grant(nil, fx.wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan int)
+		go func() { code, _, _ := landCall(fx); done <- code }()
+		select {
+		case code := <-done:
+			release()
+			t.Fatalf("land exited %d while another landing held the grant", code)
+		case <-time.After(300 * time.Millisecond):
+		}
+		release()
+		if code := <-done; code != 0 || originMain(fx) != head {
+			t.Fatalf("exit=%d after the grant was released, origin/main=%s want %s", code, originMain(fx), head)
+		}
+	})
+
 	t.Run("landed", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		before := originMain(fx)
 		head := commit(t, fx, "docs/a.md")
 		stamp(t, fx, head)
-		code, stdout, stderr := land(fx)
+		code, stdout, stderr := landCall(fx)
 		if code != 0 || stdout != "commit: "+head+"\nbase: "+before+"\n" {
 			t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 		}
@@ -149,7 +174,7 @@ func TestInteractiveLand(t *testing.T) {
 		before := originMain(fx)
 		stamp(t, fx, commit(t, fx, "docs/a.md"))
 		writeTestFile(t, filepath.Join(fx.wt, "stray.txt"), "x\n")
-		code, _, stderr := land(fx)
+		code, _, stderr := landCall(fx)
 		refused(t, fx, before, code, stderr, "not clean")
 	})
 	t.Run("not stamped", func(t *testing.T) {
@@ -157,7 +182,7 @@ func TestInteractiveLand(t *testing.T) {
 		fx := newFixture(t)
 		before := originMain(fx)
 		commit(t, fx, "docs/a.md")
-		code, _, stderr := land(fx)
+		code, _, stderr := landCall(fx)
 		refused(t, fx, before, code, stderr, "flow-lint-green")
 	})
 	t.Run("rebased", func(t *testing.T) {
@@ -171,7 +196,7 @@ func TestInteractiveLand(t *testing.T) {
 		fx.git(other, "commit", "-q", "-m", "feat: b")
 		fx.git(other, "push", "-q", "origin", "HEAD:main")
 		before := originMain(fx)
-		code, _, stderr := land(fx)
+		code, _, stderr := landCall(fx)
 		refused(t, fx, before, code, stderr, "flow-lint-green", "HEAD "+fx.git(fx.wt, "rev-parse", "HEAD"))
 	})
 	t.Run("tracked scratch", func(t *testing.T) {
@@ -183,7 +208,7 @@ func TestInteractiveLand(t *testing.T) {
 		fx.git(fx.wt, "add", "-f", path)
 		fx.git(fx.wt, "commit", "-q", "-m", "feat: land.sh")
 		stamp(t, fx, fx.git(fx.wt, "rev-parse", "HEAD"))
-		code, _, stderr := land(fx)
+		code, _, stderr := landCall(fx)
 		refused(t, fx, before, code, stderr, path)
 	})
 	t.Run("rejected", func(t *testing.T) {
@@ -196,7 +221,7 @@ func TestInteractiveLand(t *testing.T) {
 		if err := os.Chmod(hook, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		code, _, stderr := land(fx)
+		code, _, stderr := landCall(fx)
 		if code != 1 || originMain(fx) != before {
 			t.Fatalf("exit=%d stderr=%q, origin/main moved=%v", code, stderr, originMain(fx) != before)
 		}
@@ -214,7 +239,7 @@ func TestInteractiveLand(t *testing.T) {
 		for name, args := range map[string][]string{
 			"no -n": {"-change", "kan-1-x", "-harness", "h", "-session-token", "fi-k1-20261109T100000Z"},
 		} {
-			if code, _, stderr := land(fx, args...); code != 2 {
+			if code, _, stderr := landCall(fx, args...); code != 2 {
 				t.Errorf("%s: exit=%d stderr=%q, want 2", name, code, stderr)
 			}
 		}

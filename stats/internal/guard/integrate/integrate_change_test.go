@@ -360,6 +360,7 @@ check "a's origin main holds no change directory" \
   '[ -z "$(git --git-dir="$WORK/a-origin.git" ls-tree -d main spectre/changes)" ]'
 check "b's origin main carries its implementation commit" \
   '[ "$(git --git-dir="$WORK/b-origin.git" log --format=%s main -1)" = "feat(b): do the work" ]'
+check "merge and push landed each repository under its landing grant" '[ -f "$WORK/a/.git/flow-landing-grant.lock" ] && [ -f "$WORK/b/.git/flow-landing-grant.lock" ]'
 check "both worktrees are removed" '[ ! -d "$WORK/a-worktrees/demo" ] && [ ! -d "$WORK/b-worktrees/demo" ]'
 check "the record is FINISHED with an empty worktrees map" \
   '[ "$(jq -c "[.state, .worktrees]" "$WORK/state.json")" = "[\"FINISHED\",{}]" ]'
