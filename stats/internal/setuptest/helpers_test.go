@@ -79,7 +79,11 @@ func (g *group) runSetup(repo, home, mode, proj string) {
 		ctx, cancel = context.WithDeadline(runCtx, dl.Add(-5*time.Second))
 	}
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(repo, "setup.sh"), mode, proj)
+	args := []string{mode}
+	if mode != "global" { // global takes no project directory; a retired mode is still handed one to prove it is not written to
+		args = append(args, proj)
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(repo, "setup.sh"), args...)
 	cmd.Dir = proj
 	cmd.Env = append(withHome(os.Environ(), home), g.env...)
 	cmd.Stdout, cmd.Stderr = f, f
@@ -200,22 +204,6 @@ func (g *group) seedStaleSkillDir(p string) {
 	if err := os.WriteFile(filepath.Join(p, "SKILL.md"), []byte("# stale copy\nSENTINEL-PREEXISTING-SKILL\n"), 0o644); err != nil {
 		g.t.Fatal(err)
 	}
-}
-
-// seedProjectMD writes a .flow/project.md whose ## standards section lists entries, one
-// backticked bullet each; the sections around it exercise the boundary parsing.
-func (g *group) seedProjectMD(proj string, entries ...string) {
-	g.t.Helper()
-	var bullets strings.Builder
-	for _, e := range entries {
-		fmt.Fprintf(&bullets, "- `%s` — seeded by the harness\n", e)
-	}
-	g.seedFile(filepath.Join(proj, ".flow/project.md"), 0o644,
-		"# flow project configuration — fixture project\n\n## test\n\n```bash\n./gradlew test\n```\n\n"+
-			"## lint\n\n```bash\n./gradlew ktlintFormat                # auto-fix formatting first\n./gradlew verifyChange                # verify — ktlintCheck + detekt across every project, one invocation\n```\n\n"+
-			"## standards\n\nFiles the principles reviewer receives, and the rules this project opts into.\n\n"+
-			bullets.String()+"\nA bullet inside a fenced block is illustration, not an entry:\n\n"+
-			"```text\n- fenced-not-an-entry.mdc\n```\n\n## jira\n\nnone\n")
 }
 
 // --- assertions: every one names what it checked, byte-identical to the bash harness ---

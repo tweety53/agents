@@ -43,7 +43,7 @@ commands:
   change save <name>   keep a change's tasks.md, self-review bundle and run reports in flowd (see: flow change)
   change file <name> <path>  print one saved file of a change
   self-review bundle   print a finished change's self-review context bundle (see: flow self-review)
-  setup <harness> [project-dir] [--register-hooks]  the installer ./setup.sh builds and runs (global | claude-code | antigravity)
+  setup global [--register-hooks]  the Claude Code installer ./setup.sh builds and runs
 `
 
 // handledSignals is the one list of signals this CLI treats as termination

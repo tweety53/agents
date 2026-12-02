@@ -1,14 +1,11 @@
 package main
 
-// `flow setup <harness> [project-dir] [--register-hooks]` — the installer behind setup.sh, which
-// only builds this binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that
-// checkout, FLOW_SETUP_ARGV0 the path setup.sh was invoked as). Harnesses: global | claude-code | antigravity.
+// `flow setup global [--register-hooks]` — the installer behind setup.sh, which only builds this
+// binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that checkout,
+// FLOW_SETUP_ARGV0 the path setup.sh was invoked as).
 //
-//	./setup.sh global                         # user-level install for every harness (~/.claude + ~/.gemini/config)
-//	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
-//	./setup.sh claude-code                    # Claude Code user-level install only (~/.claude)
-//	./setup.sh claude-code /path/to/project   # Claude Code per-project install (<project>/.claude)
-//	./setup.sh antigravity                    # Antigravity user-level install only (~/.gemini/config)
+//	./setup.sh global                         # Claude Code user-level install (~/.claude)
+//	./setup.sh global --register-hooks        # …and merge hook registrations into settings.json
 //
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
 
@@ -39,13 +36,6 @@ const (
 	claudeMDBegin = "<!-- flow:begin -->"
 	claudeMDEnd   = "<!-- flow:end -->"
 
-	// lintCommandsPlaceholder is what an opt-in rule carries where the project's declared lint
-	// commands must appear. installProjectStandards resolves it from the project's own
-	// .flow/project.md ## lint section before rendering; renderManagedBlock substitutes every
-	// occurrence and refuses a placeholder it cannot resolve, so a managed block can never name
-	// a command the project does not declare.
-	lintCommandsPlaceholder = "{{lint-commands}}"
-
 	// shimMarker is the second line of every exec shim an install writes into ~/.local/bin; only a
 	// file carrying it there is ever removed or rewritten.
 	shimMarker = "# flow script shim — written by setup.sh global; do not edit"
@@ -57,9 +47,7 @@ type setupDie string
 type installer struct {
 	repo           string
 	stdout, stderr io.Writer
-	skipped        int    // items that could not be linked; a skip is never a complete install
-	lintCommands   string // the project's ## lint commands while its standards render
-	fullRulesDir   string // display path for `Full rule:` pointers in the managed block (default ~/.claude/rules)
+	skipped        int // items that could not be linked; a skip is never a complete install
 }
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
@@ -104,56 +92,18 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 			pos = append(pos, a)
 		}
 	}
-	harness, projectArg := "", ""
-	if len(pos) > 0 {
-		harness = pos[0]
+	if len(pos) == 0 {
+		s.die("Usage: %s global [--register-hooks]", getenv("FLOW_SETUP_ARGV0"))
 	}
-	hasProject := len(pos) > 1
-	var project string
-	if hasProject {
-		projectArg = pos[1]
-		var err error
-		project, err = filepath.Abs(projectArg)
-		if fi, serr := os.Stat(project); err != nil || serr != nil || !fi.IsDir() {
-			// bash's own `cd` failure in the old installer, word for word
-			fmt.Fprintf(stderr, "%s: line 23: cd: %s: No such file or directory\n", getenv("FLOW_SETUP_ARGV0"), projectArg)
-			return 1
-		}
-	}
-	if harness == "" {
-		s.die("Usage: %s <global|claude-code|antigravity> [project-dir]", getenv("FLOW_SETUP_ARGV0"))
+	if pos[0] != "global" || len(pos) > 1 {
+		s.die("Unknown harness '%s'. Choose: global (no project directory)", strings.Join(pos, " "))
 	}
 	if !isDir(filepath.Join(s.repo, "skills")) {
 		s.die("skills/ directory not found at %s", filepath.Join(s.repo, "skills"))
 	}
-	switch harness {
-	case "global":
-		s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
-		s.installGlobal(getenv("HOME"), register)
-		warnLegacyJournals(fallback.StateRoot(getenv), stderr)
-	case "antigravity":
-		if register {
-			s.die("--register-hooks applies to global only: antigravity writes hooks.json directly")
-		}
-		s.refuseLinkedWorktreeIntoRealHome(getenv, "antigravity")
-		s.installAntigravity(getenv("HOME"))
-	case "claude-code":
-		if !hasProject {
-			s.refuseLinkedWorktreeIntoRealHome(getenv, "claude-code")
-			s.installClaudeCodeGlobal(getenv("HOME"), register)
-		} else {
-			if register {
-				s.die("--register-hooks applies to user-level installs only: the hooks are installed into ~/.claude by ./setup.sh claude-code or ./setup.sh global")
-			}
-			s.installClaudeCode(project)
-			// Opt-in standards are rendered after the mode, so that the CLAUDE.md a first-time
-			// `claude-code` install copies in is the file the block lands in. User-level installs
-			// write no project files at all.
-			s.installProjectStandards(project)
-		}
-	default:
-		s.die("Unknown harness '%s'. Choose: claude-code | global | antigravity", harness)
-	}
+	s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
+	s.installGlobal(getenv("HOME"), register)
+	warnLegacyJournals(fallback.StateRoot(getenv), stderr)
 	// A run that could not link something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
 	if s.skipped > 0 {
@@ -312,8 +262,7 @@ func (s *installer) finishBanner(label string, before int) {
 var alwaysApplyTrue = regexp.MustCompile(`^alwaysApply:[ \t\n\v\f\r]*true[ \t\n\v\f\r]*$`)
 
 // alwaysOnRules names the rules that apply to every project: those whose leading frontmatter
-// declares `alwaysApply: true`. Every other rule is opt-in: never installed as a file by any path,
-// and reaching a project only when its own .flow/project.md names it (installProjectStandards).
+// declares `alwaysApply: true`. Every other rule is installed nowhere.
 //
 // A trailing \r is dropped first (a CRLF checkout would otherwise drop every always-on rule); the
 // value is anchored at the tail, so `alwaysApply: true_for_kotlin_only` is not `true`; and the
@@ -487,24 +436,6 @@ func (s *installer) installRulesClaude(dest string) {
 	}
 }
 
-func (s *installer) installClaudeCode(project string) {
-	before := s.skipped
-	s.info("Setting up for Claude Code in %s", project)
-	s.installSkills(filepath.Join(project, ".claude/skills"))
-	s.installCommands(filepath.Join(project, ".claude/commands"))
-	s.installAgents(filepath.Join(project, ".claude/agents"))
-	if !isRegular(filepath.Join(project, "CLAUDE.md")) {
-		s.copyFile(filepath.Join(s.repo, "templates/CLAUDE.md"), filepath.Join(project, "CLAUDE.md"), false)
-		s.info("Copied templates/CLAUDE.md to project root")
-	} else {
-		s.info("CLAUDE.md already exists — skipping copy (diff manually if needed)")
-	}
-	s.say("")
-	s.finishBanner("Claude Code", before)
-	s.say("   Skills → .claude/skills/  Commands → .claude/commands/  Agents → .claude/agents/",
-		"   Next: in a Claude Code session, run /plugin install prime-radiant-inc/superpowers")
-}
-
 // copyFile is `cp` (a new file takes the source's mode under the umask) or, with preserve,
 // `cp -p` (mode and modification time kept exactly).
 func (s *installer) copyFile(src, dst string, preserve bool) {
@@ -563,48 +494,24 @@ func hasLine(body, line string) bool {
 	return false
 }
 
-// renderManagedBlock renders rule bodies as the managed block's content. With no rules the set is
-// the always-on rules — the global layer, the only one that renders a rule's core excerpt plus a
-// `Full rule:` pointer; with rules it is exactly those, each body whole, which is how a project's
-// opted-in standards render into its own CLAUDE.md (a pointer there would name a path no install
-// creates for an opt-in rule). One renderer for both, so the delimiter guard, the frontmatter
-// stripping and the `<!-- rule: … -->` labels cannot drift apart.
+// renderManagedBlock renders the always-on rules as the managed block's content: each rule's core
+// excerpt plus a `Full rule:` pointer.
 //
 // It refuses a rule body carrying a delimiter on a line of its own: inlined, it would make the next
 // run count two begins and die on a file the installer itself corrupted. It refuses an unbalanced
-// core marker, which would render the wrong amount of text into every block, and a
-// {{lint-commands}} it has no project's commands for.
-func (s *installer) renderManagedBlock(rules ...string) string {
-	global := len(rules) == 0
-	if global {
-		rules = s.alwaysOnRules()
-	}
+// core marker, which would render the wrong amount of text into every block.
+func (s *installer) renderManagedBlock() string {
 	var b strings.Builder
 	b.WriteString(claudeMDBegin + "\n")
-	// The provenance line names the command that reproduces THIS block.
-	if global {
-		b.WriteString("<!-- Generated by agents/setup.sh global. Do not edit inside this block: it is\n" +
-			"     rewritten on every install. Put your own notes outside the delimiters. -->\n")
-	} else {
-		b.WriteString("<!-- Generated by agents/setup.sh from this project's .flow/project.md\n" +
-			"     ## standards section. Do not edit inside this block: it is rewritten on\n" +
-			"     every install. Put your own notes outside the delimiters. -->\n")
-	}
-	for _, name := range rules {
+	b.WriteString("<!-- Generated by agents/setup.sh global. Do not edit inside this block: it is\n" +
+		"     rewritten on every install. Put your own notes outside the delimiters. -->\n")
+	for _, name := range s.alwaysOnRules() {
 		file := filepath.Join(s.repo, "rules", name)
 		if !isRegular(file) {
 			continue
 		}
 		raw, _ := os.ReadFile(file)
 		body := stripFrontmatter(string(raw))
-		if strings.Contains(body, lintCommandsPlaceholder) {
-			if s.lintCommands == "" {
-				s.die("rule %s carries %s but is being rendered without a\n"+
-					"  project's ## lint commands. The placeholder resolves only for a project's opted-in\n"+
-					"  standards; an always-on rule must not carry it. Fix the rule, then re-run.", name, lintCommandsPlaceholder)
-			}
-			body = strings.ReplaceAll(body, lintCommandsPlaceholder, s.lintCommands)
-		}
 		if hasLine(body, claudeMDBegin) || hasLine(body, claudeMDEnd) {
 			s.die("rule %s contains a flow block delimiter on a line of its own.\n"+
 				"  Inlining it would put a second delimiter inside the managed block and make every\n"+
@@ -621,7 +528,7 @@ func (s *installer) renderManagedBlock(rules ...string) string {
 		fmt.Fprintf(&b, "\n<!-- rule: %s -->\n\n", name)
 		for _, l := range strings.Split(body, "\n") {
 			l = strings.TrimSuffix(l, "\r")
-			if global && open && l == "<!-- /core -->" {
+			if open && l == "<!-- /core -->" {
 				break
 			}
 			if l == "<!-- core -->" || l == "<!-- /core -->" {
@@ -629,12 +536,8 @@ func (s *installer) renderManagedBlock(rules ...string) string {
 			}
 			b.WriteString(l + "\n")
 		}
-		if global && open {
-			rulesDir := s.fullRulesDir
-			if rulesDir == "" {
-				rulesDir = "~/.claude/rules"
-			}
-			fmt.Fprintf(&b, "Full rule: `%s/%s.md`.\n", rulesDir, strings.TrimSuffix(name, ".mdc"))
+		if open {
+			fmt.Fprintf(&b, "Full rule: `~/.claude/rules/%s.md`.\n", strings.TrimSuffix(name, ".mdc"))
 		}
 	}
 	b.WriteString("\n" + claudeMDEnd + "\n")
@@ -672,10 +575,10 @@ func (s *installer) preflightManagedBlock(target string) {
 // outcomes: no delimiters → append a fresh block (after a .flow.bak copy); one begin before one end →
 // rewrite that span; anything else → die. Appending in the third case could never converge (1/0
 // becomes 2/1 becomes 3/2), and the stray delimiter may sit in content the user wants to keep.
-func (s *installer) installManagedBlock(target string, rules ...string) {
+func (s *installer) installManagedBlock(target string) {
 	s.preflightManagedBlock(target)
 	s.mkdirAll(filepath.Dir(target))
-	block := s.renderManagedBlock(rules...)
+	block := s.renderManagedBlock()
 	if !nonEmpty(target) {
 		if err := os.WriteFile(target, []byte(block), 0o666); err != nil {
 			s.die("cannot write %s: %v", target, err)
@@ -798,182 +701,6 @@ func (s *installer) swapInto(target, content string) {
 	}
 }
 
-// --- project standards ---
-
-var (
-	standardsHeading = regexp.MustCompile(`^##[ \t\n\v\f\r]+standards[ \t\n\v\f\r]*$`)
-	listItem         = regexp.MustCompile(`^[ \t\n\v\f\r]*[-*][ \t\n\v\f\r]+`)
-	backtickSpan     = regexp.MustCompile("^`[^`]+`")
-	plainRuleName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.mdc$`)
-)
-
-// projectStandardsEntries lists `## standards` entries in file order: a top-level list item's first
-// backticked span, or its first word when it has none. Only a `## ` heading ends the section, and a
-// fenced block is illustration, never an entry.
-func projectStandardsEntries(text string) []string {
-	var out []string
-	fence, in := false, false
-	for _, l := range lines(text) {
-		l = strings.TrimSuffix(l, "\r")
-		switch {
-		case strings.HasPrefix(l, "```"):
-			fence = !fence
-			continue
-		case fence:
-			continue
-		case len(l) > 2 && strings.HasPrefix(l, "##") && l[2] != '#':
-			in = standardsHeading.MatchString(l)
-			continue
-		case !in:
-			continue
-		}
-		loc := listItem.FindStringIndex(l)
-		if loc == nil {
-			continue
-		}
-		item := l[loc[1]:]
-		var entry string
-		if m := backtickSpan.FindString(item); m != "" {
-			entry = m[1 : len(m)-1]
-		} else if i := strings.IndexAny(item, " \t\n\v\f\r"); i >= 0 {
-			entry = item[:i]
-		} else {
-			entry = item
-		}
-		if entry != "" {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-// projectLintCommands is the project's declared lint commands, read from `.flow/project.md`'s ## lint
-// through `scripts/flow-guard project-get` — the reader every /flow phase uses, so the rendered block
-// and the commands the pipeline runs cannot drift. Dies when the section is absent (exit 1),
-// unreadable (any other exit), or carries no command line inside a fence.
-func (s *installer) projectLintCommands(project, rule string) string {
-	cmd := exec.Command(filepath.Join(s.repo, "scripts/flow-guard"), "project-get", project, "lint")
-	cmd.Stderr = s.stderr
-	out, err := cmd.Output()
-	rc := 0
-	if err != nil {
-		rc = 127
-		if ee, ok := err.(*exec.ExitError); ok {
-			rc = ee.ExitCode()
-		}
-	}
-	if rc == 1 {
-		s.die("the project's resolved .flow/project.md carries no ## lint section for the placeholder\n"+
-			"  in %s to render from. flow-guard project-get resolves HEAD's copy when the project\n"+
-			"  sits in a git work tree, so a section that exists only uncommitted does not count:\n"+
-			"  commit the ## lint section, or drop the rule from ## standards, then re-run.", rule)
-	}
-	if rc != 0 {
-		s.die("cannot read the project's ## lint section (flow-guard project-get exit %d): the placeholder\n"+
-			"  in %s has nothing safe to render from.", rc, rule)
-	}
-	var fenced []string
-	fence := false
-	for _, l := range lines(strings.TrimRight(string(out), "\n")) {
-		if strings.HasPrefix(l, "```") {
-			if fence {
-				break
-			}
-			fence = true
-			continue
-		}
-		if fence {
-			fenced = append(fenced, l)
-		}
-	}
-	blank := func(l string) bool { return strings.TrimLeft(l, " \t\n\v\f\r") == "" }
-	for len(fenced) > 0 && blank(fenced[0]) {
-		fenced = fenced[1:]
-	}
-	for len(fenced) > 0 && blank(fenced[len(fenced)-1]) {
-		fenced = fenced[:len(fenced)-1]
-	}
-	commands := strings.TrimRight(strings.Join(fenced, "\n"), "\n")
-	if commands == "" {
-		s.die("the project's ## lint section carries no command lines inside a\n"+
-			"  fenced block, so %s in %s has nothing to render.", lintCommandsPlaceholder, rule)
-	}
-	return commands
-}
-
-// installProjectStandards renders the shared rules this project opted into — its .flow/project.md
-// `## standards` entries — into a managed block in <project>/CLAUDE.md. Opt-in rules are installed
-// nowhere by path (the Kotlin standard's globs would match every Kotlin repo on the machine), so this
-// generated block is how a project loads one. Only a bare `.mdc` filename of the shared library is
-// rendered (skills/flow-contracts/project-configuration-standards.md); an always-on rule is listed and
-// dropped, since it already reaches every session through the global block.
-func (s *installer) installProjectStandards(project string) {
-	projectMD := filepath.Join(project, ".flow/project.md")
-	if !isRegular(projectMD) {
-		return
-	}
-	before := s.skipped
-	always := map[string]bool{}
-	for _, r := range s.alwaysOnRules() {
-		always[r] = true
-	}
-	raw, _ := os.ReadFile(projectMD)
-	var selected, alreadyGlobal []string
-	seen := map[string]bool{}
-	for _, entry := range projectStandardsEntries(string(raw)) {
-		if !strings.HasSuffix(entry, ".mdc") || strings.Contains(entry, "/") {
-			continue
-		}
-		if !plainRuleName.MatchString(entry) {
-			s.warn("%s names '%s' under ## standards, which is not a plain rule filename — SKIPPED", projectMD, entry)
-			s.skipped++
-			continue
-		}
-		if always[entry] {
-			alreadyGlobal = append(alreadyGlobal, entry)
-			continue
-		}
-		rules := filepath.Join(s.repo, "rules")
-		if !isRegular(filepath.Join(rules, entry)) {
-			s.warn("%s names '%s' under ## standards, but %s/%s does not exist — SKIPPED, not rendered", projectMD, entry, rules, entry)
-			s.skipped++
-			continue
-		}
-		if !seen[entry] {
-			seen[entry] = true
-			selected = append(selected, entry)
-		}
-	}
-	if len(selected) == 0 {
-		// Writing an empty block would create a CLAUDE.md in a project that never asked for one.
-		if s.skipped != before {
-			s.finishBanner("Project standards", before)
-		}
-		return
-	}
-	s.say("")
-	s.info("Rendering opt-in standards into %s/CLAUDE.md (from .flow/project.md)", project)
-	for _, r := range selected {
-		fmt.Fprintf(s.stdout, "  ✓ %s\n", r)
-	}
-	for _, r := range alreadyGlobal {
-		fmt.Fprintf(s.stdout, "  – %s is always-on — it already reaches every session through the global block\n", r)
-	}
-	// All-or-nothing: the lint payload, every rule body and the target are checked before the
-	// first write.
-	s.lintCommands = ""
-	for _, r := range selected {
-		if b, _ := os.ReadFile(filepath.Join(s.repo, "rules", r)); bytes.Contains(b, []byte(lintCommandsPlaceholder)) {
-			s.lintCommands = s.projectLintCommands(project, r)
-			break
-		}
-	}
-	s.renderManagedBlock(selected...)
-	s.preflightManagedBlock(filepath.Join(project, "CLAUDE.md"))
-	s.installManagedBlock(filepath.Join(project, "CLAUDE.md"), selected...)
-	s.finishBanner("Project standards", before)
-}
-
 // --- global ---
 
 // installScriptShims writes the one exec shim, flow-guard, into bin (~/.local/bin, already on PATH),
@@ -1011,44 +738,7 @@ func (s *installer) installScriptShims(bin string) {
 	}
 }
 
-func (s *installer) installAntigravity(home string) {
-	if home == "" {
-		s.die("HOME must be set")
-	}
-	before := s.skipped
-	agDir := filepath.Join(home, ".gemini/config")
-	managed := filepath.Join(agDir, "AGENTS.md")
-	hooksJSON := filepath.Join(agDir, "hooks.json")
-	s.info("Setting up flow for Antigravity under %s", agDir)
-
-	prevRulesDir := s.fullRulesDir
-	s.fullRulesDir = "~/.gemini/config/rules-full"
-	defer func() { s.fullRulesDir = prevRulesDir }()
-
-	// PREFLIGHT — refuse before writing the first symlink.
-	s.renderManagedBlock()
-	s.preflightManagedBlock(managed)
-	if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
-		s.die("%v", err)
-	}
-
-	s.installSkills(filepath.Join(agDir, "skills"))
-	s.installRulesClaude(filepath.Join(agDir, "rules-full"))
-	s.installAntigravityHooks(agDir)
-	s.installManagedBlock(managed)
-	s.say("")
-	s.finishBanner("Antigravity", before)
-	s.say(
-		"   Skills → "+agDir+"/skills/",
-		"   Rules  → the managed block in "+managed,
-		"            Full texts → "+agDir+"/rules-full/",
-		"   Hooks  → "+agDir+"/hooks/ + "+hooksJSON,
-		"",
-		"   Source → "+s.repo,
-	)
-}
-
-func (s *installer) installClaudeCodeGlobal(home string, register bool) {
+func (s *installer) installGlobal(home string, register bool) {
 	if home == "" {
 		s.die("HOME must be set")
 	}
@@ -1057,6 +747,7 @@ func (s *installer) installClaudeCodeGlobal(home string, register bool) {
 	settings := filepath.Join(home, ".claude/settings.json")
 	s.info("Setting up flow for Claude Code under %s", home)
 
+	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink.
 	s.renderManagedBlock()
 	s.preflightManagedBlock(managed)
 	if register {
@@ -1065,14 +756,6 @@ func (s *installer) installClaudeCodeGlobal(home string, register bool) {
 		}
 	}
 
-	s.installClaudeCodeGlobalFiles(home, register)
-	s.say("")
-	s.finishBanner("Claude Code", before)
-	s.claudeCodeGlobalSummary(home)
-}
-
-func (s *installer) installClaudeCodeGlobalFiles(home string, register bool) {
-	managed := filepath.Join(home, ".claude/CLAUDE.md")
 	s.installSkills(filepath.Join(home, ".claude/skills"))
 	s.installMods(filepath.Join(home, ".claude/skills"))
 	s.installCommands(filepath.Join(home, ".claude/commands"))
@@ -1083,16 +766,15 @@ func (s *installer) installClaudeCodeGlobalFiles(home string, register bool) {
 	s.installHooks(filepath.Join(home, ".claude"), register)
 	s.installScriptShims(filepath.Join(home, ".local/bin"))
 	s.installManagedBlock(managed)
-}
-
-func (s *installer) claudeCodeGlobalSummary(home string) {
+	s.say("")
+	s.finishBanner("Global", before)
 	s.say(
 		"   Skills   → "+home+"/.claude/skills/",
 		"   Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
 		"   Commands → "+home+"/.claude/commands/",
 		"   Agents   → "+home+"/.claude/agents/",
 		"   Scripts  → "+home+"/.local/bin/",
-		"   Rules    → the managed block in "+home+"/.claude/CLAUDE.md",
+		"   Rules    → the managed block in "+managed,
 		"              Full texts → "+home+"/.claude/rules/ (global.md, agent-baseline.md).",
 		"              Same source, one link each, no copies.",
 		"   Hooks    → "+home+"/.claude/hooks/ — installed, but registered only if",
@@ -1100,50 +782,12 @@ func (s *installer) claudeCodeGlobalSummary(home string) {
 		"   Subagents inherit NO rules. Every dispatch must carry the two-sentence pointer to",
 		"   "+home+"/.claude/rules/agent-baseline.md — that file is the whole rule set for a",
 		"   dispatched agent, and it propagates itself to any depth.",
-		"   Opt-in rules (e.g. kotlin-backend-development-standard) are NOT installed globally.",
-		"   A project adopts one by naming it under ## standards in its own .flow/project.md;",
-		"   run './setup.sh <harness> /path/to/that/project' to render it into that project's",
-		"   own CLAUDE.md. This mode never writes project files.",
 		"",
 		"   Source   → "+s.repo,
 		"   Every link above points back into that directory, so global agent behavior",
 		"   follows whatever is checked out there. Install from a stable main checkout —",
 		"   from a git worktree or feature branch the links break when it is removed.",
 	)
-}
-
-func (s *installer) installGlobal(home string, register bool) {
-	if home == "" {
-		s.die("HOME must be set")
-	}
-	before := s.skipped
-	managed := filepath.Join(home, ".claude/CLAUDE.md")
-	settings := filepath.Join(home, ".claude/settings.json")
-	agDir := filepath.Join(home, ".gemini/config")
-	agManaged := filepath.Join(agDir, "AGENTS.md")
-	agHooksJSON := filepath.Join(agDir, "hooks.json")
-	s.info("Setting up flow globally under %s", home)
-
-	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink, so no
-	// harness ever picks up a rule whose managed block or hooks config was refused.
-	s.renderManagedBlock()
-	s.preflightManagedBlock(managed)
-	if register {
-		if err := checkSettings(settings); err != nil {
-			s.die("%v", err)
-		}
-	}
-	s.preflightManagedBlock(agManaged)
-	if err := checkAntigravityHooksJSON(agHooksJSON); err != nil {
-		s.die("%v", err)
-	}
-
-	s.installClaudeCodeGlobalFiles(home, register)
-	s.say("")
-	s.installAntigravity(home)
-	s.say("")
-	s.finishBanner("Global", before)
-	s.claudeCodeGlobalSummary(home)
 }
 
 // hookReg is one registration a check's snippet describes: a command entry under event, in a
@@ -1614,97 +1258,4 @@ func encodeJSON(v any) ([]byte, error) {
 	enc.SetIndent("", "  ")
 	err := enc.Encode(v)
 	return buf.Bytes(), err
-}
-
-// --- Antigravity hooks.json ---
-
-func antigravityHookCommand(name string) string {
-	return `"$HOME/.gemini/config/hooks/flow-guard-hook" hook ` + name + " || true"
-}
-
-// checkAntigravityHooksJSON validates an existing hooks.json before the installer writes anything.
-func checkAntigravityHooksJSON(path string) error {
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		return nil
-	}
-	if isDir(path) {
-		return fmt.Errorf("%s is a directory, not a hooks.json file — move it aside and re-run", path)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %v", path, err)
-	}
-	if len(bytes.TrimSpace(b)) == 0 {
-		return nil
-	}
-	var root map[string]any
-	if err := json.Unmarshal(b, &root); err != nil || root == nil {
-		return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
-	}
-	return nil
-}
-
-// installAntigravityHooks builds flow-guard-hook into <agDir>/hooks and merges the flow-* hook
-// registrations into <agDir>/hooks.json, preserving any user-defined hook keys already there.
-func (s *installer) installAntigravityHooks(agDir string) {
-	hooksDir := filepath.Join(agDir, "hooks")
-	s.info("Installing Antigravity hooks into %s", hooksDir)
-	s.mkdirAll(hooksDir)
-	s.pruneStaleLinks(hooksDir)
-	s.installHookBinary(filepath.Join(hooksDir, "flow-guard-hook"))
-	hooksJSON := filepath.Join(agDir, "hooks.json")
-	if err := mergeAntigravityHooksJSON(hooksJSON); err != nil {
-		s.die("%v", err)
-	}
-	s.info("Updated Antigravity hook registrations in %s", hooksJSON)
-}
-
-func antigravityFlowHooks() map[string]any {
-	handler := func(name string, timeout int) map[string]any {
-		h := map[string]any{"type": "command", "command": antigravityHookCommand(name)}
-		if timeout > 0 {
-			h["timeout"] = timeout
-		}
-		return h
-	}
-	grouped := func(matcher, name string, timeout int) []any {
-		return []any{map[string]any{"matcher": matcher, "hooks": []any{handler(name, timeout)}}}
-	}
-	return map[string]any{
-		"flow-dispatch-tracker": map[string]any{
-			"PreToolUse": grouped("invoke_subagent", "dispatch-tracker", 300),
-		},
-		"flow-block-unsafe-commands": map[string]any{
-			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands", 300),
-		},
-	}
-}
-
-// removedAntigravityHooks are the hooks.json keys of hooks flow-guard-hook no longer has.
-var removedAntigravityHooks = []string{"flow-enforce-agent-baseline", "flow-enforce-loop-dispatch",
-	"flow-active-change", "flow-session-activity", "flow-skill-load"}
-
-// mergeAntigravityHooksJSON rewrites the flow-* keys of hooks.json at path, dropping the deleted
-// ones, and keeps every other key with its value as written; the write is atomic.
-func mergeAntigravityHooksJSON(path string) error {
-	root := map[string]any{}
-	if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
-		v, err := decodeJSON(b)
-		if root, _ = v.(map[string]any); err != nil || root == nil {
-			return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
-		}
-	} else if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("cannot read %s: %v", path, err)
-	}
-	for _, k := range removedAntigravityHooks {
-		delete(root, k)
-	}
-	for k, v := range antigravityFlowHooks() {
-		root[k] = v
-	}
-	b, err := encodeJSON(root)
-	if err != nil {
-		return fmt.Errorf("encode %s: %v", path, err)
-	}
-	return writeAtomic(path, b, 0o644)
 }

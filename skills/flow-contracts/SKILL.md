@@ -19,6 +19,5 @@ file is canonical for its own contract.
 | [model-policy.md](model-policy.md) | Pair choice and the role tables flowd embeds |
 | [artifacts-registry.md](artifacts-registry.md) | What each artifact is removed by |
 | [workspace.md](workspace.md) | A worktree's own database, cache index, bucket and ports; allowed git actions, branch backup, `Flow-Key:`, the guarded commit chain |
-| [project-configuration-standards.md](project-configuration-standards.md) | `## standards` resolution and containment |
 | [project-configuration-isolation.md](project-configuration-isolation.md) | `## workspace isolation` tables |
 | [project-configuration-visual.md](project-configuration-visual.md) | `## visual verification` tables and tagged design-repo frames |

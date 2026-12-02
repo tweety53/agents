@@ -220,36 +220,6 @@ func TestRegisterHooksLeavesOtherToolsSettingsIntact(t *testing.T) {
 	}
 }
 
-// TestAntigravityMergeKeepsOtherHooks: the hooks.json merge rewrites only the flow-* keys — a
-// deleted one dropped — and keeps every other tool's key with its value, numbers as written.
-func TestAntigravityMergeKeepsOtherHooks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hooks.json")
-	other := `{"PreInvocation": [{"type": "command", "command": "echo <hi>", "timeout": 12345678901234567890}]}`
-	in := `{"my-custom-hook": ` + other + `, "flow-skill-load": {"PostToolUse": []}}`
-	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := mergeAntigravityHooksJSON(path); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(path)
-	got, err := decodeJSON(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := decodeJSON([]byte(other))
-	root := got.(map[string]any)
-	if !reflect.DeepEqual(root["my-custom-hook"], want) {
-		t.Errorf("my-custom-hook changed:\n%s", b)
-	}
-	if _, ok := root["flow-skill-load"]; ok {
-		t.Errorf("deleted flow-skill-load kept:\n%s", b)
-	}
-	if _, ok := root["flow-dispatch-tracker"]; !ok {
-		t.Errorf("flow-dispatch-tracker not registered:\n%s", b)
-	}
-}
-
 // A registration of a hook flow-guard-hook no longer has is removed: its entry, its group once
 // empty, its event once empty. A foreign entry sharing the group stays.
 func TestRegisterHooksRemovesDeletedHooks(t *testing.T) {

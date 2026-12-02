@@ -2,7 +2,6 @@ package setuptest
 
 import (
 	"bytes"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -96,42 +95,6 @@ func TestCoreExcerptsLinksAndBaseline(t *testing.T) {
 	g.assertRCNonzero("an unbalanced core marker aborts the run", g.rc)
 	g.assertContains("the abort names the offending rule", g.log, "unbalanced.mdc")
 	g.assertAbsent("nothing was installed: CLAUDE.md", filepath.Join(home, ".claude/CLAUDE.md"))
-}
-
-func TestKotlinRuleInstalledByNoMode(t *testing.T) {
-	smoke.Heavy(t)
-	g := newGroup(t)
-	if fi, err := os.Stat(filepath.Join(repoRoot, "rules", kotlinRule)); err != nil || !fi.Mode().IsRegular() {
-		g.fail("the opt-in Kotlin rule is present to be tested", filepath.Join(repoRoot, "rules", kotlinRule)+" is missing")
-		return
-	}
-	for _, mode := range []string{"global", "claude-code"} {
-		home := g.newHome()
-		proj := filepath.Join(g.dir, fmt.Sprintf("project-%d", g.seq))
-		g.runSetup(repoRoot, home, mode, proj)
-		g.assertRCZero("mode "+mode+" installs cleanly", g.rc, g.log)
-		var hits []string
-		for _, root := range []string{home, proj} {
-			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-				if err == nil && d.Name() == kotlinRule {
-					hits = append(hits, p)
-				}
-				return nil
-			})
-		}
-		g.assertEq("mode "+mode+" installs no "+kotlinRule, "", strings.Join(hits, "\n"))
-		// Only `global` writes a managed block. For claude-code the file does not exist, and
-		// assertNotContains passes on a missing file — so asserting "no Kotlin rule inlined"
-		// there proves nothing. Assert the real property per mode instead: global must have the
-		// block WITHOUT the opt-in rule; claude-code must have no block.
-		managed := filepath.Join(home, ".claude/CLAUDE.md")
-		if mode == "global" {
-			g.assertFileExists("mode "+mode+": .claude/CLAUDE.md exists", managed)
-			g.assertNotContains("mode "+mode+": .claude/CLAUDE.md has no inlined Kotlin rule", managed, "<!-- rule: "+kotlinRule+" -->")
-		} else {
-			g.assertAbsent("mode "+mode+" writes no managed block at .claude/CLAUDE.md", managed)
-		}
-	}
 }
 
 // smoke: core — the real setup.sh global over the real tree

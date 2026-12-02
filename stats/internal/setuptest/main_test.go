@@ -31,8 +31,7 @@
 // thing, that a skill's prose is coherent, or that an agent reading the managed block behaves
 // as intended. Agent behaviour is a human job.
 //
-// It does not cover any harness the installer does not write, nor the per-project modes
-// beyond what the containment cases need.
+// It does not cover any harness the installer does not write.
 //
 // A green run means "the shapes listed here still behave as listed". Any shape nobody thought
 // to list passes clean.
@@ -40,7 +39,7 @@
 // Two source trees are used, deliberately:
 //
 //   - The REAL repo, for the containment guarantees, which are claims about the rules and
-//     skills actually shipped here (the opt-in Kotlin rule, the real skill set).
+//     skills actually shipped here (the real skill set).
 //   - A generated FIXTURE repo — a copy of setup.sh beside synthetic skills/rules/commands —
 //     for the cases that need a malformed input the real tree must never contain (a rule body
 //     carrying a block delimiter, an unterminated frontmatter). setup.sh never writes into the
@@ -68,9 +67,6 @@ import (
 	"syscall"
 	"testing"
 )
-
-// kotlinRule is the opt-in rule two groups in different files assert on.
-const kotlinRule = "kotlin-backend-development-standard.mdc"
 
 // gate admits sandbox writers until it is closed, and its close waits for every admitted one.
 type gate struct {
@@ -189,9 +185,8 @@ func runMain(m *testing.M) int {
 
 // fpCheck is one close-out comparison: a fingerprint taken before the tests, and how to retake it.
 // buildGuardCache builds flow-guard once into the sandbox and points every child at it
-// through FLOW_GUARD_CACHE_DIR. setup.sh resolves {{lint-commands}} through
-// `scripts/flow-guard project-get`; with HOME a fresh sandbox and no shared cache, each such
-// run built flow-guard cold, Go caches included (~15s a run), and a shim run outside a
+// through FLOW_GUARD_CACHE_DIR. A run through `scripts/flow-guard`, with HOME a fresh
+// sandbox and no shared cache, built flow-guard cold, Go caches included (~15s a run), and a shim run outside a
 // sandbox HOME wrote into the operator's own cache. Every fixture finds this one binary:
 // each links stats/ to the real tree, and the cache is named after the physical stats path.
 func buildGuardCache() error {
@@ -300,7 +295,7 @@ func readLiteral(src, name string) string {
 // those are exactly the inputs two of the guarantees are about. It returns an error rather
 // than failing a test: TestMain calls it before any *testing.T exists.
 func makeFixtureRepo(d string, badRule bool) error {
-	for _, sub := range []string{"rules", "commands-claude", "skills/demo-skill", "hooks", "templates"} {
+	for _, sub := range []string{"rules", "commands-claude", "skills/demo-skill", "hooks"} {
 		if err := os.MkdirAll(filepath.Join(d, sub), 0o755); err != nil {
 			return err
 		}
@@ -309,7 +304,7 @@ func makeFixtureRepo(d string, badRule bool) error {
 	if err != nil {
 		return fmt.Errorf("cannot copy setup.sh into the fixture repo: %w", err)
 	}
-	// setup.sh resolves {{lint-commands}} through `scripts/flow-guard project-get`, the
+	// The shim installs onto `scripts/flow-guard`, the
 	// bootstrap that builds from the stats/ tree beside it — resolved relative to the
 	// fixture's own layout, so the fixture carries the bootstrap verbatim and links
 	// stats/ to the real tree.
@@ -344,22 +339,17 @@ func makeFixtureRepo(d string, badRule bool) error {
 		{"setup.sh", string(src), 0o755},
 		{"skills/demo-skill/SKILL.md", "# demo skill\n", 0o644},
 		{"CLAUDE.md", "# fixture CLAUDE.md\n", 0o644},
-		{"templates/CLAUDE.md", "# fixture template CLAUDE.md\n", 0o644},
 		{"commands-claude/demo.md", "# demo command\n", 0o644},
 		// Always-on: the one rule that must install.
 		{"rules/good-always.mdc", "---\ndescription: fixture always-on rule\nalwaysApply: true\n---\n\n# Good\nBODY-GOOD-ALWAYS\n", 0o644},
 		// Opt-in: declares false, must never install.
 		{"rules/opt-in-false.mdc", "---\ndescription: fixture opt-in rule\nalwaysApply: false\n---\n\n# OptIn\nBODY-OPT-IN\n", 0o644},
-		// Opt-in rule carrying the lint-commands placeholder: the project render must replace
-		// it with the commands declared in the project's own ## lint section.
-		{"rules/lint-placeholder.mdc", "---\ndescription: fixture rule carrying the lint placeholder\nalwaysApply: false\n---\n\n# LintPlaceholder\nBODY-LINT-PLACEHOLDER\n\n```bash\n{{lint-commands}}\n```\n", 0o644},
 		// Frontmatter that never closes: the `alwaysApply: true` below is prose, not a declaration.
 		{"rules/unterminated.mdc", "---\ndescription: fixture unterminated frontmatter\nalwaysApply: true\n\n# Unterminated\nBODY-UNTERMINATED\n", 0o644},
 		// A value that merely starts with `true` must not be read as `true`.
 		{"rules/tricky-prefix.mdc", "---\ndescription: fixture tricky value\nalwaysApply: true_for_kotlin_only\n---\n\n# Tricky\nBODY-TRICKY-PREFIX\n", 0o644},
-		// An always-on rule carrying a CORE excerpt. Globally the block gets the core plus a
-		// pointer to the installed full text; a project's own block gets the whole body. Two
-		// sentinels, so those renders can be told apart.
+		// An always-on rule carrying a CORE excerpt. The block gets the core plus a
+		// pointer to the installed full text. Two sentinels tell the core from the rest.
 		{"rules/cored.mdc", "---\ndescription: fixture rule with a core excerpt\nalwaysApply: true\n---\n\n# Cored\n<!-- core -->\nBODY-CORE-EXCERPT\n<!-- /core -->\n\n## Detail\nBODY-AFTER-CORE\n", 0o644},
 		// Not a rule, and carries no frontmatter: the baseline a dispatched subagent is told to
 		// read. install_rules_claude links it beside the rules and warns when it is missing,

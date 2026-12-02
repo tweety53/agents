@@ -188,7 +188,7 @@ reads a key (exit 1: absent; `--enum`, exit 3: no literal matched).
 | `## test` | The test list (smoke by default). `flow-guard run-verify-list -full <worktree> test` exports `FLOW_VERIFY_FULL=1`: the full suite, run only when the operator asks. |
 | `## worktree setup` | Optional. Fenced commands run once per new worktree, from its root, before anything else touches it. |
 | `## lint` | The lint commands, auto-fix first, run in order; consecutive commands under `# concurrent` run at once and must rewrite nothing another reads. |
-| `## standards` | The files the principles reviewer receives (`project-configuration-standards.md`). Absent: none. |
+| `## standards` | The files the principles reviewer receives (paths under the project root; others are dropped). Absent: none. |
 | `## jira` | Optional. Project key(s) or `none` (**Jira integration**). |
 | `## default landing route` | Optional. `pull request`, `merge and push` or `manual` — integrate's recommended landing; absent or unmatched: `pull request`. |
 | `## handoff` | Optional. `required` or `none`; read by `/flow-interactive` alone — `required` ends the session before it starts. |

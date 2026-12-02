@@ -3,46 +3,38 @@
 Portable agent configuration: the **flow** pipeline (plan → implement → review → land), its
 slash commands and skills, always-on rules, hooks, and a stats service that records every run.
 
-**This repository is the source of truth — edit here, then run `./setup.sh global` (installs every
-supported harness) or `./setup.sh <harness>` (installs only that harness).** Nothing is synced back
+**This repository is the source of truth — edit here, then run `./setup.sh global`.** Nothing is synced back
 from a project checkout.
 
 ## Quick start
 
 ```bash
-./setup.sh global                                          # install for every harness (~/.claude + ~/.gemini/config)
+./setup.sh global                                          # install for Claude Code (~/.claude)
 go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by /flow only
 make -C stats restart                                      # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 ```
 
 1. In Claude Code: `/plugin install prime-radiant-inc/superpowers`.
 2. Register Claude Code hooks: paste the snippets the installer prints into `~/.claude/settings.json`,
-   or run `./setup.sh global --register-hooks` to merge them in (Antigravity's `hooks.json` is
-   updated automatically).
+   or run `./setup.sh global --register-hooks` to merge them in.
 3. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
 `stats/README.md` covers the launchd agent, the UI-test stack and Jira credentials.
 
-Per project (optional; no `/flow*` command needs it, since everything a flow run reads — rules, hooks, guard symlinks, mods, flowd and the `flow` CLI — comes from `./setup.sh global`): `/path/to/agents/setup.sh claude-code /path/to/project` links skills, commands and agents into that project's `.claude/`,
-copies `templates/CLAUDE.md` in when the project has none, renders the opt-in rules a project names under `## standards` in its `.flow/project.md`, and prints the superpowers plugin-install hint.
-
 ## Harness support
 
-| Feature | Claude Code | Antigravity |
-|---------|-------------|-------------|
-| **Overall** | **Full** | **Skills, rules, hooks** |
-| Skills | ✅ `~/.claude/skills/` | ✅ `~/.gemini/config/skills/` |
-| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` | ✅ `~/.gemini/config/AGENTS.md` + `rules-full/` |
-| Hooks | ✅ `~/.claude/hooks/` + `settings.json` | ✅ `~/.gemini/config/hooks/` + `hooks.json` |
-| Slash commands | ✅ `~/.claude/commands/` | ❌ |
-| Agent definitions | ✅ `~/.claude/agents/` | ❌ |
-| Mods (plugins) | ✅ `~/.claude/skills/` | ❌ |
-| `flow-guard` shim | ✅ `~/.local/bin/flow-guard` | ❌ |
-| Statistics & transcript harvesting | ✅ `flowd` + web UI | ❌ |
-| Per-project install | ✅ `./setup.sh claude-code <dir>` | ❌ |
-| Harness-only user-level install | `./setup.sh claude-code` | `./setup.sh antigravity` |
-| All-harnesses user-level install | `./setup.sh global` | `./setup.sh global` |
+| Feature | Claude Code |
+|---------|-------------|
+| Skills | ✅ `~/.claude/skills/` |
+| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` |
+| Hooks | ✅ `~/.claude/hooks/` + `settings.json` |
+| Slash commands | ✅ `~/.claude/commands/` |
+| Agent definitions | ✅ `~/.claude/agents/` |
+| Mods (plugins) | ✅ `~/.claude/skills/` |
+| `flow-guard` shim | ✅ `~/.local/bin/flow-guard` |
+| Statistics & transcript harvesting | ✅ `flowd` + web UI |
+| User-level install | `./setup.sh global` |
 
 ## How it fits together
 
@@ -259,7 +251,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
-| `templates/` | The `CLAUDE.md` a project install copies in when it has none |
 | `docs/` | Project configuration authoring |
 | `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
