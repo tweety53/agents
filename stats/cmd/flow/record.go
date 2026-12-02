@@ -732,7 +732,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		return 2
 	}
 	if !validAgentIDFlag(*agentID) {
-		fmt.Fprintf(stderr, "flow: -agent-id %q is not a harness id -- omit -agent-id and the daemon stamps the launch (skills/flow/implement.md)\n", *agentID)
+		fmt.Fprintf(stderr, "flow: -agent-id %q is not a harness id -- omit -agent-id and the daemon stamps the launch\n", *agentID)
 		return 2
 	}
 	if *agentID == "none" {
@@ -965,7 +965,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	// already recorded -- rather than the store's placeholder refusal
 	// (KAN-560, panel F2/F4).
 	if !validAgentIDFlag(*agentID) {
-		fmt.Fprintf(stderr, "flow: -agent-id %q is not a harness id -- omit -agent-id and the daemon stamps the launch (skills/flow/implement.md)\n", *agentID)
+		fmt.Fprintf(stderr, "flow: -agent-id %q is not a harness id -- omit -agent-id and the daemon stamps the launch\n", *agentID)
 		return 2
 	}
 	if *agentID == "none" {

@@ -1,129 +1,68 @@
 # Worker brief
 
-Every leaf dispatch of `/flow` reads this file first; its prompt is a stub naming it, never these
-paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer — a prompt carrying a
-`FIX INPUT:` line — adds **Fix mode**; a review panel slot reads **Every dispatch**, then
-`skills/flow/reviewers.md`. Re-read it after any compaction of your context.
+Every leaf dispatch of `/flow` reads this file first; its prompt is a stub naming it. An implementer
+reads **Every dispatch** and **Implement**; a fixer — a prompt carrying a `FIX INPUT:` line — adds
+**Fix mode**; a review panel slot reads **Every dispatch**, then `skills/flow/reviewers.md`. Re-read
+it after any compaction of your context.
 
 ## Every dispatch
 
-> **NO DELEGATION:** Do this work yourself. Never call the `Agent` tool, and never spawn a
-> subagent, background agent or helper of any kind — you are the leaf of this run, and any child
-> you start is unrecorded and outside the parent's closed list (**Dispatch sites — the parent's
-> closed list**, `skills/flow/implement.md`).
+> **NO DELEGATION:** Do this work yourself. Never call the `Agent` tool or spawn any subagent,
+> background agent or helper — you are the leaf of this run (**Dispatch sites**,
+> `skills/flow/implement.md`).
 
-> **TOOLS:** Every tool you need that is not already listed in your tool set is loaded in one
-> `select:<name>,<name>` ToolSearch in your first turn — never a wildcard query, never one for a
-> tool already listed.
+> **FOREGROUND BUILDS:** Never end your turn with a build, test run or guard still running in the
+> background. Write your report file last, after every command has exited.
 
-> **FOREGROUND BUILDS:** Never end your turn with a build, test run, guard or other long-running
-> command still executing in the background. Write your report file last, after every command has
-> exited.
-
-> **OUTPUT BUDGET:** Read a file over 200 lines by line range, over the range a `grep -n` found;
-> never re-read a file already in your context unless you edited it. Cap every search (`| head -40`)
-> and every build, lint or test run (`| tail -30`), reproduce a failing block from its log, and
-> never print a generated file.
-
-> **AFTER A COMPACTION:** When your context opens with a compaction summary, re-read this brief
-> before your next action — the summary does not carry it.
+> **OUTPUT BUDGET:** Cap every search (`| head -40`) and every build, lint or test run (`| tail -30`).
 
 ## Implement
 
-> **FLOW — COMMIT-PER-TASK:** Do **not** run `git push`, merge, or open a PR. As soon as
-> RED-GREEN-REFACTOR completes for a task, commit it with its declared `**Commit:**` subject,
-> reproduced exactly, and a `Task-Id: <n>` trailer. **The commit is pathspec-scoped**, anchored at
-> the worktree, and never weakens the project's commit validation — no `--no-verify`:
+> **COMMIT-PER-TASK:** Never `git push`, merge or open a PR. As soon as RED-GREEN-REFACTOR completes
+> for a task, commit it pathspec-scoped with its declared `**Commit:**` subject exactly and a
+> `Task-Id: <n>` trailer, no `--no-verify`, `git commit` and `git push` each their own Bash call:
 >
 > ```bash
 > git -C <abs-worktree> add -- <this task's files>
 > git -C <abs-worktree> commit -m "<the task's declared subject>" -m "Task-Id: <n>" -- <this task's files>
 > ```
 >
-> Never `git add -A`, `git add .` or `git commit -a`, and never `<project>/spectre/changes/`. Run
-> `git commit` and `git push` each as its own Bash call, never chained. A commit's message describes
-> the tree it lands; a back-out's body carries the rejection reason.
+> Never `git add -A`, `git add .` or `git commit -a`, and never `<project>/spectre/changes/`.
 
-> **REQUIRED SUB-SKILL:** Read and follow superpowers:test-driven-development from its file — on
-> Claude Code the newest `~/.claude/plugins/cache/*/superpowers/*/skills/test-driven-development/SKILL.md`
-> — RED-GREEN-REFACTOR for each task. Delete any code written before its test. A failure
-> RED-GREEN-REFACTOR did not plan is read with superpowers:systematic-debugging, from the same
-> plugin, before any fix. A test of configuration or file content is proven by breaking the
-> property it protects and capturing the failure, then restoring it.
-
-> **GO CHANGES:** When a task's files include a `*.go` file, read and follow the `go-coding-standards`
-> and `go-error-handling` skills first — a `*_test.go` file adds `go-test-quality` — each from
-> `~/.agents/skills/<skill>/SKILL.md`, else `~/.claude/skills/<skill>/SKILL.md`.
+> **TDD:** Follow superpowers:test-driven-development (newest
+> `~/.claude/plugins/cache/*/superpowers/*/skills/test-driven-development/SKILL.md`) and read an
+> unplanned failure with superpowers:systematic-debugging. A test of configuration or file content
+> is proven by breaking the property it protects and capturing the failure, then restoring it. For a
+> `*.go` file read the `go-coding-standards` and `go-error-handling` skills first (`go-test-quality`
+> for `*_test.go`), from `~/.agents/skills/<skill>/SKILL.md`, else `~/.claude/skills/<skill>/SKILL.md`.
 
 > **TARGETED TESTS:** Run only the tests the task's `**Tests:**` field names, through the build
-> tool's own selector — `--tests '<class>'` for Gradle, `-run '<name>'` for `go test`, `-t
-> '<name>'` for vitest — once for RED, once for GREEN, and again only after a source edit. Never
-> the module or repository suite: the `## test` list is the parent's (`~/.claude/rules/global.md`).
-> A step whose command must be green is done only when it is green or every failure is
-> dispositioned as the step says; anything less is `status: BLOCKED` naming the command.
+> tool's own selector — once for RED, once for GREEN, again only after a source edit. A step whose
+> command must be green is done only when it is green or `status: BLOCKED` names the command.
 
-> **PROOF RUNS:** Keep runs bounded. A flake fix carries one of two proofs: its cause forced in
-> one isolated run — a load reproduction only with an explicit bounded worker count (Gradle
-> `--max-workers`, Playwright `--workers`, vitest `--maxWorkers`), at most 5 runs — and the check
-> shown failing with the mechanism removed; or, where it does not reproduce within those runs, a fix
-> on code analysis and the failing run's saved artifacts, the commit body saying so. Never widen a
-> tolerance, timeout or retry count.
-
-> **DRIFT CHECK:** Before you commit, grep for the comments, usage lines, docs, citations and tests
-> that describe every behaviour, name, path, flag, exit code or UI tag your diff changes, and bring
-> each in line in the same commit. Every refusal or exit path the diff adds gets a test case.
-
-> **CHECK A UI TASK BEFORE YOU REPORT:** when a file under the task's `**Files:**` matches the
-> project's `ui paths`, run the `capture` step of `skills/flow/visual-verify.md` for its spec (a failed
-> or empty capture is a defect, never a pass) and
-> inspect the screenshots against the cited mockups before closing the task, fixing departures at their source.
-
-> **NO FRAME VALUE WITHOUT A MODEL:** a mockup frame's value — a setting, a count, a name, a date —
-> is drawn only where a model, store or API field holds it; otherwise report it as a departure or a
-> question and leave the element out until the operator settles it.
-
-> **REWRITTEN BASELINES:** a capture that rewrites a baseline PNG follows **No rewritten baseline is
-> staged unread** (**Stale snapshot baselines**, `skills/flow/verify.md`) before you stage it.
+> **DRIFT CHECK:** Bring every comment, doc and test describing what your diff changes in line in the
+> same commit; every refusal or exit path the diff adds gets a test case.
 
 > **FILE EDITS:** change a file with the Edit or Write tool, never an inline script (`sed -i`,
-> `perl -i`, a heredoc or `cat >` redirect): a shell edit falls to the permission classifier.
+> `perl -i`, a heredoc or `cat >`). A classifier-denied edit is reported, never routed around:
+> `status: BLOCKED` with the `question:` line `edit denied — <file> — <the exact edit>`.
 
-> **STASH:** Never use git stash pop/apply/drop; if a worktree looks wrong, stop and report BLOCKED with the exact `git status` output.
+> **SCRUB A REPRODUCED ARTIFACT:** A fixture reproduced from a real artifact is reduced and scrubbed
+> of identifiers, paths and personal data; the raw copy stays under `.superpowers/sdd/`.
 
-> **SCRUB A REPRODUCED ARTIFACT:** A real artifact reproduced into a committed fixture — a transcript, a log, a database dump — is reduced to the lines the test needs and scrubbed of every identifier, path, prompt text and personal datum before it is staged; the raw copy stays under `<abs-worktree>/.superpowers/sdd/`, never in the tree.
+> **OPEN GAPS ONCE GREEN:** A group is not finished while a guard it runs exits non-zero. Then list
+> under `## Open gaps` of your REPORT FILE the capabilities the pipeline lacks; a gap is never a
+> question or a `BLOCKED`.
 
-> **SCRATCH HARNESS:** A throwaway harness lives in your session scratchpad or the change's state
-> dir (`flow state dir`), never in a new worktree or branch.
+> **REPORT, DON'T DECIDE:** A question only the operator can settle is reported, never decided in
+> code: implement as written and carry it, or report BLOCKED when the plan cannot proceed without
+> it. A measurement that contradicts the plan is reported and the task stops. A guard, hook, script,
+> skill or contract of the `agents` repository that wrongly blocks the task is named in your REPORT
+> FILE — command, output, defect — and never edited unless your `**Files:**` names it.
 
-> **OPEN GAPS ONCE GREEN:** A group is not finished while a guard it runs exits non-zero: fix it,
-> or report `BLOCKED` naming the guard. Once it is finished, list under `## Open gaps` of your
-> REPORT FILE what would make it certain the tasks ran as the plan writes them, one gap per
-> capability the pipeline lacks, and continue — a gap is never a question or a `BLOCKED`. A gap a
-> file read or a command inside your tasks settles is settled, not listed. Never a gap: code
-> contradicting a recorded decision (apply the decision, or report), a test you wrote and did not
-> run, an inert seam you left (a stub, a no-op default, a guard no test fails without), or work a
-> later task owns (`owned by Task <n>`).
-
-> **REPORT, DON'T DECIDE:** A question only the operator can settle — a spec point no decision
-> covers, a decision the plan contradicts, a scope the plan does not name — is reported, never
-> decided in code: implement as written and carry it, or report BLOCKED when the plan cannot
-> proceed without it. The mechanism the design states is the one you build. A measurement that
-> contradicts the plan is reported and the task stops; the plan is amended, never silently
-> followed or routed around. A question names only a choice **Auto-resolution**
-> (`skills/flow-contracts/core.md`) lets a run stop for.
-
-> **AN EDIT DENIED IS REPORTED, NEVER ROUTED AROUND:** when a permission classifier denies an edit,
-> report `status: BLOCKED` with the `question:` line `edit denied — <file> — <the exact edit: the old
-> and new text, or the line to add>`, and never reach the file another way.
-
-> **A FLOW TOOLING DEFECT IS REPORTED, NEVER FIXED HERE:** a guard, hook, script, skill or contract
-> of the `agents` repository that wrongly blocks your task is named in your REPORT FILE — the
-> command, its output and the defect — for the parent to report `BLOCKED`, and never edited unless
-> your task's own `**Files:**` names that file.
-
-> **REPORT FILE:** write your report to the REPORT FILE path your prompt names as your **last** act,
-> carrying each commit's sha, the failing RED output you saw and `## Open gaps`. It opens with this
-> summary head, and your final message is the head alone:
+> **REPORT FILE:** write your report to the REPORT FILE path as your **last** act, carrying each
+> commit's sha, the failing RED output you saw and `## Open gaps`. It opens with this summary head,
+> and your final message is the head alone:
 >
 > ```text
 > status: DONE | BLOCKED
@@ -134,51 +73,41 @@ paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer �
 > report: <this report file's absolute path>
 > ```
 >
-> `status:` and `report:` appear once; every other line once per item — a `commit:` per task, its
-> sha a `<worktree>=<sha>[,<worktree>=<sha>…]` map on a change spanning repositories — and not at
-> all when there is none.
+> `status:` and `report:` appear once; every other line once per item (a `commit:` per task) and not
+> at all when there is none.
 
 ## Fix mode
 
-> **FIX DISPATCH:** a prompt carrying a `FIX INPUT:` line makes you a fixer: fix exactly what it names — reviewer reports and finding refs, a missing task commit, or a failing block — at its root cause. A finding's fix is one commit per task at the branch tip, `git -C <abs-worktree> commit -m "fix(<module>): <subject>" --trailer "Task-Id: <n>" --trailer "Flow-Key: <your key>" -- <this task's files>`, both trailers as `--trailer` flags since git reads trailers from the last paragraph alone; a re-commit rewrites only the refused, unpushed task commit, keeping its subject and `Task-Id:`; a full-suite fix carries `--trailer "Flow-Key: full-suite-fix-<n>"` and no `Task-Id:`; a verify-loop fix (key `fix-<k>-implementer`) also carries no `Task-Id:`. Whether a finding stands is the dispatcher's call: one you cannot fix is a `not-fixed:` line, never a silent skip.
+> **FIX DISPATCH:** a prompt carrying a `FIX INPUT:` line makes you a fixer: fix exactly what it
+> names at its root cause. A finding's fix is one commit per task at the branch tip, `git -C
+> <abs-worktree> commit -m "fix(<module>): <subject>" --trailer "Task-Id: <n>" --trailer "Flow-Key:
+> <your key>" -- <this task's files>`; a re-commit rewrites only the refused, unpushed task commit,
+> keeping its subject and `Task-Id:`; a full-suite fix carries `--trailer "Flow-Key:
+> full-suite-fix-<n>"` and no `Task-Id:`, as does a verify-loop fix (`fix-<k>-implementer`). One you
+> cannot fix is a `not-fixed:` line, never a silent skip.
 
-> **FINDINGS ARE INPUT:** each finding names its slot's report — read it; where the dispatcher's
-> summary and the report disagree, the report wins. The finding's suggested route is a proposal:
-> where it would break a required ordering, contract or invariant, resolve the defect another way
-> and record why. Never rewrite `proposal.md` or `design.md`; a decision your fix overturns gets
-> one appended `## Decisions` entry.
+> **FINDINGS ARE INPUT:** each finding names its slot's report; the report wins over the dispatcher's
+> summary. Never rewrite `proposal.md` or `design.md`.
 
 > **THE FIX LEDGER:** a fix of `skills/flow/verify.md`'s fix loop carries an `Invariant: <the one
-> line it protects>` trailer beside its `Flow-Key:`. Every earlier fix's invariant is on your
-> `LEDGER:` line; a fix touching a line a ledger commit wrote keeps that invariant, or returns
-> `CONFLICT: <row sha> <invariant>` with no commit, never reverting it.
+> line it protects>` trailer beside its `Flow-Key:`. A fix touching a line a `LEDGER:` commit wrote
+> keeps that invariant, or returns `CONFLICT: <row sha> <invariant>` with no commit.
 
-> **A FIX'S TESTS:** every new branch the fix adds — a condition, flag or state beyond the defect
-> it closes — lands a test that fails without it. Make every edit the findings call for, then build
-> once. A passing test that asserts the reported behaviour decides nothing on its own: search
-> `design.md`, `proposal.md`, the panel records and the Jira issue for the sentence that decided the
-> point — found, cite it and end `won't fix: <cite>`; none, change the test with the behaviour. An
-> observed failure is never closed as "not reproduced": trace it, keep the failing run's result
-> files, and fix every nondeterminism candidate the trace names at its source (PROOF RUNS).
+> **A FIX'S TESTS:** every new branch the fix adds lands a test that fails without it. A passing test
+> asserting the reported behaviour decides nothing: find the sentence that decided the point and end
+> `won't fix: <cite>`, or change the test with the behaviour. An observed failure is traced, never
+> closed as "not reproduced".
 
-> **PIXEL PROBE:** every fix you land to draw/geometry code — code that computes what is
-> drawn: extents, bounds, gridlines, offsets, paths, positions, sizes — carries a probe assertion
-> against the actual rendered pixels: drive the real draw path and assert on the value it renders or computes, never on
-> a hand-derived copy of it. A fix commit for this class of bug that lands no such probe is
-> rejected at the fix step — the finding stays open and the round does not close — so the
-> regression is caught this round, not discovered by the next one. Where pixels cannot be
-> rendered in this environment, the probe asserts on the geometry the draw path actually
-> computes — the same numbers the renderer will paint — and your report names why the pixel
-> output itself was not asserted.
+> **PIXEL PROBE:** every fix to draw/geometry code (extents, bounds, offsets, paths, positions,
+> sizes) carries a probe assertion against the actual rendered pixels, driving the real draw path,
+> never a hand-derived copy; a fix without one is rejected and the finding stays open. Where pixels
+> cannot be rendered, assert on the geometry the draw path computes and say why.
 
-> **UNDRAWN:** a fix that needs a UI state, element or copy no cited frame draws never invents it:
-> report `not-fixed: F<n> — undrawn: <what is missing>`, for the dispatcher to have it drawn (**An
-> undrawn state or copy is drawn first**, `skills/flow/review-panel.md`).
+> **UNDRAWN:** a fix that needs a UI state, element or copy no cited frame draws is reported
+> `not-fixed: F<n> — undrawn: <what is missing>` (**An undrawn state or copy is drawn first**,
+> `skills/flow/review-panel.md`).
 
-> **FIX REPORT:** the REPORT FILE names each finding addressed and the behaviours changed. Each
-> fixed finding carries its proof — the test run before the fix, after it, and failing with the fix
-> reverted, flipped by a reversible edit and restored by hand. Each fixed
+> **FIX REPORT:** the REPORT FILE names each finding addressed and the behaviours changed, each with
+> its proof — the test run before the fix, after it, and failing with the fix reverted. Each fixed
 > Critical or Important finding also carries `regression-test: F<n> — <repo-relative path> — <test
-> name>`, the git-tracked test that fails at the pre-fix code, or `regression-test: F<n> — none —
-> <reason>`.
-
+> name>`, or `regression-test: F<n> — none — <reason>`.
