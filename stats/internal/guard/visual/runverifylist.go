@@ -1,7 +1,7 @@
 // flow-guard run-verify-list — run one of a project's verify lists the way **Inline
 // verify** (skills/flow/verify.md) prescribes, and print its `## Report` lines.
 //
-// Usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token> <model> <effort> [<canonical-worktree>]]
+// Usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token|-> <model> <effort> [<canonical-worktree>]]
 //
 // THE LIST is every non-blank, non-`#` line inside a ```bash fence of
 // `flow-guard project-get <worktree> <list>`'s output, in order. A line holding a
@@ -369,7 +369,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return p
 	}
-	const usage = "usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token> <model> <effort> [<canonical-worktree>]]"
+	const usage = "usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token|-> <model> <effort> [<canonical-worktree>]]"
 	full := len(args) > 0 && args[0] == "-full"
 	if full {
 		args = args[1:]
@@ -426,6 +426,9 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			canon = abs(wt)
 		}
 		key, token, model, effort := args[3], args[4], args[5], args[6]
+		if token == "-" { // the calling session's own token, the one a hand `flow record dispatch end` infers
+			token = core.EnvToken(env)
+		}
 		if !verifyKeyOK(env, abs(args[0]), key, change, abs(wt)) {
 			fmt.Fprintf(stderr, "run-verify-list: key %q does not fold to verify-<repository name>, or to bare verify when the change has one worktree (skills/flow/verify.md, **Recording.**): a change spanning several worktrees requires the -<repository name> suffix — no command ran\n", key)
 			core.Reason(env, "key-does-not-fold")

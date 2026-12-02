@@ -37,7 +37,7 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := dir + ":" + os.Getenv("PATH")
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+path)
+	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+path, "FLOW_SESSION_TOKEN=mf-k1")
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
 			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
@@ -67,6 +67,9 @@ func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
 	rc, calls := run(append([]string{wt, "test"}, rec...)...)
 	if rc != 0 || !strings.HasPrefix(calls, begin) || !strings.HasSuffix(calls, end) || strings.Count(calls, "flow ") != 2 {
 		t.Errorf("a passing list: exit %d, calls:\n%s", rc, calls)
+	}
+	if rc, calls := run(wt, "test", "kan-1", "verify", "-", "opus", "low"); rc != 0 || !strings.HasPrefix(calls, begin) || !strings.HasSuffix(calls, end) {
+		t.Errorf("token `-` is the session's own token: exit %d, calls:\n%s", rc, calls)
 	}
 
 	project("echo ran >> " + log + "; exit 1")

@@ -58,3 +58,23 @@ func TestImplementRendersCitedFrames(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyKeepsEachListsExitCode pins verify.md's list run: each list is
+// waited on by its own pid and its exit printed, so exit 3 (no list declared,
+// no output) and a failure are never lost to a bare `wait`.
+func TestVerifyKeepsEachListsExitCode(t *testing.T) {
+	t.Parallel()
+	s := repoText(t, "skills/flow/verify.md")
+	for _, want := range []string{
+		"& l=$!", "& t=$!", `wait $l; echo "lint: exit $?"; wait $t; echo "test: exit $?"`,
+		`>"$d/verify-lint.out" 2>&1`, `>"$d/verify-test.out" 2>&1`,
+		"<key> - <model>", "A printed `<list>: exit 3`", "Any other printed non-zero exit",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("skills/flow/verify.md lacks %q", want)
+		}
+	}
+	if strings.Contains(s, "\nwait\n") || strings.Contains(s, "<session-token>") {
+		t.Error("skills/flow/verify.md still has a bare `wait` or an undefined <session-token>")
+	}
+}
