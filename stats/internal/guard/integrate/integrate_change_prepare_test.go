@@ -55,7 +55,7 @@ onto="$(git -C "$WORK/b" rev-parse HEAD)"
 sut prepare "$WORK/a" demo
 check "rebase_reshape_base: prepare exits 0" '[ "$RC" -eq 0 ]'
 check "rebase_reshape_base: the reshape base is the REBASED onto sha" 'printf "%s" "$OUT" | grep -qF "WORKTREE: $WORK/b-worktrees/demo — base main, reshape base $onto"'`},
-		{"rebase_lint_env",`# --- rebase_lint_env: the list runs under prepare-workspace.sh's exports ---
+		{"rebase_lint_env", `# --- rebase_lint_env: the list runs under prepare-workspace.sh's exports ---
 fixture
 mkdir -p "$WORK/b/.flow"
 printf '# project\n\n## lint\n\n` + "`" + `` + "`" + `` + "`" + `bash\necho "lint-env:${DEMO_ADDR:-unset}"; exit 1\n` + "`" + `` + "`" + `` + "`" + `\n\n## workspace isolation\n\n| Resource | Variable | Default | In a workspace |\n|----------|----------|---------|----------------|\n| ` + "`" + `url` + "`" + ` | ` + "`" + `DEMO_ADDR` + "`" + ` | ` + "`" + `http://127.0.0.1:1` + "`" + ` | ` + "`" + `http://127.0.0.1:2` + "`" + ` |\n' >"$WORK/b/.flow/project.md"
