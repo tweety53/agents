@@ -2261,7 +2261,7 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 				began = true
 			}
 			if began && *late == "" {
-				fmt.Fprintf(stderr, "flow: record mutation: panel round %d's re-review began %s -- a mutation proof is recorded before the re-review it precedes, or with -late '<reason>' when it was missed (skills/flow/review-panel-fix-round.md)\n", *round, d.StartedAt.UTC().Format(time.RFC3339))
+				fmt.Fprintf(stderr, "flow: record mutation: panel round %d's re-review began %s -- a mutation proof is recorded before the re-review it precedes, or with -late '<reason>' when it was missed (skills/flow/review-panel.md)\n", *round, d.StartedAt.UTC().Format(time.RFC3339))
 				return 2
 			}
 		}
@@ -2523,7 +2523,7 @@ func panelFixKeyOK(key string, stderr io.Writer) bool {
 	if !strings.HasPrefix(key, "panel-fix-") || panelFixKeyRE.MatchString(key) {
 		return true
 	}
-	fmt.Fprintf(stderr, "flow: -key %q: panel-fix-<round> counts fix rounds from 1 — the fix after panel-0 is panel-fix-1 (skills/flow/review-panel-fix-round.md)\n", key)
+	fmt.Fprintf(stderr, "flow: -key %q: panel-fix-<round> counts fix rounds from 1 — the fix after panel-0 is panel-fix-1 (skills/flow/review-panel.md)\n", key)
 	return false
 }
 

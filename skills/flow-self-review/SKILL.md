@@ -103,7 +103,7 @@ gap in instructions:
   `skills/flow/implement.md`, `skills/flow/engineering-principles.md`) would have prevented the
   bad code.
 - **`reviewer`** — either a **miss**, a defect raised only in a later round or by a later slot that
-  a first-round reviewer instruction (`skills/flow/*-reviewer-prompt.md`) would have caught, or a **false positive**, a finding later
+  a first-round reviewer instruction (`skills/flow/reviewers.md`) would have caught, or a **false positive**, a finding later
   disproved or withdrawn that cost a fix round for nothing. A visual-verify finding's reviewer
   is the verifier: its miss or false positive targets `skills/flow/visual-verify.md`.
 
@@ -145,7 +145,7 @@ nothing beyond it.
 
 Nothing is asked and no Jira issue is created: the operator reads the suggestions on the Self-review
 dashboard's **To review** tab, approves or declines each, and creates and plans any task themselves.
-Only a high-impact finding is filed: a Critical or Important one (**Calibration**, `skills/flow/primary-reviewer-prompt.md`), and
+Only a high-impact finding is filed: a Critical or Important one (**Severity**, `skills/flow/reviewers.md`), and
 **at most three per pass** — the three the pass ranks highest, from any angle; zero is a normal result. A Minor
 finding is never recorded as a suggestion — `flow self-review finding` refuses `suggested` with `-severity minor` — and is
 left out of the report. Each filed finding is recorded in step 4 as `suggested` (after its similarity check), one row each,

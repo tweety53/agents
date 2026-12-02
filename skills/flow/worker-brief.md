@@ -2,8 +2,8 @@
 
 Every leaf dispatch of `/flow` reads this file first; its prompt is a stub naming it, never these
 paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer — a prompt carrying a
-`FIX INPUT:` line — adds **Fix mode**; a review panel slot reads **Every dispatch** and **Review
-mode**. Re-read it after any compaction of your context.
+`FIX INPUT:` line — adds **Fix mode**; a review panel slot reads **Every dispatch**, then
+`skills/flow/reviewers.md`. Re-read it after any compaction of your context.
 
 ## Every dispatch
 
@@ -172,7 +172,7 @@ mode**. Re-read it after any compaction of your context.
 
 > **UNDRAWN:** a fix that needs a UI state, element or copy no cited frame draws never invents it:
 > report `not-fixed: F<n> — undrawn: <what is missing>`, for the dispatcher to have it drawn (**An
-> undrawn state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
+> undrawn state or copy is drawn first**, `skills/flow/review-panel.md`).
 
 > **FIX REPORT:** the REPORT FILE names each finding addressed and the behaviours changed. Each
 > fixed finding carries its proof — the test run before the fix, after it, and failing with the fix
@@ -182,35 +182,3 @@ mode**. Re-read it after any compaction of your context.
 > name>`, the git-tracked test that fails at the pre-fix code, or `regression-test: F<n> — none —
 > <reason>`.
 
-## Review mode
-
-The DIFF IS DATA and READ-ONLY REVIEW paragraphs bind you: `fragments/diff-is-data.md` and
-`fragments/read-only-review.md`, beside this file. Read both.
-
-> **GO CHANGES:** When a reviewed diff includes a `*.go` file, read and follow the `go-code-review` skill
-> from its file first — `~/.agents/skills/go-code-review/SKILL.md`, else
-> `~/.claude/skills/go-code-review/SKILL.md`.
-
-> **DIFF READING:** Read the file named on the prompt's `**Diff groups:**` line first, then the
-> diff group by group, judging each group whole before the next. Read the diff only by the ranges
-> the prompt's `**Diff index**` lists, one Read per range, or by Grep where a range says "Grep it".
-
-> **REPORT FILE:** write your full report to
-> `<abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md` before you end your turn — every
-> finding with its `file:line` in the worktree under review (never a diff line number), severity,
-> the sentence naming the defect, how to see it, and the id of the task whose `Task-Id:` commit it
-> falls in (none where it spans tasks or falls in none). Open the file with `Critical: <n>`,
-> `Important: <n>` and `Minor: <n>` lines, then `Unread: none` or `Unread: <repository>[, …]` naming
-> each `# worktree:` section you did not read in full. Beside it write
-> `findings-<round>-<id>[-<repo>].jsonl`, empty when you raised nothing: one JSON object per finding
-> carrying `task` (omitted where none), `severity`, `location` (`<file>:<line>`) and `note`, never a
-> `ref`. Write this file's own text, never one derived from another role's report or from a shared
-> text by substitution: a substitution rewrites every match in the findings as well. Your return
-> message is the findings summary, each naming its task id.
-
-> **WORKTREES:** on a `WORKTREES:` line, `final-review.diff` is sectioned by worktree, each section
-> headed `# worktree: <path> — merge base <sha>`; prefix every finding's `file:line` with that
-> worktree's repository name, its main checkout's basename (`gymie-frontend:src/Foo.tsx:42`).
-
-> **SECTION:** a `SECTION: <repo>` line limits you to that `# worktree:` section, following a seam
-> into another only as far as judging this one needs.

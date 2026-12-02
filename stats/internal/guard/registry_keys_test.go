@@ -12,12 +12,12 @@ import (
 // registration lost in a move — drops its names from guard.Registry and
 // fails here.
 var registryKeys = []string{
-	"break-and-prove", "build-slot-prompt",
+	"break-and-prove",
 	"check-base-behind", "check-dev-stack-fresh", "check-finish-preflight", "check-fix-revert",
-	"check-panel-recorded", "check-unfinished-work", "check-visual-trigger",
-	"close-task", "diff-groups", "hook",
+	"check-unfinished-work", "check-visual-trigger",
+	"close-task", "hook",
 	"implement-change", "integrate-change", "kickoff-worktree",
-	"merge-panel-findings", "pair-judge",
+	"pair-judge",
 	"plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
 	"refresh-main-checkout", "remove-change-worktrees", "render-frames", "resolve-base-branch",
 	"review-decide",

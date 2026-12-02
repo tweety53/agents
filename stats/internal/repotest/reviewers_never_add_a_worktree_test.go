@@ -19,13 +19,13 @@ func TestReviewersNeverAddAWorktree(t *testing.T) {
 		}
 		return string(b)
 	}
-	if !strings.Contains(read("skills/flow/fragments/read-only-review.md"), "`git worktree add`") {
-		t.Errorf("READ-ONLY REVIEW does not forbid `git worktree add`")
+	contract, lens, _ := strings.Cut(read("skills/flow/reviewers.md"), "### mutation")
+	if !strings.Contains(contract, "`git worktree add`") {
+		t.Errorf("the reviewers' contract does not forbid `git worktree add`")
 	}
-	mut := read("skills/flow/fragments/mutation-testing-brief.md")
-	for _, want := range []string{"Never run `git worktree add`", "`git show <base>:<path>`"} {
-		if !strings.Contains(mut, want) {
-			t.Errorf("the mutation-testing brief lacks %q", want)
+	for _, want := range []string{"never `git worktree add`", "`git show <base>:<path>`"} {
+		if !strings.Contains(lens, want) {
+			t.Errorf("the mutation lens lacks %q", want)
 		}
 	}
 }

@@ -32,18 +32,18 @@ first (**Turn discipline**).
 ### Dispatch sites — the parent's closed list
 
 These rows are **every** Agent-tool dispatch the parent may make across this file,
-`skills/flow/review-panel.md`, `skills/flow/review-panel-fix-round.md`, `skills/flow/verify.md` and
+`skills/flow/review-panel.md`, `skills/flow/verify.md` and
 `skills/flow/visual-verify.md`:
 
 | Site | Role | Key shape | Owning section |
 |---|---|---|---|
 | implementer, one per group; a fixer per fix | `implementer`; a fixer the role **Every fix is a fresh one-shot** names | `task-<ids>-implementer`, ids `+`-joined in plan order; `task-<n>-implementer-recommit-<k>`; `full-suite-fix-<n>`; `task-<n>-implementer-resume-<k>` | section **4**, **Every fix is a fresh one-shot** |
-| panel reviewer, one per decided slot | `panel-reviewer` on pass 1; `panel-rerun` on a re-run | `panel-<round>-<slot>` | `skills/flow/review-panel.md`, **One dispatch per slot** |
-| panel-fix, one per chunk of at most 10 findings | `panel-fix` | `panel-fix-<round>[-<chunk>]` | `skills/flow/review-panel.md` |
-| minor fix, one per round that raised only Minors | `minor-fix` | `panel-<round>-minor-fix` | `skills/flow/review-panel.md`, **Panel re-runs** |
+| panel reviewer, one per decided slot | `panel-reviewer` on pass 1; `panel-rerun` on a re-run | `panel-<round>-<slot>` | `skills/flow/review-panel.md`, **A round** |
+| panel-fix, one per chunk of at most 10 findings | `panel-fix` | `panel-fix-<round>[-<chunk>]` | `skills/flow/review-panel.md`, **The fix round** |
+| minor fix, one per round that raised only Minors | `minor-fix` | `panel-<round>-minor-fix` | `skills/flow/review-panel.md`, **The fix round** |
 | fix implementer, one per fix | `implementer` | `fix-<k>-implementer` | `skills/flow/verify.md`, **The fix loop** step 2 |
 | fix reviewer, one per fix | `panel-reviewer` | `fix-<k>-review` | `skills/flow/verify.md`, **The fix loop** step 4 |
-| drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel-fix-round.md`, **An undrawn state or copy is drawn first** |
+| drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel.md`, **An undrawn state or copy is drawn first** |
 | visual verifier, one per inspection of the captured views | `visual-verifier` | `visual-verify-<k>` | `skills/flow/visual-verify.md`, **Loop** step 4 |
 | departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
 | triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the test list** |
@@ -228,14 +228,14 @@ it fixes, and a `FIX INPUT: <report paths and finding refs, refusal lines or a f
 before REPORT FILE (plus `LEDGER:` in **The fix loop**). Every fixer of every stage takes this shape.
 
 **The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
-(**Pass 1 runs beside the test list**, `skills/flow/review-panel.md`) — or, when the list carries
+(**A round** step 3, `skills/flow/review-panel.md`) — or, when the list carries
 its visual tail (**During `flow.implement`**, `skills/flow/visual-verify.md`), once the group
 holding the plan's last task has passed `close-task` — the parent runs
 `flow-guard run-verify-list <worktree> test` (by hand in `## test` order only where that exits 3)
 for each worktree in this run's resolved set, one worktree after another, as **Inline verify**
 (`skills/flow/verify.md`) runs it. Its `VERDICT:` block is all the parent reads: `PASS` goes on;
 a `defect` line is fixed by a fresh `full-suite-fix-<n>` (or by the round's fix beside pass 1,
-**A test-list defect joins the round**, `skills/flow/review-panel-fix-round.md`); an `undecided`
+**The fix round**, `skills/flow/review-panel.md`); an `undecided`
 line goes first to one triage agent, `Role: general`, `Key: triage-<n>`, its prompt the `failing:`
 line and `full output:` path, answering `defect` or `environment`. After a fix only what failed
 re-runs, then the list once. A full-suite fix's commit carries `--trailer "Flow-Key:

@@ -11,7 +11,7 @@ import (
 var rdPolicy = pjPolicy(dgpvPolicy, `"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
 // rdFixture is a session worktree whose project declares `## security paths` (security) or none, a
-// request brief, a panel diff touching api/auth/login.go and its groups file.
+// request brief and a panel diff touching api/auth/login.go.
 func rdFixture(t *testing.T, security bool) (wt string, args []string) {
 	t.Helper()
 	wt = t.TempDir()
@@ -24,7 +24,6 @@ func rdFixture(t *testing.T, security bool) (wt string, args []string) {
 		filepath.Join(wt, ".flow", "project.md"): project,
 		filepath.Join(d, "brief.md"):             "Request 7: cache the login lookup.\n",
 		filepath.Join(d, "final.diff"):           "diff --git a/api/auth/login.go b/api/auth/login.go\n+cache\n",
-		filepath.Join(d, "final.groups.md"):      "## api/auth\n\n- login.go +1 -0\n",
 	}
 	for p, body := range files {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -47,7 +46,7 @@ func rdPick(t *testing.T, wt, id string) string {
 }
 
 // TestReviewDecideWritesOnePickPerSlot: the decider is shown the catalog, the allowed pairs, the
-// request, the diff groups and the diff; each slot it picks gets a pick file the hook records as
+// request and the diff; each slot it picks gets a pick file the hook records as
 // `decider: slot <id>: <reason>`.
 func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 	t.Parallel()
@@ -69,7 +68,7 @@ func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 	}
 	in := stub.stdin(t)
 	for _, want := range []string{"- `panel-reviewer`: opus/flow-low, opus/flow-medium", "Request 7: cache the login lookup.",
-		"## api/auth", "+cache", "## Files matching `## security paths`\n\nnone"} {
+		"+cache", "## Files matching `## security paths`\n\nnone"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("digest lacks %q", want)
 		}
@@ -93,9 +92,9 @@ func TestReviewDecideSkip(t *testing.T) {
 	}
 }
 
-// TestReviewDecideRefusesAndFallsBack: an answer breaking a rule is asked again with the cause; a
-// second unusable answer falls back to primary, plus security on a path match, on panel-reviewer's
-// first base pair.
+// TestReviewDecideRefusesAndFallsBack: an answer breaking a rule is never asked again; it falls
+// back to primary, plus security on a path match, on panel-reviewer's first base pair, the pick
+// naming the cause.
 func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -119,8 +118,8 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 			if r.Rc != 0 {
 				t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 			}
-			if !strings.Contains(stub.stdin(t), c.cause) {
-				t.Errorf("the second ask does not name %q", c.cause)
+			if strings.Contains(stub.stdin(t), "unusable") {
+				t.Error("the decider was asked a second time")
 			}
 			for _, id := range c.fallback {
 				if got := rdPick(t, wt, id); !strings.HasPrefix(got, "opus low fallback slot "+id+": ") || !strings.Contains(got, c.cause) {
@@ -147,16 +146,16 @@ func TestReviewDecideKeepsASecuritySlot(t *testing.T) {
 	}
 }
 
-// TestReviewDecideUsage: a missing groups file or a wrong argument count is a usage error.
+// TestReviewDecideUsage: a missing diff or a wrong argument count is a usage error.
 func TestReviewDecideUsage(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixture(t, false)
-	if err := os.Remove(strings.TrimSuffix(args[3], ".diff") + ".groups.md"); err != nil {
+	if err := os.Remove(args[3]); err != nil {
 		t.Fatal(err)
 	}
 	stub := newPJStub(t, pjJSON(`{"panel":[]}`, ""))
 	if r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub)); r.Rc != 2 || stub.ran() {
-		t.Errorf("no groups file: rc=%d ran=%v", r.Rc, stub.ran())
+		t.Errorf("no diff: rc=%d ran=%v", r.Rc, stub.ran())
 	}
 	if r := runGuard("review-decide", args[:3], pjEnv(t, rdPolicy, stub)); r.Rc != 2 {
 		t.Errorf("three args: rc=%d", r.Rc)

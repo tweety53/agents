@@ -88,10 +88,9 @@ named here does not exist.
 | implement | `skills/flow/verify.md` | a fix run (**The fix loop**) | `skills/flow/implement.md` |
 | implement | `skills/flow/visual-verify.md` | `flow-guard check-visual-trigger` matches | `skills/flow/implement.md` |
 | review panel | `skills/flow/review-panel.md` | after `flow.implement` | `skills/flow/SKILL.md` |
-| review panel | `skills/flow/worker-brief.md` | read by every panel slot | `flow-guard build-slot-prompt` |
-| review panel | `skills/flow/review-panel-optional-slots.md` | a round dispatching `mutation` | `skills/flow/review-panel.md` |
-| review panel | `skills/flow/review-panel-fix-round.md` | a round recorded a Critical or Important | `skills/flow/review-panel.md` |
-| review panel | `skills/flow/designer-brief.md` | a fix needs an undrawn state or copy and the project has a design repo | `skills/flow/review-panel-fix-round.md` |
+| review panel | `skills/flow/reviewers.md` | read by every panel slot | its prompt (`skills/flow/review-panel.md`) |
+| review panel | `skills/flow/worker-brief.md` | read by every panel slot | `skills/flow/reviewers.md` |
+| review panel | `skills/flow/designer-brief.md` | a fix needs an undrawn state or copy and the project has a design repo | `skills/flow/review-panel.md` |
 | verify and handoff | `skills/flow/verify.md` | the panel closes clean | `skills/flow/SKILL.md` |
 | verify and handoff | `skills/flow-contracts/core.md` | always | `skills/flow/verify.md` |
 | verify and handoff | `skills/flow-contracts/workspace.md` | by section, the one each trigger names (before committing; a commit chain) | `skills/flow/verify.md` |
@@ -114,7 +113,6 @@ named here does not exist.
 | `/flow-interactive` | `skills/flow-contracts/workspace.md` | a request worktree | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4 | `skills/flow/visual-verify.md` | the diff touches `ui paths` | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 4b | `skills/flow/review-panel.md` | a review that is not skipped | `skills/flow-interactive/SKILL.md` |
-| `/flow-interactive`, step 4b | `skills/flow/review-panel-fix-round.md` | a round that raised a Critical or Important | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 5 | `skills/flow/sync-onto-base.md` | a rebase conflict | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, step 3a | `skills/flow/verify.md` | a fix of a red step 4 or a step 7 defect | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, stop | `skills/flow-self-review/SKILL.md` | the explicit stop | `skills/flow-interactive/SKILL.md` |

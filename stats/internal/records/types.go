@@ -761,9 +761,10 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // process only and so recording no run: their past runs stay in guard_runs, and the
 // guard-health view leaves them out at read time, as it does a helper.
 var RetiredGuards = []string{
-	"affected-specs", "await-detached", "await-rows", "capture-workers", "check-gated-verdicts",
-	"check-guard-calls", "check-open-requests", "compose-mockup-frames", "draft-departures",
-	"end-dispatch-row", "end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties",
+	"affected-specs", "await-detached", "await-rows", "build-slot-prompt", "capture-workers",
+	"check-gated-verdicts", "check-guard-calls", "check-open-requests", "check-panel-recorded",
+	"compose-mockup-frames", "diff-groups", "draft-departures", "end-dispatch-row",
+	"end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties", "merge-panel-findings",
 	"parallel-groups", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",
 	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
 	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",

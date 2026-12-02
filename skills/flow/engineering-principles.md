@@ -2,7 +2,7 @@
 
 The single source of truth for the engineering principles every flow implementation
 must satisfy. Implementer dispatches in `/flow` require this file as reading; the panel's principles reviewer checks
-the diff against it via [principles-reviewer-prompt.md](principles-reviewer-prompt.md).
+the diff against it via the `principles` lens of [reviewers.md](reviewers.md).
 
 **Do not restate this list anywhere else.** Skills, prompts, and rules reference this
 path — a second copy is itself a Single Source of Truth violation.

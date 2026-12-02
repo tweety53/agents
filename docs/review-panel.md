@@ -40,8 +40,7 @@ run per request. Only that request waits for its review; the others keep running
   combined diff, so a seam between two repositories is in one reviewer's view.
 - **No round limit.** Fix rounds repeat until the panel closes clean.
 
-Canonical: [`skills/flow/review-panel.md`](../skills/flow/review-panel.md) (dispatch),
-[`skills/flow/review-panel-fix-round.md`](../skills/flow/review-panel-fix-round.md) (fix rounds),
+Canonical: [`skills/flow/review-panel.md`](../skills/flow/review-panel.md) (dispatch and fix rounds),
+[`skills/flow/reviewers.md`](../skills/flow/reviewers.md) (what every reviewer reads and returns),
 [`skills/flow/fragments/review-catalog.md`](../skills/flow/fragments/review-catalog.md) (how reviewers are
-picked), [`skills/flow-interactive/SKILL.md`](../skills/flow-interactive/SKILL.md) (the per-request review) and each reviewer's own `skills/flow/<reviewer>-reviewer-prompt.md` (`mutation`'s brief is in
-the dispatch file).
+picked) and [`skills/flow-interactive/SKILL.md`](../skills/flow-interactive/SKILL.md) (the per-request review).

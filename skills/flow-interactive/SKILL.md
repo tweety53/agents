@@ -248,52 +248,44 @@ flow stage end   -command '/flow-interactive' -stage flow.verify -request <n> -o
 
 **4b. Review** (the coordinator, on `ready: request-<n> <sha>`). Only this request waits for its
 review; every other request keeps running. The panel works as `/flow`'s does
-(`skills/flow/review-panel.md` and `skills/flow/review-panel-fix-round.md`: the same reviewer
-prompts, roles and pairs, one fresh subagent per reviewer, the same recording, fix-round and
-re-run rules), save four differences: a decider call of its own picks the panel, `primary` plus at
-most one other reviewer; the decider may skip the review; `mutation` never runs per request; and
-the request's executor fixes the findings, in `<wt-n>`.
+(`skills/flow/review-panel.md`: the same reviewers, roles and pairs, one fresh subagent per
+reviewer, the same recording and re-run rules), save four differences: a decider call of its own
+picks the panel, `primary` plus at most one other reviewer; the decider may skip the review;
+`mutation` never runs per request; and the request's executor fixes the findings, in `<wt-n>`.
 
-1. The round is the number `flow record next-round -change <name>` prints. Write the diff and its
-   groups in `<wt-n>`, the merge base `git -C <wt-n> merge-base HEAD origin/<base>`:
+1. The round is the number `flow record next-round -change <name>` prints. Write the diff in
+   `<wt-n>`, the merge base `git -C <wt-n> merge-base HEAD origin/<base>`, and decide:
 
    ```bash
    flow-guard write-panel-diff final <wt-n> <wt-n> <merge-base>
-   flow-guard diff-groups <wt-n> <wt-n>/.superpowers/sdd/final-review.diff
    flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md <wt-n>/.superpowers/sdd/final-review.diff
    ```
 
    `review-decide` (its header, `stats/internal/guard/plans/reviewdecide.go`, is canonical) asks
-   the `decider` role's pair, the one `plan-check` runs on, with
-   `skills/flow-interactive/review-decide-prompt.md` and the catalog
-   `skills/flow/fragments/review-catalog.md`. `security` is picked for a security-related request
-   — a diff file matching `## security paths` is evidence the guard enforces, and the decider judges
-   the rest. It prints `panel-<round>-<id> <pair>` per reviewer, each pair saved as that dispatch's
-   `.pick`, or `review-decide: skip — <reason>`. A skip is recorded and releases the request:
+   the `decider` role's pair once, with `skills/flow-interactive/review-decide-prompt.md` and the
+   catalog `skills/flow/fragments/review-catalog.md`. `security` is picked for a security-related
+   request — a diff file matching `## security paths` is evidence the guard enforces. It prints
+   `panel-<round>-<id> <pair>` per reviewer, each pair saved as that dispatch's `.pick`, or
+   `review-decide: skip — <reason>`. A skip is recorded and releases the request:
 
    ```bash
    flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'
    ```
 
-2. Each printed reviewer is one fresh `panel-reviewer` subagent, launched under **At most three reviewers run
-   at once** (`skills/flow/review-panel.md`), its
-   brief built by `flow-guard build-slot-prompt` as **One dispatch per slot**
-   (`skills/flow/review-panel.md`) states — `<wt-n>` as the worktree, `-artifacts` the request's
-   brief, which stands in for a plan, `-global-constraints none`, `-panel` the printed ids — and its
-   Agent call shaped as that section states, on the printed pair.
-3. Read the round through `merge-panel-findings` and record every finding as **The findings merger**
-   and **Recording findings, and the record's format** (`skills/flow/review-panel.md`) state. A fixed
-   finding is marked by `flow record status` alone: a second `flow record finding` on its ref
-   rewrites `-note`, losing the defect.
+2. Each printed reviewer is one fresh `panel-reviewer` subagent, its prompt written and launched as
+   **A round** (`skills/flow/review-panel.md`) steps 2–3 state — `<wt-n>` as the worktree,
+   `ARTIFACTS` the request's brief, `PANEL` the printed ids — on the printed pair.
+3. Record its return lines as that section's step 5 states. A fixed finding is marked by `flow
+   record status` alone: a second `flow record finding` on its ref rewrites `-note`, losing the defect.
 4. No finding releases the request. A finding of any severity goes to the executor by SendMessage
    (**Reuse**) — "fix: <the findings, one block each>" — which fixes them in `<wt-n>` as its own
    commits, re-runs step 4 and reports `ready:` again. A round that raised a Critical or Important
-   then re-runs, as `/flow`'s **Panel re-runs** state, the raising reviewers on role `panel-rerun`
-   against `fix-round-<N>.diff` (`flow-guard write-panel-diff fix-round <N> <wt-n> <wt-n>
-   <fix-base>`), each on the pair `flow-guard pair-judge` picks, until a round raises none; a round
-   of Minors alone releases the request once fixed. Each re-run's round `<N>` is again the number
-   `flow record next-round` prints, never one more than the request's last: with several requests
-   in flight another may hold that number.
+   then re-runs, as **The fix round** (`skills/flow/review-panel.md`) states, the raising reviewers
+   on role `panel-rerun` against `fix-round-<N>.diff` (`flow-guard write-panel-diff fix-round <N>
+   <wt-n> <wt-n> <fix-base>`), each on the pair `flow-guard pair-judge` picks, until a round raises
+   none; a round of Minors alone releases the request once fixed. Each re-run's round `<N>` is again
+   the number `flow record next-round` prints: with several requests in flight another may hold the
+   next one.
 
 A decider or reviewer that cannot answer never blocks the request: `review-decide` falls back to
 `primary`, plus `security` on a path match, and a reviewer that fails twice is recorded

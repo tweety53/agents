@@ -38,7 +38,7 @@ the ledger render — and for its closing lines:
 **When `flow-guard` is missing on `PATH`**, stop with one message naming `setup.sh global`; never a
 hand substitute. This step never calls the project's `create` command. **After the panel closes,
 the parent edits no source outside the fix loop** (**The fix loop**); any other source change makes every slot's
-result stale (**Panel re-runs**, `skills/flow/review-panel-fix-round.md`).
+result stale (**Close**, `skills/flow/review-panel.md`).
 
 ### Inline verify
 
@@ -151,7 +151,7 @@ defect, never asked. The fixer at every site is a fresh one-shot (**Every fix is
 | Site | Evidence | Re-check |
 |---|---|---|
 | full-suite fix (`skills/flow/implement.md`) | the `VERDICT:` block's `failing:` lines and `full output:` paths | what failed, then the list once |
-| panel fix round (`skills/flow/review-panel-fix-round.md`) | each surviving finding's block, naming its slot's report | the delta re-run |
+| panel fix round (**The fix round**, `skills/flow/review-panel.md`) | each surviving finding's block, naming its slot's report | the delta re-run |
 | verify fix (steps below) | the stage's final `## Report`, or the operator's message | step 3, then step 4 |
 
 `<k>` is one more than the `fix-<k>.md` files in `<abs-worktree>/.superpowers/sdd/`. A fix run keeps
@@ -174,7 +174,7 @@ or Important finding of step 4 opens fix `<k+1>`.
    `git show --stat HEAD` for the groups done. Every `not-fixed:` line, and every item dismissed as
    covered by a decision, goes to the next fixer or is withdrawn with its reason in
    `visual-verification.md` before step 3; an `undrawn:` item is drawn first, never withdrawn (**An
-   undrawn state or copy is drawn first**, `skills/flow/review-panel-fix-round.md`).
+   undrawn state or copy is drawn first**, `skills/flow/review-panel.md`).
 3. **Re-run the failing check** under `flow.verify` (key `verify-fix-<k>` for lint/test). In-run:
    re-run the stage that reported the defect — when visual verify failed, re-run
    `skills/flow/visual-verify.md` directly (running the lint/test list first when code changed since
@@ -185,10 +185,9 @@ or Important finding of step 4 opens fix `<k+1>`.
    any stage-found defect. A scoped re-run with no fixable defect closes the check; a `-full` run is
    the operator's to ask for.
 4. **One reviewer** under `flow.review`: `flow-guard write-panel-diff late-fix <abs-worktree>
-   <worktree> <fix-start sha> […]` writes `late-fix.diff`, `flow-guard diff-groups <abs-worktree>
-   <abs-worktree>/.superpowers/sdd/late-fix.diff` groups it, and the `primary` slot reads it — role
+   <worktree> <fix-start sha> […]` writes `late-fix.diff`, and the `primary` slot reads it — role
    `panel-reviewer`, key `fix-<k>-review`, its pair from `flow-guard pair-judge panel-reviewer <digest-file>`,
-   rendered from `skills/flow/review-panel.md`'s placeholder table with the FIX-ROUND SCOPE paragraph.
+   its prompt as **A round** (`skills/flow/review-panel.md`) step 2 writes it, `DIFF` that file.
    A clean read ends `flow.review` `completed`. The fix's `verify` re-run always follows — a code
    commit no completed or skipped verify row covers is unfinished work.
 

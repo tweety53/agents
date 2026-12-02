@@ -22,23 +22,22 @@ import (
 // skills/flow-interactive/review-decide-prompt.md under FLOW_GUARD_REPO_ROOT followed by
 // skills/flow/fragments/review-catalog.md; its stdin is panel-reviewer's base pairs
 // (`## Allowed pairs`), the diff's files matching <session-worktree>/.flow/project.md's
-// `## security paths` (`none` when none does), the request brief, <diff minus .diff>.groups.md
-// (flow-guard diff-groups) and the diff, cut at the digest cap.
+// `## security paths` (`none` when none does), the request brief and the diff, cut at the digest
+// cap.
 //
 // The answer is `{"panel":[{"slots":[<id>],"pair":<pair>,"reason":…}, …],"reason":…}`. An empty
 // panel is a skip: nothing is written and stdout is `review-decide: skip — <reason>`. Otherwise the
 // panel holds `primary` and at most one other catalog slot, never `mutation`, each entry one slot on
 // one of panel-reviewer's base pairs, and `security` whenever a diff file matches `## security
-// paths`. An answer breaking a rule is asked once more with the cause; a second unusable answer, or
-// a call that fails, falls back to `primary` plus `security` on a path match, each on
-// panel-reviewer's first base pair.
+// paths`. The decider is asked once: an answer breaking a rule, or a call that fails, falls back to
+// `primary` plus `security` on a path match, each on panel-reviewer's first base pair.
 //
 // Each slot gets <session-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.pick, the line
 // `<model> <effort> <decider|fallback> slot <id>: <reason>`, which flow-guard hook
 // dispatch-tracker records as the dispatch's -pair-pick; stdout is `panel-<round>-<id>
 // <pair>` per slot.
 //
-// Exit 0 decided or skipped. Exit 2: usage (reason usage), an unreadable brief, diff or groups file
+// Exit 0 decided or skipped. Exit 2: usage (reason usage), an unreadable brief or diff
 // (input-unreadable), no pairs to read (policy-unreadable), no panel-reviewer base pair
 // (candidates-empty), or a pick that cannot be written (cannot-write-result).
 //
@@ -68,8 +67,8 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("usage", "round is not a number")
 	}
-	var in [3][]byte
-	for i, p := range []string{brief, diffFile, strings.TrimSuffix(diffFile, ".diff") + ".groups.md"} {
+	var in [2][]byte
+	for i, p := range []string{brief, diffFile} {
 		if in[i], err = os.ReadFile(p); err != nil {
 			return fail("input-unreadable", err.Error())
 		}
@@ -99,7 +98,7 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	digest := "## Allowed pairs\n\n- `" + core.BundleRole + "`: " + strings.Join(base[core.BundleRole], ", ") +
 		"\n\n## Files matching `## security paths`\n\n" + listed + "\n\n## The request\n\n" + string(in[0]) +
-		"\n\n## Diff groups\n\n" + string(in[2]) + "\n\n## Diff\n\n" + string(in[1])
+		"\n\n## Diff\n\n" + string(in[1])
 
 	var system string
 	for _, f := range []string{filepath.Join("flow-interactive", "review-decide-prompt.md"), filepath.Join("flow", "fragments", "review-catalog.md")} {
@@ -111,26 +110,18 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 		system += string(b) + "\n"
 	}
 	env.Dir = wt
-	var cause string
-	for ask := 0; ask < 2; ask++ {
-		d := digest
-		if cause != "" {
-			d = "## Your previous answer was unusable\n\n" + cause + "\n\n" + digest
-		}
-		if len(d) > pjDigestCap {
-			d = d[:pjDigestCap] + pjTruncated
-		}
-		var a *rdAnswer
-		a, cause = rdAsk(env, rows, system, d, base, matching)
-		if a != nil {
-			if len(a.Panel) == 0 {
-				fmt.Fprintf(stdout, "review-decide: skip — %s\n", strings.TrimSpace(a.Reason))
-				return 0
-			}
-			return rdWrite(env, wt, round, a.Panel, "decider", "", stdout, stderr)
-		}
+	if len(digest) > pjDigestCap {
+		digest = digest[:pjDigestCap] + pjTruncated
 	}
-	return rdWrite(env, wt, round, rdFallback(base, matching, cause), "fallback", cause, stdout, stderr)
+	a, cause := rdAsk(env, rows, system, digest, base, matching)
+	if a == nil {
+		return rdWrite(env, wt, round, rdFallback(base, matching, cause), "fallback", cause, stdout, stderr)
+	}
+	if len(a.Panel) == 0 {
+		fmt.Fprintf(stdout, "review-decide: skip — %s\n", strings.TrimSpace(a.Reason))
+		return 0
+	}
+	return rdWrite(env, wt, round, a.Panel, "decider", "", stdout, stderr)
 }
 
 // rdAsk runs the decider once; a nil answer comes with the cause it cannot be used.

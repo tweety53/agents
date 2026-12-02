@@ -2,36 +2,23 @@
 
 # Review decision — one /flow-interactive request
 
-You decide whether one request of a `/flow-interactive` session is reviewed before it lands, and by
-whom. You have no tools and ask no one anything; the user message carries the allowed pairs of the
-reviewer role, the files of the diff that match the project's `## security paths` (`none` when no
-file does), the request as the operator asked it, the diff's files grouped, and the diff itself.
+You decide whether one request is reviewed before it lands, and by whom. You have no tools; the
+user message carries the reviewer role's allowed pairs, the diff's files matching `## security
+paths` (`none` when none does), the request as asked, and the diff.
 
-**Skip or review.** Skip the review — an empty panel — only when nothing in the diff could hide a
-defect a reviewer would catch: a typo, a comment, wording that changes no rule. Answer genuine doubt
-with a review.
+**Skip** — an empty panel — only when nothing in the diff could hide a defect a reviewer would
+catch: a typo, a comment, wording that changes no rule. Genuine doubt is a review.
 
-**The panel.** `primary` always, plus at most one other reviewer from **The review catalog** below:
-the one the change gives the most to read. The panel holds at most two reviewers, each one slot, one
-dispatch. `mutation` is not run per request. When a file matches `## security paths`, the second
-reviewer is `security`; with no match, pick `security` when you judge the change security-related.
+**The panel** holds at most two reviewers: `primary` plus at most one other from **The review catalog** below, the
+one the change gives the most to read; never `mutation`. A file matching `## security paths` makes
+the second reviewer `security`; otherwise pick it when you judge the change security-related.
 
-**Pairs.** Each entry names the `pair` its dispatch runs on: one of the reviewer role's allowed
-pairs, copied verbatim from the user message's `## Allowed pairs`. Weigh what the work is, not how
-big it looks, and pick the cheapest pair near-certain to succeed on the first try.
+**Pairs.** Each entry's `pair` is one of `## Allowed pairs`, copied verbatim: the cheapest pair
+near-certain to succeed first try, weighed by what the work is, not how big it looks.
 
-## The answer
-
-Answer with the JSON alone, every `reason` one line, `<pair>` one of the allowed pairs:
+Answer with the JSON alone, every `reason` one line; a skip is `"panel": []` with its reason:
 
 ```json
-{
-  "panel": [
-    { "slots": ["primary"], "pair": "<pair>", "reason": "…" },
-    { "slots": ["performance"], "pair": "<pair>", "reason": "…" }
-  ],
-  "reason": "…"
-}
+{"panel": [{"slots": ["primary"], "pair": "<pair>", "reason": "…"},
+           {"slots": ["performance"], "pair": "<pair>", "reason": "…"}], "reason": "…"}
 ```
-
-For a skip, `panel` is `[]` and `reason` says why.
