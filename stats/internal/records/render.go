@@ -119,8 +119,7 @@ func lineageCell(f Finding) string {
 }
 
 // RenderPanel renders a change's findings, dispatches, and pass log as the
-// review panel record that `flow record render -kind panel` writes under
-// the worktree's untracked .superpowers/sdd/reviews/.
+// review panel record the self-review bundle carries.
 //
 // The layout is fixed by what those guards require, and each part of it
 // is load-bearing:
@@ -719,8 +718,7 @@ func RenderToolErrors(r Run) (string, bool) {
 // name nothing.
 var changeNameAllowed = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// RenderKind renders one kind, reporting whether there is a record to
-// write. THE TWO KINDS ANSWER THAT QUESTION DIFFERENTLY, and the
+// RenderKind renders one kind ("ledger" or "panel"), reporting whether there is a record. THE TWO KINDS ANSWER THAT QUESTION DIFFERENTLY, and the
 // asymmetry is the point rather than an oversight.
 //
 // A LEDGER WITH NO DISPATCH ROWS IS MISSING. A change nothing was
@@ -758,9 +756,8 @@ func RenderKind(kind string, run Run) (string, bool) {
 	}
 }
 
-// ValidChangeName reports whether change is a plain change name — the same
-// allowlist Destination enforces before a name builds a render path, and
-// the one every other path a change name flows into must apply before it
+// ValidChangeName reports whether change is a plain change name — the
+// allowlist every path a change name flows into must apply before it
 // builds one.
 func ValidChangeName(change string) bool {
 	return changeNameAllowed.MatchString(change)

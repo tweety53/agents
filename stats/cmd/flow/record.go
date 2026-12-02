@@ -1519,8 +1519,8 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 
 // runRecordFindings implements `flow record findings`: a read-only verb
 // that prints one change's findings as a JSON array, so a guard can query
-// the store directly instead of re-deriving the same facts by parsing the
-// Markdown `record render` writes for human readers.
+// the store directly instead of re-deriving the same facts by parsing a
+// rendered Markdown record.
 //
 // It marshals Run.Findings ALONE, never the whole Run -- a guard consuming
 // this verb needs ref/status/reproducer, not dispatch rows it has no use

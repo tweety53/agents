@@ -168,8 +168,8 @@ prompts** (`skills/flow-contracts/core.md`).
 
 The panel closes with zero open findings at any severity and no stale result — a slot is stale
 when it was due a re-run, or source changed after its last read; the `review Minors` commit and a
-fix of findings a slot did not raise leave it current. Render the record into the canonical
-worktree, a panel that raised nothing included:
+fix of findings a slot did not raise leave it current. End the stage, a panel that raised
+nothing included:
 
 ```bash
 flow stage end -command '/flow' -stage flow.review -outcome completed <name>
