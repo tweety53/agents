@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -56,7 +57,6 @@ type setupDie string
 type installer struct {
 	repo           string
 	stdout, stderr io.Writer
-	tty            bool   // true when stdout is an interactive terminal (enables color + Braille spinner)
 	skipped        int    // items that could not be linked; a skip is never a complete install
 	lintCommands   string // the project's ## lint commands while its standards render
 	fullRulesDir   string // display path for `Full rule:` pointers in the managed block (default ~/.claude/rules)
@@ -64,20 +64,10 @@ type installer struct {
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
 func (s *installer) info(format string, a ...any) {
-	msg := fmt.Sprintf(format, a...)
-	if s.tty {
-		fmt.Fprintf(s.stdout, "%s→%s %s%s%s\n", ansiCyan, ansiReset, ansiBold, msg, ansiReset)
-		return
-	}
-	fmt.Fprintf(s.stdout, "→ %s\n", msg)
+	fmt.Fprintf(s.stdout, "→ %s\n", fmt.Sprintf(format, a...))
 }
 func (s *installer) warn(format string, a ...any) {
-	msg := fmt.Sprintf(format, a...)
-	if s.tty {
-		fmt.Fprintf(s.stderr, "  %s⚠ %s%s\n", ansiYellow, msg, ansiReset)
-		return
-	}
-	fmt.Fprintf(s.stderr, "  ⚠ %s\n", msg)
+	fmt.Fprintf(s.stderr, "  ⚠ %s\n", fmt.Sprintf(format, a...))
 }
 func (s *installer) say(lines ...string) {
 	for _, l := range lines {
@@ -90,7 +80,6 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		repo:   getenv("FLOW_SETUP_REPO_ROOT"),
 		stdout: stdout,
 		stderr: stderr,
-		tty:    isTTYWriter(stdout, getenv),
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -307,24 +296,14 @@ func (s *installer) linkInto(src, dest, label string) {
 	if err := os.Symlink(src, dest); err != nil {
 		s.die("ln: %s: %v", dest, err)
 	}
-	if s.tty {
-		fmt.Fprintf(s.stdout, "  %s✓%s %ssymlinked%s %s\n", ansiGreen, ansiReset, ansiDim, ansiReset, label)
-	} else {
-		fmt.Fprintf(s.stdout, "  ✓ symlinked %s\n", label)
-	}
+	fmt.Fprintf(s.stdout, "  ✓ symlinked %s\n", label)
 }
 
 // finishBanner closes an install mode. A run that skipped an item is not a complete install and
 // must not look like one; the count is taken since the baseline so each mode reports its own skips.
 func (s *installer) finishBanner(label string, before int) {
 	if n := s.skipped - before; n > 0 {
-		if s.tty {
-			fmt.Fprintf(s.stdout, "%s⚠ %s setup completed with %d skipped%s — see the warnings above. Those items are NOT installed.\n", ansiYellow+ansiBold, label, n, ansiReset)
-		} else {
-			fmt.Fprintf(s.stdout, "⚠ %s setup completed with %d skipped — see the warnings above. Those items are NOT installed.\n", label, n)
-		}
-	} else if s.tty {
-		fmt.Fprintf(s.stdout, "%s✅ %s setup complete.%s\n", ansiGreen+ansiBold, label, ansiReset)
+		fmt.Fprintf(s.stdout, "⚠ %s setup completed with %d skipped — see the warnings above. Those items are NOT installed.\n", label, n)
 	} else {
 		fmt.Fprintf(s.stdout, "✅ %s setup complete.\n", label)
 	}
@@ -1167,69 +1146,6 @@ func (s *installer) installGlobal(home string, register bool) {
 	s.claudeCodeGlobalSummary(home)
 }
 
-// brailleFrames is the 8-dot Braille spinner (matches Antigravity's loader).
-var brailleFrames = []string{"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"}
-
-const (
-	ansiReset  = "\033[0m"
-	ansiBold   = "\033[1m"
-	ansiDim    = "\033[2m"
-	ansiGreen  = "\033[32m"
-	ansiYellow = "\033[33m"
-	ansiCyan   = "\033[36m"
-	ansiClear  = "\r\033[K"
-)
-
-func isTTYWriter(w io.Writer, getenv func(string) string) bool {
-	if getenv("NO_COLOR") != "" || getenv("TERM") == "dumb" {
-		return false
-	}
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
-
-// spin runs fn while animating the Braille loader on s.stdout when attached to a TTY.
-// When not a TTY, fn runs directly with no escape sequences emitted.
-func (s *installer) spin(label string, fn func()) {
-	if !s.tty {
-		fn()
-		return
-	}
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go runSpinner(s.stdout, label, 80*time.Millisecond, stop, done)
-	defer func() {
-		close(stop)
-		<-done
-	}()
-	fn()
-}
-
-func runSpinner(w io.Writer, label string, interval time.Duration, stop <-chan struct{}, done chan<- struct{}) {
-	defer close(done)
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	i := 0
-	render := func() {
-		fmt.Fprintf(w, "%s%s%s%s %s", ansiClear, ansiCyan, brailleFrames[i%len(brailleFrames)], ansiReset, label)
-		i++
-	}
-	render()
-	for {
-		select {
-		case <-stop:
-			fmt.Fprint(w, ansiClear)
-			return
-		case <-tick.C:
-			render()
-		}
-	}
-}
-
 // hookReg is one registration a check's snippet describes: a command entry under event, in a
 // group carrying matcher ("" for none), with timeout (0 for none).
 type hookReg struct {
@@ -1338,27 +1254,15 @@ func (s *installer) installHookBinary(dest string) {
 		return
 	}
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
-	var buildErr error
-	var buildOut bytes.Buffer
-	s.spin("Building "+filepath.Base(dest)+"...", func() {
-		cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, "./cmd/flow-guard-hook")
-		cmd.Dir = filepath.Join(s.repo, "stats")
-		cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
-		if s.tty {
-			cmd.Stdout, cmd.Stderr = &buildOut, &buildOut
-		} else {
-			cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
-		}
-		buildErr = cmd.Run()
-	})
-	if buildErr == nil {
+	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, "./cmd/flow-guard-hook")
+	cmd.Dir = filepath.Join(s.repo, "stats")
+	cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
+	cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
+	if cmd.Run() == nil {
 		if err := os.Rename(tmp, dest); err == nil {
 			s.info("Built %s", dest)
 			return
 		}
-	}
-	if s.tty && buildOut.Len() > 0 {
-		_, _ = s.stderr.Write(buildOut.Bytes())
 	}
 	_ = os.Remove(tmp)
 	s.warn("could not build %s from %s/stats — every hook registered on it lets its event through", dest, s.repo)
@@ -1420,23 +1324,9 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 // hasTimeout reports whether any object anywhere in v whose "command" names identifier carries
 // "timeout" equal to want.
 func hasTimeout(v any, identifier string, want float64) bool {
-	switch v := v.(type) {
-	case *jsonObject:
-		if cmd, ok := v.vals["command"]; ok && strings.Contains(fmt.Sprint(cmd), identifier) {
-			if n, ok := v.vals["timeout"].(json.Number); ok {
-				if f, err := n.Float64(); err == nil && f == want {
-					return true
-				}
-			}
-		}
-		for _, k := range v.keys {
-			if hasTimeout(v.vals[k], identifier, want) {
-				return true
-			}
-		}
-	case []any:
-		for _, e := range v {
-			if hasTimeout(e, identifier, want) {
+	for _, o := range commandObjects(v, identifier) {
+		if n, ok := o["timeout"].(json.Number); ok {
+			if f, err := n.Float64(); err == nil && f == want {
 				return true
 			}
 		}
@@ -1464,32 +1354,32 @@ func checkSettings(path string) error {
 
 // settingsRoot decodes settings.json, requiring an object whose "hooks" (an object of arrays) and
 // "permissions.allow" (an array) have the shapes a merge appends to.
-func settingsRoot(b []byte) (*jsonObject, error) {
+func settingsRoot(b []byte) (map[string]any, error) {
 	v, err := decodeJSON(b)
 	if err != nil {
 		return nil, fmt.Errorf("is not valid JSON (%v)", err)
 	}
-	root, ok := v.(*jsonObject)
+	root, ok := v.(map[string]any)
 	if !ok {
 		return nil, errors.New("is not a JSON object")
 	}
-	if h, ok := root.vals["hooks"]; ok {
-		hooks, ok := h.(*jsonObject)
+	if h, ok := root["hooks"]; ok {
+		hooks, ok := h.(map[string]any)
 		if !ok {
 			return nil, errors.New(`has a "hooks" that is not an object`)
 		}
-		for _, k := range hooks.keys {
-			if _, ok := hooks.vals[k].([]any); !ok {
+		for k, groups := range hooks {
+			if _, ok := groups.([]any); !ok {
 				return nil, fmt.Errorf(`has a "hooks.%s" that is not an array`, k)
 			}
 		}
 	}
-	if p, ok := root.vals["permissions"]; ok {
-		perms, ok := p.(*jsonObject)
+	if p, ok := root["permissions"]; ok {
+		perms, ok := p.(map[string]any)
 		if !ok {
 			return nil, errors.New(`has a "permissions" that is not an object`)
 		}
-		if a, ok := perms.vals["allow"]; ok {
+		if a, ok := perms["allow"]; ok {
 			if _, ok := a.([]any); !ok {
 				return nil, errors.New(`has a "permissions.allow" that is not an array`)
 			}
@@ -1501,10 +1391,11 @@ func settingsRoot(b []byte) (*jsonObject, error) {
 // registerHooks merges every registration of hookChecks into the settings file at path, printing
 // one line per registration. A hook entry counts as present when an object under its event names
 // the hook in its "command" (its timeout is set when the registration pins one it lacks); the
-// permission when permissions.allow holds it. Everything else in the file — every foreign key and
-// hook, and their order — is kept. Nothing changed: nothing written. A change: a timestamped copy
-// of the file first, then a temp file in the same directory, re-read and checked, renamed into
-// place. A symlinked settings.json is written through to its target.
+// permission when permissions.allow holds it. Everything else in the file — every foreign key,
+// hook and matcher, every array in its order, every number as written — is kept; object keys are
+// written sorted. Nothing changed: nothing written. A change: a timestamped copy of the file first,
+// then a temp file in the same directory, re-read and checked, renamed into place. A symlinked
+// settings.json is written through to its target.
 func registerHooks(path string, out io.Writer) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
@@ -1514,15 +1405,14 @@ func registerHooks(path string, out io.Writer) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("cannot read %s: %v — --register-hooks refuses to merge into it", path, err)
 	}
-	root := &jsonObject{vals: map[string]any{}}
+	root := map[string]any{}
 	if existed {
 		if root, err = settingsRoot(b); err != nil {
 			return fmt.Errorf("%s %v — --register-hooks refuses to rewrite it. Fix the file and re-run; it was not modified", path, err)
 		}
 	}
 	fmt.Fprintf(out, "→ Registering hooks in %s\n", path)
-	changed := mergeRegistrations(root, out)
-	if !changed {
+	if !mergeRegistrations(root, out) {
 		return nil
 	}
 	mode := os.FileMode(0o644)
@@ -1538,16 +1428,23 @@ func registerHooks(path string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "  ✓ previous copy kept at %s\n", backup)
 	}
-	var enc bytes.Buffer
-	encodeJSON(&enc, root, "")
-	enc.WriteString("\n")
-	check, err := settingsRoot(enc.Bytes())
+	enc, err := encodeJSON(root)
+	if err != nil {
+		return fmt.Errorf("encode %s: %v — not modified", path, err)
+	}
+	check, err := settingsRoot(enc)
 	if err != nil || mergeRegistrations(check, io.Discard) {
 		return fmt.Errorf("the merged %s did not read back as written (%v) — not modified", path, err)
 	}
+	return writeAtomic(path, enc, mode)
+}
+
+// writeAtomic writes b to a temp file beside path and renames it into place, so a reader never
+// sees a half-written file.
+func writeAtomic(path string, b []byte, mode os.FileMode) error {
 	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".%s.tmp.%d", filepath.Base(path), os.Getpid()))
 	defer os.Remove(tmp)
-	if err := os.WriteFile(tmp, enc.Bytes(), mode); err != nil {
+	if err := os.WriteFile(tmp, b, mode); err != nil {
 		return fmt.Errorf("cannot write %s: %v — %s not modified", tmp, err, path)
 	}
 	if err := os.Chmod(tmp, mode); err != nil {
@@ -1561,50 +1458,41 @@ func registerHooks(path string, out io.Writer) error {
 
 // mergeRegistrations applies every registration to root, reporting each, and says whether any
 // changed it.
-func mergeRegistrations(root *jsonObject, out io.Writer) bool {
+func mergeRegistrations(root map[string]any, out io.Writer) bool {
 	changed := removeDeletedHooks(root, out)
 	for _, c := range hookChecks {
 		if c.permission != "" {
-			perms := root.object("permissions")
-			allow, _ := perms.vals["allow"].([]any)
-			present := false
-			for _, a := range allow {
-				if a == c.permission {
-					present = true
-				}
-			}
-			if present {
+			perms := object(root, "permissions")
+			allow, _ := perms["allow"].([]any)
+			if slices.Contains(allow, any(c.permission)) {
 				fmt.Fprintf(out, "  – permissions.allow %s already present\n", c.permission)
 				continue
 			}
-			perms.set("allow", append(allow, c.permission))
+			perms["allow"] = append(allow, c.permission)
 			fmt.Fprintf(out, "  ✓ added permissions.allow %s\n", c.permission)
 			changed = true
 			continue
 		}
 		for _, r := range c.regs {
-			hooks := root.object("hooks")
-			groups, _ := hooks.vals[r.event].([]any)
+			hooks := object(root, "hooks")
+			groups, _ := hooks[r.event].([]any)
 			found := commandObjects(groups, c.identifier)
 			switch {
 			case len(found) == 0:
-				entry := &jsonObject{}
-				entry.set("type", "command")
-				entry.set("command", hookCommand(c.identifier))
+				entry := map[string]any{"type": "command", "command": hookCommand(c.identifier)}
 				if r.timeout > 0 {
-					entry.set("timeout", json.Number(strconv.Itoa(r.timeout)))
+					entry["timeout"] = json.Number(strconv.Itoa(r.timeout))
 				}
-				group := &jsonObject{}
+				group := map[string]any{"hooks": []any{entry}}
 				if r.matcher != "" {
-					group.set("matcher", r.matcher)
+					group["matcher"] = r.matcher
 				}
-				group.set("hooks", []any{entry})
-				hooks.set(r.event, append(groups, group))
+				hooks[r.event] = append(groups, group)
 				fmt.Fprintf(out, "  ✓ added %s hook %s\n", r.event, c.identifier)
 				changed = true
 			case r.timeout > 0 && !hasTimeout(groups, c.identifier, float64(r.timeout)):
 				for _, o := range found {
-					o.set("timeout", json.Number(strconv.Itoa(r.timeout)))
+					o["timeout"] = json.Number(strconv.Itoa(r.timeout))
 				}
 				fmt.Fprintf(out, "  ✓ set \"timeout\": %d on %s hook %s\n", r.timeout, r.event, c.identifier)
 				changed = true
@@ -1617,27 +1505,24 @@ func mergeRegistrations(root *jsonObject, out io.Writer) bool {
 }
 
 // removeDeletedHooks drops every hook entry naming a removedHooks name, then any group left with no
-// entry and any event left with no group, reporting each removal; it says whether any was made.
-func removeDeletedHooks(root *jsonObject, out io.Writer) bool {
-	hooks, ok := root.vals["hooks"].(*jsonObject)
+// entry and any event left with no group, reporting each removal in event order; it says whether
+// any was made.
+func removeDeletedHooks(root map[string]any, out io.Writer) bool {
+	hooks, ok := root["hooks"].(map[string]any)
 	if !ok {
 		return false
 	}
 	changed := false
-	for _, event := range slices.Clone(hooks.keys) {
-		groups, isList := hooks.vals[event].([]any)
+	for _, event := range slices.Sorted(maps.Keys(hooks)) {
+		groups, isList := hooks[event].([]any)
 		if !isList {
 			continue
 		}
 		kept := []any{}
 		for _, g := range groups {
-			group, ok := g.(*jsonObject)
-			if !ok {
-				kept = append(kept, g)
-				continue
-			}
-			entries, isList := group.vals["hooks"].([]any)
-			if !isList {
+			group, ok := g.(map[string]any)
+			entries, isList := group["hooks"].([]any)
+			if !ok || !isList {
 				kept = append(kept, g)
 				continue
 			}
@@ -1651,16 +1536,15 @@ func removeDeletedHooks(root *jsonObject, out io.Writer) bool {
 				left = append(left, e)
 			}
 			if len(left) > 0 || len(entries) == 0 {
-				group.set("hooks", left)
+				group["hooks"] = left
 				kept = append(kept, group)
 			}
 		}
 		if len(kept) == 0 && len(groups) > 0 {
-			hooks.keys = slices.DeleteFunc(hooks.keys, func(k string) bool { return k == event })
-			delete(hooks.vals, event)
+			delete(hooks, event)
 			continue
 		}
-		hooks.vals[event] = kept
+		hooks[event] = kept
 	}
 	return changed
 }
@@ -1670,11 +1554,8 @@ var deletedHookCommand = regexp.MustCompile(`flow-guard-hook"? hook ([a-z0-9-]+)
 
 // deletedHookName is the removedHooks name entry's command runs, "" for any other entry.
 func deletedHookName(entry any) string {
-	o, ok := entry.(*jsonObject)
-	if !ok {
-		return ""
-	}
-	cmd, _ := o.vals["command"].(string)
+	o, _ := entry.(map[string]any)
+	cmd, _ := o["command"].(string)
 	if m := deletedHookCommand.FindStringSubmatch(cmd); m != nil && slices.Contains(removedHooks, m[1]) {
 		return m[1]
 	}
@@ -1682,15 +1563,15 @@ func deletedHookName(entry any) string {
 }
 
 // commandObjects lists every object under v whose "command" names identifier.
-func commandObjects(v any, identifier string) []*jsonObject {
-	var out []*jsonObject
+func commandObjects(v any, identifier string) []map[string]any {
+	var out []map[string]any
 	switch v := v.(type) {
-	case *jsonObject:
-		if cmd, ok := v.vals["command"].(string); ok && strings.Contains(cmd, identifier) {
+	case map[string]any:
+		if cmd, ok := v["command"].(string); ok && strings.Contains(cmd, identifier) {
 			out = append(out, v)
 		}
-		for _, k := range v.keys {
-			out = append(out, commandObjects(v.vals[k], identifier)...)
+		for _, e := range v {
+			out = append(out, commandObjects(e, identifier)...)
 		}
 	case []any:
 		for _, e := range v {
@@ -1700,39 +1581,22 @@ func commandObjects(v any, identifier string) []*jsonObject {
 	return out
 }
 
-// --- order-keeping JSON: settings.json is the user's file, so a merge keeps its key order and
-// writes every number exactly as it was read ---
-
-type jsonObject struct {
-	keys []string
-	vals map[string]any
-}
-
-func (o *jsonObject) set(k string, v any) {
-	if o.vals == nil {
-		o.vals = map[string]any{}
-	}
-	if _, ok := o.vals[k]; !ok {
-		o.keys = append(o.keys, k)
-	}
-	o.vals[k] = v
-}
-
-// object returns the object at key k, adding an empty one when absent.
-func (o *jsonObject) object(k string) *jsonObject {
-	if v, ok := o.vals[k].(*jsonObject); ok {
+// object returns the object at key k of o, adding an empty one when absent.
+func object(o map[string]any, k string) map[string]any {
+	if v, ok := o[k].(map[string]any); ok {
 		return v
 	}
-	v := &jsonObject{vals: map[string]any{}}
-	o.set(k, v)
+	v := map[string]any{}
+	o[k] = v
 	return v
 }
 
+// decodeJSON decodes b keeping every number as written (json.Number), refusing trailing data.
 func decodeJSON(b []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
-	v, err := decodeValue(d)
-	if err != nil {
+	var v any
+	if err := d.Decode(&v); err != nil {
 		return nil, err
 	}
 	if _, err := d.Token(); err != io.EOF {
@@ -1741,94 +1605,15 @@ func decodeJSON(b []byte) (any, error) {
 	return v, nil
 }
 
-func decodeValue(d *json.Decoder) (any, error) {
-	t, err := d.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch t {
-	case json.Delim('{'):
-		o := &jsonObject{vals: map[string]any{}}
-		for d.More() {
-			kt, err := d.Token()
-			if err != nil {
-				return nil, err
-			}
-			v, err := decodeValue(d)
-			if err != nil {
-				return nil, err
-			}
-			o.set(kt.(string), v)
-		}
-		_, err := d.Token()
-		return o, err
-	case json.Delim('['):
-		a := []any{}
-		for d.More() {
-			v, err := decodeValue(d)
-			if err != nil {
-				return nil, err
-			}
-			a = append(a, v)
-		}
-		_, err := d.Token()
-		return a, err
-	}
-	return t, nil
-}
-
-// encodeJSON writes v indented by two spaces, as Claude Code writes settings.json.
-func encodeJSON(w *bytes.Buffer, v any, indent string) {
-	inner := indent + "  "
-	switch v := v.(type) {
-	case *jsonObject:
-		if len(v.keys) == 0 {
-			w.WriteString("{}")
-			return
-		}
-		w.WriteString("{\n")
-		for i, k := range v.keys {
-			w.WriteString(inner)
-			encodeString(w, k)
-			w.WriteString(": ")
-			encodeJSON(w, v.vals[k], inner)
-			if i < len(v.keys)-1 {
-				w.WriteString(",")
-			}
-			w.WriteString("\n")
-		}
-		w.WriteString(indent + "}")
-	case []any:
-		if len(v) == 0 {
-			w.WriteString("[]")
-			return
-		}
-		w.WriteString("[\n")
-		for i, e := range v {
-			w.WriteString(inner)
-			encodeJSON(w, e, inner)
-			if i < len(v)-1 {
-				w.WriteString(",")
-			}
-			w.WriteString("\n")
-		}
-		w.WriteString(indent + "]")
-	case string:
-		encodeString(w, v)
-	case json.Number:
-		w.WriteString(v.String())
-	case bool:
-		w.WriteString(strconv.FormatBool(v))
-	case nil:
-		w.WriteString("null")
-	}
-}
-
-func encodeString(w *bytes.Buffer, s string) {
-	e := json.NewEncoder(w)
-	e.SetEscapeHTML(false)
-	_ = e.Encode(s)
-	w.Truncate(w.Len() - 1) // Encode's newline
+// encodeJSON writes v indented by two spaces, as Claude Code writes settings.json, with no HTML
+// escaping and a closing newline.
+func encodeJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(v)
+	return buf.Bytes(), err
 }
 
 // --- Antigravity hooks.json ---
@@ -1899,10 +1684,13 @@ func antigravityFlowHooks() map[string]any {
 var removedAntigravityHooks = []string{"flow-enforce-agent-baseline", "flow-enforce-loop-dispatch",
 	"flow-active-change", "flow-session-activity", "flow-skill-load"}
 
+// mergeAntigravityHooksJSON rewrites the flow-* keys of hooks.json at path, dropping the deleted
+// ones, and keeps every other key with its value as written; the write is atomic.
 func mergeAntigravityHooksJSON(path string) error {
 	root := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
-		if err := json.Unmarshal(b, &root); err != nil || root == nil {
+		v, err := decodeJSON(b)
+		if root, _ = v.(map[string]any); err != nil || root == nil {
 			return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
 		}
 	} else if err != nil && !os.IsNotExist(err) {
@@ -1914,20 +1702,9 @@ func mergeAntigravityHooksJSON(path string) error {
 	for k, v := range antigravityFlowHooks() {
 		root[k] = v
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(root); err != nil {
+	b, err := encodeJSON(root)
+	if err != nil {
 		return fmt.Errorf("encode %s: %v", path, err)
 	}
-	tmp := fmt.Sprintf("%s.swap.%d", path, os.Getpid())
-	defer os.Remove(tmp)
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("write %s: %v", path, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename %s: %v", path, err)
-	}
-	return nil
+	return writeAtomic(path, b, 0o644)
 }

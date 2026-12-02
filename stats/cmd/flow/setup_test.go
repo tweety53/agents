@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // registrationCount is how many lines registerHooks prints per run besides its heading: one per
@@ -119,11 +121,132 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 			t.Errorf("lost %s:\n%s", want, s)
 		}
 	}
-	if strings.Index(s, `"model"`) > strings.Index(s, `"env"`) || strings.Index(s, `"hooks"`) > strings.Index(s, `"zlast"`) {
-		t.Errorf("key order not kept:\n%s", s)
-	}
 	if strings.Count(s, "block-unsafe-commands") != 1 {
 		t.Errorf("the present block-unsafe hook was registered twice:\n%s", s)
+	}
+}
+
+// withoutFlowHooks is settings b with the permissions hookChecks allow and every hook entry whose
+// command runs flow-guard-hook removed, then every group and event that leaves empty — what is
+// left is the part no flow install owns.
+func withoutFlowHooks(t *testing.T, b []byte) any {
+	t.Helper()
+	v, err := decodeJSON(b)
+	if err != nil {
+		t.Fatalf("decode: %v\n%s", err, b)
+	}
+	root := v.(map[string]any)
+	if perms, ok := root["permissions"].(map[string]any); ok {
+		var allow []any
+		for _, a := range perms["allow"].([]any) {
+			if !slices.ContainsFunc(hookChecks, func(c hookCheck) bool { return c.permission != "" && a == c.permission }) {
+				allow = append(allow, a)
+			}
+		}
+		perms["allow"] = allow
+	}
+	hooks, _ := root["hooks"].(map[string]any)
+	for event, gs := range hooks {
+		var groups []any
+		for _, g := range gs.([]any) {
+			group, ok := g.(map[string]any)
+			entries, isList := group["hooks"].([]any)
+			if !ok || !isList {
+				groups = append(groups, g)
+				continue
+			}
+			var left []any
+			for _, e := range entries {
+				if cmd, _ := e.(map[string]any)["command"].(string); !strings.Contains(cmd, "flow-guard-hook") {
+					left = append(left, e)
+				}
+			}
+			if len(left) > 0 {
+				group["hooks"] = left
+				groups = append(groups, group)
+			}
+		}
+		if len(groups) == 0 {
+			delete(hooks, event)
+		} else {
+			hooks[event] = groups
+		}
+	}
+	return root
+}
+
+// TestRegisterHooksLeavesOtherToolsSettingsIntact: a settings.json carrying other tools' hooks
+// (on the events and matchers flow registers on too), plugins, a status line, odd numbers and
+// HTML-ish strings comes out of the merge with everything but its flow-guard-hook entries
+// unchanged — every key, value, matcher and array order — and a deleted flow hook gone.
+func TestRegisterHooksLeavesOtherToolsSettingsIntact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	in := `{
+  "zz": {"n": 12345678901234567890, "f": 1e-7, "s": "<a & b>"},
+  "statusLine": {"type": "command", "command": "~/.claude/statusline.sh"},
+  "enabledPlugins": {"cavemem@cavemem": true, "superpowers@claude-plugins-official": true},
+  "permissions": {"allow": ["Bash(ls *)", "Read"], "defaultMode": "acceptEdits"},
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "cavemem hook pre-agent"}]},
+      {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook enforce-agent-baseline || true"}, {"type": "command", "command": "other-plugin check", "timeout": 7}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "b.sh"}, {"type": "command", "command": "a.sh"}]}
+    ],
+    "SubagentStop": [{"hooks": [{"type": "command", "command": "cavemem hook subagent-stop"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "afplay ~/.claude/hooks/choo.mp3"}]}, {"matcher": "", "hooks": []}],
+    "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "cavemem hook session-start"}]}]
+  }
+}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRegister(t, path); err != nil {
+		t.Fatal(err)
+	}
+	assertAllRegistered(t, path)
+	got, _ := os.ReadFile(path)
+	if want, have := withoutFlowHooks(t, []byte(in)), withoutFlowHooks(t, got); !reflect.DeepEqual(want, have) {
+		w, _ := json.MarshalIndent(want, "", "  ")
+		h, _ := json.MarshalIndent(have, "", "  ")
+		t.Fatalf("the merge changed what other tools own:\nwant %s\ngot  %s", w, h)
+	}
+	for _, lit := range []string{"12345678901234567890", "1e-7", `"<a & b>"`} {
+		if !strings.Contains(string(got), lit) {
+			t.Errorf("%s not written as read:\n%s", lit, got)
+		}
+	}
+	if strings.Contains(string(got), "enforce-agent-baseline") {
+		t.Errorf("the deleted flow hook is still registered:\n%s", got)
+	}
+}
+
+// TestAntigravityMergeKeepsOtherHooks: the hooks.json merge rewrites only the flow-* keys — a
+// deleted one dropped — and keeps every other tool's key with its value, numbers as written.
+func TestAntigravityMergeKeepsOtherHooks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	other := `{"PreInvocation": [{"type": "command", "command": "echo <hi>", "timeout": 12345678901234567890}]}`
+	in := `{"my-custom-hook": ` + other + `, "flow-skill-load": {"PostToolUse": []}}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeAntigravityHooksJSON(path); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	got, err := decodeJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := decodeJSON([]byte(other))
+	root := got.(map[string]any)
+	if !reflect.DeepEqual(root["my-custom-hook"], want) {
+		t.Errorf("my-custom-hook changed:\n%s", b)
+	}
+	if _, ok := root["flow-skill-load"]; ok {
+		t.Errorf("deleted flow-skill-load kept:\n%s", b)
+	}
+	if _, ok := root["flow-dispatch-tracker"]; !ok {
+		t.Errorf("flow-dispatch-tracker not registered:\n%s", b)
 	}
 }
 
@@ -302,40 +425,6 @@ func TestHookChecksMatchTheirSnippets(t *testing.T) {
 				t.Errorf("%s: snippet and reg disagree on timeout %d", c.label, r.timeout)
 			}
 		}
-	}
-}
-
-func TestRunSpinnerAnimatesBrailleAndClearsLine(t *testing.T) {
-	var buf bytes.Buffer
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go runSpinner(&buf, "Building hook", 5*time.Millisecond, stop, done)
-	time.Sleep(25 * time.Millisecond)
-	close(stop)
-	<-done
-
-	out := buf.String()
-	if !strings.Contains(out, brailleFrames[0]) {
-		t.Fatalf("spinner output missing initial Braille frame: %q", out)
-	}
-	if !strings.Contains(out, "Building hook") {
-		t.Fatalf("spinner output missing label: %q", out)
-	}
-	if !strings.HasSuffix(out, ansiClear) {
-		t.Fatalf("spinner output did not clear line on stop: %q", out)
-	}
-}
-
-func TestInstallerSpinNoOpWhenNotTTY(t *testing.T) {
-	var buf bytes.Buffer
-	s := &installer{stdout: &buf, tty: false}
-	ran := false
-	s.spin("Building hook", func() { ran = true })
-	if !ran {
-		t.Fatal("spin did not invoke fn")
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("non-TTY spin wrote unexpected output: %q", buf.String())
 	}
 }
 
