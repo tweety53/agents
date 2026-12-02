@@ -163,11 +163,11 @@ type SelfReviewFindingRow struct {
 // period, optionally restricted to one project, newest first.
 func (s *Store) SelfReviewFindingsInPeriod(ctx context.Context, period Period, project *string) ([]SelfReviewFindingRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT project_key, id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
-		FROM self_review_findings
-		WHERE recorded_at >= $1 AND recorded_at < $2
-		  AND ($3::text IS NULL OR project_key = $3)
-		ORDER BY recorded_at DESC, id DESC
+		SELECT f.project_key, f.id, f.change, f.angle, f.note, f.disposition, COALESCE(f.ref, ''), f.blast_radius, COALESCE(f.severity, ''), COALESCE(f.detail, ''), COALESCE(f.review_status, ''), f.recorded_at, `+srfEnrichedCols+`
+		FROM self_review_findings f
+		WHERE f.recorded_at >= $1 AND f.recorded_at < $2
+		  AND ($3::text IS NULL OR f.project_key = $3)
+		ORDER BY f.recorded_at DESC, f.id DESC
 	`, period.From, period.To, project)
 	if err != nil {
 		return nil, fmt.Errorf("store: self-review findings in period: %w", err)
@@ -177,7 +177,7 @@ func (s *Store) SelfReviewFindingsInPeriod(ctx context.Context, period Period, p
 	out := []SelfReviewFindingRow{}
 	for rows.Next() {
 		var r SelfReviewFindingRow
-		if err := rows.Scan(&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt); err != nil {
+		if err := rows.Scan(append([]any{&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt}, srfEnrichedDest(&r.SelfReviewFinding)...)...); err != nil {
 			return nil, fmt.Errorf("store: self-review findings in period: scan: %w", err)
 		}
 		out = append(out, r)

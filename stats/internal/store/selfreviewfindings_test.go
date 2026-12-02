@@ -505,7 +505,7 @@ func TestSimilarSelfReviewFindings(t *testing.T) {
 }
 
 // TestEnrichedSelfReviewFinding: an enriched finding (kind, impact, evidence, root cause, proposal,
-// files) is filed as a suggestion to review and reads back whole by id and on the page, its
+// files) is filed as a suggestion to review and reads back whole by id, on the page and in the period list, its
 // recurrence counting the project's earlier findings naming one of its files; a minor one, one
 // missing a field, or one titled past 80 characters is invalid.
 func TestEnrichedSelfReviewFinding(t *testing.T) {
@@ -531,6 +531,10 @@ func TestEnrichedSelfReviewFinding(t *testing.T) {
 	page, err := st.SelfReviewFindingsPage(ctx, store.Period{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, nil, "to-review", "to-review", 10, 0)
 	if err != nil || len(page.Rows) != 2 || page.Rows[0].Note != "second" || page.Rows[0].Recurrence != 1 || page.Rows[1].Recurrence != 0 || page.Rows[0].Kind != "cut" {
 		t.Fatalf("page = %+v, err %v; want both rows, newest first with recurrence 1 then 0", page.Rows, err)
+	}
+	period, err := st.SelfReviewFindingsInPeriod(ctx, store.Period{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}, &projectKey)
+	if err != nil || len(period) != 2 || period[0].Kind != "cut" || period[0].Proposal != "delete it (S)" || !slices.Equal(period[0].Files, []string{"b.go", "a.go"}) || period[0].Recurrence != 1 {
+		t.Fatalf("in period = %+v, err %v; want the enriched fields and recurrence 1 on the newest", period, err)
 	}
 	minor := enriched("minor", "c.go")
 	minor.Severity = "minor"
