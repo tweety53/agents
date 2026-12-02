@@ -1,54 +1,30 @@
 # The designer
 
-Loaded by the session that dispatches a `designer` — the parent, when a planner return leaves
-`## Undrawn` non-empty and the project declares a design repository (**UI and mockups**,
-`skills/flow/plan.md`), or a visual pass's **Departure sign-off** (`skills/flow/visual-verify.md`).
-Never by a planner.
+Dispatched by the parent (never a planner) when `## Undrawn` is non-empty and `.flow/project.md`
+declares `design repo` (`<clone path> <remote>`), or for **Departure sign-off**
+(`skills/flow/visual-verify.md`). Verify `git -C <clone> remote get-url origin` matches `<remote>`
+first; on mismatch, fall back to asking the operator.
 
-**The design repository** is the `design repo` row of `.flow/project.md`'s
-`## visual verification` table,
-`<clone path> <remote>`, read from the change's worktree; a relative `<clone path>` resolves
-against its root. Before the dispatch `git -C <clone> remote get-url origin` must equal `<remote>`;
-a mismatch is reported and the items go to the operator as with no design repository.
+Dispatch one `designer` (`Role: designer`, key `designer-<k>`, pair from `flow-guard pair-judge
+designer <digest>`, baseline pointer, `## Undrawn` verbatim, `<clone> <remote>`, cited frames, and
+any operator adjustment verbatim):
 
-**One `designer` dispatch draws every `## Undrawn` item**, in the same turn as the planner return
-that left them, unasked. Key `designer-<k>`, `<k>` counting from 1 per change, on the pair the pair
-judge picks for it (**Model and effort**, `skills/flow-contracts/model-policy.md`, the prompt saved
-as `pair-judge/designer-<k>.md` first), on a `flow-*` agent type, since it writes. Its prompt
-carries the two agent-baseline sentences, the report-tersely line, `Role: designer`, the
-`## Undrawn` list verbatim, the `<clone> <remote>`, the frames already cited, and on an adjustment
-the operator's words verbatim. The designer:
+1. Work in `<design clone>-worktrees/<change name>` on branch `<change name>` (create from default
+   branch if absent, else reuse).
+2. Read and follow the design repo's own instructions, style guide, and tokens verbatim.
+3. Run its stack on its own port (or a plain static server), kept running until approval.
+4. Draw every item in the repo's frame format on the right page, collect all drawn/changed frames on
+   one review page named after the change, render and inspect each frame, fix check errors, and
+   verify `#<frame id>` anchors.
+5. Commit, tag `<change name>-designer-<k>`, push branch and tag (`render-frames` resolves tags
+   only), and report the review page URL with `#<frame id>` anchors, frame ids/paths, any invented
+   copy, tag, and commit sha.
 
-1. works in `<design clone>-worktrees/<change name>` on branch `<change name>` — created from the
-   clone's default branch when absent, reused as it stands when present;
-2. reads that repository's own instructions first — `CLAUDE.md`, `AGENTS.md`, README, style guide,
-   tokens — and follows them exactly, inventing no style they do not state;
-3. runs that repository's own stack where its instructions name one, on a port of its own, never a
-   server the operator runs; otherwise it serves the worktree with a plain static server, kept
-   running until the operator approves;
-4. draws each item as frames in that repository's own frame format and on the page its
-   instructions say such a frame belongs to, each with the description its sibling frames carry,
-   its copy in their voice (the simplest plausible copy where they give none, listed in its report
-   — it never asks), and collects every drawn or changed frame on one review page named after the
-   change; it renders and reads each frame, fixes what the instructions' own checks flag, and
-   checks every `#<frame id>` anchor resolves;
-5. commits, tags the commit `<change name>-designer-<k>` and pushes the branch and the tag —
-   `flow-guard render-frames` resolves a frame at a tag only — and reports the review page's URL
-   once with a `#<frame id>` anchor per drawn or changed frame (the only URL in the report), each
-   frame id and path, the copy it wrote without a rule, the tag and the commit sha.
+Append the report to `<sdd>/planner/draft.md`'s `## Answers`; the next planner cites frames as
+`<mockups root>/<tag>/<frame id>.png`.
 
-The parent appends the report to `<sdd>/planner/draft.md`'s `## Answers`; the next planner replaces
-each `## Undrawn` item with its frame, cited as `<mockups root>/<tag>/<frame id>.png`.
-
-**The designer review** runs after every return that drew or changed frames, before the
-convergence confirm is asked. The parent prints the review page's anchored URLs in full — no other
-URL, no PNG, no Artifact copy — then asks through **AskUserQuestion**: **Continue with the
-planning** *(recommended)* or the operator's own words on what to change. Words are one more
-`designer` dispatch on the same worktree carrying them verbatim, and the review runs again on its
-return. **Continue** stops the designer's server and lands the design branch. Under
-`## decisions: recommended` the review is not asked and the frames stand.
-
-**Landing the design branch is the approval's own step, unasked.** From the designer's worktree
-the parent pushes `HEAD:<default branch>` of the clone as a fast-forward (rebasing onto a fresher
-`origin/<default branch>` when refused), then `git -C <design clone> pull --ff-only`; branch and
-tags stay pushed. An unapproved branch is never landed.
+**Designer review** (skipped under `## decisions: recommended`): print the anchored review URLs and
+ask **Continue with the planning** *(recommended)* vs operator change requests (which dispatch
+another `designer` on the same worktree). On **Continue**, stop the designer's server and fast-forward
+`HEAD:<default branch>` (rebasing onto `origin/<default branch>` if needed) and `git -C <design clone>
+pull --ff-only`. Never land an unapproved branch.

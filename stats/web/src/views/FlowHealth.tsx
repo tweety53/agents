@@ -61,7 +61,6 @@ const total = (rows: GuardHealthRow[]) => rows.reduce((s, r) => s + r.totalMs, 0
 /** What each guard does, and whether the operator approved it as useful. Edited by hand: a guard missing here shows neither. */
 const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "render-frames": { does: "Renders the design repo's tagged frames a plan cites into the project's mockups folder", approved: true },
-  "end-dispatch-row": { does: "Closes a stopping subagent's dispatch row with its outcome and commit", approved: true },
   "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
@@ -77,15 +76,13 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Checks", guards: ["check-visual-trigger"] },
-  { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
-  { title: "Verify and test tooling", guards: ["run-verify-list", "test-two-streams", "visual-verdict"] },
+  { title: "Verify and test tooling", guards: ["run-verify-list", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames"] },
   { title: "Workspace and git", guards: ["kickoff-worktree", "resolve-base-branch", "project-get", "stop-worktree-processes"] },
   { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",
-  "Dispatch bookkeeping": "close and open the rows a dispatch leaves in the store",
   "Verify and test tooling": "run, scope and prove the project's tests and captures",
   "Mockups and frames": "render and compare the design frames a plan cites",
   "Workspace and git": "worktrees, bases and the main checkout",

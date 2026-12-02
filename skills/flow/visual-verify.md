@@ -1,92 +1,61 @@
 # Visual verification
 
 Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visual-trigger` matches
-the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not record
-`visual.verify: skipped`. Cross-repo diffs also match via `flow-guard check-visual-trigger --repo
-<repo-name> <canonical-worktree>`.
+`.flow/project.md`'s `ui paths` and `decision.json` does not record `visual.verify: skipped`
+(cross-repo: `flow-guard check-visual-trigger --repo <repo-name> <canonical-worktree>`).
 
 ## Loop
 
-1. **Render tagged design frames.** When `design repo` is declared, run
+1. **Render tagged design frames.** If `design repo` is declared, run
    `flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md` (passing
-   `design.md` only when present) so cited frames exist under `mockups`.
-2. **Ensure the app stack is serving the worktree's build.** Probe the app URL; if nothing answers,
-   start the stack from `start` when declared, else `## run`, and record that this stage started it.
-   Never reuse a stale build (check `fingerprint` when declared).
-3. **Capture and pair.** Run the `## visual verification` `capture` command, `<spec>` replaced by
-   the spec, in the worktree (the `regression checkout`'s worktree on the change's branch when
-   declared, never its main checkout). List every PNG it wrote under `screenshots`
-   (for a spec, only under `<spec basename>-snapshots/`) and pair each with the frame under
-   `mockups` whose stem is the screenshot's stem less a trailing `-darwin`, `-linux` or
-   `-win32`, else less one further `-<project>` segment. A screenshot no frame matches is
-   unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
-   The capture runs in its own process group under a 10-minute timeout (kill the group on timeout). A
-   non-zero exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
-   the stage as a defect.
-4. **Inspect each screenshot beside its frame** — an independent check: the stage dispatches one
-   fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
-   verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
-   (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
-   the two baseline sentences, the report-tersely line, the `Role:` and `Key:` lines, every
-   screenshot path with its paired frame path, the worktree, merge base, app URL, `<changeRoot>`
-   and this checklist. It reads each screenshot beside its frame (and any unpaired one) with
-   vision, changes nothing, and replies with each view's verdict and every defect as `screen |
-   defect | expected vs actual`:
-   - **Visual fidelity:** layout, alignment, proportions, colors, typography, spacing, borders,
-     radii, shadows, icons, literal copy (typos included), and requested states (empty, populated,
-     interactive).
-   - **No frame value without a model:** every displayed value comes from real data, never hardcoded.
-   - **Missing data is a defect:** an element absent because fixture data lacks it is fixed by adding the data.
-   - **Decisions and Undrawn:** check departures against `design.md`'s `## Decisions` (declared
-     decisions stand) and `## Undrawn` (undrawn states or copy are drawn first via
-     `skills/flow/designer-brief.md`, never invented).
-   - **Motions:** for any animation, transition or gesture added, changed or removed, verify start,
-     intermediate and settled states — no empty/flash frame, chrome and content change together.
-   - **Wire-contract check:** when matched `ui paths` draw nothing (DTOs, converters, filters),
-     verify the live API response shape and acceptance behaviour against `proposal.md` and `design.md`.
-   - **Frozen verified frames:** a fix round must not regress a clean view; inspect consumers of any
-     shared component or style changed.
-   - **Task-only captures:** temporary captures taken only to verify a task are deleted and
-     committed before landing.
-5. **Fix concrete defects and re-verify.** From the verifier's reply, list every defect as `screen | defect | expected vs actual`
-   in `<changeRoot>/visual-verification.md`, beside each view's verdict and every accepted departure
-   or withdrawn item with its reason — the record the fix loop and the self-review bundle read.
-   Route defects to a fixer (**The fix loop**, `skills/flow/verify.md`). Fix shared-source defects
-   (styles, tokens, shared components, seed data) at their source, never by per-screen patches.
-   Re-capture affected screens and re-verify with a fresh verifier (step 4, the next `<k>`) until
-   clean; no fixed round cap.
-6. **Commit baselines and record verdict.** First commit any updated baselines to `regression
-   checkout` (when declared; never auto-push to its main checkout) or the change branch with
-   `--trailer "Flow-Key: flow.visual-verify"`. Then run `flow-guard visual-verdict <worktree> pass`
-   at the resulting `HEAD` when every view is clean and every expected view captured (the step-3
-   list is non-empty and, when `mockups` is declared, every capture is paired), or `flow-guard
-   visual-verdict <worktree> fail <screen>...` when defects remain; after a `fail`, only a new
-   commit lets the next verdict replace it.
-7. **Stop the stack this stage started.** Stop any stack step 2 started; leave an operator-started
-   stack alone.
+   `design.md` only if present).
+2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, start via `start`
+   (else `## run`) and note that this stage started it. Never reuse a stale build (check
+   `fingerprint` if declared).
+3. **Capture and pair.** Run `## visual verification`'s `capture` command in the worktree (or the
+   `regression checkout`'s worktree on the change branch, never its main checkout; 10-minute timeout,
+   kill process group on timeout). List PNGs written under `screenshots` (`<spec>-snapshots/` for a
+   spec) and pair each with the `mockups` frame whose stem matches after stripping `-darwin`/`-linux`/`-win32`
+   (or one further `-<project>` segment). Non-zero exit, timeout, or empty output stops as a defect.
+4. **Inspect with `visual-verifier`.** Dispatch one fresh subagent (`Role: visual-verifier`, key
+   `visual-verify-<k>`, pair from `flow-guard pair-judge visual-verifier <digest>`, baseline
+   pointer, screenshot/frame pairs, worktree, merge base, app URL, `<changeRoot>`, and this
+   checklist). Read-only; returns per-view verdict and defects as `screen | defect | expected vs actual`:
+   - **Fidelity:** layout, alignment, proportions, colors, typography, spacing, borders, radii,
+     shadows, icons, literal copy (typos included), and requested states.
+   - **Real data:** no hardcoded frame values; missing fixture data is a defect.
+   - **Decisions & Undrawn:** declared `## Decisions` stand; undrawn states/copy go to `designer`
+     (`skills/flow/designer-brief.md`).
+   - **Motions:** verify start, intermediate, and settled states (no empty/flash frame).
+   - **Wire contract:** when matched `ui paths` draw nothing (DTOs/converters/filters), verify live
+     API response shape and behaviour.
+   - **No regressions:** inspect consumers of any changed shared component/style.
+   - **Task-only captures:** delete and commit before landing.
+5. **Fix and re-verify.** Record verdicts, defects (`screen | defect | expected vs actual`),
+   accepted departures, and withdrawals in `<changeRoot>/visual-verification.md`. Route defects to
+   `skills/flow/verify.md`'s fix loop (fix shared styles/tokens/seed data at the source). Re-capture
+   and re-verify with a fresh verifier until clean.
+6. **Commit baselines and record verdict.** Commit updated baselines to `regression checkout`
+   (never auto-push its main checkout) or the change branch with `--trailer "Flow-Key: flow.visual-verify"`.
+   Run `flow-guard visual-verdict <worktree> pass` when all views are clean and paired, else
+   `flow-guard visual-verdict <worktree> fail <screen>...` (replacing a `fail` requires a new commit).
+7. **Stop any stack step 2 started** (leave operator-started stacks alone).
 
 ## During `flow.implement`
 
-- Verify views against their mockups in the task that draws them. When a task's `**Files:**` touch
-  `ui paths`, run the step-3 capture for its spec and inspect the screenshots beside their frames before
-  closing the task.
-- A capture must be taken in the state it names: perform every interaction producing that state
-  first, assert it, and keep the pointer clear of hover targets.
-- `flow-guard run-verify-list`'s `test` list ends with the `## visual verification` `verify` row
-  when the diff touches `ui paths` and `visual.verify` is not `skipped`.
+- Tasks touching `ui paths` run step-3 capture for their spec and inspect against mockups before
+  closing (perform state interactions first, assert state, keep pointer off hover targets).
+- `run-verify-list` appends `## visual verification`'s `verify` row to `test` when `ui paths`
+  changed and `visual.verify` is not `skipped`.
 
-## A request's visual list
+## A request's visual list (`/flow-interactive`)
 
-Binds step 4 of **One request** (`skills/flow-interactive/SKILL.md`), whose `run-verify-list
-<worktree> visual` run loads this section when the request's diff touches `ui paths`. The executor
-dispatches no verifier: it reads the frames itself under the **Loop**'s step-4 checklist. A failure
-that is the request's intended look is recaptured with `capture` and committed before landing.
-Where `regression checkout` is declared, add its worktree on the change's branch first; never fall
-back to its main checkout.
+Executor runs `run-verify-list <worktree> visual` and inspects frames itself under step 4's
+checklist (no verifier subagent). Intended look changes are recaptured and committed before landing.
+If `regression checkout` is declared, use its worktree on the change branch, never its main checkout.
 
 ## Departure sign-off
 
-When `design repo` is declared and a mockup departure appears intentional or the frame looks stale,
-dispatch `designer` (`skills/flow/designer-brief.md`) to rule `accept`, `defect`, or `stale` (and
-redraw stale frames at a new tag). Accepted departures stand and are listed in the handoff;
-`defect` and `stale` rulings go to the fixer.
+With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md`) when a departure looks
+intentional or a frame looks stale to rule `accept`, `defect`, or `stale` (redrawing stale frames at
+a new tag). Accepted departures stand and appear in the handoff; `defect`/`stale` go to the fixer.

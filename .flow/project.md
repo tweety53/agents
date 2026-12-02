@@ -1,49 +1,32 @@
 # flow project configuration — agents
 
-Read by globally installed flow skills.
-
 ## apps
-
-This repository is mostly the source of the flow skills, commands, and rules, installed
-elsewhere by `setup.sh` — that half has no port and no URL. It also holds `stats/`, a
-PostgreSQL-backed Go service (`flowd`) with an embedded React SPA, plus a thin `flow` CLI. Both
-halves live in the one repo and are covered below.
 
 | App | Repo root | Kind | URL | Notes |
 |-----|-----------|------|-----|-------|
-| flow sources | `/Users/tweety53/Projects/agents` | Bash + Python + Go + Markdown | — | The skills/commands/rules half. Verification is the guard scripts below plus a sandboxed `setup.sh` run. |
-| flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd`, loopback-only. Backed by a dedicated `flow-postgres` container on host port 5433, independent of any other Postgres stack on this machine. Also the one application `## apps` names that a fix run's reload rule (`skills/flow/verify.md`) never reloads — the same protection, not a separate one. |
-
-**This repository is Go, with one bash file.** The Claude Code hooks are Go too, `flow-guard hook <name>`. The guards ported into `flow-guard` — among them `resolve-base-branch`, `check-visual-trigger`, `visual-verdict`, and `check-foreign-staged` — are Go (`stats/internal/guard/`), every one called as `flow-guard <name>`, the binary `setup.sh global` builds from the main checkout into `~/.local/bin`, so a guard edit is in force once it lands and the reinstall runs; `setup.sh` is the only bash file and stays bash.
-
-**Every new guard, and any new logic added to an existing guard, is written in Go in `flow-guard`** — `stats/internal/guard/[<package>/]<name>.go`, in the subpackage of its family (`hook`, `gitops`, `plans`, `visual`, `integrate`) or in `guard` itself, registered in `core.Registry` (read as `guard.Registry`), tested beside it, called as `flow-guard <name>`; there is no per-guard script. A new `check-*` guard lands with its Go test, `<name, - replaced by _>_test.go` beside it, in the same change.
+| flow sources | `/Users/tweety53/Projects/agents` | Go + Markdown | — | Skills, rules, agents, `setup.sh`. |
+| flow stats daemon | `/Users/tweety53/Projects/agents/stats` | Go + React/Vite | `http://127.0.0.1:4173` | `flowd` (loopback-only) + `flow-postgres` on port 5433. Never stopped or reloaded by agents. |
 
 ### artifact tree
 
-The pipeline's artifact tree is `spectre/`.
+`spectre/`
 
 ## run
 
-To exercise the installer without touching the real home directory:
+Installer dry-run:
 
 ```bash
 SANDBOX="$(mktemp -d)"
 HOME="$SANDBOX" ./setup.sh global
 ```
 
-**The stats daemon.** Bring up the dedicated Postgres stack, then build and run `flowd`:
+Stats daemon (manual foreground only — no automated stage runs these):
 
 ```bash
-cd stats && docker compose up -d          # flow-postgres on host port 5433
-cd stats && make build                    # builds the SPA, then both binaries into bin/
+cd stats && docker compose up -d
+cd stats && make build
 cd stats && ./bin/flowd
 ```
-
-`flowd` binds `127.0.0.1:4173` (override with `FLOWD_PORT`) and refuses to start on any other
-interface or on an unparsable `FLOWD_PORT` rather than defaulting silently. Running it this way is
-for manual, foreground verification only — for a daemon that survives logout and restarts on
-failure, see `stats/README.md`'s "Running the daemon at login" section and its launchd agent.
-**No skill loads that agent**; loading it is an operator step, deliberately. **No automated stage runs these three commands either.**
 
 ## test
 
@@ -54,51 +37,7 @@ cd stats && make -s web-dist && cd web && npm test
 claude plugin test mods/flow-task-list
 ```
 
-The four suites run at once, so each Go suite runs on a third of the cores, rounded up —
-`GOMAXPROCS` bounds the go command's build parallelism, its default `-p`, and each test binary's
-threads and `-parallel` — beside the SPA's two worker threads (`stats/web/vite.config.ts`), so no
-suite starves another.
-
-**This list is the smoke set — the default run.** Both Go lines run under `-short`, and two kinds
-of test run in it:
-
-- **every light test.** A test is heavy when its cost is 1 s or more — its own `Elapsed` plus that
-  of every descendant that paused for `t.Parallel()`, under the line's own flags less `-short` on an
-  idle machine. A heavy test opens with `smoke.Heavy(t)` (`stats/internal/smoke`), which skips it
-  in a `-short` run; a new test carries no mark and runs.
-- **the core set.** A core test carries `// smoke: core — <the capability it proves>` as the last
-  line of the comment directly above its `func` and never calls `smoke.Heavy`;
-  `git grep -n '^// smoke: core' -- stats ':!stats/internal/smoke'` lists the set with its reasons,
-  and the static test of `stats/internal/smoke` fails a test carrying both the tag and the call.
-
-**A core test is gathered by one rubric.** Keep a heavy test only when it is the cheapest
-success-path proof — through the registered command, the CLI's `run` or a real script — of
-something every run executes, of a gate whose failure is silent, or of an operation that rewrites
-or destroys; when no lighter test covers that path and `## lint` does not already run that guard
-over the real tree; and when no other core test already runs it for real.
-
-**The full suite is `flow-guard run-verify-list -full <worktree> test`**, the same list
-with `FLOW_VERIFY_FULL=1` exported, under which `smoke.Heavy` skips nothing and both Go lines also
-run `-race`. It runs only when the operator asks for it,
-never unasked as part of a `/flow` run.
-
-**`/flow-interactive` scopes these commands by hand**, and `smoke.Heavy` follows
-the scope: a command naming tests with `-run` runs every test it names whatever else it carries,
-and one scoped to a whole package drops `-short`.
-
-`stats/internal/web/dist/` is gitignored and `stats/internal/web/embed.go`'s `//go:embed all:dist`
-refuses to compile without it, so `make -s web-dist` (`stats/Makefile`) opens every line here and in
-`## lint` that compiles `internal/web` or needs `stats/web/node_modules`: it runs `make web-build`,
-`npm ci && npm run build` in `stats/web`, only when the build is absent.
-
-The `flow-task-list` line runs the mod's tests on the harness's own runner: `claude plugin test <dir>` runs every `*.test.ts` and `*.test.tsx` under `<dir>` in an environment like the one the mod's hooks run in and supplies the `claude-code/testing` module they import, which nothing else in this repository resolves.
-
-The first Go line is `go test` over `stats/internal/guard/` and its subpackages — every guard's tests, a new one
-picked up with no edit here; the tests that exec a guard build `flow-guard` from these sources once per package run
-into a temp directory, never the installed one. Each package's `TestMain` (`guardtest.Main`) fails the run when it leaves the
-repository's `git status` changed — a test or reproducer writing into the checkout. The second Go line excludes
-`internal/guard` and its subpackages, which the first runs, so each package runs once per verify. A new `check-*` guard lands with its Go test in the same change — plans declare it and
-review panels look for it.
+Default run is the smoke set (`-short`): every light test (<1 s) plus `// smoke: core` tests; heavy tests call `smoke.Heavy(t)` (`stats/internal/smoke`). Full suite runs under `FLOW_VERIFY_FULL=1` (`-race`, no skips) only when asked.
 
 ## lint
 
@@ -111,57 +50,11 @@ cd stats && make -s web-dist && go vet ./...
 cd stats && make -s web-dist && cd web && npx tsc -b
 ```
 
-**`stats/` has an auto-fix command**: `cd stats && gofmt
--w .` reformats Go source before the `gofmt -l .` check above is run, per the Lint Fix Priority
-rule's "run the auto-fix command first" step. There is no equivalent for the SPA — `web/package.json`
-carries no lint or format script, only `tsc -b`'s type check, so a TypeScript violation is fixed by
-hand.
-
-**Every command in the list is currently expected to exit 0.**
-
-**Every line is `# concurrent`:** `gofmt -l` only reads and `make -s web-dist` builds under a lock in the git dir — so the three run at
-once. `cd stats && gofmt -w .` is never added here as a `# concurrent` line.
+Auto-fix (Go only): `cd stats && gofmt -w .`.
 
 ## stop
 
-**This key declares no command, and that is the answer rather than an omission.** `/flow`'s
-no `/flow` step runs this key before removing a worktree; there is
-nothing here for a stack start or restart to run.
-
-**What is protected is the dev workspace's service and its storage, and only those:**
-
-| Protected — never stopped, dropped or removed by any agent action | Why |
-|---|---|
-| `flowd` on `127.0.0.1:4173` | the store every `flow` call in every project writes through |
-| the `flow-postgres` container on host port 5433 | the **service**, shared by every workspace |
-| the default `flow` database inside it | the dev workspace's own storage |
-
-Not `docker compose down`, not `launchctl unload`, not a `kill` on the daemon's pid, and not to make
-a later step succeed. Stopping any of them mid-run fails every later `flow` write of that run with
-exit 1 and takes the store away from every other session on this machine.
-
-**The one sanctioned restart is the one a landing runs.** After a landing that moved `stats/`,
-run 2's main-checkout refresh (`flow-guard integrate-change cleanup`) runs `make -C <main>/stats
-restart` — after the push, from the landed code, at the end of the run that landed it — so the live
-flowd and the installed `flow` CLI never keep the build the landing replaced.
-
-**Nothing worktree-local exists to stop.** No `/flow` step starts a daemon in a worktree.
-
-Stopping the dev stack is an **operator** action, deliberately. The commands live where the operator
-starts it: `## run` above, and `stats/README.md`'s "Running the daemon at login" section for the
-launchd agent.
-
-## review panel citation check
-
-```bash
-```
-
-## scripts
-
-Every new script in this repository is written in Go: its logic goes in the `flow-guard` binary
-(`stats/internal/guard/[<package>/]<name>.go`, registered in `guard.Registry`, with its cases in a Go test
-beside it), called as `flow-guard <name>`. `setup.sh` stays bash, and the patches landed changes carried
-are readable only in history.
+No command. Never stop or drop `flowd` (`127.0.0.1:4173`), `flow-postgres` (port `5433`), or the `flow` database. The only sanctioned restart is `make -C <main>/stats restart` after landing a `stats/` change.
 
 ## standards
 

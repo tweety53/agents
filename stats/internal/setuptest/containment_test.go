@@ -146,7 +146,7 @@ func TestGlobalInstallPopulatesSkillDirs(t *testing.T) {
 	// repository at ~/.claude/rules/global.md.
 	claudeMD := filepath.Join(home, ".claude/CLAUDE.md")
 	g.assertContains("the block carries the global rules' commit-scope rule", claudeMD,
-		"A commit's scope names the module or area it moved")
+		"Commit scope names the module moved")
 	g.assertNotContains("the block names no per-rule full text", claudeMD, "Full rule: `~/.claude/rules/")
 	global := filepath.Join(home, ".claude/rules/global.md")
 	g.assertExists("the global rules' full text is installed", global)
