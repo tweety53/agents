@@ -93,6 +93,12 @@ func TestMakeBuild(t *testing.T) {
 		if !regexp.MustCompile(`FLOW_SETUP_REPO_ROOT=\$\(abspath \.\.\) \$\(LIVE_CLI\) setup guard-binary`).MatchString(strings.Join(body, "\n")) {
 			t.Error("`restart:`'s recipe does not reinstall flow-guard (`$(LIVE_CLI) setup guard-binary`), so the guard on PATH goes stale")
 		}
+		// It runs last: a skipped slot exits 1, and a stop before the daemon restart would leave the
+		// new CLI beside the old flowd -- the split KAN-284 warns about.
+		recipe := strings.Join(body, "\n")
+		if g, d := strings.Index(recipe, "setup guard-binary"), strings.Index(recipe, "nohup ./$(LIVE_BIN)"); g < d {
+			t.Error("`restart:` installs flow-guard before it restarts flowd; a failed install would leave the CLI and daemon split")
+		}
 	})
 
 	// KAN-987: web-dist builds the SPA only when internal/web/dist/index.html

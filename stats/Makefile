@@ -194,11 +194,6 @@ restart: build
 	@mkdir -p $(dir $(LIVE_CLI))
 	go build -o $(LIVE_CLI) ./cmd/flow
 	@echo "restart: installed the flow CLI to $(LIVE_CLI)"
-	# The `flow-guard` on PATH is a build of this checkout too
-	# (installGuardBinary, cmd/flow/setup.go), so it is rebuilt here by the
-	# same builder `setup.sh global` uses -- a file in its place that is not
-	# a flow-guard build is skipped, never overwritten.
-	FLOW_SETUP_REPO_ROOT=$(abspath ..) $(LIVE_CLI) setup guard-binary
 	@touch "$(LIVE_MARKER)"; \
 	trap 'rm -f "$(LIVE_MARKER)"; exit 130' INT TERM; \
 	pid="$$(lsof -ti tcp:$(LIVE_PORT) -sTCP:LISTEN 2>/dev/null | head -1)"; \
@@ -229,3 +224,10 @@ restart: build
 	echo "restart: flowd did not answer on :$(LIVE_PORT) within 60s -- see $(LIVE_LOG)" >&2; \
 	rm -f "$(LIVE_MARKER)"; \
 	exit 1
+	# The `flow-guard` on PATH is a build of this checkout too
+	# (installGuardBinary, cmd/flow/setup.go), so it is rebuilt here by the
+	# same builder `setup.sh global` uses -- a file in its place that is not
+	# a flow-guard build is skipped, never overwritten, and exits 1.
+	# Last, after flowd is back: a failure here never leaves the CLI and
+	# daemon split.
+	FLOW_SETUP_REPO_ROOT=$(abspath ..) $(LIVE_CLI) setup guard-binary
