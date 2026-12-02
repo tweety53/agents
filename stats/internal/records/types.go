@@ -780,8 +780,10 @@ type HeadlessCall struct {
 var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 
 // RetiredGuards names guards that no longer exist as flow-guard commands -- removed, or run in
-// process only and so recording no run: their past runs stay in guard_runs, and the
-// guard-health view leaves them out at read time, as it does a helper.
+// process only and so recording no run: 0128_drop_retired_guard_runs.sql moved their past runs to
+// archive_guard_runs, and the guard-health view leaves them out at read time, as it does a helper,
+// so a run recorded after that migration stays hidden too. A name added here is also added to a new
+// migration's literal list (TestMigration0128ArchivesRetiredGuardRuns).
 var RetiredGuards = []string{
 	"affected-specs", "await-detached", "await-rows", "build-slot-prompt", "capture-workers",
 	"check-finish-preflight", "check-fix-revert", "check-unfinished-work", "refresh-main-checkout", "remove-change-worktrees", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
@@ -790,6 +792,8 @@ var RetiredGuards = []string{
 	"parallel-groups", "pipeline-fix", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",
 	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
 	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
+	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
+	"plan-triage",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
