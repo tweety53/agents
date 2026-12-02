@@ -13,28 +13,19 @@ import (
 // PolicyFile names the roles and their prose; the pairs are flowd's.
 const PolicyFile = modelpolicy.File
 
-// mpOperatorMarker is the line an opt-in dispatch of role carries.
-func mpOperatorMarker(role string) string { return "Operator pair: " + role }
-
-// PolicyRow is one admission rule of a role: Pairs admitted when Marker is
-// "" or a whole prompt line, and -- Grant set -- the dispatch's change holds
-// an operator grant for the role.
+// PolicyRow is a role's base pairs, the ones pair-judge picks from.
 type PolicyRow struct {
-	Pairs  []string
-	Marker string
-	Grant  bool
+	Pairs []string
 }
 
-// policyWire is one role of `flow policy get`.
+// policyWire is one role of `flow policy get`; its opt-in pairs are no guard's to read.
 type policyWire struct {
-	Base  []string `json:"base"`
-	Optin []string `json:"optin"`
+	Base []string `json:"base"`
 }
 
 // PolicyTable reads every role's pairs through `flow policy get` -- flowd's
 // store, or the CLI's last-good cache when flowd is down (decision
-// policy-cache) -- as rows: the base row first (unmarked), then the opt-in row (marker `Operator pair: <role>`, needing a
-// grant). No answer at all is an error naming flowd and the cache.
+// policy-cache) -- as one row per role, its base pairs. No answer at all is an error naming flowd and the cache.
 func PolicyTable(env Env) (map[string][]PolicyRow, error) {
 	out, errb, rc := Flow(env, false, "policy", "get")
 	var wire map[string]policyWire
@@ -43,11 +34,7 @@ func PolicyTable(env Env) (map[string][]PolicyRow, error) {
 	}
 	rows := map[string][]PolicyRow{}
 	for role, w := range wire {
-		rs := []PolicyRow{{Pairs: w.Base}}
-		if len(w.Optin) > 0 {
-			rs = append(rs, PolicyRow{Pairs: w.Optin, Marker: mpOperatorMarker(role), Grant: true})
-		}
-		rows[role] = rs
+		rows[role] = []PolicyRow{{Pairs: w.Base}}
 	}
 	return rows, nil
 }

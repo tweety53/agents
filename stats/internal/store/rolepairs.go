@@ -10,9 +10,9 @@ import (
 )
 
 // RolePolicy is one role's pairs (kan-1103, decision pairs-in-db): Base is
-// always admitted; Optin only on an `Operator pair: <role>` line plus a live
-// grant (decision optin-grant). Each list
-// keeps the order it was written in -- Base[0] is the role's default.
+// always admitted; Optin only on the operator's say-so for a dispatch, which
+// no guard checks. Each list keeps the order it was written in -- Base[0] is
+// the role's default.
 type RolePolicy struct {
 	Base  []string `json:"base"`
 	Optin []string `json:"optin"`
