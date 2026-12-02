@@ -71,9 +71,8 @@ from the first round decided after it lands; a closed round is never re-decided.
    finishes. The hooks record each dispatch's row; `-agent-id` is never typed. A spawn type the
    harness lacks runs on the closest `flow-<effort>` type, never `general-purpose`, recorded with
    `flow record pass`. No slot runs on anything that forks its own agent.
-   **Pass 1 runs beside the test list** (**The parent runs the test list**,
-   `skills/flow/implement.md`), save that a list carrying its visual tail runs first and
-   `mutation` launches once the list returns. A live check's before figures
+   **Pass 1 starts on a green branch** (**The parent runs the lint and test lists**,
+   `skills/flow/implement.md`). A live check's before figures
    (`skills/flow/verify.md`, **Live check**) are measured at the merge base before launch, into
    `<abs-worktree>/.superpowers/sdd/live-before.md`.
 4. **Bracket.** `git -C <worktree> status --porcelain` before launch and before any report is read

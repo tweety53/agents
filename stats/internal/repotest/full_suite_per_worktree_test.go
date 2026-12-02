@@ -13,7 +13,8 @@ func TestFullSuiteRunsPerWorktree(t *testing.T) {
 	t.Parallel()
 	s := strings.Join(strings.Fields(section(t, "skills/flow/implement.md", "4. Execute (SDD + TDD)")), " ")
 	for _, want := range []string{
-		"**The parent runs the test list — never an implementer.**",
+		"**The parent runs the lint and test lists — never an implementer — before the panel.**",
+		"run-verify-list <worktree> lint",
 		"for each worktree in this run's resolved set",
 		"flow-guard run-verify-list <worktree> test",
 	} {

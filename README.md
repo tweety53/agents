@@ -75,8 +75,8 @@ flowchart TD
     tri["Triage problems<br/>fix · contest · ask you"]:::agent
     appr{{"Approve the design"}}:::you
     build["3 · Build<br/>TDD in a worktree"]:::agent
-    panel["4 · Review panel"]:::agent
-    lint["5 · Lint + tests"]:::guard
+    lint["4 · Lint + tests"]:::guard
+    panel["5 · Review panel"]:::agent
     trig{"UI files changed?"}:::guard
     vv["6 · Visual verify"]:::agent
     diff{{"7 · Human code review & test<br/>if needed"}}:::you
@@ -88,7 +88,7 @@ flowchart TD
     pc -- problems --> tri
     pc -- "clean · /clear, /flow name" --> build
     tri -- "/clear, /flow name" --> build
-    build --> panel --> lint --> trig
+    build --> lint --> panel --> trig
     trig -- yes --> vv --> diff
     trig -- no --> diff
     lint -. red .-> build
@@ -233,7 +233,7 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
   project configures them.
 
 Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land.md`
-(landing and cleanup). The skill map is `skills/README.md`.
+(landing and cleanup).
 
 ### The steps a run marks
 

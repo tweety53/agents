@@ -227,15 +227,14 @@ REPORT FILE: <abs-worktree>/.superpowers/sdd/implementer-report-<k>.md
 it fixes, and a `FIX INPUT: <report paths and finding refs, refusal lines or a failing block>` line
 before REPORT FILE (plus `LEDGER:` in **The fix loop**). Every fixer of every stage takes this shape.
 
-**The parent runs the test list — never an implementer.** Once pass 1's dispatches have launched
-(**A round** step 3, `skills/flow/review-panel.md`) — or, when the list carries
-its visual tail (**During `flow.implement`**, `skills/flow/visual-verify.md`), once the group
-holding the plan's last task has passed `close-task` — the parent runs
-`flow-guard run-verify-list <worktree> test` (by hand in `## test` order only where that exits 3)
+**The parent runs the lint and test lists — never an implementer — before the panel.** Once the group
+holding the plan's last task has passed `close-task` (the list's visual tail, **During
+`flow.implement`**, `skills/flow/visual-verify.md`, included), the parent runs
+`flow-guard run-verify-list <worktree> lint` and `flow-guard run-verify-list <worktree> test` (by hand in
+`## test` order only where that exits 3)
 for each worktree in this run's resolved set, one worktree after another, as **Inline verify**
 (`skills/flow/verify.md`) runs it. Its `VERDICT:` block is all the parent reads: `PASS` goes on;
-a `defect` line is fixed by a fresh `full-suite-fix-<n>` (or by the round's fix beside pass 1,
-**The fix round**, `skills/flow/review-panel.md`); an `undecided`
+a `defect` line is fixed by a fresh `full-suite-fix-<n>`; an `undecided`
 line goes first to one triage agent, `Role: general`, `Key: triage-<n>`, its prompt the `failing:`
 line and `full output:` path, answering `defect` or `environment`. After a fix only what failed
 re-runs, then the list once. A full-suite fix's commit carries `--trailer "Flow-Key:
@@ -267,8 +266,8 @@ remaining tasks stops the task before the colliding code is written; the redesig
 `tasks.md` are edited in one pass — a displaced decision overridden by a fresh entry naming the old
 ID, nothing deleted — and `spectre validate` re-runs before the next dispatch.
 
-**The last group's guard pass is the stage's last boundary.** No panel verdict is taken, and no
-round after pass 1 dispatched, on a red branch.
+**The last group's guard pass is the stage's last boundary.** No panel round is dispatched on a red
+branch: pass 1 starts only once both lists have returned green.
 
 **Turn discipline.** Independent calls share one Bash call and independent launches one message;
 `flow stage begin` rides a stage's first command and `flow stage end` its last. **A wait on
