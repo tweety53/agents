@@ -140,7 +140,7 @@ func TestRoleCostsCountsARowUnderItsPolicyRole(t *testing.T) {
 	ended := at.Add(time.Minute)
 	usd := 4.0
 	rows := fakeRoleDispatches{
-		{Role: "panel-fix", Key: "panel-fix-3", Model: "opus", Effort: "high", StartedAt: at, EndedAt: &ended, CostUSD: &usd, Outcome: "completed", PolicyRole: "no-progress-fixer"},
+		{Role: "panel-fix", Key: "panel-fix-3", Model: "opus", Effort: "high", StartedAt: at, EndedAt: &ended, CostUSD: &usd, Outcome: "completed", PolicyRole: "fixer"},
 	}
 	table, err := os.ReadFile("../../../skills/flow-contracts/model-policy.md")
 	if err != nil {
@@ -167,8 +167,8 @@ func TestRoleCostsCountsARowUnderItsPolicyRole(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Roles) != 1 || got.Roles[0].Role != "no-progress-fixer" || got.Roles[0].Group != "Implementation" || got.Roles[0].CostUSD != 4 {
-		t.Fatalf("roles = %+v, want the row under no-progress-fixer (Implementation)", got.Roles)
+	if len(got.Roles) != 1 || got.Roles[0].Role != "fixer" || got.Roles[0].Group != "Implementation" || got.Roles[0].CostUSD != 4 {
+		t.Fatalf("roles = %+v, want the row under fixer (Implementation)", got.Roles)
 	}
 }
 

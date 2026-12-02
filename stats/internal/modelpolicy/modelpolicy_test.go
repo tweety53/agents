@@ -56,22 +56,25 @@ func TestRowsTwoColumns(t *testing.T) {
 		}
 	}
 	for _, role := range []string{
-		"explorer", "plan-designer", "designer", "planner", "implementer", "no-progress-fixer", "panel-fix", "minor-fix", "panel-reviewer", "panel-rerun", "decider",
-		"visual-verifier", "general",
-		"self-review-pass", "loop-plan", "loop-fix", "loop-review-1", "loop-review-r", "pair-judge",
+		"explorer", "designer", "planner", "decider",
+		"implementer", "fixer", "operator-asked",
+		"panel-reviewer", "panel-rerun",
+		"visual-verifier", "self-review-pass", "general", "pair-judge",
 	} {
 		if !roles[role] {
 			t.Errorf("role %q has no row", role)
 		}
 	}
 	for _, retired := range []string{"plan-triage", "planner-short", "panel-merger", "runner",
+		"plan-designer", "no-progress-fixer", "panel-fix", "minor-fix",
+		"loop-plan", "loop-fix", "loop-review-1", "loop-review-r",
 		"self-review-plan", "self-review-fix", "self-review-review-1", "self-review-review-r",
 		"pipeline-fix-plan", "pipeline-fix-fix", "pipeline-fix-review-1", "pipeline-fix-review-r"} {
 		if roles[retired] {
 			t.Errorf("retired role %q still has a row", retired)
 		}
 	}
-	if want := []string{"Planning", "Implementation", "Review", "Verification", "Self-review", "Fix loop", "General", "Pair choice"}; !reflect.DeepEqual(groups, want) {
+	if want := []string{"Planning", "Implementation", "Review", "Verification", "Self-review", "General", "Pair choice"}; !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups = %q, want %q", groups, want)
 	}
 }

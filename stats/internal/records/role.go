@@ -25,7 +25,7 @@ var legacyRoles = map[string]bool{
 var roleClass = map[string]string{
 	"panel-reviewer": "reviewer", "panel-rerun": "reviewer", "self-review-pass": "reviewer",
 	"loop-review-1": "reviewer", "loop-review-r": "reviewer",
-	"minor-fix":      "panel-fix",
+	"fixer": "panel-fix", "minor-fix": "panel-fix",
 	"operator-asked": "implementer", "loop-fix": "implementer",
 	"no-progress-fixer": "implementer",
 	"plan-designer":     "planner", "designer": "planner", "loop-plan": "planner",

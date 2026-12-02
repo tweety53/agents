@@ -80,10 +80,6 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	}
 }
 
-// derivedRoles are the retired fix-loop roles, still rows of the policy table and of past dispatch
-// rows (stats/internal/api/rolecosts.go maps old loop keys to them), dispatched by nothing now.
-var derivedRoles = []string{"loop-fix", "loop-plan", "loop-review-1", "loop-review-r"}
-
 // TestEveryPolicyRoleHasACaller: every role of the **Allowed pairs** table
 // (skills/flow-contracts/model-policy.md) is dispatched somewhere — a skill's `Role: <id>` line or
 // `pair-judge <id>` call, or the id as a string literal in a guard — so a role nothing dispatches
@@ -116,7 +112,7 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	for _, m := range rows {
 		id := m[1]
 		called := regexp.MustCompile(`(?:Role: |pair-judge )`+regexp.QuoteMeta(id)+`(?:[^a-z0-9-]|$)`).MatchString(text) ||
-			strings.Contains(code.String(), `"`+id+`"`) || slices.Contains(derivedRoles, id)
+			strings.Contains(code.String(), `"`+id+`"`)
 		if !called {
 			t.Errorf("role %s has no caller: no skill names `Role: %s` or `pair-judge %s`, and no guard names it", id, id, id)
 		}

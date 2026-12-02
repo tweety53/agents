@@ -108,14 +108,14 @@ func TestRolesRoute(t *testing.T) {
 	if !reflect.DeepEqual(got[1], want) {
 		t.Errorf("entry 1 = %+v, want %+v", got[1], want)
 	}
-	if got[2].Role != "plan-designer" || got[2].Base == nil {
-		t.Errorf("entry 2 = %+v, want plan-designer with an empty base list", got[2])
+	if got[2].Role != "designer" || got[2].Base == nil {
+		t.Errorf("entry 2 = %+v, want designer with an empty base list", got[2])
 	}
 	// Each role sits under the slim stage it runs in.
 	groups := map[string]bool{}
 	for _, e := range got {
 		groups[e.Group] = true
-		for role, group := range map[string]string{"decider": "Planning", "implementer": "Implementation", "panel-fix": "Review", "minor-fix": "Review", "visual-verifier": "Verification"} {
+		for role, group := range map[string]string{"decider": "Planning", "implementer": "Implementation", "fixer": "Implementation", "visual-verifier": "Verification"} {
 			if e.Role == role && e.Group != group {
 				t.Errorf("%s in %q, want %q", role, e.Group, group)
 			}

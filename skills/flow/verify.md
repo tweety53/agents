@@ -73,8 +73,8 @@ one `Decisions:` entry per defect. `<k>` is one past existing `fix-<k>.md` files
    each worktree's fix-start sha (`git -C <worktree> rev-parse HEAD`). Close any open failing
    dispatch (`flow record dispatch end … -outcome blocked -cause test-failure`) and open
    `flow.verify` (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
-2. **Fix test-first** under `flow.implement` (begun if not open): one implementer (`Role: implementer`,
-   `Key: fix-<k>-implementer`, pair from `flow-guard pair-judge implementer <digest>`, `FIX INPUT:`
+2. **Fix test-first** under `flow.implement` (begun if not open): one fixer (`Role: fixer`,
+   `Key: fix-<k>-implementer`, pair from `flow-guard pair-judge fixer <digest>`, `FIX INPUT:`
    naming `fix-<k>.md`, `LEDGER:` below). Commit `fix(<module>): <subject>` with
    `--trailer "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>"` (no `Task-Id:`) and
    push. Every `not-fixed:` goes to the next fixer or is withdrawn with reason in

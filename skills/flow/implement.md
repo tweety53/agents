@@ -100,7 +100,7 @@ git -C <worktree> merge-base --is-ancestor <task-sha> HEAD   # per task
 flow tasks tick -C <canonical-worktree> <name> <task-id>     # per task
 ```
 
-A missing commit is re-committed by a fresh fixer (`Role: panel-fix`, `Key: task-<n>-implementer-recommit-<k>`),
+A missing commit is re-committed by a fresh fixer (`Role: fixer`, `Key: task-<n>-implementer-recommit-<k>`),
 nothing ticked, then re-checked. A failed tick stops the run. Launch the next group with
 `run_in_background: true` and wait for its completion notification.
 
@@ -118,7 +118,7 @@ flow-guard run-verify-list <worktree> lint
 flow-guard run-verify-list <worktree> test
 ```
 
-Read only the `VERDICT:` block: `PASS` proceeds; `defect` goes to a fresh fixer (`Role: panel-fix`,
+Read only the `VERDICT:` block: `PASS` proceeds; `defect` goes to a fresh fixer (`Role: fixer`,
 `Key: full-suite-fix-<n>`, `--trailer "Flow-Key: full-suite-fix-<n>"`); `undecided` goes first to a
 triage agent (`Role: general`, `Key: triage-<n>`, prompt = `failing:` line + `full output:` path)
 answering `defect` or `environment`. After a fix, re-run only what failed, then the list once. No

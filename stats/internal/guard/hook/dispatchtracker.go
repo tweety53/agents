@@ -96,7 +96,7 @@ var (
 var dtRowRole = map[string]string{
 	"implementer": "implementer", "operator-asked": "implementer",
 	"panel-reviewer": "reviewer", "panel-rerun": "reviewer",
-	"panel-fix": "panel-fix", "minor-fix": "panel-fix", "no-progress-fixer": "panel-fix",
+	"fixer": "panel-fix", "panel-fix": "panel-fix", "minor-fix": "panel-fix", "no-progress-fixer": "panel-fix",
 	"visual-verifier": "verifier",
 	"planner":         "planner", "plan-designer": "planner", "designer": "planner",
 	"explorer": "explorer", "general": "general",
@@ -109,10 +109,10 @@ var dtKeyRoles = []struct {
 	role string
 }{
 	{regexp.MustCompile(`^task-\d+(?:\+\d+)*-implementer(?:-resume-\d+)?$`), "implementer"},
-	{regexp.MustCompile(`^fix-\d+-implementer$`), "implementer"},
+	{regexp.MustCompile(`^fix-\d+-implementer$`), "fixer"},
 	{regexp.MustCompile(`^fix-\d+-review$`), "panel-reviewer"},
-	{regexp.MustCompile(`^panel-fix-\d+(?:-\d+)?(?:-retry)?$`), "panel-fix"},
-	{regexp.MustCompile(`^panel-\d+-minor-fix$`), "minor-fix"},
+	{regexp.MustCompile(`^panel-fix-\d+(?:-\d+)?(?:-retry)?$`), "fixer"},
+	{regexp.MustCompile(`^panel-\d+-minor-fix$`), "fixer"},
 	{regexp.MustCompile(`^visual-verify(?:-[a-z0-9][a-z0-9-]*)?$`), "visual-verifier"},
 	{regexp.MustCompile(`^triage-\d+$`), "general"},
 	{regexp.MustCompile(`^designer-\d+$`), "designer"},

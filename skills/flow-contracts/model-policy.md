@@ -22,7 +22,6 @@ explicit operator instruction overrides the pair.
 | Role | Does |
 |---|---|
 | `explorer` | Reads the codebase to answer a planner's question. |
-| `plan-designer` | Proposes a design or plan for the planner to choose from. |
 | `designer` | Draws, in a worktree of the project's design repo and in its own style, every element the planner's design lists as undrawn. |
 | `planner` | Writes the design and the task plan. |
 | `decider` | Reviews the approved plan and decides the implementer groups, the review panel's slots and visual verification (headless, `plan-check`); on `/flow-interactive`, each request's review panel and its pairs (headless, `review-decide`). |
@@ -32,7 +31,7 @@ explicit operator instruction overrides the pair.
 | Role | Does |
 |---|---|
 | `implementer` | Writes the code for a group of tasks, tests first. |
-| `no-progress-fixer` | Takes over a fix loop that made no progress — any loop's fixer, with every earlier round's report. |
+| `fixer` | Fixes review findings, failing tests, missing commits and verify defects. |
 | `operator-asked` | Runs a task the operator asked a subagent for, in their own words, inside a /flow-interactive request. |
 
 ### Review
@@ -41,8 +40,6 @@ explicit operator instruction overrides the pair.
 |---|---|
 | `panel-reviewer` | Reviews the whole branch, first pass. |
 | `panel-rerun` | Re-reviews the branch after a fix round. |
-| `panel-fix` | Fixes what the review panel found. |
-| `minor-fix` | Fixes a review round's Minors when the round raised nothing worse. |
 
 ### Verification
 
@@ -55,15 +52,6 @@ explicit operator instruction overrides the pair.
 | Role | Does |
 |---|---|
 | `self-review-pass` | Reviews a finished change and the run that built it. |
-
-### Fix loop
-
-| Role | Does |
-|---|---|
-| `loop-plan` | Plans the fixes of a loop change; no skill dispatches it since the self-review pass became read-only. |
-| `loop-fix` | Makes one planned fix. |
-| `loop-review-1` | First review of that fix. |
-| `loop-review-r` | Re-review once that fix is corrected. |
 
 ### General
 

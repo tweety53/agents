@@ -15,6 +15,7 @@ export const SHORT_DOES: Record<string, string> = {
   designer: "Draws the undrawn",
   planner: "Writes the plan",
   implementer: "Writes the code",
+  fixer: "Fixes findings and defects",
   "panel-fix": "Fixes review findings",
   "operator-asked": "Does what you asked",
   "panel-reviewer": "Reviews the branch",
