@@ -2,6 +2,7 @@ package integrate
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -58,13 +59,13 @@ func (c *ic) recordLandBase(w string) {
 // lock, a HEAD no green ## lint list stamped runs the list first, the branch
 // is pushed, and a rejection re-syncs onto the moved base (sync-onto-base)
 // once and pushes again.
-func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
+func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
 	if err := c.baseOf(o); err != nil {
 		return err
 	}
 	var hookErr error
 	hook := func(err error) error { hookErr = err; return err }
-	prefix := func() string { return "already pushed: " + alreadyPushed() + "; " }
+	prefix := func() string { return "already pushed: " + cmp.Or(strings.Join(pushed, ", "), "none") + "; " }
 	l := land.Landing{Env: c.childEnv, Wt: w, Base: c.base, Stderr: c.stderr,
 		Sync: func(retry bool) error {
 			if !retry {
@@ -123,68 +124,28 @@ func (c *ic) land() error {
 	if c.route == "" {
 		c.route = c.defaultRoute()
 	}
-	switch c.route {
-	case "pull request", "merge and push", "manual":
-	default:
+	routes := map[string]func(o int, w string, pushed []string) (string, error){
+		"merge and push": c.landMerge, "pull request": c.landPR, "manual": c.landManual}
+	landOne, ok := routes[c.route]
+	if !ok {
 		return c.stopAs("landing-route-not-given", "landing-route", "no route — ask the landing question, then flow-guard integrate-change land "+c.main+" "+c.name+" --route <route> "+c.flags())
 	}
 	c.openStage = "flow.land"
 	c.reopenLand()
-	pr, pushed := "", ""
-	alreadyPushed := func() string {
-		if pushed == "" {
-			return "none"
-		}
-		return pushed
-	}
+	pr := ""
+	var pushed []string
 	for _, o := range c.order {
 		w := c.wt[o]
-		var err error
-		if c.route == "merge and push" {
-			err = c.mergeAndPush(o, w, alreadyPushed)
-		} else if err = c.baseOf(o); err == nil {
-			err = c.pushBranch(w)
-		}
+		url, err := landOne(o, w, pushed)
 		if err != nil {
 			return err
 		}
 		if w == c.canon {
 			c.canonBase = c.base
 		}
-		switch c.route {
-		case "merge and push":
-			c.say("PUSHED: " + w + " — spectre/" + c.name + " onto origin/" + c.base)
-			if pushed != "" {
-				pushed += ", "
-			}
-			pushed += w
-		case "pull request":
-			if w == c.canon && c.prURLState != "" {
-				pr = c.prURLState
-				c.say("PR: " + pr + " — updated by the push")
-				continue
-			}
-			url, ok := c.prArg(o)
-			if !ok {
-				url, ok = c.ghPRView(w)
-				ok = ok && strings.HasPrefix(url, "http")
-			}
-			if !ok {
-				url, ok = c.ghPRCreate(w)
-				ok = ok && strings.HasPrefix(url, "http")
-			}
-			if !ok {
-				return c.stopAs("gh-unusable", "pr", "no usable gh for "+w+" ("+url+") — print the forge's create-PR URL, ask whether it was opened, then re-run land adding --pr-url "+w+"=<url|none> to every --pr-url already given")
-			}
-			if url == "none" {
-				continue
-			}
-			c.say("PR: " + url)
-			if w == c.canon || pr == "" {
-				pr = url
-			}
-		case "manual":
-			c.say("PUSHED: " + w + " — spectre/" + c.name + "; the rest is the operator's")
+		pushed = append(pushed, w)
+		if url != "" && (w == c.canon || pr == "") {
+			pr = url
 		}
 	}
 	if !c.writeState("IN_PROGRESS", nil, pr) {
@@ -192,11 +153,66 @@ func (c *ic) land() error {
 	}
 	c.markEnd("flow.land", "completed")
 	c.markBegin("flow.self-review")
-	pass := "run the self-review pass over `flow self-review bundle -C " + c.canon + " -change " + c.name + "`"
+	next := "print the run 1 handoff — waiting on the merge"
 	if c.route == "merge and push" {
-		c.say("NEXT: " + pass + ", end flow.self-review completed, then flow-guard integrate-change cleanup " + c.main + " " + c.name + " " + c.flags())
-	} else {
-		c.say("NEXT: " + pass + ", end flow.self-review completed, then print the run 1 handoff — waiting on the merge")
+		next = "flow-guard integrate-change cleanup " + c.main + " " + c.name + " " + c.flags()
 	}
+	c.say("NEXT: run the self-review pass over `flow self-review bundle -C " + c.canon + " -change " + c.name + "`, end flow.self-review completed, then " + next)
 	return nil
+}
+
+// landMerge: the merge-and-push route for worktree o.
+func (c *ic) landMerge(o int, w string, pushed []string) (string, error) {
+	if err := c.mergeAndPush(o, w, pushed); err != nil {
+		return "", err
+	}
+	c.say("PUSHED: " + w + " — spectre/" + c.name + " onto origin/" + c.base)
+	return "", nil
+}
+
+// pushOnly: worktree o's base resolved and its branch pushed.
+func (c *ic) pushOnly(o int, w string) error {
+	if err := c.baseOf(o); err != nil {
+		return err
+	}
+	return c.pushBranch(w)
+}
+
+// landManual: the branch push alone; the rest is the operator's.
+func (c *ic) landManual(o int, w string, _ []string) (string, error) {
+	if err := c.pushOnly(o, w); err != nil {
+		return "", err
+	}
+	c.say("PUSHED: " + w + " — spectre/" + c.name + "; the rest is the operator's")
+	return "", nil
+}
+
+// landPR: the branch push, then the PR — the recorded one for the canonical
+// worktree, else the --pr-url answer, gh's open PR, or a new one. It returns
+// the PR's URL, empty for --pr-url <w>=none.
+func (c *ic) landPR(o int, w string, _ []string) (string, error) {
+	if err := c.pushOnly(o, w); err != nil {
+		return "", err
+	}
+	if w == c.canon && c.prURLState != "" {
+		c.say("PR: " + c.prURLState + " — updated by the push")
+		return c.prURLState, nil
+	}
+	url, ok := c.prArg(o)
+	if !ok {
+		url, ok = c.ghPRView(w)
+		ok = ok && strings.HasPrefix(url, "http")
+	}
+	if !ok {
+		url, ok = c.ghPRCreate(w)
+		ok = ok && strings.HasPrefix(url, "http")
+	}
+	if !ok {
+		return "", c.stopAs("gh-unusable", "pr", "no usable gh for "+w+" ("+url+") — print the forge's create-PR URL, ask whether it was opened, then re-run land adding --pr-url "+w+"=<url|none> to every --pr-url already given")
+	}
+	if url == "none" {
+		return "", nil
+	}
+	c.say("PR: " + url)
+	return url, nil
 }
