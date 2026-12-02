@@ -8,7 +8,7 @@ import (
 )
 
 // DefaultStateRoot is the root of every project's state directory, exactly
-// as docs/change-record-internals.md names it; FLOW_STATE_DIR
+// ; FLOW_STATE_DIR
 // overrides it (fallback.StateRoot).
 const DefaultStateRoot = "/Users/tweety53/Agents/flow/state"
 

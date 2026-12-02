@@ -115,34 +115,28 @@ flowchart TD
 
 - **The plan is read cold.** The finished plan is reviewed by a model that never saw
   the conversation, which also decides how the work is split and reviewed.
-  [Planning](docs/planning.md)
 - **A review panel on every change.** Seven reviewers (primary, principles, test-sanity,
   performance, failure-modes, security, mutation), each with one job and its own fresh agent; the
   plan review picks the ones the change gives something to read, and `/flow-interactive` reviews
   each request with `primary` plus at most one more.
-  [Review panel](docs/review-panel.md)
 - **Every agent has a role, and each role its own models.** You list the model and effort pairs a
   role may run on; a small judge call picks one for each task, so cheap work runs on a cheap model.
-  [Roles and models](docs/roles-and-models.md)
 - **Visual verify.** When a change touches the UI, an agent runs the app, screenshots it and compares
   each screen with the mockup, side by side; a difference sends the change back to be fixed.
-  [Visual verify](docs/visual-verify.md)
 - **Each change works in its own space.** Its own git worktree, and where the project declares it,
   its own database, storage bucket and ports, so two changes can run at once without touching each
-  other or your main checkout. [Isolation](docs/isolation.md)
+  other or your main checkout.
 - **Guards decide, not agents.** Every check that matters is tested code whose exit code is the
-  verdict; nothing rests on an agent saying it behaved. [Guards and hooks](docs/guards.md)
+  verdict; nothing rests on an agent saying it behaved.
 - **A dashboard of every run.** State, cost, time, reviewers and guard results for every change, in a
-  local web page. [Dashboard](docs/dashboard.md)
+  local web page.
 - **Self-review after every change.** Once a change lands, the pipeline reviews its own run: what
   went wrong, what went well, and which instruction would have saved a fix round. It fixes nothing:
-  at most three high-impact findings wait for you to approve or decline. [Self-review](docs/self-review.md)
+  at most three high-impact findings wait for you to approve or decline.
 - **A run never patches its own tooling.** A run blocked by a defect in the flow tooling stops and
   reports `BLOCKED`; the fix is a change of its own.
-  [Self-review](docs/self-review.md#defects-in-the-flow-tooling-found-mid-run)
 - **A conversational mode.** `/flow-interactive` takes a stream of requests; each is implemented,
   checked, reviewed and landed on its own by one subagent in its own worktree, up to three at once.
-  [/flow-interactive](docs/flow-interactive.md)
 
 ## How a /flow-interactive session flows
 
@@ -217,7 +211,6 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
 |---------|--------------|
 | `/flow <name>` | The whole pipeline, one command, re-entrant |
 | `/flow-interactive [key or name]` | A conversational session: each request is implemented, verified and landed on its own; an explicit stop self-reviews and cleans up |
-| `/flow-learn-quiz` | Teacher mode: quizzes you on a change |
 
 ## The pipeline in three states
 
@@ -267,7 +260,7 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `templates/` | The `CLAUDE.md` a project install copies in when it has none |
-| `docs/` | The detail pages linked above |
+| `docs/` | Project configuration authoring |
 | `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
