@@ -260,7 +260,11 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 		required = []struct{ name, val string }{{"-title", in.Note}, {"-severity", in.Severity}, {"-impact", in.Impact}, {"-evidence", in.Evidence},
 			{"-root-cause", in.RootCause}, {"-proposal", in.Proposal}, {"-files", files}}
 		in.Angle, in.Disposition = "flow-"+in.Kind, "suggested"
-		in.Files = strings.Split(files, ",")
+		for _, p := range strings.Split(files, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				in.Files = append(in.Files, p)
+			}
+		}
 	} else {
 		in.Angle, in.Note, in.Disposition = *angle, *note, "noted"
 	}

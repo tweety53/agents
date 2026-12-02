@@ -178,7 +178,7 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 	full := []string{"-change", "demo", "-kind", "cut", "-title", "verify re-ran the UI suite", "-severity", "important",
-		"-impact", "+2 fix rounds", "-evidence", "a.go:3", "-root-cause", "why", "-proposal", "delete it (S)", "-files", "a.go,b.go"}
+		"-impact", "+2 fix rounds", "-evidence", "a.go:3", "-root-cause", "why", "-proposal", "delete it (S)", "-files", "a.go, b.go,"}
 
 	if code, _, stderr := finding(srv.URL, full...); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr)
