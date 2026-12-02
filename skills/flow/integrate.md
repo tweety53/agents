@@ -20,11 +20,6 @@ one of its sections.
 **Check guard presence** per **Guard presence check** (`skills/flow-contracts/core.md`),
 already run at the top of this invocation.
 
-**Load `skills/flow/integrate-own-tooling.md` only when** the canonical repository is `<agents repo>`
-and `git -C <canonical-worktree> diff --name-only <base>...HEAD` names a path under `scripts/`,
-`stats/` or `skills/` — it carries **A change to `<agents repo>`'s own tooling integrates with the
-branch's copy of it**.
-
 ```bash
 flow-guard integrate-change prepare <main-checkout> <name>
 ```

@@ -10,22 +10,6 @@ worktree.
 Jira transition, and prints the handoff. **Load `skills/flow-contracts/finish-contract-run2.md`
 only when** a stop below cites one of its sections.
 
-**A self-hosting change refreshes the tooling before cleanup.** Under the condition of **A change
-to `<agents repo>`'s own tooling integrates with the branch's copy of it**
-(`skills/flow/integrate-own-tooling.md`), once the branch has landed, run from outside every worktree (Bash
-`timeout: 600000`):
-
-```bash
-flow-guard refresh-main-checkout <agents repo> <agents-base>
-make -C <agents repo>/stats restart
-```
-
-then re-read this file from the refreshed checkout and continue with cleanup. The installed
-`flow` and flowd predate the change, so the save would exit 2 on a command or table they lack, or
-the old cleanup would remove the worktree with no save. The cleanup's own later refresh then finds
-nothing to move. This is the one stop of flowd `<agents repo>/CLAUDE.md`'s reinstall rule allows,
-brought straight back up.
-
 Call `cleanup` with the parent's own shell outside every worktree in the set.
 
 ```bash

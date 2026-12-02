@@ -98,7 +98,6 @@ named here does not exist.
 | fix run (`IN_PROGRESS` with an argument) | `skills/flow/verify.md` | always | `skills/flow/SKILL.md` |
 | integrate (bare at `IN_PROGRESS`) | `skills/flow/integrate.md` | always | `skills/flow/SKILL.md` |
 | integrate | `skills/flow-contracts/finish-contract-run1.md` | a stop cites it | `skills/flow/integrate.md` |
-| integrate | `skills/flow/integrate-own-tooling.md` | the canonical repository is `<agents repo>` | `skills/flow/integrate.md` |
 | integrate | `skills/flow/verify.md` | `STOP: unfinished-work` (**Finish it — never a prompt**) | `skills/flow/integrate.md` |
 | integrate | `skills/flow/sync-onto-base.md` | `sync-conflict` or a moved base | `skills/flow/integrate.md` |
 | integrate | `skills/flow/sync-onto-base-visual.md` | the guard prints `RECAPTURE:` | `skills/flow/sync-onto-base.md` |

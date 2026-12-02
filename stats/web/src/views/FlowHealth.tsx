@@ -84,9 +84,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "close-task": { does: "Ticks and pushes every task a returning implementer committed", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
-  "pipeline-fix": { does: "The in-run fix loop for a pipeline defect: begin, land and end", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
-  "check-loop-dispatch": { does: "Begins and ends the dispatch rows of a pipeline-fix or self-review loop under the change it belongs to", approved: true },
   "sync-base-behind": { does: "Runs the whole base sync that check-base-behind prints the commands for, so no raw git push is typed", approved: false },
   "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
 };
@@ -94,11 +92,11 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
-  { title: "Dispatch bookkeeping", guards: ["end-dispatch-row", "check-loop-dispatch"] },
+  { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-capture", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },
   { title: "Workspace and git", guards: ["kickoff-worktree", "prepare-workspace", "workspace", "throwaway-worktree", "remove-change-worktrees", "resolve-base-branch", "sync-onto-base", "refresh-main-checkout", "project-get", "sync-base-behind", "stop-worktree-processes"] },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge", "pipeline-fix"] },
+  { title: "Pipeline orchestration", guards: ["integrate-change", "close-task", "plan-check", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",
