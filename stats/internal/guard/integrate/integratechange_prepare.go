@@ -49,7 +49,7 @@ func (c *ic) switchBack(m string) {
 // drift reads main checkout m's drift and prints its lines; one it cannot
 // read prints its cause to stderr.
 func (c *ic) drift(m string) (Drift, error) {
-	d, err := MainCheckoutDrift(core.QuietReasons(c.env), m)
+	d, err := MainCheckoutDrift(c.env, m)
 	if err != nil {
 		fmt.Fprintln(c.stderr, "check-main-checkout-drift: "+err.Error())
 		return d, err

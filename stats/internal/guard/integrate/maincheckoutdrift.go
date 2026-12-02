@@ -108,6 +108,7 @@ func CheckMainCheckoutDrift(args []string, env core.Env, stdout, stderr io.Write
 	}
 	d, err := MainCheckoutDrift(env, args[0])
 	if err != nil {
+		core.Reason(env, "cannot-read-the-main-checkout")
 		fmt.Fprintln(stderr, "check-main-checkout-drift: "+err.Error())
 		return 2
 	}
@@ -116,11 +117,10 @@ func CheckMainCheckoutDrift(args []string, env core.Env, stdout, stderr io.Write
 }
 
 // MainCheckoutDrift reads one main checkout's drift; an error is a checkout
-// it cannot read, never a verdict, its reason recorded. Every git read is
-// silenced: the error names the whole of a refusal.
+// it cannot read, never a verdict. Every git read is silenced: the error
+// names the whole of a refusal.
 func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
-	die := func(id, format string, a ...any) (Drift, error) {
-		core.Reason(env, id)
+	die := func(format string, a ...any) (Drift, error) {
 		return Drift{}, fmt.Errorf(format, a...)
 	}
 	// THE VERDICT NAMES THE PHYSICAL PATH: `cd "$1" && pwd -P` -- `cd`
@@ -128,30 +128,30 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	// `cd` also needs search permission, which a bare stat does not test.
 	root, err := filepath.EvalSymlinks(core.CleanAbs(env, path))
 	if err != nil || !core.IsDir(root) || syscall.Access(root, 1) != nil {
-		return die("not-a-directory", "%s is not a directory", path)
+		return die("%s is not a directory", path)
 	}
 	git := core.EnvGit(env)
 	if git("-C", root, "rev-parse", "--git-dir").Run() != nil {
-		return die("not-a-git-repository", "%s is not a git repository", root)
+		return die("%s is not a git repository", root)
 	}
 
 	// THE DEFAULT BRANCH is what refs/remotes/origin/HEAD points at; with no
 	// such ref the guard cannot answer rather than guessing `main`.
 	def, ok := core.Capture(git("-C", root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"))
 	if !ok {
-		return die("origin-head-unresolved", "%s has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named", root)
+		return die("%s has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named", root)
 	}
 	def = strings.TrimPrefix(def, "refs/remotes/origin/")
 	// A symbolic ref can dangle -- `git update-ref -d` on the branch it
 	// points at leaves the symref behind -- and a name that resolves to
 	// nothing is not an answer. Verify the target before trusting it.
 	if git("-C", root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+def+"^{commit}").Run() != nil {
-		return die("origin-head-dangles", "%s's refs/remotes/origin/HEAD dangles — %s does not resolve", root, def)
+		return die("%s's refs/remotes/origin/HEAD dangles — %s does not resolve", root, def)
 	}
 
 	branch, ok := core.Capture(git("-C", root, "branch", "--show-current"))
 	if !ok {
-		return die("cannot-read-the-current-branch", "cannot read the current branch of %s", root)
+		return die("cannot read the current branch of %s", root)
 	}
 	if branch == "" {
 		branch = "(detached HEAD)"
@@ -161,7 +161,7 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	// files count as drift, so the flag is pinned against status.showUntrackedFiles.
 	status, ok := core.Capture(git("-C", root, "status", "--porcelain", "--untracked-files=normal"))
 	if !ok {
-		return die("cannot-read-the-status", "cannot read the status of %s", root)
+		return die("cannot read the status of %s", root)
 	}
 	entries := 0
 	if status != "" {
