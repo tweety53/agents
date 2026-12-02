@@ -58,15 +58,12 @@ import (
 // by hand: which of the branch states or the worktree's uncommitted entries
 // fired — fix the cause, never the verdict.
 
-// checkFinishPreflight is `flow-guard check-finish-preflight`: the comment above is the contract -- one RUN1/RUN2/REFUSE verdict line on
+// CheckFinishPreflight is check-finish-preflight, run in process by
+// integrate-change prepare (records.RetiredGuards), never a subcommand of its own: the comment above is the contract -- one RUN1/RUN2/REFUSE verdict line on
 // stdout, exit 0 whenever a verdict was reached, exit 2 when the tree cannot
 // be read. The reasoning for each step, moved here from the bash body it
 // replaced (d71a2327), sits beside the code it explains.
-func init() {
-	core.Registry["check-finish-preflight"] = checkFinishPreflight
-}
-
-func checkFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer) int {
+func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer) int {
 	arg := func(i int) string {
 		if i < len(args) {
 			return args[i]

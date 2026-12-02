@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // switchBack: a clean checkout on another branch goes back to its default
@@ -93,7 +94,7 @@ func (c *ic) prepare() error {
 			return err
 		}
 		c.bases[i] = c.base
-		c.run("check-finish-preflight", c.wt[i], "origin/"+c.base, c.mb[i])
+		c.runIn(gitops.CheckFinishPreflight, c.wt[i], "origin/"+c.base, c.mb[i])
 		switch v := c.verdict("RUN1", "RUN2", "REFUSE"); {
 		case strings.HasPrefix(v, "RUN1:"):
 			run1 = true

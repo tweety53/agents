@@ -13,7 +13,7 @@ import (
 // fails here.
 var registryKeys = []string{
 	"break-and-prove",
-	"check-base-behind", "check-dev-stack-fresh", "check-finish-preflight",
+	"check-base-behind", "check-dev-stack-fresh",
 	"check-unfinished-work", "check-visual-trigger",
 	"close-task", "hook",
 	"implement-change", "integrate-change", "kickoff-worktree",

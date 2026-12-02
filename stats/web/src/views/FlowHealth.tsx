@@ -67,7 +67,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "check-unfinished-work": { does: "Integrate gate: reports whether the change still has unfinished work", approved: true },
   "break-and-prove": { does: "Flips a file with a sed or patch, runs the test command and restores the file, proving the test fails without the fix", approved: true },
   "check-dev-stack-fresh": { does: "Before a handoff prints a dev stack's URL, checks it serves the worktree's own build", approved: true },
-  "check-finish-preflight": { does: "Decides whether /flow should integrate, from the worktree, its base and the recorded merge base", approved: true },
   "visual-capture": { does: "Runs the project's capture command, locates screenshots, and writes side-by-side mockup pairs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "write-panel-diff": { does: "Writes one review-panel diff", approved: true },
@@ -91,7 +90,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
+  { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-capture", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },

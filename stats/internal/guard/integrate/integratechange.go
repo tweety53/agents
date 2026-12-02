@@ -365,13 +365,20 @@ func (c *ic) sibling(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// run is the bash's run: OUT the guard's stdout, relayed; RC its exit
-// code. Its stderr goes straight through.
+// run calls guard in process: OUT its stdout, relayed; RC its exit code.
+// Its stderr goes straight through.
 func (c *ic) run(guard string, args ...string) {
-	c.out, c.rc = c.capture(c.sibling(guard, args...))
-	if c.out != "" {
-		fmt.Fprintln(c.stdout, c.out)
-	}
+	c.runIn(core.Registry[guard], args...)
+}
+
+// call calls guard in process, in `/`: its stdout, trailing newlines
+// stripped, and its exit code; its stderr goes straight through.
+func (c *ic) call(guard string, args ...string) (string, int) {
+	env := c.env
+	env.Dir = "/"
+	var b bytes.Buffer
+	rc := core.Registry[guard](args, env, &b, c.stderr)
+	return strings.TrimRight(b.String(), "\n"), rc
 }
 
 // runIn is run for a guard called in process: its stdout captured and relayed, its stderr
@@ -638,7 +645,7 @@ func icPeer(peers, item string) string {
 // answer, always fetched: land pushes onto origin/<base>.
 func (c *ic) baseOf(i int) error {
 	var rc int
-	c.base, rc = c.capture(c.sibling("resolve-base-branch", "--fetch", c.wt[i]))
+	c.base, rc = c.call("resolve-base-branch", "--fetch", c.wt[i])
 	if rc == 3 {
 		return c.stop("no-remote", c.wt[i]+": this repository has no remote, so there is nothing to push to or merge into")
 	}
@@ -765,7 +772,7 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 // what it already pushed.
 func (c *ic) rebaseLint(w, prefix string) error {
 	before, _ := c.git("-C", w, "diff", "--no-renames", "HEAD")
-	out, rc := c.capture(c.sibling("prepare-workspace", w))
+	out, rc := c.call("prepare-workspace", w)
 	if rc != 0 {
 		fmt.Fprintln(c.stdout, out)
 		return c.stopAs("rebase-workspace-failed", "rebase-lint", prefix+"flow-guard prepare-workspace failed on "+w+" after its rebase, so its ## lint list did not run — report its output above; the change stays IN_PROGRESS")
