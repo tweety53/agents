@@ -744,15 +744,17 @@ test('a running row ticks and shows no token count; a finished row freezes', asy
   }
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await rows(ui)).toEqual(['⎿ ◻ main — waiting', '  ⎿ opus-medium ◼ Task 3/8 (desc) — in progress · 0s'])
-  await clock.advance(252_000)
-  expect(await rows(ui)).toEqual(['⎿ ◻ main — waiting', '  ⎿ opus-medium ◼ Task 3/8 (desc) — in progress · 4m12s'])
+  // Each advanced second fires the band's 1 s tick and redraws it, so a long advance is load-bound; two ticks
+  // prove it ticks, and line's own test covers the minute format.
+  await clock.advance(2_000)
+  expect(await rows(ui)).toEqual(['⎿ ◻ main — waiting', '  ⎿ opus-medium ◼ Task 3/8 (desc) — in progress · 2s'])
   await ui.unmount()
 
   await $.agent.spawn(spawn('Task 4/8 (other)'))
   await $.turn.complete(complete('ag1', 'answer'))
-  await clock.advance(60_000)
+  await clock.advance(5_000)
   const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await rows(after))[1]).toBe('  ⎿ opus-medium ✔ Task 3/8 (desc) — done · 4m12s')
+  expect((await rows(after))[1]).toBe('  ⎿ opus-medium ✔ Task 3/8 (desc) — done · 2s')
   await after.unmount()
 })
 
