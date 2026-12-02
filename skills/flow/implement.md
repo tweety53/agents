@@ -1,15 +1,13 @@
 # Implement (SDD + TDD)
 
-Loaded once planning artifacts exist (from `plan.md` on a planned `STARTED` run, or on a fix run at
-`IN_PROGRESS`). Skills in force: `superpowers:subagent-driven-development`, `test-driven-development`
-in every implementer, `systematic-debugging` on unexpected failures. Never invoke
+Loaded once planning artifacts exist (from `plan.md` on a planned `STARTED` run). Never invoke
 `finishing-a-development-branch`; integration is `skills/flow/land.md`.
 
 | Step | Action | Next |
 |---|---|---|
 | 1 | Begin `flow.implement`, validate, count tasks | tasks left → 2; all checked → `review-panel.md`; stop → handoff |
 | 2 | Resume and record worktree, render frames if configured | 3 |
-| 3 | `verify.md` on a fix run; `visual-verify.md` on a `ui paths` match | 4 |
+| 3 | `visual-verify.md` on a `ui paths` match | 4 |
 | 4 | Dispatch next group's implementer, wait for notification | 5 |
 | 5 | Close returned group: check each task's commit, `flow tasks tick` | groups left → 4; else 6 |
 | 6 | Run lint/test lists, push worktree, `flow stage end` | `skills/flow/review-panel.md` |
@@ -19,7 +17,7 @@ in every implementer, `systematic-debugging` on unexpected failures. Never invok
 The parent runs sections **1**, **2**, **4**, `review-panel.md` and `verify.md` directly and edits
 no code itself. Read `<abs-worktree>/.superpowers/sdd/decision.json` for `panel` and `groups`.
 Every dispatch is a fresh one-shot subagent given file paths, never context, carrying `Role: <id>`,
-the baseline pointer, the report-tersely line, and the pair `flow-guard pair-judge <role> <digest>`
+the baseline pointer, and the pair `flow-guard pair-judge <role> <digest>`
 picks. Implementer `description`: `Task 3/22 (port guard)` or `Tasks 3+4+7/22 (port guards)`; other
 dispatches use their key and a few words. Never report a stage boundary or ask the operator with a
 child in flight. A dead agent is ended `aborted` by the hook and not retried: print `/flow <name>`.
@@ -38,8 +36,7 @@ findings and re-validate; any other non-zero exit stops. No tasks → resume `pl
 end `flow.implement` `completed` and continue into `review-panel.md`. A stop ends the stage
 `-outcome stopped -reason "<why>"`.
 
-Read `<changeRoot>/proposal.md`, `tasks.md` and `design.md` (when present). Extract `design.md`'s
-**Global constraints** verbatim for reviewers.
+Read `<changeRoot>/proposal.md`, `tasks.md` and `design.md` (when present).
 
 ## 2. Isolate the workspace
 
@@ -60,24 +57,21 @@ first dispatch (fix any non-zero exit before dispatching):
 flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md
 ```
 
-## 3. Fixing and visual work
+## 3. Visual work
 
-Load `skills/flow/verify.md` on a fix run or when verify finds a fixable defect. Load
-`skills/flow/visual-verify.md` only when `flow-guard check-visual-trigger <worktree>` matches the
+Load `skills/flow/visual-verify.md` only when `flow-guard check-visual-trigger <worktree>` matches the
 plan's `**Files:**` or diff, or a task adds/changes a capture spec.
 
 ## 4. Execute (SDD + TDD)
 
-**At most one mutator per worktree at a time** (reviewers read an immutable range in parallel). A
-mutating report is complete only when its build's success line is quoted and `git status --porcelain`
-is empty or explained.
+**At most one mutator per worktree at a time** (reviewers read an immutable range in parallel).
 
 Dispatch one implementer per group in `decision.json`'s `groups` order, one group at a time, on
 `flow-guard pair-judge implementer <digest>`:
 
 ```text
 Role: implementer
-<baseline pointer + report-tersely line>
+<baseline pointer>
 Key: task-<ids>-implementer
 Read <skill-dir>/worker-brief.md in full first, and again after any compaction.
 Worktree: <abs-worktree>
@@ -139,4 +133,4 @@ Continue into `skills/flow/review-panel.md`.
 
 Before the first task whose `**Files:**` only add end-to-end specs, fidelity captures or baselines,
 start the canonical worktree's stack once (`## stop` if declared, then `## run` — never the flow dev
-stack) and run any build Global Constraints name; failed start stops. Keep it up for `flow.verify`.
+stack); failed start stops. Keep it up for `flow.verify`.

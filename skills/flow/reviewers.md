@@ -19,8 +19,7 @@ With `WORKTREES:`, prefix each location with the repo's main-checkout basename (
 **Severity.** **Critical** — bug, data loss, security hole, broken behaviour, missing planned piece.
 **Important** — wrong result on realistic input, poor error handling, test gap, table-scaling read on
 a request path, costly structural defect. **Minor** — real defect on a cold path, naming, docs. Never
-formatter nits, style preferences, or filler: zero findings is valid. Cover any angle omitted from
-`PANEL:`.
+formatter nits, style preferences, or filler: zero findings is valid.
 
 **Report.** Write your own text to `REPORT FILE` before ending: `Critical: <n>`, `Important: <n>`,
 `Minor: <n>`, any required-step section your lens names, then one line per finding:

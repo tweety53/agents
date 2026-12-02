@@ -224,8 +224,7 @@ Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land
 ### The steps a run marks
 
 Every step a run marks in `flowd`, by key. `stats/internal/stages/names_test.go` parses this table and
-fails if it drifts from the code, so edit both together. Which phase
-file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
+fails if it drifts from the code, so edit both together.
 
 | Key | Name |
 |-----|------|
@@ -250,7 +249,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
-| `docs/` | Project configuration authoring |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 

@@ -30,12 +30,12 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
    - **Wire contract:** when matched `ui paths` draw nothing (DTOs/converters/filters), verify live
      API response shape and behaviour.
    - **No regressions:** inspect consumers of any changed shared component/style.
-   - **Task-only captures:** delete and commit before landing.
 5. **Fix and re-verify.** Record verdicts, defects (`screen | defect | expected vs actual`),
    accepted departures, and withdrawals in `<changeRoot>/visual-verification.md`. Route defects to
    `skills/flow/verify.md`'s fix loop (fix shared styles/tokens/seed data at the source). Re-capture
    and re-verify with a fresh verifier until clean.
-6. **Commit baselines and record verdict.** Commit updated baselines to `regression checkout`
+6. **Commit baselines and record verdict.** Delete and commit any task-only captures before landing.
+   Commit updated baselines to `regression checkout`
    (never auto-push its main checkout) or the change branch with `--trailer "Flow-Key: flow.visual-verify"`.
    Run `flow-guard visual-verdict <worktree> pass` when all views are clean and paired, else
    `flow-guard visual-verdict <worktree> fail <screen>...` (replacing a `fail` requires a new commit).

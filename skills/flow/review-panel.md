@@ -29,7 +29,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
 
    ```text
    Role: panel-reviewer            (panel-rerun on a fix round)
-   <baseline pointer + report-tersely line>
+   <baseline pointer>
    Read <skill-dir>/reviewers.md: The contract and the <id> lens, then review.
    SLOT: <id>    PANEL: <every id this round runs>
    DIFF: <abs path>    RANGE: <merge-base> (pass 1) | <fix-base>..HEAD (re-run)
@@ -45,8 +45,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    prompt plus `git -C <worktree> diff --stat <RANGE>`.
 3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on
    `flow-guard pair-judge <role> <digest>` (`/flow-interactive` pass 1: `review-decide`'s), in
-   parallel, **at most three at once**. Pass 1 starts on a green branch; measure any live check's
-   before figures into `<abs-worktree>/.superpowers/sdd/live-before.md` first.
+   parallel, **at most three at once**. Pass 1 starts on a green branch.
 4. **Record.** A failed or unparsable slot is `not run`, never clean; a missing report file is
    written as `no verbatim report captured — <reason>`. Write all finding lines to
    `findings-<round>.jsonl` and record in one call:
@@ -71,7 +70,7 @@ add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy 
 
 ## The fix round
 
-**Every finding is fixed; Minors alone never open a round.** Critical/Important (or a test-list
+**Every finding is fixed; Minors alone never open a re-review round.** Critical/Important (or a test-list
 `defect`) opens a fix round carrying all findings; Minors alone go to one fixer
 (`Role: fixer`, `Key: panel-<round>-minor-fix`, pair from `flow-guard pair-judge fixer <digest>`),
 one commit per worktree (`fix(<module>): review Minors`, `Flow-Key: flow.review-panel`), pushed,

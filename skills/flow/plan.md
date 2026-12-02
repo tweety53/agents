@@ -41,8 +41,7 @@ otherwise `skills/flow/implement.md`.
 **A `planner` dispatch brainstorms and writes the plan, never the parent.** Write the ticket (Jira
 issue or request verbatim) to `<sdd>/planner/ticket.md`. Each planner dispatch is fresh,
 `subagent_type: flow-planner`, pair from `planner` (`skills/flow-contracts/model-policy.md`),
-description `plan-<n>`, no `fork`; prompt carries `Role: planner`, the baseline pointer, the
-report-tersely line, change name, absolute worktree, and this file's path.
+description `plan-<n>`, no `fork`; prompt carries `Role: planner`, the baseline pointer, change name, absolute worktree, and this file's path.
 
 **A design round** reads the ticket, code and `<sdd>/planner/draft.md`, rewrites the draft in place
 and asks nothing: `## Facts` (`path:line`); design with `### Settled` (answers verbatim);
@@ -81,7 +80,7 @@ It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, g
   and one line: choice and why; overturned decisions get a new entry naming the old ID);
   `## Verification` (proof, each new/changed query's bound and index, `### Live check` if touching a
   running service or stored state); `## Undrawn` while non-empty.
-- **`tasks.md`** — `superpowers:writing-plans` quality in spectre's shape: column-0 `- [ ] <n>. <title>`
+- **`tasks.md`** — column-0 `- [ ] <n>. <title>`
   (flat integer `<n>`), steps `  - [ ] **Step N: …**` beneath; column-0 `**Files:**` (repo-relative,
   backticked), `**Tests:**` (backticked, or `none`) and `**Commit:**` (subject, scope the module).
 

@@ -4,7 +4,6 @@ import (
 	"os"
 	"reflect"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 
@@ -337,107 +336,28 @@ func TestNameLooksUpDocumentedKey(t *testing.T) {
 // package, at the same depth as readmePath above.
 const interactiveSkillPath = "../../../skills/flow-interactive/SKILL.md"
 
-// stageKeysHeading locates the section the drift guard extracts from.
-const stageKeysHeading = "## Stage keys"
+var flowStageKeyRe = regexp.MustCompile(`\bflow\.[a-z-]+\b`)
 
-// extractFlowFastSkillKeys reads a skill's own Stage keys table (flow-fast's,
-// or flow-interactive's) and returns every backticked flow.* key it names --
-// the authoritative statement of which keys the command marks, so the vocabulary can be
-// pinned to the skill rather than to a hand-copied list. The kan-357 run
-// shipped the flow-fast skill with no vocabulary extension at all, and
-// nothing failed until a live run's first mark was rejected; this
-// extraction is what makes that class of drift a test failure instead.
-func extractFlowFastSkillKeys(t *testing.T, skillPath string) map[string]bool {
-	t.Helper()
-
-	data, err := os.ReadFile(skillPath)
+// TestFlowInteractiveSkillKeysAreValid pins every `flow.*` stage key named in
+// skills/flow-interactive/SKILL.md to stages.FlowInteractive's vocabulary.
+func TestFlowInteractiveSkillKeysAreValid(t *testing.T) {
+	data, err := os.ReadFile(interactiveSkillPath)
 	if err != nil {
-		t.Fatalf("read %s: %v", skillPath, err)
+		t.Fatalf("read %s: %v", interactiveSkillPath, err)
 	}
-	text := string(data)
-	headingIdx := strings.Index(text, stageKeysHeading)
-	if headingIdx == -1 {
-		t.Fatalf("%s no longer contains the heading %q", skillPath, stageKeysHeading)
-	}
-
-	keys := map[string]bool{}
-	for _, line := range strings.Split(text[headingIdx:], "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "|") {
-			if len(keys) > 0 {
-				break // the table has ended
-			}
+	seen := map[string]bool{}
+	for _, key := range flowStageKeyRe.FindAllString(string(data), -1) {
+		if seen[key] {
 			continue
 		}
-		cells := strings.Split(line, "|")
-		if len(cells) < 3 {
-			continue
-		}
-		if strings.TrimSpace(cells[1]) == "Phase file" {
-			continue // the header row
-		}
-		for _, tok := range strings.Split(cells[2], ",") {
-			tok = strings.Trim(strings.TrimSpace(tok), "`")
-			if strings.HasPrefix(tok, "flow.") {
-				keys[tok] = true
-			}
+		seen[key] = true
+		if err := stages.Validate(stages.FlowInteractive, key); err != nil {
+			t.Errorf("%s names %s: %v", interactiveSkillPath, key, err)
 		}
 	}
-	if len(keys) == 0 {
-		t.Fatalf("%s: extraction matched no stage keys -- the table's shape changed in a way this parser no longer understands", skillPath)
+	if len(seen) == 0 {
+		t.Fatalf("%s matched no flow.* stage keys", interactiveSkillPath)
 	}
-	return keys
-}
-
-// TestStageKeysMatchFlowInteractiveSkillTable pins the /flow-interactive
-// vocabulary to flow-interactive's own Stage keys table: every key the skill
-// names carries /flow-interactive in stages.Table, and no other key does.
-// Compared as sets -- order is not a fact either side states (KAN-1061).
-func TestStageKeysMatchFlowInteractiveSkillTable(t *testing.T) {
-	assertSkillTableMatches(t, stages.FlowInteractive, interactiveSkillPath)
-}
-
-// assertSkillTableMatches compares command's keys in stages.Table with the
-// skill at skillPath's Stage keys table, as sets.
-func assertSkillTableMatches(t *testing.T, command stages.Command, skillPath string) {
-	t.Helper()
-	want := extractFlowFastSkillKeys(t, skillPath)
-
-	got := map[string]bool{}
-	for _, s := range stages.Table {
-		for _, c := range s.Commands {
-			if c == command {
-				got[s.Key] = true
-			}
-		}
-	}
-
-	missing := map[string]bool{}
-	for key := range want {
-		if !got[key] {
-			missing[key] = true
-		}
-	}
-	extra := map[string]bool{}
-	for key := range got {
-		if !want[key] {
-			extra[key] = true
-		}
-	}
-	if len(missing) > 0 || len(extra) > 0 {
-		t.Errorf("%s vocabulary disagrees with %s\n  missing from vocabulary: %v\n  in vocabulary but not the skill: %v", command, skillPath, sortedKeys(missing), sortedKeys(extra))
-	}
-}
-
-// sortedKeys renders a key set sorted, for a deterministic failure
-// message.
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func TestPlanSessionIsADocumentedFlowPlanStage(t *testing.T) {

@@ -78,7 +78,7 @@ one `Decisions:` entry per defect. `<k>` is one past existing `fix-<k>.md` files
    naming `fix-<k>.md`, `LEDGER:` below). Commit `fix(<module>): <subject>` with
    `--trailer "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>"` (no `Task-Id:`) and
    push. Every `not-fixed:` goes to the next fixer or is withdrawn with reason in
-   `visual-verification.md`; `undrawn:` is drawn first (`skills/flow/review-panel.md`).
+   `visual-verification.md`; `undrawn:` is drawn first (`skills/flow/designer-brief.md`).
 3. **Re-run the failing check** under `flow.verify` (key `verify-fix-<k>`): in-run re-runs the stage
    that failed (lint/test first if code changed); a fix run runs lint/test, then visual verify only
    if `ui paths` changed. Verify a fresh build from HEAD on the exact scenario.

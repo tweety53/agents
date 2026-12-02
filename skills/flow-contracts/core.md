@@ -45,7 +45,7 @@ Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → mer
 - **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/spectre/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
 - **Change directory**: `<project>/spectre/changes/<name>/`, never committed.
 - **Project config**: `<main-checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`.
-- **Git & trailers**: push every commit to `origin` (`Branch backup`). Task commits carry `Task-Id:`; non-task commits carry `Flow-Key:`.
+- **Git & trailers** (`/flow`): parent pushes change commits to `origin`; task commits carry `Task-Id:`, non-task commits carry `Flow-Key:`.
 
 ## Auto-resolution
 

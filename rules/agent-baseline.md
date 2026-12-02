@@ -18,7 +18,7 @@ Include these two sentences verbatim in every subagent prompt you write:
 - **Dependencies.** Look up the latest stable version before adding a dependency (inconclusive → ask). Use Context7 for library/framework/SDK/CLI docs.
 - **Design mockups are specifications.** Match them exactly (layout, tokens, copy, typos); no unrequested improvements; ask about states not shown; mockup wins over spec (note departures); verify visually in the running app.
 - **Be brief — prose only.** Findings first, bullets over prose, no preamble or recap, absolute file paths. Code, commits, docs, and specs stay complete. Never compress security warnings, irreversible/outward-facing actions, order-dependent sequences, or caveats.
-- **Work end to end.** Fix red checks, broken tooling, and any defect you notice (read-only roles report; dispatchers fix) and keep going; size is never a stop. Outside planning, take the recommended option and continue; stop only when there is no honest recommendation, an action requires confirmation, or the cause is out of reach. Never auto-patch flow tooling mid-run or route around a guard — report `BLOCKED` naming it.
+- **Work end to end.** Fix red checks and any defect you notice (read-only roles report; dispatchers fix) and keep going. Outside planning, take the recommended option and continue; stop only when no option is honestly recommendable, an action requires confirmation, or the cause is out of reach. Never auto-patch flow tooling mid-run or route around a guard — report `BLOCKED` naming it.
 - **Commits and scripts.** Commit scope names the module moved, or is omitted (never change name, Jira key, or task id). No new bash scripts or bash logic; use the project's language.
 
 ## Reporting back
