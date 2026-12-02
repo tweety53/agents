@@ -59,7 +59,8 @@
 //
 // THE GREEN SKIP. Outside -full, a `lint` or `test` list whose stamp names
 // HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD` and
-// exits 0, running and recording nothing: a re-run would prove nothing new.
+// runs no command; a recorded run still begins and ends its row. A re-run
+// would prove nothing new.
 //
 // THE HEAVY SLOT. A `test` or `visual` list first waits for one of flowd's
 // heavy-run slots (core.HeavySlot) and runs nothing when none frees.
@@ -397,12 +398,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "usage")
 		return 2
 	}
-	// THE GREEN SKIP: before the heavy slot and the row's begin, so a skipped
-	// list waits for nothing and records nothing.
-	if !full && (args[1] == "lint" || args[1] == "test") && rvlGreen(env, abs(args[0]), args[1]) {
-		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", args[1])
-		return 0
-	}
 	// THE HEAVY SLOT: before the row's begin, so a refused run records none.
 	if args[1] != "lint" {
 		release, ok := core.HeavySlot(env, "run-verify-list", "run-verify-list "+args[1]+" "+abs(args[0]), stderr)
@@ -652,6 +647,12 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			running = p
 			os.WriteFile(running+"-"+list, nil, 0o666)
 		}
+	}
+	// THE GREEN SKIP: after the begin, so a recorded row still ends by the
+	// usual rules, with no command run.
+	if !full && (list == "lint" || list == "test") && rvlGreen(env, abs(wt), list) {
+		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", list)
+		cmds = nil
 	}
 	var verdict []string // each failing test command's VERDICT line
 	if list == "test" {
