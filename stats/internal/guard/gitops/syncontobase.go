@@ -13,8 +13,8 @@ import (
 // scripts/sync-onto-base.sh shim (KAN-1058).
 //
 // flow-guard sync-onto-base — sync a finishing worktree onto its base's tip, in a
-// guard instead of the hand-typed recipe skills/flow/land.md
-// carried (KAN-860).
+// guard instead of a hand-typed recipe (KAN-860); its conflict handling is
+// **Conflict** in skills/flow/land.md.
 //
 // Usage:
 //

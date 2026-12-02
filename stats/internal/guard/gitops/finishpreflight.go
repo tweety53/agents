@@ -8,13 +8,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/check-finish-preflight.sh shim (KAN-1058).
-//
-// flow-guard check-finish-preflight — decide whether /flow should integrate
-// (run 1) or clean up (run 2), or refuse because it cannot tell.
-//
-// Usage: flow-guard check-finish-preflight <worktree> <base-ref> <recorded-merge-base|->
+// check-finish-preflight — decide whether /flow should integrate (run 1) or
+// clean up (run 2), or refuse because it cannot tell. No longer a flow-guard
+// subcommand: integrate-change prepare calls CheckFinishPreflight in process
+// with <worktree> <base-ref> <recorded-merge-base|->.
 //
 // Prints ONE verdict line to stdout, and after a RUN1 a second, check-base-moved's
 // own CLEAR / MOVED / REFUSE line about the same worktree:

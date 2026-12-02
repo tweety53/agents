@@ -152,14 +152,12 @@ type ic struct {
 // refusal or a failed git step needs the parent or the operator, and the
 // stage mark open at that point is closed `stopped` (`not-run-2` where
 // run 2's contract names it), its end carrying
-// `-reason "STOP: <kind>"`; 2 usage, a guard it
-// sequences missing beside it (named on stderr, nothing run), or the state
-// record cannot be read.
+// `-reason "STOP: <kind>"`; 2 usage or the state record cannot be read.
 //
-// Every sibling guard below runs in this same binary (RunSibling). The
-// process moves to `/` once its arguments are resolved, so it never holds a
-// worktree it removes; every child runs in `/` too, save the calls the bash
-// ran in a subshell `cd`, which keep their own directory.
+// Every guard below runs in process (core.Nested), recorded as its own guard
+// run, save project-get, prepare-workspace under verify-change and
+// run-verify-list, which run as flow-guard children (RunSibling). The process moves to `/` once its arguments are resolved, so it never
+// holds a worktree it removes; every sub-guard runs in `/` too.
 func integrateChange(args []string, env core.Env, stdout, stderr io.Writer) int {
 	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "integrate-change", stopOutcome: "stopped",
 		bases: map[int]string{}, rb: map[int]string{}, squashed: map[int][]string{}}

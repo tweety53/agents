@@ -30,12 +30,12 @@ import (
 //
 // Exit 0 whenever a verdict was reached; exit 2 when the tree cannot be read.
 // The VERDICT carries the answer, not the exit status — see
-// flow-guard check-finish-preflight's header for why this repository separates them
+// CheckFinishPreflight's header (finishpreflight.go) for why this repository separates them
 // (design.md: verdict-protocol-matches-siblings). This guard performs no
 // fetch of its own: flow-guard resolve-base-branch fetched the worktree when the
 // caller resolved the base ref.
 //
-// Base-ref resolution is shared with flow-guard check-finish-preflight via
+// Base-ref resolution is shared with CheckFinishPreflight via
 // stats/internal/guard/gitops/resolveremotebase.go (design.md: base-moved-is-a-guard), so
 // the two guards can never disagree about which ref answers a question about
 // the base.
@@ -48,7 +48,7 @@ import (
 //
 // Every git invocation whose failure would otherwise be read as an answer is
 // captured into a variable and checked on its own line, never piped straight
-// into `sort`/`comm`/`wc` — the reasoning flow-guard check-finish-preflight's signal
+// into `sort`/`comm`/`wc` — the reasoning CheckFinishPreflight's signal
 // (d) comment recorded at d71a2327 (now stats/internal/guard/gitops/finishpreflight.go's (d)),
 // cited rather than restated here. A failing
 // invocation is exit 2 with a named message, never a CLEAR.
@@ -69,7 +69,7 @@ import (
 // `merge base now <sha>`: the caller's `<rebased-merge-base>` for that
 // worktree for the rest of the run.
 
-// CheckBaseMoved is check-base-moved, run in process (FoldedGuards) and printed by flow-guard check-finish-preflight after a RUN1, never a subcommand of its own: the comment above is the contract -- one CLEAR/MOVED/REFUSE verdict line on stdout, exit 0
+// CheckBaseMoved is check-base-moved, run in process and printed by CheckFinishPreflight after a RUN1, never a subcommand of its own: the comment above is the contract -- one CLEAR/MOVED/REFUSE verdict line on stdout, exit 0
 // whenever a verdict was reached, exit 2 when the tree cannot be read. The
 // reasoning for each step, moved here from the bash body it replaced
 // (d71a2327), sits beside the code it explains.

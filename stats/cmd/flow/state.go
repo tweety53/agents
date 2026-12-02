@@ -1021,7 +1021,7 @@ var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 //
 // Its caller in runStateSet exits 2 before anything is written: a
 // malformed merge base is a caller mistake that would otherwise surface
-// only when flow-guard check-finish-preflight refuses at the finish gate
+// only when the finish preflight (integrate-change prepare) refuses
 // (KAN-265).
 //
 // The paths are sorted so that a body carrying several bad values names
