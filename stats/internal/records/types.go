@@ -822,14 +822,6 @@ type Request struct {
 	State            string     `json:"state"`
 }
 
-// SimilarSelfReviewFinding is a self-review finding returned by the similarity read, with its
-// theme (read from the note's prefix) and its BM25 score against the query.
-type SimilarSelfReviewFinding struct {
-	SelfReviewFinding
-	Theme string  `json:"theme,omitempty"`
-	Score float64 `json:"score"`
-}
-
 // ConfidenceEstimate is one confidence estimate below 100% (KAN-1130): how
 // confident an agent was, 1-99, that the plan is executed as written, and
 // what would move it to 100. Stage is plan or implement. A plan row carries

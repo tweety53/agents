@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
@@ -52,7 +51,6 @@ type selfreviewStore interface {
 	GetSelfReviewFinding(ctx context.Context, projectKey string, id int64) (records.SelfReviewFinding, error)
 	// DeclinedSelfReviewFindings backs the declined-overlap read a finding is checked against before filing.
 	DeclinedSelfReviewFindings(ctx context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error)
-	SimilarSelfReviewFindings(ctx context.Context, projectKey, query string, n int) ([]records.SimilarSelfReviewFinding, error)
 
 	// ReviewSelfReviewFinding backs the review route: the operator's approve or decline of a suggestion.
 	ReviewSelfReviewFinding(ctx context.Context, projectKey string, id int64, status, reason string) error
@@ -338,45 +336,4 @@ func (h *selfreviewHandler) declinedFindings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// similarFindings serves GET /api/v1/self-review-similar/{project}?q=<text>&n=<N> (default 5): the
-// project's findings most similar to the text, best first, each with its score.
-func (h *selfreviewHandler) similarFindings(w http.ResponseWriter, r *http.Request) {
-	n := 5
-	if v := r.URL.Query().Get("n"); v != "" {
-		var err error
-		if n, err = strconv.Atoi(v); err != nil {
-			writeError(w, http.StatusBadRequest, "n must be a number")
-			return
-		}
-	}
-	var out []records.SimilarSelfReviewFinding
-	var err error
-	if m, ok := h.store.(similarModer); ok {
-		var mode string
-		var hybridErr error
-		out, mode, hybridErr, err = m.SimilarSelfReviewFindingsMode(r.Context(), r.PathValue("project"), r.URL.Query().Get("q"), n)
-		if err == nil {
-			w.Header().Set("X-Similar-Mode", mode)
-			if hybridErr != nil {
-				h.logger.Warn("hybrid similarity unavailable, BM25 only", "err", hybridErr)
-				w.Header().Set("X-Similar-Error", strings.NewReplacer("\r", " ", "\n", " ").Replace(hybridErr.Error()))
-			}
-		}
-	} else {
-		out, err = h.store.SimilarSelfReviewFindings(r.Context(), r.PathValue("project"), r.URL.Query().Get("q"), n)
-		w.Header().Set("X-Similar-Mode", store.SimilarModeBM25)
-	}
-	if err != nil {
-		status, msg := mapStoreError(h.logger, "similar self-review findings", err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// similarModer is the store's mode-reporting similar read; a store without it answers BM25.
-type similarModer interface {
-	SimilarSelfReviewFindingsMode(ctx context.Context, projectKey, query string, n int) ([]records.SimilarSelfReviewFinding, string, error, error)
 }

@@ -267,7 +267,6 @@ file marks each key is **Stage keys** (`skills/flow-contracts/core.md`).
 | `scripts/` | `flow-guard`, the bootstrap that builds and runs every guard |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `templates/` | The `CLAUDE.md` a project install copies in when it has none |
-| `experiments/` | Measurements behind design choices, e.g. `rag/` |
 | `docs/` | The detail pages linked above |
 | `spectre/peers` | Declared peer repositories (name and relative path) for cross-repo changes (`skills/flow/implement.md`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |

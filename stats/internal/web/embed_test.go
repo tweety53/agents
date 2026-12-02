@@ -601,7 +601,3 @@ func (fakeStore) DeclinedSelfReviewFindings(context.Context, string, string, []s
 func (fakeStore) SelfReviewFindingsPage(context.Context, store.Period, *string, string, string, int, int) (store.SelfReviewPage, error) {
 	return store.SelfReviewPage{}, nil
 }
-
-func (fakeStore) SimilarSelfReviewFindings(context.Context, string, string, int) ([]records.SimilarSelfReviewFinding, error) {
-	return nil, nil
-}
