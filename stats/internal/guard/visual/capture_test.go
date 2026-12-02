@@ -351,3 +351,160 @@ func TestVisualCaptureErrors(t *testing.T) {
 		t.Errorf("failing capture: rc=%d, want 1", r.Rc)
 	}
 }
+
+// captureCfg is a `## visual verification` section with screenshots under
+// shots (frames under mockups when the worktree has that directory) and
+// capture as its command, plus extra.
+func captureCfg(wt, capture, extra string) string {
+	mockups := ""
+	if _, err := os.Stat(filepath.Join(wt, "mockups")); err == nil {
+		mockups = "| `mockups` | `mockups` |\n"
+	}
+	return "# test\n## visual verification\n\n| Setting | Value |\n|---|---|\n" +
+		"| `screenshots` | `shots` |\n" + mockups + "\n" +
+		"| Command | Runs |\n|---|---|\n| `capture` | `" + capture + "` |\n" + extra
+}
+
+func captureEnv(wt, timeout string) core.Env {
+	return core.Env{Dir: wt, Getenv: func(k string) string {
+		if k == "FLOW_VISUAL_CAPTURE_TIMEOUT" {
+			return timeout
+		}
+		return os.Getenv(k)
+	}}
+}
+
+// A child the capture leaves running must not hold the guard open: neither a
+// backgrounded one nor one in its own session, which the group kill misses.
+func TestVisualCaptureLeftoverChildDoesNotBlock(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	writeTestPNG(t, filepath.Join(wt, "seed.png"), 4, 4, color.RGBA{R: 1, A: 255})
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"),
+		captureCfg(wt, "mkdir -p shots && cp seed.png shots/ok.png && (sleep 8 &) && echo started", ""))
+	start := time.Now()
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, "30s"))
+	if r.Rc != 0 {
+		t.Fatalf("backgrounded child: rc=%d out=%q err=%q, want 0", r.Rc, r.Stdout, r.Err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("backgrounded child: returned after %s, want at once", d)
+	}
+
+	wt2 := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wt2, ".flow", "project.md"),
+		captureCfg(wt2, `perl -MPOSIX -e 'setsid(); exec qw(sleep 15)' & wait`, ""))
+	start = time.Now()
+	r = runGuard("visual-capture", []string{wt2}, captureEnv(wt2, "300ms"))
+	if r.Rc != 1 || !strings.Contains(r.Err, "timed out") {
+		t.Fatalf("setsid child: rc=%d err=%q, want 1 timed out", r.Rc, r.Err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("setsid child: returned after %s, want at the timeout", d)
+	}
+}
+
+func TestVisualCaptureInvalidTimeoutRefused(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), captureCfg(wt, "touch ran", ""))
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, "10 minutes"))
+	if r.Rc != 2 || !strings.Contains(r.Err, "FLOW_VISUAL_CAPTURE_TIMEOUT") {
+		t.Fatalf("invalid timeout: rc=%d err=%q, want 2 naming FLOW_VISUAL_CAPTURE_TIMEOUT", r.Rc, r.Err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "ran")); err == nil {
+		t.Fatal("capture ran despite the invalid timeout")
+	}
+}
+
+// A failing prepare-workspace must stop the capture: its defaults name the
+// dev workspace's own store.
+func TestVisualCapturePrepareWorkspaceFailureRefused(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir() // no git: detached-like, so prepare-workspace runs and cannot name a change
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), captureCfg(wt, "touch ran", "\n"+
+		"## workspace isolation\n\n| Resource | Variable | Default | In a workspace |\n|----------|----------|---------|----------------|\n"+
+		"| `port` | `API_PORT` | `8080` | `+<offset>` |\n"+guardtest.ProjectCommands))
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, ""))
+	if r.Rc != 2 || !strings.Contains(r.Err, "prepare-workspace failed") {
+		t.Fatalf("failing prepare-workspace: rc=%d err=%q, want 2 naming prepare-workspace", r.Rc, r.Err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "ran")); err == nil {
+		t.Fatal("capture ran with the default workspace")
+	}
+}
+
+// --spec lists only that spec's snapshot directory; another spec's stale
+// baselines are not this run's captures.
+func TestVisualCaptureSpecFiltersScreenshots(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	writeTestPNG(t, filepath.Join(wt, "shots", "home.spec.ts-snapshots", "home.png"), 4, 4, color.RGBA{R: 1, A: 255})
+	writeTestPNG(t, filepath.Join(wt, "shots", "other.spec.ts-snapshots", "old.png"), 4, 4, color.RGBA{G: 1, A: 255})
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), captureCfg(wt, "echo <spec>", ""))
+	r := runGuard("visual-capture", []string{wt, "--spec", "e2e/home.spec.ts"}, captureEnv(wt, ""))
+	if r.Rc != 0 || !strings.Contains(r.Stdout, "home.png") {
+		t.Fatalf("--spec: rc=%d out=%q err=%q, want 0 listing home.png", r.Rc, r.Stdout, r.Err)
+	}
+	if strings.Contains(r.Stdout, "old.png") {
+		t.Fatalf("--spec listed another spec's screenshot:\n%s", r.Stdout)
+	}
+}
+
+// Of frames sharing a stem the newest wins — designer-10 sorts before
+// designer-9 — and a Playwright `-<project>` suffix still pairs; a capture
+// with no frame is named UNPAIRED.
+func TestVisualCapturePairsNewestFrameAndProjectSuffix(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	old := filepath.Join(wt, "mockups", "designer-9", "home.png")
+	writeTestPNG(t, old, 4, 4, color.RGBA{R: 255, A: 255})
+	writeTestPNG(t, filepath.Join(wt, "mockups", "designer-10", "home.png"), 4, 4, color.RGBA{G: 255, A: 255})
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPNG(t, filepath.Join(wt, "shots", "home-chromium-darwin.png"), 4, 4, color.RGBA{B: 255, A: 255})
+	writeTestPNG(t, filepath.Join(wt, "shots", "extra-chromium-darwin.png"), 4, 4, color.RGBA{B: 255, A: 255})
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), captureCfg(wt, "true", ""))
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, ""))
+	if r.Rc != 0 || !strings.Contains(r.Stdout, "PAIR: home ") {
+		t.Fatalf("project suffix: rc=%d out=%q err=%q, want PAIR: home", r.Rc, r.Stdout, r.Err)
+	}
+	if !strings.Contains(r.Stdout, "UNPAIRED: "+filepath.Join(wt, "shots", "extra-chromium-darwin.png")) {
+		t.Errorf("no UNPAIRED line for extra:\n%s", r.Stdout)
+	}
+	f, err := os.Open(filepath.Join(wt, ".superpowers", "sdd", "visual-pairs", "home.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, g, _, _ := img.At(0, 0).RGBA(); g == 0 || r != 0 {
+		t.Errorf("paired the older designer-9 frame, want designer-10's")
+	}
+}
+
+func TestVisualCaptureRegressionWorktreeListFailure(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	wt := filepath.Join(base, "app")
+	var g guardtest.FxGit
+	g.CopyShape(wt, guardtest.RepoShape{Branch: "main", Commit: "base"})
+	if g.Err != nil {
+		t.Fatal(g.Err)
+	}
+	notARepo := filepath.Join(base, "reg")
+	if err := os.MkdirAll(notARepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "project.md"), "# test\n## visual verification\n\n| Setting | Value |\n|---|---|\n"+
+		"| `screenshots` | `shots` |\n| `regression checkout` | `"+notARepo+"` |\n\n| Command | Runs |\n|---|---|\n| `capture` | `true` |\n")
+	r := runGuard("visual-capture", []string{wt}, captureEnv(wt, ""))
+	if r.Rc != 2 || !strings.Contains(r.Err, "cannot list the worktrees") {
+		t.Fatalf("unlistable regression checkout: rc=%d err=%q, want 2 naming the listing failure", r.Rc, r.Err)
+	}
+}
