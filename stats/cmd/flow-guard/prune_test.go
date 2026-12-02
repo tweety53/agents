@@ -81,3 +81,31 @@ func TestPruneCacheRunsOncePerWindow(t *testing.T) {
 		t.Fatal("a run past the window did not prune")
 	}
 }
+
+// TestPruneCacheRemovesKilledBuildLeftovers: a bootstrap build killed before
+// its rename leaves flow-guard.<pid> and flow-guard.<pid>.t in its checkout's
+// directory, which no later build reuses.
+func TestPruneCacheRemovesKilledBuildLeftovers(t *testing.T) {
+	cache := t.TempDir()
+	now := time.Now()
+	own := filepath.Join(cache, "%own%checkout%stats")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-2 * pruneInterval)
+	for name, age := range map[string]time.Time{"flow-guard": old, "flow-guard.123": old, "flow-guard.123.t": old, "flow-guard.456": now} {
+		p := filepath.Join(own, name)
+		if err := os.WriteFile(p, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, age, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneCache(filepath.Join(own, "flow-guard"), now)
+	for name, want := range map[string]bool{"flow-guard": true, "flow-guard.123": false, "flow-guard.123.t": false, "flow-guard.456": true} {
+		if _, err := os.Stat(filepath.Join(own, name)); (err == nil) != want {
+			t.Errorf("%s kept=%v, want %v", name, err == nil, want)
+		}
+	}
+}

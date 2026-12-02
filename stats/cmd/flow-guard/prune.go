@@ -26,7 +26,8 @@ var cacheKey = regexp.MustCompile(`^(%.+|[0-9a-f]{64})$`)
 // checkout adds a directory <cache>/<stats path, each / as %>/flow-guard, and
 // nothing else ever removes one, a removed worktree's included. When exe is
 // such a binary it marks its own directory used and removes every sibling
-// directory unused for cacheKeyMaxAge, at most once per pruneInterval. Any other
+// directory unused for cacheKeyMaxAge and its own directory's leftovers of a
+// killed build, at most once per pruneInterval. Any other
 // exe (go run, a test binary) is left alone, and every failure is ignored --
 // pruning is housekeeping, never a reason for a guard to fail.
 func pruneCache(exe string, now time.Time) {
@@ -44,6 +45,15 @@ func pruneCache(exe string, now time.Time) {
 		_ = f.Close()
 	}
 	_ = os.Chtimes(stamp, now, now)
+	// A build killed before its rename leaves flow-guard.<pid>[.t] beside the
+	// binary; a running build's are younger than pruneInterval.
+	if leftovers, err := filepath.Glob(filepath.Join(own, "flow-guard.*")); err == nil {
+		for _, p := range leftovers {
+			if info, err := os.Stat(p); err == nil && now.Sub(info.ModTime()) > pruneInterval {
+				_ = os.Remove(p)
+			}
+		}
+	}
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		return
