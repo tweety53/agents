@@ -200,7 +200,7 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 }
 
 // ccMutationCopy reports whether path is a throwaway copy of change name's
-// apply worktree: review-panel-optional-slots.md's
+// apply worktree: skills/flow/review-panel.md's
 // `<worktree>-mutation-<round>` (kan-1037), matched on the path's last
 // element as `<name>-mutation-` followed by digits and nothing else. The
 // caller only
