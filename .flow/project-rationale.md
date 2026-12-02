@@ -1,7 +1,7 @@
 # flow project configuration — agents — rationale
 
 This file is the reasoning behind `.flow/project.md`.
-**A `/flow*` run never loads it — appendices are for whoever edits a contract.** `flow-guard project-get`
+**A `/flow*` run never loads it — this project's own rationale record, for whoever edits `project.md`.** `flow-guard project-get`
 reads only `project.md`.
 
 ## .flow/project.md — apps
