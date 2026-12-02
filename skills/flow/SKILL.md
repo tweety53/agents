@@ -6,29 +6,17 @@ license: MIT
 ---
 
 Drive the three-state pipeline (`STARTED` → `IN_PROGRESS` → `FINISHED`) end to end in one command.
-This file is the router: it resolves state and dispatches into the phase file in force.
+Load `skills/flow-contracts/core.md` first, then route to the phase file below.
 
-**Announce at start:** "Using flow for change `<name>`."
+**Arguments.** Only flag: `--base <branch>` on a creating run (recorded by `flow-guard
+kickoff-worktree <project> <name> <base>` and read back by `flow-guard resolve-base-branch`; if a
+recorded base is gone from origin, re-point with land's `STOP: base-mismatch` commands). Positional
+argument: optional change name, description or Jira key, or fix instructions at `IN_PROGRESS`.
 
-**Load `skills/flow-contracts/core.md` first** — canonical for the states, the transition table,
-stage marks, guard presence and resolution, the state record, project configuration, Jira,
-operator prompts and the handoff shape. **Stage keys** (`skills/flow-contracts/core.md`) names
-which phase file marks each key. Load every contract and phase file with the file-read tool in offset chunks, never `cat`.
-
-**No flags** but one. The only argument is the optional change name or description on a creating or
-resuming run, or fix instructions at `IN_PROGRESS`; report anything else.
-
-**`--base <branch>` on a creating run** names the branch the change is cut from and lands on, in
-place of `origin/HEAD`'s. Kickoff records it (`flow-guard kickoff-worktree <project> <name>
-<base>`) and `flow-guard resolve-base-branch` reads it back for every later phase. A recorded base
-gone from origin is refused by name: re-point every worktree with the three commands land's
-`STOP: base-mismatch` answer names (`skills/flow/land.md`), then re-run.
-
-**Models.** The implementer groups, review panel and visual verification are decided per change by
-the plan check (**4. Plan check**, `skills/flow/plan.md`) from the recorded `decision.json`. Every
-dispatch runs on its role's pair, picked by `flow-guard pair-judge` at dispatch time (**Model and
-effort**, `skills/flow-contracts/model-policy.md`). A session instruction overrides the pairs it
-names for this run only, never rewriting the settings store.
+**Models.** Implementer groups, review panel and visual verification come from
+`<abs-worktree>/.superpowers/sdd/decision.json` (**4. Plan check**, `skills/flow/plan.md`). Every
+dispatch runs on the pair `flow-guard pair-judge` picks (`skills/flow-contracts/model-policy.md`).
+An explicit operator instruction overrides pairs for this run only.
 
 ## Reading the state
 
@@ -36,33 +24,16 @@ names for this run only, never rewriting the settings store.
 flow state get <name-or-best-guess> -C <repo-root>
 ```
 
-Run it as its own Bash call, never chained to another command. **No state** is exit 1 with `flow: no state recorded for
-<project>/<name>` on stderr; any other exit 1 is a failure to report. **This call is the health
-check**: a `⛔ flow: flowd unreachable` line stops the run — tell the operator to run `make -C
-<agents repo>/stats restart` and re-run `/flow`.
+No state is exit 1 with `flow: no state recorded for <project>/<name>` on stderr (any other non-zero
+exit stops the run).
 
-- **No state** as above, or exit 0 with `"synthetic": true` — a creating run:
-  `skills/flow/plan.md`. It ends at the plan gate with a `/clear` handoff, and the next
-  `/flow <name>` enters **The parent orchestrates directly** (`skills/flow/implement.md`).
-- **`"state": "STARTED"`** — **Resuming at `STARTED`** (`skills/flow/plan.md`).
-- **`"state": "IN_PROGRESS"`, an argument other than the change's name** — a fix run:
-  **The fix loop** (`skills/flow/verify.md`); unless the run leaves an open question, it continues into integrate once it
-  writes the state (**Write `IN_PROGRESS`**, `skills/flow/verify.md`).
-- **`"state": "IN_PROGRESS"`, no argument or the change's name alone** (**Change name
-  resolution (all `/flow*` commands)**, `skills/flow-contracts/core.md`) — an integrate run:
-  **Deciding which run this is** (`skills/flow/land.md`).
-- **`"state": "FINISHED"`** — the wrong-state handoff of **States and transitions**
-  (`skills/flow-contracts/core.md`); proceed only on an explicit override.
+- **No state**, or exit 0 with `"synthetic": true` → creating run (`skills/flow/plan.md`). Ends at
+  the plan gate with a `/clear` handoff; the next `/flow <name>` implements (`skills/flow/implement.md`).
+- **`"state": "STARTED"`** → **Resuming at `STARTED`** (`skills/flow/plan.md`).
+- **`"state": "IN_PROGRESS"` + fix instructions** → fix run (**The fix loop**, `skills/flow/verify.md`),
+  continuing into integrate unless a question is open.
+- **`"state": "IN_PROGRESS"`, bare or change name alone** → integrate run (`skills/flow/land.md`).
+- **`"state": "FINISHED"`** → wrong-state handoff (`skills/flow-contracts/core.md`); proceed only on
+  an explicit override.
 
-**Check guard presence** (**Guard presence check**, `skills/flow-contracts/core.md`).
-
-**Every mark's `<change>` is a resolved change name**, deferred on a creating run until `skills/flow/plan.md` produces it.
-
-## Guardrails
-
-- Never ask a planning-effort, model, or review-panel question: the panel is the recorded
-  decision's (**Review panel**, `skills/flow/review-panel.md`).
-- Never skip the design gate, or leave `tasks.md` a thin scaffold.
-- Never advance the state past what the phase in force is entitled to write — a fix never moves
-  the state; an implementation run only ever writes `IN_PROGRESS`; only run 2 (`skills/flow/land.md`)
-  writes `FINISHED`.
+Never ask a planning-effort, model, or review-panel question.

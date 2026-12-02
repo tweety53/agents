@@ -7,82 +7,57 @@ license: MIT
 compatibility: Standalone, requires the change's default branch, or its `--base` branch, to be checked out and a context bundle saved in flowd.
 ---
 
-The self-review pass over the bundle `/flow`'s run 1 (**Run the self-review pass**,
-`skills/flow/land.md`) or **Explicit stop** (`skills/flow-interactive/SKILL.md`) assembles, or,
-standalone, the one flowd saved at cleanup. One argument, the change name; it writes no change
-record and marks no `flow stage`. **Announce at start:** "Using flow-self-review."
-
-**Read-only and filing-only:** no fix, no landing, no worktree, no fixer or reviewer; at most three
-high-impact findings filed `suggested`, every other in-scope finding recorded `noted`.
+Read-only, filing-only self-review pass over the context bundle (`skills/flow/land.md`,
+`skills/flow-interactive/SKILL.md`, or standalone from flowd). Writes no change record, marks no
+`flow stage`, fixes and lands nothing; files at most 3 high-impact findings `suggested`, records
+others `noted`.
 
 ## Workflow
 
-### 1. Resolve and refuse
+### 1. Resolve and refuse (standalone only)
 
-Standalone only: write `flow self-review bundle -change <name>`'s stdout, run from the main checkout,
-to `<sr-dir>/bundle.md` (`<sr-dir>` is `<flow state dir>/self-review/<name>/`); exit 1 stops. `git
-branch --show-current` must be the change's landing branch; any other prints the branch and stops.
-Inside a run the bundle is already there and the pass starts at step 2.
+From the main checkout (must be on the change's landing branch), write
+`flow self-review bundle -change <name>` to `<sr-dir>/bundle.md`
+(`<sr-dir>` = `<flow state dir>/self-review/<name>/`); exit 1 stops. Inside a run, start at step 2.
 
 ### 2. Read the bundle and run the seven angles
 
-A change already holding a completed `self-review-<name>-pass` row (`flow record dispatches
--change <name>`) dispatches nothing and resumes at step 3 from `<sr-dir>/findings.md`. Otherwise
-empty `<sr-dir>` of all but `bundle.md` and dispatch one fresh read-only subagent, key
-`self-review-<name>-pass`, on the pair `flow-guard pair-judge self-review-pass <prompt>` picks, its
-prompt naming the bundle and `<sr-dir>` and carrying this step and the baseline pointer. This
-session — never the subagent — opens the row just before the dispatch and closes it on the hand-back:
+If `flow record dispatches -change <name>` already has a completed `self-review-<name>-pass`, resume
+at step 3 from `<sr-dir>/findings.md`. Otherwise clean `<sr-dir>` except `bundle.md` and dispatch
+one fresh read-only subagent (`Role: self-review-pass`, key `self-review-<name>-pass`, pair from
+`flow-guard pair-judge self-review-pass <prompt>`, baseline pointer, bundle path, `<sr-dir>`, and
+this step). Open and close the dispatch row from this session:
 
 ```bash
 flow record dispatch begin -change <name> -role reviewer -policy-role self-review-pass -model <model> -effort <effort> -key self-review-<name>-pass -session-token self-review-<name>
 flow record dispatch end -change <name> -key self-review-<name>-pass -session-token self-review-<name> -outcome completed
 ```
 
-The pass hands back `findings.md`'s content — each finding as `F<n>`, angle, evidence, severity
-(**Severity**, `skills/flow/reviewers.md`), scope, and its top three by impact, each carrying every
-field step 3 files — which this session writes to `<sr-dir>/findings.md` byte for byte and files as
-handed back, inventing none. A suspected defect is traced to a verdict first; disproved, it is
-`noted` with the evidence. Every angle is reported, an empty one saying so:
+Write the pass's `findings.md` byte-for-byte to `<sr-dir>/findings.md` (each finding: `F<n>`, angle,
+evidence, severity per `skills/flow/reviewers.md`, scope; top 3 carrying step-3 fields). Trace
+suspected defects to a verdict; disproved → `noted` with evidence. Report every angle:
 
 | Angle | Label |
 |-------|-------|
-| A problem met, and the pipeline change that avoids it | `flow-fix` |
+| Problem met, and pipeline change that avoids it | `flow-fix` |
 | What went well, and how to repeat it | `flow-improvement` |
-| A prompt gap that cost a review or visual fix round — a reviewer miss, a false positive, an implementer rule missing | `flow-prompt-tuning` |
-| Tokens or wall-clock spent working or waiting, and how to cut it without quality loss | `flow-cost` |
-| Automation that would have avoided a problem or a manual step | `flow-automation` |
-| An instruction, guard or section that can shrink without losing what it protects | `flow-simplify` |
-| One that can go: it never fires, never loads, or costs more than it saves | `flow-cut` |
+| Prompt gap that cost a review/visual fix round | `flow-prompt-tuning` |
+| Tokens or wall-clock cut without quality loss | `flow-cost` |
+| Automation avoiding a problem or manual step | `flow-automation` |
+| Instruction, guard or section that can shrink | `flow-simplify` |
+| Something that can go: unused or costs more than it saves | `flow-cut` |
 
-The pass covers the pipeline and the project's dev tooling. A product-code defect is never filed
-and never dropped: inside a run the pass stops at the end of this step — nothing filed, recorded or
-committed — the `flow.self-review` mark closes `-outcome stopped` and the run continues into the
-fix run that defect names, in the same invocation; the next run runs the pass again. A UI-path
-commit landed after the last HEAD `visual-verdict` passed is such a defect. A standalone pass names
-it in the closing report for the operator.
+Covers pipeline and dev tooling only. A product-code defect (including a UI-path commit landed after
+the last HEAD `visual-verdict` pass) is never filed or dropped: inside a run, stop at step 2 with
+nothing filed, close `flow.self-review -outcome stopped`, and enter a fix run for that defect;
+standalone, report it to the operator.
 
 ### 3. File at most three findings
 
-Only a Critical or Important finding is filed, at most three, top ranked; zero is normal. Nothing is
-asked and no Jira issue is created: the operator approves or declines each on the Self-review
-dashboard from the row alone, so each is written for a reader who has not seen the run — plain
-words before any pipeline term. A filed finding carries:
-
-- `-kind` — `fix`, `cut` or `simplify` (the angle table's meanings);
-- `-title` — the finding in at most 80 characters;
-- `-impact` — the pain this run showed, quantified (fix rounds, minutes, tokens, a missed defect);
-- `-evidence` — anchors the operator can open: `path:line`, a guard or test exit, a dispatch, finding
-  or round number;
-- `-root-cause` — why it happened, one or two sentences;
-- `-proposal` — what to change or delete, ending in its effort `S`, `M` or `L`;
-- `-files` — the paths the proposal touches, comma-separated.
-
-Before filing, `flow self-review declined -change <name> -files <the same paths>` lists the
-declined findings naming one of those files; one proposing the same change is recorded `noted`
-instead (step 4), its note naming the declined row as `<change>#<id>`.
-
-A worked filed finding (`TestSelfReviewFindingExampleIsComplete`,
-`stats/internal/repotest/worked_examples_test.go`):
+File at most 3 Critical/Important findings (zero is normal); no Jira issues, no prompts. Write each
+for a reader who has not seen the run (plain words before pipeline terms). Before filing, check
+`flow self-review declined -change <name> -files <paths>`; if the same change was declined, record
+`noted` referencing `<change>#<id>`.
 
 ```bash
 flow self-review finding -change kan-1167-panel-diff -kind fix -severity important \
@@ -94,19 +69,18 @@ flow self-review finding -change kan-1167-panel-diff -kind fix -severity importa
   -files skills/flow/review-panel.md
 ```
 
-### 4. Record every finding in the flow store
+`-kind` is `fix`, `cut`, or `simplify`; `-title` ≤80 chars; `-proposal` ends in `Effort: S|M|L`.
 
-One call per finding: each filed one as step 3 shows, the rest `noted` with the pass's grade:
+### 4. Record remaining findings
 
 ```bash
-flow self-review finding -change <name> -angle <label> -note '<the finding, one line>' [-severity critical|important|minor]
+flow self-review finding -change <name> -angle <label> -note '<finding, one line>' [-severity critical|important|minor]
 ```
 
-A landed commit implementing a filed finding is marked `flow self-review finding-implement <id>
--commit <sha>`. A row is recorded once `flow self-review findings -change <name>` lists it; a store
-that still refuses is reported `BLOCKED` with its output.
+Mark a landed fix commit with `flow self-review finding-implement <id> -commit <sha>`. Confirm every
+row appears in `flow self-review findings -change <name>`.
 
 ### 5. Delete and report
 
-Delete `<sr-dir>` once step 4's listing holds every row. Report one line per finding — angle, what
-it was, `suggested` or `noted` — and each product defect met.
+Delete `<sr-dir>` once step 4's listing holds every row. Report one line per finding (angle, summary,
+`suggested` or `noted`) plus any product defect met.

@@ -1,85 +1,62 @@
 # Review panel
 
-Loaded by `skills/flow/SKILL.md` once `flow.implement` closes. The panel is the `panel` slots of
-this run's newest decision (`<abs-worktree>/.superpowers/sdd/decision.json`, **4. Plan check**,
-`skills/flow/plan.md`); on `/flow-interactive` it is `review-decide`'s pick (**4b. Review**). What
-a reviewer reads and returns is `skills/flow/reviewers.md`.
+Loaded once `flow.implement` closes. The panel is the `panel` slots of
+`<abs-worktree>/.superpowers/sdd/decision.json` (on `/flow-interactive`, `review-decide`'s pick).
+Reviewer contract and lenses: `skills/flow/reviewers.md`.
 
 ```bash
 flow stage begin -command '/flow' -stage flow.review <name>
 ```
 
-| id | Slot |
-|---|---|
-| `primary` | **Primary** — plan alignment and senior code review |
-| `principles` | **Principles** — the engineering principles and the project's hard invariants |
-| `test-sanity` | **Test-sanity** — would each test the diff adds or changes fail if its behaviour broke |
-| `performance` | **Performance** — call and query cost: repeats, second instance, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend |
-| `failure-modes` | **Failure-modes** — error return, timeout, partial write, concurrent re-entry |
-| `security` | **Security** — injection, authorisation, secrets, trust boundary |
-| `mutation` | **Mutation** — sabotage-proofing |
-
-**A panel runs as decided.** Only an explicit operator instruction adds a slot, from the round it
-was asked in, recorded `flow record pass -round <round> -note '<slot> added: <the operator's
-words>'`. `plan-check` adds `security` when a task's `**Files:**` matches `## security paths`.
+Run the decided panel. Only an explicit operator instruction adds a slot (recorded with
+`flow record pass -round <round> -note '<slot> added: <operator words>'`). `plan-check` adds
+`security` automatically when `**Files:**` matches `## security paths`.
 
 ## A round
 
-1. **Number and diff.** The first round is the number `flow record next-round -change <name>`
-   prints; its first finding ref is the one `flow record next-ref` prints. Write the diff of every
-   worktree of the set (**Resolving a change's worktrees**, `skills/flow-contracts/core.md`) in one
-   Bash call — the first line empties the file, then one line per worktree appends its section:
+1. **Number and diff.** Round = `flow record next-round -change <name>`; first ref =
+   `flow record next-ref`. Write every resolved worktree's diff in one Bash call:
 
    ```bash
    d=<abs-worktree>/.superpowers/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; : >"$d/final-review.diff"
    { echo "# worktree: <worktree> — merge base <merge-base>"; git -C <worktree> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >>"$d/final-review.diff" || echo "DIFF-FAILED: <worktree>"
    ```
 
-   `<excludes>` is one `':(glob,exclude)<glob>'` per line inside the fence `flow-guard project-get
-   <worktree> "panel diff exclude"` prints (none on exit 1); `DIFF-FAILED:` stops the run.
-   `late-fix.diff` is the same line over `<fix-start sha>` (no `rm`), `fix-round-<N>.diff` over
-   `<fix-base>..HEAD`.
-2. **Prompts.** Each slot's prompt is these lines and nothing else:
+   `<excludes>` is one `':(glob,exclude)<glob>'` per line inside `flow-guard project-get <worktree> "panel diff exclude"`
+   (none on exit 1); `DIFF-FAILED:` stops the run. `late-fix.diff` uses `<fix-start sha>` (no `rm`);
+   `fix-round-<N>.diff` uses `<fix-base>..HEAD`.
+2. **Prompts.** Each slot's prompt:
 
    ```text
    Role: panel-reviewer            (panel-rerun on a fix round)
-   <the baseline pointer, verbatim>
+   <baseline pointer + report-tersely line>
    Read <skill-dir>/reviewers.md: The contract and the <id> lens, then review.
    SLOT: <id>    PANEL: <every id this round runs>
    DIFF: <abs path>    RANGE: <merge-base> (pass 1) | <fix-base>..HEAD (re-run)
    WORKTREE: <worktree> [WORKTREES: <each worktree> <its range>]
-   ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or the request brief>   (primary)
-   STANDARDS: <paths, or none>                                                     (principles)
-   COPIES: <throwaway copies>    TESTS: <the plan's **Tests:** and touched test files>  (mutation)
-   FINDINGS: <its F<n> rows>    FIX REPORT: <panel-fix-report paths>               (re-run)
+   ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or request brief>     (primary)
+   STANDARDS: <regular files under project root from project-get standards|none> (principles)
+   COPIES: <throwaway copies>    TESTS: <plan **Tests:** and touched test files> (mutation)
+   FINDINGS: <its F<n> rows>    FIX REPORT: <panel-fix-report paths>             (re-run)
    REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
    ```
 
-   `STANDARDS` is `flow-guard project-get <worktree> standards`, regular files under the project root only.
-   The pair-judge digest `<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md` is this
-   prompt plus `git -C <worktree> diff --stat <RANGE>`; the reviewer never sees the stat.
-3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on the pair
-   `flow-guard pair-judge <role> <digest>` picks (`/flow-interactive` pass 1: `review-decide`'s),
-   `model` explicit, in parallel, **at most three at once** across every round and request. Pass 1
-   starts on a green branch (`skills/flow/implement.md`); a live check's before figures (**Live
-   check**, `skills/flow/verify.md`) are measured at the merge base into
-   `<abs-worktree>/.superpowers/sdd/live-before.md` first.
-4. **Bracket.** `git -C <worktree> status --porcelain` before launch and before any report is read
-   must match, `.superpowers/` aside; a mismatch stops the round.
-5. **Record.** A slot that failed or returned nothing parsable is `not run`, never clean; a missing
-   report file is written as `no verbatim report captured — <reason>`. Turn every finding line into
-   one object of `findings-<round>.jsonl` and record them in one call:
+   Pair-judge digest (`<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md`) is this
+   prompt plus `git -C <worktree> diff --stat <RANGE>`.
+3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on
+   `flow-guard pair-judge <role> <digest>` (`/flow-interactive` pass 1: `review-decide`'s), in
+   parallel, **at most three at once**. Pass 1 starts on a green branch; measure any live check's
+   before figures into `<abs-worktree>/.superpowers/sdd/live-before.md` first.
+4. **Record.** A failed or unparsable slot is `not run`, never clean; a missing report file is
+   written as `no verbatim report captured — <reason>`. Write all finding lines to
+   `findings-<round>.jsonl` and record in one call:
 
    ```bash
    flow record finding -change <name> -from <abs-worktree>/.superpowers/sdd/findings-<round>.jsonl
    ```
 
-   `-note` is the reviewer's sentence; `-dispatch-seq` the slot's `recorded: dispatch <seq>`. **A defect several
-   roles raise** is recorded per role, each after the first with `-supersedes F<first>`, fixed
-   once, every linked row taking the first's status in one call. A fix is marked by `flow record
-   status -change <name> -ref F<n> -status fixed` alone; `-status 'withdrawn <reason>'`.
-
-A worked `findings-0.jsonl`, one line per severity:
+   Duplicates across roles: record each after the first with `-supersedes F<first>`, fixed once.
+   Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`).
 
 ```jsonl
 {"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"skills/flow/review-panel.md:40","reproducer":"none — read from the prose","note":"the diff line writes each worktree with `>`, so a second worktree overwrites the first's section and a two-repository panel reads one repository"}
@@ -87,60 +64,50 @@ A worked `findings-0.jsonl`, one line per severity:
 {"round":0,"slot":"principles","dispatch-seq":40,"status":"open","severity":"Minor","location":"skills/flow/review-panel.md:30","reproducer":"none — prose","note":"the paragraph names the diff file but not the exclude list it applies"}
 ```
 
-**Mutation** takes one of the first three places. The parent creates its copies — `git -C
-<worktree> worktree add --detach <worktree>-mutation-<round>`, one per repository — and, once the
-slot closes, copies its `panel-report-*.md` and `reproducers/` into the worktree's `.superpowers/sdd/`
-and removes each copy with `git -C <worktree> worktree remove --force <worktree>-mutation-<round>`,
-as its own Bash call. It never re-runs after a fix.
+**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree
+add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy its
+`panel-report-*.md` and `reproducers/` into `.superpowers/sdd/` and remove each copy
+(`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
 
 ## The fix round
 
-**Every finding is fixed; a Minor never opens a round.** A round with a Critical or Important, or a
-test-list `defect`, opens a fix round carrying all its findings; Minors alone are fixed by one
-`minor-fix` subagent, key `panel-<round>-minor-fix`, one commit per worktree `git -C <worktree>
-commit -m "fix(<module>): review Minors" -m "Flow-Key: flow.review-panel" -- <paths>`, re-running no
-slot; the parent pushes it (**Branch backup**, `skills/flow-contracts/core.md`) and the row
-ends with it as `-commit`. A Minor names a defect only when it completes *given X, `<location>`
-does Y; it should Z* with Y true at HEAD; else it is withdrawn `withdrawn names no defect: <the
-half it lacks>`, or `withdrawn <mechanism>` when no change can resolve it. A Minor whose Y is a
-run-time result carries one test that fails without it.
+**Every finding is fixed; Minors alone never open a round.** Critical/Important (or a test-list
+`defect`) opens a fix round carrying all findings; Minors alone go to one `minor-fix` subagent
+(`Role: minor-fix`, `Key: panel-<round>-minor-fix`, pair from `flow-guard pair-judge minor-fix <digest>`),
+one commit per worktree (`fix(<module>): review Minors`, `Flow-Key: flow.review-panel`), pushed,
+no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y; should Z* at HEAD
+(`withdrawn names no defect: <missing half>`, or `withdrawn <mechanism>`).
 
-1. **Confirm.** A Critical whose premise is what something outside the change does is checked
-   against that thing's documentation or source; unsupported, it is withdrawn.
-2. **Fix.** Record `FIX_BASE` per worktree. Findings go to the fixer as blocks — `F<n>`, slot,
-   severity, `file:line`, theme, report path — in chunks of at most 10, keys `panel-fix-<round>`,
-   `panel-fix-<round>-2`, …, in order, on the `panel-fix` pair; `<round>` is one above the round
-   fixed. The stub is `Role: panel-fix`, `FIX INPUT:` the blocks, `REPORT FILE:
-   <abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`; it reads
-   `skills/flow/worker-brief.md` and, per defect, superpowers:systematic-debugging. A pushed branch
-   takes the fix as a new commit with the round's `Flow-Key:` trailer. On `/flow-interactive` the
-   request's executor is the fixer.
-3. **Verify.** The fix diff touches a path the finding named with a non-comment change, or is
-   test-only, comment-only for a comment finding, or a history repair for a commit finding. Every
-   fixed Critical or Important leaves a tracked regression test; a draw or geometry fix lands a
-   PIXEL PROBE (`skills/flow/worker-brief.md`).
-4. **Re-run.** Write `fix-round-<N>.diff` (step 1), then re-run only the slots that raised a
-   finding the round fixed (a `-supersedes` row counts as its first's) on role `panel-rerun`, each
-   with its `FINDINGS` and `FIX REPORT`; a test-list defect also re-runs `primary`; an empty delta
-   is not dispatched. **No round cap.**
+1. **Confirm.** Verify any Critical whose premise is about external code against its source/docs;
+   withdraw if unsupported.
+2. **Fix.** Record `FIX_BASE` per worktree. Send findings in chunks of ≤10 (`F<n>`, slot, severity,
+   `file:line`, theme, report path) to `Role: panel-fix`, keys `panel-fix-<round>`, `panel-fix-<round>-2`, …
+   (`<round>` = round fixed + 1), pair from `flow-guard pair-judge panel-fix <digest>`,
+   `REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`, reading
+   `worker-brief.md` and `superpowers:systematic-debugging`. Push fixes as new commits with
+   `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
+3. **Verify.** Fix diff touches a named path with a non-comment change (or is test-only,
+   comment-only for a comment finding, or history repair for a commit finding). Fixed
+   Critical/Important findings leave a tracked regression test; draw/geometry fixes land a
+   `PIXEL PROBE`.
+4. **Re-run.** Write `fix-round-<N>.diff`, then re-run only slots that raised a fixed finding on
+   `Role: panel-rerun` (with `FINDINGS` and `FIX REPORT`; test-list defect also re-runs `primary`;
+   skip if delta is empty). No round cap.
 
-**An undrawn state or copy is drawn first**: a fix needing a UI element no frame draws goes to the
-designer (`skills/flow/designer-brief.md`), or the operator with no design repo; a fixer's
-`undrawn:` line keeps its finding open.
+**Undrawn UI** goes to `designer` (`skills/flow/designer-brief.md`), or the operator if no design
+repo; a fixer's `undrawn:` keeps its finding open.
 
-**Not converging**, the run decides each finding, recorded `flow record pass -round <round> -note
-'auto-decided F<n>: another round — <defect>'` or `'… withdrawn — <reason>'`; only a finding it
-cannot judge, or a fix needing an irreversible or outward-facing action, reaches the operator
-(**Auto-resolution**, `skills/flow-contracts/core.md`).
+**Not converging:** decide each finding under **Auto-resolution** (`flow record pass -round <round>
+-note 'auto-decided F<n>: another round — <defect>'` or `'… withdrawn — <reason>'`); escalate only
+findings you cannot judge or needing an irreversible/outward-facing action.
 
 ## Close
 
-The panel closes with zero open findings at any severity and no stale slot (due a re-run, or source
-changed after its last read; the `review Minors` commit and a fix of findings a slot did not raise leave it current). End the stage, a panel
-that raised nothing included:
+Close with zero open findings and no stale slot (`review Minors` and fixes for other slots' findings
+leave a slot current):
 
 ```bash
 flow stage end -command '/flow' -stage flow.review -outcome completed <name>
 ```
 
-Then `skills/flow/verify.md`.
+Continue into `skills/flow/verify.md`.

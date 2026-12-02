@@ -1,93 +1,75 @@
 # Land, self-review and cleanup
 
-Loaded by `skills/flow/SKILL.md` on a **bare** invocation at `IN_PROGRESS` (**Change name
-resolution**, `skills/flow-contracts/core.md`) and by **Write `IN_PROGRESS`** (`skills/flow/verify.md`).
+Loaded on a bare `/flow` at `IN_PROGRESS` or from **Write `IN_PROGRESS`** (`skills/flow/verify.md`).
 
-`flow-guard integrate-change` runs every mechanical step (its header is canonical). Every call takes
-the run's `--harness` and `--session-token` when given, runs from the parent's shell outside every
-worktree, and ends on `NEXT:` (exit 0) or `STOP: <kind>` (exit 1). **On a STOP read its lines, fix
-the cause, re-run the same call once; where the fix is not yours (a dirty main checkout, a base
-mismatch, no remote, a missing `gh`) report the lines and ask the operator.** Exit 2 is reported and
-stopped on.
+`flow-guard integrate-change` runs every mechanical step from the parent's shell outside every
+worktree (pass `--harness` and `--session-token` when given), ending on `NEXT:` (exit 0) or
+`STOP: <kind>` (exit 1). On a `STOP`, fix the cause and re-run once; if not yours (dirty main
+checkout, base mismatch, no remote, missing `gh`), report its lines and ask the operator. Exit 2
+stops.
 
 ## Deciding which run this is
 
-Whether the branch has reached its base decides, never a recorded field. Delete the task-only
-captures (`skills/flow/visual-verify.md`) and commit that on the change branch first, then:
+Whether the branch has reached its base decides. Delete task-only captures (`skills/flow/visual-verify.md`)
+and commit on the change branch first, then:
 
 ```bash
 flow-guard integrate-change prepare <main-checkout> <name>
 ```
 
-Its `NEXT:` naming `cleanup` goes to **Run 2**. Kind-specific handling: `unfinished-work` — follow
-**Finish it — never a prompt** (`skills/flow/verify.md`), re-run `prepare`; `sync-conflict` —
-**Conflict**, re-run `prepare`; `base-mismatch` — the answer moving worktree `<wt>` onto base `<b>`
-is `git -C <wt> config branch.spectre/<name>.flowBase <b>`, `git -C <wt> rebase --onto origin/<b>
-<its recorded merge base>`, `flow state add-worktree -C <canonical-worktree> <name> <wt> $(git -C
-<wt> merge-base HEAD origin/<b>)`, then `prepare` again; `no-remote` — say *"this repository has no
-remote, so there is nothing to push to or merge into"*; `preflight`/`base` — add the
-guard header's hand-verification procedure.
+`NEXT:` naming `cleanup` goes to **Run 2**. `STOP` handling:
+- `unfinished-work` — **Finish it — never a prompt** (`skills/flow/verify.md`), re-run `prepare`.
+- `sync-conflict` — **Conflict**, re-run `prepare`.
+- `base-mismatch` — move worktree `<wt>` onto `<b>`: `git -C <wt> config branch.spectre/<name>.flowBase <b>`,
+  `git -C <wt> rebase --onto origin/<b> <recorded merge base>`,
+  `flow state add-worktree -C <canonical-worktree> <name> <wt> $(git -C <wt> merge-base HEAD origin/<b>)`,
+  then re-run `prepare`.
+- `no-remote` — report that the repo has no remote.
 
-**The route.** `ROUTE: <route>` is the project's `## default landing route`: take it unasked and say
-so in the handoff (`Route: <route> — from this project's configured default, not asked`). Only
-`ROUTE: ask` asks, once per run, reporting first any PR the branch already has:
-
-> **How should this branch land?**
-> - **Open a pull request** *(default, recommended)*
-> - **Merge and push**
-> - **Handle it manually**
+**The route.** `ROUTE: <route>` is the project's `## default landing route`: take it unasked and
+note it in the handoff. Only `ROUTE: ask` asks (reporting any existing PR first): **Open a pull
+request** *(default, recommended)*, **Merge and push**, or **Handle it manually**.
 
 ## Run 1 — commit and land
-
-Load `skills/flow-contracts/core.md` before writing the subjects.
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <what the implementation does>"...
 flow-guard integrate-change land <main-checkout> <name> [--route "<route>"]
 ```
 
-One subject per worktree `NEXT:` names, derived from the diffstat `prepare` printed under its
-`WORKTREE:` line. `sync-conflict` — **Conflict**, then `land` once more; `landing-route` — ask the
-route, re-run with `--route`; `pr` — no usable `gh`: print the forge's create-PR URL, ask whether it
-was opened, re-run `land` adding `--pr-url <worktree>=<url>` or `<worktree>=none`, earlier
-`--pr-url` kept.
+One subject per worktree `NEXT:` names, from `prepare`'s diffstat. On `STOP`: `sync-conflict` →
+**Conflict**, re-run `land`; `landing-route` → ask route, re-run with `--route`; `pr` (no usable `gh`) →
+print forge create-PR URL, ask if opened, re-run `land` with `--pr-url <worktree>=<url|none>`.
 
 ## Conflict
 
-**Resolve it in place.** For every unmerged path read both sides, write the file that keeps the
-upstream change *and* this change's intent, no marker left; `git add` it; `git -C <worktree> rebase
---continue` until done. Never `rebase --abort`, `--skip`, `-X ours`/`-X theirs`, or a resolution
-dropping one side wholesale.
+Resolve in place: read both sides, keep upstream *and* this change's intent, no markers left,
+`git add`, `git -C <worktree> rebase --continue`. Never `rebase --abort`, `--skip`, or
+`-X ours`/`-X theirs`.
 
-- A modify/delete conflict on a file this change deleted and replaced: carry the upstream edit's
-  intent into the replacement (or show it needs none), keep it deleted, name it in the handoff.
-- **Stop and ask** only where no honest resolution exists — any other modify/delete, a binary other
-  than a visual baseline, an upstream commit removing something this change needs: leave the rebase
-  as git left it, report the files and why, hand off `rebase --continue` or `--abort`.
-- **A conflicted visual-baseline PNG** is recaptured, never merged: serve the synced app worktrees
-  (`skills/flow/visual-verify.md`), run the owning specs through `capture` with
-  `--update-snapshots=all`, `git add` the PNGs, stop a stack you started, continue. A screen file
-  whose hand resolution already cost a visual fix round is restored whole (`git checkout
-  <pre-rebase sha> -- <path>`) and the base's behaviour re-applied. A spec outside those failing on
-  a screenshot later is a stale base baseline (**Stale snapshot baselines**, `skills/flow/verify.md`).
-- **After a resolved rebase** run the whole `## lint` and `## test` lists once; a failure stops
-  before landing. Recapture any recorded baseline. The handoff names every conflicted file and what
-  its resolution kept.
+- Modify/delete on a file this change replaced: carry upstream intent into the replacement, keep
+  deleted, note in handoff.
+- Stop and ask only when no honest resolution exists (other modify/delete, non-baseline binary,
+  upstream removed something needed): leave rebase as-is, report files and why.
+- Conflicted visual-baseline PNG: recapture (`capture --update-snapshots=all` against synced app
+  worktrees), `git add`, stop any stack you started, continue. Restore a screen file whose hand
+  resolution already cost a visual fix round (`git checkout <pre-rebase sha> -- <path>`) and
+  re-apply base behaviour.
+- After resolving: run `## lint` and `## test` once (failure stops before landing); recapture any
+  recorded baseline; name conflicted files and resolutions in handoff.
 
 ## Run the self-review pass
 
-After `land`, in the canonical worktree, on every route, before cleanup: write `flow self-review
-bundle -C <canonical-worktree> -change <name>` to `<sr-dir>/bundle.md` and run steps 2–4 of
-`skills/flow-self-review/SKILL.md` over it. The final report names the findings filed. A completed
-`flow.self-review` stage skips the pass on a re-run.
+After `land`, in the canonical worktree, before cleanup (skipped if `flow.self-review` is already
+completed): write `flow self-review bundle -C <canonical-worktree> -change <name>` to
+`<sr-dir>/bundle.md`, run steps 2–4 of `skills/flow-self-review/SKILL.md`, and end:
 
 ```bash
 flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>
 ```
 
-A product defect the pass met ends it `-outcome stopped` at its step 2 and the run goes into the fix
-run that defect names, as `/flow <name> <the defect, one line>` would; before the later pass, `flow
-stage begin -C <main-checkout> -command '/flow' -stage flow.self-review <name>`.
+If the pass finds a product defect, end `-outcome stopped` at step 2 and enter a fix run for that
+defect (beginning `flow.self-review` again before the next pass).
 
 **Merge and push** continues into **Run 2**; **pull request** and **manual** stop and print:
 
@@ -107,21 +89,19 @@ Next:
 ```
 ````
 
-*merged and waiting on run 2* is merge and push only; on a resumed run test whether the branch
-reached the base: proven merged prints that heading, anything else *waiting on the merge*.
-
 ## Run 2 — cleanup
 
 ```bash
 flow-guard integrate-change cleanup <main-checkout> <name>
 ```
 
-Run it with a Bash `timeout: 600000` (it can restart flowd). `self-review-report` — run the pass
-above (begin `flow.self-review` again if ended `stopped`), end it `completed`, re-run;
-`change-save` — restore the named file, re-run; `worktree-cleanup` `REFUSED: … check 3` is run 1 again.
+Run with Bash `timeout: 600000` (can restart `flowd`). `STOP` handling: `self-review-report` → run
+the pass above and re-run; `change-save` → restore named file and re-run; `worktree-cleanup`
+`REFUSED: … check 3` → Run 1 again.
 
-Transition the issue to Done on the `JIRA: transition <KEY> to Done` line, after the state write
-(**Jira integration**, `skills/flow-contracts/core.md`).
+Transition the Jira issue to Done on `JIRA: transition <KEY> to Done` (after the state write; a
+failure is `⚠ Jira: skipped — <reason>`). Finish every post-landing item (self-review `fixed` rows,
+Jira transitions) before printing the handoff:
 
 ```
 ## Finished
@@ -129,14 +109,9 @@ Transition the issue to Done on the `JIRA: transition <KEY> to Done` line, after
 **Change:** <name>
 **Worktrees:** removed | left alone — <reason>
 **Remote branch:** deleted | already gone | not deleted — <reason>
-**Main checkout:** fast-forwarded | already current | <the REFRESH-REFUSED line>
+**Main checkout:** fast-forwarded | already current | <REFRESH-REFUSED line>
 **Jira:** <KEY> → Done | none linked | ⚠ Jira: skipped — <reason>
 ```
 
-`REMOTE-*` lines are **Remote branch:**; a `REFRESH-REFUSED` or `FLOWD-RESTART-FAILED` line goes in
-verbatim, the latter with its `make` command. A completed run 2 names no next command.
-
-**Every post-landing item is finished before the handoff prints:** the parent records the
-self-review `fixed` rows for each fix commit on the base (`flow self-review findings -change
-<name>` must list them), copies each vendored or sibling-repository file a finding names, and makes
-every Jira transition. The handoff and final report carry no open item.
+Include `REFRESH-REFUSED` or `FLOWD-RESTART-FAILED` (with its `make` command) verbatim. No next
+command on a completed run 2.

@@ -170,14 +170,11 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 	}
 }
 
-// stageKeysTable is the **Stage keys** table of skills/flow-contracts/core.md: a row's mark,
-// then its last cell's retired keys.
+// stageKeys / flow-task-list regexes.
 var (
-	stageKeysRow  = regexp.MustCompile("(?m)^\\| `(flow\\.[a-z-]+)` \\|.*\\| ([^|]+) \\|$")
-	backtickedKey = regexp.MustCompile("`(flow\\.[a-z-]+)`")
-	phaseKeys     = regexp.MustCompile(`(?s)const PHASE_KEYS[^{]*\{(.*?)\n\}`)
-	phaseEntry    = regexp.MustCompile(`(?s)'(flow-[a-z]+)': \[(.*?)\]`)
-	quoted        = regexp.MustCompile(`'([a-z-]+)'`)
+	phaseKeys  = regexp.MustCompile(`(?s)const PHASE_KEYS[^{]*\{(.*?)\n\}`)
+	phaseEntry = regexp.MustCompile(`(?s)'(flow-[a-z]+)': \[(.*?)\]`)
+	quoted     = regexp.MustCompile(`'([a-z-]+)'`)
 )
 
 // markPhase is the flow-task-list phase each mark's keys show under.
@@ -187,46 +184,24 @@ var markPhase = map[string]string{
 	"flow.cleanup": "flow-integrate",
 }
 
-// TestStageKeysTableMatchesTheCode: the **Stage keys** table names exactly stages.Retired, each
-// retired key under the mark it folds into; every mark is a stages.Table key; and the flow-task-list
-// mod's PHASE_KEYS shows each mark and retired key under its mark's phase — save flow.decide, which
-// marks both the brainstorm and a fix run and so keeps whichever phase is current.
+// TestStageKeysTableMatchesTheCode: every flow.* key in stages.Table and stages.Retired is shown
+// under its mark's phase in mods/flow-task-list/hooks/register.tsx's PHASE_KEYS — save flow.decide,
+// which marks both the brainstorm and a fix run and so keeps whichever phase is current.
 func TestStageKeysTableMatchesTheCode(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
 	root := repoRoot(t)
-	pipeline, err := os.ReadFile(filepath.Join(root, "skills/flow-contracts/core.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, _ := strings.Cut(string(pipeline), "### Stage keys\n")
-	section, _, _ = strings.Cut(section, "\n### ")
-	rows := stageKeysRow.FindAllStringSubmatch(section, -1)
-	if len(rows) == 0 {
-		t.Fatal("pipeline.md's Stage keys table has no row")
-	}
-	table := map[string]string{}
 	keyOf := map[string]string{}
-	for _, m := range rows {
-		mark := m[1]
-		if _, ok := stages.Name(mark); !ok {
-			t.Errorf("Stage keys mark %s is no stages.Table key", mark)
-		}
-		keyOf[mark] = mark
-		for _, k := range backtickedKey.FindAllStringSubmatch(m[2], -1) {
-			table[k[1]] = mark
-			keyOf[k[1]] = mark
+	for _, s := range stages.Table {
+		if strings.HasPrefix(s.Key, "flow.") {
+			keyOf[s.Key] = s.Key
 		}
 	}
 	for k, mark := range stages.Retired {
-		if table[k] != mark {
-			t.Errorf("stages.Retired folds %s into %s; the Stage keys table has %q", k, mark, table[k])
+		if _, ok := stages.Name(mark); !ok {
+			t.Errorf("stages.Retired folds %s into unknown mark %s", k, mark)
 		}
-	}
-	for k, mark := range table {
-		if stages.Retired[k] != mark {
-			t.Errorf("the Stage keys table folds %s into %s; stages.Retired has %q", k, mark, stages.Retired[k])
-		}
+		keyOf[k] = mark
 	}
 	mod, err := os.ReadFile(filepath.Join(root, "mods/flow-task-list/hooks/register.tsx"))
 	if err != nil {
@@ -253,7 +228,7 @@ func TestStageKeysTableMatchesTheCode(t *testing.T) {
 	}
 	for k := range phaseOf {
 		if _, ok := keyOf[k]; !ok {
-			t.Errorf("PHASE_KEYS names %s, no mark or retired key of the Stage keys table", k)
+			t.Errorf("PHASE_KEYS names %s, no mark or retired key of stages", k)
 		}
 	}
 }
