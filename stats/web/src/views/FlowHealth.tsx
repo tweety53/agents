@@ -63,7 +63,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "render-frames": { does: "Renders the design repo's tagged frames a plan cites into the project's mockups folder", approved: true },
   "end-dispatch-row": { does: "Closes a stopping subagent's dispatch row with its outcome and commit", approved: true },
   "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
-  "check-dev-stack-fresh": { does: "Before a handoff prints a dev stack's URL, checks it serves the worktree's own build", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
@@ -77,7 +76,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-visual-trigger", "check-dev-stack-fresh"] },
+  { title: "Checks", guards: ["check-visual-trigger"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "test-two-streams", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames"] },
