@@ -60,7 +60,7 @@ type ic struct {
 	canon, spec         string
 	order               []int
 	bases, rb           map[int]string
-	base, canonBase     string
+	base                string
 }
 
 // integrateChange is integrate-change.sh — the mechanical half of a bare /flow at IN_PROGRESS:

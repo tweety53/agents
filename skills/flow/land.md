@@ -78,11 +78,14 @@ subject is derived from the diffstat `prepare` printed under that `WORKTREE:` li
 `NEXT:` names; a worktree with an empty reshaped diff takes none. `land` runs the route per worktree
 in merge order and writes `IN_PROGRESS`:
 
-- **merge and push** — `land.Landing`, the sequence `flow interactive land` runs: under the
-  repository's landing lock (`<project>/.git/flow-landing.lock`) a HEAD no green `## lint` list
-  stamped runs that list, the branch and `<base>` are pushed, and a rejection re-syncs and retries once.
+- **merge and push** — fast-forwards `<base>` under the repository's landing lock
+  (`<project>/.git/flow-landing.lock`, the one `flow interactive land` takes), held across the branch
+  push, any re-sync and the push, with one re-sync and retry on a rejection (`land.Landing`, the
+  sequence `flow interactive land` runs); a HEAD no green `## lint` list stamped runs that list first.
 - **pull request** — pushes the branch and opens (or updates the recorded) PR.
 - **manual** — pushes the branch only; the handoff says plainly what is left.
+
+Its stops:
 
 - `STOP: reshape`, `commit-two`, `push`, `sync`, `rebase-lint`, `state` — report the lines; the
   change stays at `IN_PROGRESS`. `STOP: sync-conflict` on the re-sync — **Conflict**, then `land`
@@ -156,8 +159,9 @@ Next:
 ```
 ````
 
-*merged and waiting on run 2* is merge and push only; on a resumed run, proven merged onto the base
-is that heading, anything else *waiting on the merge*.
+*merged and waiting on run 2* is merge and push only; where the route is uncertain (a resumed run),
+test whether the branch reached the base: proven merged is that heading, anything else *waiting on
+the merge*.
 
 ## Run 2 — cleanup
 

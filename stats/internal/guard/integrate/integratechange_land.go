@@ -113,7 +113,6 @@ func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
 }
 
 func (c *ic) land() error {
-	c.canonBase = ""
 	if err := c.loadSet(); err != nil {
 		return err
 	}
@@ -139,9 +138,6 @@ func (c *ic) land() error {
 		url, err := landOne(o, w, pushed)
 		if err != nil {
 			return err
-		}
-		if w == c.canon {
-			c.canonBase = c.base
 		}
 		pushed = append(pushed, w)
 		if url != "" && (w == c.canon || pr == "") {
