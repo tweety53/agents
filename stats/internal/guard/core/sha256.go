@@ -7,17 +7,14 @@ import (
 	"os"
 )
 
-// Sha256Hex is the lowercase hex SHA-256 of the string's bytes -- the retired
-// scripts/lib/sha256-hex.sh's sha256_hex, whose only failure (no SHA-256 tool
-// on the machine) cannot happen here.
+// Sha256Hex is the lowercase hex SHA-256 of the string's bytes.
 func Sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
-// Sha256HexFile is the retired sha256_hex_file: the lowercase hex SHA-256 of a file's
-// bytes, streamed from the file so NUL bytes survive. An unreadable file is
-// an error, where the bash helper returned non-zero.
+// Sha256HexFile is the lowercase hex SHA-256 of a file's bytes, streamed
+// from the file so NUL bytes survive. An unreadable file is an error.
 func Sha256HexFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {

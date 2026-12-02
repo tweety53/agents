@@ -6,15 +6,9 @@ import (
 	"strings"
 )
 
-// ResolveFile is the Go twin of scripts/lib/resolve-file.sh, retired by
-// KAN-1020 once no script sourced it; its header as it stood at 8c54d6d3
-// carries the reasoning (KAN-73's F1, F9, KAN-201's F16), and
-// TestResolveFileParity fails when the two print or return differently for
-// the same path.
-
-// ResolveFile is the retired lib/resolve-file.sh's resolve_file:
-// follow the leaf's symlinks (at most 40 hops), then resolve its directory
-// physically, as `cd -P`. false where the bash function returns non-zero.
+// ResolveFile follows the leaf's symlinks (at most 40 hops), then resolves
+// its directory physically, as `cd -P`. false where the path cannot be
+// resolved.
 func ResolveFile(p string) (string, bool) {
 	for p != "/" && strings.HasSuffix(p, "/") {
 		p = strings.TrimSuffix(p, "/")

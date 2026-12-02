@@ -9,11 +9,7 @@ import "strings"
 // function's comment is canonical for why each hazard is in it — the `/` that
 // was blocked only by an accident of string concatenation, and the glob
 // metacharacter that once matched and overwrote a DIFFERENT change's
-// preserved record. The bash guard that carried the rule
-// (check-workspace-isolation.sh, retired) kept its own copy because it is
-// single-file by design and copied into projects one at a time; its harness
-// asserts the same rejected shapes, which is what keeps the copies from
-// drifting apart silently.
+// preserved record.
 //
 // It also closes the symlink question at these paths: the file and directory
 // tests follow symlinks, so a name that cannot leave the repository is what
@@ -40,9 +36,7 @@ import "strings"
 // enumeration is kept so the rule reads the same as its bash copies.
 //
 // THIS COMMENT IS CANONICAL for that measurement and that reasoning, and the
-// other copies of the rule cite it. It was Protection 1 of the record-copying
-// script this repository has since retired, along with the session records it
-// copied; the reasoning moved here with the port (KAN-760).
+// other copies of the rule cite it.
 //
 // It is also the change-plan resolver's allowlist (changeplan.go), which it,
 // gather-dispatch-context and
