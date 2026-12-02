@@ -52,7 +52,7 @@ worktree, and on run 1 runs the unfinished-work gate, syncs a moved base and pri
 **The route.** `ROUTE: <route>` is the project's `## default landing route`: take it unasked and say
 so in the handoff (`Route: <route> — from this project's configured default, not asked`). Only
 `ROUTE: ask` asks, once per run, reporting first any PR the branch already has (open or
-closed-unmerged):
+closed-unmerged); the answer is never remembered between runs:
 
 > **How should this branch land?**
 > - **Open a pull request** *(default, recommended)*
@@ -84,7 +84,8 @@ the handoff saying plainly what is left.
   again as the one retry. `STOP: landing-route` — ask the route question, re-run with `--route`.
 - **`STOP: pr`** — no usable `gh`: print the forge's create-PR URL and ask whether it was opened;
   human confirmation stands in for an API probe. Re-run `land` adding `--pr-url <worktree>=<url>`
-  or `--pr-url <worktree>=none`, every earlier `--pr-url` kept; on None `prUrl` stays null.
+  or `--pr-url <worktree>=none`, every earlier `--pr-url` kept; on None `prUrl` stays null and the
+  handoff says what to do next.
 
 ## Conflict
 
@@ -108,7 +109,9 @@ sync-onto-base --resume <worktree> <base> <sha>`, `<sha>` from the `CONFLICT:` l
   (`skills/flow-contracts/known-bugs.md`).
 - **After a resolved rebase** run the project's whole `## lint` and `## test` lists once, after the
   last round; a failure stops before landing. Recapture any recorded baseline — a pre-rebase proof is
-  void. The handoff names every conflicted file and what its resolution kept.
+  void. The handoff names every conflicted file and what its resolution kept; a rebase that changed
+  nothing is reported as such, not omitted. On every stop-and-ask, an aside `sync-onto-base` still
+  holds set aside is named in the handoff with `git stash list` as the recovery path.
 
 No other verification gate runs before landing: a clean rebase runs only the `## lint` list.
 
@@ -117,7 +120,8 @@ No other verification gate runs before landing: a clean rebase runs only the `##
 After `land`, in the canonical worktree, on every route and before cleanup: write `flow self-review
 bundle -C <canonical-worktree> -change <name>` to `<sr-dir>/bundle.md` (never printed or committed)
 and run steps 2–4 of `skills/flow-self-review/SKILL.md` over it — read-only, filing at most three
-findings, fixing nothing. A completed `flow.self-review` stage skips the pass on a re-run. Then:
+findings, fixing nothing. The run's final report names the findings filed. A completed
+`flow.self-review` stage skips the pass on a re-run. Then:
 
 ```bash
 flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>
@@ -169,7 +173,7 @@ inside it, and a kill partway leaves it down. Run 2 commits and pushes nothing.
 - **`STOP: state`** — report it; the change stays at `IN_PROGRESS`.
 
 `WORKSPACE-*` failures are reported and never stop it. **Transition the issue to Done** on the
-`JIRA: transition <KEY> to Done` line (**Jira integration**, `skills/flow-contracts/core.md`).
+`JIRA: transition <KEY> to Done` line, after the state write (**Jira integration**, `skills/flow-contracts/core.md`).
 
 ```
 ## Finished
