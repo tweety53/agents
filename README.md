@@ -92,6 +92,7 @@ flowchart TD
     trig -- yes --> vv --> diff
     trig -- no --> diff
     lint -. red .-> build
+    panel -. "fix changed HEAD" .-> lint
     vv -. defect .-> build
     diff -. "describe a fix" .-> build
     diff --> land --> sr --> done

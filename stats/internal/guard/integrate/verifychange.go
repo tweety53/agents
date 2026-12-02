@@ -160,7 +160,14 @@ func (c *ic) verify(args []string) error {
 		if w != c.canon {
 			rec = append(rec, c.canon)
 		}
-		lists := []string{"lint", "test"}
+		var lists []string
+		for _, l := range []string{"lint", "test"} {
+			if c.green(w, l) {
+				c.say(fmt.Sprintf("VERIFY: %s %s — skipped, green at this HEAD", w, l))
+				continue
+			}
+			lists = append(lists, l)
+		}
 		outs := make([]bytes.Buffer, len(lists))
 		rcs := make([]int, len(lists))
 		var wg sync.WaitGroup
@@ -263,6 +270,25 @@ func (c *ic) parseVerify(args []string) (model, effort, key string, claimed bool
 // `## Live check`, ending at the next `##` or `###` heading, its first
 // non-blank line opening with none of the no-runtime forms (**Live check**,
 // verify.md).
+// green reports whether list's `flow-<list>-green` stamp in w names the
+// worktree's current HEAD on a clean tree: run-verify-list wrote it on a
+// green run there, so a re-run would prove nothing new.
+func (c *ic) green(w, list string) bool {
+	h, ok := c.git("-C", w, "rev-parse", "-q", "--verify", "HEAD")
+	if !ok || h == "" {
+		return false
+	}
+	if st, ok := c.git("-C", w, "status", "--porcelain", "--untracked-files=all"); !ok || st != "" {
+		return false
+	}
+	g, ok := c.git("-C", w, "rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green")
+	if !ok || g == "" {
+		return false
+	}
+	b, _ := os.ReadFile(g)
+	return strings.TrimSpace(string(b)) == h
+}
+
 func vcLiveCheck(design string) bool {
 	b, err := os.ReadFile(design)
 	if err != nil {

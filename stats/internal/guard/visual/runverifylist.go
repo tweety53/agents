@@ -537,9 +537,9 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return ok && st == ""
 	}
 	lintSHA, lintFile := "", ""
-	if list == "lint" {
+	if list == "lint" || list == "test" {
 		if h, ok := gitOut("rev-parse", "-q", "--verify", "HEAD"); ok && clean() {
-			if g, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green"); ok {
+			if g, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green"); ok {
 				lintSHA, lintFile = h, g
 			}
 		}

@@ -51,7 +51,9 @@ group ends with the project's `## visual verification` `verify` row on the specs
 maps (`--grep @smoke` when none), unless decision.json records the visual verify skipped. **Nothing
 runs these later** — integrate has no verification gate — so a non-zero exit blocks this handoff.
 Both lists already ran green before the panel (**The parent runs the lint and test lists**,
-`skills/flow/implement.md`); this run covers what the panel's fixes changed.
+`skills/flow/implement.md`); `run-verify-list` stamps each green list's HEAD on a clean tree
+(`flow-lint-green`, `flow-test-green` in the git dir), and the driver skips a list whose stamp
+names the current HEAD, so this run covers only what the panel's fixes changed.
 While a stack is up for this run, the driver starts only after `flow-guard check-dev-stack-fresh
 <worktree>` exits 0 or 2; exit 1 restarts the stack (`## stop`, then `## run`) first.
 
@@ -78,7 +80,7 @@ lacks the variable hands the operator `FLOW_OPERATOR_FULL_SUITE=1 flow-guard run
 
 **A failing command.** `run-verify-list` runs each `test` command once and marks a failing one
 `defect` or `undecided` in its `VERDICT:` block; an `undecided` one is triaged by one
-`general` agent (**The parent runs the test list**, `skills/flow/implement.md`), which answers
+`general` agent (**The parent runs the lint and test lists**, `skills/flow/implement.md`), which answers
 `defect` or `environment`. These are never environmental
 and take **The fix loop** — or, in a test of the flow tooling, stop the run `BLOCKED`:
 
@@ -99,7 +101,7 @@ that leaves a failing or flaky test open. **The confirm run:** after a fix round
 commands re-run until they pass, then the default list runs once in full, and only that run's green
 lets the change land.
 
-**Stale snapshot baselines.** A screenshot mismatch is a failure whose run produced an `-actual.png`
+**Stale snapshot baselines.** A stale snapshot baseline on the base is re-baselined, never asked. A screenshot mismatch is a failure whose run produced an `-actual.png`
 or `-diff.png` attachment; a "waiting for stable screenshot" timeout is a timeout, never a mismatch.
 A mismatch met during a sync's targeted recapture onto a moved base (**Conflict**,
 `skills/flow/land.md`) is the base's baselines lagging the base's own code only when the same tests

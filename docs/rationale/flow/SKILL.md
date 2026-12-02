@@ -555,7 +555,7 @@ The child's own claim that nothing went wrong never closes an incident — the s
 
 The write journals on store failure like every record write and never blocks the run — the row is the evidence a later cross-repo fix is justified and shaped by, which silence cannot hold.
 
-### implement.md — The parent runs the test list
+### implement.md — The parent runs the lint and test lists
 
 A subagent's prompt cache lives five minutes, the parent's an hour: a suite run outlasting five minutes inside an implementer re-prices that implementer's whole context on its next turn.
 

@@ -46,7 +46,7 @@ These rows are **every** Agent-tool dispatch the parent may make across this fil
 | drawing, one per undrawn state or copy | `designer`; `planner` with no design repo | `designer-<k>`; `plan-<n>` | `skills/flow/review-panel.md`, **An undrawn state or copy is drawn first** |
 | visual verifier, one per inspection of the captured views | `visual-verifier` | `visual-verify-<k>` | `skills/flow/visual-verify.md`, **Loop** step 4 |
 | departure sign-off | `designer` | `designer-<k>` | `skills/flow/visual-verify.md`, **Departure sign-off** |
-| triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the test list** |
+| triage, one per `undecided` test-list line | `general` | `triage-<n>` | **The parent runs the lint and test lists** |
 | base conflict resolver, one per conflicting repository | `minor-fix` | `base-conflict-<k>` | **Base conflict** |
 
 **Every dispatch's prompt carries its Role line** — `Role: <role id>` on its own line — and runs on
