@@ -102,6 +102,12 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		if getenv("HOME") == "" {
 			s.die("HOME must be set")
 		}
+		// A binary baked from a linked worktree reads its skills from a deleted directory once
+		// cleanup removes it; only the main checkout's restart installs one.
+		if s.linkedWorktreeCommonDir() != "" {
+			s.say(fmt.Sprintf("→ flow-guard not rebuilt: %s is a linked worktree; the main checkout's make restart installs it", s.repo))
+			return 0
+		}
 		s.installGuardBinary(filepath.Join(getenv("HOME"), ".local/bin"))
 		if s.skipped > 0 {
 			return 1
@@ -159,6 +165,21 @@ func removeBootstrapBuild(getenv func(string) string) {
 	_ = os.RemoveAll(filepath.Dir(exe))
 }
 
+// linkedWorktreeCommonDir is the main checkout's git common dir when s.repo is a linked worktree,
+// "" for a main checkout or a directory git cannot read.
+func (s *installer) linkedWorktreeCommonDir() string {
+	common, err := exec.Command("git", "-C", s.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return ""
+	}
+	gitDir, _ := exec.Command("git", "-C", s.repo, "rev-parse", "--absolute-git-dir").Output()
+	c := strings.TrimSpace(string(common))
+	if strings.TrimSpace(string(gitDir)) == c {
+		return ""
+	}
+	return c
+}
+
 // refuseLinkedWorktreeIntoRealHome: a global install into the operator's own home links it into
 // this checkout, so from a linked worktree every session's rules break the moment cleanup removes
 // it. A sandboxed $HOME — every test and sandbox-diff run — is not the operator's and installs as
@@ -173,13 +194,7 @@ func (s *installer) refuseLinkedWorktreeIntoRealHome(getenv func(string) string,
 	if getenv("HOME") != realHome {
 		return
 	}
-	common, err := exec.Command("git", "-C", s.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if err != nil {
-		return
-	}
-	gitDir, _ := exec.Command("git", "-C", s.repo, "rev-parse", "--absolute-git-dir").Output()
-	c := strings.TrimSpace(string(common))
-	if strings.TrimSpace(string(gitDir)) != c {
+	if c := s.linkedWorktreeCommonDir(); c != "" {
 		s.die("%s is a linked worktree — a global install from it breaks when it is removed. Run from the main checkout: %s/setup.sh %s", s.repo, filepath.Dir(c), mode)
 	}
 }

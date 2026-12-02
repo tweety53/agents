@@ -165,6 +165,14 @@ func TestGlobalInstallRefusedFromLinkedWorktree(t *testing.T) {
 
 	g.runSetup(wt, g.newHome(), "global", "")
 	g.assertRCZero("global from the worktree into a sandboxed home succeeds", g.rc, g.log)
+
+	// guard-binary (make restart's call) from a linked worktree bakes nothing: a binary pinned to a
+	// worktree reads its skills from a deleted directory once cleanup removes it. In any home.
+	home = g.newHome()
+	g.runSetupArgs(wt, home, "guard-binary")
+	g.assertRCZero("guard-binary from a linked worktree exits 0", g.rc, g.log)
+	g.assertContains("guard-binary says it skipped", g.log, "linked worktree")
+	g.assertAbsent("guard-binary from a linked worktree builds nothing", filepath.Join(home, ".local/bin/flow-guard"))
 }
 
 // setup.sh global builds flow-guard into ~/.local/bin, so the `flow-guard <name>` the skills cite
