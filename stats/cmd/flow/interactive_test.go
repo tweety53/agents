@@ -265,6 +265,39 @@ func TestInteractiveLand(t *testing.T) {
 			t.Errorf("exit=%d stderr=%q, want the bare fetch error, no Conflict hint", code, stderr)
 		}
 	})
+	t.Run("base moved under the push", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		head := commit(t, fx, "docs/a.md")
+		stamp(t, fx, head)
+		// The first push is rejected while main really moves: the retry's
+		// rebase moves HEAD off the stamp, and with no Lint hook that is the
+		// flow-lint-green refusal — one push, the stage ended failed once.
+		hook := filepath.Join(fx.origin, "hooks/pre-receive")
+		writeTestFile(t, hook, `#!/bin/sh
+echo x >>pushes
+[ -e once ] && exit 0
+touch once
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+c=$(echo moved | git -c user.name=t -c user.email=t@t commit-tree "$(git rev-parse main^{tree})" -p main) && git update-ref refs/heads/main "$c"
+echo non-fast-forward >&2
+exit 1
+`)
+		if err := os.Chmod(hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := landCall(fx)
+		if code != 1 || !strings.Contains(stderr, "is not the commit a green lint list stamped") {
+			t.Fatalf("exit=%d stderr=%q, want the flow-lint-green refusal", code, stderr)
+		}
+		if b, _ := os.ReadFile(filepath.Join(fx.origin, "pushes")); string(b) != "x\n" {
+			t.Errorf("pushes = %q, want one", b)
+		}
+		p := fx.posts()
+		if len(p) != 2 || p[0].path != "/api/v1/stages/begin" || p[1].body["outcome"] != "failed" {
+			t.Errorf("posts = %v, want one begin and one failed end", p)
+		}
+	})
 	t.Run("usage", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
