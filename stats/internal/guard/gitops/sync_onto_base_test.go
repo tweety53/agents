@@ -143,7 +143,7 @@ func TestSyncOntoBase(t *testing.T) {
 					t.Error("no rebase in progress: the conflict was not left for resolution")
 				}
 			}},
-		{label: "a conflicted snapshot PNG or full app suite zip is named for recapture", fx: func(t *testing.T) *bmFx {
+		{label: "a conflicted snapshot PNG is named for recapture, a zip is not", fx: func(t *testing.T) *bmFx {
 			fx := rbNewFx(t)
 			paths := []string{"e2e/a.spec.ts-snapshots/x.png", "full-app-suite.zip", "logo.png", "shared.txt"}
 			fx.g.Git(fx.repo, "checkout", "-q", "main")
@@ -164,7 +164,7 @@ func TestSyncOntoBase(t *testing.T) {
 		}, code: 1,
 			out: "MOVED: $WT — 1 commits on main since the recorded merge base; overlaps: e2e/a.spec.ts-snapshots/x.png, full-app-suite.zip, logo.png, shared.txt\n" +
 				"CONFLICT: $WT — onto $TIP; unmerged: e2e/a.spec.ts-snapshots/x.png, full-app-suite.zip, logo.png, shared.txt\n" +
-				"RECAPTURE: e2e/a.spec.ts-snapshots/x.png\nRECAPTURE: full-app-suite.zip\n"},
+				"RECAPTURE: e2e/a.spec.ts-snapshots/x.png\n"},
 		{label: "REFUSE exits 2", fx: rbNewFx, args: func(fx *bmFx) []string { return []string{fx.repo, "main", "-"} }, code: 2,
 			out: "REFUSE: no merge base recorded for $WT — cannot tell whether the base has moved\n"},
 		{label: "a worktree that is not a directory exits 2", fx: rbNewFx, args: func(fx *bmFx) []string { return []string{fx.repo + "/missing", "main", fx.recorded} }, code: 2},

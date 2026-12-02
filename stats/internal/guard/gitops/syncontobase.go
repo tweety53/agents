@@ -38,8 +38,8 @@ import (
 //             `CONFLICT: <worktree> — onto <sha>; unmerged: <paths>` and exits
 //             1, the worktree left mid-rebase exactly as git left it —
 //             resolve in place, then --resume. Each
-//             unmerged path that is a PNG under a `*-snapshots/` directory, or
-//             `full-app-suite.zip`, follows as `RECAPTURE: <path>`, in the
+//             unmerged path that is a PNG under a `*-snapshots/` directory
+//             follows as `RECAPTURE: <path>`, in the
 //             CONFLICT line's order — resolved by a targeted recapture
 //             (skills/flow/sync-onto-base.md), never a stop.
 //
@@ -158,13 +158,9 @@ func syncOntoBase(args []string, env core.Env, stdout, stderr io.Writer) int {
 }
 
 // sobRecapture reports whether an unmerged path is a captured screenshot
-// baseline -- a PNG under a Playwright `*-snapshots/` directory -- or the full
-// app suite's archive: a conflict the caller resolves by a targeted recapture,
+// baseline -- a PNG under a Playwright `*-snapshots/` directory: a conflict the caller resolves by a targeted recapture,
 // never by merging bytes or stopping to ask.
 func sobRecapture(p string) bool {
-	if filepath.Base(p) == "full-app-suite.zip" {
-		return true
-	}
 	if !strings.EqualFold(filepath.Ext(p), ".png") {
 		return false
 	}
