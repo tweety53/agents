@@ -48,7 +48,7 @@ type Env struct {
 	Reasons *Reasons
 	// Nest runs a registered guard in process for a driving guard and
 	// records it as its own run; flow-guard's main sets it (see Nested).
-	Nest func(name string, args []string, env Env, stdout, stderr io.Writer) int
+	Nest func(name string, fn Func, args []string, env Env, stdout, stderr io.Writer) int
 }
 
 // Reasons collects the reason ids one guard run records: distinct ids in
@@ -144,10 +144,17 @@ func QuietReasons(env Env) Env {
 // driver's refusal, and recorded as its own guard run through env.Nest when
 // flow-guard's main set it.
 func Nested(name string, args []string, env Env, stdout, stderr io.Writer) int {
+	return NestedFunc(name, Registry[name], args, env, stdout, stderr)
+}
+
+// NestedFunc is Nested for a guard a driver calls through a function of its
+// own (one returning a value besides its exit code): fn runs as guard name,
+// recorded as name's own run.
+func NestedFunc(name string, fn Func, args []string, env Env, stdout, stderr io.Writer) int {
 	if env.Nest != nil {
-		return env.Nest(name, args, QuietReasons(env), stdout, stderr)
+		return env.Nest(name, fn, args, QuietReasons(env), stdout, stderr)
 	}
-	return Registry[name](args, QuietReasons(env), stdout, stderr)
+	return fn(args, QuietReasons(env), stdout, stderr)
 }
 
 // Func is one guard's entry point: args exclude the guard name; the return

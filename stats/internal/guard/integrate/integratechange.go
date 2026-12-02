@@ -395,13 +395,20 @@ func (c *ic) runIn(fn core.Func, args ...string) {
 	c.relay(b.String())
 }
 
-// syncOntoBase runs gitops.SyncOntoBase in `/`, its lines relayed: the sha a
-// REBASED names (empty on CLEAN) and its exit code.
+// syncOntoBase runs gitops.SyncOntoBase in `/`, recorded as sync-onto-base's
+// own guard run (core.NestedFunc), its lines relayed: the sha a REBASED names
+// (empty on CLEAN) and its exit code.
 func (c *ic) syncOntoBase(wt, baseRef, mergeBase string) (string, int) {
-	env := core.QuietReasons(c.env)
+	env := c.env
 	env.Dir = "/"
 	var b bytes.Buffer
-	onto, rc := gitops.SyncOntoBase(env, wt, baseRef, mergeBase, false, &b, c.stderr)
+	var onto string
+	sync := func(args []string, env core.Env, stdout, stderr io.Writer) int {
+		var rc int
+		onto, rc = gitops.SyncOntoBase(env, args[0], args[1], args[2], false, stdout, stderr)
+		return rc
+	}
+	rc := core.NestedFunc("sync-onto-base", sync, []string{wt, baseRef, mergeBase}, env, &b, c.stderr)
 	c.relay(b.String())
 	return onto, rc
 }

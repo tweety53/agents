@@ -111,18 +111,18 @@ func run(args []string, reasons *core.Reasons, stdout, stderr io.Writer) int {
 
 // nester is core.Env.Nest: a guard a driving guard runs in process, recorded
 // as its own run, as runAndRecord records a dispatched one.
-func nester(getenv func(string) string) func(string, []string, core.Env, io.Writer, io.Writer) int {
+func nester(getenv func(string) string) func(string, core.Func, []string, core.Env, io.Writer, io.Writer) int {
 	own := func(k string) string { // the bootstrap stamp is the driver's alone
 		if k == "FLOW_GUARD_START" {
 			return ""
 		}
 		return getenv(k)
 	}
-	return func(name string, args []string, env core.Env, stdout, stderr io.Writer) int {
+	return func(name string, fn core.Func, args []string, env core.Env, stdout, stderr io.Writer) int {
 		start := time.Now()
 		reasons := &core.Reasons{}
 		env.Reasons = reasons
-		code := registry[name](args, env, stdout, stderr)
+		code := fn(args, env, stdout, stderr)
 		wt := guardWorktree(append([]string{name}, args...), env.Dir)
 		if !gitCheckout(wt) {
 			wt = env.Dir
