@@ -1,26 +1,13 @@
 package repotest
 
-// TestMakeBuild pins stats/Makefile: the `build` target's recipe, and the
-// UI-test stack's agreement with the pidfile flowd writes for itself.
+// TestMakeBuild pins stats/Makefile: the `build` target's recipe and the
+// `restart` target's dependency on it.
 //
-// THREE KINDS OF ASSERTION, and the split is deliberate:
-//
-//   - The build-target cases run `make -n build` in stats/ and assert on the
-//     PRINTED RECIPE. `-n` is the whole point: the defect they pin is a MISSING
-//     `-o` in the recipe text, and `-n` shows the recipe without running it --
-//     no real compile, no `npm ci`, no Vite run.
-//
-//   - The pidfile-shape cases assert on stats/Makefile's SOURCE TEXT, not on a
-//     `make -n` expansion. They are about ui-test-up and ui-test-down, and
-//     `make -n` for either is not free of consequences to reach: ui-test-up's
-//     prerequisites include web-build.
-//
-//   - The pid-read case EXECUTES a fragment lifted out of that source text: it
-//     asks whether the shell those recipes hand to `kill` actually produces a
-//     pid, by running each pid-reading command substitution against a real
-//     two-line pidfile in the format internal/pidfile writes. A text assertion
-//     cannot catch a `cat` spelled exactly as intended that still yields two
-//     lines -- which is the defect it exists for.
+// The build-target cases run `make -n build` in stats/ and assert on the
+// PRINTED RECIPE. `-n` is the whole point: the defect they pin is a MISSING
+// `-o` in the recipe text, and `-n` shows the recipe without running it --
+// no real compile, no `npm ci`, no Vite run. The restart case asserts on the
+// Makefile's source text.
 //
 // WHY THIS EXISTS. `make build` ran `go build ./...` alone, which compiles
 // every package and discards the binaries; an operator who skipped the
@@ -33,7 +20,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,78 +59,10 @@ func TestMakeBuild(t *testing.T) {
 		`(^|[[:space:]])go build[[:space:]]+-o[[:space:]]+bin/flow[[:space:]]+\./cmd/flow([[:space:]]|$)`)
 	recipeMatches("build target emits bin/flow-guard",
 		`(^|[[:space:]])go build[[:space:]]+-o[[:space:]]+bin/flow-guard[[:space:]]+\./cmd/flow-guard([[:space:]]|$)`)
-	// The compile-all pass survives: without it cmd/uitest-seed and every
-	// library with no binary of its own would stop being compiled here.
+	// The compile-all pass: without it every library with no binary of its
+	// own would stop being compiled here.
 	recipeMatches("build target still compiles every package",
 		`(^|[[:space:]])go build[[:space:]]+\./\.\.\.([[:space:]]|$)`)
-
-	// flowd embeds the model policy that policy-copy refreshes; without it as
-	// a prerequisite, the UI-test stack can build on a stale or missing copy.
-	t.Run("ui-test-up depends on policy-copy", func(t *testing.T) {
-		t.Parallel()
-		re := regexp.MustCompile(`(?m)^ui-test-up:[^\n]*\bpolicy-copy\b`)
-		if !re.MatchString(makefile) {
-			t.Errorf("stats/Makefile's ui-test-up rule does not match /%s/", re)
-		}
-	})
-
-	// flowd writes $TMPDIR/flowd-<port>.pid itself (internal/pidfile); ANY
-	// redirection into $(UITEST_PIDFILE) would be a second writer of one file.
-	t.Run("ui-test-up does not write its own pidfile", func(t *testing.T) {
-		t.Parallel()
-		re := regexp.MustCompile(`>[[:space:]]*\$\(UITEST_PIDFILE\)`)
-		for i, line := range strings.Split(makefile, "\n") {
-			if re.MatchString(line) {
-				t.Errorf("stats/Makefile still matches /%s/ at %d:%s", re, i+1, line)
-			}
-		}
-	})
-
-	// `override` and port-derived, so no caller can aim ui-test-down's `kill`
-	// at a path of their choosing; TMPDIR=/tmp on the launch because
-	// pidfile.Path joins os.TempDir(), which on macOS is the per-user $TMPDIR.
-	t.Run("UITEST_PIDFILE is override and derived from UITEST_PORT", func(t *testing.T) {
-		t.Parallel()
-		for _, p := range []string{
-			`^override[[:space:]]+UITEST_PIDFILE[[:space:]]*:=[[:space:]]*/tmp/flowd-\$\(UITEST_PORT\)\.pid[[:space:]]*$`,
-			`(^|[[:space:]])TMPDIR=/tmp([[:space:]]|$)`,
-		} {
-			if !regexp.MustCompile("(?m)" + p).MatchString(makefile) {
-				t.Errorf("no line of stats/Makefile matched /%s/", p)
-			}
-		}
-	})
-
-	// flowd's pidfile has TWO lines -- pid, then the executable path. A
-	// `$(cat FILE)` captures both and `kill -0` rejects it as an illegal pid,
-	// silently inverting both recipes' guards. Every `$$(... $(UITEST_PIDFILE))`
-	// read is rewritten to the shell text make hands /bin/sh and evaluated
-	// against a fixture pidfile naming a live process.
-	t.Run("ui-test pid reads take only the pidfile's pid line", func(t *testing.T) {
-		t.Parallel()
-		sleeper := exec.Command("sleep", "120")
-		if err := sleeper.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() })
-		fixture := filepath.Join(t.TempDir(), "flowd.pid")
-		body := strconv.Itoa(sleeper.Process.Pid) + "\n/tmp/flow-uitest-flowd\n"
-		if err := os.WriteFile(fixture, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		reads := regexp.MustCompile(`\$\$\([^()]+\$\(UITEST_PIDFILE\)\)`).FindAllString(makefile, -1)
-		// Zero reads is a failure: a case over an empty set asserts nothing.
-		if len(reads) == 0 {
-			t.Fatal("found no $(UITEST_PIDFILE) read in stats/Makefile to check")
-		}
-		for _, read := range reads {
-			shellRead := strings.ReplaceAll(strings.TrimPrefix(read, "$"), "$(UITEST_PIDFILE)", fixture)
-			script := `read_pid="` + shellRead + `"; kill -0 "$read_pid" 2>/dev/null || { printf %s "$read_pid"; exit 1; }`
-			if got, err := exec.Command("sh", "-c", script).Output(); err != nil {
-				t.Errorf("%s read %q, which kill rejects", read, got)
-			}
-		}
-	})
 
 	// The `build` prerequisite is the only writer of $(LIVE_BIN); the recipe
 	// must not have quietly regrown its own build to compensate.

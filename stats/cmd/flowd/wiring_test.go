@@ -301,13 +301,6 @@ func TestSweepEnabled(t *testing.T) {
 	if sweepEnabled(func(k string) string { return map[string]string{"FLOW_SWEEP_OFF": "1"}[k] }) {
 		t.Error("sweepEnabled with FLOW_SWEEP_OFF=1 = true, want false")
 	}
-	mk, err := os.ReadFile("../../Makefile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(mk), "FLOW_SWEEP_OFF=1 \\") {
-		t.Error("stats/Makefile's ui-test-up does not start flowd with FLOW_SWEEP_OFF=1")
-	}
 }
 
 func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }

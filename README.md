@@ -20,7 +20,7 @@ make -C stats restart                                      # PostgreSQL, flowd a
 3. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
-`stats/README.md` covers the launchd agent, the UI-test stack and Jira credentials.
+`stats/README.md` covers the launchd agent and Jira credentials.
 
 ## Harness support
 

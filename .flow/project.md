@@ -43,27 +43,7 @@ cd stats && ./bin/flowd
 interface or on an unparsable `FLOWD_PORT` rather than defaulting silently. Running it this way is
 for manual, foreground verification only — for a daemon that survives logout and restarts on
 failure, see `stats/README.md`'s "Running the daemon at login" section and its launchd agent.
-**No skill loads that agent**; loading it is an operator step, deliberately. **No automated stage runs these three commands either** — see the
-UI-test stack below for what an automated stage uses instead.
-
-**The UI-test stack**, for ad-hoc testing from the main checkout rather than from an apply worktree:
-`make ui-test-up` and `make ui-test-down` (`stats/Makefile`) bring a second, disposable `flowd` up
-on port 4174 against `flow_uitest`, seeded with a fixed fixture, and tear it down again. Point a
-session at it with `FLOW_ADDR=http://127.0.0.1:4174` and
-`FLOW_RECORDS_ADDR=http://127.0.0.1:4174` — the record family resolves its own address (see the
-isolation section below), so pointing only `FLOW_ADDR` at 4174 leaves `flow record` reads on the
-protected daemon. Neither target is isolated by the
-`## workspace isolation` section below — that section covers apply worktrees, and this stack is a
-single, main-checkout-only fixture instead.
-
-**This is the stack `flow.visual-verify` (`skills/flow/visual-verify.md`) starts and stops.**
-That stage's step 5 probes a URL and, if nothing answers, "starts the stack from `## run`" — a
-project with more than one candidate stack has to say which one that means, so this paragraph is
-the answer: `make ui-test-up` / `make ui-test-down` against `http://127.0.0.1:4174`, matching the
-`## visual verification` section below and `stats/web/playwright.config.ts`'s pinned `baseURL`.
-**Never `flowd` on `127.0.0.1:4173`** — that is the dev workspace's protected daemon (`## stop`
-below), its data changes on every run so no baseline over it could ever be stable, and `CLAUDE.md`
-forbids any agent action touching it at all.
+**No skill loads that agent**; loading it is an operator step, deliberately. **No automated stage runs these three commands either.**
 
 ## test
 
@@ -99,7 +79,7 @@ over the real tree; and when no other core test already runs it for real.
 
 **The full suite is `scripts/flow-guard run-verify-list -full <worktree> test`**, the same list
 with `FLOW_VERIFY_FULL=1` exported, under which `smoke.Heavy` skips nothing and both Go lines also
-run `-race`, and the visual `verify` row runs whole. It runs only when the operator asks for it,
+run `-race`. It runs only when the operator asks for it,
 never unasked as part of a `/flow` run.
 
 **`/flow-interactive` scopes these commands by hand**, and `smoke.Heavy` follows
@@ -124,8 +104,6 @@ review panels look for it.
 
 ```bash
 # concurrent
-printf 'stats/web/src/App.tsx\n' | scripts/flow-guard check-visual-trigger .
-# concurrent
 cd stats && gofmt -l .
 # concurrent
 cd stats && make -s web-dist && go vet ./...
@@ -133,18 +111,16 @@ cd stats && make -s web-dist && go vet ./...
 cd stats && make -s web-dist && cd web && npx tsc -b
 ```
 
-**There is no auto-fix command for the guard scripts** (`scripts/check-*`) — every one of them
-reports `file:line` and is fixed by editing the offending line, never by weakening the guard or
-adding a suppression marker to silence a real hit. **`stats/` does have one**: `cd stats && gofmt
+**`stats/` has an auto-fix command**: `cd stats && gofmt
 -w .` reformats Go source before the `gofmt -l .` check above is run, per the Lint Fix Priority
 rule's "run the auto-fix command first" step. There is no equivalent for the SPA — `web/package.json`
 carries no lint or format script, only `tsc -b`'s type check, so a TypeScript violation is fixed by
-hand like a guard-script one.
+hand.
 
-**Every guard in the list is currently expected to exit 0.**
+**Every command in the list is currently expected to exit 0.**
 
-**Every line is `# concurrent`:** the guards and `gofmt -l` only read, `scripts/flow-guard` installs
-its build by a rename, and `make -s web-dist` builds under a lock in the git dir — so the four run at
+**Every line is `# concurrent`:** `gofmt -l` only reads, `scripts/flow-guard` installs
+its build by a rename, and `make -s web-dist` builds under a lock in the git dir — so the three run at
 once. `cd stats && gofmt -w .` is never added here as a `# concurrent` line.
 
 ## stop
@@ -248,60 +224,3 @@ decision, not an oversight. The consequence is bounded: every worktree's `flowd`
 from the one real transcripts root, but each writes the result into its *own* isolated database from
 the table above, so the harvested data ends up duplicated across worktrees rather than shared through
 one database. Neither variable crosses the boundary this section exists to protect.
-
-## visual verification
-
-`stats/web` is the one SPA this repository carries. Its baseline covers the dashboard and
-run-detail views, per `stats/web/tests/visual/baseline.spec.ts`, against the disposable UI-test
-stack on `http://127.0.0.1:4174` — `## run`'s "This is the stack `flow.visual-verify` … starts and
-stops" paragraph is the answer to where that stage gets its stack from, and is not restated here. `ui paths` also names `skills/flow-contracts/model-policy.md`, which `stats/Makefile`'s `policy-copy` embeds into flowd for the Agent roles view.
-
-**No `regression checkout` row** — this repository commits its own baselines to the change's own
-branch. **No `push to default
-branch` row** either, so nothing declared here can push anywhere.
-
-**`capture` carries `--update-snapshots`, measured rather than assumed.** `capture` creates this
-change's baseline, so it must be the Playwright invocation that succeeds when writing a PNG that
-does not yet exist — bare `npx playwright test <spec>` does not: Playwright writes the file but
-still exits non-zero, "A snapshot doesn't exist … writing actual", which would block every single
-run on the intended path. Measured directly against the installed `@playwright/test` 1.62.1: the
-bare `--update-snapshots` flag (no explicit mode) is what actually exits 0 on that first-run write
-— its documented "changed" preset. The explicit `--update-snapshots=missing` mode was tried too and
-still exits non-zero on the identical case, so it is not the mechanism this project uses.
-<!-- measured: rm -rf tests/visual/<name>.spec.ts-snapshots; npx playwright test tests/visual/<name>.spec.ts [flags]; echo $? @ 2026-08-27, stats/web, @playwright/test 1.62.1 -->
-`verify` above carries no such flag — it must keep failing on real drift against the committed
-baseline, which is the whole point of a regression gate.
-
-**`fingerprint` compares `index.html`, rebuilt first.** Vite content-hashes its asset filenames and
-rewrites `index.html` to reference them, so the served `index.html` names the exact bundle the
-daemon embeds, and `web.Handler` serves that embedded file byte-for-byte at `/`. The `npm run
-build` in front makes the comparison mean "the worktree's source", not "whatever `dist/` last
-held"; `make ui-test-up` rebuilds too, so a stack this stage started matches first time and only a
-reused stack pays the restart. It then requires `skills/flow-contracts/model-policy.md`'s bytes inside
-`/tmp/flow-uitest-flowd`, the binary `make ui-test-up` built and runs (`UITEST_BIN` in
-`stats/Makefile`): `//go:embed` stores the file verbatim, and no `index.html` byte changes when
-that file does, so without it a reused stack would render the Agent roles view from the old
-policy. It last compares `make go-sources-hash` with the hash `make
-ui-test-up` recorded in `/tmp/flow-uitest-go.sha256`, since neither `index.html` nor the policy
-changes when a Go source or the seed does, so a stack built before a Go-side fix reads stale.
-
-**`capture` and `verify` check the stack first.** Each opens on `flow-guard check-dev-stack-fresh`, the declared `fingerprint` run, and restarts the disposable UI-test stack with `make ui-test-up` when it is stale, so an implementer's or fixer's capture never reads a pre-fix build as a failure; `make ui-test-up` touches only that stack, never the `flowd` on 4173.
-
-**`verify` runs the smoke set.** No `specs` row is declared, so `flow-guard run-verify-list` fills
-`<specs>` with `--grep @smoke`: the tests of `stats/web/tests/visual/baseline.spec.ts`, each
-describe tagged `@smoke`. The whole SPA suite, `<specs>` empty, runs only when the operator asks
-(**Inline verify**, `skills/flow/verify.md`).
-
-| Setting | Value |
-|---------|-------|
-| `ui paths` | `stats/web/src/**`, `skills/flow-contracts/model-policy.md` |
-| `screenshots` | `stats/web/tests/visual` |
-
-| Command | Runs |
-|---------|------|
-| `setup` | `cd stats/web && npm install && npx playwright install chromium` |
-| `smoke` | `cd stats/web && npx playwright test --list` |
-| `verify` | `cd stats/web && { ../../scripts/flow-guard check-dev-stack-fresh ../.. \|\| make -C .. ui-test-up; } && npx playwright test <specs>` |
-| `capture` | `cd stats/web && { ../../scripts/flow-guard check-dev-stack-fresh ../.. \|\| make -C .. ui-test-up; } && npx playwright test <spec> --update-snapshots` |
-| `fingerprint` | `cd stats/web && npm run build && curl -sf http://127.0.0.1:4174/ \| cmp -s - ../internal/web/dist/index.html && python3 -c 'import sys; sys.exit(open(sys.argv[1], "rb").read() not in open(sys.argv[2], "rb").read())' ../../skills/flow-contracts/model-policy.md /tmp/flow-uitest-flowd && make -s --no-print-directory -C .. go-sources-hash \| cmp -s - /tmp/flow-uitest-go.sha256` |
-
