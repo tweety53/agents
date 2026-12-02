@@ -398,3 +398,23 @@ func TestGuardHealthParent(t *testing.T) {
 		t.Errorf("parents = %v, want inner under outer only", parent)
 	}
 }
+
+// TestGuardHealthParentSkipsRetired: a records.RetiredGuards run holding a live guard's run is never
+// named as its Parent -- the page shows no retired guard, a retired run with a headless call kept.
+func TestGuardHealthParentSkipsRetired(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	proj := fmt.Sprintf("proj-gh-ret-%d", time.Now().UnixNano())
+	seedChange(t, st, proj, "kan-1")
+	day := time.Date(2033, 5, 10, 0, 0, 0, 0, time.UTC)
+	outer := guardRun("await-rows", "clear", 0, 1000, day.Add(time.Hour))
+	inner := guardRun("inner", "clear", 0, 100, day.Add(time.Hour-300*time.Millisecond))
+	recordGuardRuns(t, st, proj, outer, inner)
+	got, err := st.GuardHealth(context.Background(), store.Period{From: day, To: day.Add(24 * time.Hour)}, &proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Guard != "inner" || got[0].Parent != "" {
+		t.Errorf("rows = %+v, want inner alone with no parent", got)
+	}
+}
