@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // The contract below moved here from the header of the deleted
@@ -394,24 +395,23 @@ func (c *ic) runIn(fn core.Func, args ...string) {
 	c.relay(b.String())
 }
 
+// syncOntoBase runs gitops.SyncOntoBase in `/`, its lines relayed: the sha a
+// REBASED names (empty on CLEAN) and its exit code.
+func (c *ic) syncOntoBase(wt, baseRef, mergeBase string) (string, int) {
+	env := core.QuietReasons(c.env)
+	env.Dir = "/"
+	var b bytes.Buffer
+	onto, rc := gitops.SyncOntoBase(env, wt, baseRef, mergeBase, false, &b, c.stderr)
+	c.relay(b.String())
+	return onto, rc
+}
+
 // relay sets OUT to a sub-guard's stdout and prints it.
 func (c *ic) relay(out string) {
 	c.out = strings.TrimRight(out, "\n")
 	if c.out != "" {
 		fmt.Fprintln(c.stdout, c.out)
 	}
-}
-
-// verdict is `grep -m1 -E "^(<alts>):" <<<"$OUT"`.
-func (c *ic) verdict(alts ...string) string {
-	for _, l := range strings.Split(c.out, "\n") {
-		for _, a := range alts {
-			if strings.HasPrefix(l, a+":") {
-				return l
-			}
-		}
-	}
-	return ""
 }
 
 func (c *ic) markBegin(stage string) {

@@ -215,6 +215,10 @@ type bmVerdict struct {
 	line, kind string
 	ref        string
 	overlap    []string
+	// mergeBase is the merge base a CLEAR leaves the branch on: the
+	// recorded one, or the fork point when the branch already carries the
+	// base's new commits.
+	mergeBase string
 }
 
 // baseMoved is check-base-moved's whole answer for an in-process caller.
@@ -265,7 +269,9 @@ func baseMoved(env core.Env, worktree, baseRef, recorded string, stderr io.Write
 		return cannot
 	}
 	if count == "0" {
-		return verdict("CLEAR", ref, nil, "%s — %s has not moved since the recorded merge base", worktree, ref)
+		v := verdict("CLEAR", ref, nil, "%s — %s has not moved since the recorded merge base", worktree, ref)
+		v.mergeBase = recorded
+		return v
 	}
 
 	// Movement entirely satisfied by commits this branch already carries
@@ -290,7 +296,9 @@ func baseMoved(env core.Env, worktree, baseRef, recorded string, stderr io.Write
 			fmt.Fprintf(stderr, "check-base-moved: cannot find the merge base of HEAD and %s in %s\n", ref, worktree)
 			return cannot
 		}
-		return verdict("CLEAR", ref, nil, "%s — the %s commits %s gained since the recorded merge base are all already carried by this branch — nothing to rebase; merge base now %s", worktree, count, ref, fork)
+		v := verdict("CLEAR", ref, nil, "%s — the %s commits %s gained since the recorded merge base are all already carried by this branch — nothing to rebase; merge base now %s", worktree, count, ref, fork)
+		v.mergeBase = fork
+		return v
 	}
 
 	moved, ok := core.Capture(git("-C", worktree, "diff", "--no-renames", "--name-only", "--end-of-options", rng))
@@ -479,22 +487,48 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 		core.Reason(env, "usage")
 		return 2
 	}
+	p, rc := FinishPreflight(env, worktree, baseRef, recorded, stderr)
+	if rc != 0 {
+		return rc
+	}
+	fmt.Fprintln(stdout, p.Line)
+	if p.MovedLine != "" {
+		fmt.Fprintln(stdout, p.MovedLine)
+	}
+	return 0
+}
+
+// Preflight is FinishPreflight's answer. Kind is RUN1, RUN2 or REFUSE and
+// Line its verdict line. After a RUN1, Moved is check-base-moved's CLEAR,
+// MOVED or REFUSE about the same worktree, MovedLine its line, and after a
+// CLEAR MergeBase is the merge base the branch now forks from.
+type Preflight struct {
+	Kind, Line       string
+	Moved, MovedLine string
+	MergeBase        string
+}
+
+// FinishPreflight is CheckFinishPreflight's decision as a value: rc 0 when a
+// verdict was reached, 2 when the tree cannot be read (the cause on stderr).
+func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io.Writer) (Preflight, int) {
+	refuse := func(format string, a ...any) (Preflight, int) {
+		return Preflight{Kind: "REFUSE", Line: "REFUSE: " + fmt.Sprintf(format, a...)}, 0
+	}
 	if !core.IsDir(core.Abs(env, worktree)) {
 		fmt.Fprintf(stderr, "check-finish-preflight: %s is not a directory — cannot determine anything\n", worktree)
 		core.Reason(env, "not-a-directory")
-		return 2
+		return Preflight{}, 2
 	}
 	git := core.EnvGit(env)
 	if git("-C", worktree, "rev-parse", "--git-dir").Run() != nil {
 		fmt.Fprintf(stderr, "check-finish-preflight: %s is not a git worktree — cannot determine anything\n", worktree)
 		core.Reason(env, "not-a-worktree")
-		return 2
+		return Preflight{}, 2
 	}
 
 	// (a) No recorded merge base: an honest unknown, never an inferred verdict.
 	if recorded == "-" {
-		fmt.Fprintf(stdout, "REFUSE: no merge base recorded for %s — cannot tell an unmerged branch from a merged one\n", worktree)
-		return 0
+		return refuse("no merge base recorded for %s — cannot tell an unmerged branch from a merged one", worktree)
 	}
 
 	// Every ref this guard did not choose itself arrives from a change record
@@ -504,12 +538,11 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 	if !ok {
 		fmt.Fprintf(stderr, "check-finish-preflight: cannot resolve HEAD in %s\n", worktree)
 		core.Reason(env, "head-unresolved")
-		return 2
+		return Preflight{}, 2
 	}
 	recordedSHA, ok := core.Capture(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", recorded+"^{commit}"))
 	if !ok {
-		fmt.Fprintf(stdout, "REFUSE: recorded merge base '%s' does not resolve in %s\n", recorded, worktree)
-		return 0
+		return refuse("recorded merge base '%s' does not resolve in %s", recorded, worktree)
 	}
 
 	// (b) HEAD is still the merge base: the branch has no commits of its own.
@@ -518,7 +551,7 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 	//     base ref is resolved below — an unresolvable base ref must not hide
 	//     this shape, which is the one this guard exists to catch.
 	if headSHA == recordedSHA {
-		return runOne(env, stdout, stderr, worktree, baseRef, recorded, "RUN1: HEAD is still the recorded merge base — the branch has no commits of its own")
+		return runOne(env, stderr, worktree, baseRef, recorded, "RUN1: HEAD is still the recorded merge base — the branch has no commits of its own")
 	}
 
 	// Resolve the effective base ref (KAN-88) before testing whether it
@@ -528,8 +561,7 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 	// merged" — a RUN1 verdict reached by accident — so it is named instead.
 	ref := ResolveRemoteBase(git, worktree, baseRef)
 	if git("-C", worktree, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Run() != nil {
-		fmt.Fprintf(stdout, "REFUSE: base ref '%s' does not resolve in %s — cannot test whether HEAD reached it\n", ref, worktree)
-		return 0
+		return refuse("base ref '%s' does not resolve in %s — cannot test whether HEAD reached it", ref, worktree)
 	}
 
 	// (c) The ancestor test. Only exit 1 means "not an ancestor"; anything
@@ -537,11 +569,11 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 	//     verdict. git's stderr is discarded so no chatter can prefix the
 	//     verdict line for a caller that merges the two streams.
 	if rc := core.ExitCode(git("-C", worktree, "merge-base", "--is-ancestor", "--end-of-options", headSHA, ref).Run()); rc == 1 {
-		return runOne(env, stdout, stderr, worktree, baseRef, recorded, fmt.Sprintf("RUN1: HEAD is not an ancestor of %s — not merged", ref))
+		return runOne(env, stderr, worktree, baseRef, recorded, fmt.Sprintf("RUN1: HEAD is not an ancestor of %s — not merged", ref))
 	} else if rc != 0 {
 		fmt.Fprintf(stderr, "check-finish-preflight: merge-base failed in %s (exit %d) — cannot determine anything\n", worktree, rc)
 		core.Reason(env, "merge-base-failed")
-		return 2
+		return Preflight{}, 2
 	}
 
 	// (d) Merged by ancestry, so nothing should be outstanding. Tracked
@@ -555,16 +587,14 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 	if !ok {
 		fmt.Fprintf(stderr, "check-finish-preflight: cannot read the worktree status in %s — cannot determine anything\n", worktree)
 		core.Reason(env, "cannot-read-the-worktree-status")
-		return 2
+		return Preflight{}, 2
 	}
 	if status != "" {
-		fmt.Fprintf(stdout, "REFUSE: %s contains HEAD, but %s has %d uncommitted entries — a merged change should have nothing left to commit\n",
+		return refuse("%s contains HEAD, but %s has %d uncommitted entries — a merged change should have nothing left to commit",
 			ref, worktree, strings.Count(status, "\n")+1)
-		return 0
 	}
 
-	fmt.Fprintf(stdout, "RUN2: HEAD is an ancestor of %s, differs from the recorded merge base, and the worktree is clean\n", ref)
-	return 0
+	return Preflight{Kind: "RUN2", Line: fmt.Sprintf("RUN2: HEAD is an ancestor of %s, differs from the recorded merge base, and the worktree is clean", ref)}, 0
 }
 
 // runOne prints a RUN1 verdict and, on the line after it, check-base-moved's
@@ -572,15 +602,17 @@ func CheckFinishPreflight(args []string, env core.Env, stdout, stderr io.Writer)
 // base only matters to a branch that is about to integrate, so one call answers
 // both. The base-moved answer is read first, so a tree it cannot read is exit 2
 // with nothing on stdout, never a RUN1 without its companion line.
-func runOne(env core.Env, stdout, stderr io.Writer, worktree, baseRef, recorded, run1 string) int {
+func runOne(env core.Env, stderr io.Writer, worktree, baseRef, recorded, run1 string) (Preflight, int) {
 	bm := baseMoved(env, worktree, baseRef, recorded, stderr)
 	if bm.code != 0 {
 		core.Reason(env, "base-moved-unreadable")
-		return bm.code
+		return Preflight{}, bm.code
 	}
-	fmt.Fprintln(stdout, run1)
-	fmt.Fprintln(stdout, bm.line)
-	return 0
+	p := Preflight{Kind: "RUN1", Line: run1, Moved: bm.kind, MovedLine: bm.line}
+	if bm.kind == "CLEAR" {
+		p.MergeBase = bm.mergeBase
+	}
+	return p, 0
 }
 
 // gitops/git.go is the Go home of scripts/lib/resolve-remote-base.sh at d71a2327
@@ -691,7 +723,7 @@ func syncBaseBehind(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return 2
 		}
 		_ = git("-C", wt, "fetch", "-q", "origin").Run()
-		if rc := core.Registry["sync-onto-base"]([]string{wt, "origin/" + base, mb}, env, stdout, stderr); rc != 0 {
+		if _, rc := SyncOntoBase(env, wt, "origin/"+base, mb, false, stdout, stderr); rc != 0 {
 			return rc
 		}
 		fmt.Fprintf(stdout, "BASE-SYNCED: %s — %s now holds origin/%s\n", wt, base, tracked)
@@ -775,7 +807,19 @@ func syncOntoBase(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 3 || args[0] == "" || args[1] == "" || args[2] == "" {
 		return refuse("usage", "usage: flow-guard sync-onto-base [--resume] <worktree> <base-ref> <merge-base|onto>")
 	}
-	wt, baseRef, base := args[0], args[1], args[2]
+	_, rc := SyncOntoBase(env, args[0], args[1], args[2], resume, stdout, stderr)
+	return rc
+}
+
+// SyncOntoBase is sync-onto-base as a call: onto is the sha a REBASED names,
+// empty on CLEAN; rc is the guard's exit code. Its lines go to stdout as the
+// guard prints them.
+func SyncOntoBase(env core.Env, wt, baseRef, base string, resume bool, stdout, stderr io.Writer) (onto string, rc int) {
+	refuse := func(id, format string, a ...any) (string, int) {
+		core.Reason(env, id)
+		fmt.Fprintf(stderr, sobPrefix+format+"\n", a...)
+		return "", 2
+	}
 
 	// check echoes one check-base-moved answer; ok is false when the caller
 	// must exit 2 (a REFUSE, or the tree could not be read).
@@ -800,21 +844,21 @@ func syncOntoBase(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		if v, ok = check(base); !ok {
 			core.Reason(env, "base-check-failed")
-			return 2
+			return "", 2
 		}
 	} else {
 		if v, ok = check(base); !ok {
 			core.Reason(env, "base-check-failed")
-			return 2
+			return "", 2
 		}
 		if v.kind == "CLEAR" {
 			fmt.Fprintf(stdout, "CLEAN: %s — nothing to rebase\n", wt)
-			return 0
+			return "", 0
 		}
 	}
 
 	// Rebase while the base is MOVED, re-checking against each new tip.
-	onto := base
+	onto = base
 	for n := 0; v.kind == "MOVED"; n++ {
 		if n == sobMaxRebases {
 			return refuse("moved-again-after-rebases", "%s moved again after %d rebases of %s — stop and ask", v.ref, n, wt)
@@ -832,19 +876,19 @@ func syncOntoBase(args []string, env core.Env, stdout, stderr io.Writer) int {
 				}
 			}
 			core.Reason(env, "rebase-conflict")
-			return 1
+			return "", 1
 		case "refused":
 			return refuse("rebase-refused", "git refused to rebase %s onto %s — nothing changed", wt, o.sha)
 		}
 		onto = o.sha
 		if v, ok = check(onto); !ok {
 			core.Reason(env, "base-check-failed")
-			return 2
+			return "", 2
 		}
 	}
 
 	fmt.Fprintf(stdout, "REBASED: %s — onto %s\n", wt, onto)
-	return 0
+	return onto, 0
 }
 
 // sobRecapture reports whether an unmerged path is a captured screenshot

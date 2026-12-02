@@ -306,3 +306,15 @@ func TestCheckFinishPreflight(t *testing.T) {
 		})
 	}
 }
+
+// TestFinishPreflightIsAValue: integrate-change prepare reads the verdict,
+// the base-moved answer and the merge base from fields, never from lines.
+func TestFinishPreflightIsAValue(t *testing.T) {
+	fx := &fpFx{bmFx: bmFx{dir: t.TempDir()}}
+	fx.newRepo("")
+	fx.work()
+	p, rc := FinishPreflight(fpEnv(fx.dir, ""), fx.repo, "main", fx.recorded, os.Stderr)
+	if rc != 0 || p.Kind != "RUN1" || p.Moved != "CLEAR" || p.MergeBase != fx.recorded {
+		t.Fatalf("FinishPreflight = %+v, %d; want RUN1, CLEAR, merge base %s", p, rc, fx.recorded)
+	}
+}

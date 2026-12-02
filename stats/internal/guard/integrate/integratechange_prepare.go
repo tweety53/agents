@@ -98,7 +98,7 @@ func (c *ic) prepare() error {
 	}
 
 	run1 := false
-	bm := make([]string, len(c.wt)) // each RUN1 worktree's base-moved line, the preflight's second line
+	bm := make([]gitops.Preflight, len(c.wt)) // each RUN1 worktree's preflight, its base-moved answer included
 	for i := range c.wt {
 		if !core.IsDir(c.wt[i]) {
 			return c.stopAs("worktree-missing", "preflight", c.wt[i]+" is not on disk — report it and ask the operator")
@@ -107,12 +107,13 @@ func (c *ic) prepare() error {
 			return err
 		}
 		c.bases[i] = c.base
-		c.runIn(gitops.CheckFinishPreflight, c.wt[i], "origin/"+c.base, c.mb[i])
-		switch v := c.verdict("RUN1", "RUN2", "REFUSE"); {
-		case strings.HasPrefix(v, "RUN1:"):
+		p, rc := gitops.FinishPreflight(core.QuietReasons(c.env), c.wt[i], "origin/"+c.base, c.mb[i], c.stderr)
+		c.relay(strings.TrimSpace(p.Line + "\n" + p.MovedLine))
+		switch {
+		case rc == 0 && p.Kind == "RUN1":
 			run1 = true
-			bm[i] = c.verdict("CLEAR", "MOVED", "REFUSE")
-		case strings.HasPrefix(v, "RUN2:"):
+			bm[i] = p
+		case rc == 0 && p.Kind == "RUN2":
 		default:
 			return c.stopAs("verdict-needs-operator", "preflight", "relay the verdict and its hand-verification procedure, then ask the operator")
 		}
@@ -187,34 +188,27 @@ func (c *ic) prepare() error {
 	}
 	var moved []int
 	for i := range c.wt {
-		v := bm[i]
-		switch {
-		case v == "": // a RUN2 worktree, already landed: nothing to sync
+		switch bm[i].Moved {
+		case "": // a RUN2 worktree, already landed: nothing to sync
 			continue
-		case strings.HasPrefix(v, "CLEAR:") && strings.Contains(v[len("CLEAR:"):], "merge base now "):
-			c.rb[i] = v[strings.LastIndex(v, "merge base now ")+len("merge base now "):]
-		case strings.HasPrefix(v, "CLEAR:"):
-			c.rb[i] = c.mb[i]
-		case strings.HasPrefix(v, "MOVED:"):
+		case "CLEAR":
+			c.rb[i] = bm[i].MergeBase
+		case "MOVED":
 			moved = append(moved, i)
 		default:
 			return c.stop("base-moved", "report the verdict and ask the operator")
 		}
 	}
 	for _, i := range moved {
-		c.run("sync-onto-base", c.wt[i], c.bases[i], c.mb[i])
-		switch c.rc {
+		onto, rc := c.syncOntoBase(c.wt[i], c.bases[i], c.mb[i])
+		switch rc {
 		case 0:
 		case 1:
 			return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), run 'flow-guard sync-onto-base --resume', the whole ## lint and ## test lists, then re-run prepare")
 		default:
-			return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output and ask the operator", c.rc))
+			return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output and ask the operator", rc))
 		}
-		vline := c.verdict("REBASED")
-		if k := strings.LastIndex(vline, "onto "); k >= 0 {
-			vline = vline[k+len("onto "):]
-		}
-		c.rb[i] = vline
+		c.rb[i] = onto
 		if err := c.rebaseLint(c.wt[i], ""); err != nil {
 			return err
 		}

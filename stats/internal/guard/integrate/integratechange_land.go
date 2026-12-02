@@ -77,13 +77,13 @@ func (c *ic) mergeAndPush(o int, w string, alreadyPushed func() string) error {
 		return err
 	}
 	fork, _ := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base)
-	c.run("sync-onto-base", w, c.base, fork)
-	switch c.rc {
+	_, rc := c.syncOntoBase(w, c.base, fork)
+	switch rc {
 	case 0:
 	case 1:
 		return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), --resume, run the whole ## lint and ## test lists, then re-run land — that push is the one retry")
 	default:
-		return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", c.rc))
+		return c.stopAs("sync-failed", "sync", fmt.Sprintf("sync-onto-base exit %d — report its output", rc))
 	}
 	if err := c.rebaseLint(w, "already pushed: "+alreadyPushed()+"; "); err != nil {
 		return err
