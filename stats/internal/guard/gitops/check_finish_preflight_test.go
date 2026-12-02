@@ -210,9 +210,9 @@ func TestCheckFinishPreflight(t *testing.T) {
 		// 14 (F9): no input can make --end-of-options observable (the fixed
 		// refs/remotes/origin/ prefix), so the source carries the pin. The
 		// label is the harness's; resolve-remote-base.sh's function now lives
-		// in resolveremotebase.go.
+		// in git.go.
 		{run: func(*fpFx) (guardtest.GuardResult, error) {
-			b, err := os.ReadFile("resolveremotebase.go")
+			b, err := os.ReadFile("git.go")
 			return guardtest.GuardResult{Out: string(b)}, err
 		}, checks: []bmCheck{
 			bmHas("F9: resolve-remote-base.sh's rev-parse call still carries --end-of-options", `"rev-parse", "--verify", "--end-of-options",`)}},

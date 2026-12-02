@@ -80,7 +80,7 @@ import (
 //      the sed expression fails or changes nothing — OR post-restore drift:
 //      the tree no longer matches its pre-mutation snapshot (a new stash
 //      entry or an unexpected status line, each named in the report, per
-//      stats/internal/guard/gitops/postmutationcheck.go).
+//      stats/internal/guard/gitops/git.go).
 //   3  could not restore — <file> is not byte-identical to its pre-mutation
 //      snapshot after the restore; the file may still be mutated. Takes
 //      precedence over exit 2 when drift also fired.
@@ -529,7 +529,7 @@ func (r *bpRun) matches() bool {
 // the main flow has not yet verified the restore, restore from the snapshot;
 // a file that still differs forces exit 3 whatever the run was carrying, so
 // a mutated file is never left behind unreported. Then diff the whole tree
-// against the step 7 snapshot (postmutationcheck.go): any new stash entry or
+// against the step 7 snapshot (gitops/git.go): any new stash entry or
 // unexpected status line is reported and forces exit 2, unless exit 3
 // already took precedence — the precedence this guard applies.
 func (r *bpRun) exit(rc int) int {
