@@ -32,10 +32,13 @@ worktree, and on run 1 runs the unfinished-work gate, syncs a moved base and pri
 - **`STOP: main-checkout`** — a main checkout holds staged or dirty work, or is off its default
   branch: report every repository's lines together and stop at `IN_PROGRESS`; the operator cleans
   it and re-runs. A `DRIFT-SWITCHED:` line is relayed and asks nothing.
-- **`STOP: preflight`, `STOP: base`, `STOP: base-moved`, `STOP: no-verdict`** — report the lines and
+- **`STOP: preflight`, `STOP: base`, `STOP: base-moved`** — report the lines and
   the guard's hand-verification procedure (**Hand-verifying a guard verdict**,
   `skills/flow-contracts/core.md`) and ask the operator; an empty resolved set is never a vacuous
   pass.
+- **`STOP: no-verdict`** — the unfinished-work gate could not read the plan or the findings (an
+  ambiguous or unreachable canonical plan, an unreadable store); its line names the cause. Report it
+  and ask the operator; it is never read as clear.
 - **`STOP: base-mismatch`** — report it and ask. The answer that moves worktree `<wt>` onto base
   `<b>` is `git -C <wt> config branch.spectre/<name>.flowBase <b>`, `git -C <wt> rebase --onto
   origin/<b> <its recorded merge base>`, `flow state add-worktree -C <canonical-worktree> <name> <wt>

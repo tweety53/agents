@@ -119,10 +119,16 @@ its header is canonical for its output and exit codes.
 
 ### Hand-verifying a guard verdict
 
-A gate verdict (`DRIFT-DIRTY`, `REFUSE`, `MOVED`, `OUTSTANDING`) that contradicts the pipeline's
+A gate verdict (`DRIFT-DIRTY`, `REFUSE`, `MOVED`) that contradicts the pipeline's
 conventions is relayed with its guard header's hand-verification paragraph before a course is
 chosen; verification never rewrites the verdict. A confirmed false positive is recorded with `flow
 record verdict false-positive` and the operator's reason.
+
+The unfinished-work gate (`land.Unfinished`, run by `integrate-change prepare`) keeps no verdict
+row and has no such paragraph: each `OUTSTANDING:` line names the change's unticked column-0
+`tasks.md` items and its open Critical or Important findings (`flow record findings -change
+<name>`), and it is resolved by doing and ticking the task or fixing the finding, or withdrawing it
+with a reason.
 
 ## The change record
 
