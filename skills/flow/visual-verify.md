@@ -21,7 +21,11 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    `mockups` its stem names — the pairing rule is **`mockups`**
    (`skills/flow-contracts/project-configuration-visual.md`). A screenshot no frame matches is
    unpaired; a capture meant to match a frame and left unpaired is misnamed, not unframed.
-4. **Inspect every view and side-by-side pair** — an independent check: the stage dispatches one
+   The capture runs in its own process group under a 10-minute timeout; on timeout kill the whole
+   process group, so a hung browser is not left running. A failed `prepare-workspace`, a non-zero
+   capture exit, a timeout, an unreadable or empty `screenshots`, or a spec that wrote no PNG stops
+   the stage as a defect — never a pass.
+4. **Inspect each screenshot beside its frame** — an independent check: the stage dispatches one
    fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
    verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
    (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
@@ -61,7 +65,8 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
 6. **Commit baselines and record verdict.** First commit any updated baselines to `regression
    checkout` (when declared; never auto-push to its main checkout) or the change branch with
    `--trailer "Flow-Key: flow.visual-verify"`. Then run `flow-guard visual-verdict <worktree> pass`
-   at the resulting `HEAD` when every view is clean, or `flow-guard visual-verdict <worktree> fail
+   at the resulting `HEAD` when every view is clean and every expected view captured (the step-3
+   list is non-empty and, when `mockups` is declared, every capture is paired), or `flow-guard visual-verdict <worktree> fail
    <screen>...` when defects remain. A `fail` stands for its `HEAD`: `pass` at that same `HEAD` is
    refused, and only a new commit — the fix, or the baselines and `visual-verification.md` entry
    re-verification produced — lets the next verdict replace it.

@@ -31,3 +31,15 @@ func TestVisualVerifyDispatchesTheVerifier(t *testing.T) {
 		t.Error("skills/flow/implement.md Dispatch sites lists no visual-verifier row")
 	}
 }
+
+// TestVisualVerifyCaptureFailureIsNeverAPass: the loop's capture step stops on
+// a failed, hung or empty capture and never lets it reach a pass, and the
+// verdict step records pass only with every expected view captured.
+func TestVisualVerifyCaptureFailureIsNeverAPass(t *testing.T) {
+	loop := strings.Join(strings.Fields(section(t, "skills/flow/visual-verify.md", "Loop")), " ")
+	for _, want := range []string{"10-minute timeout", "process group", "never a pass", "every expected view captured"} {
+		if !strings.Contains(loop, want) {
+			t.Errorf("skills/flow/visual-verify.md ## Loop lacks %q", want)
+		}
+	}
+}

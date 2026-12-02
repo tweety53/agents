@@ -74,7 +74,8 @@ paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer �
 > each in line in the same commit. Every refusal or exit path the diff adds gets a test case.
 
 > **CHECK A UI TASK BEFORE YOU REPORT:** when a file under the task's `**Files:**` matches the
-> project's `ui paths`, run the `capture` step of `skills/flow/visual-verify.md` for its spec and
+> project's `ui paths`, run the `capture` step of `skills/flow/visual-verify.md` for its spec (a failed
+> or empty capture is a defect, never a pass) and
 > inspect the screenshots against the cited mockups before closing the task, fixing departures at their source.
 
 > **NO FRAME VALUE WITHOUT A MODEL:** a mockup frame's value — a setting, a count, a name, a date —
