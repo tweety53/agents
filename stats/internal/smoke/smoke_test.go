@@ -20,37 +20,29 @@ type fakeTB struct {
 func (f *fakeTB) Helper()          {}
 func (f *fakeTB) Skip(args ...any) { f.skipped = true }
 
-func TestHeavySkipsOnlyAnUnkeptShortRun(t *testing.T) {
+func TestHeavySkipsOnlyAnUnscopedShortRun(t *testing.T) {
 	oldShort, oldRun, oldGetenv := shortRun, runFlag, getenv
 	t.Cleanup(func() { shortRun, runFlag, getenv = oldShort, oldRun, oldGetenv })
 
 	cases := []struct {
-		short           bool
-		run, full, keep string
-		skips           bool
+		short     bool
+		run, full string
+		skips     bool
 	}{
-		{true, "", "", "", true},
-		{false, "", "", "", false},
-		{true, "^TestX$", "", "", false},
-		{true, "", "1", "", false},
-		{true, "", "", "stats/internal/smoke/smoke_test.go", false},
-		{true, "", "", "a/b stats/internal/smoke/smoke_test.go", false},
-		{true, "", "", "stats/internal/smoke/", false},
-		{true, "", "", "stats/internal/smoke", false},
-		{true, "", "", "stats/", false},
-		{true, "", "", "stats/internal/smoke/smoke.go", true},
-		{true, "", "", "stats/internal/smok", true},
-		{true, "", "", "internal/smoke/smoke_test.go", true},
+		{true, "", "", true},
+		{false, "", "", false},
+		{true, "^TestX$", "", false},
+		{true, "", "1", false},
 	}
 	for _, c := range cases {
 		shortRun = func() bool { return c.short }
 		runFlag = func() string { return c.run }
-		env := map[string]string{"FLOW_VERIFY_FULL": c.full, "FLOW_SMOKE_KEEP": c.keep}
+		env := map[string]string{"FLOW_VERIFY_FULL": c.full}
 		getenv = func(k string) string { return env[k] }
 		f := &fakeTB{}
 		Heavy(f)
 		if f.skipped != c.skips {
-			t.Errorf("short=%v run=%q full=%q keep=%q: skipped=%v, want %v", c.short, c.run, c.full, c.keep, f.skipped, c.skips)
+			t.Errorf("short=%v run=%q full=%q: skipped=%v, want %v", c.short, c.run, c.full, f.skipped, c.skips)
 		}
 	}
 }

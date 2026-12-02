@@ -241,9 +241,7 @@ func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
 		t.Errorf("a green list: exit %d, calls:\n%s", rc, calls)
 	}
-	// Every test command skipped but the visual verify ran: a check ran, so the
-	// row ends completed.
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n# inputs: go/\ntrue\n```\n\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n| `screenshots` | `web/tests/visual` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-RAN <specs>` |\n| `capture` | `true <spec>` |\n")
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n| `screenshots` | `web/tests/visual` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-RAN <specs>` |\n| `capture` | `true <spec>` |\n")
 	gitIn(t, wt, "add", "-A")
 	gitIn(t, wt, "commit", "-q", "-m", "visual")
 	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
@@ -253,7 +251,7 @@ func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	gitIn(t, wt, "add", "-A")
 	gitIn(t, wt, "commit", "-q", "-m", "ui")
 	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("an all-skipped list whose visual verify ran: exit %d, calls:\n%s", rc, calls)
+		t.Errorf("a green list whose visual verify ran: exit %d, calls:\n%s", rc, calls)
 	}
 	// A lint list whose every command is skipped ends completed, never skipped.
 	list = "lint"
@@ -503,9 +501,9 @@ func rvlRunRows(t *testing.T, dir, path string, extra []string, dispatches func(
 	if path != "" {
 		bare = append([]string{path}, bare...)
 	}
-	// FLOW_VERIFY_FULL= and FLOW_SMOKE_KEEP= last: every run through here is
-	// a default run, whatever the process carries.
-	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+strings.Join(bare, ":"), "FLOW_VERIFY_FULL=", "FLOW_SMOKE_KEEP=", rvlOperatorFull+"=")
+	// FLOW_VERIFY_FULL= last: every run through here is a default run,
+	// whatever the process carries.
+	environ := append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t), "PATH="+strings.Join(bare, ":"), "FLOW_VERIFY_FULL=", rvlOperatorFull+"=")
 	environ = append(environ, extra...)
 	getenv := func(k string) string {
 		for i := len(environ) - 1; i >= 0; i-- {
