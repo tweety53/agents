@@ -68,31 +68,67 @@ import (
 // mid-rebase or carrying an unrelated staged file is a typical structural
 // cause — fix the cause, never the verdict.
 
+// Drift is one main checkout's drift reading: Root its physical path,
+// Branch its current branch (`(detached HEAD)` when detached), Default the
+// branch origin/HEAD names, Entries its `git status --porcelain` count.
+type Drift struct {
+	Root, Branch, Default string
+	Entries               int
+}
+
+// OffBranch is DRIFT-BRANCH, Dirty is DRIFT-DIRTY; Clean is neither.
+func (d Drift) OffBranch() bool { return d.Branch != d.Default }
+func (d Drift) Dirty() bool     { return d.Entries != 0 }
+func (d Drift) Clean() bool     { return !d.OffBranch() && !d.Dirty() }
+
+// Print writes the findings, then the verdict line, as the contract above
+// names them.
+func (d Drift) Print(w io.Writer) {
+	if d.OffBranch() {
+		fmt.Fprintf(w, "DRIFT-BRANCH: %s — on %s, not %s\n", d.Root, d.Branch, d.Default)
+	}
+	if d.Dirty() {
+		fmt.Fprintf(w, "DRIFT-DIRTY: %s — %d entries\n", d.Root, d.Entries)
+	}
+	if d.Clean() {
+		fmt.Fprintf(w, "DRIFT-CLEAN: %s — %s\n", d.Root, d.Default)
+	}
+}
+
 // CheckMainCheckoutDrift is `flow-guard check-main-checkout-drift`: the comment above is the contract -- DRIFT-BRANCH and DRIFT-DIRTY
 // findings in that order, DRIFT-CLEAN exactly when neither prints, exit 0 on
-// any verdict; exit 2 with NOTHING on stdout when it cannot answer. Every
-// git read is silenced, as the bash's 2>/dev/null silenced it: the named
-// cause on stderr is the whole of a refusal.
-// Run in process by integrate-change prepare only; no guard.Registry key.
+// any verdict; exit 2 with NOTHING on stdout when it cannot answer.
+// Run in process by tests only; integrate-change prepare calls
+// MainCheckoutDrift; no guard.Registry key.
 func CheckMainCheckoutDrift(args []string, env core.Env, stdout, stderr io.Writer) int {
-	const self = "check-main-checkout-drift"
-	die := func(id, format string, a ...any) int {
-		core.Reason(env, id)
-		fmt.Fprintf(stderr, self+": "+format+"\n", a...)
-		return 2
-	}
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "usage: flow-guard check-main-checkout-drift <main-checkout>")
 		core.Reason(env, "usage")
 		return 2
 	}
+	d, err := MainCheckoutDrift(env, args[0])
+	if err != nil {
+		fmt.Fprintln(stderr, "check-main-checkout-drift: "+err.Error())
+		return 2
+	}
+	d.Print(stdout)
+	return 0
+}
 
+// MainCheckoutDrift reads one main checkout's drift; an error is a checkout
+// it cannot read, never a verdict, its reason recorded. Every git read is
+// silenced: the error names the whole of a refusal.
+func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
+	die := func(id, format string, a ...any) (Drift, error) {
+		core.Reason(env, id)
+		return Drift{}, fmt.Errorf(format, a...)
+	}
 	// THE VERDICT NAMES THE PHYSICAL PATH: `cd "$1" && pwd -P` -- `cd`
 	// cleans `..` lexically (its default -L), then every symlink resolves.
 	// `cd` also needs search permission, which a bare stat does not test.
-	root, err := filepath.EvalSymlinks(core.CleanAbs(env, args[0]))
+	root, err := filepath.EvalSymlinks(core.CleanAbs(env, path))
 	if err != nil || !core.IsDir(root) || syscall.Access(root, 1) != nil {
-		return die("not-a-directory", "%s is not a directory", args[0])
+		return die("not-a-directory", "%s is not a directory", path)
 	}
 	git := core.EnvGit(env)
 	if git("-C", root, "rev-parse", "--git-dir").Run() != nil {
@@ -132,14 +168,5 @@ func CheckMainCheckoutDrift(args []string, env core.Env, stdout, stderr io.Write
 		entries = strings.Count(status, "\n") + 1
 	}
 
-	if branch != def {
-		fmt.Fprintf(stdout, "DRIFT-BRANCH: %s — on %s, not %s\n", root, branch, def)
-	}
-	if entries != 0 {
-		fmt.Fprintf(stdout, "DRIFT-DIRTY: %s — %d entries\n", root, entries)
-	}
-	if branch == def && entries == 0 {
-		fmt.Fprintf(stdout, "DRIFT-CLEAN: %s — %s\n", root, def)
-	}
-	return 0
+	return Drift{Root: root, Branch: branch, Default: def, Entries: entries}, nil
 }

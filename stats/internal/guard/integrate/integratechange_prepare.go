@@ -46,6 +46,18 @@ func (c *ic) switchBack(m string) {
 	}
 }
 
+// drift reads main checkout m's drift and prints its lines; one it cannot
+// read prints its cause to stderr.
+func (c *ic) drift(m string) (Drift, error) {
+	d, err := MainCheckoutDrift(core.QuietReasons(c.env), m)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "check-main-checkout-drift: "+err.Error())
+		return d, err
+	}
+	d.Print(c.stdout)
+	return d, nil
+}
+
 // onRecordedBase: branch b is the base the change records
 // (branch.spectre/<name>.flowBase) in any of its main checkouts.
 func (c *ic) onRecordedBase(b string) bool {
@@ -70,14 +82,14 @@ func (c *ic) prepare() error {
 	// the base the change records (KAN-911: run 2 refreshes it), stops.
 	dirty := false
 	for _, m := range c.mains {
-		c.runIn(CheckMainCheckoutDrift, m)
-		if c.rc == 0 && c.verdict("DRIFT-BRANCH") != "" && c.verdict("DRIFT-DIRTY") == "" {
+		d, err := c.drift(m)
+		if err == nil && d.OffBranch() && !d.Dirty() {
 			c.switchBack(m)
-			c.runIn(CheckMainCheckoutDrift, m)
+			d, err = c.drift(m)
 		}
-		if !(c.rc == 0 && c.verdict("DRIFT-CLEAN") != "") {
+		if err != nil || !d.Clean() {
 			b, _ := c.gitQuiet("-C", m, "branch", "--show-current")
-			onBase := c.rc == 0 && c.verdict("DRIFT-DIRTY") == "" && b != "" && c.onRecordedBase(b)
+			onBase := err == nil && !d.Dirty() && b != "" && c.onRecordedBase(b)
 			dirty = dirty || !onBase
 		}
 	}
