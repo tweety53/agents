@@ -243,7 +243,7 @@ func (f *fakeStore) RunRecord(_ context.Context, projectKey, change string) (rec
 	return out, nil
 }
 
-// passOrderLess and mutationOrderLess order the pass-log rows the way
+// passOrderLess orders the pass-log rows the way
 // store.RunRecord's ORDER BY does: by round, then row id.
 func passOrderLess(a, b records.Pass) bool {
 	if a.Round != b.Round {
@@ -349,8 +349,8 @@ func (f *fakeStore) ProjectRoots(_ context.Context) ([]store.ProjectRoot, error)
 	return f.projectRoots, nil
 }
 
-// passRecord and mutationRecord are fakeStore's in-memory stand-ins for a
-// panel_passes and a panel_mutations row (KAN-331). See dispatchRecord's
+// passRecord is fakeStore's in-memory stand-in for a
+// panel_passes row (KAN-331). See dispatchRecord's
 // doc comment for why the owning identity sits beside the row rather than
 // inside it.
 type passRecord struct {

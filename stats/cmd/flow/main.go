@@ -38,7 +38,7 @@ commands:
   record decision     record one run's dynamic decision, or replace it
   record decisions    print a change's recorded decisions as a JSON array
   interactive land     land a /flow-interactive request: rebase, check, push (see: flow interactive)
-  policy get|grants|grant|revoke  read role pairs, manage operator grants (see: flow policy)
+  policy get  read role pairs (see: flow policy)
   tasks tick <change> <task-id>  flip a task's checkbox and its steps' checkboxes
   change save <name>   keep a change's tasks.md, self-review bundle and run reports in flowd (see: flow change)
   change file <name> <path>  print one saved file of a change
