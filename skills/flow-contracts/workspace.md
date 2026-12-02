@@ -85,7 +85,7 @@ running is reported and skipped, and an absent artifact is a success.
 | bare `/flow` | run 2 | **Commits and pushes nothing**: removes worktrees and branches, fast-forwards the main checkout (**Run 2 — cleanup**, `skills/flow/land.md`) |
 
 **No command writes the main checkout** — every write, stage, commit and push happens in a worktree,
-save run 2's fast-forward, which `flow-guard refresh-main-checkout` refuses whenever it could lose
+save run 2's fast-forward, which run 2's refresh (`flow-guard integrate-change cleanup`) refuses whenever it could lose
 anything.
 
 **A worktree path is always absolute**, the main checkout's `-worktrees` sibling: `git -C <project>

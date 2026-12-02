@@ -6,7 +6,7 @@ import (
 )
 
 // runGuard runs the guard named name in process: check-base-moved and
-// check-finish-preflight, which no Registry key names, or a Registry one.
+// check-finish-preflight and refresh-main-checkout, which no Registry key names, or a Registry one.
 func runGuard(name string, args []string, env core.Env) guardtest.GuardResult {
 	fn := core.Registry[name]
 	switch name {
@@ -14,6 +14,8 @@ func runGuard(name string, args []string, env core.Env) guardtest.GuardResult {
 		fn = CheckBaseMoved
 	case "check-finish-preflight":
 		fn = CheckFinishPreflight
+	case "refresh-main-checkout":
+		fn = RefreshMainCheckout
 	}
 	return guardtest.RunFunc(name, fn, args, env)
 }

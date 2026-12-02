@@ -68,7 +68,7 @@ func (fx *rcwFx) run(t *testing.T, tweak func(*core.Env), args ...string) (int, 
 		tweak(&env)
 	}
 	var out, errb bytes.Buffer
-	code := removeChangeWorktrees(append([]string{fx.repo, "demo"}, args...), env, &out, &errb)
+	code := RemoveChangeWorktrees(append([]string{fx.repo, "demo"}, args...), env, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -267,27 +267,11 @@ func TestRemoveChangeWorktrees(t *testing.T) {
 		for _, args := range [][]string{{fx.repo}, {fx.repo, "../demo"}, {fx.dir, "demo"}, {fx.repo, "demo", "--force"}} {
 			var out, errb bytes.Buffer
 			env := core.Env{Dir: fx.dir, Getenv: os.Getenv}
-			if code := removeChangeWorktrees(args, env, &out, &errb); code != 2 || out.String() != "" {
+			if code := RemoveChangeWorktrees(args, env, &out, &errb); code != 2 || out.String() != "" {
 				t.Errorf("%q: exit %d, stdout %q; want 2 and nothing on stdout", args, code, out.String())
 			}
 		}
 		fx.assertUntouched(t)
-	})
-
-	// The real shim: it asserts the sibling.
-	t.Run("through the shim", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		if fx.g.Err != nil {
-			t.Fatal(fx.g.Err)
-		}
-		cmd := exec.Command(guardtest.GuardShim(t, "remove-change-worktrees"), fx.repo, "demo")
-		cmd.Dir = fx.dir
-		cmd.Env = append(os.Environ(), "FLOW_GUARD_CACHE_DIR="+guardtest.GuardCache(t))
-		out, err := cmd.Output()
-		if err != nil || !strings.Contains(string(out), "REMOVED: spectre/demo\n") {
-			t.Fatalf("shim: %v, stdout %q", err, out)
-		}
 	})
 }
 

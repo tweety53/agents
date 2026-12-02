@@ -761,7 +761,7 @@ var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
 // guard-health view leaves them out at read time, as it does a helper.
 var RetiredGuards = []string{
 	"affected-specs", "await-detached", "await-rows", "build-slot-prompt", "capture-workers",
-	"check-finish-preflight", "check-fix-revert", "check-unfinished-work", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
+	"check-finish-preflight", "check-fix-revert", "check-unfinished-work", "refresh-main-checkout", "remove-change-worktrees", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
 	"compose-mockup-frames", "diff-groups", "draft-departures", "end-dispatch-row",
 	"end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties", "merge-panel-findings",
 	"parallel-groups", "pipeline-fix", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",
@@ -785,8 +785,6 @@ var GuardHelpers = []string{
 	"plan-check",
 	"prepare-workspace",
 	"project-get",
-	"refresh-main-checkout",
-	"remove-change-worktrees",
 	"resolve-base-branch",
 	"run-verify-list",
 	"stop-worktree-processes",

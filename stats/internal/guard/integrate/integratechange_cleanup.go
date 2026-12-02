@@ -126,7 +126,7 @@ func (c *ic) cleanup() error {
 		rbase[i] = c.base
 	}
 	for _, m := range c.mains {
-		c.run("remove-change-worktrees", m, c.name)
+		c.runIn(gitops.RemoveChangeWorktrees, m, c.name)
 		if c.rc != 0 {
 			return c.stopAs("worktree-removal-failed", "worktree-cleanup", fmt.Sprintf("remove-change-worktrees exit %d for %s — report its lines; every worktree it refused is left alone", c.rc, m))
 		}
@@ -204,7 +204,7 @@ func (c *ic) cleanup() error {
 				base = cur
 			}
 		}
-		c.run("refresh-main-checkout", m, base)
+		c.runIn(gitops.RefreshMainCheckout, m, base)
 	}
 	c.markEnd("flow.cleanup", "completed")
 	c.say("NEXT: print the Finished handoff (skills/flow/land.md)")

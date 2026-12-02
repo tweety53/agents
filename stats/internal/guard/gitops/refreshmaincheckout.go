@@ -69,17 +69,15 @@ import (
 // Untracked files are never touched; a fast-forward that would overwrite
 // one fails in git itself, exit 2.
 
-// refreshMainCheckout is `flow-guard refresh-main-checkout`: the comment above is the contract -- 0 REFRESH-DONE or REFRESH-CURRENT, 1
+// RefreshMainCheckout is run 2's main-checkout refresh, called in process by
+// integrate-change cleanup (no Registry key names it): the comment above is
+// the contract -- 0 REFRESH-DONE or REFRESH-CURRENT, 1
 // REFRESH-REFUSED with nothing touched, 2 usage or cannot answer, every
 // verdict on stdout. A git read that fails outright -- an unborn HEAD -- is
 // exit 2 with git's own message on stderr.
-func init() {
-	core.Registry["refresh-main-checkout"] = refreshMainCheckout
-}
-
-func refreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) int {
+func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 2 || !core.IsDir(core.CleanAbs(env, args[0])) {
-		fmt.Fprintln(stderr, "usage: flow-guard refresh-main-checkout <main-checkout> <base>")
+		fmt.Fprintln(stderr, "usage: refresh-main-checkout <main-checkout> <base>")
 		core.Reason(env, "usage")
 		return 2
 	}

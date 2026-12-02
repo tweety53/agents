@@ -31,7 +31,7 @@ push or pull request — two landings per change, and a window in which the code
 change still open.
 
 The merge-and-push route pushes `spectre/<name>` before `<base>`, so `origin/spectre/<name>` never
-stays at its pre-reshape tip. Run 2's `git branch -d` does not depend on it: `flow-guard remove-change-worktrees`
+stays at its pre-reshape tip. Run 2's `git branch -d` does not depend on it: run 2's worktree cleanup (`gitops.RemoveChangeWorktrees`)
 points the branch's upstream at `origin/<base>` first, because `-d` refuses a branch not merged into
 its upstream — else into the main checkout's `HEAD`, which run 2 refreshes only after cleanup — and a
 forge merge deletes `origin/spectre/<name>`; judged against either, a merged branch would fail again on every re-run. A rejected push of `<base>` re-resolves the base before re-syncing because a rejected push

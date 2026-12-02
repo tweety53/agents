@@ -19,7 +19,7 @@ var registryKeys = []string{
 	"implement-change", "integrate-change", "kickoff-worktree",
 	"pair-judge",
 	"plan-check", "pre-existing-failure", "prepare-workspace", "project-get",
-	"refresh-main-checkout", "remove-change-worktrees", "render-frames", "resolve-base-branch",
+	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
 	"throwaway-worktree", "verify-change", "visual-capture", "visual-verdict",

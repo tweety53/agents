@@ -73,20 +73,20 @@ import (
 // that is not a plain change name, a <repo> that is not a git repository, its
 // worktree list unreadable, or flowd unreachable at the save gate.
 
-// removeChangeWorktrees is `flow-guard remove-change-worktrees`: the comment above is the contract. It runs Worktree cleanup
+// RemoveChangeWorktrees is run 2's worktree cleanup, called in process by
+// integrate-change cleanup (no Registry key names it): the comment above is
+// the contract. It runs Worktree cleanup
 // (skills/flow/land.md) for one repository: checks
 // 1-3 on every apply worktree of spectre/<name>, all before anything is
 // removed; then the removals, the local branch and the remote branch.
-func init() { core.Registry["remove-change-worktrees"] = removeChangeWorktrees }
-
-func removeChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer) int {
+func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer) int {
 	refuse := func(id, format string, a ...any) int {
 		core.Reason(env, id)
 		fmt.Fprintf(stderr, "remove-change-worktrees: "+format+"\n", a...)
 		return 2
 	}
 	if len(args) != 2 {
-		return refuse("usage", "usage: flow-guard remove-change-worktrees <repo> <name>")
+		return refuse("usage", "usage: remove-change-worktrees <repo> <name>")
 	}
 	repo, name := core.CleanAbs(env, args[0]), args[1]
 	if !core.PlainChangeName(name) {
