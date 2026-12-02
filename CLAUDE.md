@@ -28,7 +28,7 @@ cd stats && make -s web-dist && cd web && npx tsc -b      # must exit clean befo
 
 ### No incident history in instruction files
 
-Rules, skills, contracts, templates and rationale appendices state the rule and its reason, never the incident behind it.
+Rules, skills, contracts, and templates state the rule and its reason, never the incident behind it.
 
 ---
 
@@ -121,7 +121,7 @@ none — reading a spectre tree, or a contract file, is reading markdown.
 | `skills/flow-interactive/` | `/flow-interactive` | Conversational session: one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates — it looks at each live, records, dispatches and reports, and one pair-judged `operator-asked` subagent per code request implements it test-first, verifies it with the project's lint and targeted tests, the coordinator reviews it with the panel the decider picks (at most two reviewers), it lands it by merge and push, reinstalls and, when it touches `ui paths`, checks the live page — until an explicit stop runs one self-review pass, cleanup and `FINISHED`. Every request is recorded in flowd; no spectre artifacts |
 | `skills/flow-learn-quiz/` | `/flow-learn-quiz` | Teacher mode, only when asked — restates, checklists and quizzes you (AskUserQuestion) on a change until you show you understand it. Standalone, not a pipeline stage |
 | `skills/flow-self-review/` | *(run by the pipeline)* | Runs a change's self-review pass, a one-shot dispatch — inside `/flow`'s integrate and `/flow-interactive`'s stop, or standalone from the context bundle flowd saved at cleanup; read-only: files at most three high-impact findings in the flow store, fixes and lands nothing. Standalone, not a pipeline stage |
-| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira and operator prompts) and `workspace.md` when a run needs a worktree's own database, cache index, bucket or ports. Load the one file you need; a contract's or a skill's reasoning lives in `docs/rationale/` |
+| `skills/flow-contracts/` | *(on demand)* | The core contract (`core.md` — **load first** for `/flow`: states, transitions, the state record, project configuration, Jira and operator prompts) and `workspace.md` when a run needs a worktree's own database, cache index, bucket or ports. Load the one file you need |
 
 ### Superpowers general skills
 
