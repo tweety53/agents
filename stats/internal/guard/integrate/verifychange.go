@@ -265,11 +265,6 @@ func (c *ic) parseVerify(args []string) (model, effort, key string, claimed bool
 	return model, effort, key, claimed, nil
 }
 
-// vcLiveCheck is whether design.md carries a live check naming something to
-// exercise: a `### Live check` under `## Verification`, or a stored design's
-// `## Live check`, ending at the next `##` or `###` heading, its first
-// non-blank line opening with none of the no-runtime forms (**Live check**,
-// verify.md).
 // green reports whether list's `flow-<list>-green` stamp in w names the
 // worktree's current HEAD on a clean tree: run-verify-list wrote it on a
 // green run there, so a re-run would prove nothing new.
@@ -289,6 +284,11 @@ func (c *ic) green(w, list string) bool {
 	return strings.TrimSpace(string(b)) == h
 }
 
+// vcLiveCheck is whether design.md carries a live check naming something to
+// exercise: a `### Live check` under `## Verification`, or a stored design's
+// `## Live check`, ending at the next `##` or `###` heading, its first
+// non-blank line opening with none of the no-runtime forms (**Live check**,
+// verify.md).
 func vcLiveCheck(design string) bool {
 	b, err := os.ReadFile(design)
 	if err != nil {
