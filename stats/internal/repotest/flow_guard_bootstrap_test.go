@@ -455,7 +455,7 @@ func TestFlowGuardBootstrapRepoRootAndCodes(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		code int
-	}{{"break-and-prove", 4}, {"check-fix-revert", 2}} {
+	}{{"break-and-prove", 4}, {"check-dev-stack-fresh", 2}} {
 		t.Run(c.name+" cannot answer with no go and nothing cached", func(t *testing.T) {
 			fresh := newBootstrapFixture(t, "codes")
 			r := runBootstrap(t, fresh, withPath(bootstrapEnv(t.TempDir()), noGoPath), filepath.Join(fresh, "scripts", "flow-guard"), c.name)

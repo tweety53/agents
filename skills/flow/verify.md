@@ -199,10 +199,9 @@ stored — every fix commit since `<base>` (`branch.<current>.flowBase`, else
 git -C <abs-worktree> log --stat --format='%h %(trailers:key=Flow-Key,valueonly,separator=%x2C) %(trailers:key=Invariant,valueonly)' --grep='^Flow-Key: fix-' <base>..HEAD
 ```
 
-Every fixer and reviewer prompt of the loop carries it in full under `LEDGER:`. After each step 2
-commit run `flow-guard check-fix-revert <abs-worktree>`; its exit 1 — the fix inverts more than three
-lines of an earlier fix — or a fixer's `CONFLICT: <row sha> <invariant>` sends both findings to the
-next fixer, which amends that fix commit rather than adding one on top.
+Every fixer and reviewer prompt of the loop carries it in full under `LEDGER:`. A fixer's `CONFLICT:
+<row sha> <invariant>` — its fix would undo an earlier fix — sends both findings to the next fixer,
+which amends that fix commit rather than adding one on top.
 
 **A loop of more than one round ends on one late review** of `<first fix round's base>..HEAD`, for
 what no single round's reviewer saw — a frame value no model holds, a branch without a test, a

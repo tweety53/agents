@@ -70,7 +70,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "check-finish-preflight": { does: "Decides whether /flow should integrate, from the worktree, its base and the recorded merge base", approved: true },
   "visual-capture": { does: "Runs the project's capture command, locates screenshots, and writes side-by-side mockup pairs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
-  "write-panel-diff": { does: "Writes one review-panel diff and its touched-files list", approved: true },
+  "write-panel-diff": { does: "Writes one review-panel diff", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
   "prepare-workspace": { does: "Prepares a worktree for a change: its own database, cache index and ports, then its lint list", approved: true },
   "workspace": { does: "Creates and removes a change's own database and bucket", approved: true },
@@ -87,14 +87,13 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "pipeline-fix": { does: "The in-run fix loop for a pipeline defect: begin, land and end", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
   "check-loop-dispatch": { does: "Begins and ends the dispatch rows of a pipeline-fix or self-review loop under the change it belongs to", approved: true },
-  "check-fix-revert": { does: "After a fix commit, refuses one that undoes an earlier fix of the same change", approved: false },
   "sync-base-behind": { does: "Runs the whole base sync that check-base-behind prints the commands for, so no raw git push is typed", approved: false },
   "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
 };
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
 const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation", "check-fix-revert"] },
+  { title: "Checks", guards: ["check-base-behind", "check-unfinished-work", "check-finish-preflight", "check-visual-trigger", "check-dev-stack-fresh", "check-workspace-isolation"] },
   { title: "Dispatch bookkeeping", guards: ["end-dispatch-row", "check-loop-dispatch"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "break-and-prove", "test-two-streams", "visual-capture", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames", "write-panel-diff"] },

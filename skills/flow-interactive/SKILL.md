@@ -212,8 +212,7 @@ A test that loses its capture keeps an assertion, or is deleted with its regress
 change to a shared test helper runs every spec that imports it.
 
 Fixes of a red step 4 or a step 7 defect are its own commits
-under the **fix ledger** (**The fix ledger**, `skills/flow/verify.md`): `flow-guard check-fix-revert
-<abs-worktree>` runs after each.
+under the **fix ledger** (**The fix ledger**, `skills/flow/verify.md`).
 
 ```bash
 flow stage begin -command '/flow-interactive' -stage flow.implement -request <n> <name>
