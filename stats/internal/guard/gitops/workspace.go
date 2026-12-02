@@ -302,8 +302,8 @@ func checkWorkspaceIsolation(args []string, env core.Env, stdout, stderr io.Writ
 	// variables from the same parse rather than opening `.flow/project.md` again.
 	printRows := rows != nil
 
-	// With no argument the root is FLOW_GUARD_REPO_ROOT, the physical
-	// checkout root flow-guard was built from. Every other caller passes an
+	// With no argument the root is FLOW_GUARD_REPO_ROOT, the checkout
+	// root flow-guard was built from, as setup.sh's `pwd` spelled it (logical, symlinks kept). Every other caller passes an
 	// explicit project root and never reads it (F11).
 	if len(args) == 0 {
 		root := env.Getenv("FLOW_GUARD_REPO_ROOT")

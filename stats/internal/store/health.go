@@ -84,9 +84,6 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 	if in.WaitMS < 0 || in.WaitMS > in.DurationMS {
 		return records.GuardRun{}, fmt.Errorf("%w: waitMs must lie between 0 and durationMs", ErrInvalidGuardRun)
 	}
-	if in.BootstrapMS != nil && *in.BootstrapMS < 0 {
-		return records.GuardRun{}, fmt.Errorf("%w: bootstrapMs must not be negative", ErrInvalidGuardRun)
-	}
 	if slices.Contains(in.Reasons, "") {
 		return records.GuardRun{}, fmt.Errorf("%w: reasons must not hold an empty id", ErrInvalidGuardRun)
 	}
@@ -111,8 +108,8 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 	out := in
 	err := q.QueryRow(ctx, `
 		INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at, reasons,
-			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, wait_ms, bootstrap_ms)
-		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, wait_ms)
+		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 		FROM projects p
 		WHERE p.project_key = COALESCE(
 			(SELECT project_key FROM projects WHERE project_key = $1),
@@ -121,7 +118,7 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 				ORDER BY c.id DESC LIMIT 1))
 		RETURNING id, recorded_at, reasons
 	`, projectKey, in.Guard, in.Worktree, in.ExitCode, in.Outcome, in.DurationMS, recordedAt, reasons,
-		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.WaitMS, in.BootstrapMS).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
+		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.WaitMS).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.GuardRun{}, fmt.Errorf("%w: %s", ErrProjectNotFound, projectKey)

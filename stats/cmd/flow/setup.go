@@ -94,7 +94,19 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 	if len(pos) == 0 {
-		s.die("Usage: %s global [--register-hooks]", getenv("FLOW_SETUP_ARGV0"))
+		s.die("Usage: %s global [--register-hooks] | guard-binary", getenv("FLOW_SETUP_ARGV0"))
+	}
+	// guard-binary rebuilds ~/.local/bin/flow-guard alone: `make restart` runs it after every
+	// landing, so the guard on PATH never lags the main checkout.
+	if len(pos) == 1 && pos[0] == "guard-binary" {
+		if getenv("HOME") == "" {
+			s.die("HOME must be set")
+		}
+		s.installGuardBinary(filepath.Join(getenv("HOME"), ".local/bin"))
+		if s.skipped > 0 {
+			return 1
+		}
+		return 0
 	}
 	if pos[0] != "global" || len(pos) > 1 {
 		s.die("Unknown harness '%s'. Choose: global (no project directory)", strings.Join(pos, " "))

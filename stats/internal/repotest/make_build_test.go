@@ -89,6 +89,10 @@ func TestMakeBuild(t *testing.T) {
 		if strings.Contains(strings.Join(body, "\n"), "go build -o $(LIVE_BIN)") {
 			t.Error("`restart:`'s recipe rebuilds $(LIVE_BIN), which its `build` prerequisite already wrote")
 		}
+		// The installed flow-guard is rebuilt with the CLI, through setup's own builder.
+		if !regexp.MustCompile(`FLOW_SETUP_REPO_ROOT=\$\(abspath \.\.\) \$\(LIVE_CLI\) setup guard-binary`).MatchString(strings.Join(body, "\n")) {
+			t.Error("`restart:`'s recipe does not reinstall flow-guard (`$(LIVE_CLI) setup guard-binary`), so the guard on PATH goes stale")
+		}
 	})
 
 	// KAN-987: web-dist builds the SPA only when internal/web/dist/index.html

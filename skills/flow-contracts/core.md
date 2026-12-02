@@ -109,7 +109,8 @@ compressed.
 
 ## Guards
 
-**A named guard runs as `flow-guard <name>`**, the shim `<agents repo>/setup.sh global` installs;
+**A named guard runs as `flow-guard <name>`**, a binary built from the agents checkout — stale
+until `<agents repo>/setup.sh global` or `make -C stats restart` rebuilds it;
 its header is canonical for its output and exit codes.
 
 ### Guard presence check

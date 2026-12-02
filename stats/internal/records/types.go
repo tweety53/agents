@@ -580,13 +580,9 @@ type GuardRun struct {
 	// WaitMS is the part of DurationMS the guard spent waiting rather than
 	// working -- a heavy slot's acquisition (0112_guard_run_wait.sql); 0
 	// from a binary that predates it.
-	WaitMS int `json:"waitMs,omitempty"`
-	// BootstrapMS is the time the retired bash bootstrap took before the
-	// guard's dispatch (0113_guard_run_bootstrap.sql), kept for the runs
-	// recorded before it went; nil on every newer run.
-	BootstrapMS *int      `json:"bootstrapMs,omitempty"`
-	RecordedAt  time.Time `json:"recordedAt"`
-	Reasons     []string  `json:"reasons,omitempty"`
+	WaitMS     int       `json:"waitMs,omitempty"`
+	RecordedAt time.Time `json:"recordedAt"`
+	Reasons    []string  `json:"reasons,omitempty"`
 	// Headless is the run's headless model call, nil when it made none.
 	Headless *HeadlessCall `json:"headless,omitempty"`
 }

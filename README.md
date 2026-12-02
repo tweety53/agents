@@ -32,7 +32,7 @@ make -C stats restart                                      # PostgreSQL, flowd a
 | Slash commands | ✅ `~/.claude/commands/` |
 | Agent definitions | ✅ `~/.claude/agents/` |
 | Mods (plugins) | ✅ `~/.claude/skills/` |
-| `flow-guard` shim | ✅ `~/.local/bin/flow-guard` |
+| `flow-guard` binary (built from `stats/cmd/flow-guard`) | ✅ `~/.local/bin/flow-guard` |
 | Statistics & transcript harvesting | ✅ `flowd` + web UI |
 | User-level install | `./setup.sh global` |
 

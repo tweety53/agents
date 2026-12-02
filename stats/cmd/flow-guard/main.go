@@ -36,11 +36,16 @@ var registry = guard.Registry
 var builtRepoRoot string
 
 func main() {
+	exportBuiltRoot()
+	os.Args = append(os.Args[:1], callerArgs(os.Args[1:])...)
+	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, workingDir))
+}
+
+// exportBuiltRoot sets FLOW_GUARD_REPO_ROOT to builtRepoRoot when one was baked in.
+func exportBuiltRoot() {
 	if builtRepoRoot != "" {
 		_ = os.Setenv("FLOW_GUARD_REPO_ROOT", builtRepoRoot)
 	}
-	os.Args = append(os.Args[:1], callerArgs(os.Args[1:])...)
-	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, workingDir))
 }
 
 // callerArgs is args less a `-caller-agent <id>` right after the guard name,

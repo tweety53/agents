@@ -314,7 +314,9 @@ and the session says why (⛔ blocked).
 **6. Reinstall** (under the landing grant). `git -C <project> pull --ff-only` when the main checkout is on `<base>` and
 clean, then the reinstall the project's instruction file requires after a landing, each command
 its own call with its exit code checked; a failed one is re-run once, and a service it restarts
-must answer before anything reads it. A skipped pull is one line; on a request step 7 would
+must answer before anything reads it. No `flow-guard` call runs between the pull and the
+reinstall: the `flow-guard` on PATH is a build of the checkout, stale or absent until the
+reinstall rebuilds it. A skipped pull is one line; on a request step 7 would
 check, the request stays open (⛔ blocked), since the live page cannot show the landed code.
 The exception is a main checkout on a branch other than an operator-named `<base>`: the pull is
 skipped, that one line, and the request goes on, step 7 reading the stack started from `<wt-n>`.

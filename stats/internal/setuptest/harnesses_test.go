@@ -225,6 +225,15 @@ func TestGlobalInstallsGuardBinary(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(bin, "flow-guard")); string(b) != userOwn {
 		g.fail("the user's file is byte-identical", string(b))
 	}
+
+	// `guard-binary` (make restart's call) installs flow-guard alone, under the same rules.
+	home = g.newHome()
+	g.runSetupArgs(fx, home, "guard-binary")
+	g.assertRCZero("guard-binary succeeds", g.rc, g.log)
+	if info, err := buildinfo.ReadFile(filepath.Join(home, ".local/bin/flow-guard")); err != nil || info.Path != "github.com/tweety53/agents/stats/cmd/flow-guard" {
+		g.fail("guard-binary builds flow-guard", errString(err))
+	}
+	g.assertAbsent("guard-binary installs nothing else", filepath.Join(home, ".claude"))
 }
 
 func errString(err error) string {
