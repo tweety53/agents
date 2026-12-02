@@ -38,7 +38,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/pidfile"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
-	"github.com/tweety53/agents/stats/internal/sweep"
 	"github.com/tweety53/agents/stats/internal/web"
 )
 
@@ -78,6 +77,25 @@ const sweepInterval = 1 * time.Minute
 // subagents -- so the sweeper only ever catches a session that will never
 // send an end mark, never one still genuinely working.
 const sweepSilenceTimeout = 6 * time.Hour
+
+// runSweep calls store.SweepAbandoned every sweepInterval until ctx is done.
+func runSweep(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := st.SweepAbandoned(ctx, time.Now().Add(-sweepSilenceTimeout))
+			if err != nil {
+				logger.Warn("sweep: run failed", "error", fmt.Errorf("sweep: %w", err))
+			} else if n > 0 {
+				logger.Info("sweep: closed abandoned stage runs", "count", n)
+			}
+		}
+	}
+}
 
 // sweepEnabled is false when FLOW_SWEEP_OFF is set: the UI-test stack's
 // fixture holds open stage runs dated in the past (cmd/uitest-seed), which
@@ -386,16 +404,14 @@ func run(logger *slog.Logger) error {
 	}()
 	go runTimeSplitHarvest(watchCtx, transcriptsRoot, st, harvestInterval, logger)
 
-	// Task 10: close stage runs whose session has gone silent past
-	// sweepSilenceTimeout, with outcome "abandoned" -- design.md's "Stage
-	// marks". st satisfies sweep.AbandonedSweeper directly (SweepAbandoned,
-	// task 3), so no adapter is needed here either. A stage run this closes
-	// may still receive a late harvest batch afterwards for messages inside
-	// its now-fixed window -- see harvest.WindowSource's own doc comment
+	// Close stage runs whose session has gone silent past sweepSilenceTimeout,
+	// with outcome "abandoned" -- design.md's "Stage marks". A failed pass is
+	// logged and the loop keeps sweeping. A stage run this closes may still
+	// receive a late harvest batch afterwards for messages inside its
+	// now-fixed window -- see harvest.WindowSource's own doc comment
 	// (attribute.go) for why that is deliberate, not a race left unhandled.
 	if sweepEnabled(os.Getenv) {
-		sweeper := sweep.New(st, sweepSilenceTimeout, logger)
-		go sweeper.Run(watchCtx, sweepInterval)
+		go runSweep(watchCtx, st, logger)
 	}
 
 	serveErr := make(chan error, 1)
@@ -573,7 +589,6 @@ var (
 	// crosses that way round.
 	_ harvest.DispatchWindowSource = (*store.Store)(nil)
 	_ harvest.DispatchMetricsSink  = (*store.Store)(nil)
-	_ sweep.AbandonedSweeper       = (*store.Store)(nil)
 	// *store.Store satisfies harvest.SessionTokenBinder (task 6,
 	// kan-212-persist-per-dispatch-cost-tokens-model-and-role) with no
 	// adapter either: RecordSessionTokenGiveUp, PersistedGiveUps and
