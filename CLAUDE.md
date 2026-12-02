@@ -54,10 +54,21 @@ alternative was rejected.
 Every new script, and any new logic added to an existing one, is Go in `flow-guard`:
 `stats/internal/guard/[<package>/]<name>.go`, registered in `guard.Registry`, tested beside it, called as
 `flow-guard <name>`. Every non-zero exit of a guard first records `core.Reason(env, <id>)`,
-`<id>` a kebab-case name of the verdict, never of its subject (`untasked`, not `fresh`) —
-`TestEveryExitSiteRecordsAReason` and `TestReasonIDsNameTheReason` (`stats/internal/guard/`) fail
-on a missing or subject-named id. `setup.sh` and `scripts/flow-guard` are the only bash files in
+`<id>` a kebab-case name of the verdict, never of its subject (`untasked`, not `fresh`); the Flow
+guards page shows these ids. `setup.sh` and `scripts/flow-guard` are the only bash files in
 this repository and stay that way; no guard checks it. The full rule is `rules/global.mdc`.
+
+---
+
+### Naming a guard in skill prose
+
+**Prose describing this repository's own guard is not an invocation.** A guard invoked by name
+is written `flow-guard <name>`. Prose that describes **this repository's own** lint and test
+guards — resolved through `<agents repo>/.flow/project.md`'s `## lint` and `## test` lists
+rather than through `flow-guard` on `PATH` — names the guard as
+`<agents repo>/scripts/flow-guard <name>` instead of a bare repository-relative path: a bare path there
+resolves, for a reader standing in an installed project, against that project's own tree, so the
+sentence would name a file the reader may be able to write.
 
 ---
 

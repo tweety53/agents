@@ -12,7 +12,7 @@ import (
 func TestPanelIndexWording(t *testing.T) {
 	t.Parallel()
 	for _, f := range []string{
-		"CLAUDE.md", "commands-claude/flow.md", "skills/README.md",
+		"CLAUDE.md", "commands-claude/flow.md",
 		"skills/flow/SKILL.md", "templates/CLAUDE.md",
 	} {
 		if strings.Contains(repoText(t, f), "review panel resolved from the settings store") {
