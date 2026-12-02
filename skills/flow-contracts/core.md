@@ -64,7 +64,7 @@ One key per phase; a fix round re-runs its phase under the same key.
 | Mark | Begins | Ends | Retired keys it covers |
 |------|--------|------|------------------------|
 | `flow.plan` | `skills/flow/plan.md`, at kickoff | the plan gate | `flow.kickoff`, `flow.brainstorm`, `flow.create-artifacts`, `flow.writing-plans`, `flow.decide`, `flow.design-approval`, `flow.plan-review` |
-| `flow.implement` | `skills/flow/implement.md` (also a fix run's re-run, `verify.md`) | the last task closed | `flow.load-context`, `flow.isolate-workspace`, `flow.sdd-tdd`, `flow.document-fix` |
+| `flow.implement` | `skills/flow/implement.md` (also a fix run's re-run, `verify.md`) | the last task closed | `flow.load-context`, `flow.isolate-workspace`, `flow.sdd-tdd`, `flow.document-fix`, `flow.pipeline-fix` |
 | `flow.review` | `skills/flow/review-panel.md` | the last fix round | `flow.review-panel` |
 | `flow.verify` | `skills/flow/verify.md`, at the lint/test list (visual verify runs inside it) | `IN_PROGRESS` written | `flow.visual-verify`, `flow.stage-diff`, `flow.run-instructions`, `flow.write-in-progress` |
 | `flow.land` | `flow-guard integrate-change`, through `skills/flow/land.md` | the landing route done | `flow.preflight`, `flow.unfinished-work-gate`, `flow.landing-question`, `flow.preserve-sessions`, `flow.commit-two`, `flow.landing-routes`, `flow.commit-archive` |
