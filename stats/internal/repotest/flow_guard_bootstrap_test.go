@@ -258,7 +258,7 @@ func TestFlowGuardBootstrap(t *testing.T) {
 			t.Fatalf("4b: rc=%d out=%s", r.rc, r.out())
 		}
 	})
-	t.Run("case 5: a non-test source, go.mod or an added or deleted file rebuilds; a _test.go edit and an unchanged tree do not", func(t *testing.T) {
+	t.Run("case 5: a non-test source, go.mod or an added or deleted file rebuilds; a _test.go edit, a make web-dist copy and an unchanged tree do not", func(t *testing.T) {
 		t.Parallel()
 		fix := newBootstrapFixture(t, "v5")
 		goPath, log := loggedGoPath(t, path, "")
@@ -273,8 +273,22 @@ func TestFlowGuardBootstrap(t *testing.T) {
 				t.Fatalf("%s: %d builds, want %d", step, got, want)
 			}
 		}
+		// `make web-dist` writes the embedded policy copy and the SPA build
+		// through a rename on every lint and test line; flow-guard embeds
+		// neither, so neither rebuilds it.
+		for _, dir := range []string{"stats/internal/modelpolicy/embedded", "stats/internal/web/dist"} {
+			writeFile(t, filepath.Join(fix, dir, "keep"), "", 0o644)
+		}
 		call("first call", 1)
 		call("unchanged", 1)
+		for _, dir := range []string{"stats/internal/modelpolicy/embedded", "stats/internal/web/dist"} {
+			tmp := filepath.Join(fix, dir, "copy.tmp")
+			writeFile(t, tmp, "x\n", 0o644)
+			if err := os.Rename(tmp, filepath.Join(fix, dir, "copy.go")); err != nil {
+				t.Fatal(err)
+			}
+			call("a rename into "+dir, 1)
+		}
 		appendFile(t, filepath.Join(fix, "stats/internal/guard/guard_test.go"), "// edit\n")
 		call("a _test.go edit", 1)
 		appendFile(t, filepath.Join(fix, "stats/internal/guard/guard.go"), "// edit\n")
