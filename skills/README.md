@@ -117,7 +117,6 @@ named here does not exist.
 | `/flow-interactive`, step 3a | `skills/flow/verify.md` | a fix of a red step 4 or a step 7 defect | `skills/flow-interactive/SKILL.md` |
 | `/flow-interactive`, stop | `skills/flow-self-review/SKILL.md` | the explicit stop | `skills/flow-interactive/SKILL.md` |
 | `/flow-self-review` | `skills/flow-self-review/SKILL.md` | always | the pipeline, or standalone |
-| `/flow-self-review` | `skills/flow-self-review/themes.md` | read by the pass | `skills/flow-self-review/SKILL.md` |
 | `/flow-self-review` | `skills/flow-contracts/model-policy.md` | every dispatch | `skills/flow-self-review/SKILL.md` |
 
 ## Naming a guard in skill prose
