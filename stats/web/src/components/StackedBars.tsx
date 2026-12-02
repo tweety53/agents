@@ -58,7 +58,8 @@ interface Props {
 export function StackedBars({ title, slots, series, totals, partial = null, segLabel, tipTitle, aria, slotTestId, notes, tipRows }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   // Notes need two lines more of headroom above the tallest bar.
-  const step = tickStep(Math.max(0, ...totals) * (notes ? 1.25 : 1.08));
+  const noted = notes !== undefined && slots.some((_, i) => notes(i).length > 0);
+  const step = tickStep(Math.max(0, ...totals) * (noted ? 1.25 : 1.08));
   const y = (v: number) => T + PH - (PH * v) / (step * 5);
   const bw = PW / slots.length;
 

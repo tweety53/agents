@@ -154,7 +154,7 @@ export function DailyCosts() {
       >
         <span className="dynamics-lbl">Weekly quota</span>
         <input type="date" aria-label="Day" required value={qDay} onChange={(e) => setQDay(e.target.value)} />
-        <input type="number" aria-label="Quota %" required min={0} max={100} step="any" value={qPct} onChange={(e) => setQPct(e.target.value)} />
+        <input type="number" aria-label="Quota %" placeholder="%" required min={0} max={100} step="any" value={qPct} onChange={(e) => setQPct(e.target.value)} />
         <button type="submit">Save</button>
         <button type="button" onClick={() => void send(deleteQuotaReading(qDay))}>
           Clear
