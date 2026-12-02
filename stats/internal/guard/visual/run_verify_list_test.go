@@ -1563,3 +1563,46 @@ func TestRunVerifyListRefusesAnUnlistableRegressionCheckout(t *testing.T) {
 		t.Fatalf("exit %d, want 1 and a not-run line naming the failed listing\n%s", rc, out)
 	}
 }
+
+// TestRunVerifyListListContract pins four behaviours of THE LIST and OUTPUT:
+// a command's output past 20 lines prints its last 20 after the truncation
+// line; a `<word>` line is a template, refused with exit 2 before anything
+// runs; an undeclared list exits 3 so the caller auto-detects; and a `test`
+// list's commands run at once -- each of the two below waits for the
+// other's mark, which only a concurrent run can leave.
+func TestRunVerifyListListContract(t *testing.T) {
+	t.Parallel()
+	d := t.TempDir()
+	await := func(mine, theirs string) string {
+		return "touch " + d + "/" + mine + "; for i in $(seq 100); do [ -f " + d + "/" + theirs + " ] && exit 0; sleep 0.02; done; exit 1\n"
+	}
+	for _, tc := range []struct {
+		name, list, arg string
+		rc              int
+		want, not       string
+	}{
+		{"truncation", "seq 25\n", "test", 0, "  (truncated — last 20 of 25 lines)\n  6\n", "\n  5\n"},
+		{"template", "echo ran\ntrue <specs>\n", "test", 2, "is a template", "  ran\n"},
+		{"undeclared", "true\n", "lint", 3, "", "— exit"},
+		{"at once", await("a", "b") + await("b", "a"), "test", 0, "VERDICT: PASS", "— exit 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := rvlFullRepo(t, tc.list)
+			rc, out := rvlRunIn(t, repo, "", repo, tc.arg)
+			if rc != tc.rc || !strings.Contains(out, tc.want) || strings.Contains(out, tc.not) {
+				t.Errorf("exit %d, want %d, %q and no %q:\n%s", rc, tc.rc, tc.want, tc.not, out)
+			}
+		})
+	}
+}
+
+// TestRunVerifyListPadsOnlyARecordedRun: the wait out to the store's inline
+// window guards a recorded row's end; a run recording nothing never waits.
+func TestRunVerifyListPadsOnlyARecordedRun(t *testing.T) {
+	t.Parallel()
+	repo := rvlFullRepo(t, "true\n")
+	start := time.Now()
+	if rc, out := rvlRunIn(t, repo, "", repo, "test"); rc != 0 || time.Since(start) >= 3*time.Second {
+		t.Errorf("exit %d after %v, want 0 well inside the 3.1 s pad:\n%s", rc, time.Since(start), out)
+	}
+}
