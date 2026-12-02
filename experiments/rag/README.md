@@ -1,8 +1,8 @@
 # RAG experiments
 
 Standalone, read-only experiments on retrieval over this repository's own text. Nothing here is wired into
-a `/flow*` run, a guard or the stats service. The production piece (`flow self-review similar`, hybrid BM25 +
-pgvector) lives in `stats/`; this directory holds what was measured to choose it.
+a `/flow*` run, a guard or the stats service. The production piece (flowd's
+`GET /api/v1/self-review-similar/{project}`, hybrid BM25 + pgvector) lives in `stats/`; this directory holds what was measured to choose it.
 
 ```bash
 cd experiments/rag
