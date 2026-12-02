@@ -17,7 +17,6 @@ d=<worktree>/.superpowers/sdd; mkdir -p "$d"
 flow-guard run-verify-list <worktree> lint <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-lint.out" 2>&1 & l=$!
 flow-guard run-verify-list <worktree> test <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-test.out" 2>&1 & t=$!
 wait $l; echo "lint: exit $?"; wait $t; echo "test: exit $?"
-flow record render -C <main-checkout> -change <name> -kind ledger -repo <canonical-worktree>
 ```
 
 The set is **Resolving a change's worktrees** (`skills/flow-contracts/core.md`) less every path no
@@ -35,9 +34,6 @@ list's output from its `verify-<list>.out`.
 - A printed `<list>: exit 3` (no list declared; the list prints nothing) — run that list's
   auto-detected commands by hand. Any other printed non-zero exit — **A failing command**, after every worktree ran; `flow.verify` stays open and
   **The fix loop** step 1 closes it.
-- `MISSING: ledger — no rows for <name>` from the render — this run recorded no dispatch; report it
-  plainly. Any other `MISSING: <kind>` is reported and the run proceeds; an `⛔ flow: flowd
-  unreachable` line stops the run.
 - Then **Live check** when the canonical `design.md`'s live check names something to exercise, and
   **Visual verification** always.
 
@@ -239,10 +235,10 @@ Confirm every intended checkbox is `[x]` and `git -C <worktree> log <merge-base>
 shows one commit per task plus each fix's commits — a pushed branch takes a fix as a new commit, no
 `fixup!` left unsquashed unless a PR exists — and that `git -C <worktree> status` shows nothing of
 `<project>/spectre/changes/`. **When the change record holds a `prUrl`**, and only then, in this
-order: `flow record render -change <name> -kind all -repo <canonical-worktree>`; **The guarded
+order: **The guarded
 commit chain** (`skills/flow-contracts/workspace.md`) in each worktree, `<impl-msg>` a
 `fix(<module>): <what changed since the last task commit>` for the operator's unstaged gate edits;
-then push `--force-with-lease`. A render's non-zero exit is reported and the commit continues.
+then push `--force-with-lease`.
 
 ## Write `IN_PROGRESS`
 

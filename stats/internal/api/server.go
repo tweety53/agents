@@ -424,7 +424,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/stages", listStages)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}", rh.runRecord)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/cost-status", rh.costStatus)
-	mux.HandleFunc("GET /api/v1/records/{project}/{change}/render/{kind}", rh.renderRecord)
 	mux.HandleFunc("GET /api/v1/self-review/{project}/{change}/bundle", srb.bundle)
 	mux.HandleFunc("POST /api/v1/self-review/{project}/{change}/findings", srb.recordFinding)
 	mux.HandleFunc("GET /api/v1/self-review/{project}/{change}/findings", srb.listFindings)

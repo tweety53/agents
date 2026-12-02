@@ -12,7 +12,6 @@ import (
 // registration lost in a move — drops its names from guard.Registry and
 // fails here.
 var registryKeys = []string{
-	"break-and-prove",
 	"check-base-behind", "check-dev-stack-fresh",
 	"check-visual-trigger",
 	"hook",
@@ -22,7 +21,7 @@ var registryKeys = []string{
 	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes", "sync-base-behind", "sync-onto-base",
-	"throwaway-worktree", "visual-verdict",
+	"visual-verdict",
 	"workspace", "workspace-remove",
 }
 

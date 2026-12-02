@@ -22,10 +22,7 @@ set -uo pipefail
 
 name="${1:-}"
 [ $# -gt 0 ] && shift
-case "$name" in
-  break-and-prove) code=4 ;;
-  *) code=2 ;;
-esac
+code=2
 die() { echo "${name:-flow-guard}: $*" >&2; exit "$code"; }
 
 self="${BASH_SOURCE[0]}"

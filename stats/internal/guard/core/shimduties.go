@@ -15,10 +15,6 @@ import (
 // cmd/flow-guard exits for a failure of its own past the name: 4 for
 // break-and-prove; 2 for every other guard.
 func CannotAnswer(name string) int {
-	switch name {
-	case "break-and-prove":
-		return 4
-	}
 	return 2
 }
 

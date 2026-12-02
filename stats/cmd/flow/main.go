@@ -35,7 +35,6 @@ commands:
   record finding      record one review-panel finding, or replace it
   record status       set one recorded finding's status
   record findings     print a change's findings as a JSON array
-  record render       render a change's run record from the store
   record decision     record one run's dynamic decision, or replace it
   record decisions    print a change's recorded decisions as a JSON array
   interactive land     land a /flow-interactive request: rebase, check, push (see: flow interactive)

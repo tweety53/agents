@@ -276,16 +276,13 @@ func TestRemoveChangeWorktrees(t *testing.T) {
 }
 
 // TestRemoveChangeWorktreesDeletesACopyBranch pins that a copy made by
-// throwaway-worktree create, on its own flow-copy branch, is found, removed
+// `git worktree add -b flow-copy/...`, on its own flow-copy branch, is found, removed
 // and its branch deleted (kan-1090 self-review, F14).
 func TestRemoveChangeWorktreesDeletesACopyBranch(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	c := fx.wt + "-mutation-2"
-	var o, e bytes.Buffer
-	if rc := throwawayWorktree([]string{"create", fx.wt, c}, core.Env{Getenv: os.Getenv}, &o, &e); rc != 0 {
-		t.Fatalf("create: exit %d: %s", rc, e.String())
-	}
+	fx.g.Git(fx.wt, "worktree", "add", "-q", "-b", "flow-copy/demo-mutation-2", c)
 	code, out, errb := fx.run(t, nil)
 	if code != 0 || guardtest.Exists(c) {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)

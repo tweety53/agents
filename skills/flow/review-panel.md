@@ -110,11 +110,11 @@ A worked `findings-0.jsonl`, one line per severity:
 ```
 
 **Mutation.** Each round that runs it gives it one of the first three places. The parent creates its
-copies — `flow-guard throwaway-worktree create <worktree> <worktree>-mutation-<round> --sdd`, one
-per repository; exit 2 means that copy is not dispatched — and removes each once the slot closes,
-whatever its outcome, with `flow-guard throwaway-worktree remove <worktree>
-<worktree>-mutation-<round> --fold-back` as its own Bash call, literal absolute paths, which folds
-its reports back. Mutation never re-runs after a fix.
+copies — `git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repository —
+and, once the slot closes, whatever its outcome, copies the slot's `panel-report-*.md` and
+`reproducers/` from the copy's `.superpowers/sdd/` into the worktree's and removes each with
+`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`, literal absolute paths, as
+its own Bash call. Mutation never re-runs after a fix.
 
 ## The fix round
 
@@ -172,7 +172,6 @@ fix of findings a slot did not raise leave it current. Render the record into th
 worktree, a panel that raised nothing included:
 
 ```bash
-flow record render -change <name> -kind panel -repo <canonical-worktree>
 flow stage end -command '/flow' -stage flow.review -outcome completed <name>
 ```
 

@@ -278,8 +278,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name
        flow record next-ref [-addr url] [-timeout dur] [-C dir]
                              -change name
-       flow record render   [-addr url] [-timeout dur] [-C dir]
-                             -change name -kind ledger|panel|all -repo dir
        flow record decision  [-addr url] [-timeout dur] [-C dir]
                              -change name -session-token token -file path
        flow record decisions [-addr url] [-timeout dur] [-C dir]
@@ -403,8 +401,6 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordNextRef(ctx, args[1:], getenv, stdout, stderr)
 	case "status":
 		return runRecordStatus(ctx, args[1:], getenv, stdout, stderr)
-	case "render":
-		return runRecordRender(ctx, args[1:], getenv, stdout, stderr)
 	case "decision":
 		return runRecordDecision(ctx, args[1:], getenv, stdin, stdout, stderr)
 	case "decisions":
@@ -1521,115 +1517,6 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 	return classifyRecordWrite(callErr, "status", stderr)
 }
 
-// runRecordRender implements `flow record render`: the read half of this
-// verb, and what makes a change's archive readable without a daemon.
-//
-// The record's content is decided by the daemon, never by this binary:
-// each kind is fetched already rendered from
-// GET /api/v1/records/{project}/{change}/render/{kind} and written as it
-// arrives. An installed CLI predating a store-schema advance once rendered
-// stamped rows as "not measured" -- silently, with exit 0 -- so rendering
-// lives beside the rows, in the one binary versioned with the store that
-// reads them, and this verb's job is to carry the result to disk without
-// constructing any of it.
-//
-// It reports one outcome word per kind, both exit 0:
-//
-//	rendered: <dest>   there was a record to write, and it was written
-//	MISSING: ledger    the store holds no dispatch rows for the change
-//
-// MISSING arrives inside the envelope -- the daemon applied
-// records.RenderKind's ledger/panel asymmetry -- and a panel always
-// renders, because a panel that raised no finding has to SAY so.
-//
-// Every kind is fetched before any file is written, so a flowd that cannot
-// answer for every kind leaves nothing written (storeUnreachable, exit 1).
-// A 404 from the render route can only mean a daemon too old to carry it;
-// rendering locally there would put the record's content back under this
-// binary's vintage, so the skew stops the run with nothing written instead.
-// The destinations are resolved before the store is contacted, so a caller
-// mistake is judged as one whatever the store's state.
-func runRecordRender(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow record render", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordIdentityFlags(fset, &f, getenv)
-	kind := fset.String("kind", "", "which record to render: ledger, panel, or all (required)")
-	repo := fset.String("repo", "", "the repository root the record renders into (required)")
-
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
-		return code
-	}
-	if !requireRecordFlags(stderr, [2]string{"-kind", *kind}, [2]string{"-repo", *repo}) {
-		return 2
-	}
-
-	kinds, err := resolveRenderKinds(*kind)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		fmt.Fprint(stderr, recordUsage)
-		return 2
-	}
-
-	dests := make(map[string]string, len(kinds))
-	for _, k := range kinds {
-		dest, err := records.Destination(*repo, k, f.change)
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			return 1
-		}
-		dests[k] = dest
-	}
-
-	projectKey, _, err := fallback.ProjectKey(f.dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
-		return 1
-	}
-
-	// The two-phase shape the outcome table's own words rest on -- see
-	// EVERY KIND above.
-	fetched := make(map[string]records.Rendered, len(kinds))
-	for _, k := range kinds {
-		out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Rendered, error) {
-			return cl.GetRenderedRecord(ctx, projectKey, f.change, k)
-		})
-		switch {
-		case callErr == nil:
-			fetched[k] = out
-		case errors.Is(callErr, client.ErrNotFound):
-			fmt.Fprintf(stderr, "flow: render %s: the daemon answered 404 — it carries no render route\n", k)
-			fmt.Fprintln(stderr, "⚠ flow: the daemon predates the render route — upgrade it; nothing rendered")
-			return 1
-		default:
-			return storeUnreachable(stderr, callErr)
-		}
-	}
-
-	for _, k := range kinds {
-		out := fetched[k]
-		if out.Missing {
-			fmt.Fprintf(stdout, "MISSING: %s — no rows for %s\n", k, f.change)
-			continue
-		}
-		// The directory is created only now, so a kind that reports
-		// MISSING leaves no empty directory behind. Destination has
-		// already resolved every symlink component and required the
-		// result to sit inside the repository, so this creates and
-		// writes through a path nothing can re-follow.
-		if err := os.MkdirAll(filepath.Dir(dests[k]), 0o755); err != nil {
-			fmt.Fprintf(stderr, "flow: create %s: %v\n", filepath.Dir(dests[k]), err)
-			return 1
-		}
-		if err := os.WriteFile(dests[k], []byte(out.Body), 0o644); err != nil {
-			fmt.Fprintf(stderr, "flow: write %s: %v\n", dests[k], err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "rendered: %s\n", dests[k])
-	}
-	return 0
-}
-
 // runRecordFindings implements `flow record findings`: a read-only verb
 // that prints one change's findings as a JSON array, so a guard can query
 // the store directly instead of re-deriving the same facts by parsing the
@@ -2115,26 +2002,6 @@ func runRecordMutation(ctx context.Context, args []string, getenv func(string) s
 		fmt.Fprintf(stdout, "recorded: pass %d\n", pout.ID)
 	}
 	return classifyRecordWrite(passErr, "pass", stderr)
-}
-
-// resolveRenderKinds turns -kind into the kinds to render. "all" renders
-// every kind in one call.
-//
-// Three pipeline steps ask for a kind and they do not all ask for the same
-// one: the review panel renders -kind panel at panel close, integrate
-// run 1 renders -kind ledger before it stages, and the `prUrl` push path
-// (skills/flow/verify.md) renders -kind all, because a fix pushed onto an open
-// PR carries both records forward at once and has no reason to name them
-// separately. An operator re-rendering a change's records by hand asks for
-// it for the same reason.
-func resolveRenderKinds(kind string) ([]string, error) {
-	if kind == "all" {
-		return records.Kinds(), nil
-	}
-	if slices.Contains(records.Kinds(), kind) {
-		return []string{kind}, nil
-	}
-	return nil, fmt.Errorf("-kind %q is not one of: %s, all", kind, strings.Join(records.Kinds(), ", "))
 }
 
 // requireChangeCheckout refuses a run-record write -- a dispatch row, a

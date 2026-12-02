@@ -54,8 +54,7 @@ it builds into
 (`FLOW_GUARD_CACHE_DIR` overrides the directory) on the first call and whenever
 a source it is built from is newer than the binary, and execs the cached binary
 otherwise. Nothing is installed. With no `go` to build it, or a failed build,
-the shim exits that guard's own cannot-answer code — 4 for `break-and-prove`,
-2 for the others — and names the cause.
+the shim exits 2 and names the cause.
 
 Every guard `flow-guard` dispatches is also recorded in flowd's `guard_runs`
 table: the guard, its exit code

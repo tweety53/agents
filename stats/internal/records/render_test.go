@@ -2,8 +2,6 @@ package records_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -625,33 +623,7 @@ func TestRenderPanelUnchangedByDiffBase(t *testing.T) {
 	}
 }
 
-// --- steps 7-9: Destination's two path protections and its date reuse ---
-
-// TestDestinationRefusesAChangeNameOutsideTheAllowlist inherits
-// preserve-session-records.sh's Protection 1, which this change retires.
-// A name carrying a glob metacharacter once matched and overwrote a
-// DIFFERENT change's preserved record, and a name carrying `/` was blocked
-// only by an accident of string concatenation. Both are refused here
-// explicitly, before any path is built.
-func TestDestinationRefusesAChangeNameOutsideTheAllowlist(t *testing.T) {
-	root := t.TempDir()
-
-	for _, name := range []string{"../escape", "a/b", "de*mo", "de?mo", "[demo]", "-leading", ".leading", ""} {
-		got, err := records.Destination(root, "ledger", name)
-		if err == nil {
-			t.Errorf("Destination(%q) = %q, want a refusal", name, got)
-		}
-	}
-
-	if _, err := records.Destination(root, "ledger", "kan-258.store_native-1"); err != nil {
-		t.Errorf("Destination refused a real change name: %v", err)
-	}
-}
-
-// TestValidChangeName pins the exported half of the allowlist: the same
-// names Destination refuses, ValidChangeName reports false, so a caller
-// that never builds a destination still applies the same rule before a
-// change name builds any path or ref.
+// TestValidChangeName pins the exported half of the allowlist: names outside the allowlist report false.
 func TestValidChangeName(t *testing.T) {
 	for _, name := range []string{"../escape", "a/b", "de*mo", "-leading", ".leading", ""} {
 		if records.ValidChangeName(name) {
@@ -660,106 +632,6 @@ func TestValidChangeName(t *testing.T) {
 	}
 	if !records.ValidChangeName("kan-258.store_native-1") {
 		t.Errorf("ValidChangeName refused a real change name")
-	}
-}
-
-// TestDestinationRefusesADestinationOutsideTheRepoRoot inherits
-// preserve-session-records.sh's Protection 2. The directories under
-// .superpowers/sdd/ are untracked but writable by anything running in the
-// worktree: if one is a symlink, a renderer that simply joined the path
-// would write the record outside the repository entirely.
-func TestDestinationRefusesADestinationOutsideTheRepoRoot(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
-
-	if err := os.MkdirAll(filepath.Join(root, ".superpowers", "sdd"), 0o755); err != nil {
-		t.Fatalf("mkdir .superpowers/sdd: %v", err)
-	}
-	if err := os.Symlink(outside, filepath.Join(root, ".superpowers", "sdd", "ledgers")); err != nil {
-		t.Fatalf("symlink ledgers: %v", err)
-	}
-
-	got, err := records.Destination(root, "ledger", "demo")
-	if err == nil {
-		t.Fatalf("Destination followed a symlink out of the repository and returned %q", got)
-	}
-
-	entries, readErr := os.ReadDir(outside)
-	if readErr != nil {
-		t.Fatalf("read outside dir: %v", readErr)
-	}
-	if len(entries) != 0 {
-		t.Errorf("a refused destination wrote %d entries outside the repository", len(entries))
-	}
-}
-
-// TestDestinationNamesTheRecordAfterTheChange pins the record filename's
-// own rule (kan-399): the name is keyed on the change, never on the render
-// date. A date-stamped name let one change's records multiply -- KAN-29
-// ended with three worktrees holding the same change's ledger under three
-// different dates -- so the destination is `<change><suffix>` and every
-// render overwrites it in place. A pre-existing legacy dated file is NOT
-// adopted, and a different change whose name ENDS in this one does not
-// collide: the exact name decides.
-func TestDestinationNamesTheRecordAfterTheChange(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, ".superpowers", "sdd", "ledgers")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir ledgers: %v", err)
-	}
-	legacy := filepath.Join(dir, "2020-01-01-demo.md")
-	if err := os.WriteFile(legacy, []byte("dated render\n"), 0o644); err != nil {
-		t.Fatalf("write legacy dated file: %v", err)
-	}
-	// A different change whose name ENDS in this one must never be written
-	// through or read back as this change's own.
-	if err := os.WriteFile(filepath.Join(dir, "other-demo.md"), []byte("other\n"), 0o644); err != nil {
-		t.Fatalf("write other change's file: %v", err)
-	}
-
-	// The expectation is resolved too: Destination returns a path with
-	// every symlink already resolved, which on macOS makes t.TempDir()'s
-	// /var differ from its real /private/var. Comparing against the
-	// unresolved path would fail for a reason that has nothing to do with
-	// the naming rule under test.
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatalf("resolve root: %v", err)
-	}
-	want := filepath.Join(resolvedRoot, ".superpowers", "sdd", "ledgers", "demo.md")
-
-	got, err := records.Destination(root, "ledger", "demo")
-	if err != nil {
-		t.Fatalf("Destination: %v", err)
-	}
-	if got != want {
-		t.Fatalf("Destination = %q, want the change-keyed name %q", got, want)
-	}
-
-	again, err := records.Destination(root, "ledger", "demo")
-	if err != nil {
-		t.Fatalf("Destination again: %v", err)
-	}
-	if again != got {
-		t.Fatalf("Destination = %q on the second call, want the same %q so every render overwrites in place", again, got)
-	}
-}
-
-// TestDestinationNamesThePanelRecordWithThePanelSuffix pins the panel
-// record's filename to `<change>-panel.md` under reviews/ -- the suffix
-// the self-review bundle's panel label names.
-func TestDestinationNamesThePanelRecordWithThePanelSuffix(t *testing.T) {
-	root := t.TempDir()
-
-	got, err := records.Destination(root, "panel", "demo")
-	if err != nil {
-		t.Fatalf("Destination: %v", err)
-	}
-	if want := "demo-panel.md"; filepath.Base(got) != want {
-		t.Errorf("panel destination = %q, want the panel-suffixed name %q", filepath.Base(got), want)
-	}
-	if dir := filepath.Base(filepath.Dir(got)); dir != "reviews" {
-		t.Errorf("panel destination directory = %q, want reviews", dir)
 	}
 }
 

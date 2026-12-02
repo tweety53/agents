@@ -199,7 +199,7 @@ coordinator grants it by SendMessage to the executor's agent id —
 that executor's own row — an addition to its own task, which **Reuse** allows.
 
 **3a. Implement** (the subagent, in `<wt-n>`). Rebase the worktree onto `origin/<base>` on a clean tree; a failing
-test first for each behaviour change, seen to fail: for every test the request adds or changes, the executor runs it before the fix, and its final report carries one line per test, `Red: <test name> — <the failure line it printed before the fix>`; a test that cannot fail first (a pure deletion, a test of already-existing behaviour) is listed as `Red: none — <why>`; a single-file flip for a Red proof is made with `flow-guard break-and-prove` (usage in `skills/flow/worker-brief.md`), never by hand-editing and `git checkout --`; edits through the Edit tool, or a script written
+test first for each behaviour change, seen to fail: for every test the request adds or changes, the executor runs it before the fix, and its final report carries one line per test, `Red: <test name> — <the failure line it printed before the fix>`; a test that cannot fail first (a pure deletion, a test of already-existing behaviour) is listed as `Red: none — <why>`; a Red proof is made by reversing the edit that reverts the fix, never with `git checkout --`; edits through the Edit tool, or a script written
 to `<changeRoot>` and run by path that asserts each anchor matched exactly once; never a symlinked
 build input (`make -s web-dist` runs `npm ci` itself); one commit on `<name>-r<n>` with the module
 as scope, no trailer, no `Task-Id:`; the branch stays local, since step 5 pushes it straight to

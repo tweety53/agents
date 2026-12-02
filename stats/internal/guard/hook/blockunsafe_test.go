@@ -41,3 +41,24 @@ func TestHookBlockUnsafeCommandsRecordsCallerAgent(t *testing.T) {
 		t.Error("a call naming no flow was recorded")
 	}
 }
+
+func TestBucSplit(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		`cd x&&git stash pop`:      "cd|x|&&|git|stash|pop",
+		`git -C "a b" 'c d' e\ f`:  "git|-C|a b|c d|e f",
+		`echo "a\$b" "q\"r" # git`: `echo|a\$b|q"r`,
+		`git commit -m ""`:         "git|commit|-m|",
+		`a;b|c`:                    "a|;|b|||c",
+	} {
+		got, err := bucSplit(in)
+		if err != nil || strings.Join(got, "|") != want {
+			t.Errorf("bucSplit(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{`echo "open`, `echo 'open`, `echo \`} {
+		if _, err := bucSplit(in); err == nil {
+			t.Errorf("bucSplit(%q) = nil error, want one", in)
+		}
+	}
+}

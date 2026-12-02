@@ -776,7 +776,6 @@ var GuardHelpers = []string{
 	"run-verify-list",
 	"stop-worktree-processes",
 	"sync-onto-base",
-	"throwaway-worktree",
 	"workspace",
 }
 

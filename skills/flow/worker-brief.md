@@ -177,8 +177,7 @@ paragraphs. An implementer reads **Every dispatch** and **Implement**; a fixer �
 
 > **FIX REPORT:** the REPORT FILE names each finding addressed and the behaviours changed. Each
 > fixed finding carries its proof — the test run before the fix, after it, and failing with the fix
-> reverted; `flow-guard break-and-prove [--clean <command>] <file> (--sed <expr> | --patch <patch>) -- <test-command>`
-> makes one single-file flip from a byte snapshot, so uncommitted edits survive. Each fixed
+> reverted, flipped by a reversible edit and restored by hand. Each fixed
 > Critical or Important finding also carries `regression-test: F<n> — <repo-relative path> — <test
 > name>`, the git-tracked test that fails at the pre-fix code, or `regression-test: F<n> — none —
 > <reason>`.

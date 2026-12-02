@@ -29,8 +29,6 @@ func TestOutcomeForUsesTheGuardsOwnCannotAnswerCode(t *testing.T) {
 		{"check-references", 0, "clear"},
 		{"check-references", 1, "fired"},
 		{"check-references", 2, "cannot-answer"},
-		{"break-and-prove", 2, "fired"},
-		{"break-and-prove", 4, "cannot-answer"},
 	} {
 		if got := outcomeFor(tc.name, tc.code); got != tc.want {
 			t.Errorf("outcomeFor(%q, %d) = %q, want %q", tc.name, tc.code, got, tc.want)

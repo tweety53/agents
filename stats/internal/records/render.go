@@ -3,10 +3,7 @@ package records
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -722,35 +719,6 @@ func RenderToolErrors(r Run) (string, bool) {
 // name nothing.
 var changeNameAllowed = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// renderKinds maps a kind to the directory it renders into and the
-// filename suffix it takes.
-//
-// The directories are untracked — .superpowers/ is gitignored — so a
-// rendered record lives with its worktree and is never committed. The
-// suffixes are the ones the retired preserve-session-records.sh passed for
-// each directory, kept so the record's name stays the label the self-review
-// bundle and the pipeline's records use for each source.
-var renderKinds = map[string]struct{ dir, suffix string }{
-	"ledger": {filepath.Join(".superpowers", "sdd", "ledgers"), ".md"},
-	"panel":  {filepath.Join(".superpowers", "sdd", "reviews"), "-panel.md"},
-}
-
-// Kinds are the render kinds, in the order a caller rendering all of them
-// should render them.
-func Kinds() []string { return []string{"ledger", "panel"} }
-
-// Rendered is the envelope the daemon's render route answers with: the
-// rendered Markdown body, or Missing when the kind has no record to
-// render. The CLI never constructs a record's content itself — an
-// installed CLI predating a store-schema advance once rendered stamped
-// rows as "not measured", silently and with exit 0 — so the daemon,
-// versioned with the store it reads, renders and this envelope carries
-// the result, including the fact that there is nothing to carry.
-type Rendered struct {
-	Missing bool   `json:"missing"`
-	Body    string `json:"body"`
-}
-
 // RenderKind renders one kind, reporting whether there is a record to
 // write. THE TWO KINDS ANSWER THAT QUESTION DIFFERENTLY, and the
 // asymmetry is the point rather than an oversight.
@@ -785,110 +753,9 @@ func RenderKind(kind string, run Run) (string, bool) {
 	case "panel":
 		return RenderPanel(run), true
 	default:
-		// Unreachable when kind comes from Kinds(), the route's own
-		// validation -- the only producers of this argument.
+		// Unreachable: callers pass only "ledger" or "panel".
 		return "", false
 	}
-}
-
-// Destination resolves where kind's record for change renders to under
-// repoRoot, and refuses rather than returning a path it cannot vouch for.
-//
-// BOTH PATH PROTECTIONS ARE EXPLICIT, never an incidental consequence of
-// how the path is assembled. They are inherited from
-// preserve-session-records.sh, which this change retires, and each has
-// already cost this repository an incident:
-//
-//  1. THE CHANGE NAME IS VALIDATED against changeNameAllowed. A name
-//     carrying `/` was previously blocked only by an accident of string
-//     concatenation, which a refactor could have removed without anyone
-//     noticing it was load-bearing; a name carrying a glob metacharacter
-//     defeated the dated-file scan below, and `*` once matched and
-//     overwrote a DIFFERENT change's preserved record.
-//
-//  2. THE RESOLVED DESTINATION MUST BE CONTAINED WITHIN repoRoot after
-//     filepath.EvalSymlinks. The directories under .superpowers/sdd/ are
-//     untracked but writable by anything running in the worktree: if one
-//     is a symlink, joining the path and writing through it puts the
-//     record outside the repository entirely. The check resolves as far
-//     as the path exists, so a symlinked ANCESTOR cannot smuggle a
-//     not-yet-created leaf out either.
-//
-// The destination is `<dir>/<change><suffix>` — keyed on the change, never
-// on the render date (kan-399). A date-stamped name multiplied one change's
-// records: KAN-29 ended with a `2026-09-01` ledger in the backend worktree
-// and a `2026-09-03` ledger in the other two, three copies of one change's
-// records under three names. The name is now stable, so every render
-// overwrites in place and a fix round leaves no duplicate; a caller that
-// renders per worktree (the skills render into the canonical worktree only)
-// can no longer mint a second name for the same rows. A legacy dated file
-// is abandoned, not adopted: every reader of a change's records — the
-// self-review bundle included — keys on the change, and the render that
-// feeds them is fresh.
-//
-// Destination creates nothing. The caller makes the directory and writes
-// the file, so a render that reports MISSING leaves no empty directory
-// behind.
-func Destination(repoRoot, kind, change string) (string, error) {
-	spec, ok := renderKinds[kind]
-	if !ok {
-		return "", fmt.Errorf("unknown record kind %q: it is one of %s", kind, strings.Join(Kinds(), ", "))
-	}
-	if !changeNameAllowed.MatchString(change) {
-		return "", fmt.Errorf("change name %q is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
-	}
-
-	root, err := filepath.EvalSymlinks(repoRoot)
-	if err != nil {
-		return "", fmt.Errorf("resolve repository root %q: %w", repoRoot, err)
-	}
-
-	dir, err := resolveAsFarAsItExists(filepath.Join(root, spec.dir))
-	if err != nil {
-		return "", fmt.Errorf("resolve destination directory: %w", err)
-	}
-	if !containedIn(root, dir) {
-		return "", fmt.Errorf("destination %q resolves outside the repository root %q — refusing to write through it", dir, root)
-	}
-
-	return filepath.Join(dir, change+spec.suffix), nil
-}
-
-// resolveAsFarAsItExists resolves every symlink in p that exists, and
-// appends the components that do not yet. Resolving only p itself would
-// leave a symlinked ancestor unresolved whenever the leaf is absent,
-// which is precisely the case a first render is in.
-func resolveAsFarAsItExists(p string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(p)
-	if err == nil {
-		return resolved, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	parent := filepath.Dir(p)
-	if parent == p {
-		return "", err
-	}
-	resolvedParent, err := resolveAsFarAsItExists(parent)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(resolvedParent, filepath.Base(p)), nil
-}
-
-// containedIn reports whether path sits strictly inside root. Both are
-// already resolved by the time this is called, so the comparison is over
-// real paths rather than over the arguments a caller supplied.
-func containedIn(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	if rel == "." || rel == ".." {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ValidChangeName reports whether change is a plain change name — the same

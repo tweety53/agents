@@ -1,6 +1,7 @@
 package hook
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/shlex"
 )
 
 // flow-guard hook block-unsafe-commands — PreToolUse: a plain check that keeps agents out of a
@@ -112,7 +112,7 @@ func bucBashDenial(env core.Env, command, cwd string) string {
 		if m := bucHeredocRE.FindStringSubmatch(strings.ReplaceAll(line, "<<<", "")); m != nil {
 			delim = m[1]
 		}
-		words, err := shlex.Split(line)
+		words, err := bucSplit(line)
 		if err != nil {
 			words = strings.Fields(line)
 		}
@@ -266,4 +266,74 @@ func bucMainCheckout(env core.Env, path string) (string, func(...string) string)
 		return "", nil // no checkout, or a linked worktree
 	}
 	return top, git
+}
+
+// bucSplit splits line into shell words: blanks separate, '...' is literal, "..." honours
+// a backslash before `"` and `\` only, a backslash elsewhere outside quotes escapes the next
+// character, `#` outside quotes starts a comment, and a run of `();<>|&` is a word of its
+// own. An unclosed quote or a trailing backslash is an error (the caller falls back to
+// strings.Fields). ponytail: no $(...) or heredoc parsing; add if a bypass shows up.
+func bucSplit(line string) ([]string, error) {
+	var words []string
+	var cur strings.Builder
+	in := false // a word is open (an empty "" is a word)
+	flush := func() {
+		if in {
+			words = append(words, cur.String())
+			cur.Reset()
+			in = false
+		}
+	}
+	const punct = "();<>|&"
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			flush()
+		case c == '#':
+			flush()
+			return words, nil
+		case strings.IndexByte(punct, c) >= 0:
+			flush()
+			j := i
+			for j < len(line) && strings.IndexByte(punct, line[j]) >= 0 {
+				j++
+			}
+			words = append(words, line[i:j])
+			i = j - 1
+		case c == '\\':
+			if i+1 == len(line) {
+				return nil, errors.New("no escaped character")
+			}
+			i++
+			cur.WriteByte(line[i])
+			in = true
+		case c == '\'':
+			end := strings.IndexByte(line[i+1:], '\'')
+			if end < 0 {
+				return nil, errors.New("no closing quotation")
+			}
+			cur.WriteString(line[i+1 : i+1+end])
+			i += end + 1
+			in = true
+		case c == '"':
+			in = true
+			for i++; ; i++ {
+				if i >= len(line) {
+					return nil, errors.New("no closing quotation")
+				}
+				if line[i] == '"' {
+					break
+				}
+				if line[i] == '\\' && i+1 < len(line) && (line[i+1] == '"' || line[i+1] == '\\') {
+					i++
+				}
+				cur.WriteByte(line[i])
+			}
+		default:
+			cur.WriteByte(c)
+			in = true
+		}
+	}
+	flush()
+	return words, nil
 }

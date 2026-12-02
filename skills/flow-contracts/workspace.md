@@ -98,7 +98,7 @@ for it.
 force-added. **Every `git add` and `git commit` runs as `git -C <abs-worktree>` and names its
 paths** (`-- <paths>`); the guarded commit chain's `add -A` is the one exception. **Never restore a
 path carrying unstaged edits** with `git checkout -- <path>` or `git restore`; a mutation-flipped
-file is restored by `flow-guard break-and-prove`. **A commit's message describes the tree it
+file is restored by reversing the edit. **A commit's message describes the tree it
 lands**; a back-out's body carries the rejection reason and what would bring the design back.
 
 ### Branch backup

@@ -11,7 +11,6 @@ of the rule.
 |----------|-----------|----------|-----------|
 | Diffs, panel slot reports, brainstorm design doc | implement phase, review panel, creating run | `<abs-worktree>/.superpowers/sdd/` | with the worktree, at run 2 |
 | SDD ledger, panel record, state record | implement phase, every command | the store | never — the terminal record |
-| Rendered ledger and panel record | `flow record render` | the canonical worktree's `.superpowers/sdd/`, never committed | with the worktree, at run 2 |
 | Self-review context bundle | run 1 (**Run the self-review pass**, `skills/flow/land.md`) | `<abs-worktree>/.superpowers/sdd/<name>/self-review-context.md`, never committed | saved to flowd at cleanup; with the worktree |
 | Proposal artifact source (older changes only) | nothing now | the state directory | run 2, unconditionally, disclosed |
 | Worktree | kickoff | the `worktrees` keys | run 2 |
