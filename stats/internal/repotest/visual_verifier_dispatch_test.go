@@ -16,7 +16,11 @@ func TestVisualVerifyDispatchesTheVerifier(t *testing.T) {
 		}
 	}
 	// The verifier's prompt list: what the wire-contract and frozen-frame checks need.
-	prompt, _, _ := strings.Cut(loop[strings.Index(loop, "Its prompt carries")+1:], ". ")
+	i := strings.Index(loop, "Its prompt carries")
+	if i < 0 {
+		t.Fatal("visual-verify.md ## Loop lacks the verifier's \"Its prompt carries\" list")
+	}
+	prompt, _, _ := strings.Cut(loop[i:], ". ")
 	for _, want := range []string{"the worktree path", "the merge base", "the app URL", "the two agent-baseline sentences", "the report-tersely line"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("visual-verify.md's verifier prompt list lacks %q", want)
