@@ -25,8 +25,9 @@ the diff against `.flow/project.md`'s `ui paths` and `decision.json` does not re
    fresh subagent, role `visual-verifier`, key `visual-verify-<k>` (`<k>` counts this change's
    verifier dispatches from 1), its pair from `flow-guard pair-judge visual-verifier <digest-file>`
    (**Dispatch sites — the parent's closed list**, `skills/flow/implement.md`). Its prompt carries
-   the `Role:` and `Key:` lines, every `PAIR:` and `SCREENSHOT:` path the capture printed, the
-   `<changeRoot>` path and this step's checklist. It reads each `PAIR:` image (and any unpaired
+   the two agent-baseline sentences, the report-tersely line, the `Role:` and `Key:` lines, every
+   `PAIR:` and `SCREENSHOT:` path the capture printed, the worktree path, the merge base, the app URL,
+   the `<changeRoot>` path and this step's checklist. It reads each `PAIR:` image (and any unpaired
    `SCREENSHOT:`) with multimodal vision, changes nothing, and replies with each view's verdict and
    every defect as `screen | defect | expected vs actual`, which step 5 writes and routes. It checks
    both visual fidelity and non-pixel requirements:
