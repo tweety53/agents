@@ -548,3 +548,43 @@ func TestEnrichedSelfReviewFinding(t *testing.T) {
 		}
 	}
 }
+
+// TestDeclinedSelfReviewFindings: the declined-overlap read lists only another change's declined
+// suggestions that name one of the given files, newest first.
+func TestDeclinedSelfReviewFindings(t *testing.T) {
+	t.Parallel()
+	st, _, projectKey := newHazardStore(t)
+	ctx := context.Background()
+	file := func(change, title string, files ...string) int64 {
+		got, err := st.RecordSelfReviewFinding(ctx, projectKey, records.SelfReviewFinding{Change: change, Angle: "flow-cut", Note: title, Disposition: "suggested",
+			Severity: "important", Kind: "cut", Impact: "1 round", Evidence: "a.go:1", RootCause: "why", Proposal: "drop it. Effort: S", Files: files})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ID
+	}
+	decline := func(id int64) {
+		if err := st.ReviewSelfReviewFinding(ctx, projectKey, id, "declined", "no"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := file("kan-1", "old", "a.go")
+	decline(old)
+	newer := file("kan-2", "newer", "z.go", "b.go")
+	decline(newer)
+	decline(file("kan-3", "elsewhere", "c.go"))
+	file("kan-4", "open", "a.go")
+	decline(file("kan-9", "own change", "a.go"))
+
+	got, err := st.DeclinedSelfReviewFindings(ctx, projectKey, "kan-9", []string{"a.go", "b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, f := range got {
+		ids = append(ids, f.ID)
+	}
+	if want := []int64{newer, old}; !slices.Equal(ids, want) || got[0].Proposal != "drop it. Effort: S" {
+		t.Fatalf("declined = %+v, want ids %v with their enriched fields", got, want)
+	}
+}

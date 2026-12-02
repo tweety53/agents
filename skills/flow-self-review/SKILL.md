@@ -83,6 +83,11 @@ finding carries:
 - `-files` — the paths the proposal touches, comma-separated; the dashboard counts earlier findings
   naming one of them as the finding's recurrence.
 
+Before filing, `flow self-review declined -change <name> -files <the same paths>` lists the
+project's findings the operator declined that name one of those files. One that proposes the same
+change is not suggested again: the finding is recorded `noted` instead (step 4), its note naming the
+declined row as `<change>#<id>`.
+
 A worked filed finding (`TestSelfReviewFindingExampleIsComplete`,
 `stats/internal/repotest/worked_examples_test.go`):
 

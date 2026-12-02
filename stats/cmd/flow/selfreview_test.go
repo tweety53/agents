@@ -273,6 +273,37 @@ func TestSelfReviewFindingsCLI(t *testing.T) {
 	}
 }
 
+// TestSelfReviewDeclinedCLI drives `flow self-review declined`: it asks flowd for the project's declined
+// findings sharing a file with -files, trimmed, and prints them as a JSON array; a missing -files is 2.
+func TestSelfReviewDeclinedCLI(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	env := newTestEnv(t)
+	var gotPath, gotChange, gotFiles string
+	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotChange, gotFiles = r.URL.Path, r.URL.Query().Get("change"), r.URL.Query().Get("files")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":4,"change":"old","angle":"flow-cut","note":"n","disposition":"suggested","reviewStatus":"declined","recordedAt":"2026-10-04T00:00:00Z"}]`))
+	}))
+	defer srv.Close()
+	declined := func(args ...string) (int, string, string) {
+		var stdout, stderr strings.Builder
+		code := run(context.Background(), append([]string{"self-review", "declined", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	code, stdout, stderr := declined("-change", "demo", "-files", "a.go, b.md")
+	var rows []map[string]any
+	if code != 0 || json.Unmarshal([]byte(stdout), &rows) != nil || len(rows) != 1 || rows[0]["id"] != float64(4) {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want the declined row as JSON", code, stdout, stderr)
+	}
+	if !strings.HasPrefix(gotPath, "/api/v1/self-review-declined/") || gotChange != "demo" || gotFiles != "a.go,b.md" {
+		t.Errorf("request %s change=%q files=%q", gotPath, gotChange, gotFiles)
+	}
+	if code, _, stderr := declined("-change", "demo"); code != 2 || !strings.Contains(stderr, "-files is required") {
+		t.Errorf("without -files: exit %d, stderr %q; want 2 naming it", code, stderr)
+	}
+}
+
 // TestSelfReviewFindingGetCLI drives `flow self-review finding-get <id>`: the one finding prints as a
 // JSON object with its detail, the id may come before or after the flags, an id the project does not
 // have or an unreachable store is non-zero with nothing on stdout, and a missing or non-numeric id is 2.

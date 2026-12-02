@@ -1336,6 +1336,10 @@ func (stubStageStore) GetSelfReviewFinding(context.Context, string, int64) (reco
 	return records.SelfReviewFinding{}, nil
 }
 
+func (stubStageStore) DeclinedSelfReviewFindings(context.Context, string, string, []string) ([]records.SelfReviewFinding, error) {
+	return nil, nil
+}
+
 func (stubStageStore) SelfReviewFindingsPage(context.Context, store.Period, *string, string, string, int, int) (store.SelfReviewPage, error) {
 	return store.SelfReviewPage{}, nil
 }

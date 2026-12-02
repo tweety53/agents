@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/tweety53/agents/stats/internal/records"
 )
@@ -112,6 +113,25 @@ func (c *Client) GetSelfReviewFinding(ctx context.Context, project string, id in
 	var out records.SelfReviewFinding
 	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
 		return records.SelfReviewFinding{}, err
+	}
+	return out, nil
+}
+
+// DeclinedSelfReviewFindings fetches the project's declined suggestions of changes other than change
+// that name one of files, newest first.
+func (c *Client) DeclinedSelfReviewFindings(ctx context.Context, project, change string, files []string) ([]records.SelfReviewFinding, error) {
+	u := c.baseURL + "/api/v1/self-review-declined/" + url.PathEscape(project) + "?" + url.Values{"change": {change}, "files": {strings.Join(files, ",")}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
+	}
+	respBody, status, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	var out []records.SelfReviewFinding
+	if _, err := classifyRecordResponse(respBody, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -504,6 +505,18 @@ type SelfReviewFinding struct {
 	Files     []string `json:"files,omitempty"`
 	// Recurrence is derived on read: how many earlier findings of the project name one of Files.
 	Recurrence int `json:"recurrence,omitempty"`
+}
+
+// SplitFiles is a comma-separated path list as SelfReviewFinding.Files holds it: each entry
+// trimmed, empty ones dropped.
+func SplitFiles(list string) []string {
+	var out []string
+	for _, p := range strings.Split(list, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Hazard is a proactive, per-project warning a dispatch bundle carries

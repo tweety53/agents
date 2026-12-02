@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -517,6 +518,50 @@ func TestGetSelfReviewFindingRoute(t *testing.T) {
 	}
 	if code, _ := get("p", "x"); code != http.StatusBadRequest {
 		t.Errorf("non-numeric id: %d, want 400", code)
+	}
+}
+
+// DeclinedSelfReviewFindings mirrors the store's read: other changes' declined rows sharing a file, newest first.
+func (f *fakeStore) DeclinedSelfReviewFindings(_ context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error) {
+	out := []records.SelfReviewFinding{}
+	for i := len(f.selfReviewFindings) - 1; i >= 0; i-- {
+		r := f.selfReviewFindings[i]
+		if r.projectKey == projectKey && r.finding.Change != change && r.finding.ReviewStatus == "declined" && slices.ContainsFunc(r.finding.Files, func(p string) bool { return slices.Contains(files, p) }) {
+			out = append(out, r.finding)
+		}
+	}
+	return out, nil
+}
+
+// TestDeclinedSelfReviewFindingsRoute: GET /api/v1/self-review-declined/{project}?change=&files=a,b returns the
+// declined rows sharing a file, the files trimmed; a missing change or files is 400.
+func TestDeclinedSelfReviewFindingsRoute(t *testing.T) {
+	t.Parallel()
+	fs := newFakeStore()
+	fs.selfReviewFindings = []selfReviewFindingRecord{
+		{projectKey: "p", finding: records.SelfReviewFinding{ID: 1, Change: "c1", Disposition: "suggested", ReviewStatus: "declined", Files: []string{"a.go"}}},
+		{projectKey: "p", finding: records.SelfReviewFinding{ID: 2, Change: "c2", Disposition: "suggested", ReviewStatus: "to-review", Files: []string{"a.go"}}},
+	}
+	srv := newTestServer(t, fs)
+	get := func(query string) (int, string) {
+		resp, err := http.Get(srv.URL + "/api/v1/self-review-declined/p?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := get("change=c9&files=b.go,%20a.go"); code != http.StatusOK || !strings.Contains(body, `"id":1`) || strings.Contains(body, `"id":2`) {
+		t.Errorf("overlap: %d %s, want 200 with row 1 only", code, body)
+	}
+	if code, body := get("change=c9&files=z.go"); code != http.StatusOK || strings.TrimSpace(body) != "[]" {
+		t.Errorf("no overlap: %d %s, want 200 []", code, body)
+	}
+	for _, q := range []string{"files=a.go", "change=c9", "change=c9&files=,"} {
+		if code, _ := get(q); code != http.StatusBadRequest {
+			t.Errorf("%q: %d, want 400", q, code)
+		}
 	}
 }
 

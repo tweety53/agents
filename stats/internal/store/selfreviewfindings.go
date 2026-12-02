@@ -123,14 +123,26 @@ func (s *Store) RecordSelfReviewFinding(ctx context.Context, projectKey string, 
 // ListSelfReviewFindings reads one change's self-review findings in the
 // order they were recorded.
 func (s *Store) ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error) {
+	return s.querySelfReviewFindings(ctx, "list self-review findings for "+projectKey+"/"+change,
+		`f.project_key = $1 AND f.change = $2 ORDER BY f.id`, projectKey, change)
+}
+
+// DeclinedSelfReviewFindings reads the project's declined suggestions of other changes than change
+// that name one of files, newest first, at most 20: the rows a finding about to be filed is checked
+// against, so one the operator declined is not suggested again.
+func (s *Store) DeclinedSelfReviewFindings(ctx context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error) {
+	return s.querySelfReviewFindings(ctx, "declined self-review findings for "+projectKey,
+		`f.project_key = $1 AND f.change <> $2 AND f.review_status = 'declined' AND f.files && $3 ORDER BY f.id DESC LIMIT 20`, projectKey, change, files)
+}
+
+// querySelfReviewFindings reads the findings matching where (its tail: a condition and the order).
+func (s *Store) querySelfReviewFindings(ctx context.Context, what, where string, args ...any) ([]records.SelfReviewFinding, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, `+srfEnrichedCols+`
+		SELECT f.id, f.change, f.angle, f.note, f.disposition, COALESCE(f.ref, ''), f.blast_radius, COALESCE(f.severity, ''), COALESCE(f.detail, ''), COALESCE(f.review_status, ''), f.recorded_at, `+srfEnrichedCols+`
 		FROM self_review_findings f
-		WHERE project_key = $1 AND change = $2
-		ORDER BY id
-	`, projectKey, change)
+		WHERE `+where, args...)
 	if err != nil {
-		return nil, fmt.Errorf("store: list self-review findings for %s/%s: %w", projectKey, change, err)
+		return nil, fmt.Errorf("store: %s: %w", what, err)
 	}
 	defer rows.Close()
 
@@ -138,12 +150,12 @@ func (s *Store) ListSelfReviewFindings(ctx context.Context, projectKey, change s
 	for rows.Next() {
 		var f records.SelfReviewFinding
 		if err := rows.Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...); err != nil {
-			return nil, fmt.Errorf("store: list self-review findings for %s/%s: scan: %w", projectKey, change, err)
+			return nil, fmt.Errorf("store: %s: scan: %w", what, err)
 		}
 		out = append(out, f)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list self-review findings for %s/%s: %w", projectKey, change, err)
+		return nil, fmt.Errorf("store: %s: %w", what, err)
 	}
 	return out, nil
 }

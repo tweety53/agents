@@ -607,6 +607,10 @@ func (fakeStore) GetSelfReviewFinding(context.Context, string, int64) (records.S
 	return records.SelfReviewFinding{}, nil
 }
 
+func (fakeStore) DeclinedSelfReviewFindings(context.Context, string, string, []string) ([]records.SelfReviewFinding, error) {
+	return nil, nil
+}
+
 func (fakeStore) SelfReviewFindingsPage(context.Context, store.Period, *string, string, string, int, int) (store.SelfReviewPage, error) {
 	return store.SelfReviewPage{}, nil
 }
