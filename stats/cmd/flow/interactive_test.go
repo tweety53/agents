@@ -121,12 +121,12 @@ func TestInteractiveLand(t *testing.T) {
 		}
 	}
 
-	t.Run("waits for the landing grant", func(t *testing.T) {
+	t.Run("waits for the landing lock", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		head := commit(t, fx, "docs/g.md")
 		stamp(t, fx, head)
-		release, err := land.Grant(nil, fx.wt)
+		release, err := land.Lock(nil, fx.wt, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,12 +135,12 @@ func TestInteractiveLand(t *testing.T) {
 		select {
 		case code := <-done:
 			release()
-			t.Fatalf("land exited %d while another landing held the grant", code)
+			t.Fatalf("land exited %d while another landing held the lock", code)
 		case <-time.After(300 * time.Millisecond):
 		}
 		release()
 		if code := <-done; code != 0 || originMain(fx) != head {
-			t.Fatalf("exit=%d after the grant was released, origin/main=%s want %s", code, originMain(fx), head)
+			t.Fatalf("exit=%d after the lock was released, origin/main=%s want %s", code, originMain(fx), head)
 		}
 	})
 

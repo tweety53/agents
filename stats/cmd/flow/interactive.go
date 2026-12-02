@@ -12,7 +12,7 @@ package main
 // -harness and -session-token to what `flow stage begin` infers. In order, each refusal one
 // stderr line and exit 1:
 //   1. `git status --porcelain --untracked-files=all` non-empty — refused;
-//      then it waits for the landing grant (land.Grant) and holds it to exit;
+//      then it waits for the landing lock (land.Lock) and holds it to exit;
 //   2. the base is flow-guard resolve-base-branch's answer; `git fetch
 //      origin`, then `git rebase origin/<base>` — a failing rebase is
 //      refused and left in place for **Conflict** (skills/flow/land.md);
@@ -113,9 +113,9 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	if st != "" {
 		return refuse("%s is not clean — commit or remove: %s", *wt, strings.SplitN(st, "\n", 2)[0])
 	}
-	release, err := land.Grant(nil, *wt)
+	release, err := land.Lock(nil, *wt, stderr)
 	if err != nil {
-		return refuse("landing grant: %v", err)
+		return refuse("landing lock: %v", err)
 	}
 	defer release()
 	var out, errBuf strings.Builder

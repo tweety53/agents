@@ -1,10 +1,12 @@
 package land
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,17 +50,19 @@ func commit(t *testing.T, dir, msg string) {
 	run(t, dir, "commit", "-q", "-m", msg)
 }
 
-// TestGrantIsExclusiveAcrossWorktrees: a second landing in any worktree of
-// the repository waits until the first releases the grant.
-func TestGrantIsExclusiveAcrossWorktrees(t *testing.T) {
+// TestLockIsExclusiveAcrossWorktrees: a second landing in any worktree of
+// the repository waits until the first releases the lock, and says so on
+// stderr, naming the lock file and its holder's pid.
+func TestLockIsExclusiveAcrossWorktrees(t *testing.T) {
 	_, clone, linked := repo(t)
-	release, err := Grant(nil, clone)
+	release, err := Lock(nil, clone, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := make(chan struct{})
+	var waited bytes.Buffer
 	go func() {
-		r, err := Grant(nil, linked)
+		r, err := Lock(nil, linked, &waited)
 		if err != nil {
 			t.Error(err)
 		} else {
@@ -68,13 +72,17 @@ func TestGrantIsExclusiveAcrossWorktrees(t *testing.T) {
 	}()
 	select {
 	case <-got:
-		t.Fatal("a second worktree took the grant while the first held it")
+		t.Fatal("a second worktree took the lock while the first held it")
 	case <-time.After(200 * time.Millisecond):
 	}
 	release()
 	<-got
-	if _, err := os.Stat(filepath.Join(clone, ".git", LockName)); err != nil {
-		t.Errorf("the grant is not the main checkout's .git/%s: %v", LockName, err)
+	lock := filepath.Join(clone, ".git", LockName)
+	if _, err := os.Stat(lock); err != nil {
+		t.Errorf("the lock is not the main checkout's .git/%s: %v", LockName, err)
+	}
+	if want := "waiting for the landing lock " + lock + " (held by pid " + strconv.Itoa(os.Getpid()) + ")"; !strings.Contains(waited.String(), want) {
+		t.Errorf("stderr = %q, want %q", waited.String(), want)
 	}
 }
 
@@ -95,5 +103,12 @@ func TestPushToBase(t *testing.T) {
 	commit(t, linked, "more")
 	if err := PushToBase(nil, linked, "main"); !errors.Is(err, ErrRejected) {
 		t.Errorf("err = %v, want ErrRejected", err)
+	}
+
+	// A push that fails for any other reason (here: no such remote
+	// repository) is no moved base, so it is never ErrRejected.
+	run(t, linked, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	if err := PushToBase(nil, linked, "main"); err == nil || errors.Is(err, ErrRejected) {
+		t.Errorf("err = %v, want a failure that is not ErrRejected", err)
 	}
 }

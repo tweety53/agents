@@ -26,6 +26,15 @@ sut land "$WORK/a" demo
 check "rebase_lint_land: land stops at rebase-lint naming what was already pushed" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: $WORK/b-worktrees/demo; the ## lint list failed on $WORK/a-worktrees/demo"'
 check "rebase_lint_land: the list's own output is relayed" 'printf "%s" "$OUT" | grep -q "land-lint-output"'
 check "rebase_lint_land: a was not pushed to its base" '[ "$(git --git-dir="$WORK/a-origin.git" log --format=%s main -1)" = "base: lint list" ]'`},
+		{"lint_at_head_land", `# --- lint_at_head_land: merge and push runs the ## lint list on a HEAD no green list stamped ---
+fixture
+printf '\n## lint\n\n` + "`" + `` + "`" + `` + "`" + `bash\necho head-lint-output; exit 1\n` + "`" + `` + "`" + `` + "`" + `\n' >>"$WORK/a-worktrees/demo/.flow/project.md"
+g -C "$WORK/a-worktrees/demo" commit -qam "feat: a lint list that fails"
+to_land "lint_at_head_land: "
+sut land "$WORK/a" demo
+check "lint_at_head_land: land stops at rebase-lint before a reaches its base" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: rebase-lint — already pushed: $WORK/b-worktrees/demo; the ## lint list failed on $WORK/a-worktrees/demo"'
+check "lint_at_head_land: the list's own output is relayed" 'printf "%s" "$OUT" | grep -q "head-lint-output"'
+check "lint_at_head_land: a was not pushed to its base" '! git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'`},
 		{"gh_open_merged", `# --- gh_open_merged ---
 fixture
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "pr view" ] && { echo OPEN; exit 0; }\nexit 1\n' >"$WORK/bin/gh"

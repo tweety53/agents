@@ -74,7 +74,9 @@ flow-guard integrate-change land <main-checkout> <name> [--route "<route>"]
 subject is derived from the diffstat `prepare` printed under that `WORKTREE:` line, one per worktree
 `NEXT:` names; a worktree with an empty reshaped diff takes none. `land` runs the route per worktree
 and writes `IN_PROGRESS`: **merge and push** fast-forwards `<base>` under the repository's landing
-grant (the lock `flow interactive land` takes) with one re-sync and retry on a rejection; **pull request** opens (or updates the recorded) PR; **manual** pushes the branch only,
+lock (`<project>/.git/flow-landing.lock`, the one `flow interactive land` takes), held across the
+base fetch, the branch push, any re-sync and the push, with one re-sync and retry on a rejection; a
+HEAD no green `## lint` list stamped runs that list first; **pull request** opens (or updates the recorded) PR; **manual** pushes the branch only,
 the handoff saying plainly what is left.
 
 - `STOP: reshape`, `commit-two`, `push`, `sync`, `rebase-lint`, `state` — report the lines; the
