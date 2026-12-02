@@ -44,7 +44,9 @@ flow record dispatch end -change <name> -key self-review-<name>-pass -session-to
 
 The pass hands back `findings.md`'s content — each finding as `F<n>`, its angle, evidence, severity
 (**Severity**, `skills/flow/reviewers.md`), scope, and its top three by impact — which this session
-writes to `<sr-dir>/findings.md` byte for byte. Every suspected defect is traced to a verdict first:
+writes to `<sr-dir>/findings.md` byte for byte. Each of the top three also carries every field step 3
+files: kind, title, quantified impact, root cause, proposal with its effort, and files; this session
+files them as handed back and invents none. Every suspected defect is traced to a verdict first:
 disproved, it is `noted` with the evidence. Every angle is reported, an empty one saying so:
 
 | Angle | Label |
