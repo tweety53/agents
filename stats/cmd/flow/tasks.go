@@ -1,6 +1,6 @@
 // Command flow's tasks.go implements `flow tasks tick`: flipping one task's
-// own checkbox and every step checkbox in its body from "[ ]" to "[x]", per
-// skills/flow-contracts/build-green.md's Placement rule. It does not talk to
+// own checkbox and every step checkbox in its body from "[ ]" to "[x]", the
+// plan's layout read as stats/internal/guard/plans/planparse.go reads it. It does not talk to
 // flowd: it is a filesystem edit inside a change's own worktree, so -C names
 // that worktree's root directly.
 package main
@@ -123,8 +123,8 @@ func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) in
 }
 
 // ErrTaskIDInvalid is returned when the caller's task id is not a bare
-// non-negative integer -- build-green.md's Placement rule: a task's own
-// id is a flat integer, never dotted, never signed.
+// non-negative integer: a task's own id is a flat integer, never dotted,
+// never signed.
 var ErrTaskIDInvalid = errors.New("task id must be a bare non-negative integer")
 
 // ErrTaskNotFound is returned when no column-0 task line in the plan
@@ -144,8 +144,7 @@ var taskIDPattern = regexp.MustCompile(`^[0-9]+$`)
 var taskLinePattern = regexp.MustCompile(`^- \[( |x)\] ([0-9]+)\. `)
 
 // headingPattern matches a level-2 or level-3 Markdown heading, which
-// closes a task's body per build-green.md's Placement rule exactly as a
-// following task line does. Mirrors stats/internal/guard/plans/planparse.go's
+// closes a task's body exactly as a following task line does. Mirrors stats/internal/guard/plans/planparse.go's
 // body-boundary rule exactly: a space OR end-of-line after the "#"s, so a
 // bare "##"/"###" with nothing following it still closes a body.
 var headingPattern = regexp.MustCompile(`^#{2,3}($|\s)`)
@@ -156,10 +155,9 @@ var headingPattern = regexp.MustCompile(`^#{2,3}($|\s)`)
 var fencePattern = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 
 // stepCheckboxPattern matches an unticked step line: two columns of
-// indent, then a checkbox, per build-green.md's "a step is indented two
-// columns beneath its task" rule. It intentionally does not require the
-// "**Step N: ...**" text that follows -- build-green.md defines a step
-// by its indent and checkbox, not by that label.
+// indent, then a checkbox: a step is indented two columns beneath its
+// task. It intentionally does not require the "**Step N: ...**" text that
+// follows -- a step is its indent and checkbox, not that label.
 var stepCheckboxPattern = regexp.MustCompile(`^  - \[ \] `)
 
 // tickTask flips task <taskID>'s own checkbox and every unticked step
@@ -169,8 +167,7 @@ var stepCheckboxPattern = regexp.MustCompile(`^  - \[ \] `)
 // other task -- is returned byte-identical.
 //
 // A task's body runs from its own task line to the next task line, the
-// next level-2/3 heading, or the end of the file -- build-green.md's
-// Placement rule. Fence state is
+// next level-2/3 heading, or the end of the file. Fence state is
 // tracked across the whole scan (mirroring stats/internal/guard/plans/planparse.go's
 // task iteration), so a task line, heading or step checkbox shown inside a
 // fenced example opens no task, closes no body and is never ticked --
@@ -250,8 +247,7 @@ func taskBody(lines [][]byte, taskID string) (start, end int, ticked bool, err e
 }
 
 // countPlanLines returns the number of plan lines pattern matches outside
-// fenced blocks -- taskLinePattern for the task count, correctionPattern
-// for the plan-correction count. Fence state is tracked across the whole
+// fenced blocks -- taskLinePattern for the task count. Fence state is tracked across the whole
 // scan exactly as tickTask tracks it, so a line shown inside a fenced
 // example is documentation, not structure -- the same rule planparse.go's
 // task iteration applies to the same file.
