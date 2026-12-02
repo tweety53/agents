@@ -120,9 +120,7 @@ tasks**, `skills/flow/implement.md`), exercise every item the section names at t
 footprint that proves it — a proxy only where the item is infeasible here, or where the operator
 waived the step (the cheapest safe proxy, named on the `## Report` line) — and write each
 before/after figure beside the failure look to `live-verification.md` in the change's directory.
-**Before the check, every earlier `HEAD:` line is removed; only once every item matched do the
-record's last lines carry one column-0 `HEAD: <sha>` per worktree**, its `git -C <worktree>
-rev-parse HEAD`. **A before figure is measured from a detached worktree at the merge base**
+**A before figure is measured from a detached worktree at the merge base**
 (`git -C <worktree> worktree add --detach <project>-worktrees/<name>-before <merge-base>`, removed
 with `git worktree remove` once written), never by checking base sources out over the change
 worktree; `.superpowers/sdd/live-before.md` from pass 1 is reused only while its merge base is
