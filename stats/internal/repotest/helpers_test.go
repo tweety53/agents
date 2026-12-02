@@ -136,16 +136,6 @@ func writeStub(t *testing.T, path, body string) {
 	}
 }
 
-// runHook execs `<repo>/scripts/flow-guard hook <hook>` with payload on stdin and HOME set
-// to a fresh temp dir; env entries are appended last, so they override.
-// FLOW_GUARD_CACHE_DIR points every call at one flow-guard cache built once per
-// package run: under load, each call building flow-guard into its own HOME
-// could turn an allow into a deny (kan-1045 self-review, F-E).
-func runHook(t *testing.T, hook string, payload []byte, env ...string) (stdout, stderr string, rc int) {
-	t.Helper()
-	return runHookArgv(t, []string{filepath.Join(repoRoot(t), "scripts", "flow-guard"), "hook", hook}, payload, env...)
-}
-
 // runHookArgv is runHook's body for any argv, so a test can observe the environment it sets.
 func runHookArgv(t *testing.T, argv []string, payload []byte, env ...string) (stdout, stderr string, rc int) {
 	t.Helper()
@@ -207,43 +197,6 @@ func TestRunHookSharesOneGuardCache(t *testing.T) {
 	}
 }
 
-// incidentStub is an argv-logging FLOW_HOOK_INCIDENT_CMD exiting rc: each call's argv lands in
-// the returned log, one argument per line, calls separated by a "--" line.
-func incidentStub(t *testing.T, rc int) (cmd, log string) {
-	t.Helper()
-	dir := t.TempDir()
-	cmd, log = filepath.Join(dir, "flow"), filepath.Join(dir, "argv")
-	writeStub(t, cmd, fmt.Sprintf("printf '%%s\\n' \"$@\" >>%q\necho -- >>%q\necho noise\nexit %d\n", log, log, rc))
-	return cmd, log
-}
-
-// incidentCalls reads incidentStub's log as one argv per call.
-func incidentCalls(t *testing.T, log string) [][]string {
-	t.Helper()
-	b, err := os.ReadFile(log)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var calls [][]string
-	for _, c := range strings.Split(strings.TrimSuffix(string(b), "--\n"), "--\n") {
-		calls = append(calls, strings.Split(strings.TrimSuffix(c, "\n"), "\n"))
-	}
-	return calls
-}
-
-// argAfter is the argument following flag in argv, "" when flag is absent.
-func argAfter(argv []string, flag string) string {
-	for i := 0; i+1 < len(argv); i++ {
-		if argv[i] == flag {
-			return argv[i+1]
-		}
-	}
-	return ""
-}
-
 // lastEnv is the value env's last k= entry sets, the one exec uses.
 func lastEnv(env []string, k string) string {
 	v := ""
@@ -280,24 +233,4 @@ func repoText(t *testing.T, rel string) string {
 		t.Fatal(err)
 	}
 	return strings.Join(strings.Fields(string(b)), " ")
-}
-
-// section is the text of the "## <heading>" section of a Markdown file, up to
-// the next level-2 heading.
-func section(t *testing.T, rel, heading string) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	i := strings.Index(s, "\n## "+heading)
-	if i < 0 {
-		t.Fatalf("%s: no %q section", rel, "## "+heading)
-	}
-	s = s[i+1:]
-	if j := strings.Index(s[3:], "\n## "); j >= 0 {
-		s = s[:j+3]
-	}
-	return s
 }

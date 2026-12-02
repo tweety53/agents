@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// DefaultStateRoot is the root of every project's state directory, exactly
-// ; FLOW_STATE_DIR
-// overrides it (fallback.StateRoot).
+// DefaultStateRoot is the root of every project's state directory;
+// FLOW_STATE_DIR overrides it (fallback.StateRoot).
 const DefaultStateRoot = "/Users/tweety53/Agents/flow/state"
 
 // HookRun is one `flow-guard hook <name>` invocation's wall time, one JSON
