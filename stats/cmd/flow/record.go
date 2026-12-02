@@ -882,16 +882,6 @@ func implementerTask(key string) string {
 	return key[:strings.Index(key, "-implementer")]
 }
 
-// taskWorkKey is implementerTask for a task's own work, "" for a fix
-// round's key: a task fix is separate work recorded after the task's row
-// completes.
-func taskWorkKey(key string) string {
-	if strings.Contains(key, "-implementer-fix-") {
-		return ""
-	}
-	return implementerTask(key)
-}
-
 // inlineDerivedWindow is an inline row's window derived from its commit:
 // the end is the commit's committer time, the start the newest commit
 // before it in any of the change's worktrees (kan-1003).
@@ -2068,21 +2058,6 @@ func mutationRoots(ctx context.Context, f recordIdentityFlags, projectKey string
 	}
 	peers := slices.Sorted(maps.Keys(state.Worktrees))
 	return append(roots, peers...)
-}
-
-// panelFixKeyRE is a well-formed panel-fix key: the round counts fix rounds
-// from 1, so the fix after panel-0 is panel-fix-1 (kan-1040's self-review);
-// internal/guard's pfdKeyRE is the same expression.
-var panelFixKeyRE = regexp.MustCompile(`^panel-fix-[1-9][0-9]*(-[0-9]+)?(-retry)?$`)
-
-// panelFixKeyOK refuses, on stderr, a -key with the panel-fix- prefix that
-// panelFixKeyRE does not match; every other key passes.
-func panelFixKeyOK(key string, stderr io.Writer) bool {
-	if !strings.HasPrefix(key, "panel-fix-") || panelFixKeyRE.MatchString(key) {
-		return true
-	}
-	fmt.Fprintf(stderr, "flow: -key %q: panel-fix-<round> counts fix rounds from 1 — the fix after panel-0 is panel-fix-1 (skills/flow/review-panel.md)\n", key)
-	return false
 }
 
 // parseDecision checks only what a consumer of a recorded decision.json
