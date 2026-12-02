@@ -297,6 +297,9 @@ th button {
 .dynamics-bar button { background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .dynamics-bar button[aria-pressed="true"] { border-color: var(--series-1); color: var(--series-1); font-weight: 600; }
 .dynamics-bar button:disabled { opacity: 0.5; cursor: default; }
+.dynamics-bar input { background: var(--surface-panel); color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font: inherit; font-size: 12px; }
+.dynamics-bar input[type="number"] { width: 80px; }
+.dynamics-bar [role="alert"] { color: var(--status-critical); font-size: 12px; }
 .dynamics-lbl { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-left: 8px; }
 .dynamics-sub { color: var(--text-secondary); font-size: 12px; margin: 0 0 8px; }
 .dynamics-inline { margin: 0; }

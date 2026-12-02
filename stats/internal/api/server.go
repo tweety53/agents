@@ -210,6 +210,7 @@ type serverOptions struct {
 	spa             http.Handler
 	skillLoads      SkillLoadStore
 	repricer        Repricer
+	quotaReadings   QuotaReadingStore
 	policy          PolicyStore
 	roleCosts       RoleCostsStore
 	bottlenecks     BottlenecksStore
@@ -496,6 +497,12 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	if so.repricer != nil {
 		ph := &pricingHandler{store: so.repricer, logger: logger}
 		mux.HandleFunc("POST /api/v1/pricing/reprice", ph.reprice)
+	}
+	if so.quotaReadings != nil {
+		qh := &quotaReadingHandler{store: so.quotaReadings, logger: logger}
+		mux.HandleFunc("GET /api/v1/quota-readings", qh.list)
+		mux.HandleFunc("PUT /api/v1/quota-readings/{day}", qh.put)
+		mux.HandleFunc("DELETE /api/v1/quota-readings/{day}", qh.clear)
 	}
 	if so.roleCosts != nil {
 		rch := &roleCostsHandler{store: so.roleCosts, since: so.roleCostsSince, table: so.rolesTable, log: logger}

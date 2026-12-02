@@ -3,9 +3,12 @@
 // control mirrors Reviewer findings': 7 or 14 days, stepped earlier and
 // later by its own length, never past now. Below the days, each weekday's mean
 // from one daily-costs fetch over the whole recorded span, so it does not move
-// with Range.
-import { useState } from "react";
-import type { WeeklyCostPoint } from "../api";
+// with Range. Above the chart the operator enters a day's weekly-quota reading
+// (the cumulative % the Claude usage page shows), stored in flowd; each bar then
+// carries the quota % that day used -- its reading less the day before's, or the
+// reading itself when it dropped, a new quota week -- and its dollars per 1 %.
+import { useEffect, useState } from "react";
+import { deleteQuotaReading, getQuotaReadings, putQuotaReading, type QuotaReading, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
 import { StackedBars, type Series } from "../components/StackedBars";
 import { useStatsView } from "../hooks/useStatsView";
@@ -36,6 +39,14 @@ const label = (iso: string) => {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 const usd = (v: number | null | undefined) => formatUsd(v ?? 0);
+/** A local date as YYYY-MM-DD, the key quota readings are stored under. */
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayBefore = (iso: string) => {
+  const d = localDay(new Date(iso));
+  d.setDate(d.getDate() - 1);
+  return d;
+};
+const pct = (v: number) => `${+v.toFixed(1)}%`;
 
 export function DailyCosts() {
   // end is when the view opened, as in Reviewer findings.
@@ -64,6 +75,45 @@ export function DailyCosts() {
   const daySeries: Series[] = parts.map(({ key, name }, i) => ({ name, color: `var(--series-${i + 1})`, v: (rows ?? []).map((r) => r[key] ?? 0) }));
   const dayTotals = (rows ?? []).map((r) => r.overallUsd ?? 0);
   const means = WEEKDAYS.map((w) => meanOf(w) ?? 0);
+
+  // Readings from the day before the window's first, so its first day has a delta too.
+  const qFrom = dayIsos.length ? ymd(dayBefore(dayIsos[0])) : "";
+  const qTo = dayIsos.length ? ymd(new Date(dayIsos.at(-1)!)) : "";
+  const [readings, setReadings] = useState<QuotaReading[]>([]);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(0);
+  useEffect(() => {
+    if (!qFrom) return;
+    let cancelled = false;
+    getQuotaReadings(qFrom, qTo)
+      .then((r) => {
+        if (!cancelled) setReadings(r);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setQuotaError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qFrom, qTo, saved]);
+  const readingOf = new Map(readings.map((r) => [r.day, r.pct]));
+  const quota = dayIsos.map((iso, i) => {
+    const reading = readingOf.get(ymd(new Date(iso)));
+    const prev = readingOf.get(ymd(dayBefore(iso)));
+    if (reading === undefined) return null;
+    const used = prev === undefined ? null : reading >= prev ? reading - prev : reading;
+    return { reading, used, perPct: used ? dayTotals[i] / used : null };
+  });
+  const [qDay, setQDay] = useState(() => ymd(new Date(end)));
+  const [qPct, setQPct] = useState("");
+  const send = (p: Promise<void>) =>
+    p.then(
+      () => {
+        setQuotaError(null);
+        setSaved((n) => n + 1);
+      },
+      (err: unknown) => setQuotaError(err instanceof Error ? err.message : String(err)),
+    );
   return (
     <section aria-label="Daily costs" className="dashboard lb">
       <div>
@@ -93,6 +143,24 @@ export function DailyCosts() {
           ›
         </button>
       </div>
+      <form
+        className="dynamics-bar"
+        role="group"
+        aria-label="Weekly quota"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(putQuotaReading(qDay, Number(qPct)));
+        }}
+      >
+        <span className="dynamics-lbl">Weekly quota</span>
+        <input type="date" aria-label="Day" required value={qDay} onChange={(e) => setQDay(e.target.value)} />
+        <input type="number" aria-label="Quota %" required min={0} max={100} step="any" value={qPct} onChange={(e) => setQPct(e.target.value)} />
+        <button type="submit">Save</button>
+        <button type="button" onClick={() => void send(deleteQuotaReading(qDay))}>
+          Clear
+        </button>
+        {quotaError && <span role="alert">Quota: {quotaError}</span>}
+      </form>
       {state.status === "loading" && <p role="status">Loading…</p>}
       {state.status === "error" && <p role="alert">Failed to load: {state.message}</p>}
       {rows && (
@@ -104,6 +172,19 @@ export function DailyCosts() {
           slotTestId="dc-bar"
           segLabel={(name, i) => `${name}, ${label(dayIsos[i])} ${weekday(dayIsos[i])}`}
           tipTitle={(i) => `${label(dayIsos[i])} ${weekday(dayIsos[i])}`}
+          notes={(i) => {
+            const q = quota[i];
+            return q?.used == null ? [] : [`+${pct(q.used)}`, ...(q.perPct === null ? [] : [`${formatUsd(q.perPct)}/%`])];
+          }}
+          tipRows={(i) => {
+            const q = quota[i];
+            if (!q) return [];
+            return [
+              ["Quota reading", pct(q.reading)],
+              ...(q.used === null ? [] : [["Quota used", `+${pct(q.used)}`] as [string, string]]),
+              ...(q.perPct === null ? [] : [["Per 1% of quota", formatUsd(q.perPct)] as [string, string]]),
+            ];
+          }}
           aria={`Daily costs, ${label(rows[0]?.week ?? from.toISOString())} to ${label(rows.at(-1)?.week ?? to.toISOString())}, stacked by ${parts.map((c) => c.name).join(", ")}: ${rows.map((r) => `${label(r.week)} ${usd(r.overallUsd)}`).join(", ")}`}
         />
       )}

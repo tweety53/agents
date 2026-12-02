@@ -252,6 +252,16 @@ removed. Estimates filed before that stay readable; flowd serves them on `/api/v
 `/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's **Confidence** view
 approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
 
+## Quota readings
+
+The SPA's **Daily costs** view takes the operator's weekly-quota reading for a local day — the
+cumulative % the Claude usage page shows — and stores it account-wide in `quota_readings`, one row
+per day: `PUT /api/v1/quota-readings/{YYYY-MM-DD}` with `{"pct": 0..100}` sets it,
+`DELETE /api/v1/quota-readings/{YYYY-MM-DD}` clears it, and
+`GET /api/v1/quota-readings?from=&to=` reads an inclusive window of at most 366 days. Each day's bar
+then shows the quota % that day used — its reading less the day before's, or the reading itself
+when it dropped, a new quota week — and the day's overall dollars per 1 % of quota.
+
 ## Jira transitions
 
 The daemon can perform the pipeline's Jira status transitions itself: the

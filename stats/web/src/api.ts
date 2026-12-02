@@ -1104,6 +1104,28 @@ export function putRolePairs(role: string, pairs: { base: string[]; optin: strin
 }
 
 
+/** The weekly-quota % the operator read off the Claude usage page for one local day. */
+export interface QuotaReading {
+  /** YYYY-MM-DD, a local date. */
+  day: string;
+  pct: number;
+}
+
+/** GET /api/v1/quota-readings?from=&to= -- the readings of the inclusive window, in day order. */
+export function getQuotaReadings(from: string, to: string, init?: RequestInit): Promise<QuotaReading[]> {
+  return getJSON(`/api/v1/quota-readings?${new URLSearchParams({ from, to }).toString()}`, init);
+}
+
+/** PUT /api/v1/quota-readings/{day} -- sets the day's reading, replacing one already recorded. */
+export function putQuotaReading(day: string, pct: number): Promise<void> {
+  return sendJSON("PUT", `/api/v1/quota-readings/${day}`, { pct });
+}
+
+/** DELETE /api/v1/quota-readings/{day} -- clears the day's reading. */
+export function deleteQuotaReading(day: string): Promise<void> {
+  return sendJSON("DELETE", `/api/v1/quota-readings/${day}`);
+}
+
 /** GET /api/v1/policy -- every role's allowed pairs, `<model>/<agent type>[@effort]`. */
 export function getPolicy(): Promise<Record<string, { base: string[]; optin: string[] }>> {
   return getJSON("/api/v1/policy");

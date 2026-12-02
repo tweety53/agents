@@ -30,7 +30,10 @@ import { StateBoard } from "./StateBoard";
 import { Trend } from "./Trend";
 import { WeeklyCosts } from "./WeeklyCosts";
 
-const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, confidenceMock, confidenceReviewMock } = vi.hoisted(() => ({
+const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, confidenceMock, confidenceReviewMock, quotaGetMock, quotaPutMock, quotaDeleteMock } = vi.hoisted(() => ({
+  quotaGetMock: vi.fn(),
+  quotaPutMock: vi.fn(),
+  quotaDeleteMock: vi.fn(),
   confidenceMock: vi.fn(),
   confidenceReviewMock: vi.fn(),
   reviewMock: vi.fn(() => Promise.resolve()),
@@ -53,6 +56,9 @@ vi.mock("../api", async (importOriginal) => {
     fetchSelfReviewPage: pageMock,
     fetchConfidencePage: confidenceMock,
     reviewConfidenceEstimate: confidenceReviewMock,
+    getQuotaReadings: quotaGetMock,
+    putQuotaReading: quotaPutMock,
+    deleteQuotaReading: quotaDeleteMock,
   };
 });
 
@@ -432,6 +438,9 @@ beforeEach(() => {
   fetchStatsViewMock.mockImplementation((view: keyof typeof fixtures) => Promise.resolve(fixtures[view]));
   fetchProjectsMock.mockReset();
   fetchProjectsMock.mockResolvedValue([]);
+  quotaGetMock.mockReset().mockResolvedValue([]);
+  quotaPutMock.mockReset().mockResolvedValue(undefined);
+  quotaDeleteMock.mockReset().mockResolvedValue(undefined);
 });
 
 describe("views render their fixture response's actual values", () => {
@@ -2270,6 +2279,46 @@ describe("daily costs", () => {
     expect(wd[2]).toHaveTextContent("no data");
     expect(within(wd[2]).queryAllByTestId("wc-segment")).toHaveLength(0);
     expect(wd[0]).toHaveTextContent("$15.00");
+  });
+
+  const note = (bar: HTMLElement) => within(bar).queryAllByTestId("wc-note").map((e) => e.textContent);
+
+  it("daily costs shows each day's quota used and dollars per 1 %, a reading that drops starting a new week", async () => {
+    // 06-12 closes the day before the window; 06-15 drops, so a new quota week; 06-16 has no reading.
+    quotaGetMock.mockResolvedValue([
+      { day: "2026-06-12", pct: 30 },
+      { day: "2026-06-13", pct: 40 },
+      { day: "2026-06-14", pct: 45 },
+      { day: "2026-06-15", pct: 4 },
+      { day: "2026-06-17", pct: 20 },
+    ]);
+    await renderDaily();
+    expect(quotaGetMock).toHaveBeenLastCalledWith("2026-06-12", "2026-06-19");
+    const bars = screen.getAllByTestId("dc-bar");
+    await waitFor(() => expect(note(bars[0])).toEqual(["+10%", "$1.30/%"])); // $13 / 10 %
+    expect(note(bars[1])).toEqual(["+5%", "$2.80/%"]); // $14 / 5 %
+    expect(note(bars[2])).toEqual(["+4%", "$3.75/%"]); // reset: $15 / 4 %
+    expect(note(bars[3])).toEqual([]); // no reading
+    expect(note(bars[4])).toEqual([]); // the day before has none
+    fireEvent.mouseEnter(within(bars[0]).getAllByTestId("wc-segment")[0]);
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("Quota reading40%");
+    expect(tip).toHaveTextContent("Quota used+10%");
+    expect(tip).toHaveTextContent("Per 1% of quota$1.30");
+  });
+
+  it("daily costs saves and clears a day's quota reading in the store", async () => {
+    await renderDaily();
+    const form = screen.getByRole("group", { name: "Weekly quota" });
+    expect(within(form).getByLabelText("Day")).toHaveValue("2026-06-19");
+    fireEvent.change(within(form).getByLabelText("Day"), { target: { value: "2026-06-18" } });
+    await userEvent.type(within(form).getByLabelText("Quota %"), "62.5");
+    const gets = quotaGetMock.mock.calls.length;
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(quotaPutMock).toHaveBeenCalledWith("2026-06-18", 62.5);
+    await waitFor(() => expect(quotaGetMock.mock.calls.length).toBeGreaterThan(gets));
+    await userEvent.click(within(form).getByRole("button", { name: "Clear" }));
+    expect(quotaDeleteMock).toHaveBeenCalledWith("2026-06-18");
   });
 });
 

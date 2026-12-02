@@ -49,11 +49,16 @@ interface Props {
   aria?: string;
   /** A test id for each slot's group, with its key in data-key. */
   slotTestId?: string;
+  /** Small lines drawn above a slot's total, top line first. */
+  notes?: (i: number) => string[];
+  /** Extra label/value rows at the foot of the tooltip. */
+  tipRows?: (i: number) => [string, string][];
 }
 
-export function StackedBars({ title, slots, series, totals, partial = null, segLabel, tipTitle, aria, slotTestId }: Props) {
+export function StackedBars({ title, slots, series, totals, partial = null, segLabel, tipTitle, aria, slotTestId, notes, tipRows }: Props) {
   const [hover, setHover] = useState<number | null>(null);
-  const step = tickStep(Math.max(0, ...totals) * 1.08);
+  // Notes need two lines more of headroom above the tallest bar.
+  const step = tickStep(Math.max(0, ...totals) * (notes ? 1.25 : 1.08));
   const y = (v: number) => T + PH - (PH * v) / (step * 5);
   const bw = PW / slots.length;
 
@@ -127,6 +132,11 @@ export function StackedBars({ title, slots, series, totals, partial = null, segL
                       {formatUsd(acc)}
                     </text>
                   )}
+                  {notes?.(w).map((line, k, all) => (
+                    <text key={k} x={x + ww / 2} y={y(acc) - 18 - 12 * (all.length - 1 - k)} textAnchor="middle" className="wc-subl" data-testid="wc-note">
+                      {line}
+                    </text>
+                  ))}
                   <text x={x + ww / 2} y={CH - B + 16} textAnchor="middle" data-testid="wc-week">
                     {slot.label}
                   </text>
@@ -168,6 +178,12 @@ export function StackedBars({ title, slots, series, totals, partial = null, segL
                       <strong>{formatUsd(totals[hover])}</strong>
                     </td>
                   </tr>
+                  {tipRows?.(hover).map(([k, v]) => (
+                    <tr key={k}>
+                      <td>{k}</td>
+                      <td>{v}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
