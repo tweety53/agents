@@ -78,7 +78,7 @@ export function DailyCosts() {
   const dayTotals = (rows ?? []).map((r) => r.overallUsd ?? 0);
   const means = WEEKDAYS.map((w) => meanOf(w) ?? 0);
 
-  // Readings from the day before the window's first, so its first day has a delta too.
+  // Readings from the window's first day to the day after its last: a day's usage is the next reading less its own.
   const qFrom = dayIsos.length ? ymd(new Date(dayIsos[0])) : "";
   const qTo = dayIsos.length ? ymd(dayAfter(dayIsos.at(-1)!)) : "";
   const [readings, setReadings] = useState<QuotaReading[]>([]);
