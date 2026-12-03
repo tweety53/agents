@@ -138,7 +138,7 @@ var (
 const (
 	// rvlOperatorFull is the variable only the operator sets: -full is
 	// refused without it.
-	rvlOperatorFull = "FLOW_OPERATOR_FULL_SUITE"
+	rvlOperatorFull = core.OperatorFullSuiteVar
 	// rvlSmokeSet fills `<specs>` when no selection can: Playwright's own
 	// filter for the tests tagged `@smoke`.
 	rvlSmokeSet = "--grep @smoke"
@@ -377,7 +377,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			core.Reason(env, "full-needs-test-or-visual")
 			return 2
 		}
-		if env.Getenv(rvlOperatorFull) != "1" {
+		if !core.OperatorFullSuite(env.Getenv) {
 			fmt.Fprintf(stderr, "run-verify-list: -full runs the whole suite, which only the operator starts — no command ran. The operator runs it with %s=1 set; an agent never sets that variable, it hands the operator the command instead\n", rvlOperatorFull)
 			core.Reason(env, "full-needs-the-operator")
 			return 2

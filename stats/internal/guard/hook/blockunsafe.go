@@ -23,7 +23,15 @@ import (
 //     `git -C <dir>` — matched as a whole word, so `merge-base` passes;
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
-//     lies inside a main checkout on any branch.
+//     lies inside a main checkout on any branch;
+//   - an unscoped full test suite: `gradlew`/`gradle` running `test`, `allTests`, `check`, `build`,
+//     `assemble`, `desktopTest` or `wasmJsBrowserTest` (bare or `:<module>:`-qualified) with no
+//     `--tests` selector, `--dry-run` or `-m`; `playwright test` naming no spec, `--grep` or
+//     `--test-list`; and `npm|pnpm|yarn run test:e2e|test:e2e:full|test:fidelity|shots`. Dist,
+//     compile and smoke tasks pass. FLOW_OPERATOR_FULL_SUITE=1 (core.OperatorFullSuite, the
+//     variable run-verify-list -full reads) allows one: as the hook's own environment, as the
+//     runner's env prefix (`FLOW_OPERATOR_FULL_SUITE=1 ./gradlew test`, `env …`), or exported
+//     earlier in the call. Only agent tool calls reach this hook; the operator's terminal never does.
 //
 // "Main checkout" is the worktree whose git dir IS the common dir; "default branch" is what
 // `origin/HEAD` points at, else main, master or develop. A Bash command is read as shell words,
@@ -96,6 +104,7 @@ func recordCallerAgent(env core.Env, payload map[string]any) {
 // bucBashDenial is the reason command is refused, else "".
 func bucBashDenial(env core.Env, command, cwd string) string {
 	cur, delim := cwd, ""
+	suites, exported := !core.OperatorFullSuite(env.Getenv), false
 	lines := strings.Split(command, "\n")
 	for k := 0; k < len(lines); k++ {
 		line := lines[k]
@@ -115,6 +124,11 @@ func bucBashDenial(env core.Env, command, cwd string) string {
 		words, err := bucSplit(line)
 		if err != nil {
 			words = strings.Fields(line)
+		}
+		if suites {
+			if r := bucSuiteDenial(words, &exported); r != "" {
+				return r
+			}
 		}
 		for i := 0; i < len(words); i++ {
 			if words[i] == "cd" && i+1 < len(words) {
@@ -336,4 +350,139 @@ func bucSplit(line string) ([]string, error) {
 	}
 	flush()
 	return words, nil
+}
+
+var (
+	bucGradleFullTasks = bucSet("test", "allTests", "check", "build", "assemble", "desktopTest", "wasmJsBrowserTest")
+	bucGradleValueOpts = bucSet("-p", "--project-dir", "-x", "--exclude-task", "-b", "--build-file", "-c",
+		"--settings-file", "-I", "--init-script", "-g", "--gradle-user-home", "--include-build", "--task", "--console",
+		"--warning-mode", "--priority", "--project-cache-dir", "--max-workers", "-P", "-D")
+	bucPlaywrightValueOpts = bucSet("-c", "--config", "--project", "--reporter", "-j", "--workers", "--retries",
+		"--repeat-each", "--timeout", "--shard", "--max-failures", "--output", "--grep-invert", "--trace",
+		"--global-timeout", "--tsconfig", "--browser", "--ui-host", "--ui-port")
+	bucPlaywrightScopes = bucSet("--grep", "-g", "--test-list", "--list", "--help", "-h")
+	bucNpmValueOpts     = bucSet("--prefix", "-w", "--workspace", "-C", "--dir", "--cwd", "--filter")
+	bucNpmSuiteScripts  = bucSet("test:e2e", "test:e2e:full", "test:fidelity", "shots")
+)
+
+// bucSuiteDenial is the reason one line's words run an unscoped full suite, else "". The words are
+// cut into simple commands at `;`, `&&`, `||`, `|`, `&` and parentheses; a redirection and its
+// target (and a file-descriptor number before it) are dropped. *exported carries an
+// `export FLOW_OPERATOR_FULL_SUITE=1` from one simple command to the rest of the call.
+func bucSuiteDenial(words []string, exported *bool) string {
+	var seg []string
+	for i := 0; i <= len(words); i++ {
+		var w string
+		if i < len(words) {
+			w = words[i]
+		}
+		switch {
+		case i == len(words) || w != "" && strings.Trim(w, "();|&") == "":
+			if r := bucSegmentSuite(seg, exported); r != "" {
+				return r
+			}
+			seg = nil
+		case w != "" && strings.Trim(w, "();<>|&") == "":
+			if n := len(seg); n > 0 && strings.Trim(seg[n-1], "0123456789") == "" {
+				seg = seg[:n-1]
+			}
+			i++
+		default:
+			seg = append(seg, w)
+		}
+	}
+	return ""
+}
+
+// bucSegmentSuite is the reason one simple command runs an unscoped full suite, else "". The
+// runner is found by word anywhere in it, so a wrapper (`env`, `timeout 900`, `npx`) passes
+// through; FLOW_OPERATOR_FULL_SUITE=1 ahead of the runner allows it.
+func bucSegmentSuite(seg []string, exported *bool) string {
+	operator := *exported
+	for k, w := range seg {
+		switch base := filepath.Base(w); {
+		case w == core.OperatorFullSuiteVar+"=1":
+			operator = true
+			*exported = *exported || seg[0] == "export"
+		case operator:
+		case base == "gradlew" || base == "gradle":
+			if task := bucGradleFullTask(seg[k+1:]); task != "" {
+				return "Blocked: `" + w + " " + task + "` runs a full Gradle suite — no `--tests` selector scopes it, and " +
+					"agents run scoped tests only. Run one of\n\n  ./gradlew affectedTests\n  ./gradlew :<m>:smokeTest\n" +
+					"  ./gradlew :shared:desktopSmokeTest\n  " + w + " " + task + " --tests '<selector>'\n\n" + bucOperatorHint
+			}
+		case base == "playwright" && k+1 < len(seg) && seg[k+1] == "test":
+			if !bucPlaywrightScoped(seg[k+2:]) {
+				return bucPlaywrightDenial("playwright test` names no spec and no `--grep")
+			}
+		case base == "npm" || base == "pnpm" || base == "yarn":
+			if s := bucNpmSuiteScript(seg[k+1:]); s != "" {
+				return bucPlaywrightDenial(base + " run " + s)
+			}
+		}
+	}
+	return ""
+}
+
+const bucOperatorHint = "A full suite is the operator's to start: hand them the exact command to run with " +
+	core.OperatorFullSuiteVar + "=1 set, and never set that variable yourself."
+
+func bucPlaywrightDenial(what string) string {
+	return "Blocked: `" + what + "` runs a full Playwright suite, and agents run scoped tests only. Run one of\n\n" +
+		"  npm run test:smoke\n  node scripts/specs-for-diff.mjs …\n  npx playwright test <spec>\n\n" + bucOperatorHint
+}
+
+// bucGradleFullTask is the first full-suite task among a Gradle invocation's arguments, "" when
+// there is none or a `--tests` selector, `--dry-run` or `-m` makes the run harmless.
+func bucGradleFullTask(args []string) string {
+	full := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch name, _, _ := strings.Cut(a, "="); {
+		case name == "--tests" || a == "--dry-run" || a == "-m":
+			return ""
+		case bucGradleValueOpts[a]:
+			i++
+		case strings.HasPrefix(a, "-"):
+		case full == "" && bucGradleFullTasks[a[strings.LastIndex(a, ":")+1:]]:
+			full = a
+		}
+	}
+	return full
+}
+
+// bucPlaywrightScoped is whether `playwright test`'s arguments name a spec path or filter, a
+// `--grep` or `--test-list`, or only list or explain the tests.
+func bucPlaywrightScoped(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch name, _, _ := strings.Cut(a, "="); {
+		case bucPlaywrightScopes[name]:
+			return true
+		case bucPlaywrightValueOpts[a]:
+			i++
+		case !strings.HasPrefix(a, "-"):
+			return true
+		}
+	}
+	return false
+}
+
+// bucNpmSuiteScript is the full-suite script an npm, pnpm or yarn invocation's arguments run, else "".
+func bucNpmSuiteScript(args []string) string {
+	ran := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case bucNpmValueOpts[a]:
+			i++
+		case strings.HasPrefix(a, "-"):
+		case !ran && (a == "run" || a == "run-script"):
+			ran = true
+		case bucNpmSuiteScripts[a]:
+			return a
+		default:
+			return ""
+		}
+	}
+	return ""
 }
