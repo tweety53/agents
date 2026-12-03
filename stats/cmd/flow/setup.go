@@ -1,11 +1,12 @@
 package main
 
-// `flow setup global [--register-hooks]` — the installer behind setup.sh, which only builds this
-// binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that checkout,
+// `flow setup <global|antigravity> [--register-hooks]` — the installer behind setup.sh, which only
+// builds this binary from its own checkout and execs it (FLOW_SETUP_REPO_ROOT names that checkout,
 // FLOW_SETUP_ARGV0 the path setup.sh was invoked as).
 //
-//	./setup.sh global                         # Claude Code user-level install (~/.claude)
-//	./setup.sh global --register-hooks        # …and merge hook registrations into settings.json
+//	./setup.sh global                         # user-level install (~/.claude + ~/.gemini/config)
+//	./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into settings.json
+//	./setup.sh antigravity                    # Antigravity CLI user-level install only (~/.gemini/config)
 //
 // Exit 0 is a complete install; 1 is a refusal (an "ERROR:" line) or a run that SKIPPED an item.
 
@@ -46,9 +47,10 @@ const (
 type setupDie string
 
 type installer struct {
-	repo           string
-	stdout, stderr io.Writer
-	skipped        int // items that could not be linked; a skip is never a complete install
+	repo            string
+	stdout, stderr  io.Writer
+	skipped         int    // items that could not be linked; a skip is never a complete install
+	rulesDisplayDir string // display path for rules pointers in the managed block (default ~/.claude/rules)
 }
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
@@ -94,7 +96,7 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}
 	if len(pos) == 0 {
-		s.die("Usage: %s global [--register-hooks] | guard-binary", getenv("FLOW_SETUP_ARGV0"))
+		s.die("Usage: %s global [--register-hooks] | antigravity | guard-binary", getenv("FLOW_SETUP_ARGV0"))
 	}
 	// guard-binary rebuilds ~/.local/bin/flow-guard alone: `make restart` runs it after every
 	// landing, so the guard on PATH never lags the main checkout.
@@ -114,14 +116,25 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 		return 0
 	}
-	if pos[0] != "global" || len(pos) > 1 {
-		s.die("Unknown harness '%s'. Choose: global (no project directory)", strings.Join(pos, " "))
+	if len(pos) > 1 {
+		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", strings.Join(pos, " "))
 	}
 	if !isDir(filepath.Join(s.repo, "skills")) {
 		s.die("skills/ directory not found at %s", filepath.Join(s.repo, "skills"))
 	}
-	s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
-	s.installGlobal(getenv("HOME"), register)
+	switch pos[0] {
+	case "global":
+		s.refuseLinkedWorktreeIntoRealHome(getenv, "global")
+		s.installGlobal(getenv("HOME"), register)
+	case "antigravity":
+		if register {
+			s.die("--register-hooks applies to global only: antigravity writes hooks.json directly")
+		}
+		s.refuseLinkedWorktreeIntoRealHome(getenv, "antigravity")
+		s.installAntigravity(getenv("HOME"), true)
+	default:
+		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", pos[0])
+	}
 	warnLegacyJournals(fallback.StateRoot(getenv), stderr)
 	// A run that could not link something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
@@ -554,6 +567,10 @@ func (s *installer) renderManagedBlock() string {
 				"  Fix %s, then re-run.", name, file)
 		}
 		fmt.Fprintf(&b, "\n<!-- rule: %s -->\n\n", name)
+		rulesDir := s.rulesDisplayDir
+		if rulesDir == "" {
+			rulesDir = "~/.claude/rules"
+		}
 		for _, l := range strings.Split(body, "\n") {
 			l = strings.TrimSuffix(l, "\r")
 			if open && l == "<!-- /core -->" {
@@ -562,10 +579,13 @@ func (s *installer) renderManagedBlock() string {
 			if l == "<!-- core -->" || l == "<!-- /core -->" {
 				continue
 			}
+			if rulesDir != "~/.claude/rules" {
+				l = strings.ReplaceAll(l, "~/.claude/rules/", rulesDir+"/")
+			}
 			b.WriteString(l + "\n")
 		}
 		if open {
-			fmt.Fprintf(&b, "Full rule: `~/.claude/rules/%s.md`.\n", strings.TrimSuffix(name, ".mdc"))
+			fmt.Fprintf(&b, "Full rule: `%s/%s.md`.\n", rulesDir, strings.TrimSuffix(name, ".mdc"))
 		}
 	}
 	b.WriteString("\n" + claudeMDEnd + "\n")
@@ -772,6 +792,11 @@ func (s *installer) installGlobal(home string, register bool) {
 	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink.
 	s.renderManagedBlock()
 	s.preflightManagedBlock(managed)
+	agDir := filepath.Join(home, ".gemini/config")
+	s.preflightManagedBlock(filepath.Join(agDir, "AGENTS.md"))
+	if err := checkAntigravityHooksJSON(filepath.Join(agDir, "hooks.json")); err != nil {
+		s.die("%v", err)
+	}
 	if register {
 		if err := checkSettings(settings); err != nil {
 			s.die("%v", err)
@@ -788,28 +813,170 @@ func (s *installer) installGlobal(home string, register bool) {
 	s.installHooks(filepath.Join(home, ".claude"), register)
 	s.installGuardBinary(filepath.Join(home, ".local/bin"))
 	s.installManagedBlock(managed)
+	s.installAntigravity(home, false)
 	s.say("")
 	s.finishBanner("Global", before)
 	s.say(
-		"   Skills   → "+home+"/.claude/skills/",
-		"   Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
-		"   Commands → "+home+"/.claude/commands/",
-		"   Agents   → "+home+"/.claude/agents/",
-		"   Scripts  → "+home+"/.local/bin/",
-		"   Rules    → the managed block in "+managed,
-		"              Full texts → "+home+"/.claude/rules/ (global.md, agent-baseline.md).",
-		"              Same source, one link each, no copies.",
-		"   Hooks    → "+home+"/.claude/hooks/ — installed, but registered only if",
-		"              settings.json already names them (see any warning above).",
-		"   Subagents inherit NO rules. Every dispatch must carry the two-sentence pointer to",
-		"   "+home+"/.claude/rules/agent-baseline.md — that file is the whole rule set for a",
-		"   dispatched agent, and it propagates itself to any depth.",
-		"",
+		"   Claude Code:",
+		"     Skills   → "+home+"/.claude/skills/",
+		"     Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
+		"     Commands → "+home+"/.claude/commands/",
+		"     Agents   → "+home+"/.claude/agents/",
+		"     Rules    → the managed block in "+managed,
+		"                Full texts → "+home+"/.claude/rules/ (global.md, agent-baseline.md).",
+		"     Hooks    → "+home+"/.claude/hooks/ — registered only if settings.json names them.",
+		"   Antigravity CLI:",
+		"     Skills   → "+agDir+"/skills/ (also registers /flow and /flow-interactive slash commands)",
+		"     Rules    → the managed block in "+filepath.Join(agDir, "AGENTS.md"),
+		"                Full texts → "+agDir+"/rules/ (global.md, agent-baseline.md).",
+		"     Hooks    → "+agDir+"/hooks/flow-guard-hook + "+filepath.Join(agDir, "hooks.json"),
+		"   Scripts  → "+home+"/.local/bin/flow-guard",
 		"   Source   → "+s.repo,
 		"   Every link above points back into that directory, so global agent behavior",
 		"   follows whatever is checked out there. Install from a stable main checkout —",
 		"   from a git worktree or feature branch the links break when it is removed.",
 	)
+}
+
+// installAntigravity installs skills (which Antigravity CLI also exposes as slash commands),
+// rules (AGENTS.md + rules/), and hooks (hooks/flow-guard-hook + hooks.json) under ~/.gemini/config.
+// When standalone is true (`./setup.sh antigravity`), it also installs ~/.local/bin/flow-guard and
+// prints its own completion banner.
+func (s *installer) installAntigravity(home string, standalone bool) {
+	if home == "" {
+		s.die("HOME must be set")
+	}
+	before := s.skipped
+	agDir := filepath.Join(home, ".gemini/config")
+	managed := filepath.Join(agDir, "AGENTS.md")
+	hooksJSON := filepath.Join(agDir, "hooks.json")
+	s.info("Setting up flow for Antigravity CLI under %s", agDir)
+
+	prevRulesDir := s.rulesDisplayDir
+	s.rulesDisplayDir = "~/.gemini/config/rules"
+	defer func() { s.rulesDisplayDir = prevRulesDir }()
+
+	if standalone {
+		s.renderManagedBlock()
+		s.preflightManagedBlock(managed)
+		if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
+			s.die("%v", err)
+		}
+	}
+
+	s.installSkills(filepath.Join(agDir, "skills"))
+	s.installRulesClaude(filepath.Join(agDir, "rules"))
+	s.installAntigravityHooks(agDir)
+	if standalone {
+		s.installGuardBinary(filepath.Join(home, ".local/bin"))
+	}
+	s.installManagedBlock(managed)
+
+	if standalone {
+		s.say("")
+		s.finishBanner("Antigravity CLI", before)
+		s.say(
+			"   Skills   → "+agDir+"/skills/ (also registers /flow and /flow-interactive slash commands)",
+			"   Rules    → the managed block in "+managed,
+			"              Full texts → "+agDir+"/rules/ (global.md, agent-baseline.md).",
+			"   Hooks    → "+agDir+"/hooks/flow-guard-hook + "+hooksJSON,
+			"   Scripts  → "+home+"/.local/bin/flow-guard",
+			"   Source   → "+s.repo,
+		)
+	}
+}
+
+func antigravityHookCommand(name string) string {
+	return `"$HOME/.gemini/config/hooks/flow-guard-hook" hook ` + name + " || true"
+}
+
+func checkAntigravityHooksJSON(path string) error {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	}
+	if isDir(path) {
+		return fmt.Errorf("%s is a directory, not a hooks.json file — move it aside and re-run", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %v", path, err)
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil || root == nil {
+		return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
+	}
+	return nil
+}
+
+func (s *installer) installAntigravityHooks(agDir string) {
+	hooksDir := filepath.Join(agDir, "hooks")
+	s.info("Installing Antigravity CLI hooks into %s", hooksDir)
+	s.mkdirAll(hooksDir)
+	s.pruneStaleLinks(hooksDir)
+	s.goBuild(filepath.Join(hooksDir, "flow-guard-hook"), "./cmd/flow-guard-hook", "every hook registered on it lets its event through")
+	hooksJSON := filepath.Join(agDir, "hooks.json")
+	if err := mergeAntigravityHooksJSON(hooksJSON); err != nil {
+		s.die("%v", err)
+	}
+	s.info("Updated Antigravity CLI hook registrations in %s", hooksJSON)
+}
+
+func antigravityFlowHooks() map[string]any {
+	grouped := func(matcher, name string) []any {
+		return []any{map[string]any{
+			"matcher": matcher,
+			"hooks": []any{map[string]any{
+				"type":    "command",
+				"command": antigravityHookCommand(name),
+				"timeout": 300,
+			}},
+		}}
+	}
+	return map[string]any{
+		"flow-dispatch-tracker": map[string]any{
+			"PreToolUse": grouped("invoke_subagent", "dispatch-tracker"),
+		},
+		"flow-block-unsafe-commands": map[string]any{
+			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands"),
+		},
+	}
+}
+
+func mergeAntigravityHooksJSON(path string) error {
+	root := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &root); err != nil || root == nil {
+			return fmt.Errorf("%s is not a valid JSON object — fix it by hand and re-run", path)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("cannot read %s: %v", path, err)
+	}
+	for _, old := range removedHooks {
+		delete(root, old)
+		delete(root, "flow-"+old)
+	}
+	for k, v := range antigravityFlowHooks() {
+		root[k] = v
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
+		return fmt.Errorf("encode %s: %v", path, err)
+	}
+	tmp := fmt.Sprintf("%s.swap.%d", path, os.Getpid())
+	defer os.Remove(tmp)
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+		return fmt.Errorf("write %s: %v", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %v", path, err)
+	}
+	return nil
 }
 
 // hookReg is one registration a check's snippet describes: a command entry under event, in a

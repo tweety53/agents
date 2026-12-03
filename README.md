@@ -24,17 +24,17 @@ make -C stats restart                                      # PostgreSQL, flowd a
 
 ## Harness support
 
-| Feature | Claude Code |
-|---------|-------------|
-| Skills | ✅ `~/.claude/skills/` |
-| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` |
-| Hooks | ✅ `~/.claude/hooks/` + `settings.json` |
-| Slash commands | ✅ `~/.claude/commands/` |
-| Agent definitions | ✅ `~/.claude/agents/` |
-| Mods (plugins) | ✅ `~/.claude/skills/` |
-| `flow-guard` binary (built from `stats/cmd/flow-guard`) | ✅ `~/.local/bin/flow-guard` |
-| Statistics & transcript harvesting | ✅ `flowd` + web UI |
-| User-level install | `./setup.sh global` |
+| Feature | Claude Code | Antigravity CLI (`agy`) |
+|---------|-------------|-------------------------|
+| Skills | ✅ `~/.claude/skills/` | ✅ `~/.gemini/config/skills/` |
+| Slash commands | ✅ `~/.claude/commands/` | ✅ `~/.gemini/config/skills/` (`/flow`, `/flow-interactive`) |
+| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` | ✅ `~/.gemini/config/AGENTS.md` + `rules/` |
+| Hooks | ✅ `~/.claude/hooks/` + `settings.json` | ✅ `~/.gemini/config/hooks/` + `hooks.json` |
+| Agent definitions | ✅ `~/.claude/agents/` | — (native `invoke_subagent`) |
+| Mods (plugins) | ✅ `~/.claude/skills/` | — |
+| `flow-guard` binary (built from `stats/cmd/flow-guard`) | ✅ `~/.local/bin/flow-guard` | ✅ `~/.local/bin/flow-guard` |
+| Statistics & transcript harvesting | ✅ `flowd` + web UI | ✅ `flowd` + web UI |
+| User-level install | `./setup.sh global` | `./setup.sh global` or `./setup.sh antigravity` |
 
 ## How it fits together
 

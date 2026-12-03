@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# setup.sh — Install the Claude Code user-level setup (~/.claude)
+# setup.sh — Install the user-level setup (~/.claude + ~/.gemini/config)
 #
-# Usage: ./setup.sh global [--register-hooks]
+# Usage: ./setup.sh global [--register-hooks] | antigravity
 #
-#   ./setup.sh global                         # user-level install (~/.claude)
-#   ./setup.sh global --register-hooks        # …and merge hook registrations into ~/.claude/settings.json
+#   ./setup.sh global                         # user-level install (Claude Code + Antigravity CLI)
+#   ./setup.sh global --register-hooks        # …and merge Claude Code hook registrations into ~/.claude/settings.json
+#   ./setup.sh antigravity                    # Antigravity CLI user-level install only (~/.gemini/config)
 #
 # The installer is `flow setup` (stats/cmd/flow/setup.go). This file is only its bootstrap: it
 # builds `flow` from this checkout into a fresh temporary directory — never the installed CLI,

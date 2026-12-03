@@ -164,6 +164,18 @@ func TestHookAntigravityShape(t *testing.T) {
 	if out, _ := runHook(t, "block-unsafe-commands", ag("git status"), nil); out != `{"decision":"allow"}` {
 		t.Errorf("allow: %s", out)
 	}
+	sub := func(prompt string) string {
+		return payloadJSON(t, map[string]any{"conversationId": "c", "hookEventName": "PreToolUse", "cwd": main,
+			"toolCall": map[string]any{"name": "invoke_subagent", "args": map[string]any{"TypeName": "self", "Role": "Worker", "Prompt": prompt}}})
+	}
+	dead := map[string]string{"FLOW_ADDR": "http://127.0.0.1:1"}
+	if out, _ := runHook(t, "dispatch-tracker", sub("do the work"), dead); !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(out, "pointer-missing") {
+		t.Errorf("invoke_subagent deny: %s", out)
+	}
+	agPointer := "Before anything else, read `~/.gemini/config/rules/agent-baseline.md` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent."
+	if out, _ := runHook(t, "dispatch-tracker", sub(agPointer+"\ndo the work"), dead); out != `{"decision":"allow"}` {
+		t.Errorf("invoke_subagent allow: %s", out)
+	}
 }
 
 func TestDispatchTrackerDenies(t *testing.T) {

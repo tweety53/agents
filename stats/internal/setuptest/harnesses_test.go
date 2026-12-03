@@ -115,7 +115,7 @@ func TestGlobalWritesNothingUnderCursorCodex(t *testing.T) {
 
 func TestRetiredModesRefused(t *testing.T) {
 	g := newGroup(t)
-	for _, mode := range []string{"cursor", "codex", "all", "skills", "claude-code", "antigravity"} {
+	for _, mode := range []string{"cursor", "codex", "all", "skills", "claude-code"} {
 		home := g.newHome()
 		proj := filepath.Join(g.dir, "retired-"+mode)
 		g.runSetup(fixture, home, mode, proj)
