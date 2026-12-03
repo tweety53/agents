@@ -135,9 +135,12 @@ last line decides:
 - **`PLAN-CHECK-NOT-RUN`** — say so on `**Plan check:**`, never as clean.
 
 If `tasks.md` or `design.md` changed after the check (including confidence auto-raising), re-run
-`plan-check` once before recording the decision (report its score and findings on `**Confidence:**`
-and `**Plan check:**`, do not triage again). An operator's plan change goes to `## Answers` for a
-fresh final planner, one re-check, and the handoff again.
+`plan-check`. A re-check that carries a `[blocker]` or `[finding]`, or a gap with `closes with: plan`,
+gets another triage as above and another re-check, up to **3 triage rounds** in all; advisories and
+low confidence alone start no further round. Record the decision from the last check, and report its
+score and findings on `**Confidence:**` and `**Plan check:**` (what the third round leaves is
+reported, not triaged). An operator's plan change goes to `## Answers` for a fresh final planner, one
+re-check, and the handoff again.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.superpowers/sdd/decision.json
@@ -156,7 +159,7 @@ End the run here so `/flow <name>` implements on a fresh context (omit condition
 **Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
 **Confidence:** <n>%[ → <n>%]
 **Design:** <absolute path of design.md>
-**Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>[ · re-run: <clean | <n> findings | not run>]
+**Plan check:** <absolute path of the first report — clean | <n> fixed, <n> accepted | not run>[ · <rounds> rounds, last: <clean | <n> findings | not run>]
 **Jira:** <skip reason, or line appended to description>
 
 Next:
