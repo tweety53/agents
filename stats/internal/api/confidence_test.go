@@ -3,10 +3,10 @@ package api_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -16,27 +16,29 @@ func (f *fakeStore) ConfidenceTags(context.Context) ([]records.ConfidenceTag, er
 	return []records.ConfidenceTag{{Tag: "missing-fixture", Count: len(f.confidence)}}, nil
 }
 
-func (f *fakeStore) ConfidenceEstimatesPage(_ context.Context, status string, limit, offset int) (store.ConfidencePage, error) {
-	if status != "to-review" && status != "approved" && status != "declined" {
-		return store.ConfidencePage{}, fmt.Errorf("%w: status", store.ErrConfidenceEstimateInvalid)
-	}
-	p := store.ConfidencePage{}
-	out := []records.ConfidenceEstimate{}
+// ConfidenceSummary answers f.confidence whole -- the plan-only filter is the store's, tested there --
+// with the to-review rows queued and the rest decided; a fixed week carries the average when one exists.
+func (f *fakeStore) ConfidenceSummary(context.Context) (store.ConfidenceSummary, error) {
+	s := store.ConfidenceSummary{Queue: []records.ConfidenceEstimate{}, DecidedRows: []records.ConfidenceEstimate{}}
+	sum := 0
 	for _, e := range f.confidence {
-		switch e.ReviewStatus {
-		case "to-review":
-			p.ToReview++
-		case "approved":
-			p.Approved++
-		case "declined":
-			p.Declined++
-		}
-		if e.ReviewStatus == status {
-			out = append(out, e)
+		s.Scored++
+		sum += e.Score
+		if e.ReviewStatus == "to-review" {
+			s.ToReview++
+			s.Queue = append(s.Queue, e)
+		} else {
+			s.Decided++
+			s.DecidedRows = append(s.DecidedRows, e)
 		}
 	}
-	p.Total, p.Rows = len(out), out[min(offset, len(out)):min(offset+limit, len(out))]
-	return p, nil
+	week := store.ConfidenceWeek{Week: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), Plans: s.Scored}
+	if s.Scored > 0 {
+		avg := sum / s.Scored
+		s.Average, week.Average = &avg, &avg
+	}
+	s.Weeks = []store.ConfidenceWeek{week}
+	return s, nil
 }
 
 func (f *fakeStore) ReviewConfidenceEstimate(_ context.Context, projectKey string, id int64, status, reason string) error {
@@ -49,15 +51,16 @@ func (f *fakeStore) ReviewConfidenceEstimate(_ context.Context, projectKey strin
 	return store.ErrConfidenceEstimateNotFound
 }
 
-// TestConfidenceRoutes: no route serves one change's estimates; the tags route lists the tags; the page route answers the rows of one review status
-// with the total, the paging echo and every status's count, and refuses a
-// bad limit or a missing status (400); PATCH review moves the row to another
-// status with its reason (204) and answers 404 for an unknown id.
+// TestConfidenceRoutes: no route serves one change's estimates; the tags
+// route lists the tags; the summary route answers the tiles, the weeks and
+// both lists, with a null average and empty lists when no plan was scored;
+// PATCH review moves the row from the queue to the decided list with its
+// reason (204) and answers 404 for an unknown id.
 func TestConfidenceRoutes(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()
 	ts := newTestServer(t, fs)
-	fs.confidence = []records.ConfidenceEstimate{{ID: 1, Project: "proj", Change: "kan-1", Stage: "implement", Task: "2+3", Score: 80, Gaps: []string{"g"}, Tags: []string{"missing-fixture"}, ReviewStatus: "to-review"}}
+	fs.confidence = []records.ConfidenceEstimate{{ID: 1, Project: "proj", Change: "kan-1", Stage: "plan", Score: 80, Gaps: []string{"g"}, Tags: []string{"missing-fixture"}, Disposition: "later", ReviewStatus: "to-review"}}
 
 	// The run page shows no confidence: no route serves one change's estimates.
 	if code, body := doGet(t, ts, "/api/v1/confidence/proj/kan-1"); code != http.StatusNotFound || strings.Contains(body, `"score"`) {
@@ -68,38 +71,48 @@ func TestConfidenceRoutes(t *testing.T) {
 		t.Errorf("GET tags = %d %q", code, body)
 	}
 
-	type pageDTO struct {
-		Total, ToReview, Approved, Declined, Limit, Offset int
-		Rows                                               []records.ConfidenceEstimate
-	}
-	read := func(status string) pageDTO {
+	read := func() string {
 		t.Helper()
-		code, body := doGet(t, ts, "/api/v1/stats/confidence-estimates?status="+status+"&limit=5")
-		var page pageDTO
-		if err := json.Unmarshal([]byte(body), &page); code != http.StatusOK || err != nil {
-			t.Fatalf("GET page %s = %d %q (%v)", status, code, body, err)
+		code, body := doGet(t, ts, "/api/v1/stats/confidence-summary")
+		if code != http.StatusOK {
+			t.Fatalf("GET summary = %d %q", code, body)
 		}
-		return page
+		return body
 	}
-	if page := read("to-review"); page.Total != 1 || page.ToReview != 1 || page.Approved != 0 || page.Limit != 5 || page.Offset != 0 || len(page.Rows) != 1 || page.Rows[0].Score != 80 {
-		t.Errorf("page = %+v, want the one row, total 1, limit 5 and the status counts", page)
+	fs.confidence = nil
+	if body, want := read(), `{"scored":0,"average":null,"toReview":0,"low":0,"decidedTotal":0,"weeks":[{"week":"2026-11-30","plans":0,"average":null}],"queue":[],"decided":[]}`+"\n"; body != want {
+		t.Errorf("GET summary with no plan = %s, want %s", body, want)
 	}
-	if code, body := doGet(t, ts, "/api/v1/stats/confidence-estimates?status=approved"); code != http.StatusOK || !containsRowsEmpty(body) {
-		t.Errorf("GET page for a status with no row = %d %q, want an empty rows array", code, body)
+	fs.confidence = []records.ConfidenceEstimate{{ID: 1, Project: "proj", Change: "kan-1", Stage: "plan", Score: 80, Gaps: []string{"g"}, Tags: []string{"missing-fixture"}, Disposition: "later", ReviewStatus: "to-review"}}
+	type summaryDTO struct {
+		Scored, ToReview, DecidedTotal int
+		Average                        *int
+		Weeks                          []struct {
+			Week    string
+			Plans   int
+			Average *int
+		}
+		Queue, Decided []records.ConfidenceEstimate
 	}
-	if code, _ := doGet(t, ts, "/api/v1/stats/confidence-estimates?status=to-review&limit=0"); code != http.StatusBadRequest {
-		t.Errorf("GET page limit=0 = %d, want 400", code)
+	decode := func() summaryDTO {
+		t.Helper()
+		var s summaryDTO
+		if err := json.Unmarshal([]byte(read()), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s
 	}
-	if code, _ := doGet(t, ts, "/api/v1/stats/confidence-estimates"); code != http.StatusBadRequest {
-		t.Errorf("GET page with no status = %d, want 400", code)
+	if s := decode(); s.Scored != 1 || s.Average == nil || *s.Average != 80 || s.ToReview != 1 || len(s.Queue) != 1 || s.Queue[0].Score != 80 || len(s.Decided) != 0 ||
+		len(s.Weeks) != 1 || s.Weeks[0].Week != "2026-11-30" || s.Weeks[0].Plans != 1 || s.Weeks[0].Average == nil || *s.Weeks[0].Average != 80 {
+		t.Errorf("summary = %+v, want the one plan queued, its week and its average", s)
 	}
 
 	review := ts.URL + "/api/v1/confidence/proj/estimates/"
 	if code, raw := patchJSON(t, review+"1/review", map[string]any{"status": "approved", "reason": "worth closing"}); code != http.StatusNoContent {
 		t.Fatalf("PATCH review = %d (%s), want 204", code, raw)
 	}
-	if page := read("approved"); page.Total != 1 || page.ToReview != 0 || page.Approved != 1 || len(page.Rows) != 1 || page.Rows[0].ReviewStatus != "approved" || page.Rows[0].Reason != "worth closing" {
-		t.Errorf("approved page = %+v, want the row with its reason", page)
+	if s := decode(); s.ToReview != 0 || len(s.Queue) != 0 || s.DecidedTotal != 1 || len(s.Decided) != 1 || s.Decided[0].ReviewStatus != "approved" || s.Decided[0].Reason != "worth closing" {
+		t.Errorf("summary after approving = %+v, want the row decided with its reason", s)
 	}
 	if code, _ := patchJSON(t, review+"9/review", map[string]any{"status": "approved"}); code != http.StatusNotFound {
 		t.Errorf("PATCH review of an unknown id = %d, want 404", code)
@@ -107,9 +120,4 @@ func TestConfidenceRoutes(t *testing.T) {
 	if code, _ := patchJSON(t, review+"x/review", map[string]any{"status": "approved"}); code != http.StatusBadRequest {
 		t.Errorf("PATCH review of a non-numeric id = %d, want 400", code)
 	}
-}
-
-func containsRowsEmpty(body string) bool {
-	var p struct{ Rows []json.RawMessage }
-	return json.Unmarshal([]byte(body), &p) == nil && p.Rows != nil && len(p.Rows) == 0
 }

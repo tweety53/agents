@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   SelfReviewRow,
   ConfidenceRow,
+  ConfidenceSummary,
   TrendChange,
   HealthViewSlug,
   StageLeaderboardRow,
@@ -54,7 +55,7 @@ vi.mock("../api", async (importOriginal) => {
     postRolesEdit: postRolesEditMock,
     reviewSelfReviewFinding: reviewMock,
     fetchSelfReviewPage: pageMock,
-    fetchConfidencePage: confidenceMock,
+    fetchConfidenceSummary: confidenceMock,
     reviewConfidenceEstimate: confidenceReviewMock,
     getQuotaReadings: quotaGetMock,
     putQuotaReading: quotaPutMock,
@@ -1116,17 +1117,94 @@ describe("views render their fixture response's actual values", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 
-  it("confidence: lists the estimates to review, 25 a page, and approves, declines and moves one back", async () => {
-    const rows: ConfidenceRow[] = [
-      { id: 2, project: "agents", change: "kan-9", stage: "implement", task: "2+3", score: 85, gaps: ["the fixture is missing", "task 3 states no order"], tags: ["missing-fixture"], recordedAt: "2026-11-20T10:00:00Z", reviewStatus: "to-review" },
-      { id: 1, project: "agents", change: "kan-9", stage: "plan", score: 70, gaps: ["closes with: operator — column order"], tags: ["open-decision"], disposition: "later", recordedAt: "2026-11-19T10:00:00Z", reviewStatus: "to-review" },
-      ...Array.from({ length: 28 }, (_, i) => ({ id: 10 + i, project: "agents", change: `kan-${100 + i}`, stage: "implement" as const, task: "1", score: 80, gaps: ["g"], tags: ["missing-fixture"], recordedAt: "2026-11-01T10:00:00Z", reviewStatus: "to-review" as const })),
-    ];
-    confidenceMock.mockImplementation(async (q: { status: string; limit: number; offset: number }) => {
-      const count = (s: string) => rows.filter((r) => r.reviewStatus === s).length;
-      const list = rows.filter((r) => r.reviewStatus === q.status);
-      return { total: list.length, toReview: count("to-review"), approved: count("approved"), declined: count("declined"), limit: q.limit, offset: q.offset, rows: list.slice(q.offset, q.offset + q.limit) };
-    });
+  // A Confidence summary: plan rows unless a row says otherwise, twelve weeks, the last one with plans.
+  const plan = (id: number, change: string, score: number, more: Partial<ConfidenceRow> = {}): ConfidenceRow => ({
+    id,
+    project: "agents",
+    change,
+    stage: "plan",
+    score,
+    gaps: [`gap of ${change}`],
+    tags: ["open-decision"],
+    disposition: "later",
+    recordedAt: "2026-11-20T10:00:00Z",
+    reviewStatus: "to-review",
+    ...more,
+  });
+  const summaryOf = (queue: ConfidenceRow[], decided: ConfidenceRow[] = [], more: Partial<ConfidenceSummary> = {}): ConfidenceSummary => ({
+    scored: 41,
+    average: 82,
+    toReview: queue.length,
+    low: 3,
+    decidedTotal: decided.length,
+    weeks: Array.from({ length: 12 }, (_, i) => ({ week: `2026-09-${String(i + 1).padStart(2, "0")}`, plans: i === 11 ? 4 : 0, average: i === 11 ? 64 : null })),
+    queue,
+    decided,
+    ...more,
+  });
+
+  it("confidence: renders the tiles, queues only the plans to review, lowest first, and never an implement row", async () => {
+    confidenceMock.mockResolvedValue(
+      summaryOf(
+        [
+          plan(3, "kan-1095", 64, { gaps: ["**F9** [finding] tasks.md:41 — closes with: plan — Task 4 relies on a flag no task checks", "the order is unstated"], tags: ["missing-fixture", "open-decision"] }),
+          plan(4, "kan-1101", 88, { disposition: "raised" }),
+          plan(5, "kan-900", 40, { stage: "implement", task: "2+3", disposition: undefined }),
+        ],
+        [plan(1, "kan-1000", 75, { reviewStatus: "declined", reason: "not a real gap" })],
+      ),
+    );
+    const user = userEvent.setup();
+    render(<Confidence />);
+
+    const tile = async (label: string) => within(await screen.findByLabelText(label)).getByText(/./, { selector: ".lb-val" });
+    expect(await tile("Plans scored")).toHaveTextContent("41");
+    expect(await tile("Average score")).toHaveTextContent("82%");
+    expect(await tile("To review")).toHaveTextContent("3");
+    expect(await tile("Low (<70%)")).toHaveTextContent("3");
+
+    const queue = screen.getAllByTestId("queue-row");
+    expect(queue.map((r) => r.querySelector(".cf-change")!.textContent)).toEqual(["kan-1095", "kan-1101"]);
+    expect(screen.queryByText("kan-900")).not.toBeInTheDocument();
+    expect(screen.queryByText("kan-1000")).not.toBeInTheDocument();
+    // One line: the top gap, markers dropped, and the disposition; the rest behind "more".
+    expect(within(queue[0]).getByText("64%")).toBeInTheDocument();
+    expect(within(queue[0]).getByText("F9 [finding] tasks.md:41 — closes with: plan — Task 4 relies on a flag no task checks")).toBeInTheDocument();
+    expect(within(queue[0]).getByText("later")).toBeInTheDocument();
+    expect(within(queue[1]).getByText("raised")).toBeInTheDocument();
+    expect(screen.queryByText("the order is unstated")).not.toBeInTheDocument();
+    expect(screen.queryByText("missing-fixture")).not.toBeInTheDocument();
+    await user.click(within(queue[0]).getByRole("button", { name: "more" }));
+    expect(within(queue[0]).getByText("the order is unstated")).toBeInTheDocument();
+    expect(within(queue[0]).getByText("missing-fixture")).toBeInTheDocument();
+    expect(within(queue[0]).getByRole("button", { name: "less" })).toHaveAttribute("aria-expanded", "true");
+
+    // Decided is folded away; opened, one line each: status, change, reason.
+    const decidedToggle = screen.getByRole("button", { name: /Decided \(1\)/ });
+    expect(decidedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("decided-row")).not.toBeInTheDocument();
+    await user.click(decidedToggle);
+    const decided = screen.getByTestId("decided-row");
+    expect(decided).toHaveTextContent("declined");
+    expect(decided).toHaveTextContent("kan-1000");
+    expect(decided).toHaveTextContent("not a real gap");
+
+    // Score by week: one bar a week, the empty ones with no value.
+    const weeks = screen.getAllByTestId("week");
+    expect(weeks).toHaveLength(12);
+    expect(weeks[11]).toHaveTextContent("64%");
+    expect(weeks[11]).toHaveAttribute("title", "week of 2026-09-12: 4 plans, average 64%");
+    expect(weeks[0]).toHaveTextContent("—");
+  });
+
+  it("confidence: approves in place, declines with an optional reason, and refetches", async () => {
+    const rows = [plan(3, "kan-1095", 64), plan(4, "kan-1101", 88)];
+    confidenceMock.mockImplementation(async () =>
+      summaryOf(
+        rows.filter((r) => r.reviewStatus === "to-review"),
+        rows.filter((r) => r.reviewStatus !== "to-review"),
+      ),
+    );
     confidenceReviewMock.mockImplementation(async (_project: string, id: number, status: ConfidenceRow["reviewStatus"], reason: string) => {
       const row = rows.find((r) => r.id === id)!;
       row.reviewStatus = status;
@@ -1135,82 +1213,28 @@ describe("views render their fixture response's actual values", () => {
     const user = userEvent.setup();
     render(<Confidence />);
 
-    // To review is the list on screen; the newest estimate is open: its gaps in full, its tag.
-    expect(await screen.findByRole("heading", { name: "85% · kan-9" })).toBeInTheDocument();
-    expect(screen.getByText("the fixture is missing")).toBeInTheDocument();
-    expect(screen.getByText("task 3 states no order")).toBeInTheDocument();
-    expect(screen.queryByText(/once its tests were green|→/)).not.toBeInTheDocument();
-    expect(confidenceMock).toHaveBeenCalledWith({ status: "to-review", limit: 25, offset: 0 });
-    expect(screen.getByText("1–25 of 30")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "To review 30" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getAllByText("missing-fixture").length).toBeGreaterThan(0);
-    // Tags are data on a row, never a filter.
-    expect(screen.queryByRole("button", { name: /^missing-fixture/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^All/ })).not.toBeInTheDocument();
+    const first = (await screen.findAllByTestId("queue-row"))[0];
+    await user.click(within(first).getByRole("button", { name: "Approve" }));
+    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 3, "approved", "");
+    await waitFor(() => expect(screen.getAllByTestId("queue-row")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: /Decided \(1\)/ })).toBeInTheDocument();
 
-    // The estimate copies whole, for an agent.
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    await user.click(screen.getByRole("button", { name: "Copy for agent" }));
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("85%"));
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("- the fixture is missing"));
-    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/Analyze only: say what can be done and where, and what generic fix would prevent this kind of gap in any future task — a fix specific to this task is useless\. Do not implement anything until I have reviewed your analysis and told you to\.$/));
-
-    // Declining with a reason stores both and takes the row off the list.
-    await user.type(screen.getByLabelText("Reason"), " not a real gap ");
-    await user.click(screen.getByRole("button", { name: "Decline" }));
-    expect(confidenceReviewMock).toHaveBeenCalledWith("agents", 2, "declined", "not a real gap");
-    expect(await screen.findByRole("heading", { name: "70% · kan-9" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "To review 29" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Declined 1" })).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Approve" }));
-    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 1, "approved", "");
-    expect(await screen.findByRole("button", { name: "Approved 1" })).toBeInTheDocument();
-
-    // The Declined chip reads that list: the reason, and the way back.
-    await user.click(screen.getByRole("button", { name: "Declined 1" }));
-    expect(await screen.findByText("Reason: not a real gap")).toBeInTheDocument();
-    expect(confidenceMock).toHaveBeenLastCalledWith({ status: "declined", limit: 25, offset: 0 });
-    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Move back to review" }));
-    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 2, "to-review", "");
-    expect(await screen.findByText("Nothing here.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "To review 29" })).toBeInTheDocument();
+    const left = screen.getByTestId("queue-row");
+    expect(within(left).queryByLabelText("Reason")).not.toBeInTheDocument();
+    await user.click(within(left).getByRole("button", { name: "Decline" }));
+    await user.type(within(left).getByLabelText("Reason"), " not a real gap ");
+    await user.click(within(left).getByRole("button", { name: "Confirm decline" }));
+    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 4, "declined", "not a real gap");
+    expect(await screen.findByText("Nothing waiting for a decision.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Decided \(2\)/ })).toBeInTheDocument();
   });
 
-  it("confidence: splits the gaps into those needing a decision, those closing by a plan edit and those closing by running", async () => {
-    const gaps = [
-      "**F9** [finding] tasks.md:41 — closes with: plan — Task 4 relies on a flag no task checks",
-      "Lowered by F3 — the order is unstated",
-      "a free-text gap",
-      "**F11** [advisory] tasks.md:58 — closes with: running it — cold cache deadline — probe: make bench → under 2s; on failure: cache warm-up",
-      "**F12** [finding] tasks.md:60 — closes with: running it — probe: make x → ok; on failure: none",
-    ];
-    confidenceMock.mockResolvedValue({ total: 1, toReview: 1, approved: 0, declined: 0, limit: 25, offset: 0, rows: [{ id: 1, project: "agents", change: "kan-7", stage: "plan", score: 80, gaps, tags: ["t"], recordedAt: "2026-11-20T10:00:00Z", reviewStatus: "to-review" }] });
-    const user = userEvent.setup();
+  it("confidence: no plan scored reads as no average and nothing to decide", async () => {
+    confidenceMock.mockResolvedValue(summaryOf([], [], { scored: 0, average: null, low: 0 }));
     render(<Confidence />);
-    const decide = (await screen.findByRole("heading", { name: "Needs a decision" })).nextElementSibling as HTMLElement;
-    const editing = screen.getByRole("heading", { name: "Closes by editing the plan" }).nextElementSibling as HTMLElement;
-    const running = screen.getByRole("heading", { name: "Closes by running" }).nextElementSibling as HTMLElement;
-    expect(editing.textContent).toContain("Task 4 relies on a flag");
-    expect(decide.textContent).not.toContain("Task 4");
-    expect(decide.textContent).toContain("Lowered by F3");
-    expect(decide.textContent).toContain("a free-text gap");
-    expect(decide.textContent).not.toContain("cold cache");
-    expect(running.textContent).toContain("cold cache");
-    expect(running.textContent).toContain("F12");
-    expect(running.textContent).not.toContain("Task 4");
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    await user.click(screen.getByRole("button", { name: "Copy for agent" }));
-    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/Closes by editing the plan:\n- \*\*F9\*\*[\s\S]*Closes by running:\n- \*\*F11\*\*/));
-  });
-
-  it("confidence: no rows says so", async () => {
-    confidenceMock.mockResolvedValue({ total: 0, toReview: 0, approved: 0, declined: 0, limit: 25, offset: 0, rows: [] });
-    render(<Confidence />);
-    expect(await screen.findByText("Nothing here.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing waiting for a decision.")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Average score")).getByText("—")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Plans scored")).getByText("0")).toBeInTheDocument();
   });
 
   it("self-review: no rows says so", async () => {

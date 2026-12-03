@@ -127,8 +127,11 @@ restamp of either instant clears it for the next tick to recompute. An open row 
 
 Nothing files estimates any more: the `flow confidence` CLI and the implementer's filing step are
 removed, and the store refuses an implement-stage estimate. Estimates filed before that stay readable;
-flowd serves them on `/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's
-**Confidence** view approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
+flowd serves the tags on `/api/v1/confidence-tags` and the SPA's **Confidence** page, planning
+estimates only, on `/api/v1/stats/confidence-summary`: four tiles (plans scored, average score, to
+review, low below 70%), the plans to review lowest score first — each approved or declined in place
+(`PATCH /api/v1/confidence/{project}/estimates/{id}/review`) — the decided plans newest first, and the
+average score for each of the last 12 weeks. Older implement-stage rows stay stored and never show.
 The run page shows no confidence.
 
 ## Quota readings

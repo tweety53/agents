@@ -433,7 +433,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 		ch := &confidenceHandler{store: cst, logger: logger}
 		mux.HandleFunc("GET /api/v1/confidence-tags", ch.tags)
 		mux.HandleFunc("PATCH /api/v1/confidence/{project}/estimates/{id}/review", ch.review)
-		mux.Handle("GET /api/v1/stats/confidence-estimates", http.TimeoutHandler(http.HandlerFunc(ch.page), so.statsTimeout, statsTimeoutMessage))
+		mux.Handle("GET /api/v1/stats/confidence-summary", http.TimeoutHandler(http.HandlerFunc(ch.summary), so.statsTimeout, statsTimeoutMessage))
 	}
 	mux.HandleFunc("GET /api/v1/projects", ph.projects)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches", withChangeProject(cs, logger, rh.recordDispatch))

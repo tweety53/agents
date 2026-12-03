@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
 )
@@ -136,54 +137,112 @@ func (s *Store) ReviewConfidenceEstimate(ctx context.Context, projectKey string,
 	return nil
 }
 
-// ConfidencePage is one page of the Confidence dashboard (estimates below 100%): the rows carrying
-// the chosen review status, how many rows that list holds in all, and the
-// count of every status (for the status chips).
-type ConfidencePage struct {
-	Rows                         []records.ConfidenceEstimate
-	Total                        int
-	ToReview, Approved, Declined int
+// The Confidence page's bounds: the decision queue's and the decided list's
+// row caps, the trend's weeks, and the score a "low" plan sits below.
+const (
+	ConfidenceQueueMax   = 100
+	ConfidenceDecidedMax = 50
+	ConfidenceWeeks      = 12
+	ConfidenceLow        = 70
+)
+
+// planOnly keeps the Confidence page to planning estimates: an implement
+// row, only ever an older one, reaches no count, list or week.
+const planOnly = `stage = 'plan'`
+
+// ConfidenceWeek is one week of the Confidence page's trend, Monday-start in
+// UTC: how many plans were scored that week and their average score, nil
+// when none was.
+type ConfidenceWeek struct {
+	Week    time.Time
+	Plans   int
+	Average *int
 }
 
-// lowEnough is which estimates reach To review: one with a gap left, every plan estimate below 100%, an older
-// implement one only below 90%. The rest stay stored and kept under Approved and Declined as before.
-const lowEnough = `(cardinality(gaps) > 0 AND (stage = 'plan' OR score < 90))`
+// ConfidenceSummary is the Confidence page, planning estimates only: every
+// plan scored (100% ones too) and their average score, nil when none is;
+// ToReview, the plans with a gap still to review; Low, the plans scored
+// below ConfidenceLow; Decided, the plans approved or declined. Weeks is the
+// last ConfidenceWeeks weeks, oldest first, every week present. Queue is
+// the to-review plans, lowest score first, at most ConfidenceQueueMax;
+// DecidedRows the decided plans, newest first, at most ConfidenceDecidedMax.
+type ConfidenceSummary struct {
+	Scored, ToReview, Low, Decided int
+	Average                        *int
+	Weeks                          []ConfidenceWeek
+	Queue, DecidedRows             []records.ConfidenceEstimate
+}
 
-// ConfidenceEstimatesPage reads one page of the estimates across all
-// projects carrying the review status, newest first. Only limit rows are read.
-func (s *Store) ConfidenceEstimatesPage(ctx context.Context, status string, limit, offset int) (ConfidencePage, error) {
-	var out ConfidencePage
-	if err := validConfidenceReviewStatus(status); err != nil {
+// toReview is which plan estimates wait for a decision: those with a gap
+// left. A 100% estimate, or one whose every gap the gap judge dropped, has
+// nothing to decide.
+const toReview = `review_status = 'to-review' AND cardinality(gaps) > 0`
+
+// ConfidenceSummary reads the Confidence page across all projects.
+func (s *Store) ConfidenceSummary(ctx context.Context) (ConfidenceSummary, error) {
+	var out ConfidenceSummary
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*), round(avg(score))::int,
+		  count(*) FILTER (WHERE `+toReview+`),
+		  count(*) FILTER (WHERE score < $1),
+		  count(*) FILTER (WHERE review_status <> 'to-review')
+		FROM confidence_estimates WHERE `+planOnly+`
+	`, ConfidenceLow).Scan(&out.Scored, &out.Average, &out.ToReview, &out.Low, &out.Decided); err != nil {
+		return out, fmt.Errorf("store: confidence summary: %w", err)
+	}
+
+	weeks, err := s.pool.Query(ctx, `
+		WITH w AS (
+		  SELECT generate_series(date_trunc('week', now() AT TIME ZONE 'UTC') - ($1::int - 1) * interval '1 week',
+		                         date_trunc('week', now() AT TIME ZONE 'UTC'), interval '1 week') AS week
+		)
+		SELECT w.week, count(e.id), round(avg(e.score))::int
+		FROM w LEFT JOIN confidence_estimates e
+		  ON `+planOnly+` AND date_trunc('week', e.recorded_at AT TIME ZONE 'UTC') = w.week
+		GROUP BY w.week ORDER BY w.week
+	`, ConfidenceWeeks)
+	if err != nil {
+		return out, fmt.Errorf("store: confidence weeks: %w", err)
+	}
+	defer weeks.Close()
+	for weeks.Next() {
+		var w ConfidenceWeek
+		if err := weeks.Scan(&w.Week, &w.Plans, &w.Average); err != nil {
+			return out, fmt.Errorf("store: confidence weeks: scan: %w", err)
+		}
+		out.Weeks = append(out.Weeks, w)
+	}
+	if err := weeks.Err(); err != nil {
+		return out, fmt.Errorf("store: confidence weeks: %w", err)
+	}
+
+	if out.Queue, err = s.confidenceRows(ctx, toReview+` ORDER BY score, recorded_at DESC, id DESC`, ConfidenceQueueMax); err != nil {
 		return out, err
 	}
-	if err := s.pool.QueryRow(ctx, `
-		SELECT
-		  count(*) FILTER (WHERE review_status = $1 AND ($1 <> 'to-review' OR `+lowEnough+`)),
-		  count(*) FILTER (WHERE review_status = 'to-review' AND `+lowEnough+`),
-		  count(*) FILTER (WHERE review_status = 'approved'),
-		  count(*) FILTER (WHERE review_status = 'declined')
-		FROM confidence_estimates WHERE score < 100
-	`, status).Scan(&out.Total, &out.ToReview, &out.Approved, &out.Declined); err != nil {
-		return out, fmt.Errorf("store: count confidence estimates: %w", err)
-	}
+	out.DecidedRows, err = s.confidenceRows(ctx, `review_status <> 'to-review' ORDER BY recorded_at DESC, id DESC`, ConfidenceDecidedMax)
+	return out, err
+}
+
+// confidenceRows reads at most limit plan estimates matching where, which
+// carries its own ORDER BY.
+func (s *Store) confidenceRows(ctx context.Context, where string, limit int) ([]records.ConfidenceEstimate, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, project_key, change, stage, COALESCE(task, ''), score, gaps, tags, COALESCE(disposition, ''), recorded_at, review_status, COALESCE(review_reason, '')
 		FROM confidence_estimates
-		WHERE review_status = $1 AND score < 100 AND ($1 <> 'to-review' OR `+lowEnough+`)
-		ORDER BY recorded_at DESC, id DESC
-		LIMIT $2 OFFSET $3
-	`, status, limit, offset)
+		WHERE `+planOnly+` AND `+where+`
+		LIMIT $1
+	`, limit)
 	if err != nil {
-		return out, fmt.Errorf("store: confidence estimates page: %w", err)
+		return nil, fmt.Errorf("store: confidence rows: %w", err)
 	}
 	defer rows.Close()
-	out.Rows = []records.ConfidenceEstimate{}
+	out := []records.ConfidenceEstimate{}
 	for rows.Next() {
 		var e records.ConfidenceEstimate
 		if err := rows.Scan(&e.ID, &e.Project, &e.Change, &e.Stage, &e.Task, &e.Score, &e.Gaps, &e.Tags, &e.Disposition, &e.RecordedAt, &e.ReviewStatus, &e.Reason); err != nil {
-			return out, fmt.Errorf("store: confidence estimates page: scan: %w", err)
+			return nil, fmt.Errorf("store: confidence rows: scan: %w", err)
 		}
-		out.Rows = append(out.Rows, e)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

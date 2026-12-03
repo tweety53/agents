@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -16,7 +17,7 @@ import (
 // which *store.Store does.
 type confidenceStore interface {
 	ConfidenceTags(ctx context.Context) ([]records.ConfidenceTag, error)
-	ConfidenceEstimatesPage(ctx context.Context, status string, limit, offset int) (store.ConfidencePage, error)
+	ConfidenceSummary(ctx context.Context) (store.ConfidenceSummary, error)
 	ReviewConfidenceEstimate(ctx context.Context, projectKey string, id int64, status, reason string) error
 }
 
@@ -65,38 +66,41 @@ func (h *confidenceHandler) review(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type confidencePageDTO struct {
-	Total    int                          `json:"total"`
-	ToReview int                          `json:"toReview"`
-	Approved int                          `json:"approved"`
-	Declined int                          `json:"declined"`
-	Limit    int                          `json:"limit"`
-	Offset   int                          `json:"offset"`
-	Rows     []records.ConfidenceEstimate `json:"rows"`
+type confidenceWeekDTO struct {
+	Week    string `json:"week"`
+	Plans   int    `json:"plans"`
+	Average *int   `json:"average"`
 }
 
-// page serves GET /api/v1/stats/confidence-estimates?status[&limit][&offset]:
-// one page of the dashboard's list -- the estimates carrying the review
-// status, newest first -- with the list's total and every status's count for
-// the status chips. A status outside the three is 400.
-func (h *confidenceHandler) page(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	limit, offset := 25, 0
-	for name, dst := range map[string]*int{"limit": &limit, "offset": &offset} {
-		if raw := values.Get(name); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 || (name == "limit" && (n == 0 || n > selfReviewPageMax)) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("%s must be a whole number (limit 1-%d, offset 0 or more), got %q", name, selfReviewPageMax, raw))
-				return
-			}
-			*dst = n
-		}
-	}
-	p, err := h.store.ConfidenceEstimatesPage(r.Context(), values.Get("status"), limit, offset)
+type confidenceSummaryDTO struct {
+	Scored       int                          `json:"scored"`
+	Average      *int                         `json:"average"`
+	ToReview     int                          `json:"toReview"`
+	Low          int                          `json:"low"`
+	DecidedTotal int                          `json:"decidedTotal"`
+	Weeks        []confidenceWeekDTO          `json:"weeks"`
+	Queue        []records.ConfidenceEstimate `json:"queue"`
+	Decided      []records.ConfidenceEstimate `json:"decided"`
+}
+
+// summary serves GET /api/v1/stats/confidence-summary: the Confidence page,
+// planning estimates only -- the tiles (plans scored, their average, how
+// many wait for a decision, how many are low), the score by week, the
+// decision queue lowest score first and the decided plans newest first.
+// The average, overall or of a week, is null when no plan was scored.
+func (h *confidenceHandler) summary(w http.ResponseWriter, r *http.Request) {
+	s, err := h.store.ConfidenceSummary(r.Context())
 	if err != nil {
-		status, msg := mapStoreError(h.logger, "confidence estimates page", err)
+		status, msg := mapStoreError(h.logger, "confidence summary", err)
 		writeError(w, status, msg)
 		return
 	}
-	writeJSON(w, http.StatusOK, confidencePageDTO{Total: p.Total, ToReview: p.ToReview, Approved: p.Approved, Declined: p.Declined, Limit: limit, Offset: offset, Rows: p.Rows})
+	weeks := make([]confidenceWeekDTO, 0, len(s.Weeks))
+	for _, wk := range s.Weeks {
+		weeks = append(weeks, confidenceWeekDTO{Week: wk.Week.Format(time.DateOnly), Plans: wk.Plans, Average: wk.Average})
+	}
+	writeJSON(w, http.StatusOK, confidenceSummaryDTO{
+		Scored: s.Scored, Average: s.Average, ToReview: s.ToReview, Low: s.Low, DecidedTotal: s.Decided,
+		Weeks: weeks, Queue: s.Queue, Decided: s.DecidedRows,
+	})
 }

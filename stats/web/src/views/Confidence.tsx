@@ -1,192 +1,236 @@
-// Confidence -- every confidence estimate below 100% an agent filed (KAN-1130): how confident it
-// was that the plan is executed as written, and what would move it to 100%. Self-review's layout
-// as is: its To review / Approved / Declined chips, the list paged 25 rows at a time, and the
-// selected estimate's gaps in full beside it, approved or declined here with an optional reason.
+// Confidence -- the plan check's confidence that each plan runs as written (KAN-1130), as a
+// summary to decide from at a glance: four tiles (plans scored, their average, how many wait for a
+// decision, how many are low), the decision queue -- the plans to review, lowest score first, one
+// line each with the top gap, approved or declined in place -- the decided plans folded away, and
+// the average score by week. Planning estimates only: an implement row never shows. One endpoint;
+// a decision refetches it.
 import { useEffect, useState } from "react";
-import { Chip, ChipGroup } from "../components/Chip";
-import { ViewFrame } from "../components/ViewFrame";
-import { fetchConfidencePage, reviewConfidenceEstimate, type ConfidencePage, type ConfidenceRow, type ConfidenceStatus } from "../api";
+import { fetchConfidenceSummary, reviewConfidenceEstimate, type ConfidenceRow, type ConfidenceSummary, type ConfidenceStatus } from "../api";
 
-const SHOWS: { key: ConfidenceStatus; label: string }[] = [
-  { key: "to-review", label: "To review" },
-  { key: "approved", label: "Approved" },
-  { key: "declined", label: "Declined" },
-];
-const PAGE = 25;
+const LOW = 70;
 
-const title = (r: ConfidenceRow) => `${r.score}% · ${r.change}`;
+/** A gap as a human reads it: the plan check's bold markers dropped. */
+const plain = (g: string) => g.replace(/\*\*/g, "");
 
-const runs = (g: string) => /\[advisory\]|closes with: running it/.test(g);
-const edits = (g: string) => !runs(g) && /closes with: plan/.test(g);
-/** A plan-check gap line closes by running (advisory, or a running-it finding), by an edit to the plan, or needs a decision. */
-const split = (gaps: string[]) => ({
-  decide: gaps.filter((g) => !runs(g) && !edits(g)),
-  edit: gaps.filter(edits),
-  run: gaps.filter(runs),
-});
-const groups = (gaps: string[]) => {
-  const { decide, edit, run } = split(gaps);
-  return [
-    ["Needs a decision", decide],
-    ["Closes by editing the plan", edit],
-    ["Closes by running", run],
-  ].filter(([, l]) => l.length) as [string, string[]][];
+const DISPOSITION: Record<string, string> = {
+  raised: "the gaps were closed in the plan",
+  later: "the gaps were left for later",
 };
 
-/** The estimate, whole, for pasting to an agent: nothing here is readable by a store verb, so the text carries it. */
-const agentText = (r: ConfidenceRow) =>
-  `Confidence estimate ${r.project}/${r.change} (${r.stage}${r.task ? ` task ${r.task}` : ""}): ${r.score}%.\nWhat would move it to 100%:\n${groups(r.gaps).map(([h, l]) => `${h}:\n${l.map((g) => `- ${g}`).join("\n")}`).join("\n")}\nTags: ${r.tags.join(", ")}\n\nAnalyze only: say what can be done and where, and what generic fix would prevent this kind of gap in any future task — a fix specific to this task is useless. Do not implement anything until I have reviewed your analysis and told you to.`;
-
-function Meta({ row }: { row: ConfidenceRow }) {
+function Bar({ score }: { score: number }) {
   return (
-    <span className="sr-meta">
-      {row.tags.map((t) => (
-        <code key={t} className="sr-theme">
-          {t}
-        </code>
-      ))}
-      <span className="sr-pill">{row.stage}</span>
-      {row.disposition && <span className="sr-pill">{row.disposition}</span>}
-      <span className="lb-muted">
-        {row.task ? `task ${row.task} · ` : ""}
-        {row.recordedAt.slice(0, 10)}
+    <span className="cf-score">
+      <span className="cf-bar" aria-hidden="true">
+        <span className={score < LOW ? "low" : undefined} style={{ width: `${score}%` }} />
       </span>
+      <span className="lb-num">{score}%</span>
     </span>
   );
 }
 
-export function Confidence() {
-  const [show, setShow] = useState<ConfidenceStatus>("to-review");
-  const [offset, setOffset] = useState(0);
-  const [selId, setSelId] = useState<number | null>(null);
+function Tile({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="lb-tile static" aria-label={label}>
+      <span className="lb-lbl">{label}</span>
+      <span className={tone ? `lb-val ${tone}` : "lb-val"}>{value}</span>
+    </div>
+  );
+}
+
+function QueueRow({ row, onDecide }: { row: ConfidenceRow; onDecide: (to: ConfidenceStatus, reason: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
-  const [reload, setReload] = useState(0);
-  const [page, setPage] = useState<ConfidencePage | null>(null);
+  const top = row.gaps[0] ? plain(row.gaps[0]) : "";
+  return (
+    <li className="cf-row" data-testid="queue-row">
+      <div className="cf-line">
+        <span className="cf-change" title={`${row.project}/${row.change}`}>
+          {row.change}
+        </span>
+        <Bar score={row.score} />
+        <span className="cf-gap" title={top}>
+          {top}
+        </span>
+        <button type="button" className="cf-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "less" : "more"}
+        </button>
+        {row.disposition && (
+          <span className="sr-pill" title={DISPOSITION[row.disposition]}>
+            {row.disposition}
+          </span>
+        )}
+        <button type="button" className="sr-approve cf-btn" onClick={() => onDecide("approved", "")}>
+          Approve
+        </button>
+        <button type="button" className="sr-decline cf-btn" aria-pressed={declining} onClick={() => setDeclining(!declining)}>
+          Decline
+        </button>
+      </div>
+      {declining && (
+        <form
+          className="cf-decline"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onDecide("declined", reason.trim());
+          }}
+        >
+          <input aria-label="Reason" placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+          <button type="submit" className="sr-decline cf-btn">
+            Confirm decline
+          </button>
+        </form>
+      )}
+      {open && (
+        <div className="cf-detail">
+          <ul className="sr-list">
+            {row.gaps.map((g, i) => (
+              <li key={i}>{plain(g)}</li>
+            ))}
+          </ul>
+          <span className="sr-meta">
+            {row.tags.map((t) => (
+              <code key={t} className="sr-theme">
+                {t}
+              </code>
+            ))}
+            <span className="lb-muted">{row.recordedAt.slice(0, 10)}</span>
+          </span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Weeks({ weeks }: { weeks: ConfidenceSummary["weeks"] }) {
+  return (
+    <div className="cf-weeks" role="img" aria-label="Average plan score by week">
+      {weeks.map((w) => (
+        <div key={w.week} className="cf-week" data-testid="week" title={w.average === null ? `week of ${w.week}: no plan scored` : `week of ${w.week}: ${w.plans} ${w.plans === 1 ? "plan" : "plans"}, average ${w.average}%`}>
+          <span className="cf-week-v lb-num">{w.average === null ? "—" : `${w.average}%`}</span>
+          <span className="cf-week-track">
+            {w.average !== null && <span className={w.average < LOW ? "low" : undefined} style={{ height: `${w.average}%` }} />}
+          </span>
+          <span className="cf-week-l lb-muted">{w.week.slice(5)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Confidence() {
+  const [data, setData] = useState<ConfidenceSummary | null>(null);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState("");
+  const [reload, setReload] = useState(0);
+  const [showDecided, setShowDecided] = useState(false);
 
-  // The list on screen, one page; a decision made here refetches it.
+  // The page on screen; a decision made here refetches it.
   useEffect(() => {
     let live = true;
-    setError("");
-    fetchConfidencePage({ status: show, limit: PAGE, offset }).then(
-      (p) => {
+    fetchConfidenceSummary().then(
+      (d) => {
         if (!live) return;
-        if (p.rows.length === 0 && offset > 0) setOffset(Math.max(0, offset - PAGE));
-        else setPage(p);
+        setError("");
+        setData(d);
       },
       (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       live = false;
     };
-  }, [show, offset, reload]);
+  }, [reload]);
 
-  const rows = page?.rows ?? [];
-  const sel = rows.find((r) => r.id === selId) ?? rows[0];
-  const last = page ? Math.min(page.offset + rows.length, page.total) : 0;
-  const counts: Record<ConfidenceStatus, number> = { "to-review": page?.toReview ?? 0, approved: page?.approved ?? 0, declined: page?.declined ?? 0 };
-
-  const decide = (row: ConfidenceRow, to: ConfidenceStatus) =>
-    reviewConfidenceEstimate(row.project, row.id, to, to === "to-review" ? "" : reason.trim()).then(
+  const decide = (row: ConfidenceRow, to: ConfidenceStatus, reason: string) =>
+    reviewConfidenceEstimate(row.project, row.id, to, reason).then(
       () => {
         setFailed("");
-        setReason("");
-        setSelId(null);
         setReload((n) => n + 1);
       },
       (err: unknown) => setFailed(err instanceof Error ? err.message : String(err)),
     );
 
+  const queue = (data?.queue ?? []).filter((r) => r.stage === "plan");
+  const decided = (data?.decided ?? []).filter((r) => r.stage === "plan");
+
   return (
-    <ViewFrame title="Confidence" description="Every estimate below 100% an agent gave of executing the plan as written, and what it said would raise it, for you to approve or decline.">
-      <div className="lb-fbar">
-        <ChipGroup name="Show">
-          {SHOWS.map(({ key, label }) => (
-            <Chip
-              key={key}
-              on={show === key}
-              onClick={() => {
-                setShow(key);
-                setOffset(0);
-                setSelId(null);
-                setPage(null);
-              }}
-            >
-              {label} {counts[key]}
-            </Chip>
-          ))}
-        </ChipGroup>
+    <section aria-label="Confidence" className="dashboard lb">
+      <div>
+        <h2>Confidence</h2>
+        <p className="lb-sub">How sure the plan check was that each plan runs as written, and the plans waiting for your decision.</p>
       </div>
-      <section className="lb-panel" aria-label={SHOWS.find((s) => s.key === show)!.label}>
-        <div className="lb-panel-b">
-          {error && <p className="sr-err">{error}</p>}
-          {failed && <p className="sr-err">Could not save: {failed}</p>}
-          {!page && !error && <p className="lb-muted">Loading…</p>}
-          {page && rows.length === 0 && <p className="lb-muted">Nothing here.</p>}
-          {page && sel && (
-            <div className="sr-split">
-              <div className="sr-listcol">
-                {rows.map((r) => (
-                  <button key={r.id} className={`sr-item${r.id === sel.id ? " on" : ""}`} data-testid="estimate" onClick={() => setSelId(r.id)}>
-                    <strong>{title(r)}</strong>
-                    <Meta row={r} />
-                  </button>
-                ))}
-                {page.total > page.limit && (
-                  <div className="sr-pager">
-                    <button type="button" disabled={page.offset === 0} onClick={() => setOffset(Math.max(0, page.offset - page.limit))}>
-                      Previous
-                    </button>
-                    <span className="lb-muted">
-                      {page.offset + 1}–{last} of {page.total}
-                    </span>
-                    <button type="button" disabled={last >= page.total} onClick={() => setOffset(page.offset + page.limit)}>
-                      Next
-                    </button>
-                  </div>
-                )}
-              </div>
-              <article className="sr-pane" aria-label="Estimate">
-                <h3>{title(sel)}</h3>
-                <Meta row={sel} />
-                <div className="sr-meta sr-id">
-                  <button type="button" onClick={() => void navigator.clipboard.writeText(agentText(sel))}>
-                    Copy for agent
-                  </button>
-                </div>
-                <h4 className="sr-h">What would move it to 100%</h4>
-                {groups(sel.gaps).map(([h, l]) => (
-                  <section key={h}>
-                    <h5 className="sr-h">{h}</h5>
-                    <ul className="sr-list">
-                      {l.map((g, i) => (
-                        <li key={i}>{g}</li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
-                {show === "to-review" ? (
-                  <footer className="sr-actions">
-                    <button type="button" className="sr-approve" onClick={() => void decide(sel, "approved")}>
-                      Approve
-                    </button>
-                    <button type="button" className="sr-decline" onClick={() => void decide(sel, "declined")}>
-                      Decline
-                    </button>
-                    <input aria-label="Reason" placeholder="Reason (optional, stored with the decision)" value={reason} onChange={(e) => setReason(e.target.value)} />
-                  </footer>
-                ) : (
-                  <footer className="sr-actions">
-                    <span>{sel.reason ? `Reason: ${sel.reason}` : "No reason given."}</span>
-                    <button type="button" onClick={() => void decide(sel, "to-review")}>Move back to review</button>
-                  </footer>
-                )}
-              </article>
+      {error && <p className="sr-err">{error}</p>}
+      {failed && <p className="sr-err">Could not save: {failed}</p>}
+      {!data && !error && <p className="lb-muted">Loading…</p>}
+      {data && (
+        <>
+          <div className="lb-strip">
+            <Tile label="Plans scored" value={String(data.scored)} />
+            <Tile label="Average score" value={data.average === null ? "—" : `${data.average}%`} />
+            <Tile label="To review" value={String(data.toReview)} tone={data.toReview ? "cf-warn" : undefined} />
+            <Tile label={`Low (<${LOW}%)`} value={String(data.low)} tone={data.low ? "cf-bad" : undefined} />
+          </div>
+
+          <section className="lb-panel" aria-label="Needs your decision">
+            <div className="lb-panel-h">
+              <span>Needs your decision ({data.toReview})</span>
+              <span className="lb-panel-note">
+                {data.toReview > queue.length ? `lowest ${queue.length} of ${data.toReview}, ` : ""}lowest score first
+              </span>
             </div>
-          )}
-        </div>
-      </section>
-    </ViewFrame>
+            {queue.length === 0 ? (
+              <div className="sl-empty">Nothing waiting for a decision.</div>
+            ) : (
+              <ul className="cf-list">
+                {queue.map((r) => (
+                  <QueueRow key={r.id} row={r} onDecide={(to, reason) => void decide(r, to, reason)} />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="lb-panel" aria-label="Decided">
+            <button type="button" className="lb-panel-h cf-toggle" aria-expanded={showDecided} onClick={() => setShowDecided(!showDecided)}>
+              <span>
+                {showDecided ? "▾" : "▸"} Decided ({data.decidedTotal})
+              </span>
+              <span className="lb-panel-note">{data.decidedTotal > decided.length ? `newest ${decided.length} of ${data.decidedTotal}` : "newest first"}</span>
+            </button>
+            {showDecided &&
+              (decided.length === 0 ? (
+                <div className="sl-empty">Nothing decided yet.</div>
+              ) : (
+                <ul className="cf-list">
+                  {decided.map((r) => (
+                    <li key={r.id} className="cf-row" data-testid="decided-row">
+                      <div className="cf-line">
+                        <span className={`lb-pill cf-${r.reviewStatus}`}>{r.reviewStatus}</span>
+                        <span className="cf-change" title={`${r.project}/${r.change}`}>
+                          {r.change}
+                        </span>
+                        <Bar score={r.score} />
+                        <span className={r.reason ? "cf-gap" : "cf-gap lb-muted"} title={r.reason}>
+                          {r.reason || "no reason given"}
+                        </span>
+                        <span className="lb-muted lb-num">{r.recordedAt.slice(0, 10)}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+          </section>
+
+          <section className="lb-panel" aria-label="Score by week">
+            <div className="lb-panel-h">
+              <span>Score by week</span>
+              <span className="lb-panel-note">average plan score, last {data.weeks.length} weeks</span>
+            </div>
+            <div className="lb-panel-b">
+              <Weeks weeks={data.weeks} />
+            </div>
+          </section>
+        </>
+      )}
+    </section>
   );
 }

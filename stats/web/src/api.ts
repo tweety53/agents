@@ -1051,11 +1051,12 @@ export function fetchSelfReviewPage(
   return getJSON<SelfReviewPage>(`/api/v1/stats/self-review-findings?${q}`, init);
 }
 
-/** One confidence estimate below 100% (records.ConfidenceEstimate). */
+/** One plan's confidence estimate (records.ConfidenceEstimate). */
 export interface ConfidenceRow {
   id: number;
   project: string;
   change: string;
+  /** The summary serves plan rows only; the view drops any other it is handed. */
   stage: "plan" | "implement";
   task?: string;
   score: number;
@@ -1070,21 +1071,32 @@ export interface ConfidenceRow {
 
 export type ConfidenceStatus = "to-review" | "approved" | "declined";
 
-/** One page of the Confidence dashboard's list, with the list's total and every review status's row count. */
-export interface ConfidencePage {
-  total: number;
-  toReview: number;
-  approved: number;
-  declined: number;
-  limit: number;
-  offset: number;
-  rows: ConfidenceRow[];
+/** One week of the score trend, Monday-start in UTC: plans scored and their average, null when none was. */
+export interface ConfidenceWeek {
+  week: string;
+  plans: number;
+  average: number | null;
 }
 
-/** GET /api/v1/stats/confidence-estimates -- one page only, of the estimates carrying `status`. */
-export function fetchConfidencePage(p: { status: ConfidenceStatus; limit: number; offset: number }, init?: RequestInit): Promise<ConfidencePage> {
-  const q = new URLSearchParams({ status: p.status, limit: String(p.limit), offset: String(p.offset) });
-  return getJSON<ConfidencePage>(`/api/v1/stats/confidence-estimates?${q}`, init);
+/** The Confidence page, planning estimates only: the tiles, the score by week, the decision queue and the decided plans. */
+export interface ConfidenceSummary {
+  scored: number;
+  /** Null when no plan was scored. */
+  average: number | null;
+  toReview: number;
+  low: number;
+  decidedTotal: number;
+  /** The last 12 weeks, oldest first. */
+  weeks: ConfidenceWeek[];
+  /** The plans to review, lowest score first, at most 100. */
+  queue: ConfidenceRow[];
+  /** The plans approved or declined, newest first, at most 50. */
+  decided: ConfidenceRow[];
+}
+
+/** GET /api/v1/stats/confidence-summary -- the Confidence page, planning estimates only. */
+export function fetchConfidenceSummary(init?: RequestInit): Promise<ConfidenceSummary> {
+  return getJSON<ConfidenceSummary>("/api/v1/stats/confidence-summary", init);
 }
 
 /** PATCH /api/v1/confidence/{project}/estimates/{id}/review -- approve or decline an estimate, or move it back. */
