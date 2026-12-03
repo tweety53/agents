@@ -126,7 +126,8 @@ SendMessage: `"land: run steps 5–7 of skills/flow-interactive/SKILL.md"` with 
 **4. Verify.** `flow-guard run-verify-list <wt-n> lint`, scoped `## test` commands plus smoke, and
 on a `ui paths` diff `flow-guard run-verify-list <wt-n> visual` (`skills/flow/visual-verify.md`).
 Fix failures and re-run; never land red. Bracket with `flow stage begin|end -command '/flow-interactive'
--stage flow.verify -request <n> <name>`.
+-stage flow.verify -request <n> <name>`; `end` always takes `-outcome completed|failed`, and both
+marks must show in flowd before `ready:` (the request cannot end without them).
 
 **4b. Review.** As `skills/flow/review-panel.md`, except `review-decide` picks `primary` + ≤1 slot
 or skips, no `mutation`, and the executor fixes. `<round>` = `flow record next-round -change <name>`;
@@ -172,7 +173,9 @@ flow record request end -change <name> -n <n> -outcome answered
 flow record request end -change <name> -n <n> -outcome dropped -reason '<why>'
 ```
 
-On refusal, send refusal text to executor and re-run. Pass grant, dispatch queue head, remove
+End the request the moment its landing report arrives, before granting or dispatching anything else
+(the next land moves the lint stamp past this commit); do not wait to be asked. On refusal, send
+refusal text to executor and re-run. Pass grant, dispatch queue head, remove
 worktree (`flow-guard workspace-remove <project> <name>-r<n>`), report briefly.
 
 ## Operator-asked subagents
