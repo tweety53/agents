@@ -136,7 +136,7 @@ verdict: defect | environment
 reason: <one line>
 ```
 
-After a fix, re-run only what failed, then the list once. No panel round runs on a red branch.
+After a fix, re-run only what failed; never the whole list again. No panel round runs on a red branch.
 
 ### Push and close stage
 

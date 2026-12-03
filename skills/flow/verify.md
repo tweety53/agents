@@ -39,7 +39,7 @@ the full suite** (`flow-guard run-verify-list -full <worktree> test` under `FLOW
   nondeterminism, or pre-existing failing test enters **The fix loop**; a missing build prerequisite
   ends the turn with `## Question` and closes the row:
   `flow record dispatch end -C <canonical-worktree> -key verify[-<repo>] -outcome blocked -cause environment`.
-  After a fix, re-run only failing commands until green, then the default list once.
+  After a fix, re-run only failing commands until green; never the default list again.
 - **Stale snapshot baselines:** A stale baseline on the base is re-baselined unasked: recapture only
   the failing tests, read each PNG against its old baseline and mockup frame, stage only the named
   PNGs, commit `test(<module>): re-baseline <spec basenames>`, re-run. Code-caused or non-screenshot
