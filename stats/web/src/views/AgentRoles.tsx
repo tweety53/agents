@@ -170,10 +170,13 @@ function agentOf(r: RoleEntry): { agent: string; sep: string } | null {
 
 const MODELS = ["opus", "sonnet", "fable", "haiku"];
 const EFFORTS = ["low", "medium", "high", "xhigh"];
-// Every model x effort the role's agent can run, so a pair nobody has used yet can be ticked.
+// Antigravity CLI invoke_subagent takes a model tier only (no effort axis).
+const AGY_TIERS = ["agy/flash_lite", "agy/flash", "agy/pro", "agy/inherit"];
+// Every model x effort the role's agent can run, plus Antigravity tiers for non-headless roles.
 const optionsFor = (r: RoleEntry): string[] => {
   const a = agentOf(r);
-  return a && a.sep ? MODELS.flatMap((m) => EFFORTS.map((e) => `${m}/${a.agent}${a.sep}${e}`)) : [];
+  const claude = a && a.sep ? MODELS.flatMap((m) => EFFORTS.map((e) => `${m}/${a.agent}${a.sep}${e}`)) : [];
+  return HEADLESS.has(r.role) ? claude : [...claude, ...AGY_TIERS];
 };
 
 type Draft = { base: string[]; optin: string[] };

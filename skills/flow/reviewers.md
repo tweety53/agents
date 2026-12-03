@@ -20,18 +20,31 @@ With `WORKTREES:`, prefix each location with the repo's main-checkout basename (
 a request path, costly structural defect. **Minor** — real defect on a cold path, naming, docs. Never
 formatter nits, style preferences, or filler: zero findings is valid.
 
-**Report.** Write your own text to `REPORT FILE` before ending: `Critical: <n>`, `Important: <n>`,
-`Minor: <n>`, then one line per finding:
-
-`<file:line> | <severity> | <defect, one sentence> | <runnable reproducer, or none> | <task id, or none>`
-
+**Report.** Write your full text to `REPORT FILE` before ending, and return only the template below.
 `<file:line>` is in the worktree (never a diff line). Reproduce target-specific defects on the target
-they manifest on. Return only the count and finding lines.
+they manifest on.
 
-**Fix-round re-run** (`Role: panel-rerun`): review `DIFF:` against `FINDINGS:` and `FIX REPORT:`.
-Verify each proof against the diff (reproduce only if missing or mismatched); read every hunk for
-new defects; run only touched tests. Output `verdict: F<n> — fixed|not fixed — <path>:<line>`
-(`none` if untouched), then any new finding.
+Pass 1 output (`Role: panel-reviewer`):
+
+```text
+Critical: <n>
+Important: <n>
+Minor: <n>
+<file:line> | <severity> | <defect, one sentence> | <runnable reproducer, or none> | <task id, or none>
+report: <REPORT FILE abs path>
+```
+
+Fix-round re-run output (`Role: panel-rerun` — review `DIFF:` against `FINDINGS:` and `FIX REPORT:`,
+verify each proof against the diff, read every hunk for new defects, run only touched tests):
+
+```text
+verdict: F<n> — fixed | not fixed — <path>:<line> | none
+Critical: <n>
+Important: <n>
+Minor: <n>
+<file:line> | <severity> | <new defect, one sentence> | <runnable reproducer, or none> | <task id, or none>
+report: <REPORT FILE abs path>
+```
 
 ## Lenses
 

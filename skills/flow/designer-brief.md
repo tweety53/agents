@@ -5,9 +5,18 @@ declares `design repo` (`<clone path> <remote>`), or for **Departure sign-off**
 (`skills/flow/visual-verify.md`). Verify `git -C <clone> remote get-url origin` matches `<remote>`
 first; on mismatch, fall back to asking the operator.
 
-Dispatch one `designer` (`Role: designer`, key `designer-<k>`, pair from `flow-guard pair-judge
-designer <digest>`, baseline pointer, `## Undrawn` verbatim, `<clone> <remote>`, cited frames, and
-any operator adjustment verbatim):
+Dispatch one `designer` on `flow-guard pair-judge designer <digest>`:
+
+```text
+Role: designer
+Key: designer-<k>
+<baseline pointer>
+Mode: undrawn | departure-signoff
+Change: <name>
+Design-Repo: <clone> <remote>
+Frames: <cited frames, or none>
+Input: <## Undrawn verbatim, or departure details + operator adjustment verbatim>
+```
 
 1. Work in `<design clone>-worktrees/<change name>` on branch `<change name>` (create from default
    branch if absent, else reuse).
@@ -17,8 +26,18 @@ any operator adjustment verbatim):
    one review page named after the change, render and inspect each frame, fix check errors, and
    verify `#<frame id>` anchors.
 5. Commit, tag `<change name>-designer-<k>`, push branch and tag (`render-frames` resolves tags
-   only), and report the review page URL with `#<frame id>` anchors, frame ids/paths, any invented
-   copy, tag, and commit sha.
+   only), and return:
+
+```text
+status: DONE | BLOCKED
+verdict: drawn | accept | defect | stale   # departure-signoff uses accept|defect|stale
+review-url: <url with #<frame id> anchors>
+frames: <frame id> <path>                  # one line per frame
+invented-copy: <copy, or none>
+tag: <change name>-designer-<k>
+commit: <40-hex sha>
+reason: <one line>                         # accept/defect/stale/BLOCKED
+```
 
 Append the report to `<sdd>/planner/draft.md`'s `## Answers`; the next planner cites frames as
 `<mockups root>/<tag>/<frame id>.png`.

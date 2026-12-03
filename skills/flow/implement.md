@@ -73,8 +73,8 @@ Dispatch one implementer per group in `decision.json`'s `groups` order, one grou
 
 ```text
 Role: implementer
-<baseline pointer>
 Key: task-<ids>-implementer
+<baseline pointer>
 Read <skill-dir>/worker-brief.md in full first, and again after any compaction.
 Worktree: <abs-worktree>
 Plan: <changeRoot>/proposal.md <changeRoot>/design.md <changeRoot>/tasks.md
@@ -82,9 +82,12 @@ Tasks: <group's task ids in plan order> of <plan's task count>
 REPORT FILE: <abs-worktree>/.superpowers/sdd/implementer-report-<k>.md
 ```
 
-A fixer uses the same stub with its own `Key:` and `Role:`, adding `FIX INPUT: <report paths and
-finding refs, refusal lines or failing block>` before `REPORT FILE` (plus `LEDGER:` in `verify.md`'s
-fix loop).
+A fixer uses `Role: fixer` with its own `Key:`, adding before `REPORT FILE`:
+
+```text
+FIX INPUT: <report paths and finding refs, refusal lines, or failing block>
+LEDGER: <fix ledger lines, or none>
+```
 
 ### Group boundary
 
@@ -116,9 +119,24 @@ flow-guard run-verify-list <worktree> test
 
 Read only the `VERDICT:` block: `PASS` proceeds; `defect` goes to a fresh fixer (`Role: fixer`,
 `Key: full-suite-fix-<n>`, `--trailer "Flow-Key: full-suite-fix-<n>"`); `undecided` goes first to a
-triage agent (`Role: general`, `Key: triage-<n>`, prompt = `failing:` line + `full output:` path)
-answering `defect` or `environment`. After a fix, re-run only what failed, then the list once. No
-panel round runs on a red branch.
+triage agent:
+
+```text
+Role: general
+Key: triage-<n>
+<baseline pointer>
+Failing: <failing: line>
+Output: <full output: path>
+```
+
+Triage output:
+
+```text
+verdict: defect | environment
+reason: <one line>
+```
+
+After a fix, re-run only what failed, then the list once. No panel round runs on a red branch.
 
 ### Push and close stage
 

@@ -25,19 +25,24 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    `<excludes>` is one `':(glob,exclude)<glob>'` per line inside `flow-guard project-get <worktree> "panel diff exclude"`
    (none on exit 1); `DIFF-FAILED:` stops the run. `late-fix.diff` uses `<fix-start sha>` (no `rm`);
    `fix-round-<N>.diff` uses `<fix-base>..HEAD`.
-2. **Prompts.** Each slot's prompt:
+2. **Prompts.** Each slot's prompt (`Role: panel-reviewer` on pass 1, `Role: panel-rerun` on re-run):
 
    ```text
-   Role: panel-reviewer            (panel-rerun on a fix round)
+   Role: panel-reviewer
+   Key: panel-<round>-<id>
    <baseline pointer>
    Read <skill-dir>/reviewers.md: The contract and the <id> lens, then review.
-   SLOT: <id>    PANEL: <every id this round runs>
-   DIFF: <abs path>    RANGE: <merge-base> (pass 1) | <fix-base>..HEAD (re-run)
-   WORKTREE: <worktree> [WORKTREES: <each worktree> <its range>]
-   ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or request brief>     (primary)
-   STANDARDS: <regular files under project root from project-get standards|none> (principles)
-   COPIES: <throwaway copies>    TESTS: <plan **Tests:** and touched test files> (mutation)
-   FINDINGS: <its F<n> rows>    FIX REPORT: <panel-fix-report paths>             (re-run)
+   SLOT: <id>
+   PANEL: <every id this round runs>
+   DIFF: <abs path>
+   RANGE: <merge-base> | <fix-base>..HEAD
+   WORKTREE: <worktree>
+   ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or request brief>   # primary
+   STANDARDS: <regular files under project root from project-get standards|none>   # principles
+   COPIES: <throwaway copies>
+   TESTS: <plan **Tests:** and touched test files>                              # mutation
+   FINDINGS: <its F<n> rows>                                                    # re-run
+   FIX REPORT: <panel-fix-report paths>                                         # re-run
    REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
    ```
 

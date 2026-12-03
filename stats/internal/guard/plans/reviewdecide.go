@@ -59,11 +59,12 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, id)
 		return 2
 	}
-	if len(args) != 4 {
-		return fail("usage", "usage: flow-guard review-decide <session-worktree> <round> <request-brief> <diff>")
+	harness, pos, ok := pjResolveHarness(args, env)
+	if !ok || len(pos) != 4 {
+		return fail("usage", "usage: flow-guard review-decide [--harness claude|antigravity] <session-worktree> <round> <request-brief> <diff>")
 	}
-	wt, brief, diffFile := args[0], args[2], args[3]
-	round, err := strconv.Atoi(args[1])
+	wt, brief, diffFile := pos[0], pos[2], pos[3]
+	round, err := strconv.Atoi(pos[1])
 	if err != nil {
 		return fail("usage", "round is not a number")
 	}
@@ -78,8 +79,13 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return fail("policy-unreadable", err.Error())
 	}
 	base := dgpvBasePairs(rows)
+	var filtered []string
+	for _, c := range pjCandidatesForHarness(rows, core.BundleRole, harness) {
+		filtered = append(filtered, c.pair)
+	}
+	base[core.BundleRole] = filtered
 	if len(base[core.BundleRole]) == 0 {
-		return fail("candidates-empty", core.BundleRole+" has no base pair to pick from")
+		return fail("candidates-empty", core.BundleRole+" has no "+harness+" base pair to pick from")
 	}
 	var files []string
 	for _, m := range rdDiffFile.FindAllSubmatch(in[1], -1) {

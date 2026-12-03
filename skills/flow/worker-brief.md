@@ -37,9 +37,12 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
 
   ```text
   status: DONE | BLOCKED
-  commit: <task-id> <full sha>
-  fixed: F<n> <full sha>
+  commit: <task-id> <40-hex sha>
+  fixed: F<n> <40-hex sha>
   not-fixed: F<n> — <reason>
+  wont-fix: F<n> — <cite>
+  conflict: <row sha> <invariant>
+  regression-test: F<n> — <repo-relative path> — <test name> | none — <reason>
   question: <the question, verbatim>
   report: <this report file's absolute path>
   ```

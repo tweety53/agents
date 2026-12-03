@@ -288,6 +288,8 @@ const (
 // one new constructor, not a fork of this file.
 type Source struct {
 	Root string
+	// Match optionally filters discovered *.jsonl paths; nil matches every *.jsonl.
+	Match func(path string) bool
 	// ReadNew reads path from offset to EOF, exactly ReadNewRecords'
 	// contract (transcript.go): records and commands from the complete
 	// portion only, the new offset covering no partial trailing line.
@@ -618,7 +620,7 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 	var sets []transcriptSet
 	for _, source := range w.sources {
-		files, err := discoverTranscripts(source.Root)
+		files, err := discoverTranscripts(source.Root, source.Match)
 		if err != nil {
 			return 0, err
 		}
@@ -3045,7 +3047,7 @@ func (w *Watcher) BackfillStageGaps(ctx context.Context, sink BackfillSink) erro
 
 	var files []map[int64]json.RawMessage
 	for _, source := range w.sources {
-		paths, err := discoverTranscripts(source.Root)
+		paths, err := discoverTranscripts(source.Root, source.Match)
 		if err != nil {
 			return err
 		}
@@ -3138,7 +3140,10 @@ func (w *Watcher) warn(msg string, args ...any) {
 // subagents/*.jsonl file directly rather than assumed. A root that does
 // not exist yet is not an error: it reads as no transcripts found,
 // exactly like a machine that has not run Claude Code yet.
-func discoverTranscripts(root string) ([]string, error) {
+func discoverTranscripts(root string, match func(string) bool) ([]string, error) {
+	if root == "" {
+		return nil, nil
+	}
 	var out []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -3150,7 +3155,7 @@ func discoverTranscripts(root string) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".jsonl") {
+		if strings.HasSuffix(d.Name(), ".jsonl") && (match == nil || match(path)) {
 			out = append(out, path)
 		}
 		return nil

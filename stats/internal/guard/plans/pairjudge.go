@@ -50,10 +50,11 @@ func init() {
 }
 
 var (
-	pjPairShape = regexp.MustCompile(`^([^/]+)/(?:[A-Za-z-]+@|[a-z-]*-)(low|medium|high|xhigh|max)$`)
-	pjSpace     = regexp.MustCompile(`\s+`)
-	pjPick      = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
-	pjWhy       = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
+	pjPairShape    = regexp.MustCompile(`^([^/]+)/(?:[A-Za-z-]+@|[a-z-]*-)(low|medium|high|xhigh|max)$`)
+	pjAgyPairShape = regexp.MustCompile(`^agy/(inherit|flash_lite|flash|pro)$`)
+	pjSpace        = regexp.MustCompile(`\s+`)
+	pjPick         = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
+	pjWhy          = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
 )
 
 const (
@@ -87,6 +88,9 @@ func (c pjCandidate) line(source, reason string) string {
 }
 
 func pjParse(pair string) (pjCandidate, bool) {
+	if strings.HasPrefix(pair, "agy/") {
+		return pjCandidate{}, false
+	}
 	m := pjPairShape.FindStringSubmatch(pair)
 	if m == nil {
 		return pjCandidate{}, false
@@ -94,15 +98,54 @@ func pjParse(pair string) (pjCandidate, bool) {
 	return pjCandidate{pair, m[1], m[2]}, true
 }
 
+func pjParseAgy(pair string) (pjCandidate, bool) {
+	m := pjAgyPairShape.FindStringSubmatch(pair)
+	if m == nil {
+		return pjCandidate{}, false
+	}
+	return pjCandidate{pair, m[1], "default"}, true
+}
+
+// pjResolveHarness extracts an optional `--harness <name>` flag (or FLOW_HARNESS env)
+// returning ("antigravity" or "claude", remaining positional args, ok).
+func pjResolveHarness(args []string, env core.Env) (string, []string, bool) {
+	harness := strings.ToLower(strings.TrimSpace(env.Getenv("FLOW_HARNESS")))
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--harness" {
+			if i+1 >= len(args) {
+				return "", nil, false
+			}
+			harness = strings.ToLower(strings.TrimSpace(args[i+1]))
+			i++
+			continue
+		}
+		if v, ok := strings.CutPrefix(args[i], "--harness="); ok {
+			harness = strings.ToLower(strings.TrimSpace(v))
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	switch harness {
+	case "", "claude", "claude-code":
+		return "claude", rest, true
+	case "antigravity", "agy":
+		return "antigravity", rest, true
+	default:
+		return "", nil, false
+	}
+}
+
 func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
-	if len(args) != 2 {
-		fmt.Fprintln(stderr, "usage: flow-guard pair-judge <role> <digest-file>")
+	harness, pos, ok := pjResolveHarness(args, env)
+	if !ok || len(pos) != 2 {
+		fmt.Fprintln(stderr, "usage: flow-guard pair-judge [--harness claude|antigravity] <role> <digest-file>")
 		core.Reason(env, "usage")
 		return 2
 	}
-	role := args[0]
+	role := pos[0]
 	// A stale pick from an earlier run under the key must not outlive this one's refusal.
-	if err := os.Remove(strings.TrimSuffix(args[1], filepath.Ext(args[1])) + ".pick"); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(strings.TrimSuffix(pos[1], filepath.Ext(pos[1])) + ".pick"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintf(stderr, "pair-judge: %v\n", err)
 	}
 	if role == "pair-judge" { // the judge's own pair is never judged: it would pick itself
@@ -110,7 +153,7 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "role-not-judged")
 		return 2
 	}
-	digest, err := os.ReadFile(args[1])
+	digest, err := os.ReadFile(pos[1])
 	if err != nil {
 		fmt.Fprintf(stderr, "pair-judge: %v\n", err)
 		core.Reason(env, "digest-unreadable")
@@ -125,9 +168,9 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "policy-unreadable")
 		return 2
 	}
-	cands := pjCandidates(rows, role)
+	cands := pjCandidatesForHarness(rows, role, harness)
 	if len(cands) == 0 {
-		fmt.Fprintf(stderr, "pair-judge: %s has no base pair to pick from\n", role)
+		fmt.Fprintf(stderr, "pair-judge: %s has no %s base pair to pick from\n", role, harness)
 		core.Reason(env, "candidates-empty")
 		return 2
 	}
@@ -140,7 +183,7 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		line = pick.line("judge", reason)
 	}
 	line += "\n"
-	pickFile := strings.TrimSuffix(args[1], filepath.Ext(args[1])) + ".pick"
+	pickFile := strings.TrimSuffix(pos[1], filepath.Ext(pos[1])) + ".pick"
 	if err := os.WriteFile(pickFile, []byte(line), 0o644); err != nil {
 		fmt.Fprintf(stderr, "pair-judge: could not save %s: %v\n", pickFile, err)
 	}
@@ -148,12 +191,21 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// pjCandidates is role's base row, parsed.
+// pjCandidates is role's Claude base row, parsed (used by headless Claude callers like pair-judge itself).
 func pjCandidates(rows map[string][]core.PolicyRow, role string) []pjCandidate {
+	return pjCandidatesForHarness(rows, role, "claude")
+}
+
+// pjCandidatesForHarness returns role's base pairs matching harness ("claude" or "antigravity").
+func pjCandidatesForHarness(rows map[string][]core.PolicyRow, role, harness string) []pjCandidate {
+	parse := pjParse
+	if harness == "antigravity" {
+		parse = pjParseAgy
+	}
 	var cands []pjCandidate
 	if rs := rows[role]; len(rs) > 0 {
 		for _, p := range rs[0].Pairs {
-			if c, ok := pjParse(p); ok {
+			if c, ok := parse(p); ok {
 				cands = append(cands, c)
 			}
 		}

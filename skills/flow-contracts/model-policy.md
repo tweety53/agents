@@ -9,11 +9,14 @@ Write the prompt to `<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md`, then 
 printed by:
 
 ```bash
-flow-guard pair-judge <role> <abs-worktree>/.superpowers/sdd/pair-judge/<key>.md
+flow-guard pair-judge [--harness claude|antigravity] <role> <abs-worktree>/.superpowers/sdd/pair-judge/<key>.md
 ```
 
-`opus/flow-low` is `subagent_type: flow-low`, `model: opus`; `@medium` adds `effort: medium`. An
-explicit operator instruction overrides the pair.
+Claude Code pairs (`opus/flow-low` → `subagent_type: flow-low`, `model: opus`; `@medium` adds
+`effort: medium`) are used on Claude Code; Antigravity CLI tiers (`agy/flash_lite`, `agy/flash`,
+`agy/pro`, `agy/inherit` → `invoke_subagent` `Model`, no effort) are used on Antigravity CLI (picked
+by Claude's headless `pair-judge`/`decider` from the role's `agy/*` base list). An explicit operator
+instruction overrides the pair.
 
 ## Allowed pairs
 

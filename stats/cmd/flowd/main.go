@@ -501,8 +501,41 @@ func acquireStartup(cfg config.Config, logger *slog.Logger) (*pidfile.Lock, net.
 // DispatchWindowsForSession returns harvest.DispatchWindow and
 // MergeDispatchMetrics matches harvest.DispatchMetricsSink, exactly like
 // HarvestSink and Pricer already did (compile-time checks below).
+// harvestSources builds the active transcript harvest sources based on
+// FLOW_HARVESTERS (comma-separated: "claude", "antigravity", or "all"/empty for
+// every available harness). A single-harness installation sets FLOW_HARVESTERS
+// so only its harvester runs; global leaves it unset and runs all of them.
+func harvestSources(transcriptsRoot string, getenv func(string) string) []harvest.Source {
+	raw := strings.ToLower(strings.TrimSpace(getenv("FLOW_HARVESTERS")))
+	wantClaude, wantAgy := false, false
+	if raw == "" || raw == "all" {
+		wantClaude, wantAgy = true, true
+	} else {
+		for _, part := range strings.Split(raw, ",") {
+			switch strings.TrimSpace(part) {
+			case "claude", "claude-code":
+				wantClaude = true
+			case "antigravity", "agy":
+				wantAgy = true
+			case "all":
+				wantClaude, wantAgy = true, true
+			}
+		}
+	}
+	var sources []harvest.Source
+	if wantClaude {
+		sources = append(sources, harvest.NewClaudeSource(transcriptsRoot))
+	}
+	if wantAgy {
+		if agRoot, err := harvest.DefaultAntigravityRoot(); err == nil && agRoot != "" {
+			sources = append(sources, harvest.NewAntigravitySource(agRoot))
+		}
+	}
+	return sources
+}
+
 func newTranscriptWatcher(transcriptsRoot string, st *store.Store, attributor *harvest.Attributor, logger *slog.Logger) *harvest.Watcher {
-	return harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(transcriptsRoot)}, st, attributor, st, logger)
+	return harvest.NewWatcher(harvestSources(transcriptsRoot, os.Getenv), st, attributor, st, logger)
 }
 
 // storeWindowSource adapts *store.Store to harvest.WindowSource: the one

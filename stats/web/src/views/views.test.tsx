@@ -2513,6 +2513,22 @@ describe("AgentRoles", () => {
     expect(await within(table).findByRole("alert")).toHaveTextContent("is not <model>/<type>");
   });
 
+  it("Agent roles offers Antigravity tiers without effort on non-headless roles only", async () => {
+    render(<AgentRoles />);
+    const table = await screen.findByRole("region", { name: "Current roles" });
+    await userEvent.click(within(table).getByRole("button", { name: "Choose main pairs for implementer" }));
+    const menu = table.querySelector(".ms.open .menu") as HTMLElement;
+    expect(within(menu).getByRole("checkbox", { name: "agy/flash_lite" })).toBeInTheDocument();
+    expect(within(menu).getByRole("checkbox", { name: "agy/flash" })).toBeInTheDocument();
+    expect(within(menu).getByRole("checkbox", { name: "agy/pro" })).toBeInTheDocument();
+    expect(within(menu).getByRole("checkbox", { name: "agy/inherit" })).toBeInTheDocument();
+    await userEvent.click(within(menu).getByRole("checkbox", { name: "agy/flash" }));
+    await userEvent.click(within(table).getByRole("button", { name: "Save" }));
+    expect(postRolesEditMock).toHaveBeenCalledWith({
+      implementer: { base: ["opus/flow-low", "agy/flash"], optin: [] },
+    });
+  });
+
   it("Agent roles is a nav route", async () => {
     window.history.replaceState(null, "", "#/agent-roles");
     render(<App />);

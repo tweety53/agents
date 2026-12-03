@@ -17,10 +17,31 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
    kill process group on timeout). List PNGs written under `screenshots` (`<spec>-snapshots/` for a
    spec) and pair each with the `mockups` frame whose stem matches after stripping OS/project
    suffixes. Non-zero exit, timeout, or empty output stops as a defect.
-4. **Inspect with `visual-verifier`.** Dispatch one fresh subagent (`Role: visual-verifier`, key
-   `visual-verify-<k>`, pair from `flow-guard pair-judge visual-verifier <digest>`, baseline
-   pointer, screenshot/frame pairs, worktree, merge base, app URL, `<changeRoot>`, and this
-   checklist). Read-only; returns per-view verdict and defects as `screen | defect | expected vs actual`:
+4. **Inspect with `visual-verifier`.** Dispatch one fresh read-only subagent on
+   `flow-guard pair-judge visual-verifier <digest>`:
+
+   ```text
+   Role: visual-verifier
+   Key: visual-verify-<k>
+   <baseline pointer>
+   Worktree: <abs-worktree>
+   Merge-Base: <sha>
+   App-URL: <url>
+   Change-Root: <changeRoot>
+   Pairs: <screenshot path> -> <mockup frame path>   # one line per pair
+   Checklist: <skill-dir>/visual-verify.md (step 4)
+   ```
+
+   Verifier output (exact lines):
+
+   ```text
+   status: PASS | FAIL
+   view: <screen> | pass | fail
+   defect: <screen> | <defect> | <expected> vs <actual>   # one line per defect
+   undrawn: <screen> | <missing state/element/copy>       # one line per undrawn item
+   ```
+
+   Checklist:
    - **Fidelity:** layout, alignment, proportions, colors, typography, spacing, borders, radii,
      shadows, icons, literal copy (typos included), and requested states.
    - **Real data:** no hardcoded frame values; missing fixture data is a defect.

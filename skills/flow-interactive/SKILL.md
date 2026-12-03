@@ -87,14 +87,29 @@ not overlap an in-flight brief, else queue in number order. Write brief to
 
 ```text
 Role: operator-asked
-Request <n>, Key: operator-<k>. Change <name>; worktree <wt-n> on <name>-r<n>.
-Ask: <ask>. Step 1 found: <findings>. Paths to touch: <paths>.
-Execute steps 3a–7 of `skills/flow-interactive/SKILL.md`. Stop after step 4 and report
-`ready: request-<n> <sha>`; fixes come back as "fix: <findings>"; steps 5–7 run on
-"land: run steps 5–7" (the landing grant).
-Report: Verdict, Findings, Decisions, Not done; `commit: request-<n> <40-hex sha>` (if landed),
-base sha, and `Red:` per test added/changed.
+Key: operator-<k>
 <baseline pointer>
+Change: <name>
+Request: <n>
+Worktree: <wt-n>
+Branch: <name>-r<n>
+Ask: <ask>
+Look-Findings: <step 1 findings>
+Paths: <paths to touch>
+Instructions: skills/flow-interactive/SKILL.md (steps 3a–7; stop after step 4 and wait for "fix: <findings>" or "land: run steps 5–7")
+```
+
+Executor output (at step 4, return `ready:`; after steps 5–7, return `status: DONE | BLOCKED`):
+
+```text
+ready: request-<n> <40-hex sha>             # step 4 only
+status: DONE | BLOCKED                      # after steps 5–7 or on block
+commit: request-<n> <40-hex sha>            # landed commit
+base: <40-hex sha>                          # merge base
+Red: <test> — <failure> | none — <why>      # one line per added/changed test
+findings: <open findings, or none>
+decisions: <decisions taken, or none>
+not-done: <remaining work, or none>
 ```
 
 **Landing grant.** Steps 5–7 run under a single-holder grant (granted in number order via

@@ -24,9 +24,27 @@ From the main checkout (must be on the change's landing branch), write
 
 If `flow record dispatches -change <name>` already has a completed `self-review-<name>-pass`, resume
 at step 3 from `<sr-dir>/findings.md`. Otherwise clean `<sr-dir>` except `bundle.md` and dispatch
-one fresh read-only subagent (`Role: self-review-pass`, key `self-review-<name>-pass`, pair from
-`flow-guard pair-judge self-review-pass <prompt>`, baseline pointer, bundle path, `<sr-dir>`, and
-this step). Open and close the dispatch row from this session:
+one fresh read-only subagent on `flow-guard pair-judge self-review-pass <prompt>`:
+
+```text
+Role: self-review-pass
+Key: self-review-<name>-pass
+<baseline pointer>
+Bundle: <sr-dir>/bundle.md
+Output-Dir: <sr-dir>
+Instructions: <skill-dir>/SKILL.md (step 2)
+```
+
+Pass output (after writing `<sr-dir>/findings.md`):
+
+```text
+status: DONE | PRODUCT-DEFECT
+findings: <sr-dir>/findings.md
+top: F<n> | <angle> | <severity> | <one-line summary>   # up to 3 suggested
+product-defect: <one-line defect>                       # PRODUCT-DEFECT only
+```
+
+Open and close the dispatch row from this session:
 
 ```bash
 flow record dispatch begin -change <name> -role reviewer -policy-role self-review-pass -model <model> -effort <effort> -key self-review-<name>-pass -session-token self-review-<name>

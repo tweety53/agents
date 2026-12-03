@@ -41,7 +41,29 @@ otherwise `skills/flow/implement.md`.
 **A `planner` dispatch brainstorms and writes the plan, never the parent.** Write the ticket (Jira
 issue or request verbatim) to `<sdd>/planner/ticket.md`. Each planner dispatch is fresh,
 `subagent_type: flow-planner`, pair from `planner` (`skills/flow-contracts/model-policy.md`),
-description `plan-<n>`, no `fork`; prompt carries `Role: planner`, the baseline pointer, change name, absolute worktree, and this file's path.
+description `plan-<n>`, no `fork`:
+
+```text
+Role: planner
+Key: plan-<n>
+<baseline pointer>
+Mode: design-round | final-plan | triage-plan-check
+Change: <name>
+Worktree: <abs-worktree>
+Instructions: <skill-dir>/plan.md
+Ticket: <sdd>/planner/ticket.md
+Draft: <sdd>/planner/draft.md
+Report: <plan-check report path>   # triage-plan-check only
+```
+
+Planner output (exact lines):
+
+```text
+status: DRAFT-UPDATED | PLAN-WRITTEN | QUESTIONS | BLOCKED
+draft: <abs path to draft.md>      # design-round / QUESTIONS
+change-root: <changeRoot>          # PLAN-WRITTEN
+reason: <one line>                 # BLOCKED only
+```
 
 **A design round** reads the ticket, code and `<sdd>/planner/draft.md`, rewrites the draft in place
 and asks nothing: `## Facts` (`path:line`); design with `### Settled` (answers verbatim);

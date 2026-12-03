@@ -251,3 +251,25 @@ func TestSeedPricingRatesCarryUnpricedServedModels(t *testing.T) {
 		t.Errorf("claude-opus-5-5: fast rates want 8/40")
 	}
 }
+
+func TestSeedPricingRatesCarryGemini(t *testing.T) {
+	t.Parallel()
+	got := map[string]store.PricingRate{}
+	for _, r := range store.SeedPricingRates() {
+		got[r.Model] = r
+	}
+	for _, model := range []string{
+		"gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen",
+		"gemini-3.8-flash", "gemini-3.1-pro", "gemini-3.5-flash-lite",
+		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite",
+	} {
+		r, ok := got[model]
+		if !ok {
+			t.Errorf("missing seeded Gemini rate for %s", model)
+			continue
+		}
+		if r.InputPerMTok <= 0 || r.OutputPerMTok <= 0 || r.CacheWrite1hPerMTok == nil {
+			t.Errorf("%s: invalid seeded rate %+v", model, r)
+		}
+	}
+}

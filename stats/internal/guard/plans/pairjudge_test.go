@@ -542,3 +542,36 @@ func TestJudgeArgvGolden(t *testing.T) {
 		}
 	}
 }
+
+func TestPairJudgeCrossHarnessFiltering(t *testing.T) {
+	t.Parallel()
+	policy := pjPolicy(`"implementer":{"base":["opus/flow-medium","sonnet/flow-low","agy/flash","agy/pro"],"optin":[],"marked":[]}`)
+	sysOf := func(stub pjStub) string {
+		a := stub.argv(t)
+		if i := slices.Index(a, "--system-prompt"); i >= 0 && i+1 < len(a) {
+			return a[i+1]
+		}
+		return ""
+	}
+
+	// Claude harness sees only Claude pairs (never agy/*).
+	claudeStub := newPJStub(t, pjJSON("PAIR: sonnet/flow-low\nREASON: simple task", ""))
+	r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "rename a flag")}, pjEnv(t, policy, claudeStub))
+	if r.Rc != 0 || !strings.HasPrefix(r.Out, "sonnet low judge simple task") {
+		t.Fatalf("claude pick: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
+	}
+	if strings.Contains(sysOf(claudeStub), "agy/") {
+		t.Errorf("claude judge saw agy pairs:\n%s", sysOf(claudeStub))
+	}
+
+	// Antigravity harness uses Claude's pair-judge to pick only from agy/* tiers (no effort).
+	agyStub := newPJStub(t, pjJSON("PAIR: agy/flash\nREASON: routine edit", ""))
+	r = runGuard("pair-judge", []string{"--harness", "antigravity", "implementer", pjDigest(t, "update docs")}, pjEnv(t, policy, agyStub))
+	if r.Rc != 0 || !strings.HasPrefix(r.Out, "flash default judge routine edit") {
+		t.Fatalf("agy pick: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
+	}
+	sys := sysOf(agyStub)
+	if !strings.Contains(sys, "agy/flash") || !strings.Contains(sys, "agy/pro") || strings.Contains(sys, "opus/flow-medium") {
+		t.Errorf("agy judge saw wrong candidates:\n%s", sys)
+	}
+}
