@@ -5,7 +5,8 @@ import { describeDispatch } from "./describeDispatch";
 export function runningTask(row: StateBoardRow): string | null {
   const ds = [...(row.subagents ?? [])].sort((a, b) => Number(!a.inline) - Number(!b.inline));
   for (const d of ds) {
-    const t = d.taskId === undefined ? undefined : row.tasks?.find((t) => String(t.n) === d.taskId);
+    const n = dispatchTasks(d)[0];
+    const t = n === undefined ? undefined : row.tasks?.find((t) => t.n === n);
     if (t) return `Task ${t.n}: ${t.title}`;
   }
   return ds[0] && row.currentStage === undefined ? describeDispatch(ds[0].key, ds[0].role) : null;
@@ -29,6 +30,6 @@ export function lastAction(row: StateBoardRow): string | null {
 
 /** The plan task numbers a dispatch carries: its taskId's and its task-<ids> key's together (a group's taskId may name only its first), each id of a `+`-joined task group apart. */
 export function dispatchTasks(d: { taskId?: string; key?: string }): number[] {
-  const ids = `${d.taskId ?? ""}+${/^tasks?-([\d+]+)-/.exec(d.key ?? "")?.[1] ?? ""}`.split("+").filter(Boolean).map(Number);
+  const ids = `${d.taskId ?? ""}+${/^tasks?-([\d+]+)(?:-|$)/.exec(d.key ?? "")?.[1] ?? ""}`.split("+").filter(Boolean).map(Number);
   return [...new Set(ids)];
 }

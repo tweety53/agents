@@ -12,6 +12,10 @@ describe("runningTask", () => {
     expect(
       runningTask({ ...base, currentStage: "flow.sdd-tdd", tasks: [{ n: 6, title: "Fix", state: "in progress" }], subagents: [{ ...reviewer, taskId: "6" }] }),
     ).toBe("Task 6: Fix"));
+  it("names a running plan task from a bare task key without a taskId", () =>
+    expect(
+      runningTask({ ...base, currentStage: "flow.sdd-tdd", tasks: [{ n: 6, title: "Fix", state: "pending" }], subagents: [{ ...reviewer, key: "task-6" }] }),
+    ).toBe("Task 6: Fix"));
   it("leaves a non-task dispatch to the open stage's name", () =>
     expect(runningTask({ ...base, currentStage: "flow.review-panel", subagents: [reviewer] })).toBeNull());
   it("describes a non-task dispatch between stages", () =>
@@ -46,5 +50,7 @@ describe("dispatchTasks", () => {
   it("splits a task group's id", () => expect(dispatchTasks({ taskId: "1+2+3+4" })).toEqual([1, 2, 3, 4]));
   it("reads the ids off a task key without a taskId", () => expect(dispatchTasks({ key: "task-5+6-implementer" })).toEqual([5, 6]));
   it("takes the group from the key when the taskId names only its first", () => expect(dispatchTasks({ taskId: "1", key: "task-1+2+3+4+6-implementer" })).toEqual([1, 2, 3, 4, 6]));
+  it("reads the ids off a bare task key", () => expect(dispatchTasks({ key: "task-6" })).toEqual([6]));
+  it("reads a bare task group key", () => expect(dispatchTasks({ key: "tasks-5+6" })).toEqual([5, 6]));
   it("is empty for a non-task dispatch", () => expect(dispatchTasks({ key: "panel-1-correctness" })).toEqual([]));
 });

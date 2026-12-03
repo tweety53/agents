@@ -65,7 +65,7 @@ func Category(key, role, opener string) (id, label string) {
 	return "other:" + role, "other: " + role
 }
 
-var taskIDs = regexp.MustCompile(`^tasks?-([\d+]+)-`)
+var taskIDs = regexp.MustCompile(`^tasks?-([\d+]+)(?:-|$)`)
 
 // TaskIDs is every task id a task key names -- 13, 14 for
 // task-13+14-implementer -- or nil for a key naming no task.

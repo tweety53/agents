@@ -52,6 +52,9 @@ func TestCategoryReadsTheFirstTaskOpener(t *testing.T) {
 	if id, _ := Category(key, "implementer", openers[FirstTaskID(key)]); id != "in-run-fix-verify" {
 		t.Fatalf("Category = %q, want in-run-fix-verify (task 13's opener)", id)
 	}
+	if got := TaskIDs("task-6"); !slices.Equal(got, []string{"6"}) {
+		t.Fatalf("TaskIDs(task-6) = %q, want [6]", got)
+	}
 	if got := FirstTaskID("panel-1-merger"); got != "" {
 		t.Fatalf("FirstTaskID(panel-1-merger) = %q, want empty", got)
 	}
