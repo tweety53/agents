@@ -2324,28 +2324,28 @@ describe("daily costs", () => {
 
   const note = (bar: HTMLElement) => within(bar).queryAllByTestId("wc-note").map((e) => e.textContent);
 
-  it("daily costs shows each day's quota used and dollars per 1 %, a reading that drops starting a new week", async () => {
-    // 06-12 closes the day before the window; 06-15 drops, so a new quota week; 06-16 has no reading.
+  it("daily costs shows each day's quota used as the next reading less its own, a drop starting a new week", async () => {
+    // A reading is cumulative up to when it was taken, so its usage belongs to the day before.
+    // 06-15 drops from 45, so 06-14 used 4; 06-16 has no reading, so 06-15 and 06-16 show none.
     quotaGetMock.mockResolvedValue([
-      { day: "2026-06-12", pct: 30 },
       { day: "2026-06-13", pct: 40 },
       { day: "2026-06-14", pct: 45 },
       { day: "2026-06-15", pct: 4 },
       { day: "2026-06-17", pct: 20 },
     ]);
     await renderDaily();
-    expect(quotaGetMock).toHaveBeenCalledWith("2026-06-12", "2026-06-19");
+    expect(quotaGetMock).toHaveBeenCalledWith("2026-06-13", "2026-06-20");
     const bars = screen.getAllByTestId("dc-bar");
-    await waitFor(() => expect(note(bars[0])).toEqual(["+10%", "$1.30/%"])); // $13 / 10 %
-    expect(note(bars[1])).toEqual(["+5%", "$2.80/%"]); // $14 / 5 %
-    expect(note(bars[2])).toEqual(["+4%", "$3.75/%"]); // reset: $15 / 4 %
-    expect(note(bars[3])).toEqual([]); // no reading
-    expect(note(bars[4])).toEqual([]); // the day before has none
+    await waitFor(() => expect(note(bars[0])).toEqual(["+5%", "$2.60/%"])); // $13 / (45 - 40) %
+    expect(note(bars[1])).toEqual(["+4%", "$3.50/%"]); // reset: $14 / 4 %
+    expect(note(bars[2])).toEqual([]); // no next reading
+    expect(note(bars[3])).toEqual([]); // no own reading
+    expect(note(bars[4])).toEqual([]); // no next reading
     fireEvent.mouseEnter(within(bars[0]).getAllByTestId("wc-segment")[0]);
     const tip = screen.getByRole("tooltip");
-    expect(tip).toHaveTextContent("Quota reading40%");
-    expect(tip).toHaveTextContent("Quota used+10%");
-    expect(tip).toHaveTextContent("Per 1% of quota$1.30");
+    expect(tip).toHaveTextContent("Quota reading45%");
+    expect(tip).toHaveTextContent("Quota used+5%");
+    expect(tip).toHaveTextContent("Per 1% of quota$2.60");
   });
 
   it("daily costs saves and clears a day's quota reading in the store", async () => {
@@ -2399,8 +2399,8 @@ describe("daily costs", () => {
     quotaGetMock.mockResolvedValue([
       { day: "2026-06-05", pct: 10 },
       { day: "2026-06-06", pct: 20 },
-      { day: "2026-06-12", pct: 30 },
       { day: "2026-06-13", pct: 40 },
+      { day: "2026-06-14", pct: 50 },
     ]);
     await renderDaily();
     await waitFor(() => expect(note(screen.getAllByTestId("dc-bar")[0])).toEqual(["+10%", "$1.30/%"]));

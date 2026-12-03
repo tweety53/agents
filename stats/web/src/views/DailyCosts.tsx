@@ -5,8 +5,10 @@
 // from one daily-costs fetch over the whole recorded span, so it does not move
 // with Range. Above the chart the operator enters a day's weekly-quota reading
 // (the cumulative % the Claude usage page shows), stored in flowd; each bar then
-// carries the quota % that day used -- its reading less the day before's, or the
-// reading itself when it dropped, a new quota week -- and its dollars per 1 %.
+// carries the quota % that day used. A reading is cumulative up to when it was
+// taken, so the usage belongs to the day before: the next day's reading less the
+// day's own, or the next reading itself when it dropped, a new quota week. A
+// missing reading on either side shows no note. Dollars per 1 % follow.
 import { useEffect, useRef, useState } from "react";
 import { deleteQuotaReading, getQuotaReadings, putQuotaReading, type QuotaReading, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
@@ -41,9 +43,9 @@ const label = (iso: string) => {
 const usd = (v: number | null | undefined) => formatUsd(v ?? 0);
 /** A local date as YYYY-MM-DD, the key quota readings are stored under. */
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const dayBefore = (iso: string) => {
+const dayAfter = (iso: string) => {
   const d = localDay(new Date(iso));
-  d.setDate(d.getDate() - 1);
+  d.setDate(d.getDate() + 1);
   return d;
 };
 const pct = (v: number) => `${+v.toFixed(1)}%`;
@@ -77,8 +79,8 @@ export function DailyCosts() {
   const means = WEEKDAYS.map((w) => meanOf(w) ?? 0);
 
   // Readings from the day before the window's first, so its first day has a delta too.
-  const qFrom = dayIsos.length ? ymd(dayBefore(dayIsos[0])) : "";
-  const qTo = dayIsos.length ? ymd(new Date(dayIsos.at(-1)!)) : "";
+  const qFrom = dayIsos.length ? ymd(new Date(dayIsos[0])) : "";
+  const qTo = dayIsos.length ? ymd(dayAfter(dayIsos.at(-1)!)) : "";
   const [readings, setReadings] = useState<QuotaReading[]>([]);
   const [quotaError, setQuotaError] = useState<string | null>(null);
   const [saved, setSaved] = useState(0);
@@ -103,11 +105,11 @@ export function DailyCosts() {
   }, [qFrom, qTo, saved]);
   const readingOf = new Map(readings.map((r) => [r.day, r.pct]));
   const quota = dayIsos.map((iso, i) => {
-    const reading = readingOf.get(ymd(new Date(iso)));
-    const prev = readingOf.get(ymd(dayBefore(iso)));
-    if (reading === undefined) return null;
-    const used = prev === undefined ? null : reading >= prev ? reading - prev : reading;
-    return { reading, used, perPct: used ? dayTotals[i] / used : null };
+    const own = readingOf.get(ymd(new Date(iso)));
+    const next = readingOf.get(ymd(dayAfter(iso)));
+    if (own === undefined || next === undefined) return null;
+    const used = next >= own ? next - own : next;
+    return { reading: next, used, perPct: used ? dayTotals[i] / used : null };
   });
   const [qDay, setQDay] = useState(() => ymd(new Date(end)));
   const [qPct, setQPct] = useState("");
