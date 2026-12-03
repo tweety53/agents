@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -229,6 +230,26 @@ func (f *fakeStore) FindChangesByName(_ context.Context, name string) ([]store.C
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ProjectKey < out[j].ProjectKey })
+	return out, nil
+}
+
+// ListChangeHeads mirrors the real store's filter over the fake's map:
+// open changes with prefix "", else the name and its "<prefix>-" family.
+func (f *fakeStore) ListChangeHeads(_ context.Context, projectKey, prefix string) ([]store.ChangeHead, error) {
+	var out []store.ChangeHead
+	for _, c := range f.changes {
+		if c.ProjectKey != projectKey {
+			continue
+		}
+		if prefix == "" && c.State == store.StateFinished {
+			continue
+		}
+		if prefix != "" && c.Name != prefix && !strings.HasPrefix(c.Name, prefix+"-") {
+			continue
+		}
+		out = append(out, store.ChangeHead{ProjectKey: c.ProjectKey, Name: c.Name, State: c.State, UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
@@ -1163,6 +1184,58 @@ type changeDTOForFind struct {
 	Worktrees  json.RawMessage `json:"worktrees"`
 	UpdatedAt  string          `json:"updatedAt"`
 	UpdatedBy  string          `json:"updatedBy"`
+}
+
+// TestChangeHeadsRoute asserts GET /api/v1/changes/heads answers with a
+// project's open changes -- names and states only, no board enrichment --
+// and, given a prefix, every change under it with FINISHED included; a
+// request without project is a 400.
+func TestChangeHeadsRoute(t *testing.T) {
+	t.Parallel()
+	fs := newFakeStore()
+	for _, c := range []store.Change{
+		{ProjectKey: "proj-a", Name: "kan-1-open", State: store.StateStarted},
+		{ProjectKey: "proj-a", Name: "kan-1-done", State: store.StateFinished},
+		{ProjectKey: "proj-a", Name: "kan-2-open", State: store.StateInProgress},
+		{ProjectKey: "proj-b", Name: "kan-1-other", State: store.StateStarted},
+	} {
+		c.Worktrees, c.UpdatedAt, c.UpdatedBy = json.RawMessage(`{}`), time.Now(), "tester"
+		fs.changes[changeKey(c.ProjectKey, c.Name)] = c
+	}
+	ts := newTestServer(t, fs)
+
+	get := func(path string) []string {
+		t.Helper()
+		status, body := doGet(t, ts, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200; body: %s", path, status, body)
+		}
+		var raw struct {
+			Rows []map[string]any `json:"rows"`
+		}
+		if err := json.Unmarshal([]byte(body), &raw); err != nil {
+			t.Fatalf("decode %s: %v (%s)", path, err, body)
+		}
+		var out []string
+		for _, r := range raw.Rows {
+			if len(r) != 5 {
+				t.Errorf("row %v carries %d fields, want projectKey/name/state/updatedAt/updatedBy only", r, len(r))
+			}
+			out = append(out, fmt.Sprintf("%s:%s", r["name"], r["state"]))
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	if got, want := get("/api/v1/changes/heads?project=proj-a"), []string{"kan-1-open:STARTED", "kan-2-open:IN_PROGRESS"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("open heads = %v, want %v", got, want)
+	}
+	if got, want := get("/api/v1/changes/heads?project=proj-a&prefix=kan-1"), []string{"kan-1-done:FINISHED", "kan-1-open:STARTED"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("prefixed heads = %v, want %v", got, want)
+	}
+	if status, body := doGet(t, ts, "/api/v1/changes/heads"); status != http.StatusBadRequest {
+		t.Errorf("no project: status = %d, want 400; body: %s", status, body)
+	}
 }
 
 // TestStateFindRouteReturnsMatchingRecords asserts GET /api/v1/changes/find

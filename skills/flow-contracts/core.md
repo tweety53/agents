@@ -41,7 +41,7 @@ printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # re-emit fields y
 Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → merge-base sha, or `null`),
 `jiraIssue`, `prUrl` (non-null: fixes are pushed), `updatedAt`, `updatedBy`.
 
-- **Change name**: `flow state list -C <main-checkout>`, `FINISHED` dropped; one match is used, several asked.
+- **Change name**: `flow state list -C <main-checkout>` (open changes only); one match is used, several asked.
 - **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/spectre/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
 - **Change directory**: `<project>/spectre/changes/<name>/`, never committed.
 - **Project config**: `<main-checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`.

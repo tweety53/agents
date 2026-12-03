@@ -925,6 +925,53 @@ func TestFindChangesByNameUnknownIsEmpty(t *testing.T) {
 	}
 }
 
+// TestListChangeHeadsOpenAndPrefix pins the CLI's lean enumeration: with no
+// prefix only the project's open changes come back (FINISHED history is the
+// web board's, never `state list`'s); with a prefix every change named it or
+// "<prefix>-...", FINISHED included, and nothing that merely shares its
+// leading characters.
+func TestListChangeHeadsOpenAndPrefix(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	open := baseChange("proj-a", "kan-1-open")
+	done := baseChange("proj-a", "kan-1-done")
+	done.State = store.StateFinished
+	longer := baseChange("proj-a", "kan-10-other")
+	elsewhere := baseChange("proj-b", "kan-1-elsewhere")
+	for _, c := range []store.Change{open, done, longer, elsewhere} {
+		if err := st.PutChange(ctx, c); err != nil {
+			t.Fatalf("PutChange(%s/%s): %v", c.ProjectKey, c.Name, err)
+		}
+	}
+
+	names := func(heads []store.ChangeHead) []string {
+		out := make([]string, len(heads))
+		for i, h := range heads {
+			out[i] = h.Name + ":" + string(h.State)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	openHeads, err := st.ListChangeHeads(ctx, "proj-a", "")
+	if err != nil {
+		t.Fatalf("ListChangeHeads(open): %v", err)
+	}
+	if got, want := names(openHeads), []string{"kan-1-open:STARTED", "kan-10-other:STARTED"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("open heads = %v, want %v", got, want)
+	}
+
+	prefixed, err := st.ListChangeHeads(ctx, "proj-a", "kan-1")
+	if err != nil {
+		t.Fatalf("ListChangeHeads(prefix): %v", err)
+	}
+	if got, want := names(prefixed), []string{"kan-1-done:FINISHED", "kan-1-open:STARTED"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("prefixed heads = %v, want %v", got, want)
+	}
+}
+
 // TestFinishedAtByChange pins decision finish-instant-store-lookup: only a
 // FINISHED change -- withdrawn or not -- has a finish instant, its
 // updated_at, and an id no change has is simply absent.

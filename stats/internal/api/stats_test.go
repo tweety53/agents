@@ -1254,8 +1254,8 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("rows = %d, want 3", len(rows))
 	}
-	// The run totals ride the wire beside updatedBy, which the CLI's
-	// state list/resolve still reads (design.md's board-filter-in-spa).
+	// The run totals ride the wire beside updatedBy (design.md's
+	// board-filter-in-spa).
 	if got := rows[0]; got.UpdatedBy != "alice" || got.RunCount != 3 || got.CostUsd != 4.25 ||
 		got.WallClockMs != 90000 || got.Errors != 2 {
 		t.Errorf("kan-1 = %+v, want updatedBy alice and run totals 3 / 4.25 / 90000 / 2", got)

@@ -405,6 +405,53 @@ func (s *Store) FindChangesByName(ctx context.Context, name string) ([]Change, e
 	return changes, nil
 }
 
+// ChangeHead is one change's identity and pipeline state -- what a caller
+// enumerating changes by name needs, without the live board's per-change
+// task, dispatch and cost enrichment.
+type ChangeHead struct {
+	ProjectKey string
+	Name       string
+	State      State
+	UpdatedAt  time.Time
+	UpdatedBy  string
+}
+
+// ListChangeHeads lists projectKey's changes, newest update first. With
+// prefix "" it returns the open (non-FINISHED) ones; otherwise every change,
+// FINISHED included, named prefix or "<prefix>-...". One plain read of the
+// changes table: the CLI's `state list` and its prefix resolver call this
+// instead of LiveStateBoard, whose enrichment of every historic change is
+// what the web board pays for.
+func (s *Store) ListChangeHeads(ctx context.Context, projectKey, prefix string) ([]ChangeHead, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT project_key, name, state, updated_at, updated_by
+		FROM changes
+		WHERE project_key = $1
+		  AND CASE WHEN $2 = '' THEN state <> 'FINISHED'
+		           ELSE name = $2 OR starts_with(name, $2 || '-') END
+		ORDER BY updated_at DESC, name
+	`, projectKey, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("store: list change heads for %s: %w", projectKey, err)
+	}
+	defer rows.Close()
+
+	var out []ChangeHead
+	for rows.Next() {
+		var h ChangeHead
+		var state string
+		if err := rows.Scan(&h.ProjectKey, &h.Name, &state, &h.UpdatedAt, &h.UpdatedBy); err != nil {
+			return nil, fmt.Errorf("store: list change heads for %s: scan: %w", projectKey, err)
+		}
+		h.State = State(state)
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list change heads for %s: %w", projectKey, err)
+	}
+	return out, nil
+}
+
 // ProjectKeySuffixPattern is the regular expression, in POSIX/RE2 syntax
 // (valid both as a Go regexp and as a PostgreSQL regexp_replace pattern),
 // that matches the trailing "-" plus exactly eight lowercase hexadecimal

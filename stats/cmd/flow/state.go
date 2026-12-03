@@ -149,7 +149,7 @@ const stateUsage = `usage: flow state get     [-addr url] [-timeout dur] [-C dir
 
 state get resolves <name> as an exact change name first; when the store holds no
 change under that exact name, it retries against the resolved project's
-board rows (FINISHED included) for exactly one change
+changes (FINISHED included) for exactly one change
 whose name is <name> or starts with "<name>-" -- so a bare Jira key such as
 "kan-574" finds "kan-574-step-1-frontend-..." without the caller spelling out
 the slug. Exactly one match prints that change's record, same as an exact hit.
@@ -169,8 +169,8 @@ state find prints every project's record for one change name as
 {"records":[...]} -- records are keyed by project and name together, so
 the answer is an array, never one -- each naming its projectKey, name,
 state, worktrees, updatedAt and updatedBy.
-state list prints every change the store holds for the resolved project
-as {"records":[...]}.
+state list prints the resolved project's open (non-FINISHED) changes
+as {"records":[...]}; state get <name> finds a FINISHED one.
 state dir prints the resolved project's state directory as one line --
 the same project key state get/state set resolve (-C dir, default: cwd),
 with no store contact anywhere on the path. It is the one resolvable
@@ -367,7 +367,7 @@ func runStateGet(ctx context.Context, args []string, getenv func(string) string,
 				_, _ = stdout.Write(markSyntheticIfNeeded(retryBody))
 				return 0
 			}
-			// The candidate the board just named is gone by the time this
+			// The candidate the store just named is gone by the time this
 			// retry ran (a race with a delete/rename) -- fall through to
 			// the ordinary miss below rather than report a stale name.
 		}
@@ -553,7 +553,7 @@ func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	return f, nil
 }
 
-// stateListRecord is one row of `state list`'s output, a store board row.
+// stateListRecord is one row of `state list`'s output, a store change head.
 type stateListRecord struct {
 	Name      string `json:"name"`
 	State     string `json:"state,omitempty"`
@@ -566,8 +566,9 @@ type stateListOutput struct {
 	Records []stateListRecord `json:"records"`
 }
 
-// runStateList implements `flow state list`: every change the store holds
-// for the resolved project. A flowd that cannot answer exits 1
+// runStateList implements `flow state list`: the resolved project's open
+// (non-FINISHED) changes -- no caller enumerates finished history, and
+// `state get` resolves a FINISHED one by name. A flowd that cannot answer exits 1
 // (storeUnreachable).
 func runStateList(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state list", flag.ContinueOnError)
@@ -587,7 +588,7 @@ func runStateList(ctx context.Context, args []string, getenv func(string) string
 		return 1
 	}
 
-	rows, listErr := listStateBoard(ctx, f.addr, f.timeout, projectKey)
+	rows, listErr := listChangeHeads(ctx, f.addr, f.timeout, projectKey, "")
 	if listErr == nil {
 		return writeStateListOutput(stdout, stderr, stateListOutput{Records: toStateListRecords(rows)})
 	}
@@ -710,7 +711,7 @@ func writeStateFindOutput(stdout, stderr io.Writer, out stateFindOutput) int {
 
 // findState calls the store's GET /api/v1/changes/find endpoint under
 // addr/timeout, recovering from any panic in the client path and reporting
-// it as client.ErrUnavailable -- the same guarantee listStateBoard provides.
+// it as client.ErrUnavailable -- the same guarantee listChangeHeads provides.
 func findState(ctx context.Context, addr string, timeout time.Duration, name string) (records []client.StateChange, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -728,7 +729,7 @@ func findState(ctx context.Context, addr string, timeout time.Duration, name str
 // toStateListRecords converts the store's own row shape into this
 // command's output shape -- a one-to-one field copy, kept as its own
 // small function so runStateList's success branch reads as one line.
-func toStateListRecords(rows []client.StateBoardRow) []stateListRecord {
+func toStateListRecords(rows []client.ChangeHead) []stateListRecord {
 	records := make([]stateListRecord, len(rows))
 	for i, r := range rows {
 		records[i] = stateListRecord{Name: r.Name, State: r.State, UpdatedAt: r.UpdatedAt, UpdatedBy: r.UpdatedBy}
@@ -736,11 +737,12 @@ func toStateListRecords(rows []client.StateBoardRow) []stateListRecord {
 	return records
 }
 
-// listStateBoard calls the store's GET /api/v1/stats/state-board endpoint
-// under addr/timeout, recovering from any panic in the client path and
-// reporting it as client.ErrUnavailable -- the same guarantee
-// getChange/putChange's own recover provides.
-func listStateBoard(ctx context.Context, addr string, timeout time.Duration, projectKey string) (rows []client.StateBoardRow, err error) {
+// listChangeHeads calls the store's GET /api/v1/changes/heads endpoint
+// under addr/timeout -- projectKey's open changes with prefix "", else every
+// change named prefix or "<prefix>-..." -- recovering from any panic in the
+// client path and reporting it as client.ErrUnavailable -- the same
+// guarantee getChange/putChange's own recover provides.
+func listChangeHeads(ctx context.Context, addr string, timeout time.Duration, projectKey, prefix string) (rows []client.ChangeHead, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			rows, err = nil, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -751,7 +753,10 @@ func listStateBoard(ctx context.Context, addr string, timeout time.Duration, pro
 	defer cancel()
 
 	cl := client.New(addr, &http.Client{Timeout: timeout})
-	return cl.ListStateBoard(reqCtx, projectKey)
+	if prefix == "" {
+		return cl.ListOpenChanges(reqCtx, projectKey)
+	}
+	return cl.ListChangesByPrefix(reqCtx, projectKey, prefix)
 }
 
 // isJSONObject reports whether body is valid JSON whose top-level value is
@@ -782,9 +787,9 @@ func isJSONObject(body []byte) bool {
 // STARTED. Matching here, once, is cheaper than every caller re-deriving
 // the same candidate set by hand.
 //
-// It lists the resolved project's board (the same call `state list`
-// makes) and keeps every row whose Name equals name or has the "name-"
-// prefix -- FINISHED rows included: a caller landing here by way of an exact-name miss needs to
+// It asks the store for the resolved project's changes whose Name equals
+// name or has the "name-" prefix (filtered server-side, re-checked here) --
+// FINISHED rows included: a caller landing here by way of an exact-name miss needs to
 // know a FINISHED change already exists under that key just as much as an
 // open one, so it can report "already done" instead of quietly proposing a
 // duplicate.
@@ -795,21 +800,21 @@ func isJSONObject(body []byte) bool {
 // More than one match returns "", true, and the full match list, so the
 // caller can print every candidate rather than guess.
 //
-// A board it cannot list -- store unreachable, timeout, any other failure
-// -- returns "", false, nil: this retry only runs against a live board.
+// A store it cannot ask -- store unreachable, timeout, any other failure
+// -- returns "", false, nil: this retry only runs against a live store.
 // A guessed candidate set could silently resolve a bare key to the wrong change, or
-// falsely claim zero matches when the true board holds more than one --
+// falsely claim zero matches when the store holds more than one --
 // either is worse than the plain "no state" miss this retry would
-// otherwise replace, so a listStateBoard failure here is silent and the
+// otherwise replace, so a listChangeHeads failure here is silent and the
 // caller falls back to that miss.
-func resolvePrefixCandidate(ctx context.Context, addr string, timeout time.Duration, projectKey, name string) (resolved string, ambiguous bool, candidates []client.StateBoardRow) {
-	rows, err := listStateBoard(ctx, addr, timeout, projectKey)
+func resolvePrefixCandidate(ctx context.Context, addr string, timeout time.Duration, projectKey, name string) (resolved string, ambiguous bool, candidates []client.ChangeHead) {
+	rows, err := listChangeHeads(ctx, addr, timeout, projectKey, name)
 	if err != nil {
 		return "", false, nil
 	}
 
 	prefix := name + "-"
-	var matches []client.StateBoardRow
+	var matches []client.ChangeHead
 	for _, r := range rows {
 		if r.Name == name || strings.HasPrefix(r.Name, prefix) {
 			matches = append(matches, r)

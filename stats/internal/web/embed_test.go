@@ -335,6 +335,10 @@ func (fakeStore) FindChangesByName(context.Context, string) ([]store.Change, err
 	return nil, nil
 }
 
+func (fakeStore) ListChangeHeads(context.Context, string, string) ([]store.ChangeHead, error) {
+	return nil, nil
+}
+
 func (fakeStore) QueryChanges(context.Context, store.Query) ([]store.Change, int, error) {
 	return nil, 0, nil
 }

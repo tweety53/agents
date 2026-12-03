@@ -322,6 +322,58 @@ func (h *changeHandler) find(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stateFindResponse{Source: "store", Complete: true, Records: dtos})
 }
 
+// changeHeadDTO is one row of the heads route's answer.
+type changeHeadDTO struct {
+	ProjectKey string `json:"projectKey"`
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	UpdatedAt  string `json:"updatedAt"`
+	UpdatedBy  string `json:"updatedBy"`
+}
+
+type changeHeadsResponse struct {
+	Rows []changeHeadDTO `json:"rows"`
+}
+
+// heads serves GET /api/v1/changes/heads?project=<project>[&prefix=<name>]:
+// the project's open changes, or with prefix every change named prefix or
+// "<prefix>-...", FINISHED included -- names and states only
+// (store.ListChangeHeads). It is the CLI's enumeration route; the web
+// board's enriched rows stay on GET /api/v1/stats/state-board. A request
+// without project is a 400.
+func (h *changeHandler) heads(w http.ResponseWriter, r *http.Request) {
+	values := r.URL.Query()
+	project := values.Get("project")
+	if project == "" {
+		writeError(w, http.StatusBadRequest, "missing project parameter")
+		return
+	}
+	projectKey, err := resolveProjectParam(r.Context(), h.store, project)
+	if err != nil {
+		writeParseOrStoreError(w, h.logger, "resolve project for change heads", err)
+		return
+	}
+
+	heads, err := h.store.ListChangeHeads(r.Context(), projectKey, values.Get("prefix"))
+	if err != nil {
+		status, msg := mapStoreError(h.logger, "list change heads", err)
+		writeError(w, status, msg)
+		return
+	}
+
+	rows := make([]changeHeadDTO, len(heads))
+	for i, c := range heads {
+		rows[i] = changeHeadDTO{
+			ProjectKey: c.ProjectKey,
+			Name:       c.Name,
+			State:      string(c.State),
+			UpdatedAt:  c.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			UpdatedBy:  c.UpdatedBy,
+		}
+	}
+	writeJSON(w, http.StatusOK, changeHeadsResponse{Rows: rows})
+}
+
 // reservedQueryParams are the query parameters list interprets itself.
 // Every other parameter present is treated as an equality filter on that
 // field name -- resolved, or rejected, by store.QueryChanges' own

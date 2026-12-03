@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -284,33 +285,40 @@ func TestPutChangeFallsBackOnMalformedResponseBody(t *testing.T) {
 	}
 }
 
-// --- ListStateBoard: F1's own fix. cmd/flow's `state list` (and, through
-// it, skills/flow-status/SKILL.md's enumeration) is required to go
-// through this method rather than a hand-written curl call, specifically
+// --- ListOpenChanges / ListChangesByPrefix: F1's own fix. cmd/flow's
+// `state list` and `state get`'s prefix resolver are required to go
+// through these methods rather than a hand-written curl call, specifically
 // so it inherits the header check, the ErrUnavailable classification and
 // the request timeout every other client method already has. These tests
 // are the proof that inheritance actually holds. ---
 
-func TestListStateBoardSucceedsOn200(t *testing.T) {
+// TestListOpenChangesAsksTheHeadsRoute pins the CLI's enumeration to the
+// lean heads route: the live board (/api/v1/stats/state-board) enriches
+// every historic change with tasks, dispatches and costs, which no CLI
+// caller reads and which made `state list` outlast its 2 s timeout.
+func TestListOpenChangesAsksTheHeadsRoute(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/changes/heads" {
+			t.Errorf("path = %q, want /api/v1/changes/heads", r.URL.Path)
+		}
 		if got := r.URL.Query().Get("project"); got != "proj" {
 			t.Errorf("project query param = %q, want %q", got, "proj")
 		}
-		if r.URL.Query().Get("from") == "" || r.URL.Query().Get("to") == "" {
-			t.Errorf("from/to must both be set: %s", r.URL.RawQuery)
+		if r.URL.Query().Has("prefix") {
+			t.Errorf("open listing must not send prefix: %s", r.URL.RawQuery)
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[
-			{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow","nextCommand":"/flow"},
-			{"projectKey":"proj","name":"kan-2","state":"IN_PROGRESS","updatedAt":"2026-08-13T11:00:00Z","updatedBy":"/flow","nextCommand":"/flow-fast"}
+		_, _ = w.Write([]byte(`{"rows":[
+			{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow"},
+			{"projectKey":"proj","name":"kan-2","state":"IN_PROGRESS","updatedAt":"2026-08-13T11:00:00Z","updatedBy":"/flow"}
 		]}`))
 	}))
 	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
-	rows, err := c.ListStateBoard(context.Background(), "proj")
+	rows, err := c.ListOpenChanges(context.Background(), "proj")
 	if err != nil {
-		t.Fatalf("ListStateBoard: %v", err)
+		t.Fatalf("ListOpenChanges: %v", err)
 	}
 	if len(rows) != 2 {
 		t.Fatalf("rows = %d, want 2: %+v", len(rows), rows)
@@ -323,45 +331,70 @@ func TestListStateBoardSucceedsOn200(t *testing.T) {
 	}
 }
 
-func TestListStateBoardEmptyBoardReturnsEmptyNotError(t *testing.T) {
+// TestListChangesByPrefixSendsThePrefix asserts the prefix resolver's
+// lookup is filtered server-side, on the same lean route.
+func TestListChangesByPrefixSendsThePrefix(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/changes/heads" {
+			t.Errorf("path = %q, want /api/v1/changes/heads", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("prefix"); got != "kan-1" {
+			t.Errorf("prefix query param = %q, want kan-1", got)
+		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[]}`))
+		_, _ = w.Write([]byte(`{"rows":[{"projectKey":"proj","name":"kan-1-a","state":"FINISHED"}]}`))
 	}))
 	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
-	rows, err := c.ListStateBoard(context.Background(), "proj")
+	rows, err := c.ListChangesByPrefix(context.Background(), "proj", "kan-1")
 	if err != nil {
-		t.Fatalf("ListStateBoard: %v", err)
+		t.Fatalf("ListChangesByPrefix: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Name != "kan-1-a" || rows[0].State != "FINISHED" {
+		t.Errorf("rows = %+v", rows)
+	}
+}
+
+func TestListOpenChangesEmptyReturnsEmptyNotError(t *testing.T) {
+	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"rows":[]}`))
+	}))
+	defer srv.Close()
+
+	c := client.New(srv.URL, srv.Client())
+	rows, err := c.ListOpenChanges(context.Background(), "proj")
+	if err != nil {
+		t.Fatalf("ListOpenChanges: %v", err)
 	}
 	if len(rows) != 0 {
 		t.Errorf("rows = %+v, want empty", rows)
 	}
 }
 
-func TestListStateBoardFallsBackOnDeadPort(t *testing.T) {
+func TestListOpenChangesFallsBackOnDeadPort(t *testing.T) {
 	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	_, err := c.ListStateBoard(context.Background(), "proj")
+	_, err := c.ListOpenChanges(context.Background(), "proj")
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
 
-func TestListStateBoardFallsBackOnServerError(t *testing.T) {
+func TestListOpenChangesFallsBackOnServerError(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListStateBoard(context.Background(), "proj")
+	_, err := c.ListOpenChanges(context.Background(), "proj")
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
 
-func TestListStateBoardFallsBackOnMalformedBody(t *testing.T) {
+func TestListOpenChangesFallsBackOnMalformedBody(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`not json at all`))
@@ -369,30 +402,30 @@ func TestListStateBoardFallsBackOnMalformedBody(t *testing.T) {
 	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListStateBoard(context.Background(), "proj")
+	_, err := c.ListOpenChanges(context.Background(), "proj")
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
 
-// TestListStateBoardFallsBackWhenSuccessLacksDaemonHeader is F1's own
+// TestListOpenChangesFallsBackWhenSuccessLacksDaemonHeader is F1's own
 // mutation check on this method: a bare look-alike server answering 200
-// with a well-formed board body, but never setting Flow-Daemon, must
+// with a well-formed heads body, but never setting Flow-Daemon, must
 // still be treated as unreachable. Mutating the header check in
-// ListStateBoard (deleting the `if !fromDaemon` branch, or comparing
+// listChangeHeads (deleting the `if !fromDaemon` branch, or comparing
 // against the wrong constant) is exactly what this test would catch --
 // the response body alone is indistinguishable from a genuine one, so the
 // header is the only thing standing between a caller and reporting a
 // forged, always-empty-or-stale "complete" list as the real one.
-func TestListStateBoardFallsBackWhenSuccessLacksDaemonHeader(t *testing.T) {
+func TestListOpenChangesFallsBackWhenSuccessLacksDaemonHeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[{"name":"kan-1","state":"STARTED"}]}`))
+		_, _ = w.Write([]byte(`{"rows":[{"name":"kan-1","state":"STARTED"}]}`))
 	}))
 	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListStateBoard(context.Background(), "proj")
+	_, err := c.ListOpenChanges(context.Background(), "proj")
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 200 must fall back)", err)
 	}
@@ -795,6 +828,26 @@ func (s *inMemoryChangeStore) FindChangesByName(_ context.Context, _ string) ([]
 	return nil, nil
 }
 
+// ListChangeHeads mirrors the real store's filter over the in-memory map:
+// open changes with prefix "", else the name and its "<prefix>-" family.
+func (s *inMemoryChangeStore) ListChangeHeads(_ context.Context, projectKey, prefix string) ([]store.ChangeHead, error) {
+	var out []store.ChangeHead
+	for _, c := range s.changes {
+		if c.ProjectKey != projectKey {
+			continue
+		}
+		if prefix == "" && c.State == store.StateFinished {
+			continue
+		}
+		if prefix != "" && c.Name != prefix && !strings.HasPrefix(c.Name, prefix+"-") {
+			continue
+		}
+		out = append(out, store.ChangeHead{ProjectKey: c.ProjectKey, Name: c.Name, State: c.State, UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
 // ProjectKeysByDisplayName is here purely to keep satisfying
 // api.ChangeStore -- see stubStageStore.ProjectKeysByDisplayName's own
 // doc comment for why: this file's tests never send a display-name
@@ -837,6 +890,10 @@ func (stubStageStore) PutChange(context.Context, store.Change) error {
 }
 
 func (stubStageStore) FindChangesByName(context.Context, string) ([]store.Change, error) {
+	return nil, errStageStoreNotImplemented
+}
+
+func (stubStageStore) ListChangeHeads(context.Context, string, string) ([]store.ChangeHead, error) {
 	return nil, errStageStoreNotImplemented
 }
 
@@ -1120,7 +1177,7 @@ func TestClientSetFindingStatusSendsCategory(t *testing.T) {
 // envelope into per-project records -- the cross-project shape the
 // state-record plan resolution (guard/changeplan.go) reads -- and that a
 // look-alike server missing the daemon header reads as ErrUnavailable,
-// exactly as ListStateBoard requires.
+// exactly as listChangeHeads requires.
 func TestFindStateDecodesRecords(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/changes/find" || r.URL.Query().Get("name") != "kan-1" {

@@ -113,6 +113,9 @@ type ChangeStore interface {
 	// (skills/flow-contracts/core.md), so the answer is every
 	// matching project's row, never one.
 	FindChangesByName(ctx context.Context, name string) ([]store.Change, error)
+	// ListChangeHeads backs GET /api/v1/changes/heads: one project's open
+	// changes, or every change under a name prefix, names and states only.
+	ListChangeHeads(ctx context.Context, projectKey, prefix string) ([]store.ChangeHead, error)
 	// projectResolver backs resolveProjectParam (stats.go), which
 	// parseChangeQuery (changes.go) uses to resolve the changes list's own
 	// "project" filter -- the same rule every stats view applies to its
@@ -407,6 +410,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	newSlotHandler(slots).routes(mux)
 	mux.HandleFunc("GET /api/v1/changes", h.list)
 	mux.HandleFunc("GET /api/v1/changes/find", h.find)
+	mux.HandleFunc("GET /api/v1/changes/heads", h.heads)
 	mux.HandleFunc("GET /api/v1/changes/{project}/{name}", h.get)
 	mux.HandleFunc("PUT /api/v1/changes/{project}/{name}", h.put)
 	mux.HandleFunc("POST /api/v1/stages/begin", sh.begin)

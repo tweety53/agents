@@ -26,7 +26,7 @@ commands:
   state get <name>    print the change's current state
   state set <name>    write the change's whole state, reading it from stdin
   state add-worktree <name> <abs-path> <merge-base>  merge one worktree into the change's record
-  state list          enumerate every change the store holds for this project
+  state list          enumerate this project's open (non-FINISHED) changes
   state dir           print the resolved project's state directory (one line, no store contact)
   stage begin <name>  record the start of one documented pipeline stage
   stage end <name>    record the end, outcome and metrics of a stage

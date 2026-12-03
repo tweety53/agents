@@ -750,11 +750,13 @@ func TestStateGetDoesNotMarkGenuineRecordSynthetic(t *testing.T) {
 //
 // Change names are always "<key>-<slug>", never a bare Jira key, so a
 // caller holding only "kan-574" misses the exact lookup by construction.
-// resolvePrefixCandidate is state get's one retry: it lists the board (the
-// same call `state list` makes) and looks for exactly one row whose name
-// is the requested name or starts with "<name>-".
+// resolvePrefixCandidate is state get's one retry: it asks the heads route
+// for the project's changes under that prefix and looks for exactly one row
+// whose name is the requested name or starts with "<name>-".
 
-// stateGetPrefixServer answers the state-board GET with rowsJSON, a GET
+// stateGetPrefixServer answers the heads GET with rowsJSON -- refusing
+// any lookup that does not carry the bare name as its prefix, so the
+// filtering stays server-side -- a GET
 // for one of resolvedNames with a 200 and a trivial record body (the
 // dispatcher's own retry, once resolvePrefixCandidate has picked a
 // name), and every other GET -- the bare name's own exact-match miss --
@@ -765,7 +767,11 @@ func stateGetPrefixServer(rowsJSON string, resolvedNames ...string) http.Handler
 		resolved[n] = true
 	}
 	return genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/api/v1/stats/state-board") {
+		if r.URL.Path == "/api/v1/changes/heads" {
+			if got := r.URL.Query().Get("prefix"); got != "kan-574" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(rowsJSON))
 			return
@@ -786,7 +792,7 @@ func TestStateGetResolvesUniquePrefixMatch(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(stateGetPrefixServer(`{"view":"state-board","rows":[
+	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
 		{"projectKey":"proj","name":"kan-574-step-1-frontend-calendar-marks","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
 	]}`, "kan-574-step-1-frontend-calendar-marks"))
 	defer srv.Close()
@@ -809,7 +815,7 @@ func TestStateGetReportsAmbiguousPrefixMatch(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(stateGetPrefixServer(`{"view":"state-board","rows":[
+	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
 		{"projectKey":"proj","name":"kan-574-step-1-frontend-calendar-marks","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"},
 		{"projectKey":"proj","name":"kan-574-fix-the-other-thing","state":"IN_PROGRESS","updatedAt":"2026-09-19T21:00:00Z","updatedBy":"/flow"}
 	]}`))
@@ -839,7 +845,7 @@ func TestStateGetPrefixMatchIncludesFinishedRows(t *testing.T) {
 	// A get-time retry keeps FINISHED rows: a caller landing here by way of a
 	// bare-key miss needs to learn a FINISHED change already exists under
 	// that key, not have it silently filtered out of consideration.
-	srv := httptest.NewServer(stateGetPrefixServer(`{"view":"state-board","rows":[
+	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
 		{"projectKey":"proj","name":"kan-574-already-shipped","state":"FINISHED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
 	]}`, "kan-574-already-shipped"))
 	defer srv.Close()
@@ -859,7 +865,7 @@ func TestStateGetNoPrefixMatchIsOrdinaryMiss(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(stateGetPrefixServer(`{"view":"state-board","rows":[
+	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
 		{"projectKey":"proj","name":"kan-999-unrelated-change","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
 	]}`))
 	defer srv.Close()
@@ -882,9 +888,9 @@ func TestStateGetNoPrefixMatchIsOrdinaryMiss(t *testing.T) {
 // `state list` is F1's fix: skills/flow-status/SKILL.md and
 // skills/flow-contracts/core.md's Change name resolution enumerate
 // through this command rather than a hand-written curl call against GET
-// /api/v1/stats/state-board, so they inherit the daemon-header check, the
+// /api/v1/changes/heads, so they inherit the daemon-header check, the
 // ErrUnavailable classification and the request timeout the CLI's other
-// state commands already have (see internal/client's own ListStateBoard
+// state commands already have (see internal/client's own ListOpenChanges
 // tests for the header-mutation proof at the client layer). These tests
 // cover the CLI layer on top of that.
 
@@ -911,10 +917,16 @@ func TestStateListSucceedsAgainstReachableStore(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
+	// Open changes only, from the lean heads route: the live board's
+	// all-history enrichment is the web page's, not the CLI's.
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/changes/heads" || r.URL.Query().Has("prefix") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"view":"state-board","rows":[
-			{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow","nextCommand":"/flow"}
+		_, _ = w.Write([]byte(`{"rows":[
+			{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow"}
 		]}`))
 	}))
 	defer srv.Close()

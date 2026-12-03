@@ -18,8 +18,8 @@ Push only to `<name>`, `<name>:<base>`, `<name>-r<n>:<base>`.
 
 ## Session start
 
-Call `flow state list`. A key/name matching an open session resumes it (**Resume**); a finished one
-ends in one line.
+Call `flow state list` (open changes only). A key/name matching one resumes it (**Resume**); else
+`flow state get <key>` finding a FINISHED one ends in one line.
 
 - **Jira**: key in args, else latest In Progress `Interactive session` issue, else new
   `Interactive session <YYYY-MM-DD>` moved to In Progress (unless args say "no jira"; failures never

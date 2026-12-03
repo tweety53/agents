@@ -167,76 +167,52 @@ func (c *Client) PutChange(ctx context.Context, project, name string, body []byt
 	}
 }
 
-// stateBoardEpoch is the "from" instant ListStateBoard's underlying query
-// asks for -- before any change this store could ever hold, since the
-// store starts empty. It is named as a constant, not merely inlined, so the period stays a real,
-// finite one rather than reading as "unbounded": GET
-// /api/v1/stats/state-board requires both "from" and "to" (design.md,
-// "every statistics view is period-parameterised... rather than filtered
-// in the client"), and this is the caller-invisible choice that makes
-// "list everything" satisfy that requirement instead of asking the daemon
-// for a period it does not offer.
-const stateBoardEpoch = "1970-01-01T00:00:00Z"
-
-// stateBoardURL builds GET /api/v1/stats/state-board's URL for the period
-// [stateBoardEpoch, now), restricted to project when project is not "".
-//
-// "to" is formatted with RFC3339Nano, not the whole-second RFC3339: the
-// view's period is half-open ([from, to), boundaryConvention in
-// internal/api/stats.go), so a "to" floored to the start of the current
-// second would exclude a change updated earlier in that same second --
-// reproduced by hand against a live daemon, where a change written and
-// then immediately listed came back with an empty board until the next
-// second ticked over. The daemon's own parser accepts either: Go's
-// time.Parse recognises an optional fractional-second suffix even when
-// the reference layout (time.RFC3339, used server-side) does not include
-// one, so this is a client-side fix with no server-side counterpart
-// needed.
-func (c *Client) stateBoardURL(project string) string {
-	q := url.Values{}
-	q.Set("from", stateBoardEpoch)
-	q.Set("to", time.Now().UTC().Format(time.RFC3339Nano))
-	if project != "" {
-		q.Set("project", project)
-	}
-	return c.baseURL + "/api/v1/stats/state-board?" + q.Encode()
-}
-
-// StateBoardRow is one row of the store's live state board -- just enough
-// of GET /api/v1/stats/state-board's response (internal/api's
-// stateBoardRowDTO) for a caller to enumerate change names and their
-// current pipeline state. Copied rather than imported, for the same
-// boundary reason daemonHeaderName/daemonHeaderValue are: the CLI knows
-// only HTTP, never the daemon's internal packages. ProjectKey and
-// NextCommand are deliberately not carried here: a caller of this method
-// already knows which project it asked for, and the next-command mapping
-// is `/flow-status`'s own table (skills/flow-status/SKILL.md), not
-// something this package should compute a second copy of.
-type StateBoardRow struct {
+// ChangeHead is one row of GET /api/v1/changes/heads (internal/api's
+// changeHeadDTO): a change's name and current pipeline state -- just enough
+// for a caller to enumerate changes. Copied rather than imported, for the
+// same boundary reason daemonHeaderName/daemonHeaderValue are: the CLI knows
+// only HTTP, never the daemon's internal packages. ProjectKey is not carried:
+// a caller already knows which project it asked for.
+type ChangeHead struct {
 	Name      string `json:"name"`
 	State     string `json:"state"`
 	UpdatedAt string `json:"updatedAt"`
 	UpdatedBy string `json:"updatedBy"`
 }
 
-type stateBoardWireResponse struct {
-	Rows []StateBoardRow `json:"rows"`
+type changeHeadsWireResponse struct {
+	Rows []ChangeHead `json:"rows"`
 }
 
-// ListStateBoard fetches every change the store has recorded for project
-// ("" for every project), via GET /api/v1/stats/state-board. On any
-// outcome other than the store answering 200 with a well-formed body
-// carrying the daemon header, it returns an error wrapping ErrUnavailable
-// -- the same fallback trigger GetChange and PutChange already use, so a
-// caller enumerating changes gets the header check, the ErrUnavailable
-// classification and the request timeout for free, exactly as a caller
-// reading or writing one record does. Never call this in a way that skips
-// it (a hand-written HTTP request in a skill, for instance) -- that is
-// precisely the gap design.md's daemon-owns-db decision rejects: "skills
-// calling curl directly... puts inline HTTP and error handling into every
-// contract file."
-func (c *Client) ListStateBoard(ctx context.Context, project string) ([]StateBoardRow, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.stateBoardURL(project), nil)
+// ListOpenChanges fetches project's open (non-FINISHED) changes via GET
+// /api/v1/changes/heads.
+func (c *Client) ListOpenChanges(ctx context.Context, project string) ([]ChangeHead, error) {
+	return c.listChangeHeads(ctx, project, "")
+}
+
+// ListChangesByPrefix fetches every change of project, FINISHED included,
+// named prefix or "<prefix>-...", via GET /api/v1/changes/heads.
+func (c *Client) ListChangesByPrefix(ctx context.Context, project, prefix string) ([]ChangeHead, error) {
+	return c.listChangeHeads(ctx, project, prefix)
+}
+
+// listChangeHeads calls GET /api/v1/changes/heads. On any outcome other
+// than the store answering 200 with a well-formed body carrying the daemon
+// header, it returns an error wrapping ErrUnavailable -- the same fallback
+// trigger GetChange and PutChange already use, so a caller enumerating
+// changes gets the header check, the ErrUnavailable classification and the
+// request timeout for free. Never call the route in a way that skips it (a
+// hand-written HTTP request in a skill, for instance) -- that is precisely
+// the gap design.md's daemon-owns-db decision rejects: "skills calling curl
+// directly... puts inline HTTP and error handling into every contract
+// file."
+func (c *Client) listChangeHeads(ctx context.Context, project, prefix string) ([]ChangeHead, error) {
+	q := url.Values{}
+	q.Set("project", project)
+	if prefix != "" {
+		q.Set("prefix", prefix)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/changes/heads?"+q.Encode(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
 	}
@@ -252,7 +228,7 @@ func (c *Client) ListStateBoard(ctx context.Context, project string) ([]StateBoa
 		return nil, fmt.Errorf("%w: unexpected status %d", ErrUnavailable, status)
 	}
 
-	var wire stateBoardWireResponse
+	var wire changeHeadsWireResponse
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return nil, fmt.Errorf("%w: response body is not valid JSON", ErrUnavailable)
 	}
@@ -282,7 +258,7 @@ type stateFindWireResponse struct {
 // /api/v1/changes/find?name=<name> -- the one endpoint that crosses the
 // project boundary. On any outcome other than the store answering 200 with
 // a well-formed body carrying the daemon header, it returns an error
-// wrapping ErrUnavailable, exactly as ListStateBoard does. An unknown name
+// wrapping ErrUnavailable, exactly as listChangeHeads does. An unknown name
 // is an empty slice, never an error.
 func (c *Client) FindState(ctx context.Context, name string) ([]StateChange, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
