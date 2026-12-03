@@ -6,20 +6,20 @@ import (
 	"testing"
 )
 
-// TestExtraDispatchDescriptionsMatchReviewPanel keeps extraDispatchDescriptions
-// in step with the always-on extra dispatch's table in
-// skills/flow/review-panel.md, the text the map copies.
-func TestExtraDispatchDescriptionsMatchReviewPanel(t *testing.T) {
+// TestExtraDispatchDescriptionsMatchReviewCatalog keeps
+// extraDispatchDescriptions in step with the Reviews column of the slot
+// table in skills/flow/fragments/review-catalog.md, the text the map copies.
+func TestExtraDispatchDescriptionsMatchReviewCatalog(t *testing.T) {
 	t.Parallel()
-	doc, err := os.ReadFile("../../../skills/flow/review-panel.md")
+	doc, err := os.ReadFile("../../../skills/flow/fragments/review-catalog.md")
 	if err != nil {
-		t.Fatalf("read review-panel.md: %v", err)
+		t.Fatalf("read review-catalog.md: %v", err)
 	}
 	for slot, desc := range extraDispatchDescriptions {
-		name, rest, _ := strings.Cut(desc, " — ")
-		row := "| `" + slot + "` | **" + name + "** — " + rest + " |"
+		_, rest, _ := strings.Cut(desc, " — ")
+		row := "| `" + slot + "` | " + rest + " |"
 		if !strings.Contains(string(doc), row) {
-			t.Errorf("review-panel.md carries no row %q", row)
+			t.Errorf("review-catalog.md carries no row starting %q", row)
 		}
 	}
 }

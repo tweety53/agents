@@ -1980,8 +1980,8 @@ func TestReviewersCountsMutationExtraDispatch(t *testing.T) {
 		bySlot[r.Slot] = r
 	}
 	for slot, desc := range map[string]string{
-		"mutation":      "Mutation — sabotage-proofing",
-		"failure-modes": "Failure-modes — error return, timeout, partial write, concurrent re-entry",
+		"mutation":      "Mutation — sabotage-proofing: breaks the code on purpose to prove the tests notice",
+		"failure-modes": "Failure-modes — error returns, timeouts, partial writes, concurrent re-entry",
 	} {
 		r, ok := bySlot[slot]
 		if !ok {

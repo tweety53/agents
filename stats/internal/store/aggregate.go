@@ -1236,12 +1236,12 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project, model *st
 }
 
 // extraDispatchDescriptions describes the slots that carry one, in the words
-// of skills/flow/review-panel.md's table for them.
+// of the Reviews column of skills/flow/fragments/review-catalog.md.
 var extraDispatchDescriptions = map[string]string{
 	"test-sanity":   "Test-sanity — would each test the diff adds or changes fail if its behaviour broke",
-	"performance":   "Performance — call and query cost: repeats, second instance, N+1, unbounded reads, over-fetch, indexes, transactions, writes, timeouts, caching, blocking, locks, memory, payload, frontend",
-	"failure-modes": "Failure-modes — error return, timeout, partial write, concurrent re-entry",
-	"mutation":      "Mutation — sabotage-proofing",
+	"performance":   "Performance — call and query cost",
+	"failure-modes": "Failure-modes — error returns, timeouts, partial writes, concurrent re-entry",
+	"mutation":      "Mutation — sabotage-proofing: breaks the code on purpose to prove the tests notice",
 }
 
 // AllRecordedRunsUnmeasured reports the third arm of the absence
