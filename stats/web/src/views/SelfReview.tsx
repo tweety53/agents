@@ -22,12 +22,12 @@ const CORPUS = 100;
 const WINDOW_FROM = new Date("2000-01-01T00:00:00Z");
 const STATUS: Record<Show, string | undefined> = { "to-review": "to-review", approved: "approved", declined: "declined", fixed: undefined };
 
-/** The finding's identifier, `<change>#<id>`: what to give an agent that implements it. */
+/** The finding's identifier, `<change>#<id>`: what to give an agent that analyzes it. */
 export const findingRef = (r: SelfReviewRow) => `${r.change}#${r.id}`;
 
 /** The line to paste to an agent: the identifier and how it reads the finding. */
 export const agentPrompt = (r: SelfReviewRow) =>
-  `Implement self-review finding ${findingRef(r)}: read it with \`flow self-review finding-get ${r.id}\`.`;
+  `Analyze self-review finding ${findingRef(r)} and propose a solution, without implementing it yet: read it with \`flow self-review finding-get ${r.id}\`.`;
 
 /** The theme tag a note opens with (`[theme: <tag>] `), and the note without it. */
 export function splitTheme(note: string): { theme: string; title: string } {

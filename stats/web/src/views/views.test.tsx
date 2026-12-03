@@ -1064,6 +1064,8 @@ describe("views render their fixture response's actual values", () => {
     await user.click(screen.getByRole("button", { name: "Copy for agent" }));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("kan-1#3"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("flow self-review finding-get 3"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("propose"));
+    expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("Implement"));
 
     await user.type(screen.getByLabelText("Reason"), "worth it");
     await user.click(screen.getByRole("button", { name: "Approve" }));
