@@ -4,7 +4,7 @@
 // (matched by its key), else the pair the decision names for it, else "not run yet", with the decision's
 // reason beneath it.
 
-import type { ConfidenceRow, RecordDispatch } from "../api";
+import type { RecordDispatch } from "../api";
 
 // Older rows hold `pairs` as prose rather than a list; this panel ignores those.
 type Override = { to?: string; pairs?: unknown; instruction?: string };
@@ -27,7 +27,7 @@ export interface Decision {
   overrides?: unknown;
 }
 
-type Line = { role: string; model: string; reason?: string; prose?: boolean; pct?: string; why?: string };
+type Line = { role: string; model: string; reason?: string; prose?: boolean };
 
 const pairOf = (d: RecordDispatch) => (d.effort && d.effort !== "default" ? `${d.model} · ${d.effort}` : d.model);
 
@@ -78,15 +78,7 @@ const pick = (role: string, p: Pick | undefined, run?: string): Line[] =>
 
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The lowest estimate an implementer filed for any task of a group; none when it filed none. */
-const confidenceOf = (rows: ConfidenceRow[], ids: string[]): { pct: string; why: string } | undefined => {
-  const hit = rows.filter((r) => r.stage === "implement" && (r.task ?? "").split("+").some((t) => ids.includes(t)));
-  if (hit.length === 0) return undefined;
-  const low = hit.reduce((a, b) => (b.score < a.score ? b : a));
-  return { pct: `${low.score}%`, why: low.gaps.join("\n") };
-};
-
-function lines(d: Decision, dispatches: RecordDispatch[], confidence: ConfidenceRow[]): Line[] {
+function lines(d: Decision, dispatches: RecordDispatch[]): Line[] {
   const review = (p: Pick | undefined): Line[] => {
     // A multi-repository change dispatches each slot per repo: `panel-<round>-<slots>-<repo>`.
     return pick(`Review: ${p?.slots?.join(", ") ?? ""}`, p, reviewed(dispatches, p?.slots ?? []));
@@ -97,7 +89,7 @@ function lines(d: Decision, dispatches: RecordDispatch[], confidence: Confidence
   });
   const implementers = d.groups?.length
     ? d.groups.flatMap((g) =>
-        ((ids) => pick(`${ids.length > 1 ? "Tasks" : "Task"} ${ids.join(", ")}`, g, implemented(dispatches, ids)).map((l) => ({ ...l, ...confidenceOf(confidence, ids) })))(
+        ((ids) => pick(`${ids.length > 1 ? "Tasks" : "Task"} ${ids.join(", ")}`, g, implemented(dispatches, ids)))(
           g.tasks ?? (g.bundles ?? []).map(String),
         ),
       )
@@ -117,8 +109,7 @@ function lines(d: Decision, dispatches: RecordDispatch[], confidence: Confidence
 /** Each model of a line's "model · effort / model · effort" as `versionOf` names it; "not run yet" matches nothing. */
 const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ |$)/g, (_, sep, model) => sep + versionOf(model));
 
-/** `confidence` is the change's estimates (KAN-1130): a group that filed one shows its percentage beside its pair. */
-export function DecisionsPanel({ decision, dispatches = [], confidence = [], versionOf = (m) => m }: { decision: Decision; dispatches?: RecordDispatch[]; confidence?: ConfidenceRow[]; versionOf?: (model: string) => string }) {
+export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string }) {
   return (
     <section className="lb-panel" aria-label="Decisions">
       <div className="lb-panel-h">
@@ -126,18 +117,12 @@ export function DecisionsPanel({ decision, dispatches = [], confidence = [], ver
         {decision.class && <span className="lb-panel-note">{[decision.class, decision.execution].filter(Boolean).join(" · ")}</span>}
       </div>
       <div className="lb-panel-b lb-decisions">
-        {lines(decision, dispatches, confidence).map((l, i) => (
+        {lines(decision, dispatches).map((l, i) => (
           <div key={i} className={l.prose ? "lb-decision lb-decision-prose" : "lb-decision"} data-testid="decision-row" title={l.prose ? undefined : l.reason}>
             <span className="lb-decision-head">
               <span className="lb-n">{l.role}</span>
               <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>
                 {versioned(l.model, versionOf)}
-                {l.pct !== undefined && (
-                  <>
-                    {" · "}
-                    <span className="lb-num" data-testid="decision-confidence" title={l.why || undefined}>{l.pct}</span>
-                  </>
-                )}
               </span>
             </span>
             {l.prose && <span className="lb-decision-why">{l.reason}</span>}

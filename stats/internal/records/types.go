@@ -688,8 +688,9 @@ type Request struct {
 // ConfidenceEstimate is one confidence estimate below 100% (KAN-1130): how
 // confident an agent was, 1-99, that the plan is executed as written, and
 // what would move it to 100. Stage is plan or implement. A plan row carries
-// Disposition (raised or later) and no Task; an implement row carries Task --
-// the dispatch's task ids -- and no Disposition. Gaps is the gap list
+// Disposition (raised or later) and no Task; an implement row, only ever an
+// older one (implementers file none now), carries Task -- the dispatch's task
+// ids -- and no Disposition. Gaps is the gap list
 // verbatim; Tags are free-form kebab-case labels. Project is set on reads
 // that span projects. ReviewStatus is the operator's review on the dashboard:
 // to-review from the insert on, then approved or declined, with an optional

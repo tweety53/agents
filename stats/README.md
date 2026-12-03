@@ -126,9 +126,10 @@ restamp of either instant clears it for the next tick to recompute. An open row 
 ## Confidence estimates
 
 Nothing files estimates any more: the `flow confidence` CLI and the implementer's filing step are
-removed. Estimates filed before that stay readable; flowd serves them on `/api/v1/confidence/{project}/{change}`,
-`/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's **Confidence** view
-approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
+removed, and the store refuses an implement-stage estimate. Estimates filed before that stay readable;
+flowd serves them on `/api/v1/confidence-tags` and `/api/v1/stats/confidence-estimates`; the SPA's
+**Confidence** view approves or declines each (`PATCH /api/v1/confidence/{project}/estimates/{id}/review`).
+The run page shows no confidence.
 
 ## Quota readings
 

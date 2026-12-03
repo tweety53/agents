@@ -39,16 +39,6 @@ func (f *fakeStore) ConfidenceEstimatesPage(_ context.Context, status string, li
 	return p, nil
 }
 
-func (f *fakeStore) ConfidenceEstimatesForChange(_ context.Context, projectKey, change string) ([]records.ConfidenceEstimate, error) {
-	out := []records.ConfidenceEstimate{}
-	for _, e := range f.confidence {
-		if e.Project == projectKey && e.Change == change {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
 func (f *fakeStore) ReviewConfidenceEstimate(_ context.Context, projectKey string, id int64, status, reason string) error {
 	for i, e := range f.confidence {
 		if e.Project == projectKey && e.ID == id {
@@ -59,7 +49,7 @@ func (f *fakeStore) ReviewConfidenceEstimate(_ context.Context, projectKey strin
 	return store.ErrConfidenceEstimateNotFound
 }
 
-// TestConfidenceRoutes: the tags route lists the tags; the page route answers the rows of one review status
+// TestConfidenceRoutes: no route serves one change's estimates; the tags route lists the tags; the page route answers the rows of one review status
 // with the total, the paging echo and every status's count, and refuses a
 // bad limit or a missing status (400); PATCH review moves the row to another
 // status with its reason (204) and answers 404 for an unknown id.
@@ -69,11 +59,9 @@ func TestConfidenceRoutes(t *testing.T) {
 	ts := newTestServer(t, fs)
 	fs.confidence = []records.ConfidenceEstimate{{ID: 1, Project: "proj", Change: "kan-1", Stage: "implement", Task: "2+3", Score: 80, Gaps: []string{"g"}, Tags: []string{"missing-fixture"}, ReviewStatus: "to-review"}}
 
-	if code, body := doGet(t, ts, "/api/v1/confidence/proj/kan-1"); code != http.StatusOK || !strings.Contains(body, `"score":80`) {
-		t.Errorf("GET change estimates = %d %q, want the recorded row", code, body)
-	}
-	if code, body := doGet(t, ts, "/api/v1/confidence/proj/other"); code != http.StatusOK || body != "[]\n" {
-		t.Errorf("GET another change's estimates = %d %q, want []", code, body)
+	// The run page shows no confidence: no route serves one change's estimates.
+	if code, body := doGet(t, ts, "/api/v1/confidence/proj/kan-1"); code != http.StatusNotFound || strings.Contains(body, `"score"`) {
+		t.Errorf("GET change estimates = %d %q, want 404", code, body)
 	}
 
 	if code, body := doGet(t, ts, "/api/v1/confidence-tags"); code != http.StatusOK || body != `[{"tag":"missing-fixture","count":1}]`+"\n" {

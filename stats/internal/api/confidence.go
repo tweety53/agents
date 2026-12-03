@@ -17,7 +17,6 @@ import (
 type confidenceStore interface {
 	ConfidenceTags(ctx context.Context) ([]records.ConfidenceTag, error)
 	ConfidenceEstimatesPage(ctx context.Context, status string, limit, offset int) (store.ConfidencePage, error)
-	ConfidenceEstimatesForChange(ctx context.Context, projectKey, change string) ([]records.ConfidenceEstimate, error)
 	ReviewConfidenceEstimate(ctx context.Context, projectKey string, id int64, status, reason string) error
 }
 
@@ -26,19 +25,6 @@ var _ confidenceStore = (*store.Store)(nil)
 type confidenceHandler struct {
 	store  confidenceStore
 	logger *slog.Logger
-}
-
-// forChange serves GET /api/v1/confidence/{project}/{change}: the change's
-// estimates, oldest first, for the run page.
-func (h *confidenceHandler) forChange(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	out, err := h.store.ConfidenceEstimatesForChange(r.Context(), project, change)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("confidence estimates for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // tags serves GET /api/v1/confidence-tags: every tag in use, alphabetically.

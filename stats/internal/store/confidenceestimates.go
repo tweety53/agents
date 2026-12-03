@@ -19,9 +19,8 @@ var confidenceTag = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // validateConfidenceEstimate is the boundary: a score of 1-100; below 100 non-blank gaps and kebab-case tags,
 // both or neither (neither when a gap judge dropped every gap), at 100 neither (it
-// has nothing to close); a
-// plan row with a disposition and no task, an implement row with a task and
-// no disposition.
+// has nothing to close); a plan row with a disposition and no task. Implementers
+// file no estimate: an implement row is refused (older ones stay readable).
 func validateConfidenceEstimate(e records.ConfidenceEstimate) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: "+format, append([]any{ErrConfidenceEstimateInvalid}, a...)...)
@@ -48,17 +47,11 @@ func validateConfidenceEstimate(e records.ConfidenceEstimate) error {
 			return bad("tag %q is not lowercase kebab-case", t)
 		}
 	}
-	switch e.Stage {
-	case "plan":
-		if e.Task != "" || (e.Disposition != "raised" && e.Disposition != "later") {
-			return bad("a plan estimate carries no task and a disposition of raised or later, got task %q, disposition %q", e.Task, e.Disposition)
-		}
-	case "implement":
-		if e.Task == "" || e.Disposition != "" {
-			return bad("an implement estimate carries a task and no disposition, got task %q, disposition %q", e.Task, e.Disposition)
-		}
-	default:
-		return bad("stage must be plan or implement, got %q", e.Stage)
+	if e.Stage != "plan" {
+		return bad("stage must be plan, got %q", e.Stage)
+	}
+	if e.Task != "" || (e.Disposition != "raised" && e.Disposition != "later") {
+		return bad("a plan estimate carries no task and a disposition of raised or later, got task %q, disposition %q", e.Task, e.Disposition)
 	}
 	return nil
 }
@@ -152,8 +145,8 @@ type ConfidencePage struct {
 	ToReview, Approved, Declined int
 }
 
-// lowEnough is which estimates reach To review: one with a gap left, every plan estimate below 100%, an implement
-// one only below 90%. The rest stay stored, shown on the run page and kept under Approved and Declined as before.
+// lowEnough is which estimates reach To review: one with a gap left, every plan estimate below 100%, an older
+// implement one only below 90%. The rest stay stored and kept under Approved and Declined as before.
 const lowEnough = `(cardinality(gaps) > 0 AND (stage = 'plan' OR score < 90))`
 
 // ConfidenceEstimatesPage reads one page of the estimates across all
@@ -191,30 +184,6 @@ func (s *Store) ConfidenceEstimatesPage(ctx context.Context, status string, limi
 			return out, fmt.Errorf("store: confidence estimates page: scan: %w", err)
 		}
 		out.Rows = append(out.Rows, e)
-	}
-	return out, rows.Err()
-}
-
-// ConfidenceEstimatesForChange reads one change's estimates, oldest first,
-// whatever their review status -- what the run page shows.
-func (s *Store) ConfidenceEstimatesForChange(ctx context.Context, projectKey, change string) ([]records.ConfidenceEstimate, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_key, change, stage, COALESCE(task, ''), score, gaps, tags, COALESCE(disposition, ''), recorded_at, review_status, COALESCE(review_reason, '')
-		FROM confidence_estimates
-		WHERE project_key = $1 AND change = $2
-		ORDER BY recorded_at, id
-	`, projectKey, change)
-	if err != nil {
-		return nil, fmt.Errorf("store: confidence estimates for %s/%s: %w", projectKey, change, err)
-	}
-	defer rows.Close()
-	out := []records.ConfidenceEstimate{}
-	for rows.Next() {
-		var e records.ConfidenceEstimate
-		if err := rows.Scan(&e.ID, &e.Project, &e.Change, &e.Stage, &e.Task, &e.Score, &e.Gaps, &e.Tags, &e.Disposition, &e.RecordedAt, &e.ReviewStatus, &e.Reason); err != nil {
-			return nil, fmt.Errorf("store: confidence estimates for %s/%s: scan: %w", projectKey, change, err)
-		}
-		out = append(out, e)
 	}
 	return out, rows.Err()
 }
