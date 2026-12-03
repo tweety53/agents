@@ -295,6 +295,31 @@ func TestDispatchTrackerLeavesTheSelfReviewPassToItsSkill(t *testing.T) {
 	}
 }
 
+// A visual-verify-* agent's row has no tool of its own to end it: its stop ends the row completed.
+func TestDispatchTrackerEndsAVisualVerifyRowOnStop(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	vars, log := trackerStore(t, main)
+	prompt := "Key: visual-verify-1\n" + pointer
+	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
+	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
+		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "text", "text": "verified"}}}}) + "\n"
+	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
+		"agent_transcript_path": tr})
+	if out, rc := runHook(t, "dispatch-tracker", end, vars); rc != 0 || out != "" {
+		t.Fatalf("end: rc %d, out %q", rc, out)
+	}
+	want := "record dispatch end -C " + linked + " -change c1 -key visual-verify-1 -session-token " + caller.For("s1", "") +
+		" -outcome completed -agent-id a0123456789abcdef\n"
+	if b, _ := os.ReadFile(log); string(b) != want {
+		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
+	}
+}
+
 // A stop whose agent was told to report through SubagentHandback and has not called it is not the
 // agent's end: the harness re-prompts it, so no row is ended.
 func TestDispatchTrackerEndsNoRowOnAStopOwingTheHandback(t *testing.T) {
