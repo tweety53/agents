@@ -22,8 +22,8 @@ Call `flow state list` (open changes only). A key/name matching one resumes it (
 `flow state get <key>` finding a FINISHED one ends in one line.
 
 - **Jira**: key in args, else latest In Progress `Interactive session` issue, else new
-  `Interactive session <YYYY-MM-DD>` moved to In Progress (unless args say "no jira"; failures never
-  block: `⚠ Jira: skipped — <reason>`).
+  `Interactive session <YYYY-MM-DD>` moved to In Progress, created without a description (the stop
+  step writes it) (unless args say "no jira"; failures never block: `⚠ Jira: skipped — <reason>`).
 - **Name**: `<lowercased-key>-<slug>` (or `interactive-<YYYYMMDD-HHMM>` UTC).
 
 ```bash
@@ -210,7 +210,7 @@ git -C <project> push origin --delete <name>
 flow state get <name> | jq '.state="FINISHED" | .updatedBy="/flow-interactive close" | del(.synthetic)' | flow state set <name>
 ```
 
-Add `## Session summary` (one line per request) to Jira and move to Done. Confirm `flow state get <name>`
+Set the Jira description to `## Session summary` (one line per request) and move to Done. Confirm `flow state get <name>`
 prints `"state":"FINISHED"`.
 
 ## Resume
