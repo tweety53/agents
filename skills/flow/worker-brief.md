@@ -23,8 +23,7 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
   ```
 
 - **TDD:** Follow `superpowers:test-driven-development` and `superpowers:systematic-debugging` on
-  unplanned failures. Prove a config/file-content test by breaking the property, capturing the
-  failure, and restoring it.
+  unplanned failures.
 - **TARGETED TESTS:** Run only the tests in the task's `**Tests:**` field via the build tool's
   selector — once for RED, once for GREEN, again only after a source edit.
 - **DRIFT CHECK:** Update comments, docs and tests affected by your diff in the same commit; add a
@@ -66,6 +65,6 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
   change the test with the behaviour. Never close an observed failure as "not reproduced".
 - **UNDRAWN:** If a fix needs a UI state, element or copy no cited frame draws, return
   `not-fixed: F<n> — undrawn: <what is missing>`.
-- **FIX REPORT:** Name each finding addressed and behaviour changed with its proof (test before fix,
-  after fix, failing with fix reverted). Each fixed Critical or Important carries
+- **FIX REPORT:** Name each finding addressed and behaviour changed with its proof (failing test
+  before fix, passing after fix). Each fixed Critical or Important carries
   `regression-test: F<n> — <repo-relative path> — <test name>` (or `none — <reason>`).

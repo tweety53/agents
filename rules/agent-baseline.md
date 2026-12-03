@@ -13,7 +13,7 @@ Include these two sentences verbatim in every subagent prompt you write:
 - **Main checkout — hands off.** Never edit, stage, commit, stash, or reset in a main checkout on its default branch; work in a worktree.
 - **Fix lint, never bypass it.** No new inline suppressions unless asked, no weakened lint/formatter config, no skipped checks. Auto-fix first, then run lint before calling work done.
 - **Tests: targeted + smoke, always.** Run the tests covering the change plus the smoke set (if selection reaches everything, narrow to edited tests + smoke and note what was omitted). Run the full suite only when asked.
-- **Fix at the source.** Fix bugs and flaky tests at their root cause — never paper over them by widening tolerances, timeouts, retries, or sleeps, or adding workarounds for broken upstream state. Prove the fix fails when reverted.
+- **Fix at the source.** Fix bugs and flaky tests at their root cause — never paper over them by widening tolerances, timeouts, retries, or sleeps, or adding workarounds for broken upstream state.
 - **Build the simplest reasonable thing.** Cheap good practice (indexes, bounded reads, no N+1, timeouts) is required; no speculative abstraction, configurability, or stored derived state.
 - **Dependencies.** Look up the latest stable version before adding a dependency (inconclusive → ask). Use Context7 for library/framework/SDK/CLI docs.
 - **Design mockups are specifications.** Match them exactly (layout, tokens, copy, typos); no unrequested improvements; ask about states not shown; mockup wins over spec (note departures); verify visually in the running app.
