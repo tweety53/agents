@@ -618,6 +618,8 @@ var RetiredGuards = []string{
 	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
 	"plan-triage", "visual-capture", "pre-existing-failure", "implement-change", "verify-change",
 	"close-task", "write-panel-diff",
+	"check-dev-stack-fresh", "check-base-behind", "sync-base-behind", "sync-onto-base",
+	"check-base-moved", "check-workspace-isolation",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.

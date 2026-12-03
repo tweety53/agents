@@ -64,10 +64,14 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
+  "prepare-workspace": { does: "Validates ## workspace isolation and exports per-worktree env vars", approved: true },
+  "workspace": { does: "Runs a project's ## workspace isolation create or remove command", approved: true },
+  "workspace-remove": { does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
+  "review-decide": { does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
   "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
@@ -78,8 +82,11 @@ const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Checks", guards: ["check-visual-trigger"] },
   { title: "Verify and test tooling", guards: ["run-verify-list", "visual-verdict"] },
   { title: "Mockups and frames", guards: ["render-frames"] },
-  { title: "Workspace and git", guards: ["kickoff-worktree", "resolve-base-branch", "project-get", "stop-worktree-processes"] },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "pair-judge"] },
+  {
+    title: "Workspace and git",
+    guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "stop-worktree-processes"],
+  },
+  { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "review-decide", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",

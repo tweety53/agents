@@ -51,9 +51,9 @@ func TestMigration0128ArchivesRetiredGuardRuns(t *testing.T) {
 		VALUES ('p', 'plan-triage', '/w', 0, 'clear', 9, now(), 'plan-triage', 'opus', 'low', 0.5, 8)`)
 	before := count(`SELECT count(*) FROM archive_guard_runs`)
 
-	// 0129 and 0130 archive the names RetiredGuards gained after 0128 ran.
+	// 0129, 0130 and 0132 archive the names RetiredGuards gained after 0128 ran.
 	var sql []byte
-	for _, f := range []string{"0128_drop_retired_guard_runs.sql", "0129_drop_retired_visual_capture_runs.sql", "0130_drop_retired_wrapper_guard_runs.sql"} {
+	for _, f := range []string{"0128_drop_retired_guard_runs.sql", "0129_drop_retired_visual_capture_runs.sql", "0130_drop_retired_wrapper_guard_runs.sql", "0132_drop_retired_reap_guard_runs.sql"} {
 		b, err := os.ReadFile("migrations/" + f)
 		if err != nil {
 			t.Fatal(err)
