@@ -51,8 +51,8 @@ recommended where honest, convergence confirm last); `## Auto-taken` (`<id>: <ch
 
 **Asking.** Ask when no option can honestly be recommended or a wrong pick is costly to undo;
 otherwise take the recommended option under `## Auto-taken`. A design over ~15 tasks or 25 frames
-asks which slices to split into; each other slice becomes a Story opening `Split from <KEY>` moved
-to **Slice queue**. Settle a non-empty `## Undrawn` first, print the draft's path, ask
+asks which slices to split into; each deferred slice is filed as a linked Story (`Split from <KEY>`).
+Settle a non-empty `## Undrawn` first, print the draft's path, ask
 `## Questions` verbatim (four per **AskUserQuestion**) and append answers under `## Answers`. A
 round ends on **Anything unclear before I move on?** with **Approve the design and move on**
 *(recommended, preview carrying the design)* and **Another round — I have something**; only an
@@ -86,7 +86,7 @@ It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, g
 
 Each decided behaviour is pinned by a named test; each task's verify step runs its own lint and
 tests; user-visible, command, flag, file-format or pipeline changes plan a task naming
-`<project>/README.md`; multi-repository plans group tasks under `## <repository>`.
+`<project>/README.md`.
 
 Run `spectre validate "<name>"`, repair exit-1 findings (exit 2 stops the plan), and return
 `PLAN-WRITTEN` — or `QUESTIONS` if an ambiguity arises, written to `## Questions` for the parent to

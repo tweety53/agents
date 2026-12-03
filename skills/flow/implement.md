@@ -44,6 +44,8 @@ Resume `<project>-worktrees/<name>` and record its path and merge base:
 
 ```bash
 flow state add-worktree <name> <abs-path> <merge-base-sha>
+flow-guard prepare-workspace <worktree>   # export KEY=value lines if ## workspace isolation is declared
+flow-guard workspace create <worktree>    # create per-worktree storage/resources when declared
 ```
 
 A fix run with a non-empty `worktrees` map uses it and adds only missing entries. A worktree with no
@@ -132,5 +134,4 @@ Continue into `skills/flow/review-panel.md`.
 ### One stack for verification tasks
 
 Before the first task whose `**Files:**` only add end-to-end specs, fidelity captures or baselines,
-start the canonical worktree's stack once (`## stop` if declared, then `## run` — never the flow dev
-stack); failed start stops. Keep it up for `flow.verify`.
+start the canonical worktree's stack once (`## stop` if declared, then `## run`); failed start stops. Keep it up for `flow.verify`.

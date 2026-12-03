@@ -1037,37 +1037,6 @@ func TestApplyEndStageMarkTokensAvailableFollowsHarvestedHarnesses(t *testing.T)
 	})
 }
 
-func TestStageBeginWithJiraKeyRecordsAPlanSession(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	req := map[string]any{
-		"projectKey":       "proj",
-		"mainCheckoutPath": "/tmp/proj",
-		"jiraKey":          "KAN-900",
-		"harness":          "claude-code",
-		"sessionToken":     "fp-plan-identity",
-		"command":          "/flow-plan",
-		"stage":            "plan.session",
-		"startedAt":        "2026-09-01T10:00:00Z",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
-	}
-	if fs.stageRuns[0].jiraKey != "KAN-900" || fs.stageRuns[0].changeName != "" {
-		t.Errorf("recorded (jiraKey, changeName) = (%q, %q), want (KAN-900, \"\")", fs.stageRuns[0].jiraKey, fs.stageRuns[0].changeName)
-	}
-	if len(fs.changes) != 0 {
-		t.Errorf("a plan session bootstrapped %d synthetic change(s), want none", len(fs.changes))
-	}
-}
-
 func TestStageBeginRejectsJiraKeyOutsidePlanSession(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()
@@ -1080,31 +1049,6 @@ func TestStageBeginRejectsJiraKeyOutsidePlanSession(t *testing.T) {
 	resp, _ := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
-	}
-}
-
-func TestStageEndWithJiraKeyClosesThePlanSession(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-	begin := map[string]any{
-		"projectKey": "proj", "mainCheckoutPath": "/tmp/proj", "jiraKey": "KAN-900", "harness": "claude-code",
-		"sessionToken": "fp-plan-end", "command": "/flow-plan", "stage": "plan.session", "startedAt": "2026-09-01T10:00:00Z",
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", begin); resp.StatusCode != http.StatusOK {
-		t.Fatalf("begin status = %d; body: %s", resp.StatusCode, body)
-	}
-	end := map[string]any{
-		"projectKey": "proj", "jiraKey": "KAN-900", "command": "/flow-plan", "stage": "plan.session",
-		"endedAt": "2026-09-01T10:30:00Z", "outcome": "staged",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", end)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("end status = %d; body: %s", resp.StatusCode, body)
-	}
-	if fs.stageRuns[0].run.EndedAt == nil || fs.stageRuns[0].run.Outcome == nil || *fs.stageRuns[0].run.Outcome != "staged" {
-		t.Errorf("plan session not closed: %+v", fs.stageRuns[0].run)
 	}
 }
 
@@ -1213,12 +1157,12 @@ func TestStageBeginResponseCarriesSupersededRuns(t *testing.T) {
 	}
 }
 
-// TestChangeFinishedOnCompletedCleanup pins that /flow-fast's and
-// /flow-interactive's completed flow.cleanup mark moves their synthetic
-// change row to FINISHED, and that its begin or a stopped end does not.
+// TestChangeFinishedOnCompletedCleanup pins that /flow-interactive's
+// completed flow.cleanup mark moves its synthetic change row to FINISHED,
+// and that its begin or a stopped end does not.
 func TestChangeFinishedOnCompletedCleanup(t *testing.T) {
 	t.Parallel()
-	for _, command := range []string{"/flow-fast", "/flow-interactive"} {
+	for _, command := range []string{"/flow-interactive"} {
 		for _, outcome := range []string{"completed", "stopped"} {
 			t.Run(command+" "+outcome, func(t *testing.T) {
 				t.Parallel()
@@ -1267,7 +1211,6 @@ func TestApplyBeginStageMarkRefusesRequestOffInteractive(t *testing.T) {
 	}
 	for name, m := range map[string]api.BeginStageMark{
 		"/flow":                   mark("/flow", 3),
-		"/flow-fast":              mark("/flow-fast", 3),
 		"/flow-interactive zero":  mark("/flow-interactive", 0),
 		"/flow-interactive minus": mark("/flow-interactive", -1),
 	} {
@@ -1333,12 +1276,12 @@ func TestFinishedWriteFailureLeavesCleanupOpen(t *testing.T) {
 	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
 	if _, err := api.ApplyBeginStageMark(context.Background(), fs, nil, api.BeginStageMark{
 		ProjectKey: "proj", ChangeName: "chg", Harness: "claude-code",
-		SessionToken: "fc-session-token-finish", Command: "/flow-fast", Stage: "flow.cleanup",
+		SessionToken: "fc-session-token-finish", Command: "/flow-interactive", Stage: "flow.cleanup",
 		StartedAt: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	end := api.EndStageMark{ProjectKey: "proj", ChangeName: "chg", Command: "/flow-fast", Stage: "flow.cleanup",
+	end := api.EndStageMark{ProjectKey: "proj", ChangeName: "chg", Command: "/flow-interactive", Stage: "flow.cleanup",
 		EndedAt: time.Date(2026, 10, 29, 12, 5, 0, 0, time.UTC), Outcome: "completed"}
 	fs.putErr = errors.New("store down")
 	if _, err := api.ApplyEndStageMark(context.Background(), fs, end); err == nil {

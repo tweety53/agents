@@ -37,10 +37,7 @@ import (
 type Command string
 
 const (
-	Flow     Command = "/flow"
-	FlowFast Command = "/flow-fast"
-	FlowPlan Command = "/flow-plan"
-
+	Flow            Command = "/flow"
 	FlowInteractive Command = "/flow-interactive"
 )
 
@@ -59,20 +56,13 @@ type Stage struct {
 // matches the README table's row order; TestStagesMatchReadmeLevelOne
 // checks the two are identical, not merely set-equal.
 var Table = []Stage{
-	// /flow -- mints its own flow.* namespace rather than reusing start./do./finish.,
-	// per design.md's flow-rename-content-split (see README.md's Level 1 table for why).
-	{Key: "flow.plan", Name: "Plan — kickoff to the plan gate", Commands: []Command{Flow, FlowFast, FlowInteractive, FlowPlan}},
-	{Key: "flow.implement", Name: "Implement", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	{Key: "flow.review", Name: "Review", Commands: []Command{Flow, FlowFast}},
-	{Key: "flow.verify", Name: "Verify: lint and test", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowFast, FlowInteractive}},
-	// /flow-plan -- plan.session is its own stage: the research session up to
-	// a capture's kickoff, recorded so its cost joins the change it seeds. A
-	// capture's planning marks flow.plan, which lists FlowPlan for that
-	// reason.
-	{Key: "plan.session", Name: "Plan session — the retired planning command's research up to a capture's kickoff", Commands: []Command{FlowPlan}},
+	{Key: "flow.plan", Name: "Plan — kickoff to the plan gate", Commands: []Command{Flow, FlowInteractive}},
+	{Key: "flow.implement", Name: "Implement", Commands: []Command{Flow, FlowInteractive}},
+	{Key: "flow.review", Name: "Review", Commands: []Command{Flow}},
+	{Key: "flow.verify", Name: "Verify: lint and test", Commands: []Command{Flow, FlowInteractive}},
+	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowInteractive}},
+	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowInteractive}},
+	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowInteractive}},
 }
 
 // Retired maps a stage key only historical rows carry to the Table key that

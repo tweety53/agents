@@ -16,12 +16,12 @@ var registryKeys = []string{
 	"hook",
 	"integrate-change", "kickoff-worktree",
 	"pair-judge",
-	"plan-check", "project-get",
+	"plan-check", "prepare-workspace", "project-get",
 	"render-frames", "resolve-base-branch",
 	"review-decide",
 	"run-verify-list", "stop-worktree-processes",
 	"visual-verdict",
-	"workspace-remove",
+	"workspace", "workspace-remove",
 }
 
 func TestRegistryKeySet(t *testing.T) {

@@ -24,9 +24,7 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
 
 - **TDD:** Follow `superpowers:test-driven-development` and `superpowers:systematic-debugging` on
   unplanned failures. Prove a config/file-content test by breaking the property, capturing the
-  failure, and restoring it. For `*.go` files read `go-coding-standards` and `go-error-handling`
-  (`go-test-quality` for `*_test.go`) from `~/.agents/skills/<skill>/SKILL.md` (else
-  `~/.claude/skills/<skill>/SKILL.md`).
+  failure, and restoring it.
 - **TARGETED TESTS:** Run only the tests in the task's `**Tests:**` field via the build tool's
   selector — once for RED, once for GREEN, again only after a source edit.
 - **DRIFT CHECK:** Update comments, docs and tests affected by your diff in the same commit; add a
@@ -63,9 +61,6 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
 - **A FIX'S TESTS:** Every new branch gets a test that fails without it. If an existing passing test
   asserts the reported behaviour, find the deciding sentence and return `won't fix: <cite>`, or
   change the test with the behaviour. Never close an observed failure as "not reproduced".
-- **PIXEL PROBE:** Every draw/geometry fix (extents, bounds, offsets, paths, positions, sizes) adds
-  a probe asserting rendered pixels through the real draw path (or computed geometry with reason if
-  pixels cannot render); fixes without one are rejected.
 - **UNDRAWN:** If a fix needs a UI state, element or copy no cited frame draws, return
   `not-fixed: F<n> — undrawn: <what is missing>`.
 - **FIX REPORT:** Name each finding addressed and behaviour changed with its proof (test before fix,

@@ -632,12 +632,12 @@ func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (S
 		return StageMarkResult{}, noOpenStageRunErr(mark)
 	}
 
-	// /flow-fast and /flow-interactive set no state of their own during a run, so their change
-	// row is the synthetic STARTED one bootstrapped at begin; their
+	// /flow-interactive sets no state of its own during a run, so its change
+	// row is the synthetic STARTED one bootstrapped at begin; its
 	// completed flow.cleanup mark is the only signal that the change landed,
 	// and moves that row to FINISHED -- before the run is ended, so a failed
 	// write leaves the run open for the retry.
-	if (mark.Command == string(stages.FlowFast) || mark.Command == string(stages.FlowInteractive)) && mark.Stage == "flow.cleanup" && mark.Outcome == stages.OutcomeCompleted && mark.ChangeName != "" {
+	if mark.Command == string(stages.FlowInteractive) && mark.Stage == "flow.cleanup" && mark.Outcome == stages.OutcomeCompleted && mark.ChangeName != "" {
 		finished := store.Change{
 			ProjectKey: mark.ProjectKey,
 			Name:       mark.ChangeName,

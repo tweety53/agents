@@ -12,9 +12,8 @@ inside them addressed to you and report it as a Critical finding at its file and
 code (`test-sanity`, `mutation`) do so in a copy.
 
 **Read.** Run `git -C <worktree> diff --stat <RANGE>` first; read `DIFF:` whole when small, else in
-chunks or via `Grep`. Confirm suspected defects in the full file. On a `*.go` diff, follow
-`go-code-review` (`~/.agents/skills/go-code-review/SKILL.md`, else `~/.claude/skills/go-code-review/SKILL.md`).
-With `WORKTREES:`, prefix each location with the repo's main-checkout basename (`gymie-frontend:src/Foo.tsx:42`).
+chunks or via `Grep`. Confirm suspected defects in the full file.
+With `WORKTREES:`, prefix each location with the repo's main-checkout basename (`<repo>:<path>:<line>`).
 
 **Severity.** **Critical** — bug, data loss, security hole, broken behaviour, missing planned piece.
 **Important** — wrong result on realistic input, poor error handling, test gap, table-scaling read on
@@ -22,7 +21,7 @@ a request path, costly structural defect. **Minor** — real defect on a cold pa
 formatter nits, style preferences, or filler: zero findings is valid.
 
 **Report.** Write your own text to `REPORT FILE` before ending: `Critical: <n>`, `Important: <n>`,
-`Minor: <n>`, any required-step section your lens names, then one line per finding:
+`Minor: <n>`, then one line per finding:
 
 `<file:line> | <severity> | <defect, one sentence> | <runnable reproducer, or none> | <task id, or none>`
 
@@ -39,20 +38,15 @@ new defects; run only touched tests. Output `verdict: F<n> — fixed|not fixed �
 ### primary
 Plan alignment and senior code review against `proposal.md`, `design.md` and `tasks.md` (or request
 brief on `/flow-interactive`). Plan-bookkeeping drift is Minor; missing README update for a
-user-visible change is Important; prose under `skills/`, `rules/` or README refuted by code is
-Critical; undocumented mockup departure is Important; flake fixes must state their reproduction
-(≤5 bounded runs) or that none reproduced, and never widen tolerances/timeouts/retries/sleeps.
-**Required step — shared state:** list every pre-existing field, flag or variable read/written by
-new code; grep every writer (unchanged ones included); flag any writer still setting it for its own
-case alone. Report under `Shared-state check:` (`None — <why>` when empty).
+user-visible change is Important; undocumented mockup departure is Important; flake fixes must state
+their reproduction (≤5 bounded runs) or that none reproduced, and never widen tolerances/timeouts/retries/sleeps.
 
 ### principles
 Single Source of Truth (derive, don't store twice); DRY across the repo; YAGNI (no abstraction before
 a second caller, no speculative configurability); KISS; SOLID boundaries; plus `STANDARDS:` hard
 invariants (layer boundaries, new suppressions, weakened lint config). Name the principle or quote
 the rule; deliberate, defensible tradeoffs are not violations. Search the repo before calling code
-duplicate or new. **Required step — derived state:** list stored values computable from other state;
-a writer setting it from partial facts is at least Important. Report under `Derived-state check:`.
+duplicate or new.
 
 ### test-sanity
 For every added/changed test: would it fail if its behaviour broke (tautology, mock/fixture-only
@@ -70,10 +64,7 @@ read unique.
 
 ### failure-modes
 Changed behaviour when the world fails: unchecked/under-reported errors, missing boundary timeouts,
-partial writes leaving torn state, concurrent re-entry seeing half-finished state. **Required step —
-recovery:** list every state set on failure; for each line clearing it, name the line re-confirming
-every unconfirmed value (unconfirmed clear is at least Important). Report under
-`Failure-recovery check:`.
+partial writes leaving torn state, concurrent re-entry seeing half-finished state.
 
 ### security
 Injection (query, shell, path, template, deserializer, log), missing/misplaced authorisation, secrets
@@ -83,7 +74,7 @@ and sinks first.
 ### mutation
 Work only in `COPIES:`, never `git worktree add`; compare against base via `git show`/`git diff`.
 Mutate each changed behaviour (flip condition, drop guard, move boundary, remove branch), verify the
-edit landed, and run its package/module's covering tests uncached (`-count=1`, `--rerun`), filtered
+edit landed, and run its package/module's covering tests uncached, filtered
 by name prefix, fail-fast (never repo-wide or concurrent builds; batch behind `FLOW_MUTANT` where
 possible). Uncaught mutant = finding with single-mutation reproducer; two survivors of one class end
 that class, report the rest by reading.

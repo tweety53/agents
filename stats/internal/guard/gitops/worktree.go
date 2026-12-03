@@ -453,3 +453,22 @@ func ccMutationCopy(path, name string) bool {
 	g, ok := strings.CutPrefix(base, name+"-mutation-")
 	return ok && g != "" && strings.Trim(g, "0123456789") == ""
 }
+
+// WorkspaceID derives a short deterministic workspace identifier from a change
+// or branch name: ASCII-lowercased, non-alphanumeric bytes folded to `-`,
+// trimmed to at most 12 chars on a `-` boundary, plus a 4-hex sha256 suffix of
+// the original name.
+func WorkspaceID(name string) string {
+	b := []byte(core.ASCIILower(name))
+	for i, c := range b {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			b[i] = '-'
+		}
+	}
+	prefix := string(b)
+	for len(prefix) > 12 && strings.Contains(prefix, "-") {
+		prefix = prefix[:strings.LastIndex(prefix, "-")]
+	}
+	prefix = strings.TrimRight(prefix[:min(12, len(prefix))], "-")
+	return prefix + "-" + core.Sha256Hex(name)[:4]
+}

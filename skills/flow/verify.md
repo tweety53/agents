@@ -42,7 +42,7 @@ the full suite** (`flow-guard run-verify-list -full <worktree> test` under `FLOW
   After a fix, re-run only failing commands until green, then the default list once.
 - **Stale snapshot baselines:** A stale baseline on the base is re-baselined unasked: recapture only
   the failing tests, read each PNG against its old baseline and mockup frame, stage only the named
-  PNGs, commit `test(fidelity): re-baseline <spec basenames>`, re-run. Code-caused or non-screenshot
+  PNGs, commit `test(<module>): re-baseline <spec basenames>`, re-run. Code-caused or non-screenshot
   failures enter **The fix loop**.
 
 ### Live check

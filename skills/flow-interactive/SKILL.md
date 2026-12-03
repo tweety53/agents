@@ -79,7 +79,7 @@ git -C <project> fetch origin
 git -C <project> worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>
 ```
 
-Executor runs `## worktree setup` and `mkdir -p <wt-n>/.superpowers/sdd/<name>/`. In-flight count is
+Executor runs `## worktree setup`, `flow-guard prepare-workspace <wt-n>`, `flow-guard workspace create <wt-n>`, and `mkdir -p <wt-n>/.superpowers/sdd/<name>/`. In-flight count is
 `git worktree list` entries on `refs/heads/<name>-r*`; dispatch in background while <3 and paths do
 not overlap an in-flight brief, else queue in number order. Write brief to
 `<abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md`, pick pair via
@@ -140,12 +140,12 @@ then the project's reinstall commands (no `flow-guard` between pull and reinstal
 stack started from `<wt-n>`).
 
 **7. UI check** (when `flow-guard check-visual-trigger <wt-n>` matches `git diff --name-only <base>..HEAD`):
-begin `flow.verify -request <n>`, open live page with Playwright via Bash, `location.reload()`,
+begin `flow.verify -request <n>`, open the live page, reload it,
 screenshot into `<changeRoot>`, read against ask (and real live data if a view default changed),
 stop any step-6 worktree stack (`## stop`, then `flow-guard stop-worktree-processes <wt-n>`), and
 end `completed -screenshot <path>` or `failed -reason '<defect>'` (then fix + steps 4–7).
 
-**8. End.** Require `Red:` lines when diff touches `_test.go`/`.test.ts`/`.test.tsx`. For a
+**8. End.** Require `Red:` lines when the diff adds or changes tests. For a
 self-review finding request, run `flow self-review finding-implement <id> -commit <sha>` first.
 
 ```bash
@@ -160,18 +160,21 @@ worktree (`flow-guard workspace-remove <project> <name>-r<n>`), report briefly.
 ## Operator-asked subagents
 
 Step-3 executors and ad-hoc operator-requested subagents use `Role: operator-asked`, key
-`operator-<k>`, `description` starting `operator-<k>`, pair from `flow-guard pair-judge operator-asked`:
+`operator-<k>`, `description` starting `operator-<k>`, pair from `flow-guard pair-judge operator-asked`.
+`dispatch-tracker` records `Agent` dispatches automatically; for manual recording:
 
 ```bash
-flow record dispatch begin -change <name> -role operator-asked -model <model> -effort <level> -key operator-<k> -request <n>
-flow record dispatch end -change <name> -key operator-<k> -outcome <outcome> -agent-id <id> [-commit <sha>]
+flow record dispatch begin -change <name> -role implementer -policy-role operator-asked -model <model> -effort <level> -key operator-<k> -request <n> -session-token <token>
+flow record dispatch end -change <name> -key operator-<k> -session-token <token> -outcome <outcome> -agent-id <id> [-commit <sha>]
 ```
 
 ## Explicit stop
 
 On an explicit stop: finish in-flight requests, drop queued ones, remove `<name>-r<n>` worktrees
-with `flow-guard workspace-remove`, run **Run the self-review pass** (`skills/flow/land.md`) under
-`flow.self-review`, then under `flow.cleanup` (clean tree + `<name>` merged into `origin/<base>`):
+with `flow-guard workspace-remove`, run **Run the self-review pass** (`skills/flow/land.md`)
+bracketed by `flow stage begin|end -command '/flow-interactive' -stage flow.self-review <name>`,
+then bracket cleanup by `flow stage begin|end -command '/flow-interactive' -stage flow.cleanup <name>`
+(clean tree + `<name>` merged into `origin/<base>`):
 
 ```bash
 flow change save -C <worktree> <name>

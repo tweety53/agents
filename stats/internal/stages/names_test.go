@@ -219,7 +219,7 @@ func TestRetiredStageKeyIsRejected(t *testing.T) {
 // the stage's history across two keys. Marks already stored under it are only
 // read back as raw keys, which no validation touches.
 func TestRetiredPushArchiveKeyIsRejected(t *testing.T) {
-	for _, cmd := range []stages.Command{stages.Flow, stages.FlowFast} {
+	for _, cmd := range []stages.Command{stages.Flow, stages.FlowInteractive} {
 		if err := stages.Validate(cmd, "flow.push-archive"); err == nil {
 			t.Errorf("Validate(%s, flow.push-archive): got nil, want a rejection", cmd)
 		}
@@ -360,32 +360,8 @@ func TestFlowInteractiveSkillKeysAreValid(t *testing.T) {
 	}
 }
 
-func TestPlanSessionIsADocumentedFlowPlanStage(t *testing.T) {
-	if err := stages.Validate(stages.FlowPlan, "plan.session"); err != nil {
-		t.Fatalf("Validate(/flow-plan, plan.session) = %v, want nil", err)
-	}
-	if stages.Valid(stages.Flow, "plan.session") {
-		t.Error("plan.session must not be valid for /flow")
-	}
-}
-
-// TestFlowPlanMarksThePlanningStages pins that a /flow-plan capture, which
-// plans as /flow does, marks flow.plan -- and still not flow.kickoff, whose
-// time plan.session spans.
-func TestFlowPlanMarksThePlanningStages(t *testing.T) {
-	for _, c := range []stages.Command{stages.Flow, stages.FlowPlan} {
-		if err := stages.Validate(c, "flow.plan"); err != nil {
-			t.Errorf("Validate(%s, flow.plan) = %v, want nil", c, err)
-		}
-	}
-	if stages.Valid(stages.FlowPlan, "flow.kickoff") {
-		t.Error("flow.kickoff must not be valid for /flow-plan")
-	}
-}
-
-// TestFlowInteractiveStageKeys pins /flow-interactive to the eleven flow.*
-// keys it reuses (design.md, reuse-flow-stage-keys), in Table order, and
-// to nothing else.
+// TestFlowInteractiveStageKeys pins /flow-interactive to the six flow.*
+// keys it uses, in Table order, and to nothing else.
 func TestFlowInteractiveStageKeys(t *testing.T) {
 	want := []string{
 		"flow.plan", "flow.implement", "flow.verify", "flow.land", "flow.self-review", "flow.cleanup",

@@ -151,7 +151,7 @@ func TestPlanCheckRunsWithReadOnlyTools(t *testing.T) {
 	if i := slices.Index(a, "--tools"); i < 0 || a[i+1] != "Read,Grep,Glob" {
 		t.Errorf("argv %q", a)
 	}
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "**1. Implementer groups.**") {
+	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "1. **Implementer groups:**") {
 		t.Errorf("plan-check prompt lacks the shared decision rules: %q", a)
 	}
 	want, _ := filepath.EvalSymlinks(wt)
@@ -248,7 +248,7 @@ func TestPlanCheckDigest(t *testing.T) {
 		t.Errorf("digest carries a rubric or a missing file:\n%s", got)
 	}
 	a := stub.argv(t)
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## The checks") {
+	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## Checks") {
 		t.Errorf("full mode did not use the merged plan-check prompt: %q", a)
 	}
 }

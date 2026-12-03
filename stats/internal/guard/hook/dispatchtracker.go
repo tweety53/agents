@@ -22,7 +22,7 @@ import (
 // PreToolUse, in this order:
 //
 //  1. It denies a fork (subagent_type "fork") in a flow session -- one whose transcript records a
-//     /flow, /flow-interactive, /flow-plan or /flow-self-review command or a Skill call on a flow
+//     /flow, /flow-interactive or /flow-self-review command or a Skill call on a flow
 //     skill, or whose session holds a stage run in the store -- or one whose prompt names a flow
 //     skill: a flow dispatch is a fresh agent whose prompt carries the paths it needs. A fork
 //     outside a flow session inherits the parent's context and passes.
@@ -75,8 +75,8 @@ const dtForkReason = "Dispatch blocked (fork-refused): no flow phase, and no loo
 	"session's context."
 
 var (
-	dtFlowCommand = regexp.MustCompile(`<command-name>/flow(?:-fast|-interactive|-plan|-self-review)?</command-name>`)
-	dtFlowSkills  = []string{"flow", "flow-interactive", "flow-plan", "flow-self-review"}
+	dtFlowCommand = regexp.MustCompile(`<command-name>/flow(?:-interactive|-self-review)?</command-name>`)
+	dtFlowSkills  = []string{"flow", "flow-interactive", "flow-self-review"}
 	dtRoleLine    = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	dtAdHocKey    = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
 	dtPlanningKey = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
@@ -96,9 +96,9 @@ var (
 var dtRowRole = map[string]string{
 	"implementer": "implementer", "operator-asked": "implementer",
 	"panel-reviewer": "reviewer", "panel-rerun": "reviewer",
-	"fixer": "panel-fix", "panel-fix": "panel-fix", "minor-fix": "panel-fix", "no-progress-fixer": "panel-fix",
+	"fixer":           "panel-fix",
 	"visual-verifier": "verifier",
-	"planner":         "planner", "plan-designer": "planner", "designer": "planner",
+	"planner":         "planner", "designer": "planner",
 	"explorer": "explorer", "general": "general",
 }
 

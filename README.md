@@ -115,9 +115,9 @@ flowchart TD
   role may run on; a small judge call picks one for each task, so cheap work runs on a cheap model.
 - **Visual verify.** When a change touches the UI, an agent runs the app, screenshots it and compares
   each screen with the mockup, side by side; a difference sends the change back to be fixed.
-- **Each change works in its own space.** Its own git worktree, and where the project declares it,
-  its own database, storage bucket and ports, so two changes can run at once without touching each
-  other or your main checkout.
+- **Each change works in its own space.** Its own git worktree, and where the project declares
+  `## workspace isolation`, its own database, storage bucket, cache index and ports, so changes can
+  run without touching each other or your main checkout.
 - **Guards decide, not agents.** Every check that matters is tested code whose exit code is the
   verdict; nothing rests on an agent saying it behaved.
 - **A dashboard of every run.** State, cost, time, reviewers and guard results for every change, in a
@@ -177,7 +177,7 @@ flowchart TD
     grant -- yes --> land --> rei --> trig
     trig -- yes --> ui --> endr
     trig -- no --> endr
-    ui -. defect .-> ver
+    ui -. defect .-> fixr
     endr -- "next message" --> rec
     endr --> stop --> sr --> done
 
@@ -235,7 +235,6 @@ fails if it drifts from the code, so edit both together.
 | `flow.land` | Land |
 | `flow.self-review` | Run the self-review pass (run 1) |
 | `flow.cleanup` | Cleanup (run 2) ▸ |
-| `plan.session` | Plan session — the retired planning command's research up to a capture's kickoff |
 
 ▸ marks a stage with substructure; its procedure lives in the phase file under `skills/flow/`.
 

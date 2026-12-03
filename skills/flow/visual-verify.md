@@ -1,22 +1,22 @@
 # Visual verification
 
 Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visual-trigger` matches
-`.flow/project.md`'s `ui paths` and `decision.json` does not record `visual.verify: skipped`
-(cross-repo: `flow-guard check-visual-trigger --repo <repo-name> <canonical-worktree>`).
+`.flow/project.md`'s `ui paths` and `decision.json` does not record `visual.verify: skipped`.
 
 ## Loop
 
 1. **Render tagged design frames.** If `design repo` is declared, run
    `flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md` (passing
    `design.md` only if present).
-2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, start via `start`
-   (else `## run`) and note that this stage started it. Never reuse a stale build (check
+2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, export
+   `flow-guard prepare-workspace <worktree>`, run `flow-guard workspace create <worktree>`, start
+   via `start` (else `## run`) and note that this stage started it. Never reuse a stale build (check
    `fingerprint` if declared).
 3. **Capture and pair.** Run `## visual verification`'s `capture` command in the worktree (or the
    `regression checkout`'s worktree on the change branch, never its main checkout; 10-minute timeout,
    kill process group on timeout). List PNGs written under `screenshots` (`<spec>-snapshots/` for a
-   spec) and pair each with the `mockups` frame whose stem matches after stripping `-darwin`/`-linux`/`-win32`
-   (or one further `-<project>` segment). Non-zero exit, timeout, or empty output stops as a defect.
+   spec) and pair each with the `mockups` frame whose stem matches after stripping OS/project
+   suffixes. Non-zero exit, timeout, or empty output stops as a defect.
 4. **Inspect with `visual-verifier`.** Dispatch one fresh subagent (`Role: visual-verifier`, key
    `visual-verify-<k>`, pair from `flow-guard pair-judge visual-verifier <digest>`, baseline
    pointer, screenshot/frame pairs, worktree, merge base, app URL, `<changeRoot>`, and this

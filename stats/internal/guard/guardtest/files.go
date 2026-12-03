@@ -38,6 +38,13 @@ func ProjectRepo(t *testing.T, name, cfg string) string {
 	return repo
 }
 
+const ProjectCommands = `
+| Command | Runs |
+|---------|------|
+| ` + "`create`" + ` | ` + "`./scripts/workspace create`" + ` |
+| ` + "`remove`" + ` | ` + "`./scripts/workspace remove`" + ` |
+`
+
 func Exists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil

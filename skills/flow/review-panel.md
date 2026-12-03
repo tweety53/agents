@@ -58,9 +58,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`).
 
 ```jsonl
-{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"skills/flow/review-panel.md:40","reproducer":"none — read from the prose","note":"the diff line writes each worktree with `>`, so a second worktree overwrites the first's section and a two-repository panel reads one repository"}
-{"round":0,"slot":"failure-modes","dispatch-seq":39,"status":"open","severity":"Important","location":"stats/internal/guard/plans/reviewdecide.go:51","reproducer":"none — read from the code","note":"a decider call that times out leaves no pick file, so the dispatch records no pair"}
-{"round":0,"slot":"principles","dispatch-seq":40,"status":"open","severity":"Minor","location":"skills/flow/review-panel.md:30","reproducer":"none — prose","note":"the paragraph names the diff file but not the exclude list it applies"}
+{"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"path/to/file:40","reproducer":"none — read from code","note":"<one-sentence defect>"}
 ```
 
 **Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree
@@ -87,8 +85,7 @@ no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y
    `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
 3. **Verify.** Fix diff touches a named path with a non-comment change (or is test-only,
    comment-only for a comment finding, or history repair for a commit finding). Fixed
-   Critical/Important findings leave a tracked regression test; draw/geometry fixes land a
-   `PIXEL PROBE`.
+   Critical/Important findings leave a tracked regression test.
 4. **Re-run.** Write `fix-round-<N>.diff`, then re-run only slots that raised a fixed finding on
    `Role: panel-rerun` (with `FINDINGS` and `FIX REPORT`; test-list defect also re-runs `primary`;
    skip if delta is empty). No round cap.

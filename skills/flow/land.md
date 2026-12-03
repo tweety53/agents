@@ -51,10 +51,8 @@ Resolve in place: read both sides, keep upstream *and* this change's intent, no 
   deleted, note in handoff.
 - Stop and ask only when no honest resolution exists (other modify/delete, non-baseline binary,
   upstream removed something needed): leave rebase as-is, report files and why.
-- Conflicted visual-baseline PNG: recapture (`capture --update-snapshots=all` against synced app
-  worktrees), `git add`, stop any stack you started, continue. Restore a screen file whose hand
-  resolution already cost a visual fix round (`git checkout <pre-rebase sha> -- <path>`) and
-  re-apply base behaviour.
+- Conflicted visual-baseline PNG: re-run `## visual verification`'s capture command against the
+  synced worktree, `git add`, stop any stack you started, continue.
 - After resolving: run `## lint` and `## test` once (failure stops before landing); recapture any
   recorded baseline; name conflicted files and resolutions in handoff.
 

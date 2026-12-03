@@ -60,13 +60,13 @@ for a reader who has not seen the run (plain words before pipeline terms). Befor
 `noted` referencing `<change>#<id>`.
 
 ```bash
-flow self-review finding -change kan-1167-panel-diff -kind fix -severity important \
-  -title 'Reviewer prompts over 256 KB fail their first read' \
-  -impact 'every reviewer of the change re-read its prompt in pages; 2 dispatches, ~40k tokens' \
-  -evidence 'dispatch 38: 421.9 KB diff read failed; dispatch 39: 269.9 KB prompt read failed' \
-  -root-cause 'the reviewer prompt inlines the whole panel diff whatever its size.' \
-  -proposal 'over 200 KB, the prompt names the diff file by path instead of inlining it. Effort: S' \
-  -files skills/flow/review-panel.md
+flow self-review finding -change <name> -kind fix -severity important \
+  -title '<short title, ≤80 chars>' \
+  -impact '<cost or failure impact>' \
+  -evidence '<dispatch/run evidence>' \
+  -root-cause '<root cause>' \
+  -proposal '<proposed change>. Effort: S' \
+  -files <repo-relative-path>
 ```
 
 `-kind` is `fix`, `cut`, or `simplify`; `-title` ≤80 chars; `-proposal` ends in `Effort: S|M|L`.

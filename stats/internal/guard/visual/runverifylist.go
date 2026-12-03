@@ -482,6 +482,22 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	wt, list := args[0], args[1]
 	childEnv := core.ChildEnv(env)
+	branch, _ := core.Capture(core.EnvGit(env)("-C", abs(wt), "symbolic-ref", "--quiet", "--short", "HEAD"))
+	if _, change := gitops.ChangeName(strings.TrimSpace(branch)); change || strings.TrimSpace(branch) == "" {
+		prep := core.RunSibling(env, "prepare-workspace", abs(wt))
+		prep.Env, prep.Stderr = childEnv, stderr
+		prepOut, prepErr := prep.Output()
+		if prepErr != nil {
+			fmt.Fprintf(stderr, "run-verify-list: flow-guard prepare-workspace failed on %s — no command ran:\n%s", wt, prepOut)
+			core.Reason(env, "prepare-workspace-failed")
+			return 2
+		}
+		for _, kv := range core.ReadLines(string(prepOut)) {
+			if k, _, ok := strings.Cut(kv, "="); ok && core.Exportable.MatchString(kv) && env.Getenv(k) == "" {
+				childEnv = append(childEnv, kv)
+			}
+		}
+	}
 	rawVerify := ""
 	if b, err := os.ReadFile(filepath.Join(abs(wt), ".flow", "project.md")); err == nil {
 		rawVerify = core.Cells(string(b))["verify"]

@@ -718,32 +718,6 @@ func TestStageEndNoOpenRunNamesMissingBegin(t *testing.T) {
 	}
 }
 
-func TestStageBeginJiraKeySendsAPlanSessionMark(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var got map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-plan", "-stage", "plan.session", "-session-token", "fp-cli-plan-20261024T000000Z", "-jira-key", "KAN-900"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got["jiraKey"] != "KAN-900" || got["changeName"] != "" {
-		t.Errorf("request (jiraKey, changeName) = (%v, %v), want (KAN-900, \"\")", got["jiraKey"], got["changeName"])
-	}
-}
-
 func TestStageBeginJiraKeyAndChangeNameTogetherIsAUsageError(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -829,7 +803,7 @@ func TestStageMarkBeginsAndEndsEachKey(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),
 		[]string{"stage", "mark", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-command", "/flow-fast", "-stages", "flow.plan,flow.implement", "-harness", "test-harness",
+			"-command", "/flow-interactive", "-stages", "flow.plan,flow.implement", "-harness", "test-harness",
 			"-session-token", "ff-session-token-mark-happy-20261024T000000Z", "kan-860"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
@@ -980,7 +954,7 @@ func TestStageMarkFailsLoudlyOnADeadStore(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(),
 		[]string{"stage", "mark", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-			"-command", "/flow-fast", "-stages", "flow.plan,flow.implement",
+			"-command", "/flow-interactive", "-stages", "flow.plan,flow.implement",
 			"-session-token", "ff-session-token-mark-dead-20261024T000000Z", "kan-860"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 

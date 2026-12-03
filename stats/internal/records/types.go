@@ -633,10 +633,12 @@ var GuardHelpers = []string{
 	"kickoff-worktree",
 	"pair-judge",
 	"plan-check",
+	"prepare-workspace",
 	"project-get",
 	"resolve-base-branch",
 	"run-verify-list",
 	"stop-worktree-processes",
+	"workspace",
 }
 
 // RequestBegin is the opening half of one /flow-interactive request's

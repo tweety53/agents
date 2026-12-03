@@ -12,7 +12,7 @@ finding: `**F<k>** [blocker|finding|advisory] <artifact>:<line> — <what is wro
 No praise, no summary, no manufactured findings.
 
 ### 1. Codebase
-Verify paths, symbols, guard behaviour, and claims against the repo (contradiction = `blocker`).
+Verify paths, symbols, and claims against the repo (contradiction = `blocker`).
 Tasks changing a signature/behaviour must list callers in `**Files:**` or explain why none change.
 Search for existing equivalents before adding new helpers/files (missed reuse = `finding`).
 
@@ -34,10 +34,10 @@ Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-
 
 ## Decision
 
-1. **Implementer groups:** every task in exactly one group (≤3 tasks, single repo per group). Fill
+1. **Implementer groups:** every task in exactly one group (≤3 tasks). Fill
    to cap in plan order, keeping dependent/shared-file tasks together.
 2. **Review panel:** pick from **The review catalog** below only reviewers with something to read
-   (`primary` always; docs-only `.md`/`.mdc`/`docs/*.html` → `primary` alone). One slot per entry.
+   (`primary` always; docs-only → `primary` alone). One slot per entry.
 3. **Visual verification:** `not configured` if no `## visual verification`; else `required` if
    anything user-visible can change (including consumed API responses, CORS, auth, routing; doubt →
    `required`), else `skipped`. Name no model or effort.
