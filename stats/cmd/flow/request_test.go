@@ -711,3 +711,40 @@ func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%q, want 1 with the flowd-unreachable line", code, stderr)
 	}
 }
+
+// TestRecordRequestEndLandsInAnotherRepository pins a request whose work
+// landed in another repository that carries none of the session's scratch:
+// -C names that repository's checkout, which the gate checks in place of the
+// session's, without the .superpowers/ checks.
+func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	env := newTestEnv(t)
+	fx := newRequestFixture(t)
+	if err := os.RemoveAll(filepath.Join(fx.peer, ".superpowers")); err != nil {
+		t.Fatal(err)
+	}
+	fx.git("rm", "-q", ".gitignore")
+	fx.git("commit", "-q", "-m", "no scratch ignore")
+	fx.git("push", "-q", "origin", fx.name+":main")
+	base := fx.git("rev-parse", "HEAD")
+	docs := fx.commit(t, "docs/a.md", true)
+	fx.stamp(t, docs)
+
+	const owner = "session-project"
+	d := &requestDaemon{owner: owner, runs: `[{"stageRunId":1,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
+	srv := httptest.NewServer(d.handler(t))
+	defer srv.Close()
+	code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%q, want 0", code, stderr)
+	}
+	if d.count("POST /api/v1/records/"+owner+"/"+fx.name+"/requests/end") != 1 {
+		t.Errorf("calls %v, want the end written under %q", d.calls, owner)
+	}
+	// The same checkout as the change's own project is no other repository: refused.
+	d.owner = ""
+	if code, _, _ := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base); code != 1 {
+		t.Errorf("same-repo end without scratch: exit=%d, want 1", code)
+	}
+}

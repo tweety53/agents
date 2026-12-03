@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,16 @@ import (
 //     `flow record dispatch begin`, unless one is open under its key or the key is the self-review
 //     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. The change, its
 //     project and /flow-interactive request are the session's latest open stage run's, else its
-//     latest's; a `<change>-r<n>` worktree the prompt names is the request.
+//     latest's; the prompt's `Request: <n>` line is the request, else a `<change>-r<n>` worktree
+//     the prompt names, else the stage run's.
+//  4. In a /flow-interactive session (its stage run's command) whose change is not FINISHED, it
+//     denies an implementer, operator-asked or general dispatch -- not an Explore or Plan type, a
+//     self-review-* or panel-* key -- whose prompt names no request (no `Request: <n>` line, no
+//     `<change>-r<n>` worktree) or one the store holds ended or not at all: every operator ask is a
+//     request recorded before its work is dispatched, so its dispatches, landing and outcome read
+//     under it. The deny gives the `flow record request begin` command and the line to add. A
+//     request's work may live in another repository than the session's: with a `Request:` line any
+//     worktree path passes. A store that does not answer the request list lets the dispatch through.
 //     The key is dtKey's; the role the prompt's `Role:` line, else -- for a flow-* type -- the one
 //     role its Key shape names (dtKeyRoles), else explorer (Explore) or general, mapped to the row
 //     role dtRowRole gives it; the token caller.For the session and the payload's agent_id; the
@@ -78,6 +88,7 @@ var (
 	dtFlowCommand = regexp.MustCompile(`<command-name>/flow(?:-interactive|-self-review)?</command-name>`)
 	dtFlowSkills  = []string{"flow", "flow-interactive", "flow-self-review"}
 	dtRoleLine    = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
+	dtRequestLine = regexp.MustCompile(`(?m)^Request:[ \t]*([1-9][0-9]*)[ \t]*$`)
 	dtAdHocKey    = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
 	dtPlanningKey = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
 	// dtBeginKey is a description word begun as a key: a Key shape of the dispatch sites the skills
@@ -147,6 +158,10 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 		_, _ = io.WriteString(stdout, hookDenyJSON(dtPointerReason))
 		return
 	}
+	if reason := dtRequestDeny(env, payload, in); reason != "" {
+		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
+		return
+	}
 	if args := dtBegin(env, payload, in); args != nil {
 		_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", args...)
 	}
@@ -155,7 +170,8 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 // dtBegin is the `flow record dispatch begin` argv for the dispatch, nil when none is owed.
 func dtBegin(env core.Env, payload, in map[string]any) []string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
-	roleID := ""
+	roleID := dtRoleID(prompt, typ)
+	role := dtRowRole[roleID]
 	if m := dtRoleLine.FindStringSubmatch(prompt); m != nil {
 		roleID = m[1]
 	} else if k := core.KeyLine.FindStringSubmatch(prompt); k != nil && strings.HasPrefix(typ, "flow-") {
@@ -166,10 +182,6 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 			}
 		}
 	}
-	if roleID == "" {
-		roleID = map[string]string{"Explore": "explorer", "general-purpose": "general", "claude": "general", "": "general"}[typ]
-	}
-	role := dtRowRole[roleID]
 	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
 	unkeyed := strings.HasPrefix(key, "agent-") && typ != "Explore" && typ != "Plan" && role != "explorer" && role != "general"
 	session, cwd := strOf(payload["session_id"]), strOf(payload["cwd"])
@@ -210,9 +222,9 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 	if m := dtTaskKey.FindStringSubmatch(key); m != nil {
 		args = append(args, "-task", m[1])
 	}
-	request := run.request
-	if m := regexp.MustCompile(`-worktrees/` + regexp.QuoteMeta(run.change) + `-r(\d+)(?:[^A-Za-z0-9_-]|$)`).FindStringSubmatch(prompt); m != nil {
-		request = m[1]
+	request := dtPromptRequest(prompt, run.change)
+	if request == "" {
+		request = run.request
 	}
 	if request != "" {
 		args = append(args, "-request", request)
@@ -222,6 +234,90 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 		args = append(args, "-pair-pick", pick)
 	}
 	return args
+}
+
+// dtRoleID is the dispatch's policy role id: the prompt's `Role:` line, else -- for a flow-* type --
+// the one role its Key shape names, else explorer (Explore) or general.
+func dtRoleID(prompt, typ string) string {
+	if m := dtRoleLine.FindStringSubmatch(prompt); m != nil {
+		return m[1]
+	}
+	if k := core.KeyLine.FindStringSubmatch(prompt); k != nil && strings.HasPrefix(typ, "flow-") {
+		for _, kr := range dtKeyRoles {
+			if kr.key.MatchString(k[1]) {
+				return kr.role
+			}
+		}
+	}
+	return map[string]string{"Explore": "explorer", "general-purpose": "general", "claude": "general", "": "general"}[typ]
+}
+
+// dtPromptRequest is the request the prompt names: its `Request: <n>` line, else the n of a
+// `<change>-r<n>` worktree it names; "" for none.
+func dtPromptRequest(prompt, change string) string {
+	if m := dtRequestLine.FindStringSubmatch(prompt); m != nil {
+		return m[1]
+	}
+	if m := regexp.MustCompile(`-worktrees/` + regexp.QuoteMeta(change) + `-r(\d+)(?:[^A-Za-z0-9_-]|$)`).FindStringSubmatch(prompt); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// dtRequestDeny is the deny reason for a /flow-interactive dispatch whose request is not open in
+// the store, "" when it passes (see the header's step 4).
+func dtRequestDeny(env core.Env, payload, in map[string]any) string {
+	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
+	switch dtRoleID(prompt, typ) {
+	case "implementer", "operator-asked", "general":
+	default:
+		return ""
+	}
+	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
+	if typ == "Explore" || typ == "Plan" || strings.HasPrefix(key, "self-review-") || strings.HasPrefix(key, "panel-") {
+		return ""
+	}
+	run := dtSession(env, strOf(payload["session_id"]))
+	if run.command != "/flow-interactive" || run.change == "" || run.project == "" ||
+		dtFinished(env, run.project, "", run.change) {
+		return ""
+	}
+	v, err := core.GetJSON(env, "/api/v1/records/"+url.PathEscape(run.project)+"/"+url.PathEscape(run.change)+"/requests", hookBound(env, 2*time.Second))
+	list, ok := v.([]any)
+	if err != nil || !ok {
+		return ""
+	}
+	want, next := dtPromptRequest(prompt, run.change), 1
+	for _, r := range list {
+		m, _ := r.(map[string]any)
+		n, _ := m["n"].(json.Number)
+		i, nerr := n.Int64()
+		if nerr != nil {
+			continue
+		}
+		if int(i) >= next {
+			next = int(i) + 1
+		}
+		if want != "" && n.String() == want && m["endedAt"] == nil {
+			return ""
+		}
+	}
+	wt := strOf(payload["cwd"])
+	if wt == "" {
+		wt = "<session-worktree>"
+	}
+	why := "names no request (no `Request: <n>` line, no " + run.change + "-r<n> worktree)"
+	if want != "" {
+		why = "names request " + want + ", which the store holds ended or not at all"
+	}
+	return "Dispatch blocked (request-missing): this /flow-interactive dispatch " + why + ".\n\n" +
+		"Every operator ask is a request recorded before its work is dispatched, so its dispatches, " +
+		"landing and outcome read under it. Record it, then re-send this call with the line added:\n\n" +
+		"  flow record request begin -C " + wt + " -change " + run.change + " -n " + strconv.Itoa(next) + " -title '<one line>'\n\n" +
+		"  Request: " + strconv.Itoa(next) + "\n\n" +
+		"(For an ask already recorded and still open, add `Request: <its n>` instead.) A request whose " +
+		"work lives in another repository passes with any worktree path once the prompt carries its " +
+		"`Request:` line."
 }
 
 // dtKey is a dispatch's row key: the prompt's column-0 `Key:` line, else the description's
@@ -285,7 +381,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 	_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...)
 }
 
-type dtRun struct{ change, project, request string }
+type dtRun struct{ change, project, request, command string }
 
 // dtSession is the session's latest open stage run, else its latest; all "" when the store does
 // not answer.
@@ -312,7 +408,7 @@ func dtSession(env core.Env, session string) dtRun {
 			break
 		}
 	}
-	out := dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"])}
+	out := dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"]), command: strOf(run["command"])}
 	if n, ok := run["request"].(json.Number); ok && n.String() != "0" {
 		out.request = n.String()
 	}

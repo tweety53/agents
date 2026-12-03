@@ -319,3 +319,89 @@ func TestDispatchTrackerEndsNoRowOnAStopOwingTheHandback(t *testing.T) {
 		t.Errorf("flow calls %q, want none", b)
 	}
 }
+
+// interactiveStore is trackerStore's flowd for a session of command whose change c1 holds request 1
+// ended and request 2 open; requests answers the request list's status (200 lists them).
+func interactiveStore(t *testing.T, main, command string, requests int) (vars map[string]string, log string) {
+	t.Helper()
+	key := core.ProjectKey(main)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
+			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"command":%q,"stage":"flow.implement","request":4,"endedAt":null}]}`, key, command)
+		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
+			fmt.Fprint(w, `{"state":"IMPLEMENTING"}`)
+		case r.URL.Path == "/api/v1/records/"+key+"/c1/requests" && requests == http.StatusOK:
+			fmt.Fprint(w, `[{"n":1,"endedAt":"2026-12-01T00:00:00Z","outcome":"landed"},{"n":2,"endedAt":null}]`)
+		case r.URL.Path == "/api/v1/records/"+key+"/c1/requests":
+			w.WriteHeader(requests)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	bin := t.TempDir()
+	log = filepath.Join(bin, "log")
+	stub := "#!/bin/sh\nif [ \"$2\" = dispatches ]; then echo '[]'; exit 0; fi\necho \"$*\" >> '" + log + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "flow"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{"FLOW_ADDR": srv.URL, "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")}, log
+}
+
+// In a /flow-interactive session an implementer, operator-asked or general dispatch runs only under
+// an open request its prompt names; any worktree path passes with a `Request:` line; read-only and
+// self-review dispatches are exempt; a store not answering the request list lets it through.
+func TestDispatchTrackerRequiresAnOpenRequestInAnInteractiveSession(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	call := func(typ, prompt string) string {
+		return payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"tool_input": map[string]any{"subagent_type": typ, "model": "opus", "prompt": prompt + "\n" + pointer}})
+	}
+	for _, c := range []struct {
+		name, typ, prompt string
+		status            int
+		deny, request     string
+	}{
+		{"no request named", "general-purpose", "Key: operator-3\nRole: operator-asked", 200,
+			"flow record request begin -C " + linked + " -change c1 -n 3 -title '<one line>'", ""},
+		{"no request names the Request line", "general-purpose", "Key: operator-3\nRole: operator-asked", 200, "  Request: 3\n", ""},
+		{"ended request", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 1", 200, "names request 1", ""},
+		{"unknown request", "flow-low", "Key: task-1-implementer\nRequest: 9", 200, "names request 9", ""},
+		{"Request line", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2", 200, "", "-request 2"},
+		{"r<n> worktree", "flow-low", "Key: task-1-implementer\nwork in " + main + "-worktrees/c1-r2/", 200, "", "-request 2"},
+		{"cross-repo worktree", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2\nwork in /x/agents-worktrees/fix-it", 200, "", "-request 2"},
+		{"Explore exempt", "Explore", "find things", 200, "", ""},
+		{"panel reviewer exempt", "flow-low", "Key: panel-1-security\nRole: panel-reviewer", 200, "", ""},
+		{"panel key exempt", "general-purpose", "Key: panel-1-security", 200, "", ""},
+		{"self-review exempt", "general-purpose", "Key: self-review-c1-pass", 200, "", ""},
+		{"fails open on a store fault", "general-purpose", "Key: operator-3\nRole: operator-asked", 500, "", ""},
+	} {
+		vars, log := interactiveStore(t, main, "/flow-interactive", c.status)
+		out, rc := runHook(t, "dispatch-tracker", call(c.typ, c.prompt), vars)
+		switch {
+		case rc != 0:
+			t.Errorf("%s: rc %d", c.name, rc)
+		case c.deny == "" && out != "":
+			t.Errorf("%s: denied, want allowed: %s", c.name, out)
+		case c.deny != "" && (!strings.Contains(out, "request-missing") || !strings.Contains(out, strings.ReplaceAll(c.deny, "\n", `\n`))):
+			t.Errorf("%s: out %q, want a deny naming %q", c.name, out, c.deny)
+		}
+		if b, _ := os.ReadFile(log); c.request != "" && !strings.Contains(string(b), c.request+" ") {
+			t.Errorf("%s: flow calls %q, want %s", c.name, b, c.request)
+		}
+	}
+}
+
+// Outside /flow-interactive (a /flow run's session) no request is required.
+func TestDispatchTrackerRequiresNoRequestOutsideInteractive(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	vars, _ := interactiveStore(t, main, "/flow", http.StatusOK)
+	p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+		"tool_input": map[string]any{"subagent_type": "general-purpose", "prompt": "Key: operator-3\nRole: operator-asked\n" + pointer}})
+	if out, rc := runHook(t, "dispatch-tracker", p, vars); rc != 0 || out != "" {
+		t.Errorf("rc %d, out %q, want allowed", rc, out)
+	}
+}

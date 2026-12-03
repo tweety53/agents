@@ -163,7 +163,7 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 		return storeUnreachable(stderr, findErr)
 	}
 	if *outcome == "landed" {
-		if code := gateLandedRequest(ctx, f, projectKey, *n, *commit, *base, stderr, getenv); code != 0 {
+		if code := gateLandedRequest(ctx, f, projectKey, projectKey != dirKey, *n, *commit, *base, stderr, getenv); code != 0 {
 			return code
 		}
 	}
@@ -191,9 +191,13 @@ func runRecordRequestEnd(ctx context.Context, args []string, getenv func(string)
 // check-visual-trigger matches base..commit's files -- that same run
 // carrying a metrics.screenshot that
 // names a file modified between the run's begin and end; no duration is
-// evidence. 0 passes; 1
+// evidence. A request landed in another repository (crossRepo: -C's
+// project is not the change's) whose checkout carries no
+// .superpowers/sdd/<change>/ is checked in -C's checkout itself, without
+// the .superpowers/ checks: the session's scratch lives in the session's
+// repository, not that one. 0 passes; 1
 // refuses with one line naming the failed check.
-func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey string, n int, commit, base string, stderr io.Writer, getenv func(string) string) int {
+func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey string, crossRepo bool, n int, commit, base string, stderr io.Writer, getenv func(string) string) int {
 	refuse := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
 		return 1
@@ -222,6 +226,12 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 			}
 		}
 	}
+	scratch := wt != ""
+	if !scratch && crossRepo {
+		if top, err := exec.Command("git", "-C", f.dir, "rev-parse", "--show-toplevel").Output(); err == nil {
+			wt = strings.TrimSpace(string(top))
+		}
+	}
 	if wt == "" {
 		return refuse("no checkout of %s carries .superpowers/sdd/%s/ — pass -C the session's worktree", f.dir, f.change)
 	}
@@ -241,7 +251,7 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 	// The session's edit scripts live under .superpowers/sdd/<change>/ in
 	// this checkout: a project that does not ignore the directory lands them
 	// on its default branch with the first request (kan-1080 self-review, F3).
-	if exec.Command("git", "-C", wt, "check-ignore", "-q", "--no-index", ".superpowers/").Run() != nil {
+	if scratch && exec.Command("git", "-C", wt, "check-ignore", "-q", "--no-index", ".superpowers/").Run() != nil {
 		return refuse(".superpowers/ is not gitignored in %s — add it to the project's root .gitignore, untrack it (git rm -r --cached .superpowers), land that, and end again", wt)
 	}
 	first, err := scratchTracked(wt, commit)

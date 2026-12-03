@@ -55,7 +55,10 @@ and read `## lint`, `## test`, `## visual verification`, `## run` once.
 | 7. UI check | executor (under grant) | defect → fix commit, then 4; pass → report |
 | 8. End | coordinator | remove worktree, pass grant, dispatch queue head |
 
-Record every operator ask immediately (`<n>` = highest + 1; one per pasted list item):
+Record every operator ask immediately, before any dispatch for it (`<n>` = highest + 1; one per
+pasted list item): its dispatches, landing and outcome read under the request, so `dispatch-tracker`
+denies an implementer, operator-asked or general dispatch whose prompt names no open request
+(`Request: <n>` line or `<name>-r<n>` worktree; Explore, panel and self-review dispatches exempt):
 
 ```bash
 flow record request begin -change <name> -n <n> -title '<one line>'
@@ -176,6 +179,13 @@ worktree (`flow-guard workspace-remove <project> <name>-r<n>`), report briefly.
 
 Step-3 executors and ad-hoc operator-requested subagents use `Role: operator-asked`, key
 `operator-<k>`, `description` starting `operator-<k>`, pair from `flow-guard pair-judge operator-asked`.
+Every such prompt carries `Request: <n>` naming the open request it works for. A request may live in
+another repository than the session's (one session coordinates work in several repos): its worktree
+is that repo's own (`<repo>-worktrees/<branch>`), it lands by that repo's own route (merge and push
+of that repo, not `flow interactive land`, which lands the session's project), and it closes with
+`flow record request end -C <that repo's worktree> -change <name> -n <n> -outcome landed -commit <sha> -base <base-sha>`:
+`-C` names the repo, whose checkout the end checks the commit in, while the request's row stays
+under the session's change.
 `dispatch-tracker` records `Agent` dispatches automatically; for manual recording:
 
 ```bash
