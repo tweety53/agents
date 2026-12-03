@@ -9,7 +9,7 @@ from a project checkout.
 ## Quick start
 
 ```bash
-./setup.sh global                                          # install for Claude Code (~/.claude)
+./setup.sh global                                          # install for Claude Code (~/.claude) + Antigravity CLI (~/.gemini/config)
 go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by /flow only
 make -C stats restart                                      # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 ```
@@ -41,19 +41,19 @@ make -C stats restart                                      # PostgreSQL, flowd a
 ```mermaid
 flowchart LR
     setup["setup.sh"] --> inst["rules · skills · commands<br/>agents · hooks · mods"]
-    cc["Claude Code"] -- reads --> inst
+    cc["Claude Code / agy"] -- reads --> inst
     inst -- calls --> cli["flow CLI"]
     inst -- calls --> fg["flow-guard"]
     cli --> flowd["flowd<br/>127.0.0.1:4173"]
     fg --> flowd
     flowd --> pg[("PostgreSQL<br/>:5433")]
     flowd --> ui["web UI"]
-    cc -- writes --> tr["Claude Code transcripts<br/>~/.claude/projects"]
+    cc -- writes --> tr["Session transcripts<br/>~/.claude/projects<br/>~/.gemini/antigravity-cli/brain"]
     tr -- read --> hv["harvester<br/>inside flowd"]
     hv --> pg
 ```
 
-`setup.sh` installs, the harness reads, and every check and record goes through `flowd`, whose harvester also reads Claude Code's session transcripts and stores their tokens, models and tool signals in PostgreSQL.
+`setup.sh` installs, the harness reads, and every check and record goes through `flowd`, whose harvester also reads Claude Code and Antigravity CLI session transcripts and stores their tokens, models and tool signals in PostgreSQL.
 
 ## How a change really flows
 
@@ -246,7 +246,7 @@ fails if it drifts from the code, so edit both together.
 | `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive`. Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
-| `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
+| `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` and `~/.gemini/config/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
@@ -257,4 +257,4 @@ From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exi
 targeted plus smoke, always; a full suite runs only when you ask (`rules/global.mdc`). The
 smoke set and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it. Edits to existing
-skills, commands and hooks are live (symlinks); an always-on rule needs the re-run.
+skills, commands and agents are live (symlinks); compiled binaries (`flow-guard`, `flow-guard-hook`) and always-on rules need `./setup.sh global`.
