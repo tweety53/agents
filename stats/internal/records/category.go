@@ -23,9 +23,10 @@ type CategoryRow struct {
 // shared fixture testdata/dispatch-keys.json pins both sides.
 var Categories = []CategoryRow{
 	{ID: "gated-fixer", Label: "gated fixer", Key: regexp.MustCompile(`^tasks?-[\d+]+-implementer-fix-\d+$`)},
-	{ID: "in-run-fix-visual-verify", Label: "in-run fix (visual verify)", Key: regexp.MustCompile(`^tasks?-[\d+]+-implementer`), Opener: "visual-verify"},
-	{ID: "in-run-fix-verify", Label: "in-run fix (verify)", Key: regexp.MustCompile(`^tasks?-[\d+]+-implementer`), Opener: "verify"},
-	{ID: "planned-implementer", Label: "planned implementer", Key: regexp.MustCompile(`^tasks?-[\d+]+-implementer`)},
+	{ID: "in-run-fix-visual-verify", Label: "in-run fix (visual verify)", Key: regexp.MustCompile(`^tasks?-[\d+]+(?:-implementer|$)`), Opener: "visual-verify"},
+	{ID: "in-run-fix-verify", Label: "in-run fix (verify)", Key: regexp.MustCompile(`^tasks?-[\d+]+(?:-implementer|$)`), Opener: "verify"},
+	// A bare task-<ids> key is an implementer's too: runs key it either way.
+	{ID: "planned-implementer", Label: "planned implementer", Key: regexp.MustCompile(`^tasks?-[\d+]+(?:-implementer|$)`)},
 	{ID: "panel-fixer", Label: "panel fixer", Key: regexp.MustCompile(`^panel-fix-`)},
 	{ID: "merger", Label: "merger", Key: regexp.MustCompile(`^panel-\d+-merger`)},
 	{ID: "minor-fixer", Label: "minor fixer", Key: regexp.MustCompile(`^panel-\d+-minor-fix$`)},

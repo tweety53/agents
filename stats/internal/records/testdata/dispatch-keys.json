@@ -1,5 +1,19 @@
 [
   {
+    "key": "task-6",
+    "role": "implementer",
+    "opener": "",
+    "category": "planned-implementer",
+    "describe": "Implementing task 6"
+  },
+  {
+    "key": "task-2+7+8",
+    "role": "implementer",
+    "opener": "",
+    "category": "planned-implementer",
+    "describe": "Implementing tasks 2, 7, 8"
+  },
+  {
     "key": "task-7-implementer",
     "role": "implementer",
     "opener": "",
