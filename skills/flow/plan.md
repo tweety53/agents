@@ -136,9 +136,9 @@ last line decides:
 
 If `tasks.md` or `design.md` changed after the check (including confidence auto-raising), re-run
 `plan-check`. A re-check that carries a `[blocker]` or `[finding]`, or a gap with `closes with: plan`,
-gets another triage as above and another re-check, up to **3 triage rounds** in all; advisories and
+gets another triage as above and another re-check, up to **2 triage rounds** in all; advisories and
 low confidence alone start no further round. Record the decision from the last check, and report its
-score and findings on `**Confidence:**` and `**Plan check:**` (what the third round leaves is
+score and findings on `**Confidence:**` and `**Plan check:**` (what the second round leaves is
 reported, not triaged). An operator's plan change goes to `## Answers` for a fresh final planner, one
 re-check, and the handoff again.
 
