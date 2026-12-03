@@ -2600,8 +2600,8 @@ func TestLiveStateBoardCarriesCommandAndRequests(t *testing.T) {
 // each full-suite fix, inline (panel-fix) or sdd (implementer) -- its reviewer runs every
 // reviewer dispatch outside the self-review; the self-review's fix rounds are
 // its highest -review-<N> or -fix-<N>, its reviewer runs every self-review
-// reviewer bar the analysis -pass -- whether recorded under the change or its
-// self-review-<name> sub-run.
+// reviewer bar the analysis -pass -- whether recorded under the change or a
+// self-review-<name> sub-run in any project.
 func TestLiveStateBoardCountsFixRoundsAndReviewerRuns(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -2637,6 +2637,13 @@ func TestLiveStateBoardCountsFixRoundsAndReviewerRuns(t *testing.T) {
 	dispatch(projectKey, name, "reviewer", sub+"-review-1")
 	dispatch(projectKey+"-tooling", sub, "implementer", sub+"-fix-3")
 	dispatch(projectKey+"-tooling", sub, "reviewer", sub+"-review-2")
+	// A second self-review-<name> change in another project counts too.
+	seedChange(t, st, projectKey+"-other", sub)
+	dispatch(projectKey+"-other", sub, "reviewer", sub+"-review-4")
+	// A sub-run dispatch is the self-review's whatever its key, and each
+	// sub-run's dispatch counts even when another's has the same key.
+	dispatch(projectKey+"-other", sub, "reviewer", "task-1-reviewer")
+	dispatch(projectKey+"-tooling", sub, "reviewer", "task-1-reviewer")
 
 	rows, err := st.LiveStateBoard(ctx, store.Period{
 		From: time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -2654,8 +2661,8 @@ func TestLiveStateBoardCountsFixRoundsAndReviewerRuns(t *testing.T) {
 		t.Errorf("panel runs %d, full %d; want 3, 2", r.PanelRuns, r.FullPanelRuns)
 	}
 	// panel 2 + verify/visual-verify round 2 + two full-suite fixes + two per-task fix rounds.
-	if r.FixRounds != 8 || r.ReviewerRuns != 6 || r.SelfReviewFixRounds != 3 || r.SelfReviewReviewerRuns != 2 {
-		t.Errorf("fix rounds %d/%d, reviewer runs %d/%d; want 8/3, 6/2", r.FixRounds, r.SelfReviewFixRounds, r.ReviewerRuns, r.SelfReviewReviewerRuns)
+	if r.FixRounds != 8 || r.ReviewerRuns != 6 || r.SelfReviewFixRounds != 4 || r.SelfReviewReviewerRuns != 5 {
+		t.Errorf("fix rounds %d/%d, reviewer runs %d/%d; want 8/4, 6/5", r.FixRounds, r.SelfReviewFixRounds, r.ReviewerRuns, r.SelfReviewReviewerRuns)
 	}
 }
 

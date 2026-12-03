@@ -291,11 +291,17 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			       COALESCE(MAX(substring(d.dispatch_key FROM '-(?:review-|fix-v?)(\d+)$')::int) FILTER (WHERE d.sr), 0) AS sr_fix_rounds,
 			       (COUNT(*) FILTER (WHERE dispatch_class(d.role) = 'reviewer' AND d.sr AND d.dispatch_key NOT LIKE '%-pass'))::int AS sr_reviewer_runs
 			FROM (
+				-- Two arms, not one OR: an OR across change ids scans every dispatch per change instead of probing dispatches_change_id.
+				-- No row matches both arms, since a change is never its own self-review-<name>.
 				SELECT d.role, COALESCE(d.dispatch_key, '') AS dispatch_key,
-				       d.change_id <> c.id OR d.dispatch_key LIKE 'self-review-%' AS sr
+				       d.dispatch_key LIKE 'self-review-%' AS sr
 				FROM dispatches d
 				WHERE d.change_id = c.id
-				   OR d.change_id IN (SELECT s.id FROM changes s WHERE s.name = 'self-review-' || c.name)
+				UNION ALL
+				SELECT d.role, COALESCE(d.dispatch_key, ''), true
+				FROM changes s
+				JOIN dispatches d ON d.change_id = s.id
+				WHERE s.name = 'self-review-' || c.name
 			) d
 		) rev ON true
 		LEFT JOIN LATERAL (
