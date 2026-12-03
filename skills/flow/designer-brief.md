@@ -24,7 +24,9 @@ Input: <## Undrawn verbatim, or departure details + operator adjustment verbatim
 3. Run its stack on its own port (or a plain static server), kept running until approval.
 4. Draw every item in the repo's frame format on the right page, collect all drawn/changed frames on
    one review page named after the change, render and inspect each frame, fix check errors, and
-   verify `#<frame id>` anchors.
+   verify `#<frame id>` anchors. Draw every size, spacing and colour from the design repo's tokens,
+   never a hardcoded value; a value no token names gets a token first, so a frame's render and the
+   tokens the plan reads cannot disagree.
 5. Commit, tag `<change name>-designer-<k>`, push branch and tag (`render-frames` resolves tags
    only), and return:
 
