@@ -574,4 +574,26 @@ func TestPairJudgeCrossHarnessFiltering(t *testing.T) {
 	if !strings.Contains(sys, "agy/flash") || !strings.Contains(sys, "agy/pro") || strings.Contains(sys, "opus/flow-medium") {
 		t.Errorf("agy judge saw wrong candidates:\n%s", sys)
 	}
+
+	// Fallback when role has no agy/* pairs: picks from all available agy/* tiers.
+	claudeOnly := pjPolicy(`"implementer":{"base":["opus/flow-medium"],"optin":[],"marked":[]}`)
+	agyFallbackStub := newPJStub(t, pjJSON("PAIR: agy/pro\nREASON: fallback", ""))
+	r = runGuard("pair-judge", []string{"--harness", "antigravity", "implementer", pjDigest(t, "complex change")}, pjEnv(t, claudeOnly, agyFallbackStub))
+	if r.Rc != 0 || !strings.HasPrefix(r.Out, "pro default judge fallback") {
+		t.Fatalf("agy fallback: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
+	}
+	if sys := sysOf(agyFallbackStub); !strings.Contains(sys, "agy/flash_lite") || !strings.Contains(sys, "agy/pro") {
+		t.Errorf("agy fallback did not offer all tiers:\n%s", sys)
+	}
+
+	// Fallback when role has only agy/* pairs on Claude harness: picks from all available Claude pairs.
+	agyOnly := pjPolicy(`"implementer":{"base":["agy/flash"],"optin":[],"marked":[]},"fixer":{"base":["sonnet/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
+	claudeFallbackStub := newPJStub(t, pjJSON("PAIR: sonnet/flow-low\nREASON: fallback", ""))
+	r = runGuard("pair-judge", []string{"implementer", pjDigest(t, "simple fix")}, pjEnv(t, agyOnly, claudeFallbackStub))
+	if r.Rc != 0 || !strings.HasPrefix(r.Out, "sonnet low judge fallback") {
+		t.Fatalf("claude fallback: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
+	}
+	if sys := sysOf(claudeFallbackStub); !strings.Contains(sys, "sonnet/flow-low") || strings.Contains(sys, "agy/") {
+		t.Errorf("claude fallback saw wrong candidates:\n%s", sys)
+	}
 }

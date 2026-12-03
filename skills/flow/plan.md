@@ -123,16 +123,21 @@ flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.superpowers/sdd/de
 `skills/flow/plan-check-prompt.md` is canonical. Exit 1/2 stops the run with its stderr. The report's
 last line decides:
 
-- **`PLAN-CHECK-CLEAN`** — go on.
-- **`PLAN-CHECK-FINDINGS <n>`** — one fresh final planner naming the report triages: fixes findings
-  with an obvious fix; returns `QUESTIONS` if a fix would change a `## Decisions` entry; records
-  findings left standing in `design.md`'s `## Decisions` as `Accepted: <finding> — <why>` (citing
-  `path:line` if contested); re-runs `spectre validate` and returns `PLAN-WRITTEN`.
+- **`PLAN-CHECK-CLEAN`** — go on, unless `CONFIDENCE < 90%` or any **Execution confidence** gap has
+  `closes with: plan` (in which case auto-raise below).
+- **`PLAN-CHECK-FINDINGS <n>`** (or auto-raising confidence) — one fresh final planner
+  (`Mode: triage-plan-check`) naming the report triages: fixes findings with an obvious fix; closes
+  every **Execution confidence** gap marked `closes with: plan` in the artifacts (never deferred as
+  `Accepted`); returns `QUESTIONS` if a fix would change a `## Decisions` entry or a gap has
+  `closes with: operator`; records remaining non-`plan` findings left standing in `design.md`'s
+  `## Decisions` as `Accepted: <finding> — <why>` (citing `path:line` if contested); re-runs
+  `spectre validate` and returns `PLAN-WRITTEN`.
 - **`PLAN-CHECK-NOT-RUN`** — say so on `**Plan check:**`, never as clean.
 
-If `tasks.md` changed after the check, re-run `plan-check` once before recording the decision
-(report its findings on `**Plan check:**`, do not triage again). An operator's plan change goes to
-`## Answers` for a fresh final planner, one re-check, and the handoff again.
+If `tasks.md` or `design.md` changed after the check (including confidence auto-raising), re-run
+`plan-check` once before recording the decision (report its score and findings on `**Confidence:**`
+and `**Plan check:**`, do not triage again). An operator's plan change goes to `## Answers` for a
+fresh final planner, one re-check, and the handoff again.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.superpowers/sdd/decision.json
@@ -149,6 +154,7 @@ End the run here so `/flow <name>` implements on a fresh context (omit condition
 <2–4 lines: what the plan implements, in product terms, from `proposal.md`'s `## What changes`>
 
 **Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
+**Confidence:** <n>%[ → <n>%]
 **Design:** <absolute path of design.md>
 **Plan check:** <absolute path of the report — clean | <n> fixed, <n> accepted | not run>[ · re-run: <clean | <n> findings | not run>]
 **Jira:** <skip reason, or line appended to description>

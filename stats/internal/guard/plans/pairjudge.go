@@ -196,19 +196,55 @@ func pjCandidates(rows map[string][]core.PolicyRow, role string) []pjCandidate {
 	return pjCandidatesForHarness(rows, role, "claude")
 }
 
+// pjDefaultAgyCandidates is the full Antigravity invoke_subagent Model enum,
+// used when no role in the policy declares any agy/* base pair yet.
+var pjDefaultAgyCandidates = []pjCandidate{
+	{pair: "agy/flash_lite", model: "flash_lite", effort: "default"},
+	{pair: "agy/flash", model: "flash", effort: "default"},
+	{pair: "agy/pro", model: "pro", effort: "default"},
+	{pair: "agy/inherit", model: "inherit", effort: "default"},
+}
+
 // pjCandidatesForHarness returns role's base pairs matching harness ("claude" or "antigravity").
+// If role has none for harness, it falls back to all available base pairs for harness across the
+// policy (and for antigravity, all four invoke_subagent tiers when none are configured anywhere).
 func pjCandidatesForHarness(rows map[string][]core.PolicyRow, role, harness string) []pjCandidate {
+	rs := rows[role]
+	if len(rs) == 0 || len(rs[0].Pairs) == 0 {
+		return nil
+	}
 	parse := pjParse
 	if harness == "antigravity" {
 		parse = pjParseAgy
 	}
 	var cands []pjCandidate
-	if rs := rows[role]; len(rs) > 0 {
-		for _, p := range rs[0].Pairs {
-			if c, ok := parse(p); ok {
-				cands = append(cands, c)
+	for _, p := range rs[0].Pairs {
+		if c, ok := parse(p); ok {
+			cands = append(cands, c)
+		}
+	}
+	if len(cands) > 0 {
+		return cands
+	}
+	// Fallback: role has pairs for another harness only — pick from all available pairs for harness.
+	seen := map[string]bool{}
+	var roles []string
+	for r := range rows {
+		roles = append(roles, r)
+	}
+	slices.Sort(roles)
+	for _, r := range roles {
+		if rrs := rows[r]; len(rrs) > 0 {
+			for _, p := range rrs[0].Pairs {
+				if c, ok := parse(p); ok && !seen[c.pair] {
+					seen[c.pair] = true
+					cands = append(cands, c)
+				}
 			}
 		}
+	}
+	if len(cands) == 0 && harness == "antigravity" {
+		return slices.Clone(pjDefaultAgyCandidates)
 	}
 	return cands
 }

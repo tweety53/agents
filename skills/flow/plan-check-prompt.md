@@ -30,6 +30,12 @@ Only if user-visible output can change: flag missing mockup capture tests, eleme
 not in any cited frame or `## Decisions`, tasks building items still in `## Undrawn`, missing fixture
 states, or comparisons ordered before their capture task.
 
+### 5. Execution confidence
+Open with `CONFIDENCE: <0-100>%` — how likely an implementer following the plan as written lands
+green on the first try. Below it, list each gap lowering the score with
+`closes with: plan | operator | running it` (`plan` = an edit to the artifacts closes it;
+`operator` = needs an operator answer; `running it` = can only be verified by executing the work).
+
 Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-CHECK-FINDINGS <count>`.
 
 ## Decision

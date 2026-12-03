@@ -6,11 +6,16 @@ export function describeDispatch(key: string | undefined, role: string): string 
   if (!key) return role;
   const after = (m: string | undefined) => (m ? ` after fix ${m}` : "");
   let m: RegExpExecArray | null;
-  if ((m = /^tasks?-([\d+-]+)-implementer(?:-fix-(\d+))?$/.exec(key)))
+  if ((m = /^tasks?-([\d+-]+)(?:-implementer(?:-fix-(\d+))?)?$/.exec(key)))
     return m[2] ? `Fixing review findings on ${taskWord(m[1])}, round ${m[2]}` : `Implementing ${taskWord(m[1])}`;
+  if ((m = /^recommit-(\d+)-(\d+)$/.exec(key))) return `Re-committing task ${m[1]}, attempt ${m[2]}`;
   if ((m = /^tasks?-([\d+-]+)-reviewer(?:-fix-(\d+))?$/.exec(key))) return `Reviewing ${taskWord(m[1])}${after(m[2])}`;
   if ((m = /^panel-fix-(\d+)$/.exec(key))) return `Fixing code review findings, round ${m[1]}`;
+  if ((m = /^minor-fix-(\d+)$/.exec(key))) return `Fixing minor review findings, round ${m[1]}`;
+  if ((m = /^fix-(\d+)$/.exec(key))) return `Fixing defect, round ${m[1]}`;
+  if ((m = /^fix-review-(\d+)$/.exec(key))) return `Reviewing fix round ${m[1]}`;
   if ((m = /^panel-(\d+)-(.+)$/.exec(key))) return `Code review round ${m[1]}: ${m[2].replace(/\+/g, ", ").replace(/-/g, " ")}`;
+  if ((m = /^test-fix-(\d+)$/.exec(key))) return `Fixing test failures, round ${m[1]}`;
   if ((m = /^full-suite-fix-(\d+)$/.exec(key))) return `Fixing the full test suite, round ${m[1]}`;
   if ((m = /^runner-(\d+)$/.exec(key))) return `Running the tests, run ${m[1]}`;
   if (/^self-review-.+-pass$/.test(key)) return "Self-review: review pass";

@@ -42,7 +42,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    COPIES: <throwaway copies>
    TESTS: <plan **Tests:** and touched test files>                              # mutation
    FINDINGS: <its F<n> rows>                                                    # re-run
-   FIX REPORT: <panel-fix-report paths>                                         # re-run
+   FIX REPORT: <fix-report paths>                                               # re-run
    REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
    ```
 
@@ -75,7 +75,7 @@ add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy 
 
 **Every finding is fixed; Minors alone never open a re-review round.** Critical/Important (or a test-list
 `defect`) opens a fix round carrying all findings; Minors alone go to one fixer
-(`Role: fixer`, `Key: panel-<round>-minor-fix`, pair from `flow-guard pair-judge fixer <digest>`),
+(`Role: fixer`, `Key: minor-fix-<round>`, pair from `flow-guard pair-judge fixer <digest>`),
 one commit per worktree (`fix(<module>): review Minors`, `Flow-Key: flow.review-panel`), pushed,
 no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y; should Z* at HEAD
 (`withdrawn names no defect: <missing half>`, or `withdrawn <mechanism>`).
@@ -85,7 +85,7 @@ no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y
 2. **Fix.** Record `FIX_BASE` per worktree. Send findings in chunks of ≤10 (`F<n>`, slot, severity,
    `file:line`, theme, report path) to `Role: fixer`, keys `panel-fix-<round>`, `panel-fix-<round>-2`, …
    (`<round>` = round fixed + 1), pair from `flow-guard pair-judge fixer <digest>`,
-   `REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-fix-report-<round>[-<n>].md`, reading
+   `REPORT FILE: <abs-worktree>/.superpowers/sdd/fix-report-<round>[-<n>].md`, reading
    `worker-brief.md` and `superpowers:systematic-debugging`. Push fixes as new commits with
    `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
 3. **Verify.** Fix diff touches a named path with a non-comment change (or is test-only,

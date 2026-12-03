@@ -74,16 +74,16 @@ one `Decisions:` entry per defect. `<k>` is one past existing `fix-<k>.md` files
    dispatch (`flow record dispatch end … -outcome blocked -cause test-failure`) and open
    `flow.verify` (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
 2. **Fix test-first** under `flow.implement` (begun if not open): one fixer (`Role: fixer`,
-   `Key: fix-<k>-implementer`, pair from `flow-guard pair-judge fixer <digest>`, `FIX INPUT:`
+   `Key: fix-<k>`, pair from `flow-guard pair-judge fixer <digest>`, `FIX INPUT:`
    naming `fix-<k>.md`, `LEDGER:` below). Commit `fix(<module>): <subject>` with
-   `--trailer "Flow-Key: fix-<k>-implementer" --trailer "Invariant: <one line>"` (no `Task-Id:`) and
+   `--trailer "Flow-Key: fix-<k>" --trailer "Invariant: <one line>"` (no `Task-Id:`) and
    push. Every `not-fixed:` goes to the next fixer or is withdrawn with reason in
    `visual-verification.md`; `undrawn:` is drawn first (`skills/flow/designer-brief.md`).
 3. **Re-run the failing check** under `flow.verify` (key `verify-fix-<k>`): in-run re-runs the stage
    that failed (lint/test first if code changed); a fix run runs lint/test, then visual verify only
    if `ui paths` changed. Verify a fresh build from HEAD on the exact scenario.
 4. **One reviewer** under `flow.review`: `late-fix.diff` over each worktree's fix-start sha
-   (`skills/flow/review-panel.md`), read by `primary` (`Role: panel-reviewer`, `Key: fix-<k>-review`,
+   (`skills/flow/review-panel.md`), read by `primary` (`Role: panel-reviewer`, `Key: fix-review-<k>`,
    pair from `flow-guard pair-judge panel-reviewer <digest>`). Clean read ends `flow.review`
    `completed`; verify re-run always follows.
 

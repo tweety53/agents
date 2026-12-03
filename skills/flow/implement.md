@@ -73,13 +73,13 @@ Dispatch one implementer per group in `decision.json`'s `groups` order, one grou
 
 ```text
 Role: implementer
-Key: task-<ids>-implementer
+Key: task-<ids>
 <baseline pointer>
 Read <skill-dir>/worker-brief.md in full first, and again after any compaction.
 Worktree: <abs-worktree>
 Plan: <changeRoot>/proposal.md <changeRoot>/design.md <changeRoot>/tasks.md
 Tasks: <group's task ids in plan order> of <plan's task count>
-REPORT FILE: <abs-worktree>/.superpowers/sdd/implementer-report-<k>.md
+REPORT FILE: <abs-worktree>/.superpowers/sdd/task-report-<k>.md
 ```
 
 A fixer uses `Role: fixer` with its own `Key:`, adding before `REPORT FILE`:
@@ -99,7 +99,7 @@ git -C <worktree> merge-base --is-ancestor <task-sha> HEAD   # per task
 flow tasks tick -C <canonical-worktree> <name> <task-id>     # per task
 ```
 
-A missing commit is re-committed by a fresh fixer (`Role: fixer`, `Key: task-<n>-implementer-recommit-<k>`),
+A missing commit is re-committed by a fresh fixer (`Role: fixer`, `Key: recommit-<n>-<k>`),
 nothing ticked, then re-checked. A failed tick stops the run. Launch the next group with
 `run_in_background: true` and wait for its completion notification.
 
@@ -118,7 +118,7 @@ flow-guard run-verify-list <worktree> test
 ```
 
 Read only the `VERDICT:` block: `PASS` proceeds; `defect` goes to a fresh fixer (`Role: fixer`,
-`Key: full-suite-fix-<n>`, `--trailer "Flow-Key: full-suite-fix-<n>"`); `undecided` goes first to a
+`Key: test-fix-<n>`, `--trailer "Flow-Key: test-fix-<n>"`); `undecided` goes first to a
 triage agent:
 
 ```text
