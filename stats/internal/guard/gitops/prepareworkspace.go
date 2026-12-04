@@ -190,7 +190,13 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	digest, _ := strconv.ParseUint(id[len(id)-4:], 16, 64)
 	offset := int64(digest%400+1) * 10
 
-	// A row with no variable is skipped.
+	// A row with no variable is skipped; the `create` command row is one.
+	createCmd := ""
+	for _, r := range rows {
+		if r.Res == "create" {
+			createCmd = r.cell
+		}
+	}
 	kept := rows[:0]
 	for _, r := range rows {
 		if r.Variable != "" {
@@ -269,19 +275,17 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 		exported = append(exported, kv)
 		fmt.Fprintln(stdout, kv)
 	}
-	if runCreate {
-		if createCmd := strings.TrimSpace(core.Cells(string(cfg))["create"]); createCmd != "" {
-			expanded := substituteID(createCmd)
-			cmd := exec.Command("bash", "-c", expanded)
-			cmd.Dir = abs
-			cmd.Env = append(core.ChildEnv(env), exported...)
-			cmd.Stdout = stderr
-			cmd.Stderr = stderr
-			if err := cmd.Run(); err != nil {
-				fmt.Fprintf(stderr, "prepare-workspace: create command failed (%s): %v\n", expanded, err)
-				core.Reason(env, "create-failed")
-				return 1
-			}
+	if runCreate && createCmd != "" {
+		expanded := substituteID(createCmd)
+		cmd := exec.Command("bash", "-c", expanded)
+		cmd.Dir = abs
+		cmd.Env = append(core.ChildEnv(env), exported...)
+		cmd.Stdout = stderr
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(stderr, "prepare-workspace: create command failed (%s): %v\n", expanded, err)
+			core.Reason(env, "create-failed")
+			return 1
 		}
 	}
 	return 0

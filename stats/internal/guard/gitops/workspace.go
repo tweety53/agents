@@ -872,6 +872,9 @@ func (p *IsolationParse) commandRow(line int, cells []string) {
 			p.violation(line, "command row `"+verb+"`: the command names "+tok+", and only `<id>` and `<id_underscored>` are substituted in a command — the pipeline would hand the shell a literal nobody intended, so the row is dropped")
 		}
 	}
+	if verb == "create" {
+		p.Rows = append(p.Rows, pwRow{Res: verb, cell: p.trim(cells[1])})
+	}
 }
 
 // IsolationSpace is awk's and sed's [[:space:]]: the ASCII whitespace but newline,
