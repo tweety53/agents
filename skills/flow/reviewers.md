@@ -86,8 +86,15 @@ and sinks first.
 
 ### mutation
 Work only in `COPIES:`, never `git worktree add`; compare against base via `git show`/`git diff`.
-Mutate each changed behaviour (flip condition, drop guard, move boundary, remove branch), verify the
-edit landed, and run its package/module's covering tests uncached, filtered
-by name prefix, fail-fast (never repo-wide or concurrent builds; batch behind `FLOW_MUTANT` where
-possible). Uncaught mutant = finding with single-mutation reproducer; two survivors of one class end
-that class, report the rest by reading.
+Batch all planned mutants per package/module in **one edit pass** behind `FLOW_MUTANT=1..N` (flip
+condition, drop guard, move boundary, remove branch), verify the edits landed (`git diff`), and
+confirm `FLOW_MUTANT=0` passes before judging survivors. Compile **once** per package/module (never
+repo-wide or concurrent builds) — e.g. `go test -c -o /tmp/pkg.test ./pkg` — then run
+`FLOW_MUTANT=1..N` **in parallel** in a single shell command, uncached, fail-fast (`-test.failfast`
+/ `--bail=1`), filtered by covering test name prefix (for non-compiled suites, run `FLOW_MUTANT=1..N`
+in one parallel/batched command with fail-fast and file/name filtering). **Fast tests first:** run
+unit tests against every mutant, and run slower database-backed or integration tests only for
+mutants that survive them. Fall back to single-edit mutation only when an edit cannot be guarded by
+an env var (struct tags, signatures, schema). Uncaught mutant = finding with a single-mutation
+reproducer (isolated from the batch); two survivors of one class end that class, report the rest by
+reading.

@@ -30,7 +30,7 @@ Run the decided panel (only an explicit operator instruction adds a slot, record
 ```
    Record cross-role duplicates with `-supersedes F<first>`. Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`).
 
-**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy its `panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
+**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repo). Warm each copy before dispatch: run `## worktree setup` if declared, and symlink read-only dependency dirs present in `<worktree>` but missing in the copy (`node_modules` at root and subpackages, `.venv`/`venv`; never symlink writable build dirs like `.gradle`/`build`/`target` — let Go/Gradle/Cargo/Maven reuse their shared host caches). After it closes, copy its `panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>` — removes symlinks without touching `<worktree>`). Never re-runs after a fix.
 
 ## Fix round
 
