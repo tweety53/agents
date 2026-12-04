@@ -6,7 +6,6 @@ export type Phase = (typeof PHASES)[number];
 
 /** Every stage key the store can record (internal/stages/names.go's Table), each in exactly one phase. */
 export const STAGE_PHASE: Record<string, Phase> = {
-  "plan.session": "Planning",
   "flow.plan": "Planning",
   "flow.implement": "Implementation",
   "flow.review": "Review",
@@ -18,6 +17,7 @@ export const STAGE_PHASE: Record<string, Phase> = {
 
 /** internal/stages/names.go's Retired: a key only historical rows carry, mapped to the slim stage that replaced it. */
 export const RETIRED: Record<string, string> = {
+  "plan.session": "flow.plan",
   "flow.design-approval": "flow.plan",
   "flow.plan-review": "flow.plan",
   "flow.kickoff": "flow.plan",

@@ -757,7 +757,7 @@ var weeklyCostStages = struct {
 }{
 	selfReview:     "flow.self-review",
 	verify:         withRetired("flow.verify", "flow.visual-verify"),
-	planning:       withRetired("plan.session", "flow.plan"),
+	planning:       withRetired("flow.plan"),
 	implementation: withRetired("flow.implement"),
 	review:         withRetired("flow.review"),
 }

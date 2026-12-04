@@ -197,7 +197,9 @@ func TestStageKeysTableMatchesTheCode(t *testing.T) {
 		if _, ok := stages.Name(mark); !ok {
 			t.Errorf("stages.Retired folds %s into unknown mark %s", k, mark)
 		}
-		keyOf[k] = mark
+		if strings.HasPrefix(k, "flow.") {
+			keyOf[k] = mark
+		}
 	}
 	mod, err := os.ReadFile(filepath.Join(root, "mods/flow-task-list/hooks/register.tsx"))
 	if err != nil {

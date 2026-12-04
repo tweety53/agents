@@ -4,7 +4,6 @@ import { canonicalStage } from "./phase";
 // stage column; a retired id reads as the stage that replaced it, and an id
 // not listed falls back to itself.
 const LABELS: Record<string, string> = {
-  "plan.session": "Planning session",
   "flow.plan": "Planning the change",
   "flow.implement": "Implementing",
   "flow.review": "Reviewing",

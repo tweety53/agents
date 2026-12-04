@@ -68,6 +68,7 @@ var Table = []Stage{
 // Retired maps a stage key only historical rows carry to the Table key that
 // replaced it, so a reader counts old rows with the new stage.
 var Retired = map[string]string{
+	"plan.session":               "flow.plan",
 	"flow.design-approval":       "flow.plan",
 	"flow.plan-review":           "flow.plan",
 	"flow.kickoff":               "flow.plan",

@@ -27,7 +27,7 @@ describe("phases", () => {
   });
   it("maps every retired key as names.go's Retired does", () => {
     const go = readFileSync(`${process.cwd()}/../internal/stages/names.go`, "utf8");
-    const pairs = [...go.matchAll(/"(flow\.[^"]+)":\s*"(flow\.[^"]+)"/g)];
+    const pairs = [...go.matchAll(/"([a-z]+\.[^"]+)":\s*"(flow\.[^"]+)"/g)];
     expect(pairs.length).toBeGreaterThan(0);
     expect(RETIRED).toEqual(Object.fromEntries(pairs.map(([, old, repl]) => [old, repl])));
   });
