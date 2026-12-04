@@ -354,7 +354,7 @@ func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
 	t.Run("no checkout carrying the change", func(t *testing.T) {
 		d.reset()
 		code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", "interactive-other", "-n", "1", "-outcome", "landed", "-commit", docs, "-base", base)
-		refused(t, code, stderr, ".superpowers/sdd/interactive-other")
+		refused(t, code, stderr, ".flow/sdd/interactive-other")
 	})
 }
 

@@ -52,7 +52,7 @@ func TestIgnoreScratch(t *testing.T) {
 	t.Run("already ignored", func(t *testing.T) {
 		t.Parallel()
 		dir, git := repo(t)
-		guardtest.WriteFile(t, filepath.Join(dir, ".gitignore"), ".superpowers/\n")
+		guardtest.WriteFile(t, filepath.Join(dir, ".gitignore"), ".flow/sdd/\n.flow/changes/\n")
 		git("add", ".gitignore")
 		git("commit", "-q", "-m", "ignore")
 		head := git("rev-parse", "HEAD")
@@ -63,8 +63,8 @@ func TestIgnoreScratch(t *testing.T) {
 	t.Run("tracked scratch", func(t *testing.T) {
 		t.Parallel()
 		dir, git := repo(t)
-		guardtest.WriteFile(t, filepath.Join(dir, ".superpowers/sdd/x/land.sh"), "echo\n")
-		git("add", ".superpowers")
+		guardtest.WriteFile(t, filepath.Join(dir, ".flow/sdd/x/land.sh"), "echo\n")
+		git("add", ".flow")
 		git("commit", "-q", "-m", "scratch")
 		head := git("rev-parse", "HEAD")
 		r := run(t, dir)
@@ -74,19 +74,19 @@ func TestIgnoreScratch(t *testing.T) {
 		if p := git("rev-parse", "HEAD^"); p != head {
 			t.Errorf("HEAD^ = %s, want one new commit on %s", p, head)
 		}
-		if s := git("log", "-1", "--format=%s"); s != "chore: ignore .superpowers/ scratch" {
+		if s := git("log", "-1", "--format=%s"); s != "chore: ignore .flow/ scratch" {
 			t.Errorf("subject = %q", s)
 		}
 		if k := git("log", "-1", "--format=%(trailers:key=Flow-Key,valueonly)"); k != "flow.kickoff" {
 			t.Errorf("Flow-Key = %q", k)
 		}
-		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != ".superpowers/\n" {
+		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != ".flow/sdd/\n.flow/changes/\n" {
 			t.Errorf(".gitignore = %q", b)
 		}
-		if ls := git("ls-files", ".superpowers"); ls != "" {
+		if ls := git("ls-files", ".flow"); ls != "" {
 			t.Errorf("still tracked: %q", ls)
 		}
-		if _, err := os.Stat(filepath.Join(dir, ".superpowers/sdd/x/land.sh")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, ".flow/sdd/x/land.sh")); err != nil {
 			t.Errorf("scratch removed from disk: %v", err)
 		}
 	})
@@ -99,7 +99,7 @@ func TestIgnoreScratch(t *testing.T) {
 		if r := run(t, dir); r.Rc != 0 {
 			t.Fatalf("rc=%d out=%q", r.Rc, r.Out)
 		}
-		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "node_modules\n.superpowers/\n" {
+		if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "node_modules\n.flow/sdd/\n.flow/changes/\n" {
 			t.Errorf(".gitignore = %q", b)
 		}
 	})

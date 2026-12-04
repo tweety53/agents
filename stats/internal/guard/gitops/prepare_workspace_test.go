@@ -195,7 +195,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			return pwRun(t, repo)
 		}, []check{
 			{"a detached worktree is exit 2 naming detached HEAD", func(r pwResult) bool {
-				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a spectre/<name> or <name>-r<n> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
+				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name> or <name>-r<n> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
 			}},
 		}},
 	}
