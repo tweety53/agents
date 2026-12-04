@@ -620,6 +620,7 @@ var RetiredGuards = []string{
 	"close-task", "write-panel-diff",
 	"check-dev-stack-fresh", "check-base-behind", "sync-base-behind", "sync-onto-base",
 	"check-base-moved", "check-workspace-isolation",
+	"break-and-prove", "throwaway-worktree",
 }
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
@@ -638,6 +639,8 @@ var GuardHelpers = []string{
 	"prepare-workspace",
 	"project-get",
 	"resolve-base-branch",
+	"review-decide",
+	"review-diff",
 	"run-verify-list",
 	"stop-worktree-processes",
 	"workspace",

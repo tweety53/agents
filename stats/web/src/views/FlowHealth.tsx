@@ -69,6 +69,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "workspace-remove": { does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
+  "review-diff": { does: "Writes a combined panel review diff across worktree:base pairs, applying ## panel diff exclude globs", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
   "plan-check": { does: "Reviews an approved plan and decides its implementer groups, review panel and visual verdict in one headless call", approved: true },
   "review-decide": { does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", approved: true },
@@ -84,7 +85,7 @@ const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Mockups and frames", guards: ["render-frames"] },
   {
     title: "Workspace and git",
-    guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "stop-worktree-processes"],
+    guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff", "stop-worktree-processes"],
   },
   { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "review-decide", "pair-judge"] },
 ];

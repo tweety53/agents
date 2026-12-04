@@ -19,7 +19,8 @@ func TestNoLongerRunGuardsAreHidden(t *testing.T) {
 		"refresh-main-checkout", "remove-change-worktrees", "pre-existing-failure", "implement-change",
 		"verify-change", "close-task", "write-panel-diff",
 		"check-dev-stack-fresh", "check-base-behind", "sync-base-behind", "sync-onto-base",
-		"check-base-moved", "check-workspace-isolation"} {
+		"check-base-moved", "check-workspace-isolation",
+		"break-and-prove", "throwaway-worktree"} {
 		if !slices.Contains(records.RetiredGuards, n) {
 			t.Errorf("%s is not in records.RetiredGuards", n)
 		}
