@@ -32,10 +32,11 @@ import (
 // **Project configuration — workspace isolation** (skills/flow-contracts/project-configuration-isolation.md).
 // This script re-derives none of that reasoning; it applies the rule.
 //
-// Prints one `KEY=value` line per exported variable to stdout, one per
-// declared row that carries a value (see the cache-index exception below), so
-// a caller reads exactly what was exported without re-deriving anything
-// itself.
+// Prints `WORKSPACE_ID=<id>` first -- the id a caller substitutes into the
+// command table's `<id>`/`<id_underscored>` -- then one `KEY=value` line per
+// exported variable, one per declared row that carries a value (see the
+// cache-index exception below), so a caller reads exactly what was exported
+// without re-deriving anything itself.
 //
 // THE WORKSPACE ID NEEDS THE CHANGE NAME, AND THIS SCRIPT TAKES ONLY A
 // WORKTREE. The id is derived from the change name and from nothing else, per
@@ -249,9 +250,10 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 
 	// Print, in declaration order — the same order the project wrote the
 	// table in, so a KEY=value line's position in the section is the same
-	// position it prints in. The bash also exported each one, into a process
+	// position it prints in, after the id. The bash also exported each one, into a process
 	// that exited straight after; the printed lines were always the whole of
 	// what a caller received.
+	fmt.Fprintf(stdout, "WORKSPACE_ID=%s\n", id)
 	for _, r := range rows {
 		if r.Res == "cache index" {
 			continue

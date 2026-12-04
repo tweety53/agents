@@ -82,7 +82,7 @@ git -C <project> fetch origin
 git -C <project> worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>
 ```
 
-Executor runs `## worktree setup`, `flow-guard prepare-workspace <wt-n>`, `flow-guard workspace create <wt-n>`, and `mkdir -p <wt-n>/.superpowers/sdd/<name>/`. In-flight count is
+Executor runs `## worktree setup`, `flow-guard prepare-workspace <wt-n>`, the project's `create` row (**Workspace isolation**, `skills/flow-contracts/core.md`), and `mkdir -p <wt-n>/.superpowers/sdd/<name>/`. In-flight count is
 `git worktree list` entries on `refs/heads/<name>-r*`; dispatch in background while <3 and paths do
 not overlap an in-flight brief, else queue in number order. Write brief to
 `<abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md`, pick pair via

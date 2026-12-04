@@ -109,8 +109,9 @@ func TestPrepareWorkspace(t *testing.T) {
 			{"2: url row resolves <value:API_PORT>", func(r pwResult) bool { return strings.Contains(r.out, "WEB_URL=http://localhost:10840") }},
 			// The whole stdout, pinned byte for byte: declaration order, one
 			// line per exported row.
-			{"2: exactly one KEY=value line per declared row", func(r pwResult) bool {
-				return r.out == "DB_URL=jdbc:postgresql://localhost:5432/appdb_kan_15_fb13\n"+
+			{"2: the workspace id, then one KEY=value line per declared row", func(r pwResult) bool {
+				return r.out == "WORKSPACE_ID=kan-15-fb13\n"+
+					"DB_URL=jdbc:postgresql://localhost:5432/appdb_kan_15_fb13\n"+
 					"MEDIA_BUCKET=appdb-media-kan-15-fb13\nAPI_PORT=10840\n"+
 					"MEDIA_BASE_URL=http://localhost:9000/appdb-media-kan-15-fb13\nWEB_URL=http://localhost:10840\n"
 			}},

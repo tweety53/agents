@@ -45,7 +45,7 @@ Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → mer
 - **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/spectre/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
 - **Change directory**: `<project>/spectre/changes/<name>/`, never committed.
 - **Project config**: `<main-checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`.
-- **Workspace isolation**: when `.flow/project.md` declares `## workspace isolation` (resource table: `database`, `bucket`, `cache index`, `port`, `url`; command table: `create`, `remove`, optional `orphans`), run `flow-guard prepare-workspace <worktree>` to export per-worktree `KEY=value` env vars and `flow-guard workspace create <worktree>` before starting app stacks; `integrate-change cleanup` and `workspace-remove` run `remove` (and `orphans`) automatically.
+- **Workspace isolation**: when `.flow/project.md` declares `## workspace isolation` (resource table: `database`, `bucket`, `cache index`, `port`, `url`; command table: `create`, `remove`, optional `orphans`), before starting app stacks run `flow-guard prepare-workspace <worktree>`, export the `KEY=value` lines it prints, then run the `create` row from the worktree with `<id>` replaced by the printed `WORKSPACE_ID` (`<id_underscored>`: the same with `-` as `_`) — never a path or change name; `integrate-change cleanup` and `workspace-remove` run `remove` (and `orphans`) automatically.
 - **Git & trailers** (`/flow`): parent pushes change commits to `origin`; task commits carry `Task-Id:`, non-task commits carry `Flow-Key:`.
 
 ## Auto-resolution

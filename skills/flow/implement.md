@@ -45,8 +45,10 @@ Resume `<project>-worktrees/<name>` and record its path and merge base:
 ```bash
 flow state add-worktree <name> <abs-path> <merge-base-sha>
 flow-guard prepare-workspace <worktree>   # export KEY=value lines if ## workspace isolation is declared
-flow-guard workspace create <worktree>    # create per-worktree storage/resources when declared
 ```
+
+When it printed `WORKSPACE_ID`, run the project's `create` row (**Workspace isolation**,
+`skills/flow-contracts/core.md`).
 
 A fix run with a non-empty `worktrees` map uses it and adds only missing entries. A worktree with no
 commit is still recorded (HEAD = merge base). A `regression checkout` worktree runs `## visual

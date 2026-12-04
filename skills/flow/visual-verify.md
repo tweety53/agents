@@ -8,8 +8,9 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
 1. **Render tagged design frames.** If `design repo` is declared, run
    `flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md` (passing
    `design.md` only if present).
-2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, export
-   `flow-guard prepare-workspace <worktree>`, run `flow-guard workspace create <worktree>`, start
+2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, run
+   `flow-guard prepare-workspace <worktree>`, export its lines, run the `create` row (**Workspace
+   isolation**, `skills/flow-contracts/core.md`), start
    via `start` (else `## run`) and note that this stage started it. Never reuse a stale build (check
    `fingerprint` if declared).
 3. **Capture and pair.** Run `## visual verification`'s `capture` command in the worktree (or the
