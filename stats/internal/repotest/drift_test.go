@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/smoke"
-	"github.com/tweety53/agents/stats/internal/stages"
 )
 
 // The drift checks: each pins one index or table against the files or code it names, so a file,
@@ -130,7 +129,7 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	var text strings.Builder
-	for _, body := range readTree(t, root, []string{"skills", "rules", "hooks", "mods", "scripts", ".flow", "CLAUDE.md", "setup.sh"}, ".md", ".mdc", ".tsx", ".ts", ".sh", ".json", "flow-guard") {
+	for _, body := range readTree(t, root, []string{"skills", "rules", ".flow", "CLAUDE.md", "setup.sh"}, ".md", ".mdc", ".sh", ".json") {
 		text.WriteString(body)
 	}
 	goFiles := readTree(t, root, []string{"stats/internal", "stats/cmd"}, ".go")
@@ -162,71 +161,6 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 		}
 		if !called {
 			t.Errorf("guard %s (%s) is registered and never invoked", name, home)
-		}
-	}
-}
-
-// stageKeys / flow-task-list regexes.
-var (
-	phaseKeys  = regexp.MustCompile(`(?s)const PHASE_KEYS[^{]*\{(.*?)\n\}`)
-	phaseEntry = regexp.MustCompile(`(?s)'(flow-[a-z]+)': \[(.*?)\]`)
-	quoted     = regexp.MustCompile(`'([a-z-]+)'`)
-)
-
-// markPhase is the flow-task-list phase each mark's keys show under.
-var markPhase = map[string]string{
-	"flow.plan": "flow-plan", "flow.implement": "flow-implement", "flow.review": "flow-implement",
-	"flow.verify": "flow-implement", "flow.land": "flow-integrate", "flow.self-review": "flow-integrate",
-	"flow.cleanup": "flow-integrate",
-}
-
-// TestStageKeysTableMatchesTheCode: every flow.* key in stages.Table and stages.Retired is shown
-// under its mark's phase in mods/flow-task-list/hooks/register.tsx's PHASE_KEYS — save flow.decide,
-// which marks both the brainstorm and a fix run and so keeps whichever phase is current.
-func TestStageKeysTableMatchesTheCode(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	root := repoRoot(t)
-	keyOf := map[string]string{}
-	for _, s := range stages.Table {
-		if strings.HasPrefix(s.Key, "flow.") {
-			keyOf[s.Key] = s.Key
-		}
-	}
-	for k, mark := range stages.Retired {
-		if _, ok := stages.Name(mark); !ok {
-			t.Errorf("stages.Retired folds %s into unknown mark %s", k, mark)
-		}
-		if strings.HasPrefix(k, "flow.") {
-			keyOf[k] = mark
-		}
-	}
-	mod, err := os.ReadFile(filepath.Join(root, "mods/flow-task-list/hooks/register.tsx"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := phaseKeys.FindStringSubmatch(string(mod))
-	if block == nil {
-		t.Fatal("register.tsx carries no PHASE_KEYS")
-	}
-	phaseOf := map[string]string{}
-	for _, e := range phaseEntry.FindAllStringSubmatch(block[1], -1) {
-		for _, q := range quoted.FindAllStringSubmatch(e[2], -1) {
-			phaseOf["flow."+q[1]] = e[1]
-		}
-	}
-	for k, mark := range keyOf {
-		want := markPhase[mark]
-		if k == "flow.decide" {
-			want = ""
-		}
-		if phaseOf[k] != want {
-			t.Errorf("PHASE_KEYS shows %s under %q, want %q (its mark %s)", k, phaseOf[k], want, mark)
-		}
-	}
-	for k := range phaseOf {
-		if _, ok := keyOf[k]; !ok {
-			t.Errorf("PHASE_KEYS names %s, no mark or retired key of stages", k)
 		}
 	}
 }

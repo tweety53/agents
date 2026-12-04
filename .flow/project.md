@@ -34,7 +34,6 @@ cd stats && ./bin/flowd
 cd stats && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...
 cd stats && make -s web-dist && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/')
 cd stats && make -s web-dist && cd web && npm test
-claude plugin test mods/flow-task-list
 ```
 
 Default run is the smoke set (`-short`): every light test (<1 s) plus `// smoke: core` tests; heavy tests call `smoke.Heavy(t)` (`stats/internal/smoke`). Full suite runs under `FLOW_VERIFY_FULL=1` (`-race`, no skips) only when asked.

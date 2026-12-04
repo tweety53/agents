@@ -542,9 +542,9 @@ describe("a stage run that dispatched three subagents (kan-201)", () => {
     // (cache efficiency and runs cut by KAN-989) plus `weekly-costs`,
     // `reviewers`, `decisions`, `flow-health`, `self-review` and
     // `review-dynamics` (KAN-1046), `agent-roles` (KAN-1067) and Run costs,
-    // and Role costs, `role-costs` (KAN-1130), `confidence` (KAN-1130) and `daily-costs`;
-    // Run costs (KAN-1132) was deleted.
-    expect(VIEW_NAMES).toHaveLength(12);
+    // and Role costs, `role-costs` (KAN-1130) and `daily-costs`;
+    // Run costs (KAN-1132) and Confidence were deleted.
+    expect(VIEW_NAMES).toHaveLength(11);
     // Per-dispatch rows appear only under an expanded stage run.
     expect(screen.queryByTestId("dispatch-row")).not.toBeInTheDocument();
   });
@@ -1727,18 +1727,6 @@ describe("the model · effort label", () => {
     expect(headlessRoles(rows, versionResolver([] as never))[0].models).toBe("opus · low ×1");
     const run = { stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.plan", attempt: 1, startedAt: "t", metrics: { dispatches: { a: { modelVersion: "claude-sonnet-5-5" } } } } as StageRunDTO;
     expect(headlessRoles([{ ...rows[0], model: "sonnet" }], versionResolver([] as never, [run]))[0].models).toBe("sonnet 5.5 · low ×1");
-  });
-});
-
-describe("a change with confidence estimates on record", () => {
-  it("shows no confidence on the run page", async () => {
-    listStageRunsMock.mockResolvedValue(stageRunsResponse([]));
-    fetchStatsViewMock.mockResolvedValue(aggregateEnvelope([]));
-    render(<RunDetail project={PROJECT} change={CHANGE} />);
-    await screen.findByRole("region", { name: "Stage runs" });
-    await act(async () => {});
-    expect(screen.queryByRole("region", { name: "Confidence" })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("confidence-row")).not.toBeInTheDocument();
   });
 });
 

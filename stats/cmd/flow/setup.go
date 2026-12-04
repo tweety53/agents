@@ -579,6 +579,25 @@ func (s *installer) renderManagedBlock() string {
 			if l == "<!-- core -->" || l == "<!-- /core -->" {
 				continue
 			}
+			if l == "<!-- include: agent-baseline.md -->" {
+				if base, err := os.ReadFile(filepath.Join(s.repo, "rules", "agent-baseline.md")); err == nil {
+					inRules := false
+					for _, bl := range strings.Split(string(base), "\n") {
+						bl = strings.TrimSuffix(bl, "\r")
+						if bl == "## Rules" {
+							inRules = true
+							continue
+						}
+						if inRules && strings.HasPrefix(bl, "## ") {
+							break
+						}
+						if inRules && strings.TrimSpace(bl) != "" {
+							b.WriteString(bl + "\n")
+						}
+					}
+				}
+				continue
+			}
 			if rulesDir != "~/.claude/rules" {
 				l = strings.ReplaceAll(l, "~/.claude/rules/", rulesDir+"/")
 			}

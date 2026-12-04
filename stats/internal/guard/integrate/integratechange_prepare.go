@@ -125,45 +125,6 @@ func (c *ic) prepare() error {
 		return nil
 	}
 
-	// A worktree off the base another worktree records would land the change
-	// on two different branches. One on its default branch whose origin lacks
-	// that base gets it: created from the default branch at the same commit, so
-	// the recorded merge base stands and the base sync below moves the
-	// branch. Any other mismatch stops.
-	for fi := range c.wt {
-		flowBase := "branch." + c.branchOf(c.wt[fi]) + ".flowBase"
-		fb, ok := c.git("-C", c.wt[fi], "config", "--get", flowBase)
-		if !ok {
-			continue
-		}
-		for fj := range c.wt {
-			if c.bases[fj] == fb {
-				continue
-			}
-			wj := c.wt[fj]
-			c.gitQuiet("-C", wj, "fetch", "-q", "origin")
-			_, hasRemote := c.git("-C", wj, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+fb)
-			_, hasBase := c.git("-C", wj, "config", "--get", flowBase)
-			if !hasRemote && !hasBase && c.mb[fj] != "-" {
-				created := c.gitPass("-C", wj, "push", "-q", "origin", "refs/remotes/origin/"+c.bases[fj]+":refs/heads/"+fb) &&
-					c.gitPass("-C", wj, "fetch", "-q", "origin", fb) &&
-					c.gitPass("-C", wj, "config", flowBase, fb)
-				if created {
-					add := c.cmd("/", "flow", "state", "add-worktree", "-C", c.main, c.name, wj, c.mb[fj])
-					add.Stdout = c.stderr
-					created = add.Run() == nil
-				}
-				if !created {
-					return c.stop("base-mismatch", "creating origin/"+fb+" from "+c.bases[fj]+" and recording it as "+wj+"'s base failed — ask the operator")
-				}
-				c.say("BASE-CREATED: origin/" + fb + " from " + c.bases[fj] + " in " + wj + "'s repository; " + wj + "'s base recorded as it")
-				c.bases[fj] = fb
-				continue
-			}
-			return c.stop("base-mismatch", wj+" resolves base "+c.bases[fj]+", but "+c.wt[fi]+" records "+fb+" — ask the operator; never land it on "+c.bases[fj])
-		}
-	}
-
 	c.markBegin("flow.land")
 	if !c.findCanonical() {
 		return c.stopAs("tasks-md-not-found", "preflight", "no worktree in the set holds "+c.name+"'s tasks.md — ask the operator")

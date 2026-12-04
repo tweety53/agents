@@ -8,8 +8,6 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   SelfReviewRow,
-  ConfidenceRow,
-  ConfidenceSummary,
   TrendChange,
   HealthViewSlug,
   StageLeaderboardRow,
@@ -25,18 +23,15 @@ import { DailyCosts } from "./DailyCosts";
 import { ReviewDynamics } from "./ReviewDynamics";
 import { Reviewers } from "./Reviewers";
 import { SelfReview } from "./SelfReview";
-import { Confidence } from "./Confidence";
 import { StageLeaderboard } from "./StageLeaderboard";
 import { StateBoard } from "./StateBoard";
 import { Trend } from "./Trend";
 import { WeeklyCosts } from "./WeeklyCosts";
 
-const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, confidenceMock, confidenceReviewMock, quotaGetMock, quotaPutMock, quotaDeleteMock } = vi.hoisted(() => ({
+const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, quotaGetMock, quotaPutMock, quotaDeleteMock } = vi.hoisted(() => ({
   quotaGetMock: vi.fn(),
   quotaPutMock: vi.fn(),
   quotaDeleteMock: vi.fn(),
-  confidenceMock: vi.fn(),
-  confidenceReviewMock: vi.fn(),
   reviewMock: vi.fn(() => Promise.resolve()),
   pageMock: vi.fn(),
   postRolesEditMock: vi.fn(),
@@ -55,8 +50,6 @@ vi.mock("../api", async (importOriginal) => {
     postRolesEdit: postRolesEditMock,
     reviewSelfReviewFinding: reviewMock,
     fetchSelfReviewPage: pageMock,
-    fetchConfidenceSummary: confidenceMock,
-    reviewConfidenceEstimate: confidenceReviewMock,
     getQuotaReadings: quotaGetMock,
     putQuotaReading: quotaPutMock,
     deleteQuotaReading: quotaDeleteMock,
@@ -261,7 +254,7 @@ const REVIEWER_PROJECTS = [
 ];
 
 const fixtures: Record<
-  Exclude<ViewName, "flow-health" | "agent-roles" | "role-costs" | "confidence"> | HealthViewSlug | WeeklyModelEffortViewSlug,
+  Exclude<ViewName, "flow-health" | "agent-roles" | "role-costs"> | HealthViewSlug | WeeklyModelEffortViewSlug,
   StatsResponse<unknown, unknown>
 > = {
   "state-board": envelope("state-board", [
@@ -1117,126 +1110,6 @@ describe("views render their fixture response's actual values", () => {
     expect(screen.queryByRole("button", { name: /suggestion number 0(?!\d)/ })).not.toBeInTheDocument();
     expect(screen.getByText("26–30 of 30")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
-  });
-
-  // A Confidence summary: plan rows unless a row says otherwise, twelve weeks, the last one with plans.
-  const plan = (id: number, change: string, score: number, more: Partial<ConfidenceRow> = {}): ConfidenceRow => ({
-    id,
-    project: "agents",
-    change,
-    stage: "plan",
-    score,
-    gaps: [`gap of ${change}`],
-    tags: ["open-decision"],
-    disposition: "later",
-    recordedAt: "2026-11-20T10:00:00Z",
-    reviewStatus: "to-review",
-    ...more,
-  });
-  const summaryOf = (queue: ConfidenceRow[], decided: ConfidenceRow[] = [], more: Partial<ConfidenceSummary> = {}): ConfidenceSummary => ({
-    scored: 41,
-    average: 82,
-    toReview: queue.length,
-    low: 3,
-    decidedTotal: decided.length,
-    weeks: Array.from({ length: 12 }, (_, i) => ({ week: `2026-09-${String(i + 1).padStart(2, "0")}`, plans: i === 11 ? 4 : 0, average: i === 11 ? 64 : null })),
-    queue,
-    decided,
-    ...more,
-  });
-
-  it("confidence: renders the tiles, queues only the plans to review, lowest first, and never an implement row", async () => {
-    confidenceMock.mockResolvedValue(
-      summaryOf(
-        [
-          plan(3, "kan-1095", 64, { gaps: ["**F9** [finding] tasks.md:41 — closes with: plan — Task 4 relies on a flag no task checks", "the order is unstated"], tags: ["missing-fixture", "open-decision"] }),
-          plan(4, "kan-1101", 88, { disposition: "raised" }),
-          plan(5, "kan-900", 40, { stage: "implement", task: "2+3", disposition: undefined }),
-        ],
-        [plan(1, "kan-1000", 75, { reviewStatus: "declined", reason: "not a real gap" })],
-      ),
-    );
-    const user = userEvent.setup();
-    render(<Confidence />);
-
-    const tile = async (label: string) => within(await screen.findByLabelText(label)).getByText(/./, { selector: ".lb-val" });
-    expect(await tile("Plans scored")).toHaveTextContent("41");
-    expect(await tile("Average score")).toHaveTextContent("82%");
-    expect(await tile("To review")).toHaveTextContent("3");
-    expect(await tile("Low (<70%)")).toHaveTextContent("3");
-
-    const queue = screen.getAllByTestId("queue-row");
-    expect(queue.map((r) => r.querySelector(".cf-change")!.textContent)).toEqual(["kan-1095", "kan-1101"]);
-    expect(screen.queryByText("kan-900")).not.toBeInTheDocument();
-    expect(screen.queryByText("kan-1000")).not.toBeInTheDocument();
-    // One line: the top gap, markers dropped, and the disposition; the rest behind "more".
-    expect(within(queue[0]).getByText("64%")).toBeInTheDocument();
-    expect(within(queue[0]).getByText("F9 [finding] tasks.md:41 — closes with: plan — Task 4 relies on a flag no task checks")).toBeInTheDocument();
-    expect(within(queue[0]).getByText("later")).toBeInTheDocument();
-    expect(within(queue[1]).getByText("raised")).toBeInTheDocument();
-    expect(screen.queryByText("the order is unstated")).not.toBeInTheDocument();
-    expect(screen.queryByText("missing-fixture")).not.toBeInTheDocument();
-    await user.click(within(queue[0]).getByRole("button", { name: "more" }));
-    expect(within(queue[0]).getByText("the order is unstated")).toBeInTheDocument();
-    expect(within(queue[0]).getByText("missing-fixture")).toBeInTheDocument();
-    expect(within(queue[0]).getByRole("button", { name: "less" })).toHaveAttribute("aria-expanded", "true");
-
-    // Decided is folded away; opened, one line each: status, change, reason.
-    const decidedToggle = screen.getByRole("button", { name: /Decided \(1\)/ });
-    expect(decidedToggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByTestId("decided-row")).not.toBeInTheDocument();
-    await user.click(decidedToggle);
-    const decided = screen.getByTestId("decided-row");
-    expect(decided).toHaveTextContent("declined");
-    expect(decided).toHaveTextContent("kan-1000");
-    expect(decided).toHaveTextContent("not a real gap");
-
-    // Score by week: one bar a week, the empty ones with no value.
-    const weeks = screen.getAllByTestId("week");
-    expect(weeks).toHaveLength(12);
-    expect(weeks[11]).toHaveTextContent("64%");
-    expect(weeks[11]).toHaveAttribute("title", "week of 2026-09-12: 4 plans, average 64%");
-    expect(weeks[0]).toHaveTextContent("—");
-  });
-
-  it("confidence: approves in place, declines with an optional reason, and refetches", async () => {
-    const rows = [plan(3, "kan-1095", 64), plan(4, "kan-1101", 88)];
-    confidenceMock.mockImplementation(async () =>
-      summaryOf(
-        rows.filter((r) => r.reviewStatus === "to-review"),
-        rows.filter((r) => r.reviewStatus !== "to-review"),
-      ),
-    );
-    confidenceReviewMock.mockImplementation(async (_project: string, id: number, status: ConfidenceRow["reviewStatus"], reason: string) => {
-      const row = rows.find((r) => r.id === id)!;
-      row.reviewStatus = status;
-      row.reason = reason || undefined;
-    });
-    const user = userEvent.setup();
-    render(<Confidence />);
-
-    const first = (await screen.findAllByTestId("queue-row"))[0];
-    await user.click(within(first).getByRole("button", { name: "Approve" }));
-    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 3, "approved", "");
-    await waitFor(() => expect(screen.getAllByTestId("queue-row")).toHaveLength(1));
-    expect(screen.getByRole("button", { name: /Decided \(1\)/ })).toBeInTheDocument();
-
-    const left = screen.getByTestId("queue-row");
-    expect(within(left).queryByLabelText("Reason")).not.toBeInTheDocument();
-    await user.click(within(left).getByRole("button", { name: "Decline" }));
-    await user.type(within(left).getByLabelText("Reason"), " not a real gap ");
-    await user.click(within(left).getByRole("button", { name: "Confirm decline" }));
-    expect(confidenceReviewMock).toHaveBeenLastCalledWith("agents", 4, "declined", "not a real gap");
-    expect(await screen.findByText("Nothing waiting for a decision.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Decided \(2\)/ })).toBeInTheDocument();
-  });
-
-  it("confidence: no plan scored reads as no average and nothing to decide", async () => {
-    confidenceMock.mockResolvedValue(summaryOf([], [], { scored: 0, average: null, low: 0 }));
-    render(<Confidence />);
-    expect(await screen.findByText("Nothing waiting for a decision.")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Average score")).getByText("—")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Plans scored")).getByText("0")).toBeInTheDocument();
   });
 
   it("self-review: no rows says so", async () => {

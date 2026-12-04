@@ -9,9 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
+
+func newProjectStore(t *testing.T) (*store.Store, *pgxpool.Pool, string) {
+	t.Helper()
+
+	st, pool := newRecordStore(t)
+	projectKey := fmt.Sprintf("proj-p-%d", time.Now().UnixNano())
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO projects (project_key, main_checkout_path) VALUES ($1, $2)
+		 ON CONFLICT (project_key) DO NOTHING`,
+		projectKey, t.TempDir(),
+	); err != nil {
+		t.Fatalf("seed project %s: %v", projectKey, err)
+	}
+	return st, pool, projectKey
+}
 
 // TestSelfReviewFindingsRoundTrip records one row of every disposition and
 // reads them back in insertion order with every field intact -- the nil

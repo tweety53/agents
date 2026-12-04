@@ -205,33 +205,6 @@ sut commit "$WORK/a" demo "$WORK/a-worktrees/demo=feat(a): do the work" "$WORK/b
 check "reshape_rerun: the re-run commit exits 0" '[ "$RC" -eq 0 ]'
 check "reshape_rerun: no pre-reshape pin is made" \
   '! git -C "$WORK/a" rev-parse -q --verify refs/flow/pre-reshape/demo >/dev/null && ! git --git-dir="$WORK/b-origin.git" rev-parse -q --verify refs/flow/pre-reshape/demo >/dev/null'`},
-		{"base_mismatch", `# --- base_mismatch ---
-fixture
-for r in a b; do g -C "$WORK/$r" push -q origin main:refs/heads/feature/x; done
-g -C "$WORK/a-worktrees/demo" config branch.spectre/demo.flowBase feature/x
-sut prepare "$WORK/a" demo
-check "base_mismatch: prepare stops with exit 1" '[ "$RC" -eq 1 ]'
-check "base_mismatch: the stop is STOP: base-mismatch naming b's worktree and feature/x" \
-  'printf "%s" "$OUT" | tail -1 | grep "^STOP: base-mismatch — " | grep -F "$WORK/b-worktrees/demo" | grep -q feature/x'
-check "base_mismatch: the preflight begins no mark" '! grep -q "stage begin" "$WORK/stages.log"'
-g -C "$WORK/b-worktrees/demo" config branch.spectre/demo.flowBase feature/x
-sut prepare "$WORK/a" demo
-check "base_mismatch: b recording feature/x too passes the gate" '! printf "%s" "$OUT" | grep -q "STOP: base-mismatch" && grep -q "stage begin .*-stage flow.land" "$WORK/stages.log"'
-fixture
-g -C "$WORK/a" push -q origin main:refs/heads/feature/x
-g -C "$WORK/a-worktrees/demo" config branch.spectre/demo.flowBase feature/x
-sut prepare "$WORK/a" demo
-check "base_mismatch: feature/x on a's origin only passes the gate" '! printf "%s" "$OUT" | grep -q "STOP: base-mismatch" && grep -q "stage begin .*-stage flow.land" "$WORK/stages.log"'
-check "base_mismatch: feature/x on a's origin only is created on b's origin from main" \
-  'printf "%s" "$OUT" | grep -q "^BASE-CREATED: origin/feature/x from main" && [ "$(git --git-dir="$WORK/b-origin.git" rev-parse feature/x)" = "$(git --git-dir="$WORK/b-origin.git" rev-parse main)" ]'
-check "base_mismatch: b is re-pointed onto feature/x" \
-  '[ "$(git -C "$WORK/b-worktrees/demo" config branch.spectre/demo.flowBase)" = feature/x ] && PATH="$WORK/bin:$PATH" flow state get -C "$WORK/a" demo | grep -qF "$(git -C "$WORK/b-worktrees/demo" merge-base HEAD origin/feature/x)"'
-fixture
-g -C "$WORK/a" push -q origin main:refs/heads/feature/x
-g -C "$WORK/a-worktrees/demo" config branch.spectre/demo.flowBase feature/x
-g -C "$WORK/b-worktrees/demo" config branch.spectre/demo.flowBase main
-sut prepare "$WORK/a" demo
-check "base_mismatch: b recording another base stops" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: base-mismatch — "'`},
 		{"outstanding", `# --- outstanding ---
 fixture
 sut prepare "$WORK/a" demo

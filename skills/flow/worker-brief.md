@@ -1,70 +1,25 @@
 # Worker brief
 
-Every leaf dispatch of `/flow` reads this file first (and again after compaction). Implementers read
-**Every dispatch** and **Implement**; fixers (`FIX INPUT:` line) add **Fix mode**; panel reviewers
-read **Every dispatch**, then `skills/flow/reviewers.md`.
+Read first (and after compaction) by every `/flow` leaf dispatch. Implementers read **Every dispatch** + **Implement**; fixers add **Fix mode**; reviewers read **Every dispatch** then `skills/flow/reviewers.md`.
 
 ## Every dispatch
 
-- **NO DELEGATION:** Do this work yourself. Never call the `Agent` tool or spawn any subagent.
-- **FOREGROUND BUILDS:** Never end your turn with a build, test run or guard still running in the
-  background. Write your report file last, after every command has exited.
-- **OUTPUT BUDGET:** Cap searches (`| head -40`) and build, lint or test output (`| tail -30`).
+- **NO DELEGATION:** Do the work yourself; never call `Agent`/`Task` or spawn subagents.
+- **FOREGROUND ONLY:** Never end your turn with a background build, test, or guard still running; write your report file last.
+- **OUTPUT BUDGET:** Cap noisy searches (`| head -40`) and build/lint/test output (`| tail -30`).
 
 ## Implement
 
-- **COMMIT-PER-TASK:** Never `git push`, merge or open a PR. After RED-GREEN-REFACTOR for a task,
-  commit pathspec-scoped with its exact `**Commit:**` subject and `Task-Id: <n>` (no `--no-verify`,
-  never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
-
-  ```bash
-  git -C <abs-worktree> add -- <this task's files>
-  git -C <abs-worktree> commit -m "<the task's declared subject>" -m "Task-Id: <n>" -- <this task's files>
-  ```
-
-- **TDD:** Follow `superpowers:test-driven-development` and `superpowers:systematic-debugging` on
-  unplanned failures.
-- **TARGETED TESTS:** Run only the tests in the task's `**Tests:**` field via the build tool's
-  selector — once for RED, once for GREEN, again only after a source edit.
-- **DRIFT CHECK:** Update comments, docs and tests affected by your diff in the same commit; add a
-  test case for every refusal or exit path you add.
-- **REPORT, DON'T DECIDE:** Never decide an operator-only question in code: implement as written and
-  carry it, or report `BLOCKED` if the plan cannot proceed. A measurement contradicting the plan
-  stops the task.
-- **REPORT FILE:** Write your report to `REPORT FILE` as your **last** act (commit shas, failing RED
-  output). Open it with this summary head, and return the head alone:
-
-  ```text
-  status: DONE | BLOCKED
-  commit: <task-id> <40-hex sha>
-  fixed: F<n> <40-hex sha>
-  not-fixed: F<n> — <reason>
-  wont-fix: F<n> — <cite>
-  conflict: <row sha> <invariant>
-  regression-test: F<n> — <repo-relative path> — <test name> | none — <reason>
-  question: <the question, verbatim>
-  report: <this report file's absolute path>
-  ```
-
-  `status:` and `report:` appear once; every other line once per item, omitted when absent.
+- **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor; debug unplanned failures at their root cause.
+- **TARGETED TESTS:** Run only the task's `**Tests:**` via the build tool's selector (RED, GREEN, and after source edits).
+- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with its declared subject and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
+  `git -C <wt> add -- <files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <files>`
+- **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
+- **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
+- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit), `report: <abs path>`, and any open `question:`.
 
 ## Fix mode
 
-- **FIX DISPATCH:** Fix exactly what `FIX INPUT:` names at its root cause. One commit per task at
-  branch tip (`fix(<module>): <subject>` with `--trailer "Task-Id: <n>" --trailer "Flow-Key: <key>"`);
-  a re-commit rewrites only the refused unpushed commit keeping its subject and `Task-Id:`; full-suite
-  and verify-loop fixes carry `--trailer "Flow-Key: <key>"` and no `Task-Id:`. Anything you cannot
-  fix is a `not-fixed:` line, never a silent skip.
-- **FINDINGS ARE INPUT:** Each finding names its slot's report; the report wins over the dispatcher's
-  summary. Never rewrite `plan.md`.
-- **THE FIX LEDGER:** In `verify.md`'s fix loop, carry `--trailer "Invariant: <one line>"` beside
-  `Flow-Key:`. Keep every invariant in `LEDGER:` on touched lines, or return
-  `CONFLICT: <row sha> <invariant>` with no commit.
-- **A FIX'S TESTS:** Every new branch gets a test that fails without it. If an existing passing test
-  asserts the reported behaviour, find the deciding sentence and return `won't fix: <cite>`, or
-  change the test with the behaviour. Never close an observed failure as "not reproduced".
-- **UNDRAWN:** If a fix needs a UI state, element or copy no cited frame draws, return
-  `not-fixed: F<n> — undrawn: <what is missing>`.
-- **FIX REPORT:** Name each finding addressed and behaviour changed with its proof (failing test
-  before fix, passing after fix). Each fixed Critical or Important carries
-  `regression-test: F<n> — <repo-relative path> — <test name>` (or `none — <reason>`).
+- **FIX AT ROOT CAUSE:** Fix exactly what `FIX INPUT:` names (the slot's report wins over the dispatcher's summary; never rewrite `plan.md`). Commit at branch tip as `fix(<module>): <subject>` with `--trailer "Flow-Key: <key>"` (plus `--trailer "Task-Id: <n>"` for task-scoped fixes; recommits rewrite only the refused unpushed commit).
+- **REGRESSION TESTS:** Every new branch gets a failing-then-passing test; every fixed Critical/Important names its regression test (or why none). If an existing passing test asserts the reported behaviour, cite the deciding sentence (`wont-fix:`) or update the test with the behaviour. Never close an observed failure as "not reproduced".
+- **UNFIXED / UNDRAWN:** Anything you cannot fix is reported explicitly (`not-fixed: F<n> — <reason>`, or `undrawn: <what is missing>` if no mockup draws it) — never silently skipped.

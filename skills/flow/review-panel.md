@@ -1,114 +1,48 @@
 # Review panel
 
-Loaded once `flow.implement` closes. The panel is the `panel` slots of
-`<abs-worktree>/.flow/sdd/decision.json` (on `/flow-interactive`, `review-decide`'s pick).
-Reviewer contract and lenses: `skills/flow/reviewers.md`.
+Loaded once `flow.implement` closes. Panel slots come from `decision.json` (on `/flow-interactive`, `review-decide`). Reviewer contract and lenses: `skills/flow/reviewers.md`.
 
 ```bash
 flow stage begin -command '/flow' -stage flow.review <name>
 ```
 
-Run the decided panel. Only an explicit operator instruction adds a slot (recorded with
-`flow record pass -round <round> -note '<slot> added: <operator words>'`). `plan-check` adds
-`security` automatically when `**Files:**` matches `## security paths`.
+Run the decided panel (only an explicit operator instruction adds a slot, recorded via `flow record pass -round <round> -note '<slot> added: <words>'`; `plan-check` adds `security` on `## security paths`).
 
 ## A round
 
-1. **Number and diff.** Round = `flow record next-round -change <name>`; first ref =
-   `flow record next-ref`. Write every resolved worktree's diff in one Bash call:
-
+1. **Number and diff.** `<round>` = `flow record next-round -change <name>`; first ref = `flow record next-ref`. Generate diff:
    ```bash
-   d=<abs-worktree>/.flow/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; : >"$d/final-review.diff"
-   { echo "# worktree: <worktree> — merge base <merge-base>"; git -C <worktree> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >>"$d/final-review.diff" || echo "DIFF-FAILED: <worktree>"
+   rm -f <abs-worktree>/.flow/sdd/late-fix.diff
+   flow-guard review-diff <abs-worktree>/.flow/sdd/final-review.diff <wt1>:<merge-base1> [<wt2>:<merge-base2> ...]
    ```
-
-   `<excludes>` is one `':(glob,exclude)<glob>'` per line inside `flow-guard project-get <worktree> "panel diff exclude"`
-   (none on exit 1); `DIFF-FAILED:` stops the run. `late-fix.diff` uses `<fix-start sha>` (no `rm`);
-   `fix-round-<N>.diff` uses `<fix-base>..HEAD`.
-2. **Prompts.** Each slot's prompt (`Role: panel-reviewer` on pass 1, `Role: panel-rerun` on re-run):
-
-   ```text
-   Role: panel-reviewer
-   Key: panel-<round>-<id>
-   <baseline pointer>
-   Read <skill-dir>/reviewers.md: The contract and the <id> lens, then review.
-   SLOT: <id>
-   PANEL: <every id this round runs>
-   DIFF: <abs path>
-   RANGE: <merge-base> | <fix-base>..HEAD
-   WORKTREE: <worktree>
-   ARTIFACTS: <plan.md, tasks.md abs paths, or request brief>   # primary
-   STANDARDS: <regular files under project root from project-get standards|none>   # principles
-   COPIES: <throwaway copies>
-   TESTS: <plan **Tests:** and touched test files>                              # mutation
-   FINDINGS: <its F<n> rows>                                                    # re-run
-   FIX REPORT: <fix-report paths>                                               # re-run
-   REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<id>.md
-   ```
-
-   Pair-judge digest (`<abs-worktree>/.flow/sdd/pair-judge/panel-<round>-<id>.md`) is this
-   prompt plus `git -C <worktree> diff --stat <RANGE>`.
-3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on
-   `flow-guard pair-judge <role> <digest>` (`/flow-interactive` pass 1: `review-decide`'s), in
-   parallel, **at most three at once**. Pass 1 starts on a green branch.
-4. **Record.** A failed or unparsable slot is `not run`, never clean; a missing report file is
-   written as `no verbatim report captured — <reason>`. Write all finding lines to
-   `findings-<round>.jsonl` and record in one call:
-
+   (Use `late-fix.diff` over `<fix-start sha>` and `fix-round-<N>.diff` over `<fix-base>..HEAD`.)
+2. **Dispatch.** One fresh subagent per slot (in parallel, **at most three at once**, pass 1 on a green branch) using `core.md`'s **Dispatch envelope**:
+   - `Role: panel-reviewer` (or `panel-rerun` on re-run), `Key: panel-<round>-<id>`, baseline pointer
+   - Pair-judge digest includes the prompt + `git -C <wt> diff --stat <RANGE>` (`/flow-interactive` pass 1 uses `review-decide`'s pair).
+   - Point it to `reviewers.md` (contract + `<id>` lens), the diff file, range, worktree, `REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<id>.md`, plus role inputs (`plan.md`/`tasks.md` for `primary`; `project-get standards` for `principles`; `COPIES:`/`TESTS:` for `mutation`; prior `FINDINGS:`/`FIX REPORT:` for `panel-rerun`).
+3. **Record.** A failed/unparsable slot is `not run`, never clean (missing report written as `no verbatim report captured — <reason>`). Write findings to `findings-<round>.jsonl` and record in one call:
    ```bash
    flow record finding -change <name> -from <abs-worktree>/.flow/sdd/findings-<round>.jsonl
    ```
 
-   Duplicates across roles: record each after the first with `-supersedes F<first>`, fixed once.
-   Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`).
-
 ```jsonl
 {"round":0,"slot":"primary","dispatch-seq":38,"status":"open","task":"2","severity":"Critical","location":"path/to/file:40","reproducer":"none — read from code","note":"<one-sentence defect>"}
 ```
+   Record cross-role duplicates with `-supersedes F<first>`. Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`).
 
-**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree
-add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy its
-`panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy
-(`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
+**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy its `panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
 
-## The fix round
+## Fix round
 
-**Every finding is fixed; Minors alone never open a re-review round.** Critical/Important (or a test-list
-`defect`) opens a fix round carrying all findings; Minors alone go to one fixer
-(`Role: fixer`, `Key: minor-fix-<round>`, pair from `flow-guard pair-judge fixer <digest>`),
-one commit per worktree (`fix(<module>): review Minors`, `Flow-Key: flow.review-panel`), pushed,
-no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y; should Z* at HEAD
-(`withdrawn names no defect: <missing half>`, or `withdrawn <mechanism>`).
+**Every finding is fixed; Minors alone never open a re-review round.** Critical/Important (or test-list `defect`) opens a fix round carrying all findings; Minors alone go to one `Role: fixer` (`Key: minor-fix-<round>`, commit `fix(<module>): review Minors`, `Flow-Key: flow.review-panel`, pushed, no re-run). Withdraw Minors lacking a concrete *given X, location does Y; should Z* at HEAD.
 
-1. **Confirm.** Verify any Critical whose premise is about external code against its source/docs;
-   withdraw if unsupported.
-2. **Fix.** Record `FIX_BASE` per worktree. Send findings in chunks of ≤10 (`F<n>`, slot, severity,
-   `file:line`, theme, report path) to `Role: fixer`, keys `panel-fix-<round>`, `panel-fix-<round>-2`, …
-   (`<round>` = round fixed + 1), pair from `flow-guard pair-judge fixer <digest>`,
-   `REPORT FILE: <abs-worktree>/.flow/sdd/fix-report-<round>[-<n>].md`, reading
-   `worker-brief.md` and `superpowers:systematic-debugging`. Push fixes as new commits with
-   `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
-3. **Verify.** Fix diff touches a named path with a non-comment change (or is test-only,
-   comment-only for a comment finding, or history repair for a commit finding). Fixed
-   Critical/Important findings leave a tracked regression test.
-4. **Re-run.** Write `fix-round-<N>.diff`, then re-run only slots that raised a fixed finding on
-   `Role: panel-rerun` (with `FINDINGS` and `FIX REPORT`; test-list defect also re-runs `primary`;
-   skip if delta is empty). No round cap.
+1. **Confirm** external-code Criticals against source/docs; withdraw if unsupported.
+2. **Fix:** record `FIX_BASE` per worktree; send findings in chunks of ≤10 to `Role: fixer` (`Key: panel-fix-<round>[-<n>]`, reading `worker-brief.md`, report at `.flow/sdd/fix-report-<round>[-<n>].md`). Push new commits with `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
+3. **Verify:** fix diff touches a named path with a real change; fixed Critical/Important findings leave a tracked regression test.
+4. **Re-run:** write `fix-round-<N>.diff` via `flow-guard review-diff`, re-run only slots that raised a fixed finding on `Role: panel-rerun` (skip if delta is empty). No round cap.
 
-**Undrawn UI** goes to `designer` (`skills/flow/designer-brief.md`), or the operator if no design
-repo; a fixer's `undrawn:` keeps its finding open.
-
-**Not converging:** decide each finding under **Auto-resolution** (`flow record pass -round <round>
--note 'auto-decided F<n>: another round — <defect>'` or `'… withdrawn — <reason>'`); escalate only
-findings you cannot judge or needing an irreversible/outward-facing action.
+**Undrawn UI** goes to `designer` (`skills/flow/designer-brief.md`) or operator; `undrawn:` keeps the finding open. **Not converging:** decide under **Auto-resolution** (`flow record pass -round <round> -note 'auto-decided F<n>: …'`); escalate only what you cannot judge or needs confirmation.
 
 ## Close
 
-Close with zero open findings and no stale slot (`review Minors` and fixes for other slots' findings
-leave a slot current):
-
-```bash
-flow stage end -command '/flow' -stage flow.review -outcome completed <name>
-```
-
-Continue into `skills/flow/verify.md`.
+Close with zero open findings and no stale slot (`flow stage end -command '/flow' -stage flow.review -outcome completed <name>`), then continue into `skills/flow/verify.md`.

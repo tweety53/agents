@@ -82,9 +82,6 @@ type fakeStore struct {
 	// fakeStore methods operate on these) ---
 	selfReviewFindings []selfReviewFindingRecord
 
-	// --- confidence estimates (KAN-1130, internal/api/confidence_test.go) ---
-	confidence []records.ConfidenceEstimate
-
 	// --- decision bookkeeping (internal/api/records_test.go's fakeStore
 	// methods operate on these) ---
 	decisions      []decisionRecord

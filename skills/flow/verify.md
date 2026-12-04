@@ -1,142 +1,43 @@
 # Verify, fix and hand off
 
-Loaded once `skills/flow/review-panel.md` closes clean, and for a fix run (`IN_PROGRESS` with fix
-instructions). Order: **verify → visual verification → stage → write `IN_PROGRESS`**. Every "you"
-is the parent (`skills/flow/implement.md`).
+Loaded once `skills/flow/review-panel.md` closes clean, or for a fix run (`IN_PROGRESS` + fix instructions). Order: **verify → visual verify → stage → write `IN_PROGRESS`**. Parent edits no source outside the fix loop.
 
 ## Verify
 
 ```bash
-flow stage begin -C <main-checkout> -command /flow -stage flow.verify <name>
-d=<worktree>/.flow/sdd; mkdir -p "$d"
-flow-guard run-verify-list <worktree> lint <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-lint.out" 2>&1 & l=$!
-flow-guard run-verify-list <worktree> test <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-test.out" 2>&1 & t=$!
-wait $l; echo "lint: exit $?"; wait $t; echo "test: exit $?"
+flow stage begin -command '/flow' -stage flow.verify <name>
+flow-guard run-verify-list <worktree> lint,test <name> <key> - <model> <effort> [<canonical-worktree>]
 ```
 
-Run for each worktree in the resolved set (dropping paths absent on disk). `<model>` and `<effort>`
-are the parent's session pair; `<canonical-worktree>` is passed for non-canonical worktrees; `<key>`
-is `verify`, else `verify-<k>` (`<k>` from 2) or `verify-fix-<k>` after fix `<k>`. Exit 3 (no list
-declared) runs auto-detected commands; any other non-zero exit enters **The fix loop** (keeping
-`flow.verify` open). Then **Live check** (when `plan.md` names one) and **Visual verification**.
-After the panel closes, the parent edits no source outside the fix loop.
+Run for each resolved worktree (`<model>`/`<effort>` = parent's pair; `<key>` = `verify`, `verify-<k>`, or `verify-fix-<k>`; pass `<canonical-worktree>` for non-canonical worktrees; use `run_in_background: true` if >10m). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
 
-On a diff touching `ui paths`, the `test` group ends with `## visual verification`'s `verify` row
-unless `decision.json` skips visual verify. If a dev stack is running and `fingerprint` is declared
-under `## visual verification`, check it first and restart (`## stop`, then `## run`) if stale. Show
-the `## Report`:
+### Failing checks (shared with `implement.md`)
+- `VERDICT: PASS` proceeds.
+- `defect`, data race, traced nondeterminism, or pre-existing failing test → **The fix loop**.
+- `undecided` → dispatch `Role: general`, `Key: triage-<n>` (with failing line and log path) to return `defect | environment` and a one-line reason; `defect` enters **The fix loop**, missing build prerequisite stops with `## Question` and closes the row (`flow record dispatch end -C <canonical-wt> -key verify[-<repo>] -outcome blocked -cause environment`).
+- **Stale snapshot baselines** (already stale on base): recapture only failing tests, inspect PNGs against old baselines/mockups, commit `test(<module>): re-baseline <spec basenames>`, re-run.
+- After a fix, re-run only what failed — never the whole list again.
 
-```text
-## Report
-- `<command>` — exit <n>
-  <output verbatim, or last 20 lines if longer, stated as truncated>
-```
-
-Start commands that can exceed 10 minutes with `run_in_background: true`. **Only the operator runs
-the full suite** (`flow-guard run-verify-list -full <worktree> test` under `FLOW_OPERATOR_FULL_SUITE=1`).
-
-- **Failing command:** A `defect` (or `undecided` triaged `defect`), data race, traced
-  nondeterminism, or pre-existing failing test enters **The fix loop**; a missing build prerequisite
-  ends the turn with `## Question` and closes the row:
-  `flow record dispatch end -C <canonical-worktree> -key verify[-<repo>] -outcome blocked -cause environment`.
-  After a fix, re-run only failing commands until green; never the default list again.
-- **Stale snapshot baselines:** A stale baseline on the base is re-baselined unasked: recapture only
-  the failing tests, read each PNG against its old baseline and mockup frame, stage only the named
-  PNGs, commit `test(<module>): re-baseline <spec basenames>`, re-run. Code-caused or non-screenshot
-  failures enter **The fix loop**.
-
-### Live check
-
-When `plan.md` has a `### Live check`: start the stack (**One stack for verification tasks**,
-`skills/flow/implement.md`), exercise each item, write before/after figures to `live-verification.md`
-(before from a detached worktree at merge base, then removed), and add `live check — <matched | failure look>`
-to `## Report`; a failure look enters **The fix loop**.
-
-## Visual verification
-
-```bash
-git -C <worktree> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <worktree>
-```
-
-On exit 0, unless `decision.json` records `visual.verify: skipped`, load `skills/flow/visual-verify.md`,
-run its loop, and confirm `flow-guard visual-verdict <worktree> check` exits 0 before writing
-`IN_PROGRESS`. Otherwise skip.
+### Live check & visual verification
+- **Live check** (when `plan.md` has `### Live check`): start stack, exercise items, write before/after figures to `live-verification.md` (before from a detached merge-base worktree, then removed); failure enters **The fix loop**.
+- **Visual verification:** if `git -C <wt> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <wt>` exits 0 and `decision.json` does not set `visual.verify: skipped`, load `skills/flow/visual-verify.md`, run its loop, and confirm `flow-guard visual-verdict <wt> check` exits 0 before writing `IN_PROGRESS`.
 
 ## The fix loop
 
-Every code fix runs one loop: evidence → fresh one-shot fixer (**Fix mode**, `skills/flow/worker-brief.md`) → re-check.
-Fixable verify defects are fixed in-run under **Auto-resolution** (`skills/flow-contracts/core.md`),
-one `Decisions:` entry per defect. `<k>` is one past existing `fix-<k>.md` files in
-`<abs-worktree>/.flow/sdd/`. A Critical or Important finding at step 4 opens fix `<k+1>`.
+Fixable verify defects resolve in-run under **Auto-resolution** (`core.md`). `<k>` is one past existing `fix-<k>.md` in `.flow/sdd/`.
 
-1. **Open the fix.** Write the defect/instructions verbatim to `.flow/sdd/fix-<k>.md` under
-   each worktree's fix-start sha (`git -C <worktree> rev-parse HEAD`). Close any open failing
-   dispatch (`flow record dispatch end … -outcome blocked -cause test-failure`) and open
-   `flow.verify` (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).
-2. **Fix test-first** under `flow.implement` (begun if not open): one fixer (`Role: fixer`,
-   `Key: fix-<k>`, pair from `flow-guard pair-judge fixer <digest>`, `FIX INPUT:`
-   naming `fix-<k>.md`, `LEDGER:` below). Commit `fix(<module>): <subject>` with
-   `--trailer "Flow-Key: fix-<k>" --trailer "Invariant: <one line>"` (no `Task-Id:`) and
-   push. Every `not-fixed:` goes to the next fixer or is withdrawn with reason in
-   `visual-verification.md`; `undrawn:` is drawn first (`skills/flow/designer-brief.md`).
-3. **Re-run the failing check** under `flow.verify` (key `verify-fix-<k>`): in-run re-runs the stage
-   that failed (lint/test first if code changed); a fix run runs lint/test, then visual verify only
-   if `ui paths` changed. Verify a fresh build from HEAD on the exact scenario.
-4. **One reviewer** under `flow.review`: `late-fix.diff` over each worktree's fix-start sha
-   (`skills/flow/review-panel.md`), read by `primary` (`Role: panel-reviewer`, `Key: fix-review-<k>`,
-   pair from `flow-guard pair-judge panel-reviewer <digest>`). Clean read ends `flow.review`
-   `completed`; verify re-run always follows.
+1. **Open:** write defect/instructions verbatim to `.flow/sdd/fix-<k>.md` with each worktree's `HEAD` (`fix-start sha`). Close any open failing dispatch (`-outcome blocked -cause test-failure`) and stop `flow.verify` (`-outcome stopped`).
+2. **Fix** (under `flow.implement`): dispatch `Role: fixer`, `Key: fix-<k>` (reading `worker-brief.md` **Fix mode**, pointing at `fix-<k>.md`). Commit `fix(<module>): <subject>` with `--trailer "Flow-Key: fix-<k>"` (no `Task-Id:`) and push. Unfixed items go to the next fixer or are withdrawn with reason in `visual-verification.md`; `undrawn:` goes to `designer` (`skills/flow/designer-brief.md`).
+3. **Re-verify** (under `flow.verify`, key `verify-fix-<k>`): re-run only the failed check (lint/test first if code changed; on a fix run, lint/test then visual verify if `ui paths` changed) against a fresh build from HEAD.
+4. **Late review** (under `flow.review`): generate `late-fix.diff` over `<fix-start sha>` via `flow-guard review-diff` and dispatch `primary` (`Role: panel-reviewer`, `Key: fix-review-<k>`). Critical/Important opens fix `<k+1>`; multi-round loops end with one late review of `<first fix base>..HEAD`.
 
-**Fix ledger** (derived from git, passed under `LEDGER:` to every fixer and reviewer in the loop):
+## Stage & write `IN_PROGRESS`
 
-```bash
-git -C <abs-worktree> log --stat --format='%h %(trailers:key=Flow-Key,valueonly,separator=%x2C) %(trailers:key=Invariant,valueonly)' --grep='^Flow-Key: fix-' <base>..HEAD
-```
+Confirm all tasks `[x]` and clean commit history. If `prUrl` is set, commit any uncommitted changes and push `--force-with-lease`.
 
-A fixer's `CONFLICT: <row sha> <invariant>` sends both findings to the next fixer to amend that
-commit. Multi-round loops end with one late review of `<first fix round's base>..HEAD`.
+1. Append `## <YYYY-MM-DD> — <creating run | fix run>` (problems, decisions, abandoned approaches) to `<changeRoot>/narrative.md`.
+2. Close any open dispatch rows (`flow record dispatches -C <canonical-wt>`) with `-outcome aborted`.
+3. Write state `IN_PROGRESS` (preserving `worktrees`, `jiraIssue`, `prUrl`) and `flow stage end -command '/flow' -stage flow.verify -outcome completed <name>`.
+4. If any `?` question is open, print the `core.md` handoff (summary + accepted departures + `?`/`🤖` decisions + `/clear` + `/flow <name>`) and stop; otherwise print only 🤖 decisions and continue straight into `skills/flow/land.md`.
 
-## Stage
-
-Confirm all intended checkboxes are `[x]` and `git -C <worktree> log <merge-base>..HEAD --oneline`
-shows one commit per task plus fix commits. **Only when `prUrl` is set**: stage and commit any
-uncommitted changes (`git -C <abs-worktree> add -A -- . && { git -C <abs-worktree> diff --cached --quiet || git -C <abs-worktree> commit -m "fix(<module>): <summary>"; }`)
-and push `--force-with-lease`.
-
-## Write `IN_PROGRESS`
-
-1. **Append narrative.** To `<changeRoot>/narrative.md` (`# <name> — session narrative` if new), add
-   `## <YYYY-MM-DD> — <creating run | fix run>`: problems, workarounds, operator decisions, and
-   abandoned approaches with why.
-2. **Close any still-open dispatch rows** (`flow record dispatches -C <canonical-worktree>` where
-   `.outcome` is empty) with `flow record dispatch end -C <canonical-worktree> -key <key> -session-token <token> -outcome aborted`.
-3. **Prepare `**Summary:**` bullets** (**Handoff output**, `skills/flow-contracts/core.md`), adding
-   `accepted departure: <screen> | <departure> — <designer's reason>` for each departure `designer`
-   ruled `accept` (`skills/flow/visual-verify.md`).
-4. **Write the change record**: `IN_PROGRESS` from `STARTED`, else keep state; include all resolved
-   worktrees/merge bases, `jiraIssue`, `prUrl`. Then `flow stage end -command '/flow' -stage flow.verify -outcome completed <name>`.
-5. **Land straight away unless a question is open.** If any `?` line exists, print the block below
-   and end; otherwise print only the 🤖 lines under `**Decisions:**` and continue into
-   `skills/flow/land.md` in the same turn.
-
-````
-**Summary:**
-- <what this round changed for a user, in product terms>
-- <any caveat, manual check, push command or open defect>
-
-**Decisions:** none | <one line each:>
-- ? <open question the operator must answer>
-- 🤖 <question> → <recommended option taken>
-
-Next:
-/clear
-```
-/flow <name>
-```
-````
-
-### Finish it — never a prompt
-
-On land's `STOP: unfinished-work` (`OUTSTANDING:` naming an unticked task or open Critical/Important
-finding): finish and tick the task or fix/withdraw the finding with reason, list dispositions under
-`Decisions:`, and re-run `prepare`.
+**On land's `STOP: unfinished-work`:** finish/tick the named task or fix/withdraw the open Critical/Important finding, list dispositions under `Decisions:`, and re-run `prepare`.

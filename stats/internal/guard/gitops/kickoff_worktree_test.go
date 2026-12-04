@@ -302,74 +302,11 @@ func TestKickoffWorktree(t *testing.T) {
 		}
 	})
 
-	t.Run("named base: add from origin/<base>, base recorded on the branch", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "feature work")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feature/offline-mode")
-		tip := fx.git(t, other, "rev-parse", "HEAD")
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/offline-mode")
-		wt := fx.project + "-worktrees/" + kwName
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/offline-mode" {
-			t.Errorf("flowBase = %q", got)
-		}
-	})
-
-	t.Run("named base missing on origin: created from the default branch and recorded", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.started(t)
-		def := fx.git(t, fx.project, "rev-parse", "origin/HEAD")
-		r := fx.run(t, fx.project, kwName, "feature/nope")
-		if r.Rc != 0 || !strings.Contains(r.Err, "kickoff-worktree: origin/feature/nope did not exist") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if got := fx.git(t, "", "--git-dir", fx.origin, "rev-parse", "refs/heads/feature/nope"); got != def {
-			t.Errorf("origin feature/nope = %q, want %q", got, def)
-		}
-		wt := fx.project + "-worktrees/" + kwName
-		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/nope" {
-			t.Errorf("flowBase = %q", got)
-		}
-	})
-
-	// kwPushFeature pushes an empty commit to feature/x on fx's origin and
-	// returns its tip.
-	kwPushFeature := func(t *testing.T, fx kwFx) string {
-		t.Helper()
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "feature work")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feature/x")
-		return fx.git(t, other, "rev-parse", "HEAD")
-	}
-
-	t.Run("pushed branch not on the named base: exit 1, rebase named, nothing added", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		kwPushFeature(t, fx)
-		fx.git(t, fx.project, "push", "-q", "origin", "main:refs/heads/flow/"+kwName)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/x")
-		if r.Rc != 1 || !strings.Contains(r.Err, "does not descend from origin/feature/x") || !strings.Contains(r.Err, "git rebase --onto origin/feature/x") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("a worktree was added off the wrong base")
-		}
-	})
-
 	t.Run("usage: exit 2", func(t *testing.T) {
 		t.Parallel()
 		fx := kwNoRepo(t, true)
 		r := fx.run(t, fx.project)
-		if r.Rc != 2 || r.Err != "usage: flow-guard kickoff-worktree <project> <name> [<base>]\n" {
+		if r.Rc != 2 || r.Err != "usage: flow-guard kickoff-worktree <project> <name>\n" {
 			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 		}
 	})

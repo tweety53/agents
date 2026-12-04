@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -104,8 +105,13 @@ type pwRow struct{ Res, Variable, Def, cell, value string }
 // arguments, the KEY=value lines, the cache-index exception and the exit
 // codes — is the script's header; the reasoning behind each step is here.
 func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int {
+	runCreate := false
+	if len(args) > 0 && args[0] == "--create" {
+		runCreate = true
+		args = args[1:]
+	}
 	if len(args) != 1 {
-		fmt.Fprint(stderr, "Usage: flow-guard prepare-workspace <worktree>\n")
+		fmt.Fprint(stderr, "Usage: flow-guard prepare-workspace [--create] <worktree>\n")
 		core.Reason(env, "usage")
 		return 2
 	}
@@ -254,11 +260,29 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	// that exited straight after; the printed lines were always the whole of
 	// what a caller received.
 	fmt.Fprintf(stdout, "WORKSPACE_ID=%s\n", id)
+	exported := []string{"WORKSPACE_ID=" + id}
 	for _, r := range rows {
 		if r.Res == "cache index" {
 			continue
 		}
-		fmt.Fprintf(stdout, "%s=%s\n", r.Variable, r.value)
+		kv := r.Variable + "=" + r.value
+		exported = append(exported, kv)
+		fmt.Fprintln(stdout, kv)
+	}
+	if runCreate {
+		if createCmd := strings.TrimSpace(core.Cells(string(cfg))["create"]); createCmd != "" {
+			expanded := substituteID(createCmd)
+			cmd := exec.Command("bash", "-c", expanded)
+			cmd.Dir = abs
+			cmd.Env = append(core.ChildEnv(env), exported...)
+			cmd.Stdout = stderr
+			cmd.Stderr = stderr
+			if err := cmd.Run(); err != nil {
+				fmt.Fprintf(stderr, "prepare-workspace: create command failed (%s): %v\n", expanded, err)
+				core.Reason(env, "create-failed")
+				return 1
+			}
+		}
 	}
 	return 0
 }

@@ -1193,30 +1193,3 @@ td.lb-clip { max-width: 0; width: 100%; }
 .sr-actions input { flex: 1; font: inherit; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-1); color: var(--text-primary); }
 .sr-err { color: var(--danger, #c0392b); }
 
-/* Confidence: the tiles, the one-line decision queue, the folded decided list and the score by week. */
-.lb-val.cf-warn { color: var(--series-3); }
-.lb-val.cf-bad { color: var(--delta-up); }
-.cf-list { list-style: none; margin: 0; padding: 0; }
-.cf-row { padding: 7px 12px; border-bottom: 1px solid var(--border); }
-.cf-row:last-child { border-bottom: 0; }
-.cf-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.cf-change { flex: none; width: 11ch; font-weight: 600; font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cf-score { flex: none; display: inline-flex; align-items: center; gap: 6px; width: 120px; }
-.cf-bar { width: 80px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
-.cf-bar > span { display: block; height: 100%; background: var(--series-1); }
-.cf-bar > span.low, .cf-week-track > span.low { background: var(--delta-up); }
-.cf-gap { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
-.cf-more { flex: none; font: inherit; font-size: 12px; background: none; border: 0; padding: 0; color: var(--series-1); cursor: pointer; }
-.cf-btn { flex: none; font-size: 12px; padding: 2px 10px; }
-.cf-decline { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-.cf-decline input { width: min(360px, 100%); font: inherit; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-1); color: var(--text-primary); }
-.cf-detail { display: grid; gap: 6px; margin: 6px 0 2px calc(11ch + 130px); color: var(--text-secondary); }
-.cf-toggle { width: 100%; background: none; border: 0; border-radius: 0; font-family: inherit; cursor: pointer; text-align: left; }
-.lb-panel > .cf-toggle[aria-expanded="false"] { border-bottom: 0; }
-.cf-line > .lb-pill, .cf-line > .sr-pill { flex: none; width: 64px; justify-content: center; text-align: center; box-sizing: border-box; }
-.lb-pill.cf-approved { color: var(--status-ok); }
-.lb-pill.cf-declined { color: var(--delta-up); }
-.cf-weeks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; max-width: 720px; }
-.cf-week { display: grid; justify-items: center; gap: 4px; font-size: 11px; }
-.cf-week-track { display: flex; align-items: flex-end; width: 100%; max-width: 32px; height: 64px; background: var(--surface-2); border-radius: 2px; }
-.cf-week-track > span { display: block; width: 100%; background: var(--series-1); border-radius: 2px 2px 0 0; }

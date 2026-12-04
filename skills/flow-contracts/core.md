@@ -4,61 +4,36 @@ Every `/flow*` command loads this first; where a skill disagrees, this file wins
 
 ## States and transitions
 
-| State | Means |
-|-------|-------|
-| `STARTED` | Planning is under way, or the plan awaits implementation |
-| `IN_PROGRESS` | The implementation is staged — the human gate: review the diff |
-| `FINISHED` | Dropped, pushed, worktrees removed |
-
-`/flow-interactive` writes no state record. The only flag is `/flow --base <branch>` on a creating
-run; the argument is the change name, a description or Jira key, or fix instructions at
-`IN_PROGRESS`.
-
 | `/flow` at | Runs | Ends at |
-|---------|------|---------|
-| no state | creating run (`skills/flow/plan.md`) | `STARTED`, at the plan gate |
-| `STARTED` | resumes planning, or implements the plan | `STARTED`, `IN_PROGRESS` with an open question, else integrate |
-| `IN_PROGRESS` + other argument | fix run | unchanged; then integrate unless a question is open |
-| `IN_PROGRESS`, bare or the name | integrate run | `IN_PROGRESS` (run 1) or `FINISHED` (run 2) |
-| `FINISHED` | — | wrong-state handoff |
+|---|---|---|
+| no state / `synthetic` | creating run (`skills/flow/plan.md`) | `STARTED` (plan gate, `/clear` handoff) |
+| `STARTED` | resume planning, or `skills/flow/implement.md` | `STARTED`, `IN_PROGRESS` (if `?` open), else integrate |
+| `IN_PROGRESS` + fix instructions | fix run (`skills/flow/verify.md`) | unchanged, then integrate unless `?` open |
+| `IN_PROGRESS` (bare or name) | integrate run (`skills/flow/land.md`) | `IN_PROGRESS` (run 1) or `FINISHED` (run 2) |
+| `FINISHED` | wrong-state handoff (state, expected, suggested command) | — |
 
-Integrate starts only from a fresh bare `/flow` (or `/flow <name>`), or from **Write
-`IN_PROGRESS`** (`skills/flow/verify.md`). On a wrong state, stop: print the state, the expected
-one and the suggested command.
+## Stage marks, records, and worktrees
 
-## Stage marks
+- **Stage marks**: passive (`flow stage begin|end -command '<cmd>' -stage <key> [-outcome completed|stopped|failed] <name>`); never branch on exit code.
+- **State record**: `flow state get [-C dir] <name>` / `printf '%s' "$JSON" | flow state set [-C dir] <name>` (preserve unowned fields: `state`, `branch`, `worktrees`, `jiraIssue`, `prUrl`, `updatedAt`, `updatedBy`).
+- **Change name**: `flow state list -C <main-checkout>` (open changes); one match used, several asked.
+- **Worktrees**: live at `<project>-worktrees/<name>` on `flow/<name>`, resolved from the record's `worktrees` keys else `git worktree list --porcelain`; drop absent paths, never guess, empty set stops.
+- **Change dir**: `<worktree>/.flow/changes/<name>/` (never committed).
+- **Project config**: `<main-checkout>/.flow/project.md`, read via `flow-guard project-get <root> <key>`.
+- **Workspace isolation**: before starting app stacks, run `flow-guard prepare-workspace --create <worktree>` and export the `KEY=value` lines it prints (no-op if undeclared; cleanup removes it automatically).
+- **Git & trailers** (`/flow`): parent pushes change commits; task commits carry `Task-Id: <n>`, non-task commits carry `Flow-Key: <key>`.
 
-Passive records (`flow stage begin|end -command '<cmd>' -stage <key> [-outcome completed|stopped|failed] <name>`);
-never branch on their exit code.
+## Dispatch envelope
 
-## Change record and worktrees
-
-```bash
-flow state get [-C dir] <name>
-printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # re-emit fields you do not own
-```
-
-Fields: `state`, `branch` (`flow/<name>`), `worktrees` (absolute path → merge-base sha, or `null`),
-`jiraIssue`, `prUrl` (non-null: fixes are pushed), `updatedAt`, `updatedBy`.
-
-- **Change name**: `flow state list -C <main-checkout>` (open changes only); one match is used, several asked.
-- **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/flow/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
-- **Change directory**: `<project>/.flow/changes/<name>/`, never committed.
-- **Project config**: `<main-checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`.
-- **Workspace isolation**: when `.flow/project.md` declares `## workspace isolation` (resource table: `database`, `bucket`, `cache index`, `port`, `url`; command table: `create`, `remove`, optional `orphans`), before starting app stacks run `flow-guard prepare-workspace <worktree>`, export the `KEY=value` lines it prints, then run the `create` row from the worktree with `<id>` replaced by the printed `WORKSPACE_ID` (`<id_underscored>`: the same with `-` as `_`) — never a path or change name; `integrate-change cleanup` and `workspace-remove` run `remove` (and `orphans`) automatically.
-- **Git & trailers** (`/flow`): parent pushes change commits to `origin`; task commits carry `Task-Id:`, non-task commits carry `Flow-Key:`.
+Every subagent is fresh and one-shot, dispatched on `flow-guard pair-judge <role> <abs-worktree>/.flow/sdd/pair-judge/<key>.md` (description starting `<key>`). Keep prompts free-form and concise; always include:
+- `Role: <id>` and `Key: <key>` (plus `Request: <n>` in `/flow-interactive`)
+- The baseline pointer verbatim
+- Relevant paths (`Worktree`, `REPORT FILE`, inputs) and any brief to read
 
 ## Auto-resolution
 
-Past planning, take a **(recommended)** option unasked: list it with 🤖 under `**Decisions:**`,
-record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and on
-`/flow` note the decision in `plan.md` (amending affected tasks). Re-ask only if the
-same question for the same subject arises again outside a fix, re-review or re-verify round.
-If a failure is already on the base, rebase onto `origin/<base>` (never merge). Never land with an
-open mockup departure; capture any declared frame not yet captured.
+Past planning, take **(recommended)** options unasked: list under `**Decisions:**` with 🤖, record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and note in `plan.md`. Re-ask only if the same question recurs outside a fix/re-review/re-verify round. Rebase (never merge) if a failure is already on base. Never land with an open mockup departure.
 
 ## Handoff output
 
-A summary (what changed and why, pairs, findings, commits, decisions, dev stack left running or
-`no dev stack running`), then absolute paths, then `Next:` with the next command alone in a plain
-fence, `/clear` above it at `IN_PROGRESS` or a planned `STARTED`. Nothing after it.
+Brief summary (what changed, decisions, caveats/open items), absolute paths, then `Next:` with the command in a plain fence (`/clear` above it at `IN_PROGRESS` or planned `STARTED`). Nothing after it.

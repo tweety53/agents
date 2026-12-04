@@ -198,33 +198,17 @@ func Fenced(body string) []string {
 
 func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int {
 	const self = "kickoff-worktree"
-	const usage = "usage: flow-guard kickoff-worktree <project> <name> [<base>]\n"
-	if len(args) < 2 || len(args) > 3 || args[0] == "" || args[1] == "" || (len(args) == 3 && args[2] == "") {
+	const usage = "usage: flow-guard kickoff-worktree <project> <name>\n"
+	if len(args) != 2 || args[0] == "" || args[1] == "" {
 		fmt.Fprint(stderr, usage)
 		core.Reason(env, "usage")
 		return 2
 	}
 	project, name := core.Abs(env, args[0]), args[1]
-	// An optional base names the branch the change is cut from and lands
-	// on; it flows into refs and a git config value, so it passes the
-	// name validation resolve-base-branch applies.
-	base := ""
-	if len(args) == 3 {
-		base = args[2]
-	}
 	git, ok := core.ResolveGit(env, self, stderr)
 	if !ok {
 		core.Reason(env, "git-unresolved")
 		return 2
-	}
-	if base != "" {
-		for i := 0; i < len(base); i++ {
-			if !rbbNameByte(base[i], i > 0) {
-				fmt.Fprintf(stderr, "%s: the base branch name is invalid\n", self)
-				core.Reason(env, "base-branch-name-is-invalid")
-				return 2
-			}
-		}
 	}
 	// Before step 1: a worktree step 2 could not persist is never created.
 	flow, ok := core.LookPath(env, "flow")
@@ -263,44 +247,14 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		}
 		return strings.TrimSpace(out), true
 	}
-	// A base this origin lacks is created from its default branch, so every
-	// repository of the change records the same base.
-	if base != "" {
-		if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+base); rc != 0 {
-			def, ok := defaultBranch()
-			if !ok {
-				core.Reason(env, "default-branch-unresolved")
-				return 2
-			}
-			if rc, out := core.RunCombined(env, "", git, "-C", project, "push", "origin", "refs/remotes/"+def+":refs/heads/"+base); rc != 0 {
-				return relay("base-push-failed", 1, out)
-			}
-			if rc, out := core.RunCombined(env, "", git, "-C", project, "fetch", "origin", base); rc != 0 {
-				return relay("fetch-failed", 1, out)
-			}
-			fmt.Fprintf(stderr, "%s: origin/%s did not exist in %s — created it from %s\n", self, base, project, def)
-		}
-	}
 	add := []string{"-C", project, "worktree", "add", wt, branch}
 	if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "origin/"+branch); rc != 0 {
-		start := "origin/" + base
-		if base == "" {
-			def, ok := defaultBranch()
-			if !ok {
-				core.Reason(env, "default-branch-unresolved")
-				return 2
-			}
-			start = def
+		def, ok := defaultBranch()
+		if !ok {
+			core.Reason(env, "default-branch-unresolved")
+			return 2
 		}
-		add = []string{"-C", project, "worktree", "add", wt, "-b", branch, start}
-	} else if base != "" {
-		// Resuming a pushed branch: it must already sit on <base>, or
-		// flowBase would record a base the branch was never cut from.
-		if rc, _ := core.RunCombined(env, "", git, "-C", project, "merge-base", "--is-ancestor", "origin/"+base, "origin/"+branch); rc != 0 {
-			fmt.Fprintf(stderr, "%s: origin/%s does not descend from origin/%s in %s — stop and ask the operator: rebase it with git rebase --onto origin/%s <its merge base> %s and push, then re-run\n", self, branch, base, project, base, branch)
-			core.Reason(env, "branch-not-cut-from-base")
-			return 1
-		}
+		add = []string{"-C", project, "worktree", "add", wt, "-b", branch, def}
 	}
 	if rc, out := core.RunCombined(env, "", git, add...); rc != 0 {
 		return relay("worktree-add-failed", 1, out)
@@ -312,13 +266,6 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	mergeBase := strings.TrimSpace(out)
 	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", project, name, wt, mergeBase); rc != 0 {
 		return relay("state-add-worktree-failed", 1, out)
-	}
-	// Recorded on the branch, so resolve-base-branch and every guard it
-	// feeds land the change back on <base> rather than on origin/HEAD.
-	if base != "" {
-		if rc, out := core.RunCombined(env, "", git, "-C", wt, "config", "branch."+branch+".flowBase", base); rc != 0 {
-			return relay("config-write-failed", 1, out)
-		}
 	}
 	// The session's scratch never rides along in a commit (kan-1081
 	// self-review, F2); its line goes to stderr, so stdout keeps its two.

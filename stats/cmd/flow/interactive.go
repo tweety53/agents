@@ -31,12 +31,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -47,15 +49,24 @@ import (
 
 const interactiveUsage = `usage: flow interactive land [-addr url] [-timeout dur] [-C worktree]
                               [-change name] -n request [-harness name] [-session-token token]
+       flow interactive close [-addr url] [-timeout dur] [-C main-checkout] <name>
 `
 
 // runInteractive routes `flow interactive`.
 func runInteractive(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "land" {
+	if len(args) == 0 {
 		fmt.Fprint(stderr, interactiveUsage)
 		return 2
 	}
-	return runInteractiveLand(ctx, args[1:], getenv, stdout, stderr)
+	switch args[0] {
+	case "land":
+		return runInteractiveLand(ctx, args[1:], getenv, stdout, stderr)
+	case "close":
+		return runInteractiveClose(ctx, args[1:], getenv, stdout, stderr)
+	default:
+		fmt.Fprint(stderr, interactiveUsage)
+		return 2
+	}
 }
 
 func runInteractiveLand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -175,5 +186,78 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	}
 	head, base := got.Head, got.Base
 	fmt.Fprintf(stdout, "commit: %s\nbase: %s\n", head, base)
+	return 0
+}
+
+// runInteractiveClose saves the session's change files, stops worktree
+// processes, removes the session worktree and local/remote branch, and marks
+// the change FINISHED.
+func runInteractiveClose(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fset := flag.NewFlagSet("flow interactive close", flag.ContinueOnError)
+	fset.SetOutput(stderr)
+	var addr string
+	registerRecordsAddrFlag(fset, &addr, getenv)
+	timeout := fset.Duration("timeout", defaultTimeout, "store request timeout")
+	mainDir := fset.String("C", "", "main checkout directory (default: cwd)")
+	if err := fset.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		fmt.Fprint(stderr, interactiveUsage)
+		return 2
+	}
+	if fset.NArg() != 1 {
+		fmt.Fprint(stderr, interactiveUsage)
+		return 2
+	}
+	name := fset.Arg(0)
+	if *mainDir == "" {
+		d, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "flow: %v\n", err)
+			return 2
+		}
+		*mainDir = d
+	}
+	physical, err := filepath.EvalSymlinks(*mainDir)
+	if err != nil {
+		physical = *mainDir
+	}
+	wt := filepath.Join(core.SiblingRoot(physical), name)
+	if fi, err := os.Stat(wt); err == nil && fi.IsDir() {
+		if code := runChange(ctx, []string{"save", "-addr", addr, "-timeout", timeout.String(), "-C", wt, name}, getenv, io.Discard, stderr); code != 0 {
+			return code
+		}
+		var stopErr strings.Builder
+		_ = guard.Registry["stop-worktree-processes"]([]string{wt}, core.Env{Getenv: getenv, Dir: *mainDir}, io.Discard, &stopErr)
+		if out, err := exec.Command("git", "-C", *mainDir, "worktree", "remove", wt).CombinedOutput(); err != nil {
+			fmt.Fprintf(stderr, "flow: interactive close: git worktree remove %s: %v: %s\n", wt, err, strings.TrimSpace(string(out)))
+			return 1
+		}
+	}
+	_, _ = exec.Command("git", "-C", *mainDir, "branch", "-D", name).CombinedOutput()
+	_, _ = exec.Command("git", "-C", *mainDir, "push", "origin", "--delete", name).CombinedOutput()
+
+	var getBuf strings.Builder
+	if code := runStateGet(ctx, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, &getBuf, stderr); code != 0 {
+		return code
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(getBuf.String()), &rec); err != nil {
+		fmt.Fprintf(stderr, "flow: interactive close: parse state: %v\n", err)
+		return 1
+	}
+	rec["state"] = "FINISHED"
+	rec["updatedBy"] = "/flow-interactive close"
+	delete(rec, "synthetic")
+	body, err := json.Marshal(rec)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: interactive close: marshal state: %v\n", err)
+		return 1
+	}
+	if code := runStateSet(ctx, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, strings.NewReader(string(body)), stdout, stderr); code != 0 {
+		return code
+	}
+	fmt.Fprintln(stdout, string(body))
 	return 0
 }

@@ -429,12 +429,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/self-review-finding/{project}/{id}", srb.getFinding)
 	mux.HandleFunc("GET /api/v1/self-review-declined/{project}", srb.declinedFindings)
 	mux.HandleFunc("PATCH /api/v1/self-review/{project}/findings/{id}/review", srb.reviewFinding)
-	if cst, ok := rs.(confidenceStore); ok {
-		ch := &confidenceHandler{store: cst, logger: logger}
-		mux.HandleFunc("GET /api/v1/confidence-tags", ch.tags)
-		mux.HandleFunc("PATCH /api/v1/confidence/{project}/estimates/{id}/review", ch.review)
-		mux.Handle("GET /api/v1/stats/confidence-summary", http.TimeoutHandler(http.HandlerFunc(ch.summary), so.statsTimeout, statsTimeoutMessage))
-	}
 	mux.HandleFunc("GET /api/v1/projects", ph.projects)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches", withChangeProject(cs, logger, rh.recordDispatch))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/end", withChangeProject(cs, logger, rh.endDispatch))
@@ -680,9 +674,9 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrFindingPatternInvalid):
 		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrSelfReviewFindingInvalid), errors.Is(err, store.ErrConfidenceEstimateInvalid):
+	case errors.Is(err, store.ErrSelfReviewFindingInvalid):
 		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrDispatchNotFound), errors.Is(err, store.ErrSelfReviewFindingNotSuggested), errors.Is(err, store.ErrSelfReviewFindingNotFound), errors.Is(err, store.ErrConfidenceEstimateNotFound):
+	case errors.Is(err, store.ErrDispatchNotFound), errors.Is(err, store.ErrSelfReviewFindingNotSuggested), errors.Is(err, store.ErrSelfReviewFindingNotFound):
 		return http.StatusNotFound, err.Error()
 	case errors.Is(err, store.ErrAgentIDInvalid), errors.Is(err, store.ErrInvalidRetime):
 		return http.StatusBadRequest, err.Error()

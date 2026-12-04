@@ -145,7 +145,7 @@ func TestPrepareWorkspace(t *testing.T) {
 		// The refusals the harness never reached, one case each.
 		{"usage", func(t *testing.T) pwResult { return pwRun(t) }, []check{
 			{"no worktree argument is exit 2 with the usage line", func(r pwResult) bool {
-				return r.rc == 2 && r.err == "Usage: flow-guard prepare-workspace <worktree>\n" && r.out == ""
+				return r.rc == 2 && r.err == "Usage: flow-guard prepare-workspace [--create] <worktree>\n" && r.out == ""
 			}},
 		}},
 		{"notdir", func(t *testing.T) pwResult {

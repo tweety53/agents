@@ -383,6 +383,39 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
+	if len(args) >= 2 && strings.Contains(args[1], ",") {
+		lists := strings.Split(args[1], ",")
+		type res struct {
+			rc  int
+			out bytes.Buffer
+			err bytes.Buffer
+		}
+		results := make([]res, len(lists))
+		var wg sync.WaitGroup
+		for i, l := range lists {
+			subArgs := make([]string, len(args))
+			copy(subArgs, args)
+			subArgs[1] = l
+			if full {
+				subArgs = append([]string{"-full"}, subArgs...)
+			}
+			wg.Add(1)
+			go func(idx int, a []string) {
+				defer wg.Done()
+				results[idx].rc = RunVerifyList(a, env, &results[idx].out, &results[idx].err)
+			}(i, subArgs)
+		}
+		wg.Wait()
+		rc := 0
+		for i := range results {
+			_, _ = stdout.Write(results[i].out.Bytes())
+			_, _ = stderr.Write(results[i].err.Bytes())
+			if results[i].rc != 0 && rc == 0 {
+				rc = results[i].rc
+			}
+		}
+		return rc
+	}
 	if (len(args) != 2 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
 		fmt.Fprintln(stderr, usage)
 		core.Reason(env, "usage")

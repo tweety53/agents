@@ -53,14 +53,5 @@ func TestSetupAgents(t *testing.T) {
 	}
 
 	found, _ := filepath.Glob(filepath.Join(agentsDir, "flow-*.md"))
-	g.assertEq("five flow-* symlinks present under "+agentsDir, 5, len(found))
-	// flow-planner reads the codebase directly (no Agent tool) and names no effort/model
-	// (set at dispatch via `<model>/flow-planner@<effort>`).
-	b, err := os.ReadFile(filepath.Join(agentsDir, "flow-planner.md"))
-	if err != nil || toolsFork.Match(b) {
-		t.Errorf("flow-planner.md missing or its 'tools:' allowlist grants Agent/Task (err %v)", err)
-	}
-	if regexp.MustCompile(`(?m)^(effort|model): `).Match(b) {
-		t.Errorf("flow-planner.md frontmatter pins an effort or a model; both are set at dispatch")
-	}
+	g.assertEq("four flow-* symlinks present under "+agentsDir, 4, len(found))
 }

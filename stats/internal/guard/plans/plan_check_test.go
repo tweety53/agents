@@ -371,23 +371,6 @@ const pcSecondReport = "**F1** [finding] tasks.md:3 — closes with: plan — a 
 	"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence\n" +
 	"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried\n\nPLAN-CHECK-FINDINGS 3\n"
 
-// TestPlanCheckReadsNoConfidence: a report's Execution confidence section is
-// report text only — no confidence.json is written and stdout names no
-// confidence.
-func TestPlanCheckReadsNoConfidence(t *testing.T) {
-	t.Parallel()
-	args, wt, _ := pcFixture(t)
-	report := "### Execution confidence\n\nCONFIDENCE: 78%\nPLAN-CHECK-CLEAN\n"
-	stub := newPJStub(t, pjJSON(pcAnswer(report, dgpvGood), ""))
-	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
-	if r.Rc != 0 || strings.Contains(r.Stdout, "confidence") {
-		t.Fatalf("rc=%d stdout=%q err=%q", r.Rc, r.Stdout, r.Err)
-	}
-	if _, err := os.Stat(filepath.Join(wt, ".superpowers", "sdd", "confidence.json")); !os.IsNotExist(err) {
-		t.Errorf("confidence.json written (%v)", err)
-	}
-}
-
 // pcSeq is a judge stub answering its first call with first and every later one with then, counting calls.
 func pcSeq(t *testing.T, first, then string) pjStub {
 	t.Helper()
@@ -464,8 +447,8 @@ func TestPlanCheckDerivesTheTerminalLine(t *testing.T) {
 func TestPlanCheckAdvisoryIsNotAFinding(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ body, last string }{
-		"model counted it":  {"**F1** [advisory] design.md:1 — an idea\nCONFIDENCE: 100%\nPLAN-CHECK-FINDINGS 1\n", "PLAN-CHECK-CLEAN"},
-		"derived":           {"**F1** [advisory] design.md:1 — an idea\nCONFIDENCE: 100%\n", "PLAN-CHECK-CLEAN"},
+		"model counted it":  {"**F1** [advisory] design.md:1 — an idea\nPLAN-CHECK-FINDINGS 1\n", "PLAN-CHECK-CLEAN"},
+		"derived":           {"**F1** [advisory] design.md:1 — an idea\n", "PLAN-CHECK-CLEAN"},
 		"mixed, model said": {"**F1** [finding] tasks.md:3 — a gap\n**F2** [advisory] design.md:1 — an idea\nPLAN-CHECK-FINDINGS 2\n", "PLAN-CHECK-FINDINGS 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
