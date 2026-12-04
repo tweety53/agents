@@ -37,7 +37,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    DIFF: <abs path>
    RANGE: <merge-base> | <fix-base>..HEAD
    WORKTREE: <worktree>
-   ARTIFACTS: <proposal.md, design.md, tasks.md abs paths, or request brief>   # primary
+   ARTIFACTS: <plan.md, tasks.md abs paths, or request brief>   # primary
    STANDARDS: <regular files under project root from project-get standards|none>   # principles
    COPIES: <throwaway copies>
    TESTS: <plan **Tests:** and touched test files>                              # mutation

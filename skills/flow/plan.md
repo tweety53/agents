@@ -30,117 +30,67 @@ Exit 0 prints `worktree: <abs-worktree>` and `merge-base: <sha>`; non-zero stops
 
 ## Resuming at `STARTED`
 
-Take the first point that holds on disk (`<sdd>` is `<abs-worktree>/.superpowers/sdd`), saying
-"resuming `<name>` at `<point>`": no worktree → kickoff's worktree step; no explicit approve in
-`<sdd>/planner/draft.md`'s `## Answers` → if `## Answers` is empty relay `## Questions`, else next
-design round; no `flow record decisions -change <name>` → final planner then **4. Plan check**;
-otherwise `skills/flow/implement.md`.
+Take the first point that holds on disk, saying "resuming `<name>` at `<point>`": no worktree →
+kickoff's worktree step; `<changeRoot>/plan.md` or `<changeRoot>/tasks.md` absent → **2. Plan**;
+no `flow record decisions -change <name>` → **3. Plan check**; otherwise `skills/flow/implement.md`.
 
-## 2. Design
+## 2. Plan
 
-**A `planner` dispatch brainstorms and writes the plan, never the parent.** Write the ticket (Jira
-issue or request verbatim) to `<sdd>/planner/ticket.md`. Each planner dispatch is fresh,
-`subagent_type: flow-planner`, pair from `planner` (`skills/flow-contracts/model-policy.md`),
-description `plan-<n>`, no `fork`:
+Plan in this **single warm session** — explore the worktree directly (or fan out read-only
+`Explore`/`research` helpers when useful), clarify inline in the same context, and write the plan
+directly to `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored).
 
-```text
-Role: planner
-Key: plan-<n>
-<baseline pointer>
-Mode: design-round | final-plan | triage-plan-check
-Change: <name>
-Worktree: <abs-worktree>
-Instructions: <skill-dir>/plan.md
-Ticket: <sdd>/planner/ticket.md
-Draft: <sdd>/planner/draft.md
-Report: <plan-check report path>   # triage-plan-check only
-```
+**Clarifications.** Ask inline or via **AskUserQuestion** in this same session when no option can
+honestly be recommended or a wrong pick is costly to undo; otherwise take the recommended option
+and note it in `plan.md`. A plan over ~15 tasks or 25 frames asks which slices to split into; each
+deferred slice is filed as a linked Story (`Split from <KEY>`). End with an approval confirmation
+(taken unasked under `## decisions: recommended`).
 
-Planner output (exact lines):
+**Files.** Write two files in `<changeRoot>`:
 
-```text
-status: DRAFT-UPDATED | PLAN-WRITTEN | QUESTIONS | BLOCKED
-draft: <abs path to draft.md>      # design-round / QUESTIONS
-change-root: <changeRoot>          # PLAN-WRITTEN
-reason: <one line>                 # BLOCKED only
-```
-
-**A design round** reads the ticket, code and `<sdd>/planner/draft.md`, rewrites the draft in place
-and asks nothing: `## Facts` (`path:line`); design with `### Settled` (answers verbatim);
-`## Questions` (`### Q<n>.`, plain sentences, 2–4 options with a one-line consequence, one marked
-recommended where honest, convergence confirm last); `## Auto-taken` (`<id>: <chosen> — <over what>`);
-`## Undrawn`; `## Answers` (parent's alone, folded into `### Settled` each round).
-
-**Asking.** Ask when no option can honestly be recommended or a wrong pick is costly to undo;
-otherwise take the recommended option under `## Auto-taken`. A design over ~15 tasks or 25 frames
-asks which slices to split into; each deferred slice is filed as a linked Story (`Split from <KEY>`).
-Settle a non-empty `## Undrawn` first, print the draft's path, ask
-`## Questions` verbatim (four per **AskUserQuestion**) and append answers under `## Answers`. A
-round ends on **Anything unclear before I move on?** with **Approve the design and move on**
-*(recommended, preview carrying the design)* and **Another round — I have something**; only an
-explicit approve ends the rounds (taken unasked under `## decisions: recommended`).
+- **`plan.md`** — relaxed, concise Markdown (like built-in plan mode): goal/context, approach and
+  key decisions, and how it will be verified (include `### Live check` if touching a running service
+  or stored state, and `## Undrawn` if any user-visible element lacks a declared mockup). No rigid
+  section boilerplate.
+- **`tasks.md`** — lightweight checklist for downstream grouping and ticking:
+  - Column-0 `- [ ] <n>. <title>` (flat integer `<n>`)
+  - `**Files:**` (backticked repo-relative paths, or `none`)
+  - Optional `**Tests:**`, `**Commit:**` (scope = module), and brief steps. Each decided behaviour
+    should be covered by a test; user-visible/CLI/pipeline changes include a `<project>/README.md`
+    update.
 
 ### UI and mockups
 
-When the change can alter what a user sees, `## Undrawn` lists every element, state, icon, copy
-string and variant no declared mockup draws, and every missing icon; the design is not approvable
-while non-empty. With a `design repo` row, dispatch **The designer** (`skills/flow/designer-brief.md`);
-without one, ask the operator until each item lands in `## Answers` and a `## Decisions` entry.
+When the change can alter what a user sees, `## Undrawn` in `plan.md` lists every element, state,
+icon, copy string and variant no declared mockup draws, and every missing icon; the plan is not
+approvable while non-empty. With a `design repo` row, dispatch **The designer**
+(`skills/flow/designer-brief.md`); without one, ask the operator inline until resolved in `plan.md`.
 
-## 3. Artifacts and plan
-
-One final planner dispatch after approve:
-
-```bash
-spectre new "<name>"   # in the worktree; exit 1 `already exists` on resume: revise in place, never --force
-```
-
-It fills `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored):
-
-- **`proposal.md`** — `## Why`, `## What changes`.
-- **`design.md`** — `## Context`; `## Decisions` (each `### <decision>` with kebab-case `**ID:**`
-  and one line: choice and why; overturned decisions get a new entry naming the old ID);
-  `## Verification` (proof, each new/changed query's bound and index, `### Live check` if touching a
-  running service or stored state); `## Undrawn` while non-empty.
-- **`tasks.md`** — column-0 `- [ ] <n>. <title>`
-  (flat integer `<n>`), steps `  - [ ] **Step N: …**` beneath; column-0 `**Files:**` (repo-relative,
-  backticked), `**Tests:**` (backticked, or `none`) and `**Commit:**` (subject, scope the module).
-
-Each decided behaviour is pinned by a named test; each task's verify step runs its own lint and
-tests; user-visible, command, flag, file-format or pipeline changes plan a task naming
-`<project>/README.md`.
-
-Run `spectre validate "<name>"`, repair exit-1 findings (exit 2 stops the plan), and return
-`PLAN-WRITTEN` — or `QUESTIONS` if an ambiguity arises, written to `## Questions` for the parent to
-relay to a fresh final dispatch. A failure is redispatched once; a second stops the run.
-
-## 4. Plan check
+## 3. Plan check
 
 ```bash
 flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.superpowers/sdd/decision.json
 ```
 
-`skills/flow/plan-check-prompt.md` is canonical. Exit 1/2 stops the run with its stderr. The report's
-last line decides:
+`skills/flow/plan-check-prompt.md` is canonical (tool-less `decider` reviewing a compact summary of
+`plan.md` and `tasks.md`). Exit 1/2 stops the run with its stderr. The report's last line decides:
 
 - **`PLAN-CHECK-CLEAN`** — go on, unless `CONFIDENCE < 90%` or any **Execution confidence** gap has
   `closes with: plan` (in which case auto-raise below).
-- **`PLAN-CHECK-FINDINGS <n>`** (or auto-raising confidence) — one fresh final planner
-  (`Mode: triage-plan-check`) naming the report triages: fixes findings with an obvious fix; closes
-  every **Execution confidence** gap marked `closes with: plan` in the artifacts (never deferred as
-  `Accepted`); returns `QUESTIONS` if a fix would change a `## Decisions` entry or a gap has
-  `closes with: operator`; records remaining non-`plan` findings left standing in `design.md`'s
-  `## Decisions` as `Accepted: <finding> — <why>` (citing `path:line` if contested); re-runs
-  `spectre validate` and returns `PLAN-WRITTEN`.
+- **`PLAN-CHECK-FINDINGS <n>`** (or auto-raising confidence) — triage directly in this warm session:
+  fix findings with an obvious fix; close every **Execution confidence** gap marked `closes with: plan`
+  in `plan.md`/`tasks.md` (never deferred as accepted); ask the operator inline if a fix would change
+  a settled decision or a gap has `closes with: operator`; record remaining non-`plan` findings left
+  standing in `plan.md` as `Accepted: <finding> — <why>`.
 - **`PLAN-CHECK-NOT-RUN`** — say so on `**Plan check:**`, never as clean.
 
-If `tasks.md` or `design.md` changed after the check (including confidence auto-raising), re-run
+If `tasks.md` or `plan.md` changed after the check (including confidence auto-raising), re-run
 `plan-check`. A re-check that carries a `[blocker]` or `[finding]`, or a gap with `closes with: plan`,
-gets another triage as above and another re-check, up to **2 triage rounds** in all; advisories and
-low confidence alone start no further round. Record the decision from the last check, and report its
-score and findings on `**Confidence:**` and `**Plan check:**` (what the second round leaves is
-reported, not triaged). An operator's plan change goes to `## Answers` for a fresh final planner, one
-re-check, and the handoff again.
+gets another triage in this session and another re-check, up to **2 triage rounds** in all; advisories
+and low confidence alone start no further round. Record the decision from the last check, and report
+its score and findings on `**Confidence:**` and `**Plan check:**` (what the second round leaves is
+reported, not triaged). An operator's plan change updates `plan.md`/`tasks.md` in this session, runs
+one re-check, and hands off again.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.superpowers/sdd/decision.json
@@ -154,11 +104,11 @@ End the run here so `/flow <name>` implements on a fresh context (omit condition
 ````text
 ## Plan ready
 
-<2–4 lines: what the plan implements, in product terms, from `proposal.md`'s `## What changes`>
+<2–4 lines: what the plan implements, in product terms, from `plan.md`>
 
 **Decision:** <groups as task lists> · panel <slot, …> · visual <verify>
 **Confidence:** <n>%[ → <n>%]
-**Design:** <absolute path of design.md>
+**Plan:** <absolute path of plan.md>
 **Plan check:** <absolute path of the first report — clean | <n> fixed, <n> accepted | not run>[ · <rounds> rounds, last: <clean | <n> findings | not run>]
 **Jira:** <skip reason, or line appended to description>
 

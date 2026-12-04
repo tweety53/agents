@@ -6,8 +6,8 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
 ## Loop
 
 1. **Render tagged design frames.** If `design repo` is declared, run
-   `flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md` (passing
-   `design.md` only if present).
+   `flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md` (passing
+   `plan.md` only if present).
 2. **Ensure the stack serves this worktree.** Probe the app URL; if not running, run
    `flow-guard prepare-workspace <worktree>`, export its lines, run the `create` row (**Workspace
    isolation**, `skills/flow-contracts/core.md`), start

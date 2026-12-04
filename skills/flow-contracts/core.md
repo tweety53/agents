@@ -52,7 +52,7 @@ Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → mer
 
 Past planning, take a **(recommended)** option unasked: list it with 🤖 under `**Decisions:**`,
 record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and on
-`/flow` add a `## Decisions` entry in `design.md` (amending affected tasks). Re-ask only if the
+`/flow` note the decision in `plan.md` (amending affected tasks). Re-ask only if the
 same question for the same subject arises again outside a fix, re-review or re-verify round.
 If a failure is already on the base, rebase onto `origin/<base>` (never merge). Never land with an
 open mockup departure; capture any declared frame not yet captured.

@@ -19,13 +19,13 @@ const dgpvPlan = "# Tasks\n\n- [ ] 1. first\n\n- [ ] 2. second\n\n- [ ] 3. third
 const dgpvPolicy = `"decider":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`
 
 // dgpvFixture is a worktree declaring visual verification and a change root
-// holding the plan and a design.md; out is the decision path.
+// holding the plan and a plan.md; out is the decision path.
 func dgpvFixture(t *testing.T) (wt, root, out string) {
 	t.Helper()
 	wt, root = t.TempDir(), t.TempDir()
 	guardtest.WriteFile(t, wt+"/.flow/project.md", "## visual verification\n\n| Setting | Value |\n")
 	guardtest.WriteFile(t, root+"/tasks.md", dgpvPlan)
-	guardtest.WriteFile(t, root+"/design.md", "the design")
+	guardtest.WriteFile(t, root+"/plan.md", "the plan")
 	return wt, root, filepath.Join(t.TempDir(), "decision.json")
 }
 
@@ -135,9 +135,9 @@ func TestPlanCheckPartialFallbacks(t *testing.T) {
 	}
 }
 
-// TestPlanCheckRunsWithReadOnlyTools: the runner gets Read,Grep,Glob and the
+// TestPlanCheckRunsToolLess: the runner gets --tools "" (no codebase reads) and the
 // worktree as cwd, whatever directory the guard runs from.
-func TestPlanCheckRunsWithReadOnlyTools(t *testing.T) {
+func TestPlanCheckRunsToolLess(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
 	cwd := filepath.Join(t.TempDir(), "cwd")
@@ -148,8 +148,8 @@ func TestPlanCheckRunsWithReadOnlyTools(t *testing.T) {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	a := stub.argv(t)
-	if i := slices.Index(a, "--tools"); i < 0 || a[i+1] != "Read,Grep,Glob" {
-		t.Errorf("argv %q", a)
+	if i := slices.Index(a, "--tools"); i < 0 || a[i+1] != "" {
+		t.Errorf("argv %q, want --tools \"\"", a)
 	}
 	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "1. **Implementer groups:**") {
 		t.Errorf("plan-check prompt lacks the shared decision rules: %q", a)
@@ -229,23 +229,24 @@ func TestPlanCheckNamesTheFallbackPart(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDigest: the model is shown design.md and the visual declaration; the checks live
-// in the one system prompt, so no rubric rides in the digest.
+// TestPlanCheckDigest: the model is shown a compact plan summary, compact task summary
+// (titles/Files/Tests, not step prose), and the visual declaration.
 func TestPlanCheckDigest(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
+	guardtest.WriteFile(t, args[1]+"/tasks.md", "# Tasks\n\n- [ ] 1. first\n**Files:** `a.go`\n**Tests:** `a_test.go`\n  - [ ] **Step 1:** verbose step prose\n\n- [ ] 2. second\n\n- [ ] 3. third\n")
 	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""))
 	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	got := stub.stdin(t)
-	for _, want := range []string{"## design.md\n\n", "`## visual verification`: yes\n"} {
+	for _, want := range []string{"## Plan summary\n\nthe plan", "## Tasks summary\n\n- [ ] 1. first\n  Files: `a.go`\n  Tests: `a_test.go`", "`## visual verification`: yes\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "plan-review-rubric") || strings.Contains(got, "## design.md\n\nnone") {
-		t.Errorf("digest carries a rubric or a missing file:\n%s", got)
+	if strings.Contains(got, "verbose step prose") || strings.Contains(got, "plan-review-rubric") || strings.Contains(got, "## Plan summary\n\nnone") {
+		t.Errorf("digest carries step prose, rubric, or missing plan:\n%s", got)
 	}
 	a := stub.argv(t)
 	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## Checks") {
@@ -253,18 +254,18 @@ func TestPlanCheckDigest(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDigestKeepsTheDeclarationOnAnOversizedPlan: a design.md past the digest cap truncates
-// the artifacts' tail, never the visual declaration.
-func TestPlanCheckDigestKeepsTheDeclarationOnAnOversizedPlan(t *testing.T) {
+// TestPlanCheckDigestCapsOversizedPlan: a plan.md past pcPlanSummaryCap is truncated
+// while keeping the visual declaration and tasks summary intact.
+func TestPlanCheckDigestCapsOversizedPlan(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
-	guardtest.WriteFile(t, args[1]+"/design.md", strings.Repeat("x", pjDigestCap+10))
+	guardtest.WriteFile(t, args[1]+"/plan.md", strings.Repeat("x", pcPlanSummaryCap+100))
 	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""))
 	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	got := stub.stdin(t)
-	for _, want := range []string{"`## visual verification`: yes\n", pjTruncated} {
+	for _, want := range []string{"`## visual verification`: yes\n", pcPlanTruncated, "## Tasks summary\n\n- [ ] 1. first"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q", want)
 		}

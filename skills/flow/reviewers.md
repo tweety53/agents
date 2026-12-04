@@ -49,7 +49,7 @@ report: <REPORT FILE abs path>
 ## Lenses
 
 ### primary
-Plan alignment and senior code review against `proposal.md`, `design.md` and `tasks.md` (or request
+Plan alignment and senior code review against `plan.md` and `tasks.md` (or request
 brief on `/flow-interactive`). Plan-bookkeeping drift is Minor; missing README update for a
 user-visible change is Important; undocumented mockup departure is Important; flake fixes must state
 their reproduction (≤5 bounded runs) or that none reproduced, and never widen tolerances/timeouts/retries/sleeps.

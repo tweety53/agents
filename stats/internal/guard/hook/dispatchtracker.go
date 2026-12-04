@@ -1,15 +1,12 @@
 package hook
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,11 +19,8 @@ import (
 //
 // PreToolUse, in this order:
 //
-//  1. It denies a fork (subagent_type "fork") in a flow session -- one whose transcript records a
-//     /flow, /flow-interactive or /flow-self-review command or a Skill call on a flow
-//     skill, or whose session holds a stage run in the store -- or one whose prompt names a flow
-//     skill: a flow dispatch is a fresh agent whose prompt carries the paths it needs. A fork
-//     outside a flow session inherits the parent's context and passes.
+//  1. A fork (subagent_type "fork") inherits the parent's context and passes without the pointer
+//     check.
 //  2. It denies a dispatch whose prompt does not carry the agent-baseline pointer: the rules in
 //     ~/.claude/CLAUDE.md are not inherited by a dispatched agent, so the prompt must name
 //     agent-baseline.md and the sentence that carries it on verbatim. PreToolUse cannot rewrite
@@ -75,18 +69,9 @@ const dtPointerReason = "Dispatch blocked (pointer-missing): the subagent prompt
 	"Re-send this call with the following two sentences included verbatim in `prompt`:\n\n" +
 	dtRequiredText + "\n\n" +
 	"The second sentence is not optional: it is what carries the rules past depth 1.\n" +
-	"Exempt: subagent_type \"fork\" outside a flow session, which inherits this session's " +
-	"context already."
-
-const dtForkReason = "Dispatch blocked (fork-refused): no flow phase, and no loop a phase or the self-review runs, " +
-	"dispatches subagent_type \"fork\".\n\n" +
-	"Re-send this call as a fresh agent on the pair its contract names, its prompt carrying " +
-	"what it needs -- paths to the run's artifacts, reports and records -- never this " +
-	"session's context."
+	"Exempt: subagent_type \"fork\", which inherits this session's context already."
 
 var (
-	dtFlowCommand = regexp.MustCompile(`<command-name>/flow(?:-interactive|-self-review)?</command-name>`)
-	dtFlowSkills  = []string{"flow", "flow-interactive", "flow-self-review"}
 	dtRoleLine    = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	dtRequestLine = regexp.MustCompile(`(?m)^Request:[ \t]*([1-9][0-9]*)[ \t]*$`)
 	dtAdHocKey    = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]*$`)
@@ -146,12 +131,8 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 		return
 	}
 	in, _ := payload["tool_input"].(map[string]any)
-	prompt, typ, session := strOf(in["prompt"]), strOf(in["subagent_type"]), strOf(payload["session_id"])
+	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
 	if typ == "fork" {
-		if strings.Contains(prompt, "skills/flow") || dtTranscriptHasFlowCommand(strOf(payload["transcript_path"])) ||
-			dtSession(env, session).change != "" {
-			_, _ = io.WriteString(stdout, hookDenyJSON(dtForkReason))
-		}
 		return
 	}
 	if lowered := strings.ToLower(prompt); !strings.Contains(lowered, "agent-baseline.md") || !strings.Contains(lowered, "verbatim") {
@@ -459,52 +440,6 @@ func dtReadPick(path string) string {
 		return ""
 	}
 	return f[2] + ": " + strings.Join(f[3:], " ")
-}
-
-// dtTranscriptHasFlowCommand is whether the session transcript records a typed flow command (a
-// user turn with string content) or a Skill call on a flow skill.
-func dtTranscriptHasFlowCommand(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadBytes('\n')
-		if bytes.Contains(line, []byte("<command-name>/flow")) || bytes.Contains(line, []byte(`"Skill"`)) {
-			var entry struct {
-				Type    string `json:"type"`
-				Message struct {
-					Content json.RawMessage `json:"content"`
-				} `json:"message"`
-			}
-			_ = json.Unmarshal(line, &entry)
-			var s string
-			if entry.Type == "user" && json.Unmarshal(entry.Message.Content, &s) == nil && dtFlowCommand.MatchString(s) {
-				return true
-			}
-			var blocks []dtBlock
-			if entry.Type == "assistant" && json.Unmarshal(entry.Message.Content, &blocks) == nil &&
-				slices.ContainsFunc(blocks, func(b dtBlock) bool {
-					return b.Type == "tool_use" && b.Name == "Skill" && slices.Contains(dtFlowSkills, b.Input.Skill)
-				}) {
-				return true
-			}
-		}
-		if err != nil {
-			return false
-		}
-	}
-}
-
-// dtBlock is one content block of a transcript's assistant turn.
-type dtBlock struct {
-	Type  string `json:"type"`
-	Name  string `json:"name"`
-	Input struct {
-		Skill string `json:"skill"`
-	} `json:"input"`
 }
 
 // realpath is p with every symlink resolved; a tail that does not exist is kept below its nearest

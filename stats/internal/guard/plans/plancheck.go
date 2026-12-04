@@ -15,17 +15,16 @@ import (
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
-// — review an approved plan and decide its implementer groups, review panel
-// slots and visual verdict with one headless, read-only model call.
+// — review a change's plan summary and decide its implementer groups, review panel
+// slots and visual verdict with one headless, tool-less model call.
 //
 // The call is pjRun on the decider role's first base pair, run in <worktree>
-// with tools Read, Grep and Glob under a 600 s deadline (Env.PairJudgeTimeout
-// overrides it). Its system prompt is skills/flow/plan-check-prompt.md under
-// FLOW_GUARD_REPO_ROOT — the checks and the decision rules — followed by
-// skills/flow/fragments/review-catalog.md; its stdin is whether <worktree>/.flow/project.md
-// declares `## visual verification`, then proposal.md,
-// design.md and tasks.md from <changeRoot> (`none` for an absent file), cut at the digest
-// cap so only the artifacts' tail is lost.
+// with no tools under a 120 s deadline (Env.PairJudgeTimeout overrides it).
+// Its system prompt is skills/flow/plan-check-prompt.md under FLOW_GUARD_REPO_ROOT
+// — the checks and the decision rules — followed by skills/flow/fragments/review-catalog.md;
+// its stdin is whether <worktree>/.flow/project.md declares `## visual verification`,
+// a capped summary of plan.md (falling back to proposal.md/design.md when absent),
+// and a compact task summary (titles, Files, Tests) from tasks.md.
 //
 // The answer is the report, a line reading exactly `===DECISION===`, then the
 // decision JSON. The report is written to <worktree>/.superpowers/sdd/plan-check.md
@@ -64,7 +63,11 @@ import (
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
 func init() { core.Registry["plan-check"] = planCheck }
 
-const pcLimit = 600 * time.Second
+const (
+	pcLimit          = 120 * time.Second
+	pcPlanSummaryCap = 8192
+	pcPlanTruncated  = "\n[plan summary truncated at 8 KB]\n"
+)
 
 var (
 	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
@@ -203,25 +206,9 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if err != nil {
 		return "", nil, source, "", err.Error(), ""
 	}
-	read := func(p string) string {
-		if b, err := os.ReadFile(p); err == nil {
-			return string(b)
-		}
-		return "none"
-	}
-	declares := "no"
-	if visual {
-		declares = "yes"
-	}
-	// The visual declaration leads, so the cap cuts only the artifacts' tail.
-	digest := []byte("## The project declares `## visual verification`: " + declares + "\n" +
-		"\n## proposal.md\n\n" + read(filepath.Join(root, "proposal.md")) + "\n\n## design.md\n\n" + read(filepath.Join(root, "design.md")) +
-		"\n\n## tasks.md\n\n" + strings.Join(lines, "\n") + "\n")
-	if len(digest) > pjDigestCap {
-		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
-	}
+	digest := pcBuildDigest(root, lines, visual)
 	env.Dir = wt
-	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, "Read,Grep,Glob", pcLimit)
+	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, "", pcLimit)
 	if cause != "" {
 		return "", nil, source, spend, cause, cause
 	}
@@ -233,6 +220,64 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 		retry = cause
 	}
 	return report, d, source, spend, cause, retry
+}
+
+// pcBuildDigest builds the compact summary sent to the tool-less decider: visual declaration,
+// capped plan.md (falling back to proposal.md/design.md when absent), and a compact task summary
+// (titles, Files, Tests) without step-by-step prose.
+func pcBuildDigest(root string, lines []string, visual bool) []byte {
+	declares := "no"
+	if visual {
+		declares = "yes"
+	}
+	planText := "none"
+	if b, err := os.ReadFile(filepath.Join(root, "plan.md")); err == nil {
+		planText = string(b)
+	} else {
+		var parts []string
+		for _, name := range []string{"proposal.md", "design.md"} {
+			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+				parts = append(parts, string(b))
+			}
+		}
+		if len(parts) > 0 {
+			planText = strings.Join(parts, "\n\n")
+		}
+	}
+	if len(planText) > pcPlanSummaryCap {
+		planText = planText[:pcPlanSummaryCap] + pcPlanTruncated
+	}
+	var taskSummary strings.Builder
+	for _, b := range IterTasks(lines) {
+		taskSummary.WriteString(strings.TrimSpace(lines[b.taskLine-1]))
+		taskSummary.WriteByte('\n')
+		fields := tcfBodyFields(b.lines)
+		if files := pcFieldSummary(fields["Files"]); files != "" {
+			taskSummary.WriteString("  Files: " + files + "\n")
+		}
+		if tests := pcFieldSummary(fields["Tests"]); tests != "" {
+			taskSummary.WriteString("  Tests: " + tests + "\n")
+		}
+	}
+	digest := []byte("## The project declares `## visual verification`: " + declares + "\n" +
+		"\n## Plan summary\n\n" + planText +
+		"\n\n## Tasks summary\n\n" + taskSummary.String())
+	if len(digest) > pjDigestCap {
+		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
+	}
+	return digest
+}
+
+func pcFieldSummary(parts []string) string {
+	var out []string
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t == "" || strings.HasPrefix(t, "- [ ]") || strings.HasPrefix(t, "- [x]") || strings.HasPrefix(t, "- [X]") {
+			break
+		}
+		out = append(out, t)
+	}
+	return strings.Join(out, " ")
 }
 
 // pcParse splits one answer into its report and its checked decision.

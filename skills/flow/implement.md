@@ -26,17 +26,15 @@ child in flight. A dead agent is ended `aborted` by the hook and not retried: pr
 
 ```bash
 flow stage begin -C <main-checkout> -command /flow -stage flow.implement <name>
-(cd <canonical-worktree> && spectre validate <name>)
-(cd <canonical-worktree> && spectre list --json)       # this change's done and total
 ```
 
 Resolve worktrees (**Change record and worktrees**, `skills/flow-contracts/core.md`), dropping paths
-absent on disk; the canonical worktree holds `tasks.md` (none → stop). Repair exit-1 `spectre validate`
-findings and re-validate; any other non-zero exit stops. No tasks → resume `plan.md`; all checked →
+absent on disk; the canonical worktree holds `<changeRoot>/tasks.md` (none → stop). Count unchecked
+and total `- [ ]`/`- [x]` tasks in `tasks.md`: no tasks → resume `plan.md`; all checked →
 end `flow.implement` `completed` and continue into `review-panel.md`. A stop ends the stage
 `-outcome stopped -reason "<why>"`.
 
-Read `<changeRoot>/proposal.md`, `tasks.md` and `design.md` (when present).
+Read `<changeRoot>/plan.md` (when present) and `<changeRoot>/tasks.md`.
 
 ## 2. Isolate the workspace
 
@@ -58,7 +56,7 @@ If `.flow/project.md` declares both `design repo` and `mockups`, render cited fr
 first dispatch (fix any non-zero exit before dispatching):
 
 ```bash
-flow-guard render-frames <worktree> <changeRoot>/design.md <changeRoot>/tasks.md
+flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md
 ```
 
 ## 3. Visual work
@@ -79,7 +77,7 @@ Key: task-<ids>
 <baseline pointer>
 Read <skill-dir>/worker-brief.md in full first, and again after any compaction.
 Worktree: <abs-worktree>
-Plan: <changeRoot>/proposal.md <changeRoot>/design.md <changeRoot>/tasks.md
+Plan: <changeRoot>/plan.md <changeRoot>/tasks.md
 Tasks: <group's task ids in plan order> of <plan's task count>
 REPORT FILE: <abs-worktree>/.superpowers/sdd/task-report-<k>.md
 ```
@@ -105,8 +103,8 @@ A missing commit is re-committed by a fresh fixer (`Role: fixer`, `Key: recommit
 nothing ticked, then re-checked. A failed tick stops the run. Launch the next group with
 `run_in_background: true` and wait for its completion notification.
 
-A pivot that redesigns remaining tasks stops the task, resolves under **Auto-resolution**, edits
-`proposal.md`/`design.md`/`tasks.md` in one pass, and re-runs `spectre validate`. On `BLOCKED`:
+A pivot that redesigns remaining tasks stops the task, resolves under **Auto-resolution**, and edits
+`plan.md`/`tasks.md` in one pass. On `BLOCKED`:
 pause and report, never guess; a question with one recommended option is taken under
 **Auto-resolution**.
 

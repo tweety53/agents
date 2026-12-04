@@ -27,7 +27,7 @@ instruction overrides the pair.
 | `explorer` | Reads the codebase to answer a planner's question. |
 | `designer` | Draws, in a worktree of the project's design repo and in its own style, every element the planner's design lists as undrawn. |
 | `planner` | Writes the design and the task plan. |
-| `decider` | Reviews the approved plan and decides the implementer groups, the review panel's slots and visual verification (headless, `plan-check`); on `/flow-interactive`, each request's review panel and its pairs (headless, `review-decide`). |
+| `decider` | Reviews a compact summary of the plan (headless, tool-less `plan-check`) and decides the implementer groups, the review panel's slots and visual verification; on `/flow-interactive`, each request's review panel and its pairs (headless, `review-decide`). |
 
 ### Implementation
 

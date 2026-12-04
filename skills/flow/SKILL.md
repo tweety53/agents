@@ -1,7 +1,7 @@
 ---
 name: flow
 description: Single-command pipeline — plan, implement behind the decided review panel, then integrate and clean up across the same three-state pipeline, pausing only at the human gates. Re-run to resume, fix, or integrate. Use for /flow.
-allowed-tools: Bash(spectre:*), Bash(flow:*)
+allowed-tools: Bash(flow:*)
 license: MIT
 ---
 

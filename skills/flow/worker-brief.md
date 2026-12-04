@@ -56,7 +56,7 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
   and verify-loop fixes carry `--trailer "Flow-Key: <key>"` and no `Task-Id:`. Anything you cannot
   fix is a `not-fixed:` line, never a silent skip.
 - **FINDINGS ARE INPUT:** Each finding names its slot's report; the report wins over the dispatcher's
-  summary. Never rewrite `proposal.md` or `design.md`.
+  summary. Never rewrite `plan.md`.
 - **THE FIX LEDGER:** In `verify.md`'s fix loop, carry `--trailer "Invariant: <one line>"` beside
   `Flow-Key:`. Keep every invariant in `LEDGER:` on touched lines, or return
   `CONFLICT: <row sha> <invariant>` with no commit.

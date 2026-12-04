@@ -188,7 +188,7 @@ func TestDispatchTrackerDenies(t *testing.T) {
 	for _, c := range []struct{ name, payload, deny string }{
 		{"pointer missing", agent("general-purpose", "do it"), "pointer-missing"},
 		{"pointer present", agent("general-purpose", "do it\n"+pointer), ""},
-		{"fork naming a flow skill", agent("fork", "read skills/flow/SKILL.md"), "fork-refused"},
+		{"fork in flow session allowed", agent("fork", "read skills/flow/SKILL.md"), ""},
 		{"fork outside a flow session", agent("fork", "do it"), ""},
 	} {
 		out, rc := runHook(t, "dispatch-tracker", c.payload, dead)

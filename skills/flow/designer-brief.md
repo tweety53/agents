@@ -41,7 +41,7 @@ commit: <40-hex sha>
 reason: <one line>                         # accept/defect/stale/BLOCKED
 ```
 
-Append the report to `<sdd>/planner/draft.md`'s `## Answers`; the next planner cites frames as
+Cite the returned frames in `<changeRoot>/plan.md` as
 `<mockups root>/<tag>/<frame id>.png`.
 
 **Designer review** (skipped under `## decisions: recommended`): print the anchored review URLs and

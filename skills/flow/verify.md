@@ -18,7 +18,7 @@ Run for each worktree in the resolved set (dropping paths absent on disk). `<mod
 are the parent's session pair; `<canonical-worktree>` is passed for non-canonical worktrees; `<key>`
 is `verify`, else `verify-<k>` (`<k>` from 2) or `verify-fix-<k>` after fix `<k>`. Exit 3 (no list
 declared) runs auto-detected commands; any other non-zero exit enters **The fix loop** (keeping
-`flow.verify` open). Then **Live check** (when `design.md` names one) and **Visual verification**.
+`flow.verify` open). Then **Live check** (when `plan.md` names one) and **Visual verification**.
 After the panel closes, the parent edits no source outside the fix loop.
 
 On a diff touching `ui paths`, the `test` group ends with `## visual verification`'s `verify` row
@@ -47,7 +47,7 @@ the full suite** (`flow-guard run-verify-list -full <worktree> test` under `FLOW
 
 ### Live check
 
-When `design.md` has a `### Live check`: start the stack (**One stack for verification tasks**,
+When `plan.md` has a `### Live check`: start the stack (**One stack for verification tasks**,
 `skills/flow/implement.md`), exercise each item, write before/after figures to `live-verification.md`
 (before from a detached worktree at merge base, then removed), and add `live check — <matched | failure look>`
 to `## Report`; a failure look enters **The fix loop**.
