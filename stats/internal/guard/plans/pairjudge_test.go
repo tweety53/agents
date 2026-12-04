@@ -276,6 +276,26 @@ func TestPairJudgeFallsBack(t *testing.T) {
 	}
 }
 
+// TestPairJudgeAppendsThePlan: a prompt file under a worktree holding a change
+// reaches the judge followed by that change's plan summary and tasks.
+func TestPairJudgeAppendsThePlan(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	digest := filepath.Join(wt, ".flow", "sdd", "pair-judge", "task-1.md")
+	guardtest.WriteFile(t, digest, "Tasks: 1\n")
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "changes", "c", "tasks.md"), "- [ ] 1. add the lock")
+	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "changes", "c", "plan.md"), "## Summary\n\nthe goal\n\n## Approach\n\nthe detail\n")
+	stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+	policy := pjPolicy(`"implementer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
+	if r := runGuard("pair-judge", []string{"implementer", digest}, pjEnv(t, policy, stub)); r.Rc != 0 {
+		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
+	}
+	want := "Tasks: 1\n\n## Summary\n\nthe goal\n\n## Tasks (tasks.md)\n\n- [ ] 1. add the lock\n"
+	if got := stub.stdin(t); got != want {
+		t.Errorf("stdin = %q, want %q", got, want)
+	}
+}
+
 // TestPairJudgeCapsTheDigest: a digest over 200 KB reaches the judge as its
 // first 204800 bytes and a truncation line; a small one reaches it whole.
 func TestPairJudgeCapsTheDigest(t *testing.T) {

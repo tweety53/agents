@@ -14,13 +14,13 @@ Resolve worktrees (`core.md`), find the canonical one holding `<changeRoot>/task
 
 Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree. If both `design repo` and `mockups` are declared, run `flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md` (fix non-zero exit first).
 
-Load `skills/flow/visual-verify.md` only if `flow-guard check-visual-trigger <worktree>` matches `**Files:**`/diff or a task adds/changes a capture spec.
+Load `skills/flow/visual-verify.md` only if `flow-guard check-visual-trigger <worktree>` matches the diff, `decision.json` requires visual verification, or a task adds/changes a capture spec.
 
 ## 3. Execute groups
 
 **At most one mutator per worktree at a time.** Never report a stage boundary or ask the operator with a child in flight; a dead agent is ended `aborted` by the hook (print `/flow <name>`, don't retry).
 
-Before the first task whose `**Files:**` only add e2e specs/captures/baselines, start the canonical worktree's stack once (`## stop` if declared, then `## run`; keep up for `flow.verify`).
+Before the first task that only adds e2e specs/captures/baselines, start the canonical worktree's stack once (`## stop` if declared, then `## run`; keep up for `flow.verify`).
 
 Dispatch one fresh implementer per group in `decision.json`'s `groups` order (background, `description: Task 3/22 (…)` or `Tasks 3+4/22 (…)`), using `core.md`'s **Dispatch envelope**:
 - `Role: implementer`, `Key: task-<ids>`, baseline pointer

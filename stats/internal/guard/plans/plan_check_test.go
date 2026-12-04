@@ -19,13 +19,13 @@ const dgpvPlan = "# Tasks\n\n- [ ] 1. first\n\n- [ ] 2. second\n\n- [ ] 3. third
 const dgpvPolicy = `"decider":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`
 
 // dgpvFixture is a worktree declaring visual verification and a change root
-// holding the plan and a plan.md; out is the decision path.
+// holding the tasks and a plan.md; out is the decision path.
 func dgpvFixture(t *testing.T) (wt, root, out string) {
 	t.Helper()
 	wt, root = t.TempDir(), t.TempDir()
 	guardtest.WriteFile(t, wt+"/.flow/project.md", "## visual verification\n\n| Setting | Value |\n")
 	guardtest.WriteFile(t, root+"/tasks.md", dgpvPlan)
-	guardtest.WriteFile(t, root+"/plan.md", "the plan")
+	guardtest.WriteFile(t, root+"/plan.md", "# c\n\n## Summary\n\nthe summary\n\n## Approach\n\nthe detail\n")
 	return wt, root, filepath.Join(t.TempDir(), "decision.json")
 }
 
@@ -202,12 +202,15 @@ func TestPlanCheckRefuses(t *testing.T) {
 	t.Parallel()
 	wt, root, out := dgpvFixture(t)
 	env := pjEnv(t, pjPolicy(dgpvPolicy), newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), "")))
-	empty := t.TempDir()
+	empty, unsummed := t.TempDir(), t.TempDir()
 	guardtest.WriteFile(t, empty+"/tasks.md", "# Tasks\n")
+	guardtest.WriteFile(t, unsummed+"/tasks.md", dgpvPlan)
+	guardtest.WriteFile(t, unsummed+"/plan.md", "## Approach\n\nthe detail\n")
 	for name, args := range map[string][]string{
 		"usage":           {wt, root},
 		"plan unreadable": {wt, t.TempDir(), out},
 		"plan holds none": {wt, empty, out},
+		"no summary":      {wt, unsummed, out},
 	} {
 		if r := runGuard("plan-check", args, env); r.Rc != 2 || r.Stdout != "" {
 			t.Errorf("%s: rc=%d stdout=%q, want 2 and nothing", name, r.Rc, r.Stdout)
@@ -229,46 +232,22 @@ func TestPlanCheckNamesTheFallbackPart(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDigest: the model is shown a compact plan summary, compact task summary
-// (titles/Files/Tests, not step prose), and the visual declaration.
+// TestPlanCheckDigest: the model is shown the visual declaration, plan.md's
+// `## Summary` section and tasks.md, never the rest of the plan.
 func TestPlanCheckDigest(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
-	guardtest.WriteFile(t, args[1]+"/tasks.md", "# Tasks\n\n- [ ] 1. first\n**Files:** `a.go`\n**Tests:** `a_test.go`\n  - [ ] **Step 1:** verbose step prose\n\n- [ ] 2. second\n\n- [ ] 3. third\n")
 	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""))
 	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	got := stub.stdin(t)
-	for _, want := range []string{"## Plan summary\n\nthe plan", "## Tasks summary\n\n- [ ] 1. first\n  Files: `a.go`\n  Tests: `a_test.go`", "`## visual verification`: yes\n"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("digest lacks %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "verbose step prose") || strings.Contains(got, "plan-review-rubric") || strings.Contains(got, "## Plan summary\n\nnone") {
-		t.Errorf("digest carries step prose, rubric, or missing plan:\n%s", got)
+	want := "## The project declares `## visual verification`: yes\n\n## Summary\n\nthe summary\n\n## Tasks (tasks.md)\n\n" + dgpvPlan + "\n"
+	if got := stub.stdin(t); got != want {
+		t.Errorf("digest = %q, want %q", got, want)
 	}
 	a := stub.argv(t)
 	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## Checks") {
 		t.Errorf("full mode did not use the merged plan-check prompt: %q", a)
-	}
-}
-
-// TestPlanCheckDigestCapsOversizedPlan: a plan.md past pcPlanSummaryCap is truncated
-// while keeping the visual declaration and tasks summary intact.
-func TestPlanCheckDigestCapsOversizedPlan(t *testing.T) {
-	t.Parallel()
-	args, _, _ := pcFixture(t)
-	guardtest.WriteFile(t, args[1]+"/plan.md", strings.Repeat("x", pcPlanSummaryCap+100))
-	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""))
-	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	got := stub.stdin(t)
-	for _, want := range []string{"`## visual verification`: yes\n", pcPlanTruncated, "## Tasks summary\n\n- [ ] 1. first"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("digest lacks %q", want)
-		}
 	}
 }
 
@@ -292,10 +271,10 @@ func TestDgpvCatalogMatchesTheDecisionTable(t *testing.T) {
 // TestDgpvInvalidGroupSizeLimit: a group of four tasks is refused.
 func TestDgpvInvalidGroupSizeLimit(t *testing.T) {
 	t.Parallel()
-	var tasks []pdbTask
+	var tasks []TaskBody
 	var ids []string
 	for i, id := range []string{"1", "2", "3", "4"} {
-		tasks = append(tasks, pdbTask{id: id, taskLine: i + 1})
+		tasks = append(tasks, TaskBody{Id: id, taskLine: i + 1})
 		ids = append(ids, id)
 	}
 	d := core.PlanDecision{Groups: []core.DecisionEntry{{Tasks: ids}}}
@@ -308,7 +287,7 @@ func TestDgpvInvalidGroupSizeLimit(t *testing.T) {
 // decision of one implementer group may name it as two groups may.
 func TestDgpvInvalidMutationNeedsNoGroupCount(t *testing.T) {
 	t.Parallel()
-	tasks := []pdbTask{{id: "1", taskLine: 1}, {id: "2", taskLine: 2}}
+	tasks := []TaskBody{{Id: "1", taskLine: 1}, {Id: "2", taskLine: 2}}
 	panel := []core.DecisionEntry{{Slots: []string{"primary"}}, {Slots: []string{"mutation"}}}
 	one := core.PlanDecision{Groups: []core.DecisionEntry{{Tasks: []string{"1", "2"}}}, Panel: panel}
 	one.Visual.Verify = "not configured"
@@ -319,51 +298,6 @@ func TestDgpvInvalidMutationNeedsNoGroupCount(t *testing.T) {
 	}
 	if got := dgpvInvalid(two, tasks, make([]string, 4), false); got != "" {
 		t.Errorf("two groups: dgpvInvalid = %q", got)
-	}
-}
-
-// TestPlanCheckAddsTheSecuritySlotOnAPathMatch (kan-1125): a task file matching `## security paths`
-// adds a security slot; with no match, or no section, the panel carries security only when the
-// decider picked it. Every slot is pairless: its dispatch takes the pair judge's.
-func TestPlanCheckAddsTheSecuritySlotOnAPathMatch(t *testing.T) {
-	t.Parallel()
-	plan := "# Tasks\n\n- [ ] 1. first\n\n**Files:** `api/auth/login.go`\n"
-	match := "## visual verification\n\n| Setting | Value |\n\n## security paths\n\napi/auth/**, api/secrets/**\n"
-	picked := `{"slots":["security"],"pair":"opus/flow-medium","reason":"s"},{"slots":["mutation"]`
-	for name, c := range map[string]struct {
-		project string
-		pick    bool
-		want    []string
-	}{
-		"match":           {match, false, []string{""}},
-		"no match":        {"## visual verification\n\n| Setting | Value |\n\n## security paths\n\napi/billing/**\n", false, nil},
-		"no section":      {"## visual verification\n\n| Setting | Value |\n", false, nil},
-		"picked, match":   {match, true, []string{""}},
-		"picked, no path": {"## visual verification\n\n| Setting | Value |\n", true, []string{""}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			wt, root, out := dgpvFixture(t)
-			guardtest.WriteFile(t, wt+"/.flow/project.md", c.project)
-			guardtest.WriteFile(t, root+"/tasks.md", plan)
-			good := `{"groups":[{"tasks":["1"],"reason":"a"}],` + dgpvPaired[strings.Index(dgpvPaired, `"panel"`):]
-			if c.pick {
-				good = strings.Replace(good, `{"slots":["mutation"]`, picked, 1)
-			}
-			stub := newPJStub(t, pjJSON(pcAnswer(pcReport, good), ""))
-			if r := runGuard("plan-check", []string{wt, root, out}, pjEnv(t, pcPairPolicy, stub)); r.Rc != 0 {
-				t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-			}
-			var got []string
-			for _, b := range dgpvRead(t, out).Panel {
-				if slices.Contains(b.Slots, "security") {
-					got = append(got, b.Pair)
-				}
-			}
-			if !slices.Equal(got, c.want) {
-				t.Errorf("security slots on pairs %q, want %q", got, c.want)
-			}
-		})
 	}
 }
 

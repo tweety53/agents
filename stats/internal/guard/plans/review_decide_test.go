@@ -5,35 +5,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
 // rdPolicy gives the decider one pair and panel-reviewer two base pairs.
 var rdPolicy = pjPolicy(dgpvPolicy, `"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
-// rdFixture is a session worktree whose project declares `## security paths` (security) or none, a
-// request brief and a panel diff touching api/auth/login.go.
-func rdFixture(t *testing.T, security bool) (wt string, args []string) {
+// rdFixture is a session worktree, a request brief and a panel diff.
+func rdFixture(t *testing.T) (wt string, args []string) {
 	t.Helper()
 	wt = t.TempDir()
-	project := "# Project\n"
-	if security {
-		project += "\n## security paths\n\napi/auth/**\n"
-	}
 	d := t.TempDir()
-	files := map[string]string{
-		filepath.Join(wt, ".flow", "project.md"): project,
-		filepath.Join(d, "brief.md"):             "Request 7: cache the login lookup.\n",
-		filepath.Join(d, "final.diff"):           "diff --git a/api/auth/login.go b/api/auth/login.go\n+cache\n",
-	}
-	for p, body := range files {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return wt, []string{wt, "3", filepath.Join(d, "brief.md"), filepath.Join(d, "final.diff")}
+	brief, diff := filepath.Join(d, "brief.md"), filepath.Join(d, "final.diff")
+	guardtest.WriteFile(t, brief, "Request 7: cache the login lookup.\n")
+	guardtest.WriteFile(t, diff, "diff --git a/api/auth/login.go b/api/auth/login.go\n+cache\n")
+	return wt, []string{wt, "3", brief, diff}
 }
 
 func rdPick(t *testing.T, wt, id string) string {
@@ -50,7 +37,7 @@ func rdPick(t *testing.T, wt, id string) string {
 // `decider: slot <id>: <reason>`.
 func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 	t.Parallel()
-	wt, args := rdFixture(t, false)
+	wt, args := rdFixture(t)
 	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"},`+
 		`{"slots":["performance"],"pair":"opus/flow-low","reason":"adds a cache"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
@@ -67,8 +54,7 @@ func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 		t.Errorf("stdout %q", r.Out)
 	}
 	in := stub.stdin(t)
-	for _, want := range []string{"- `panel-reviewer`: opus/flow-low, opus/flow-medium", "Request 7: cache the login lookup.",
-		"+cache", "## Files matching `## security paths`\n\nnone"} {
+	for _, want := range []string{"- `panel-reviewer`: opus/flow-low, opus/flow-medium", "Request 7: cache the login lookup.", "+cache"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("digest lacks %q", want)
 		}
@@ -81,7 +67,7 @@ func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 // TestReviewDecideSkip: an empty panel writes no pick and prints the skip.
 func TestReviewDecideSkip(t *testing.T) {
 	t.Parallel()
-	wt, args := rdFixture(t, false)
+	wt, args := rdFixture(t)
 	stub := newPJStub(t, pjJSON(`{"panel":[],"reason":"a comment typo"}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 || r.Out != "review-decide: skip — a comment typo" {
@@ -93,26 +79,23 @@ func TestReviewDecideSkip(t *testing.T) {
 }
 
 // TestReviewDecideRefusesAndFallsBack: an answer breaking a rule is never asked again; it falls
-// back to primary, plus security on a path match, on panel-reviewer's first base pair, the pick
+// back to primary on panel-reviewer's first base pair, the pick
 // naming the cause.
 func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		security bool
-		panel    string
-		cause    string
-		fallback []string
+		panel string
+		cause string
 	}{
-		"three":       {false, `{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["principles"],"pair":"opus/flow-low"},{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel holds 3 reviewers, at most two", []string{"primary"}},
-		"no primary":  {false, `{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel lacks primary", []string{"primary"}},
-		"mutation":    {false, `{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "mutation is not run per request", []string{"primary"}},
-		"bundle":      {false, `{"slots":["primary","principles"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one", []string{"primary"}},
-		"bad pair":    {false, `{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair opus/flow-high is not one of", []string{"primary"}},
-		"no security": {true, `{"slots":["primary"],"pair":"opus/flow-low"}`, "api/auth/login.go matches `## security paths` and the panel lacks security", []string{"primary", "security"}},
+		"three":      {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["principles"],"pair":"opus/flow-low"},{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel holds 3 reviewers, at most two"},
+		"no primary": {`{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel lacks primary"},
+		"mutation":   {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "mutation is not run per request"},
+		"bundle":     {`{"slots":["primary","principles"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one"},
+		"bad pair":   {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair opus/flow-high is not one of"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			wt, args := rdFixture(t, c.security)
+			wt, args := rdFixture(t)
 			stub := newPJStub(t, pjJSON(`{"panel":[`+c.panel+`]}`, ""))
 			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 			if r.Rc != 0 {
@@ -121,35 +104,17 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 			if strings.Contains(stub.stdin(t), "unusable") {
 				t.Error("the decider was asked a second time")
 			}
-			for _, id := range c.fallback {
-				if got := rdPick(t, wt, id); !strings.HasPrefix(got, "opus low fallback slot "+id+": ") || !strings.Contains(got, c.cause) {
-					t.Errorf("%s pick %q, want the fallback naming the cause", id, got)
-				}
+			if got := rdPick(t, wt, "primary"); !strings.HasPrefix(got, "opus low fallback slot primary: ") || !strings.Contains(got, c.cause) {
+				t.Errorf("primary pick %q, want the fallback naming the cause", got)
 			}
 		})
-	}
-}
-
-// TestReviewDecideKeepsASecuritySlot: on a path match primary plus security is usable as answered.
-func TestReviewDecideKeepsASecuritySlot(t *testing.T) {
-	t.Parallel()
-	wt, args := rdFixture(t, true)
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low","reason":"a"},{"slots":["security"],"pair":"opus/flow-medium","reason":"login path"}]}`, ""))
-	if r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub)); r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	if got := rdPick(t, wt, "security"); got != "opus medium decider slot security: login path\n" {
-		t.Errorf("security pick %q", got)
-	}
-	if !strings.Contains(stub.stdin(t), "## Files matching `## security paths`\n\n- api/auth/login.go") {
-		t.Error("digest does not name the matching file")
 	}
 }
 
 // TestReviewDecideUsage: a missing diff or a wrong argument count is a usage error.
 func TestReviewDecideUsage(t *testing.T) {
 	t.Parallel()
-	_, args := rdFixture(t, false)
+	_, args := rdFixture(t)
 	if err := os.Remove(args[3]); err != nil {
 		t.Fatal(err)
 	}

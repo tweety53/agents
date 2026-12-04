@@ -11,9 +11,9 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 ## Implement
 
 - **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor; debug unplanned failures at their root cause.
-- **TARGETED TESTS:** Run only the task's `**Tests:**` via the build tool's selector (RED, GREEN, and after source edits).
-- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with its declared subject and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
-  `git -C <wt> add -- <files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <files>`
+- **TARGETED TESTS:** Run only the tests covering the task (those you add or change and those exercising the code you touch) via the build tool's selector (RED, GREEN, and after source edits).
+- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
+  `git -C <wt> add -- <changed files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <changed files>`
 - **TICK:** Right after each task's commit, run `flow tasks tick -C <canonical-wt> <name> <id>`; never edit checkboxes by hand, and never tick an uncommitted task.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.

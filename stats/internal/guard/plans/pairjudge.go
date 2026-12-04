@@ -36,8 +36,9 @@ import (
 // pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
 // cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
 // (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
-// from model-policy.md under FLOW_GUARD_REPO_ROOT and the candidates, and the digest on stdin, cut at
-// 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
+// from model-policy.md under FLOW_GUARD_REPO_ROOT and the candidates, and the digest on stdin: the
+// prompt file, followed by the plan summary and tasks.md of the one change in the worktree holding it
+// (planContext; none for a /flow-interactive session), cut at 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
 //
 // FLOW_HEADLESS_API_KEY_FILE, else ~/.config/flow/headless-api-key when it exists, names a file whose
 // key the judge child alone gets as ANTHROPIC_API_KEY ("off" disables it); it is never sent to an
@@ -63,6 +64,14 @@ const (
 	pjDefaultLimit = 60 * time.Second
 )
 
+// pjCap cuts a judge's stdin at pjDigestCap.
+func pjCap(digest []byte) []byte {
+	if len(digest) > pjDigestCap {
+		return append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
+	}
+	return digest
+}
+
 // pjPrompt is the judge's system prompt: the role, its Does line, the
 // candidates one per line, the signals and the answer format.
 const pjPrompt = `You pick the model and effort pair a coding-agent dispatch runs on.
@@ -71,7 +80,7 @@ The dispatch's role is %s.%s
 
 The candidates, one per line:
 %s
-The user message is a digest of the dispatch's work. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration and test-only work sits at the cheap end; concurrency, data-model, platform-interop and performance-sensitive work sits at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The <round> in a panel-<round>-<slot> key or path is a session-wide counter, never how many fix rounds this work has had.
+The user message is a digest of the dispatch's work: its prompt, then the change's plan summary and tasks when it has them; judge only the part the prompt names. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration and test-only work sits at the cheap end; concurrency, data-model, platform-interop and performance-sensitive work sits at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The <round> in a panel-<round>-<slot> key or path is a session-wide counter, never how many fix rounds this work has had.
 
 Pick the cheapest candidate that is near-certain to succeed on the first try.
 
@@ -159,9 +168,12 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "digest-unreadable")
 		return 2
 	}
-	if len(digest) > pjDigestCap {
-		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
+	// The prompt file lives at <worktree>/.flow/sdd/pair-judge/<key>.md.
+	wt := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(psAbs(env, pos[1])))))
+	if plans, _ := filepath.Glob(filepath.Join(wt, ".flow", "changes", "*", "tasks.md")); len(plans) == 1 {
+		digest = append(digest, planContext(filepath.Dir(plans[0]))...)
 	}
+	digest = pjCap(digest)
 	rows, err := core.PolicyTable(env)
 	if err != nil {
 		fmt.Fprintf(stderr, "pair-judge: %v\n", err)

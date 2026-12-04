@@ -1,6 +1,6 @@
 # Plan check
 
-Review a change's plan summary before implementation, then decide how it is built and reviewed.
+Review a change's plan summary and tasks before implementation, then decide how it is built and reviewed.
 You have no tools — judge only from stdin; do not invent unverified codebase contradictions.
 
 ## Checks
@@ -21,7 +21,7 @@ Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-
 
 ## Decision
 
-1. **Implementer groups:** every task in one group (≤3 tasks), filled in plan order keeping dependent/shared-file tasks together.
+1. **Implementer groups:** every task in one group (≤3 tasks), filled in plan order keeping dependent and closely related tasks together.
 2. **Review panel:** pick from **The review catalog** below only reviewers with something to read (`primary` always; docs-only → `primary` alone). One slot per entry.
 3. **Visual verification:** `not configured` if no `## visual verification`; else `required` if anything user-visible can change (including consumed API responses, CORS, auth, routing; doubt → `required`), else `skipped`. Name no model or effort.
 

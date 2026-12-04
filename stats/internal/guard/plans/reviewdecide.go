@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,16 +20,13 @@ import (
 // the decider role's first base pair, the same call plan-check makes for /flow. Its system prompt is
 // skills/flow-interactive/review-decide-prompt.md under FLOW_GUARD_REPO_ROOT followed by
 // skills/flow/fragments/review-catalog.md; its stdin is panel-reviewer's base pairs
-// (`## Allowed pairs`), the diff's files matching <session-worktree>/.flow/project.md's
-// `## security paths` (`none` when none does), the request brief and the diff, cut at the digest
-// cap.
+// (`## Allowed pairs`), the request brief and the diff, cut at the digest cap.
 //
 // The answer is `{"panel":[{"slots":[<id>],"pair":<pair>,"reason":…}, …],"reason":…}`. An empty
 // panel is a skip: nothing is written and stdout is `review-decide: skip — <reason>`. Otherwise the
 // panel holds `primary` and at most one other catalog slot, never `mutation`, each entry one slot on
-// one of panel-reviewer's base pairs, and `security` whenever a diff file matches `## security
-// paths`. The decider is asked once: an answer breaking a rule, or a call that fails, falls back to
-// `primary` plus `security` on a path match, each on panel-reviewer's first base pair.
+// one of panel-reviewer's base pairs. The decider is asked once: an answer breaking a rule, or a call that fails, falls back to
+// `primary` on panel-reviewer's first base pair.
 //
 // Each slot gets <session-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.pick, the line
 // `<model> <effort> <decider|fallback> slot <id>: <reason>`, which flow-guard hook
@@ -45,8 +41,6 @@ import (
 func init() { core.Registry["review-decide"] = reviewDecide }
 
 const rdLimit = 120 * time.Second
-
-var rdDiffFile = regexp.MustCompile(`(?m)^diff --git a/(\S+) b/`)
 
 type rdAnswer struct {
 	Panel  []core.DecisionEntry `json:"panel"`
@@ -87,31 +81,15 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(base[core.BundleRole]) == 0 {
 		return fail("candidates-empty", core.BundleRole+" has no "+harness+" base pair to pick from")
 	}
-	var files []string
-	for _, m := range rdDiffFile.FindAllSubmatch(in[1], -1) {
-		files = append(files, string(m[1]))
-	}
-	project := filepath.Join(wt, ".flow", "project.md")
-	var matching []string
-	for _, f := range files {
-		if spMatchingFile(project, []pdbTask{{files: []string{f}}}) != "" {
-			matching = append(matching, f)
-		}
-	}
-	listed := "none"
-	if len(matching) > 0 {
-		listed = "- " + strings.Join(matching, "\n- ")
-	}
 	digest := "## Allowed pairs\n\n- `" + core.BundleRole + "`: " + strings.Join(base[core.BundleRole], ", ") +
-		"\n\n## Files matching `## security paths`\n\n" + listed + "\n\n## The request\n\n" + string(in[0]) +
-		"\n\n## Diff\n\n" + string(in[1])
+		"\n\n## The request\n\n" + string(in[0]) + "\n\n## Diff\n\n" + string(in[1])
 
 	var system string
 	for _, f := range []string{filepath.Join("flow-interactive", "review-decide-prompt.md"), filepath.Join("flow", "fragments", "review-catalog.md")} {
 		b, rerr := os.ReadFile(filepath.Join(env.Getenv("FLOW_GUARD_REPO_ROOT"), "skills", f))
 		if rerr != nil {
 			cause := "review-decide prompt unreadable: " + rerr.Error()
-			return rdWrite(env, wt, round, rdFallback(base, matching, cause), "fallback", cause, stdout, stderr)
+			return rdWrite(env, wt, round, rdFallback(base, cause), "fallback", cause, stdout, stderr)
 		}
 		system += string(b) + "\n"
 	}
@@ -119,9 +97,9 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(digest) > pjDigestCap {
 		digest = digest[:pjDigestCap] + pjTruncated
 	}
-	a, cause := rdAsk(env, rows, system, digest, base, matching)
+	a, cause := rdAsk(env, rows, system, digest, base)
 	if a == nil {
-		return rdWrite(env, wt, round, rdFallback(base, matching, cause), "fallback", cause, stdout, stderr)
+		return rdWrite(env, wt, round, rdFallback(base, cause), "fallback", cause, stdout, stderr)
 	}
 	if len(a.Panel) == 0 {
 		fmt.Fprintf(stdout, "review-decide: skip — %s\n", strings.TrimSpace(a.Reason))
@@ -131,7 +109,7 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 }
 
 // rdAsk runs the decider once; a nil answer comes with the cause it cannot be used.
-func rdAsk(env core.Env, rows map[string][]core.PolicyRow, system, digest string, base map[string][]string, matching []string) (*rdAnswer, string) {
+func rdAsk(env core.Env, rows map[string][]core.PolicyRow, system, digest string, base map[string][]string) (*rdAnswer, string) {
 	result, spend, cause := pjRun(env, rows, "decider", system, []byte(digest), "", rdLimit)
 	if cause != "" {
 		return nil, cause
@@ -141,14 +119,14 @@ func rdAsk(env core.Env, rows map[string][]core.PolicyRow, system, digest string
 	if i < 0 || j < i || json.Unmarshal([]byte(result[i:j+1]), &a) != nil {
 		return nil, "the answer is not a JSON object: " + result + spend
 	}
-	if why := rdInvalid(a.Panel, base, matching); why != "" {
+	if why := rdInvalid(a.Panel, base); why != "" {
 		return nil, why + spend
 	}
 	return &a, ""
 }
 
 // rdInvalid is why a non-empty panel breaks a rule the header names, "" when none.
-func rdInvalid(panel []core.DecisionEntry, base map[string][]string, matching []string) string {
+func rdInvalid(panel []core.DecisionEntry, base map[string][]string) string {
 	if len(panel) == 0 {
 		return ""
 	}
@@ -177,23 +155,12 @@ func rdInvalid(panel []core.DecisionEntry, base map[string][]string, matching []
 	if !slices.Contains(seen, "primary") {
 		return "the panel lacks primary"
 	}
-	if len(matching) > 0 && !slices.Contains(seen, "security") {
-		return matching[0] + " matches `## security paths` and the panel lacks security"
-	}
 	return ""
 }
 
-// rdFallback is primary, plus security on a path match, on panel-reviewer's first base pair.
-func rdFallback(base map[string][]string, matching []string, cause string) []core.DecisionEntry {
-	slots := []string{"primary"}
-	if len(matching) > 0 {
-		slots = append(slots, "security")
-	}
-	var panel []core.DecisionEntry
-	for _, s := range slots {
-		panel = append(panel, core.DecisionEntry{Slots: []string{s}, Pair: base[core.BundleRole][0], Reason: cause})
-	}
-	return panel
+// rdFallback is primary on panel-reviewer's first base pair.
+func rdFallback(base map[string][]string, cause string) []core.DecisionEntry {
+	return []core.DecisionEntry{{Slots: []string{"primary"}, Pair: base[core.BundleRole][0], Reason: cause}}
 }
 
 // rdWrite saves one pick per slot and prints its key and pair.

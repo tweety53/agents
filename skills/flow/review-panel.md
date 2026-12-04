@@ -6,7 +6,7 @@ Loaded once `flow.implement` closes. Panel slots come from `decision.json` (on `
 flow stage begin -command '/flow' -stage flow.review <name>
 ```
 
-Run the decided panel (only an explicit operator instruction adds a slot, recorded via `flow record pass -round <round> -note '<slot> added: <words>'`; `plan-check` adds `security` on `## security paths`).
+Run the decided panel (only an explicit operator instruction adds a slot, recorded via `flow record pass -round <round> -note '<slot> added: <words>'`).
 
 ## A round
 

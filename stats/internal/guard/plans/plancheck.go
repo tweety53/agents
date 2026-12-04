@@ -15,7 +15,7 @@ import (
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
-// — review a change's plan summary and decide its implementer groups, review panel
+// — review a change's plan and its tasks and decide its implementer groups, review panel
 // slots and visual verdict with one headless, tool-less model call.
 //
 // The call is pjRun on the decider role's first base pair, run in <worktree>
@@ -23,8 +23,7 @@ import (
 // Its system prompt is skills/flow/plan-check-prompt.md under FLOW_GUARD_REPO_ROOT
 // — the checks and the decision rules — followed by skills/flow/fragments/review-catalog.md;
 // its stdin is whether <worktree>/.flow/project.md declares `## visual verification`,
-// a capped summary of plan.md (falling back to proposal.md/design.md when absent),
-// and a compact task summary (titles, Files, Tests) from tasks.md.
+// followed by <changeRoot>/plan.md's `## Summary` section and the whole tasks.md (planContext).
 //
 // The answer is the report, a line reading exactly `===DECISION===`, then the
 // decision JSON. The report is written to <worktree>/.superpowers/sdd/plan-check.md
@@ -33,9 +32,7 @@ import (
 // written to <out-decision.json> in the same schema.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
-// change gives something to read, each once, or the decision is unusable. When a task file matches
-// `## security paths` and the answer carries no `security` slot, this guard adds one
-// (spAddSecurity). The decision names no pair — every implementer and reviewer dispatch takes the
+// change gives something to read, each once, or the decision is unusable. The decision names no pair — every implementer and reviewer dispatch takes the
 // pair judge's pick right before it runs — so a pair the answer names is dropped from the written decision.
 //
 // One plan-check makes at most two model calls (pcAsks): an answer owed a retry — a failed call, an
@@ -57,17 +54,13 @@ import (
 //
 // Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
 // stdout: usage (reason usage), a tasks.md that is unreadable or holds no
-// task (plan-unreadable), or a decision or report that cannot be written
+// task, or a plan.md without a `## Summary` section (plan-unreadable), or a decision or report that cannot be written
 // (cannot-write-result).
 //
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
 func init() { core.Registry["plan-check"] = planCheck }
 
-const (
-	pcLimit          = 120 * time.Second
-	pcPlanSummaryCap = 8192
-	pcPlanTruncated  = "\n[plan summary truncated at 8 KB]\n"
-)
+const pcLimit = 120 * time.Second
 
 var (
 	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
@@ -118,9 +111,12 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	wt, root, out := args[0], args[1], args[2]
 	planPath := filepath.Join(root, "tasks.md")
 	lines, err := tcfReadPlan(env, planPath)
-	tasks := pdbParseTasks(lines)
+	tasks := IterTasks(lines)
 	if err == nil && len(tasks) == 0 {
 		err = fmt.Errorf("%s holds no task", planPath)
+	}
+	if err == nil && planSummary(psAbs(env, root)) == "" {
+		err = fmt.Errorf("%s holds no `## Summary` section", filepath.Join(root, "plan.md"))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
@@ -155,7 +151,6 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if cause != "" {
 		fmt.Fprintf(stderr, "plan-check: judge answer unusable, using the fallback report — %s\n", strings.TrimSpace(pjSpace.ReplaceAllString(cause, " ")))
 	}
-	spAddSecurity(d, filepath.Join(wt, ".flow", "project.md"), tasks)
 	d.Overrides = []json.RawMessage{}
 	b, _ := json.MarshalIndent(d, "", "  ")
 	write := func(path string, content []byte) error {
@@ -190,7 +185,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
 // is the part to fall back. retry is why the answer is owed one more model call ("" none): a
 // failed run, an unusable decision, or a report with no terminal line.
-func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoAt []string, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
+func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, repoAt []string, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
 	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
 	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-prompt.md"))
@@ -206,7 +201,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	if err != nil {
 		return "", nil, source, "", err.Error(), ""
 	}
-	digest := pcBuildDigest(root, lines, visual)
+	digest := pcBuildDigest(psAbs(env, root), visual)
 	env.Dir = wt
 	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, "", pcLimit)
 	if cause != "" {
@@ -222,66 +217,36 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []pdbTask, repoA
 	return report, d, source, spend, cause, retry
 }
 
-// pcBuildDigest builds the compact summary sent to the tool-less decider: visual declaration,
-// capped plan.md (falling back to proposal.md/design.md when absent), and a compact task summary
-// (titles, Files, Tests) without step-by-step prose.
-func pcBuildDigest(root string, lines []string, visual bool) []byte {
+// pcBuildDigest is the tool-less decider's stdin: the visual declaration and
+// the change's plan summary and tasks.
+func pcBuildDigest(root string, visual bool) []byte {
 	declares := "no"
 	if visual {
 		declares = "yes"
 	}
-	planText := "none"
-	if b, err := os.ReadFile(filepath.Join(root, "plan.md")); err == nil {
-		planText = string(b)
-	} else {
-		var parts []string
-		for _, name := range []string{"proposal.md", "design.md"} {
-			if b, err := os.ReadFile(filepath.Join(root, name)); err == nil {
-				parts = append(parts, string(b))
-			}
-		}
-		if len(parts) > 0 {
-			planText = strings.Join(parts, "\n\n")
-		}
-	}
-	if len(planText) > pcPlanSummaryCap {
-		planText = planText[:pcPlanSummaryCap] + pcPlanTruncated
-	}
-	var taskSummary strings.Builder
-	for _, b := range IterTasks(lines) {
-		taskSummary.WriteString(strings.TrimSpace(lines[b.taskLine-1]))
-		taskSummary.WriteByte('\n')
-		fields := tcfBodyFields(b.lines)
-		if files := pcFieldSummary(fields["Files"]); files != "" {
-			taskSummary.WriteString("  Files: " + files + "\n")
-		}
-		if tests := pcFieldSummary(fields["Tests"]); tests != "" {
-			taskSummary.WriteString("  Tests: " + tests + "\n")
-		}
-	}
-	digest := []byte("## The project declares `## visual verification`: " + declares + "\n" +
-		"\n## Plan summary\n\n" + planText +
-		"\n\n## Tasks summary\n\n" + taskSummary.String())
-	if len(digest) > pjDigestCap {
-		digest = append(digest[:pjDigestCap:pjDigestCap], pjTruncated...)
-	}
-	return digest
+	return pjCap([]byte("## The project declares `## visual verification`: " + declares + "\n" + planContext(root)))
 }
 
-func pcFieldSummary(parts []string) string {
-	var out []string
-	for _, p := range parts {
-		t := strings.TrimSpace(p)
-		if t == "" || strings.HasPrefix(t, "- [ ]") || strings.HasPrefix(t, "- [x]") || strings.HasPrefix(t, "- [X]") {
-			break
-		}
-		out = append(out, t)
+// planSummary is the `## Summary` section of root's plan.md, "" when none.
+func planSummary(root string) string {
+	return core.ProjectSection(filepath.Join(root, "plan.md"), "Summary")
+}
+
+// planContext is what every judge knows of a change: planSummary and root's
+// tasks.md, each under its own heading, "" for an absent one.
+func planContext(root string) string {
+	var out strings.Builder
+	if s := planSummary(root); s != "" {
+		out.WriteString("\n## Summary\n\n" + s + "\n")
 	}
-	return strings.Join(out, " ")
+	if b, err := os.ReadFile(filepath.Join(root, "tasks.md")); err == nil {
+		out.WriteString("\n## Tasks (tasks.md)\n\n" + string(b) + "\n")
+	}
+	return out.String()
 }
 
 // pcParse splits one answer into its report and its checked decision.
-func pcParse(result string, tasks []pdbTask, repoAt []string, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
+func pcParse(result string, tasks []TaskBody, repoAt []string, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
 	source = "fallback"
 	loc := pcSeparator.FindStringIndex(result)
 	if loc == nil {
@@ -350,10 +315,10 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "security", "mutation"}
 
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
-func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual bool) string {
-	byID := map[string]pdbTask{}
+func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, repoAt []string, visual bool) string {
+	byID := map[string]TaskBody{}
 	for _, t := range tasks {
-		byID[t.id] = t
+		byID[t.Id] = t
 	}
 	groupOf := map[string]int{}
 	for gi, g := range d.Groups {
@@ -378,8 +343,8 @@ func dgpvInvalid(d core.PlanDecision, tasks []pdbTask, repoAt []string, visual b
 		}
 	}
 	for _, t := range tasks {
-		if _, ok := groupOf[t.id]; !ok {
-			return fmt.Sprintf("task %s is in no group", t.id)
+		if _, ok := groupOf[t.Id]; !ok {
+			return fmt.Sprintf("task %s is in no group", t.Id)
 		}
 	}
 	var seen []string
