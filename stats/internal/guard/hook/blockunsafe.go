@@ -81,7 +81,11 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 		}
 		reason = bucMainDenial(env, bucResolve(env, p, cwd))
 	case tool == "Bash":
-		reason = bucBashDenial(env, strOf(input["command"]), cwd)
+		cmd := strOf(input["command"])
+		reason = bucBashDenial(env, cmd, cwd)
+		if reason == "" {
+			reason = checkPlannerPair(env, payload, cmd)
+		}
 	}
 	if reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))

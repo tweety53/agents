@@ -15,6 +15,7 @@ Antigravity pairs: `agy/flash_lite|flash|pro|inherit` → `invoke_subagent` `Mod
 |---|---|
 | `explorer` | Reads the codebase to answer a planner's question. |
 | `designer` | Draws undrawn UI elements in the project's design repo worktree. |
+| `planner` | Plans the change in the main session (not a subagent); checked against its allowed pairs at kickoff. |
 | `decider` | Reviews plan summary (`plan-check`) or interactive request diff (`review-decide`) and picks groups, panel, and visual verify. |
 
 ### Implementation

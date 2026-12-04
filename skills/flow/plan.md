@@ -20,12 +20,14 @@ Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 
 ## 2. Plan
 
-Work in this **single warm session** (explore directly or fan out read-only `Explore`/`research` helpers), clarify inline, and write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored).
-
-- **Clarifications:** ask inline or via **AskUserQuestion** only when no option is honestly recommendable or a wrong pick is costly; otherwise take the recommended option and note it in `plan.md`. Plans over ~15 tasks or 25 frames ask how to split (deferred slices filed as linked Stories `Split from <KEY>`). End with an approval confirmation (auto-taken under `## decisions: recommended`).
-- **`plan.md`:** concise Markdown — goal/context, approach, key decisions, verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
-- **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), `**Files:**` (backticked repo-relative paths or `none`), optional `**Tests:**`, `**Commit:**` (scope = module), brief steps. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
-- **UI & mockups:** non-empty `## Undrawn` blocks approval. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md`); without one, resolve inline with the operator.
+1. **Enter Plan Mode** (`EnterPlanMode` on Claude Code; in harnesses without Plan Mode, explore read-only in this warm session) for exploration and drafting.
+   - Fan out read-only `explorer` subagents via `core.md` **Dispatch envelope** (`Role: explorer`, `Key: explore-<n>`, pair from `flow-guard pair-judge explorer <file>`) when codebase exploration helps.
+   - **Clarifications:** ask inline or via **AskUserQuestion** only when no option is honestly recommendable or a wrong pick is costly; otherwise take the recommended option and note it in the plan. Plans over ~15 tasks or 25 frames ask how to split (deferred slices filed as linked Stories `Split from <KEY>`).
+   - Confirm approval and exit Plan Mode (`ExitPlanMode` on Claude Code; auto-taken under `## decisions: recommended`).
+2. **On exit from Plan Mode, never start implementing.** Stay in `/flow` planning and write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
+   - **`plan.md`:** concise Markdown — goal/context, approach, key decisions, verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
+   - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), `**Files:**` (backticked repo-relative paths or `none`), optional `**Tests:**`, `**Commit:**` (scope = module), brief steps. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
+   - **UI & mockups:** non-empty `## Undrawn` blocks approval. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
 
 ## 3. Plan check
 

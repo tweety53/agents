@@ -13,7 +13,7 @@ export const SHORT_DOES: Record<string, string> = {
   explorer: "Reads the codebase",
   "plan-designer": "Proposes a plan",
   designer: "Draws the undrawn",
-  planner: "Writes the plan",
+  planner: "Plans in main session",
   implementer: "Writes the code",
   fixer: "Fixes findings and defects",
   "panel-fix": "Fixes review findings",
@@ -36,6 +36,8 @@ const shortDoes = (r: RoleEntry) => SHORT_DOES[r.role] ?? r.does.split(" ").slic
 
 // Roles run by a guard's headless `claude -p`, never dispatched as an agent.
 const HEADLESS = new Set(["pair-judge", "decider"]);
+// Roles run directly in the main session (not a subagent); checked against their allowed pairs at kickoff.
+const MAIN_SESSION = new Set(["planner"]);
 
 const MAIN_PAIR = "session's own pair";
 
@@ -188,6 +190,11 @@ function RoleRow({ r, catalog, draft, onDraft }: { r: RoleEntry; catalog: string
       <td className="role" title={r.does}>
         <code>{r.role}</code>
         {HEADLESS.has(r.role) && <span className="tag">headless</span>}
+        {MAIN_SESSION.has(r.role) && (
+          <span className="tag" title="Runs in the main session (not a subagent); checked at kickoff">
+            main session
+          </span>
+        )}
         <span className="does">{shortDoes(r)}</span>
       </td>
       <td className="pairs">

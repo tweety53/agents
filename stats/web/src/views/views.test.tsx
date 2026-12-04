@@ -2326,16 +2326,20 @@ describe("AgentRoles", () => {
     expect(rows[2].querySelector("td.pairs")).toHaveTextContent("session's own pair");
   });
 
-  it("Agent roles tags the headless roles", async () => {
+  it("Agent roles tags the headless and main-session roles", async () => {
     fetchRolesMock.mockResolvedValue([
       { role: "pair-judge", base: ["sonnet/flow-low"], optin: [], group: "Pair choice", does: "Picks each dispatch's model and effort." },
+      { role: "planner", base: ["opus/flow-planner@medium"], optin: [], group: "Planning", does: "Plans the change in the main session." },
       { role: "implementer", base: ["opus/flow-low"], optin: [], group: "Implementation", does: "Writes the code." },
     ]);
     render(<AgentRoles />);
     const table = await screen.findByRole("region", { name: "Current roles" });
-    const tagged = within(table).getAllByText("headless");
-    expect(tagged).toHaveLength(1);
-    expect(tagged[0].closest("td")).toHaveTextContent("pair-judge");
+    const headless = within(table).getAllByText("headless");
+    expect(headless).toHaveLength(1);
+    expect(headless[0].closest("td")).toHaveTextContent("pair-judge");
+    const mainSession = within(table).getAllByText("main session");
+    expect(mainSession).toHaveLength(1);
+    expect(mainSession[0].closest("td")).toHaveTextContent("planner");
   });
 
   it("Agent roles edits a role's base pairs", async () => {
