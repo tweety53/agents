@@ -65,6 +65,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
   "prepare-workspace": { does: "Validates ## workspace isolation and exports per-worktree env vars", approved: true },
+  "workspace": { does: "Runs a project's ## workspace isolation create or remove command", approved: true },
   "workspace-remove": { does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
@@ -84,7 +85,7 @@ const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Mockups and frames", guards: ["render-frames"] },
   {
     title: "Workspace and git",
-    guards: ["kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff", "stop-worktree-processes"],
+    guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff", "stop-worktree-processes"],
   },
   { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "review-decide", "pair-judge"] },
 ];

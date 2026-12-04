@@ -24,7 +24,7 @@ var registryKeys = []string{
 	"review-decide", "review-diff",
 	"run-verify-list", "stop-worktree-processes",
 	"visual-verdict",
-	"workspace-remove",
+	"workspace", "workspace-remove",
 }
 
 func TestRegistryKeySet(t *testing.T) {
