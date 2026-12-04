@@ -16,13 +16,28 @@ import (
 // (`flow stage begin ... -stage flow.plan` or `--stage=flow.plan`).
 var bucPlanStageBeginRE = regexp.MustCompile(`\bflow\s+stage\s+begin\b[^\n]*--?stage(?:=|\s+)['"]?flow\.plan['"]?(?:\s|$|;|&|\|)`)
 
+// bucInteractiveCommandRE matches a stage mark of `/flow-interactive`, whose
+// flow.plan is the coordinator's look step: nothing is planned there.
+var bucInteractiveCommandRE = regexp.MustCompile(`--?command(?:=|\s+)['"]?/flow-interactive\b`)
+
+// startsPlanning reports whether any simple command in command starts a
+// flow.plan stage that plans.
+func startsPlanning(command string) bool {
+	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(";&|\n", r) }) {
+		if bucPlanStageBeginRE.MatchString(part) && !bucInteractiveCommandRE.MatchString(part) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkPlannerPair verifies that a main-session `flow stage begin -stage flow.plan`
-// call runs on one of the `planner` role's allowed pairs (base or opt-in) from
-// `flow policy get`. On mismatch, it returns a denial reason telling the agent to
+// call, other than `/flow-interactive`'s, runs on one of the `planner` role's
+// allowed pairs (base or opt-in) from `flow policy get`. On mismatch, it returns a denial reason telling the agent to
 // stop and warn the operator to switch model/effort. Fails open on any missing
 // transcript, missing model, or unreachable policy.
 func checkPlannerPair(env core.Env, payload map[string]any, command string) string {
-	if strOf(payload["agent_id"]) != "" || !bucPlanStageBeginRE.MatchString(command) {
+	if strOf(payload["agent_id"]) != "" || !startsPlanning(command) {
 		return ""
 	}
 	model, effort := lastMainModelEffort(strOf(payload["transcript_path"]))

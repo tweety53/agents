@@ -143,6 +143,26 @@ func TestCheckPlannerPair(t *testing.T) {
 		}
 	})
 
+	t.Run("flow-interactive's flow.plan is no planning", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"low","message":{"model":"claude-sonnet-4-5"}}`+"\n")
+		check := func(cmd string) string {
+			return run(t, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}, "transcript_path": tp})
+		}
+		for _, cmd := range []string{
+			"flow stage begin -command '/flow-interactive' -stage flow.plan -request 1 demo",
+			"flow stage begin -stage flow.plan -command=/flow-interactive demo",
+		} {
+			if out := check(cmd); out != "" {
+				t.Errorf("%s: got denial %q, want allow", cmd, out)
+			}
+		}
+		// A /flow planning mark in the same call is still checked.
+		cmd := "flow stage begin -command '/flow-interactive' -stage flow.plan a; " + planCmd
+		if check(cmd) == "" {
+			t.Errorf("%s: got allow, want denial", cmd)
+		}
+	})
+
 	t.Run("antigravity payload denies mismatch in antigravity format", func(t *testing.T) {
 		tp := writeTranscript(t, `{"model":"gemini-4-neon-medium"}`+"\n")
 		out := run(t, map[string]any{
