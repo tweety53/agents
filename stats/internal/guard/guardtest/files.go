@@ -12,7 +12,7 @@ func ReadString(path string) string {
 	return string(b)
 }
 
-// ProjectRepo is a fresh repository on spectre/<name>, with project.md committed
+// ProjectRepo is a fresh repository on flow/<name>, with project.md committed
 // when cfg is non-empty. Its path is named after the harness's own sandbox,
 // never t.TempDir()'s: that one carries the running subtest's name, and the
 // fixture runs under whichever label gets there first — case 3's label holds
@@ -29,7 +29,7 @@ func ProjectRepo(t *testing.T, name, cfg string) string {
 	WriteFile(t, filepath.Join(repo, "README.md"), "seed\n")
 	GitRun(t, repo, "add", "-A")
 	GitRun(t, repo, "commit", "-q", "-m", "seed")
-	GitRun(t, repo, "checkout", "-q", "-b", "spectre/"+name)
+	GitRun(t, repo, "checkout", "-q", "-b", "flow/"+name)
 	if cfg != "" {
 		WriteFile(t, filepath.Join(repo, ".flow", "project.md"), cfg+"\n")
 		GitRun(t, repo, "add", "-A")

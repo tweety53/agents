@@ -5,11 +5,11 @@ Every `flow-*` dispatch carries `Role: <id>` naming a role below; no role fits â
 
 ## Model and effort
 
-Write the prompt to `<abs-worktree>/.superpowers/sdd/pair-judge/<key>.md`, then dispatch on the pair
+Write the prompt to `<abs-worktree>/.flow/sdd/pair-judge/<key>.md`, then dispatch on the pair
 printed by:
 
 ```bash
-flow-guard pair-judge [--harness claude|antigravity] <role> <abs-worktree>/.superpowers/sdd/pair-judge/<key>.md
+flow-guard pair-judge [--harness claude|antigravity] <role> <abs-worktree>/.flow/sdd/pair-judge/<key>.md
 ```
 
 Claude Code pairs (`opus/flow-low` â†’ `subagent_type: flow-low`, `model: opus`; `@medium` adds

@@ -1108,8 +1108,13 @@ func departures(project, change string, ds []records.Dispatch, roots []string, s
 		file := "verify-report-" + d.Key + ".md"
 		var report []byte
 		for _, root := range roots {
-			if b, err := os.ReadFile(filepath.Join(root, ".superpowers", "sdd", file)); err == nil {
-				report = b
+			for _, sdd := range []string{filepath.Join(".flow", "sdd"), filepath.Join(".superpowers", "sdd")} {
+				if b, err := os.ReadFile(filepath.Join(root, sdd, file)); err == nil {
+					report = b
+					break
+				}
+			}
+			if report != nil {
 				break
 			}
 		}

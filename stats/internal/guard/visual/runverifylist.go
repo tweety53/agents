@@ -264,7 +264,7 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 			Verify string `json:"verify"`
 		} `json:"visual"`
 	}
-	if raw, err := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "decision.json")); err == nil && json.Unmarshal(raw, &d) == nil && d.Visual.Verify == "skipped" {
+	if raw, err := os.ReadFile(core.SDDReadPath(wt, "decision.json")); err == nil && json.Unmarshal(raw, &d) == nil && d.Visual.Verify == "skipped" {
 		return "", "", "", "", false
 	}
 	worktrees, bases := rvlKickoffBases(env, change, canon)
@@ -689,7 +689,11 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if list != "lint" {
 		if change == "" {
 			branch, _ := gitOut("branch", "--show-current")
-			change = strings.TrimPrefix(branch, "spectre/")
+			if c, ok := core.TrimChangeBranch(branch); ok {
+				change = c
+			} else {
+				change = branch
+			}
 		}
 		cmd, specs, dir, refuse, ok := rvlVisualVerify(env, abs(wt), full, change, canon, stdout)
 		switch {

@@ -62,8 +62,10 @@ func (c *ic) drift(m string) (Drift, error) {
 // (branch.spectre/<name>.flowBase) in any of its main checkouts.
 func (c *ic) onRecordedBase(b string) bool {
 	for _, k := range c.mains {
-		if base, ok := c.gitQuiet("-C", k, "config", "--get", "branch.spectre/"+c.name+".flowBase"); ok && base == b {
-			return true
+		for _, br := range []string{core.ChangeBranch(c.name), core.LegacyChangeBranchPrefix + c.name} {
+			if base, ok := c.gitQuiet("-C", k, "config", "--get", "branch."+br+".flowBase"); ok && base == b {
+				return true
+			}
 		}
 	}
 	return false
@@ -128,8 +130,8 @@ func (c *ic) prepare() error {
 	// that base gets it: created from the default branch at the same commit, so
 	// the recorded merge base stands and the base sync below moves the
 	// branch. Any other mismatch stops.
-	flowBase := "branch.spectre/" + c.name + ".flowBase"
 	for fi := range c.wt {
+		flowBase := "branch." + c.branchOf(c.wt[fi]) + ".flowBase"
 		fb, ok := c.git("-C", c.wt[fi], "config", "--get", flowBase)
 		if !ok {
 			continue

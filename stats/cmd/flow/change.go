@@ -44,6 +44,9 @@ Both exit 2 when flowd cannot be reached, and on a usage mistake.
 // remove-change-worktrees' save gate mirrors this list.
 func changeSavedFiles(name string) [][2]string {
 	return [][2]string{
+		{"tasks.md", filepath.Join(".flow", "changes", name, "tasks.md")},
+		{"tasks.md", filepath.Join(".flow", "sdd", name, "tasks.md")},
+		{"self-review-context.md", filepath.Join(".flow", "sdd", name, "self-review-context.md")},
 		{"tasks.md", filepath.Join("spectre", "changes", name, "tasks.md")},
 		{"tasks.md", filepath.Join(".superpowers", "sdd", name, "tasks.md")},
 		{"self-review-context.md", filepath.Join(".superpowers", "sdd", name, "self-review-context.md")},
@@ -118,23 +121,31 @@ func runChange(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	wt := strings.TrimSpace(string(top))
 	// The first plan found is saved, and none is no refusal; the bundle is
-	// required.
+	// required (checked under .flow/sdd/ first, then legacy .superpowers/sdd/).
 	var files [][2]string
 	var bodies []string
+	savedKind := map[string]bool{}
+	var lastBundleErr error
+	var lastBundlePath string
 	for _, file := range changeSavedFiles(name) {
-		if file[0] == "tasks.md" && len(files) > 0 {
+		if savedKind[file[0]] {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(wt, file[1]))
-		if err != nil && file[0] == "tasks.md" {
-			continue
-		}
+		p := filepath.Join(wt, file[1])
+		b, err := os.ReadFile(p)
 		if err != nil {
-			fmt.Fprintf(stderr, "flow: change save: cannot read %s: %v\n", filepath.Join(wt, file[1]), err)
-			return 1
+			if file[0] == "self-review-context.md" && lastBundleErr == nil {
+				lastBundleErr, lastBundlePath = err, p
+			}
+			continue
 		}
+		savedKind[file[0]] = true
 		files = append(files, file)
 		bodies = append(bodies, string(b))
+	}
+	if !savedKind["self-review-context.md"] {
+		fmt.Fprintf(stderr, "flow: change save: cannot read %s: %v\n", lastBundlePath, lastBundleErr)
+		return 1
 	}
 	reports, reportBodies := changeReports(ctx, f, projectKey, name, wt)
 	files, bodies = append(files, reports...), append(bodies, reportBodies...)
@@ -187,14 +198,21 @@ func changeReports(ctx context.Context, f recordIdentityFlags, projectKey, name,
 			continue
 		}
 		for _, pattern := range []string{"*-report-*.md", "visual-manifest-*.json"} {
-			matches, _ := filepath.Glob(filepath.Join(dir, ".superpowers", "sdd", pattern))
-			for _, m := range matches {
-				b, err := os.ReadFile(m)
-				if err != nil {
-					continue
+			seen := map[string]bool{}
+			for _, sdd := range []string{filepath.Join(".flow", "sdd"), filepath.Join(".superpowers", "sdd")} {
+				matches, _ := filepath.Glob(filepath.Join(dir, sdd, pattern))
+				for _, m := range matches {
+					b, err := os.ReadFile(m)
+					if err != nil {
+						continue
+					}
+					saved := "reports." + filepath.Base(main) + "." + filepath.Base(m)
+					if seen[saved] {
+						continue
+					}
+					seen[saved] = true
+					files, bodies = append(files, [2]string{saved, m}), append(bodies, string(b))
 				}
-				saved := "reports." + filepath.Base(main) + "." + filepath.Base(m)
-				files, bodies = append(files, [2]string{saved, m}), append(bodies, string(b))
 			}
 		}
 	}

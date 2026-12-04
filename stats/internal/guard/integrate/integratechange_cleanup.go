@@ -194,7 +194,7 @@ func (c *ic) cleanup() error {
 		// A re-run after the worktrees were removed has no rbase for m: fall back
 		// to the checkout's own branch when origin carries it and it is not the
 		// change's branch.
-		if !hit && cur != "" && cur != "spectre/"+c.name {
+		if !hit && cur != "" && !core.IsChangeBranch(cur, c.name) {
 			if _, ok := c.git("-C", m, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+cur); ok {
 				base = cur
 			}

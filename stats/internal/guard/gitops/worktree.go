@@ -248,7 +248,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		core.Reason(env, "cannot-resolve")
 		return 2
 	}
-	branch := "spectre/" + name
+	branch := core.ChangeBranch(name)
 	wt := filepath.Join(core.SiblingRoot(physical), name)
 	if rc, out := core.RunCombined(env, "", git, "-C", project, "fetch", "origin"); rc != 0 {
 		return relay("fetch-failed", 1, out)
@@ -425,7 +425,7 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 		if p, ok := strings.CutPrefix(l, "worktree "); ok {
 			wt = p
 		} else if b, ok := strings.CutPrefix(l, "branch "); ok {
-			if f := strings.Fields(b); len(f) > 0 && f[0] == "refs/heads/spectre/"+name {
+			if f := strings.Fields(b); len(f) > 0 && (f[0] == "refs/heads/"+core.ChangeBranch(name) || f[0] == "refs/heads/"+core.LegacyChangeBranchPrefix+name) {
 				wts = append(wts, wt)
 			} else if len(f) > 0 && f[0] == "refs/heads/flow-copy/"+wt[strings.LastIndex(wt, "/")+1:] && ccMutationCopy(wt, name) {
 				copies = append(copies, wt)

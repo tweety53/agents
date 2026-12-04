@@ -1,7 +1,7 @@
 # Review panel
 
 Loaded once `flow.implement` closes. The panel is the `panel` slots of
-`<abs-worktree>/.superpowers/sdd/decision.json` (on `/flow-interactive`, `review-decide`'s pick).
+`<abs-worktree>/.flow/sdd/decision.json` (on `/flow-interactive`, `review-decide`'s pick).
 Reviewer contract and lenses: `skills/flow/reviewers.md`.
 
 ```bash
@@ -18,7 +18,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    `flow record next-ref`. Write every resolved worktree's diff in one Bash call:
 
    ```bash
-   d=<abs-worktree>/.superpowers/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; : >"$d/final-review.diff"
+   d=<abs-worktree>/.flow/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; : >"$d/final-review.diff"
    { echo "# worktree: <worktree> — merge base <merge-base>"; git -C <worktree> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >>"$d/final-review.diff" || echo "DIFF-FAILED: <worktree>"
    ```
 
@@ -43,10 +43,10 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    TESTS: <plan **Tests:** and touched test files>                              # mutation
    FINDINGS: <its F<n> rows>                                                    # re-run
    FIX REPORT: <fix-report paths>                                               # re-run
-   REPORT FILE: <abs-worktree>/.superpowers/sdd/panel-report-<round>-<id>.md
+   REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<id>.md
    ```
 
-   Pair-judge digest (`<abs-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.md`) is this
+   Pair-judge digest (`<abs-worktree>/.flow/sdd/pair-judge/panel-<round>-<id>.md`) is this
    prompt plus `git -C <worktree> diff --stat <RANGE>`.
 3. **Dispatch.** One fresh subagent per slot, description `panel-<round>-<id>`, on
    `flow-guard pair-judge <role> <digest>` (`/flow-interactive` pass 1: `review-decide`'s), in
@@ -56,7 +56,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
    `findings-<round>.jsonl` and record in one call:
 
    ```bash
-   flow record finding -change <name> -from <abs-worktree>/.superpowers/sdd/findings-<round>.jsonl
+   flow record finding -change <name> -from <abs-worktree>/.flow/sdd/findings-<round>.jsonl
    ```
 
    Duplicates across roles: record each after the first with `-supersedes F<first>`, fixed once.
@@ -68,7 +68,7 @@ Run the decided panel. Only an explicit operator instruction adds a slot (record
 
 **Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree
 add --detach <worktree>-mutation-<round>`, one per repo); after it closes, copy its
-`panel-report-*.md` and `reproducers/` into `.superpowers/sdd/` and remove each copy
+`panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy
 (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
 
 ## The fix round
@@ -85,7 +85,7 @@ no slot re-run. Withdraw a Minor that lacks a concrete *given X, location does Y
 2. **Fix.** Record `FIX_BASE` per worktree. Send findings in chunks of ≤10 (`F<n>`, slot, severity,
    `file:line`, theme, report path) to `Role: fixer`, keys `panel-fix-<round>`, `panel-fix-<round>-2`, …
    (`<round>` = round fixed + 1), pair from `flow-guard pair-judge fixer <digest>`,
-   `REPORT FILE: <abs-worktree>/.superpowers/sdd/fix-report-<round>[-<n>].md`, reading
+   `REPORT FILE: <abs-worktree>/.flow/sdd/fix-report-<round>[-<n>].md`, reading
    `worker-brief.md` and `superpowers:systematic-debugging`. Push fixes as new commits with
    `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
 3. **Verify.** Fix diff touches a named path with a non-comment change (or is test-only,

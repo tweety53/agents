@@ -51,22 +51,22 @@ func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 
 	for _, want := range []string{
 		"# Self-review context bundle for demo",
-		"## .superpowers/sdd/ledgers/demo.md",
-		"## .superpowers/sdd/reviews/demo-panel.md",
-		"## spectre/changes/demo/tasks.md",
+		"## .flow/sdd/ledgers/demo.md",
+		"## .flow/sdd/reviews/demo-panel.md",
+		"## .flow/changes/demo/tasks.md",
 		"# demo tasks",
 	} {
 		if !strings.Contains(bundle, want) {
 			t.Errorf("bundle missing %q:\n%s", want, bundle)
 		}
 	}
-	if strings.Contains(bundle, "skipped: .superpowers/sdd/ledgers/demo.md") {
+	if strings.Contains(bundle, "skipped: .flow/sdd/ledgers/demo.md") {
 		t.Errorf("ledger rendered but reported skipped:\n%s", bundle)
 	}
 	for _, label := range []string{
-		"spectre/changes/demo/design.md",
-		"spectre/changes/demo/narrative.md",
-		"spectre/changes/demo/visual-verification.md",
+		".flow/changes/demo/design.md",
+		".flow/changes/demo/narrative.md",
+		".flow/changes/demo/visual-verification.md",
 	} {
 		if !strings.Contains(bundle, "skipped: "+label+" (absent)") {
 			t.Errorf("absent source %q not reported skipped:\n%s", label, bundle)
@@ -93,10 +93,10 @@ func TestBundleAssemblySkipsAbsentSources(t *testing.T) {
 	if !strings.Contains(bundle, "found: 0 of 10 sources; skipped: 10 of 10 sources") {
 		t.Errorf("summary line wrong:\n%s", bundle)
 	}
-	if strings.Contains(bundle, "## .superpowers/sdd/ledgers/demo.md") {
+	if strings.Contains(bundle, "## .flow/sdd/ledgers/demo.md") {
 		t.Errorf("no dispatch rows, yet a ledger section rendered:\n%s", bundle)
 	}
-	if strings.Contains(bundle, "## .superpowers/sdd/reviews/demo-panel.md") {
+	if strings.Contains(bundle, "## .flow/sdd/reviews/demo-panel.md") {
 		t.Errorf("no rows at all, yet a panel section rendered:\n%s", bundle)
 	}
 	if !strings.Contains(bundle, "skipped: git log --stat (absent)") {
@@ -123,7 +123,7 @@ func TestBundleAssemblyNotesUnreadableRepo(t *testing.T) {
 	if !strings.Contains(bundle, "note: repository "+bogus+" could not be read") {
 		t.Errorf("unreadable repository not noted:\n%s", bundle)
 	}
-	if !strings.Contains(bundle, "skipped: spectre/changes/demo/tasks.md (absent)") {
+	if !strings.Contains(bundle, "skipped: .flow/changes/demo/tasks.md (absent)") {
 		t.Errorf("unreadable repository's sources not skipped:\n%s", bundle)
 	}
 }
@@ -199,7 +199,7 @@ func TestBundleElidesBandsSeamsAndInkSections(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 
-	label := "spectre/changes/demo/visual-verification.md"
+	label := ".flow/changes/demo/visual-verification.md"
 	for _, want := range []string{"HEADER-LINE", "VERIFY-LINE", "VERDICT-LINE", "MOTION-LINE", "SWEEP-LINE",
 		"_(6 lines elided: Bands and seams (raw summaries) — in " + label + ")_",
 		"_(4 lines elided: Ink (runs through each band) — in " + label + ")_"} {
@@ -358,12 +358,12 @@ func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 
-	if !strings.Contains(bundle, "## .superpowers/sdd/ledgers/demo.md") {
+	if !strings.Contains(bundle, "## .flow/sdd/ledgers/demo.md") {
 		t.Errorf("store ledger not rendered:\n%s", bundle)
 	}
 	for _, stale := range []string{
-		"## spectre/changes/demo/ledger.md",
-		"## spectre/changes/demo/panel.md",
+		"## .flow/changes/demo/ledger.md",
+		"## .flow/changes/demo/panel.md",
 		"stale copy",
 	} {
 		if strings.Contains(bundle, stale) {
@@ -390,14 +390,14 @@ func TestBundleAssemblyRendersRecordsFromTheStoreOnly(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 	for _, want := range []string{
-		"skipped: .superpowers/sdd/ledgers/demo.md (absent)",
-		"skipped: .superpowers/sdd/reviews/demo-panel.md (absent)",
+		"skipped: .flow/sdd/ledgers/demo.md (absent)",
+		"skipped: .flow/sdd/reviews/demo-panel.md (absent)",
 	} {
 		if !strings.Contains(bundle, want) {
 			t.Errorf("bundle missing %q:\n%s", want, bundle)
 		}
 	}
-	for _, gone := range []string{"committed copy", "## spectre/changes/demo/ledger.md", "## spectre/changes/demo/panel.md"} {
+	for _, gone := range []string{"committed copy", "## .flow/changes/demo/ledger.md", "## .flow/changes/demo/panel.md"} {
 		if strings.Contains(bundle, gone) {
 			t.Errorf("bundle reads a committed record copy (%q):\n%s", gone, bundle)
 		}
@@ -424,12 +424,12 @@ func gitRepo(t *testing.T) string {
 	return dir
 }
 
-// writeChangeDir writes the change's files under spectre/changes/<name>/ in
+// writeChangeDir writes the change's files under .flow/changes/<name>/ in
 // repo's working tree, ignored and never committed, as a /flow run keeps
 // them.
 func writeChangeDir(t *testing.T, repo, name string, files map[string]string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("spectre/changes/\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte(".flow/changes/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for file, body := range files {
@@ -566,7 +566,7 @@ func TestBundleServesRecordedSummaryFirst(t *testing.T) {
 	}
 
 	summaryAt := strings.Index(bundle, "## change summary")
-	ledgerAt := strings.Index(bundle, "## .superpowers/sdd/ledgers/demo.md")
+	ledgerAt := strings.Index(bundle, "## .flow/sdd/ledgers/demo.md")
 	if summaryAt == -1 {
 		t.Fatalf("bundle carries no change summary section:\n%s", bundle)
 	}

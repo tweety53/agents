@@ -244,7 +244,13 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 		out, err := git(append([]string{"-C", wt}, a...)...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err == nil
 	}
-	if _, ok := run("check-ignore", "-q", "--no-index", ".superpowers/"); ok {
+	var missing []string
+	for _, entry := range []string{".flow/sdd/", ".flow/changes/"} {
+		if _, ok := run("check-ignore", "-q", "--no-index", entry); !ok {
+			missing = append(missing, entry)
+		}
+	}
+	if len(missing) == 0 {
 		return 0
 	}
 	fail := func(step, out string) int {
@@ -265,13 +271,16 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(b) > 0 && b[len(b)-1] != '\n' {
 		b = append(b, '\n')
 	}
-	if err := os.WriteFile(p, append(b, ".superpowers/\n"...), 0o644); err != nil {
+	for _, entry := range missing {
+		b = append(b, entry+"\n"...)
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
 		return fail("write .gitignore", err.Error())
 	}
 	for _, step := range [][]string{
 		{"add", ".gitignore"},
-		{"rm", "-r", "-q", "--cached", "--ignore-unmatch", ".superpowers"},
-		{"commit", "-q", "-m", "chore: ignore .superpowers/ scratch", "-m", "Flow-Key: flow.kickoff"},
+		{"rm", "-r", "-q", "--cached", "--ignore-unmatch", ".flow/sdd", ".flow/changes"},
+		{"commit", "-q", "-m", "chore: ignore .flow/ scratch", "-m", "Flow-Key: flow.kickoff"},
 	} {
 		if out, ok := run(step...); !ok {
 			return fail("git "+strings.Join(step[:1], " "), out)
@@ -281,6 +290,6 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if !ok {
 		return fail("git rev-parse", sha)
 	}
-	fmt.Fprintf(stdout, "ignore-scratch: committed %s — .superpowers/ ignored and untracked\n", sha)
+	fmt.Fprintf(stdout, "ignore-scratch: committed %s — .flow/sdd/ and .flow/changes/ ignored and untracked\n", sha)
 	return 0
 }

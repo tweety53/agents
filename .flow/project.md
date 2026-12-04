@@ -9,7 +9,7 @@
 
 ### artifact tree
 
-`spectre/`
+`.flow/`
 
 ## run
 

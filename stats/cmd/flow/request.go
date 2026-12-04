@@ -205,7 +205,14 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 	wt := ""
 	if main, carrying, err := changeCheckouts(f.dir, f.change); err == nil {
 		for _, c := range carrying {
-			if fi, err := os.Stat(filepath.Join(c, ".superpowers/sdd", f.change)); err != nil || !fi.IsDir() {
+			hasSDD := false
+			for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
+				if fi, err := os.Stat(filepath.Join(c, sdd, f.change)); err == nil && fi.IsDir() {
+					hasSDD = true
+					break
+				}
+			}
+			if !hasSDD {
 				continue
 			}
 			if c != main {
@@ -233,7 +240,7 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 		}
 	}
 	if wt == "" {
-		return refuse("no checkout of %s carries .superpowers/sdd/%s/ — pass -C the session's worktree", f.dir, f.change)
+		return refuse("no checkout of %s carries .flow/sdd/%s/ — pass -C the session's worktree", f.dir, f.change)
 	}
 
 	env := core.Env{Getenv: getenv, Dir: wt}
@@ -251,15 +258,21 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 	// The session's edit scripts live under .superpowers/sdd/<change>/ in
 	// this checkout: a project that does not ignore the directory lands them
 	// on its default branch with the first request (kan-1080 self-review, F3).
-	if scratch && exec.Command("git", "-C", wt, "check-ignore", "-q", "--no-index", ".superpowers/").Run() != nil {
-		return refuse(".superpowers/ is not gitignored in %s — add it to the project's root .gitignore, untrack it (git rm -r --cached .superpowers), land that, and end again", wt)
+	if scratch {
+		checkDir := ".flow/sdd/"
+		if fi, err := os.Stat(filepath.Join(wt, ".flow/sdd", f.change)); err != nil || !fi.IsDir() {
+			checkDir = ".superpowers/"
+		}
+		if exec.Command("git", "-C", wt, "check-ignore", "-q", "--no-index", checkDir).Run() != nil {
+			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, wt)
+		}
 	}
 	first, err := scratchTracked(wt, commit)
 	if err != nil {
 		return refuse("%v", err)
 	}
 	if first != "" {
-		return refuse("-commit %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), land that, and end again", commit, first)
+		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/sdd .flow/changes .superpowers), land that, and end again", commit, first)
 	}
 	if lintDeclared(wt, getenv) {
 		if green := land.LintGreen(nil, wt); green != commit {
@@ -328,9 +341,9 @@ func gateLandedRequest(ctx context.Context, f recordIdentityFlags, projectKey st
 // scratchTracked is the first path under .superpowers/ that commit tracks
 // in wt, "" for none (kan-1080 self-review, F3).
 func scratchTracked(wt, commit string) (string, error) {
-	tracked, err := exec.Command("git", "-C", wt, "ls-tree", "-r", "--name-only", commit, "--", ".superpowers").Output()
+	tracked, err := exec.Command("git", "-C", wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/sdd", ".flow/changes", ".superpowers").Output()
 	if err != nil {
-		return "", fmt.Errorf("git ls-tree %s -- .superpowers failed in %s: %v", commit, wt, err)
+		return "", fmt.Errorf("git ls-tree %s -- .flow/sdd .flow/changes .superpowers failed in %s: %v", commit, wt, err)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(string(tracked)), "\n")
 	return first, nil

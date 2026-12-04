@@ -60,14 +60,14 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 		fmt.Fprintf(stdout, "WORKTREE-LOCATION-MAIN-CHECKOUT: %s\n", wt)
 		violation = true
 	}
-	if branch != "spectre/"+name {
-		fmt.Fprintf(stdout, "WORKTREE-LOCATION-WRONG-BRANCH: %s on %s — expected spectre/%s\n", wt, branch, name)
+	if !core.IsChangeBranch(branch, name) {
+		fmt.Fprintf(stdout, "WORKTREE-LOCATION-WRONG-BRANCH: %s on %s — expected %s\n", wt, branch, core.ChangeBranch(name))
 		violation = true
 	}
 	if violation {
 		core.Reason(env, "worktree-location-wrong")
 		return 1
 	}
-	fmt.Fprintf(stdout, "WORKTREE-LOCATION-OK: %s on spectre/%s\n", wt, name)
+	fmt.Fprintf(stdout, "WORKTREE-LOCATION-OK: %s on %s\n", wt, branch)
 	return 0
 }

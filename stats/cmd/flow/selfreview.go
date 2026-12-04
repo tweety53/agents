@@ -151,7 +151,7 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 	// cleanup, or another change's worktree) the saved bundle is the input.
 	wt := worktreeRoot(f.dir)
 	branch, _ := exec.Command("git", "-C", f.dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if b := strings.TrimSpace(string(branch)); wt == "" || wt == realPath(mainCheckout) || (b != "spectre/"+f.change && b != f.change) {
+	if b := strings.TrimSpace(string(branch)); wt == "" || wt == realPath(mainCheckout) || (b != "flow/"+f.change && b != "spectre/"+f.change && b != f.change) {
 		saved, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
 			return cl.GetChangeFile(ctx, projectKey, f.change, "self-review-context.md")
 		})
@@ -172,7 +172,7 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 	if err != nil {
 		return storeFailed(stderr, "self-review bundle", err)
 	}
-	out := filepath.Join(wt, ".superpowers", "sdd", f.change, "self-review-context.md")
+	out := filepath.Join(wt, ".flow", "sdd", f.change, "self-review-context.md")
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {
 		err = os.WriteFile(out, bundle, 0o644)
 	}

@@ -452,7 +452,16 @@ func (c *ic) markEnd(stage, outcome string, reason ...string) {
 	c.openStage = ""
 }
 
-func (c *ic) landStoppedFile() string { return c.canon + "/.superpowers/sdd/land-stopped" }
+func (c *ic) landStoppedFile() string { return core.SDDDir(c.canon) + "/land-stopped" }
+
+// branchOf returns the change branch checked out in w (flow/<name> or legacy spectre/<name>),
+// defaulting to flow/<name>.
+func (c *ic) branchOf(w string) string {
+	if cur, ok := c.gitQuiet("-C", w, "branch", "--show-current"); ok && core.IsChangeBranch(cur, c.name) {
+		return cur
+	}
+	return core.ChangeBranch(c.name)
+}
 
 // reopenLand begins flow.land again when a stop ended it, so a retried commit
 // or land can end it completed; otherwise prepare's run is still open.
@@ -471,7 +480,7 @@ func (c *ic) stopAs(id, kind, text string) error {
 	if c.openStage != "" {
 		if c.openStage == "flow.land" && c.canon != "" {
 			// A stop ends the run; the retry of commit or land reopens it (reopenLand).
-			_ = os.MkdirAll(c.canon+"/.superpowers/sdd", 0o755)
+			_ = os.MkdirAll(core.SDDDir(c.canon), 0o755)
 			_ = os.WriteFile(c.landStoppedFile(), nil, 0o644)
 		}
 		c.markEnd(c.openStage, c.stopOutcome, "STOP: "+kind)
@@ -541,7 +550,7 @@ func (c *ic) loadSet() error {
 			if strings.HasPrefix(l, "worktree ") {
 				w = l[len("worktree "):]
 			}
-			if f := strings.Fields(l); len(f) > 1 && f[0] == "branch" && f[1] == "refs/heads/spectre/"+c.name && w != "" {
+			if f := strings.Fields(l); len(f) > 1 && f[0] == "branch" && (f[1] == "refs/heads/"+core.ChangeBranch(c.name) || f[1] == "refs/heads/"+core.LegacyChangeBranchPrefix+c.name) && w != "" {
 				c.wt, c.mb = append(c.wt, w), append(c.mb, "-")
 			}
 		}
@@ -752,7 +761,7 @@ func (c *ic) rebaseLint(w, prefix string) error {
 }
 
 func (c *ic) pushBranch(w string) error {
-	if !c.gitPass("-C", w, "push", "--force-with-lease", "-u", "origin", "spectre/"+c.name) {
+	if !c.gitPass("-C", w, "push", "--force-with-lease", "-u", "origin", c.branchOf(w)) {
 		return c.stopAs("push-rejected", "push", "the branch push from "+w+" was rejected — report git's output; the change stays IN_PROGRESS")
 	}
 	return nil

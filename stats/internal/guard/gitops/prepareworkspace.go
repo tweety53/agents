@@ -80,10 +80,10 @@ import (
 func init() { core.Registry["prepare-workspace"] = prepareWorkspace }
 
 // ChangeName is the change a worktree's branch names: the <name> of
-// `spectre/<name>`, or a parallel executor's `<name>-r<n>` whole;
+// `flow/<name>` (or legacy `spectre/<name>`), or a parallel executor's `<name>-r<n>` whole;
 // ok false on any other branch, a detached HEAD's "" included.
 func ChangeName(branch string) (name string, ok bool) {
-	if name, ok = strings.CutPrefix(branch, "spectre/"); ok {
+	if name, ok = core.TrimChangeBranch(branch); ok {
 		return name, true
 	}
 	return branch, pwExecutorBranch.MatchString(branch)
@@ -171,8 +171,8 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 		if got == "" {
 			got = "detached HEAD"
 		}
-		fmt.Fprintf(stderr, "prepare-workspace: %s is not on a spectre/<name> or <name>-r<n> branch (got '%s') — cannot derive a workspace id without the change name\n", worktree, got)
-		core.Reason(env, "not-on-a-spectre-name")
+		fmt.Fprintf(stderr, "prepare-workspace: %s is not on a flow/<name> or <name>-r<n> branch (got '%s') — cannot derive a workspace id without the change name\n", worktree, got)
+		core.Reason(env, "not-on-a-flow-name")
 		return 2
 	}
 

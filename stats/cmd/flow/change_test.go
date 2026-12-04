@@ -103,7 +103,7 @@ func TestChangeSaveRefusesAMissingFileBeforeWriting(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1; stderr: %s", code, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), ".superpowers/sdd/demo/self-review-context.md") {
+	if !strings.Contains(stderr.String(), ".flow/sdd/demo/self-review-context.md") {
 		t.Errorf("stderr = %q, want the missing file named", stderr.String())
 	}
 	if puts != 0 {

@@ -61,16 +61,15 @@ func TestSpecRoot(t *testing.T) {
 		name, want, stderr string
 		trees              []string
 	}{
-		{"neither tree is spectre", "spectre", "", nil},
+		{"neither tree is .flow", ".flow", "", nil},
+		{".flow only", ".flow", "", []string{".flow/changes"}},
 		{"spectre only", "spectre", "", []string{"spectre/changes"}},
 		{"openspec only", "openspec", "", []string{"openspec/changes"}},
-		{"both: spectre wins and the other's open change is reported", "spectre",
-			"spec-root: DIR carries both spectre/changes/ and openspec/changes/ — using spectre/; every change under openspec/changes/ is invisible to this guard until that tree is moved\n",
-			[]string{"spectre/changes", "openspec/changes/archive", "openspec/changes/open-change"}},
-		{"both: an openspec tree of archive/ alone is not reported", "spectre", "",
-			[]string{"spectre/changes", "openspec/changes/archive/old-change"}},
-		{"both: an empty openspec/changes/ is not reported", "spectre", "",
-			[]string{"spectre/changes", "openspec/changes"}},
+		{"both .flow and spectre with open change: .flow wins and reports", ".flow",
+			"spec-root: DIR carries both .flow/changes/ and spectre/changes/ — using .flow/\n",
+			[]string{".flow/changes", "spectre/changes/open-change"}},
+		{"both .flow and archived spectre: silent", ".flow", "",
+			[]string{".flow/changes", "spectre/changes/archive/old-change"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -456,7 +455,7 @@ func TestSpecRootFrozenOpenspecIsSpectre(t *testing.T) {
 		name, want string
 		trees      []string
 	}{
-		{"a frozen openspec tree beside spectre/ is spectre", "spectre", []string{"openspec/changes/archive/old", "spectre"}},
+		{"a frozen openspec tree beside spectre/ is .flow", ".flow", []string{"openspec/changes/archive/old", "spectre"}},
 		{"a frozen openspec tree alone is openspec", "openspec", []string{"openspec/changes/archive/old"}},
 		{"an open openspec change beside spectre/ is openspec", "openspec", []string{"openspec/changes/open-change", "spectre"}},
 	} {

@@ -52,7 +52,7 @@ func kwNew(t *testing.T, projectMD string, withFlow bool) kwFx {
 	g.Git(fx.project, "config", "user.email", "test@example.com")
 	// Every project ignores .superpowers/, so kickoff adds no commit; one
 	// that does not is TestKickoffWorktreeIgnoresScratch's.
-	guardtest.WriteFile(t, fx.project+"/.gitignore", ".superpowers/\n")
+	guardtest.WriteFile(t, fx.project+"/.gitignore", ".flow/sdd/\n.flow/changes/\n")
 	if projectMD != "" {
 		guardtest.WriteFile(t, fx.project+"/.flow/project.md", projectMD)
 	} else {
@@ -214,16 +214,16 @@ func TestKickoffWorktree(t *testing.T) {
 		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+mb+"\n" {
 			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 		}
-		if b := fx.git(t, wt, "branch", "--show-current"); b != "spectre/"+kwName {
+		if b := fx.git(t, wt, "branch", "--show-current"); b != "flow/"+kwName {
 			t.Errorf("branch = %q", b)
 		}
 		if got, err := os.ReadFile(wt + "/setup-ran"); err != nil || string(got) != "second\n" {
 			t.Errorf("setup-ran = %q, %v", got, err)
 		}
-		if tip := fx.git(t, fx.origin, "rev-parse", "spectre/"+kwName); tip != mb {
+		if tip := fx.git(t, fx.origin, "rev-parse", "flow/"+kwName); tip != mb {
 			t.Errorf("remote spectre/%s = %q, want %s", kwName, tip, mb)
 		}
-		if up := fx.git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}"); up != "origin/spectre/"+kwName {
+		if up := fx.git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}"); up != "origin/flow/"+kwName {
 			t.Errorf("upstream = %q", up)
 		}
 		if rec := fx.flow(t, "", "state", "get", "-C", fx.project, kwName); !strings.Contains(rec, `"`+wt+`":"`+mb+`"`) ||
@@ -240,7 +240,7 @@ func TestKickoffWorktree(t *testing.T) {
 		fx.git(t, other, "config", "user.name", "test")
 		fx.git(t, other, "config", "user.email", "test@example.com")
 		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "captured plan")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/spectre/"+kwName)
+		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/flow/"+kwName)
 		tip := fx.git(t, other, "rev-parse", "HEAD")
 		fx.started(t)
 		r := fx.run(t, fx.project, kwName)
@@ -272,7 +272,7 @@ func TestKickoffWorktree(t *testing.T) {
 			t.Errorf("worktree not persisted: %s", rec)
 		}
 		var g guardtest.FxGit
-		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "spectre/"+kwName); g.Err == nil {
+		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "flow/"+kwName); g.Err == nil {
 			t.Errorf("branch was pushed after a failed setup")
 		}
 	})
@@ -297,7 +297,7 @@ func TestKickoffWorktree(t *testing.T) {
 			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 		}
 		var g guardtest.FxGit
-		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "spectre/"+kwName); g.Err == nil {
+		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "flow/"+kwName); g.Err == nil {
 			t.Errorf("branch was pushed with nothing persisted")
 		}
 	})
@@ -316,7 +316,7 @@ func TestKickoffWorktree(t *testing.T) {
 		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
 			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 		}
-		if got := fx.git(t, wt, "config", "--get", "branch.spectre/"+kwName+".flowBase"); got != "feature/offline-mode" {
+		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/offline-mode" {
 			t.Errorf("flowBase = %q", got)
 		}
 	})
@@ -334,7 +334,7 @@ func TestKickoffWorktree(t *testing.T) {
 			t.Errorf("origin feature/nope = %q, want %q", got, def)
 		}
 		wt := fx.project + "-worktrees/" + kwName
-		if got := fx.git(t, wt, "config", "--get", "branch.spectre/"+kwName+".flowBase"); got != "feature/nope" {
+		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/nope" {
 			t.Errorf("flowBase = %q", got)
 		}
 	})
@@ -354,7 +354,7 @@ func TestKickoffWorktree(t *testing.T) {
 		t.Parallel()
 		fx := kwNew(t, "", true)
 		kwPushFeature(t, fx)
-		fx.git(t, fx.project, "push", "-q", "origin", "main:refs/heads/spectre/"+kwName)
+		fx.git(t, fx.project, "push", "-q", "origin", "main:refs/heads/flow/"+kwName)
 		fx.started(t)
 		r := fx.run(t, fx.project, kwName, "feature/x")
 		if r.Rc != 1 || !strings.Contains(r.Err, "does not descend from origin/feature/x") || !strings.Contains(r.Err, "git rebase --onto origin/feature/x") {
@@ -391,7 +391,7 @@ func TestKickoffWorktreeSiblingLayout(t *testing.T) {
 	if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "worktree: "+wt+"\n") {
 		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 	}
-	if b := fx.git(t, wt, "branch", "--show-current"); b != "spectre/"+kwName {
+	if b := fx.git(t, wt, "branch", "--show-current"); b != "flow/"+kwName {
 		t.Errorf("branch = %q", b)
 	}
 	if after, _ := os.ReadFile(exclude); string(after) != string(before) {
@@ -439,12 +439,12 @@ func TestKickoffWorktreeIgnoresScratch(t *testing.T) {
 	if r.Rc != 0 {
 		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
 	}
-	if s := fx.git(t, wt, "log", "-1", "--format=%s"); s != "chore: ignore .superpowers/ scratch" {
+	if s := fx.git(t, wt, "log", "-1", "--format=%s"); s != "chore: ignore .flow/ scratch" {
 		t.Errorf("HEAD subject = %q", s)
 	}
 	head := fx.git(t, wt, "rev-parse", "HEAD")
-	if tip := fx.git(t, wt, "rev-parse", "origin/spectre/"+kwName); tip != head {
-		t.Errorf("origin/spectre/%s = %s, want HEAD %s", kwName, tip, head)
+	if tip := fx.git(t, wt, "rev-parse", "origin/flow/"+kwName); tip != head {
+		t.Errorf("origin/flow/%s = %s, want HEAD %s", kwName, tip, head)
 	}
 	if want := "worktree: " + wt + "\nmerge-base: " + fx.git(t, wt, "rev-parse", "HEAD^") + "\n"; r.Stdout != want {
 		t.Errorf("stdout = %q, want %q", r.Stdout, want)

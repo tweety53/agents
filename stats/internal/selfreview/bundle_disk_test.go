@@ -54,7 +54,7 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 	for file, body := range files {
-		if !strings.Contains(bundle, "## spectre/changes/demo/"+file+"\n\n"+body) {
+		if !strings.Contains(bundle, "## .flow/changes/demo/"+file+"\n\n"+body) {
 			t.Errorf("bundle missing %s served from disk:\n%s", file, bundle)
 		}
 	}

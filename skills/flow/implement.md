@@ -15,7 +15,7 @@ Loaded once planning artifacts exist (from `plan.md` on a planned `STARTED` run)
 ## The parent orchestrates directly
 
 The parent runs sections **1**, **2**, **4**, `review-panel.md` and `verify.md` directly and edits
-no code itself. Read `<abs-worktree>/.superpowers/sdd/decision.json` for `panel` and `groups`.
+no code itself. Read `<abs-worktree>/.flow/sdd/decision.json` for `panel` and `groups`.
 Every dispatch is a fresh one-shot subagent given file paths, never context, carrying `Role: <id>`,
 the baseline pointer, and the pair `flow-guard pair-judge <role> <digest>`
 picks. Implementer `description`: `Task 3/22 (port guard)` or `Tasks 3+4+7/22 (port guards)`; other
@@ -79,7 +79,7 @@ Read <skill-dir>/worker-brief.md in full first, and again after any compaction.
 Worktree: <abs-worktree>
 Plan: <changeRoot>/plan.md <changeRoot>/tasks.md
 Tasks: <group's task ids in plan order> of <plan's task count>
-REPORT FILE: <abs-worktree>/.superpowers/sdd/task-report-<k>.md
+REPORT FILE: <abs-worktree>/.flow/sdd/task-report-<k>.md
 ```
 
 A fixer uses `Role: fixer` with its own `Key:`, adding before `REPORT FILE`:
@@ -141,7 +141,7 @@ After a fix, re-run only what failed; never the whole list again. No panel round
 ### Push and close stage
 
 Before `flow stage end` (and before any stop/handoff in this stage), push `git -C <worktree> push
-origin spectre/<name>` (failed push stops the run), then:
+origin flow/<name>` (failed push stops the run), then:
 
 ```bash
 flow stage end -command '/flow' -stage flow.implement -outcome completed <name>

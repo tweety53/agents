@@ -20,7 +20,7 @@ flow-guard integrate-change prepare <main-checkout> <name>
 `NEXT:` naming `cleanup` goes to **Run 2**. `STOP` handling:
 - `unfinished-work` — **Finish it — never a prompt** (`skills/flow/verify.md`), re-run `prepare`.
 - `sync-conflict` — **Conflict**, re-run `prepare`.
-- `base-mismatch` — move worktree `<wt>` onto `<b>`: `git -C <wt> config branch.spectre/<name>.flowBase <b>`,
+- `base-mismatch` — move worktree `<wt>` onto `<b>`: `git -C <wt> config branch.flow/<name>.flowBase <b>`,
   `git -C <wt> rebase --onto origin/<b> <recorded merge base>`,
   `flow state add-worktree -C <canonical-worktree> <name> <wt> $(git -C <wt> merge-base HEAD origin/<b>)`,
   then re-run `prepare`.

@@ -1927,7 +1927,7 @@ func requireChangeCheckout(ctx context.Context, addr string, timeout time.Durati
 			return storeFailed(stderr, "look up change "+change, err)
 		}
 	}
-	fmt.Fprintf(stderr, "flow: no checkout of the repository holding %s carries change %q (spectre/changes/, .superpowers/sdd/, branch spectre/%s or a flowd change record) -- refused, so the row is not filed under the wrong project; pass -C <the change's canonical worktree>\n", dir, change, change)
+	fmt.Fprintf(stderr, "flow: no checkout of the repository holding %s carries change %q (.flow/changes/, .flow/sdd/, branch flow/%s or a flowd change record) -- refused, so the row is not filed under the wrong project; pass -C <the change's canonical worktree>\n", dir, change, change)
 	return 2
 }
 
@@ -1943,7 +1943,7 @@ func changeCheckouts(dir, change string) (main string, carrying []string, err er
 	var wt string
 	for line := range strings.Lines(string(out)) {
 		line = strings.TrimRight(line, "\n")
-		if line == "branch refs/heads/spectre/"+change && wt != "" && !slices.Contains(carrying, wt) {
+		if (line == "branch refs/heads/flow/"+change || line == "branch refs/heads/spectre/"+change) && wt != "" && !slices.Contains(carrying, wt) {
 			carrying = append(carrying, wt)
 			continue
 		}
@@ -1955,7 +1955,7 @@ func changeCheckouts(dir, change string) (main string, carrying []string, err er
 		if main == "" {
 			main = wt
 		}
-		for _, root := range []string{"spectre/changes", ".superpowers/sdd"} {
+		for _, root := range []string{".flow/changes", ".flow/sdd", "spectre/changes", ".superpowers/sdd"} {
 			if fi, err := os.Stat(filepath.Join(wt, root, change)); err == nil && fi.IsDir() {
 				carrying = append(carrying, wt)
 				break
@@ -2124,12 +2124,12 @@ func inferChange(dir string) string {
 		return strings.TrimSpace(string(out))
 	}
 	top, branch := git("rev-parse", "--show-toplevel"), git("symbolic-ref", "--short", "-q", "HEAD")
-	name := strings.TrimPrefix(branch, "spectre/")
+	name := strings.TrimPrefix(strings.TrimPrefix(branch, "flow/"), "spectre/")
 	if top == "" || name == "" || strings.Contains(name, "/") {
 		return ""
 	}
 	isChange := func(n string) bool {
-		for _, root := range []string{".superpowers/sdd", "spectre/changes"} {
+		for _, root := range []string{".flow/sdd", ".flow/changes", ".superpowers/sdd", "spectre/changes"} {
 			if fi, err := os.Stat(filepath.Join(top, root, n)); err == nil && fi.IsDir() {
 				return true
 			}
@@ -2142,8 +2142,10 @@ func inferChange(dir string) string {
 	// A parallel executor's branch is <name>-r<n>, in a checkout carrying
 	// .superpowers/sdd/<name>/.
 	if m := executorBranch.FindStringSubmatch(name); m != nil {
-		if fi, err := os.Stat(filepath.Join(top, ".superpowers/sdd", m[1])); err == nil && fi.IsDir() {
-			return m[1]
+		for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
+			if fi, err := os.Stat(filepath.Join(top, sdd, m[1])); err == nil && fi.IsDir() {
+				return m[1]
+			}
 		}
 	}
 	return ""

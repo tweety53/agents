@@ -8,7 +8,7 @@ is the parent (`skills/flow/implement.md`).
 
 ```bash
 flow stage begin -C <main-checkout> -command /flow -stage flow.verify <name>
-d=<worktree>/.superpowers/sdd; mkdir -p "$d"
+d=<worktree>/.flow/sdd; mkdir -p "$d"
 flow-guard run-verify-list <worktree> lint <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-lint.out" 2>&1 & l=$!
 flow-guard run-verify-list <worktree> test <name> <key> - <model> <effort> [<canonical-worktree>] >"$d/verify-test.out" 2>&1 & t=$!
 wait $l; echo "lint: exit $?"; wait $t; echo "test: exit $?"
@@ -67,9 +67,9 @@ run its loop, and confirm `flow-guard visual-verdict <worktree> check` exits 0 b
 Every code fix runs one loop: evidence → fresh one-shot fixer (**Fix mode**, `skills/flow/worker-brief.md`) → re-check.
 Fixable verify defects are fixed in-run under **Auto-resolution** (`skills/flow-contracts/core.md`),
 one `Decisions:` entry per defect. `<k>` is one past existing `fix-<k>.md` files in
-`<abs-worktree>/.superpowers/sdd/`. A Critical or Important finding at step 4 opens fix `<k+1>`.
+`<abs-worktree>/.flow/sdd/`. A Critical or Important finding at step 4 opens fix `<k+1>`.
 
-1. **Open the fix.** Write the defect/instructions verbatim to `.superpowers/sdd/fix-<k>.md` under
+1. **Open the fix.** Write the defect/instructions verbatim to `.flow/sdd/fix-<k>.md` under
    each worktree's fix-start sha (`git -C <worktree> rev-parse HEAD`). Close any open failing
    dispatch (`flow record dispatch end … -outcome blocked -cause test-failure`) and open
    `flow.verify` (`flow stage end -command '/flow' -stage flow.verify -outcome stopped <name>`).

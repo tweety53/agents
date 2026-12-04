@@ -38,12 +38,12 @@ flow state get [-C dir] <name>
 printf '%s' "$RECORD_JSON" | flow state set [-C dir] <name>   # re-emit fields you do not own
 ```
 
-Fields: `state`, `branch` (`spectre/<name>`), `worktrees` (absolute path → merge-base sha, or `null`),
+Fields: `state`, `branch` (`flow/<name>`), `worktrees` (absolute path → merge-base sha, or `null`),
 `jiraIssue`, `prUrl` (non-null: fixes are pushed), `updatedAt`, `updatedBy`.
 
 - **Change name**: `flow state list -C <main-checkout>` (open changes only); one match is used, several asked.
-- **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/spectre/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
-- **Change directory**: `<project>/spectre/changes/<name>/`, never committed.
+- **Worktrees**: the record's `worktrees` keys, else `git worktree list --porcelain` on `refs/heads/flow/<name>`; never guess a path, and an empty set is never a pass. Worktrees live at `<project>-worktrees/<name>`.
+- **Change directory**: `<project>/.flow/changes/<name>/`, never committed.
 - **Project config**: `<main-checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`.
 - **Workspace isolation**: when `.flow/project.md` declares `## workspace isolation` (resource table: `database`, `bucket`, `cache index`, `port`, `url`; command table: `create`, `remove`, optional `orphans`), before starting app stacks run `flow-guard prepare-workspace <worktree>`, export the `KEY=value` lines it prints, then run the `create` row from the worktree with `<id>` replaced by the printed `WORKSPACE_ID` (`<id_underscored>`: the same with `-` as `_`) — never a path or change name; `integrate-change cleanup` and `workspace-remove` run `remove` (and `orphans`) automatically.
 - **Git & trailers** (`/flow`): parent pushes change commits to `origin`; task commits carry `Task-Id:`, non-task commits carry `Flow-Key:`.

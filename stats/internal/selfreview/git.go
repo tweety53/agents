@@ -27,7 +27,7 @@ import (
 // changeBranchPrefix names a /flow change's branch, spectre/<name>: its
 // recorded base (branch.<branch>.flowBase) bounds the finish range, and a
 // peer's branch of that name carries its share of a cross-repo change.
-const changeBranchPrefix = "spectre/"
+const changeBranchPrefix = "flow/"
 
 // liveDir is the change directories' parent under the repository's spectre
 // tree — the label root of every file the bundle serves from the change. The Bash gather
@@ -35,7 +35,7 @@ const changeBranchPrefix = "spectre/"
 // scripts/lib/spec-root.sh, twinned in stats/internal/guard/core/specroot.go);
 // the app pins `spectre`, this repository's leaf — a second spec root would
 // be a store schema question first, not a string to probe for.
-const liveDir = "spectre/changes"
+const liveDir = ".flow/changes"
 
 // Runner is the git access the assembler needs. Every call is
 // `git -C <repo> <args...>`; output is the command's stdout, an error its
@@ -224,11 +224,19 @@ func requestsLog(g Runner, repo string, requests []records.Request, dispatches [
 // the branch's recorded flowLandBase, when set, is the lower bound instead.
 // No base, or nothing above it, is "".
 func finishLog(g Runner, repo, name string) string {
-	base := baseRef(g, repo, changeBranchPrefix+name)
+	branch := changeBranchPrefix + name
+	base := baseRef(g, repo, branch)
+	if base == "" {
+		branch = "spectre/" + name
+		base = baseRef(g, repo, branch)
+	}
 	if base == "" {
 		return ""
 	}
-	mb := trimmedOutput(g.Output(repo, "config", "--get", "branch."+changeBranchPrefix+name+".flowLandBase"))
+	mb := trimmedOutput(g.Output(repo, "config", "--get", "branch."+branch+".flowLandBase"))
+	if mb == "" && branch == changeBranchPrefix+name {
+		mb = trimmedOutput(g.Output(repo, "config", "--get", "branch.spectre/"+name+".flowLandBase"))
+	}
 	if mb == "" {
 		mb = trimmedOutput(g.Output(repo, "merge-base", "HEAD", base))
 	}
@@ -239,19 +247,25 @@ func finishLog(g Runner, repo, name string) string {
 }
 
 // changeFile reads file of change name from repo's working tree on disk —
-// spectre/changes/<name>/<file>, gitignored and never committed. ok false
-// when absent.
+// .flow/changes/<name>/<file> (falling back to legacy spectre/changes/<name>/<file>).
+// ok false when absent.
 func changeFile(repo, name, file string) ([]byte, bool) {
-	b, err := os.ReadFile(filepath.Join(repo, liveDir, name, file))
-	return b, err == nil
+	for _, dir := range []string{liveDir, "spectre/changes"} {
+		if b, err := os.ReadFile(filepath.Join(repo, dir, name, file)); err == nil {
+			return b, true
+		}
+	}
+	return nil, false
 }
 
 // changeRepo returns the first supplied repository whose working tree holds
 // change name's directory, "" when none does.
 func changeRepo(repos []string, name string) string {
 	for _, repo := range repos {
-		if fi, err := os.Stat(filepath.Join(repo, liveDir, name)); err == nil && fi.IsDir() {
-			return repo
+		for _, dir := range []string{liveDir, "spectre/changes"} {
+			if fi, err := os.Stat(filepath.Join(repo, dir, name)); err == nil && fi.IsDir() {
+				return repo
+			}
 		}
 	}
 	return ""
@@ -455,9 +469,9 @@ func Bundle(change string, run records.Run, summary string, summaryFound bool, p
 	// change's empty run never renders a findings-total: 0 record nobody
 	// wrote. records.Run.HasRows is the one home of that row set.
 	ledger, ledgerOK := records.RenderKind("ledger", run)
-	add(".superpowers/sdd/ledgers/"+change+".md", ledger, ledgerOK)
+	add(".flow/sdd/ledgers/"+change+".md", ledger, ledgerOK)
 	panel, _ := records.RenderKind("panel", run)
-	add(".superpowers/sdd/reviews/"+change+"-panel.md", panel, run.HasRows())
+	add(".flow/sdd/reviews/"+change+"-panel.md", panel, run.HasRows())
 	toolErrors, ok := records.RenderToolErrors(run)
 	add("failed tool calls per dispatch", toolErrors, ok)
 

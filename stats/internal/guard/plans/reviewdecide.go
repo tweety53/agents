@@ -198,7 +198,7 @@ func rdFallback(base map[string][]string, matching []string, cause string) []cor
 
 // rdWrite saves one pick per slot and prints its key and pair.
 func rdWrite(env core.Env, wt string, round int, panel []core.DecisionEntry, source, cause string, stdout, stderr io.Writer) int {
-	dir := filepath.Join(wt, ".superpowers", "sdd", "pair-judge")
+	dir := filepath.Join(core.SDDDir(wt), "pair-judge")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		fmt.Fprintln(stderr, "review-decide: "+err.Error())
 		core.Reason(env, "cannot-write-result")

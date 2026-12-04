@@ -38,7 +38,7 @@ func rdFixture(t *testing.T, security bool) (wt string, args []string) {
 
 func rdPick(t *testing.T, wt, id string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "pair-judge", "panel-3-"+id+".pick"))
+	b, err := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "pair-judge", "panel-3-"+id+".pick"))
 	if err != nil {
 		return ""
 	}

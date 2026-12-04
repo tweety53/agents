@@ -64,10 +64,10 @@ func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "## spectre/changes/demo/design.md\n\n# demo design, never committed") {
+	if !strings.Contains(stdout.String(), "## .flow/changes/demo/design.md\n\n# demo design, never committed") {
 		t.Errorf("bundle missing the on-disk design.md:\n%s", stdout.String())
 	}
-	written, err := os.ReadFile(filepath.Join(wt, ".superpowers/sdd/demo/self-review-context.md"))
+	written, err := os.ReadFile(filepath.Join(wt, ".flow/sdd/demo/self-review-context.md"))
 	if err != nil {
 		t.Fatalf("context file not written: %v", err)
 	}

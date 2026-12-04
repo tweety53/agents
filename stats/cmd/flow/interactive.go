@@ -144,7 +144,7 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 		Check: func(head string) error {
 			first, err := scratchTracked(*wt, head)
 			if err == nil && first != "" {
-				err = fmt.Errorf("HEAD %s tracks %s — untrack .superpowers/ (git rm -r --cached .superpowers), commit, and land again", head, first)
+				err = fmt.Errorf("HEAD %s tracks %s — untrack .flow/sdd/ and .flow/changes/ (git rm -r --cached .flow/sdd .flow/changes), commit, and land again", head, first)
 			}
 			return err
 		},

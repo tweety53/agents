@@ -1,4 +1,6 @@
 .DS_Store
+.flow/sdd/
+.flow/changes/
 .superpowers/
 spectre/changes/
 

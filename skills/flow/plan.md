@@ -38,7 +38,7 @@ no `flow record decisions -change <name>` → **3. Plan check**; otherwise `skil
 
 Plan in this **single warm session** — explore the worktree directly (or fan out read-only
 `Explore`/`research` helpers when useful), clarify inline in the same context, and write the plan
-directly to `<changeRoot>` (`<project>-worktrees/<name>/spectre/changes/<name>/`, gitignored).
+directly to `<changeRoot>` (`<project>-worktrees/<name>/.flow/changes/<name>/`, gitignored).
 
 **Clarifications.** Ask inline or via **AskUserQuestion** in this same session when no option can
 honestly be recommended or a wrong pick is costly to undo; otherwise take the recommended option
@@ -69,7 +69,7 @@ approvable while non-empty. With a `design repo` row, dispatch **The designer**
 ## 3. Plan check
 
 ```bash
-flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.superpowers/sdd/decision.json
+flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.json
 ```
 
 `skills/flow/plan-check-prompt.md` is canonical (tool-less `decider` reviewing a compact summary of
@@ -93,7 +93,7 @@ reported, not triaged). An operator's plan change updates `plan.md`/`tasks.md` i
 one re-check, and hands off again.
 
 ```bash
-flow record decision -change <name> -file <abs-worktree>/.superpowers/sdd/decision.json
+flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
 flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```
 

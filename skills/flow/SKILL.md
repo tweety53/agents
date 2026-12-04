@@ -14,7 +14,7 @@ recorded base is gone from origin, re-point with land's `STOP: base-mismatch` co
 argument: optional change name, description or Jira key, or fix instructions at `IN_PROGRESS`.
 
 **Models.** Implementer groups, review panel and visual verification come from
-`<abs-worktree>/.superpowers/sdd/decision.json` (**4. Plan check**, `skills/flow/plan.md`). Every
+`<abs-worktree>/.flow/sdd/decision.json` (**3. Plan check**, `skills/flow/plan.md`). Every
 dispatch runs on the pair `flow-guard pair-judge` picks (`skills/flow-contracts/model-policy.md`).
 An explicit operator instruction overrides pairs for this run only.
 

@@ -51,7 +51,7 @@ func TestChangeWorktreeLocationRefusesAMainCheckout(t *testing.T) {
 	sandbox, main := cwlFx(t)
 	t.Run("main checkout on its default branch is refused and is also the wrong branch", func(t *testing.T) {
 		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-MAIN-CHECKOUT: "+main+"\nWORKTREE-LOCATION-WRONG-BRANCH: "+main+" on main — expected spectre/demo\n", main, "demo")
+		cwlRun(t, env, 1, "WORKTREE-LOCATION-MAIN-CHECKOUT: "+main+"\nWORKTREE-LOCATION-WRONG-BRANCH: "+main+" on main — expected flow/demo\n", main, "demo")
 	})
 	t.Run("main checkout on spectre/<name> is still refused, with only the main-checkout line", func(t *testing.T) {
 		t.Parallel()
@@ -66,11 +66,11 @@ func TestChangeWorktreeLocationRefusesAMainCheckout(t *testing.T) {
 	})
 	t.Run("linked worktree of another change is refused", func(t *testing.T) {
 		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/other on spectre/other — expected spectre/demo\n", main+"/.worktrees/other", "demo")
+		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/other on spectre/other — expected flow/demo\n", main+"/.worktrees/other", "demo")
 	})
 	t.Run("detached worktree is refused", func(t *testing.T) {
 		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/detached on detached — expected spectre/demo\n", main+"/.worktrees/detached", "demo")
+		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/detached on detached — expected flow/demo\n", main+"/.worktrees/detached", "demo")
 	})
 	for _, c := range []struct {
 		name string

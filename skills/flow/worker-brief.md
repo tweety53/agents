@@ -15,7 +15,7 @@ read **Every dispatch**, then `skills/flow/reviewers.md`.
 
 - **COMMIT-PER-TASK:** Never `git push`, merge or open a PR. After RED-GREEN-REFACTOR for a task,
   commit pathspec-scoped with its exact `**Commit:**` subject and `Task-Id: <n>` (no `--no-verify`,
-  never `git add -A`/`.`/`-a`, never `spectre/changes/`):
+  never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
 
   ```bash
   git -C <abs-worktree> add -- <this task's files>

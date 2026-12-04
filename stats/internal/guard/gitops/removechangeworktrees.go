@@ -121,6 +121,9 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	// (cmd/flow/change.go's changeSavedFiles). Refused before anything else
 	// when flowd holds none of a file the worktree holds.
 	saved := []struct{ on, as string }{
+		{".flow/changes/" + name + "/tasks.md", "tasks.md"},
+		{".flow/sdd/" + name + "/tasks.md", "tasks.md"},
+		{".flow/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
 		{"spectre/changes/" + name + "/tasks.md", "tasks.md"},
 		{".superpowers/sdd/" + name + "/tasks.md", "tasks.md"},
 		{".superpowers/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
@@ -196,7 +199,11 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	// Pruned before the branch delete, so a gone worktree's registration
 	// does not hold the branch as checked out.
 	_ = git("-C", repo, "worktree", "prune").Run()
-	branch := "spectre/" + name
+	branch := core.ChangeBranch(name)
+	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() != nil &&
+		git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+core.LegacyChangeBranchPrefix+name).Run() == nil {
+		branch = core.LegacyChangeBranchPrefix + name
+	}
 	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil {
 		// -d judges against the branch's upstream, else the main checkout's
 		// HEAD — which run 2 refreshes only after cleanup, and which a forge

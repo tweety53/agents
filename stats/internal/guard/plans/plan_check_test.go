@@ -67,7 +67,7 @@ func TestPlanCheckWritesReportAndDecision(t *testing.T) {
 	if r.Rc != 0 {
 		t.Fatalf("rc=%d stdout=%q err=%q", r.Rc, r.Stdout, r.Err)
 	}
-	b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
+	b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md"))
 	if !strings.HasSuffix(strings.TrimSpace(string(b)), "PLAN-CHECK-FINDINGS 1") || strings.Contains(string(b), "===DECISION===") {
 		t.Errorf("report %q", b)
 	}
@@ -93,7 +93,7 @@ func TestPlanCheckBlocksOnTimeout(t *testing.T) {
 	if r.Rc != 1 || r.Stdout != "" || !strings.Contains(r.Err, "the run is blocked") {
 		t.Fatalf("rc=%d stdout=%q err=%q, want 1, nothing on stdout and the block named", r.Rc, r.Stdout, r.Err)
 	}
-	for _, p := range []string{out, filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")} {
+	for _, p := range []string{out, filepath.Join(wt, ".flow", "sdd", "plan-check.md")} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("a blocked check wrote %s", p)
 		}
@@ -127,7 +127,7 @@ func TestPlanCheckPartialFallbacks(t *testing.T) {
 			if r.Rc != 0 {
 				t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 			}
-			b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
+			b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md"))
 			if got := strings.HasSuffix(strings.TrimSpace(string(b)), "PLAN-CHECK-NOT-RUN"); got != c.reportNotRun {
 				t.Errorf("not-run=%v, want %v: %q", got, c.reportNotRun, b)
 			}
@@ -413,7 +413,7 @@ func TestPlanCheckRetriesAReportWithNoTerminalLine(t *testing.T) {
 		!strings.Contains(r.Stdout, "plan-check (judge):") {
 		t.Fatalf("rc=%d calls=%s stdout=%q err=%q", r.Rc, stub.calls(), r.Stdout, r.Err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md")); !strings.Contains(string(b), "no task checks the flag") {
+	if b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md")); !strings.Contains(string(b), "no task checks the flag") {
 		t.Errorf("report %q is not the second answer", b)
 	}
 	// A first answer that already ends right is asked once.
@@ -450,7 +450,7 @@ func TestPlanCheckDerivesTheTerminalLine(t *testing.T) {
 			bad := pjJSON(pcAnswer(c.body, dgpvGood), "")
 			stub := pcSeq(t, bad, bad)
 			r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
-			b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
+			b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md"))
 			if r.Rc != 0 || stub.calls() != "2" || !strings.HasSuffix(strings.TrimSpace(string(b)), c.last) || !strings.Contains(r.Stdout, c.last+" ") {
 				t.Fatalf("rc=%d calls=%s report=%q stdout=%q", r.Rc, stub.calls(), b, r.Stdout)
 			}
@@ -473,7 +473,7 @@ func TestPlanCheckAdvisoryIsNotAFinding(t *testing.T) {
 			args, wt, _ := pcFixture(t)
 			ans := pjJSON(pcAnswer(c.body, dgpvGood), "")
 			r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), pcSeq(t, ans, ans)))
-			b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
+			b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md"))
 			if r.Rc != 0 || !strings.HasSuffix(strings.TrimSpace(string(b)), c.last) {
 				t.Fatalf("rc=%d report=%q stdout=%q", r.Rc, b, r.Stdout)
 			}
@@ -489,7 +489,7 @@ func TestPlanCheckUnusableAnswersAreNotRun(t *testing.T) {
 	bad := pjJSON(pcAnswer("just thoughts\n", dgpvGood), "")
 	stub := pcSeq(t, bad, bad)
 	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
-	b, _ := os.ReadFile(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"))
+	b, _ := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "plan-check.md"))
 	if r.Rc != 0 || stub.calls() != "2" || !strings.Contains(r.Stdout, ": PLAN-CHECK-NOT-RUN · ") ||
 		!strings.HasSuffix(string(b), "could not be used\nPLAN-CHECK-NOT-RUN\n") {
 		t.Fatalf("rc=%d calls=%s stdout=%q report=%q", r.Rc, stub.calls(), r.Stdout, b)

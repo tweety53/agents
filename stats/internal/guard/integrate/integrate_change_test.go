@@ -63,7 +63,7 @@ fixture_build() {
     g init -q --bare -b main "$WORK/$r-origin.git"
     g init -q -b main "$WORK/$r"
     printf 'base\n' >"$WORK/$r/base.txt"
-    printf '.superpowers/\nspectre/changes/\n' >"$WORK/$r/.gitignore"
+    printf '.flow/sdd/\n.flow/changes/\n.superpowers/\nspectre/changes/\n' >"$WORK/$r/.gitignore"
     if [ "$r" = a ]; then
       mkdir -p "$WORK/a/.flow" "$WORK/a/spectre/changes"
       printf '# project\n\n## default landing route\n\nmerge and push\n' >"$WORK/a/.flow/project.md"

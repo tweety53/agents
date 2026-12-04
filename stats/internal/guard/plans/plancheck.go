@@ -168,7 +168,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if report == "" {
 		report = pcNotRunText
 	}
-	if err := write(filepath.Join(wt, ".superpowers", "sdd", "plan-check.md"), []byte(report)); err != nil {
+	if err := write(filepath.Join(core.SDDDir(wt), "plan-check.md"), []byte(report)); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
 		core.Reason(env, "cannot-write-result")
 		return 2

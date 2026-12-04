@@ -211,7 +211,7 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 		args = append(args, "-request", request)
 	}
 	args = append(args, "-key", key, "-session-token", caller.For(session, strOf(payload["agent_id"])), "-policy-role", roleID)
-	if pick := dtReadPick(filepath.Join(main+"-worktrees", run.change, ".superpowers", "sdd", "pair-judge", key+".pick")); pick != "" {
+	if pick := dtReadPick(core.SDDReadPath(filepath.Join(main+"-worktrees", run.change), "pair-judge", key+".pick")); pick != "" {
 		args = append(args, "-pair-pick", pick)
 	}
 	return args

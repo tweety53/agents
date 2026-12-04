@@ -1,6 +1,6 @@
 ---
 name: flow-interactive
-description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the panel the decider picks (primary plus at most one reviewer, or none), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no spectre artifacts. Use for /flow-interactive.
+description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the panel the decider picks (primary plus at most one reviewer, or none), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no change artifacts. Use for /flow-interactive.
 allowed-tools: Bash(flow:*)
 license: MIT
 ---
@@ -8,7 +8,7 @@ license: MIT
 One `/flow-interactive` invocation is one **session**: one store change, one Jira issue, one session
 worktree, and **requests** (`flow record request`), each shipped to base from its own worktree with
 stage marks carrying `-request <n>`. Main session is the **coordinator**; code requests are executed
-by fresh `operator-asked` subagents (up to 3 at once) and reviewed before landing. No spectre
+by fresh `operator-asked` subagents (up to 3 at once) and reviewed before landing. No change
 artifacts.
 
 Load `skills/flow-contracts/core.md` first. No flags: argument is empty, a first request, a Jira
@@ -36,7 +36,7 @@ git -C <project>-worktrees/<name> push -u origin <name>
 ```
 
 Route must be `merge and push` and `handoff` must not be `required` (else stop naming the section).
-Run `## worktree setup` once, `mkdir -p <changeRoot>` (`<project>-worktrees/<name>/.superpowers/sdd/<name>/`),
+Run `## worktree setup` once, `mkdir -p <changeRoot>` (`<project>-worktrees/<name>/.flow/sdd/<name>/`),
 and read `## lint`, `## test`, `## visual verification`, `## run` once.
 
 ## One request
@@ -82,10 +82,10 @@ git -C <project> fetch origin
 git -C <project> worktree add <project>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>
 ```
 
-Executor runs `## worktree setup`, `flow-guard prepare-workspace <wt-n>`, the project's `create` row (**Workspace isolation**, `skills/flow-contracts/core.md`), and `mkdir -p <wt-n>/.superpowers/sdd/<name>/`. In-flight count is
+Executor runs `## worktree setup`, `flow-guard prepare-workspace <wt-n>`, the project's `create` row (**Workspace isolation**, `skills/flow-contracts/core.md`), and `mkdir -p <wt-n>/.flow/sdd/<name>/`. In-flight count is
 `git worktree list` entries on `refs/heads/<name>-r*`; dispatch in background while <3 and paths do
 not overlap an in-flight brief, else queue in number order. Write brief to
-`<abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md`, pick pair via
+`<abs-worktree>/.flow/sdd/pair-judge/operator-<k>.md`, pick pair via
 `flow-guard pair-judge operator-asked <file>`, and dispatch:
 
 ```text
@@ -134,8 +134,8 @@ or skips, no `mutation`, and the executor fixes. `<round>` = `flow record next-r
 `<merge-base>` = `git -C <wt-n> merge-base HEAD origin/<base>`:
 
 ```bash
-d=<wt-n>/.superpowers/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; { echo "# worktree: <wt-n> — merge base <merge-base>"; git -C <wt-n> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >"$d/final-review.diff" || echo "DIFF-FAILED: <wt-n>"
-flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.superpowers/sdd/pair-judge/operator-<k>.md <wt-n>/.superpowers/sdd/final-review.diff
+d=<wt-n>/.flow/sdd; mkdir -p "$d"; rm -f "$d/late-fix.diff"; { echo "# worktree: <wt-n> — merge base <merge-base>"; git -C <wt-n> -c core.quotePath=false diff --irreversible-delete <merge-base> -- . <excludes>; } >"$d/final-review.diff" || echo "DIFF-FAILED: <wt-n>"
+flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.flow/sdd/pair-judge/operator-<k>.md <wt-n>/.flow/sdd/final-review.diff
 flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'
 ```
 

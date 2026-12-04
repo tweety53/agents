@@ -25,7 +25,7 @@ func (c *ic) prArg(i int) (string, bool) {
 // ghPRCreate is `(cd <w> && gh pr create --fill …) 2>&1 | tail -1`: its
 // last line, and whether the pipeline (pipefail) succeeded.
 func (c *ic) ghPRCreate(w string) (string, bool) {
-	cmd := c.cmd(w, "gh", "pr", "create", "--fill", "--base", c.base, "--head", "spectre/"+c.name)
+	cmd := c.cmd(w, "gh", "pr", "create", "--fill", "--base", c.base, "--head", c.branchOf(w))
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
 	err := cmd.Run()
@@ -39,18 +39,19 @@ func (c *ic) ghPRCreate(w string) (string, bool) {
 // ghPRView is the URL of spectre/<name>'s open PR as gh in w reports it,
 // and whether gh found one.
 func (c *ic) ghPRView(w string) (string, bool) {
-	out, err := c.cmd(w, "gh", "pr", "view", "spectre/"+c.name, "--json", "url", "-q", ".url").Output()
+	out, err := c.cmd(w, "gh", "pr", "view", c.branchOf(w), "--json", "url", "-q", ".url").Output()
 	return strings.TrimSpace(string(out)), err == nil
 }
 
 // recordLandBase stores the pre-push merge base for the post-land self-review range.
 // A re-land keeps the first base: by then HEAD is its own merge base.
 func (c *ic) recordLandBase(w string) {
-	if v, _ := c.git("-C", w, "config", "--get", "branch.spectre/"+c.name+".flowLandBase"); v != "" {
+	b := c.branchOf(w)
+	if v, _ := c.git("-C", w, "config", "--get", "branch."+b+".flowLandBase"); v != "" {
 		return
 	}
 	if mb, ok := c.git("-C", w, "merge-base", "HEAD", "origin/"+c.base); ok && mb != "" {
-		c.gitPass("-C", w, "config", "branch.spectre/"+c.name+".flowLandBase", mb)
+		c.gitPass("-C", w, "config", "branch."+b+".flowLandBase", mb)
 	}
 }
 
@@ -161,7 +162,7 @@ func (c *ic) landMerge(o int, w string, pushed []string) (string, error) {
 	if err := c.mergeAndPush(o, w, pushed); err != nil {
 		return "", err
 	}
-	c.say("PUSHED: " + w + " — spectre/" + c.name + " onto origin/" + c.base)
+	c.say("PUSHED: " + w + " — " + c.branchOf(w) + " onto origin/" + c.base)
 	return "", nil
 }
 
@@ -178,7 +179,7 @@ func (c *ic) landManual(o int, w string, _ []string) (string, error) {
 	if err := c.pushOnly(o, w); err != nil {
 		return "", err
 	}
-	c.say("PUSHED: " + w + " — spectre/" + c.name + "; the rest is the operator's")
+	c.say("PUSHED: " + w + " — " + c.branchOf(w) + "; the rest is the operator's")
 	return "", nil
 }
 

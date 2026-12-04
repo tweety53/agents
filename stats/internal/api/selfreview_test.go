@@ -65,8 +65,8 @@ func TestSelfReviewBundleHandlerServesAssembledBundle(t *testing.T) {
 
 	for _, want := range []string{
 		"# Self-review context bundle for kan-1",
-		"## .superpowers/sdd/ledgers/kan-1.md",
-		"## spectre/changes/kan-1/design.md",
+		"## .flow/sdd/ledgers/kan-1.md",
+		"## .flow/changes/kan-1/design.md",
 		"# kan-1 design",
 		"## git log --stat",
 		"feat(app): the change's work",
@@ -90,10 +90,10 @@ func TestSelfReviewBundleHandlerUnknownChange(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET bundle = %d (%s), want 200", code, body)
 	}
-	if !strings.Contains(body, "skipped: .superpowers/sdd/ledgers/never-heard.md (absent)") {
+	if !strings.Contains(body, "skipped: .flow/sdd/ledgers/never-heard.md (absent)") {
 		t.Errorf("unknown change's ledger not reported skipped:\n%s", body)
 	}
-	if !strings.Contains(body, "skipped: .superpowers/sdd/reviews/never-heard-panel.md (absent)") {
+	if !strings.Contains(body, "skipped: .flow/sdd/reviews/never-heard-panel.md (absent)") {
 		t.Errorf("unknown change's panel not reported skipped:\n%s", body)
 	}
 }
@@ -230,7 +230,7 @@ func TestSelfReviewBundleServesSummary(t *testing.T) {
 	body := string(raw)
 
 	summaryAt := strings.Index(body, "## change summary")
-	ledgerAt := strings.Index(body, "## .superpowers/sdd/ledgers/kan-1.md")
+	ledgerAt := strings.Index(body, "## .flow/sdd/ledgers/kan-1.md")
 	if summaryAt == -1 {
 		t.Fatalf("served bundle carries no change summary section:\n%s", body)
 	}

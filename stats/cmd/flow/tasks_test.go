@@ -126,7 +126,7 @@ func TestPlanPathAcceptsValidName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planPath: %v", err)
 	}
-	want := filepath.Join(dir, "spectre", "changes", "valid-name-123", "tasks.md")
+	want := filepath.Join(dir, ".flow", "changes", "valid-name-123", "tasks.md")
 	if got != want {
 		t.Errorf("planPath = %q, want %q", got, want)
 	}

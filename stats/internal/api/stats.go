@@ -919,8 +919,10 @@ func readPlan(r store.LiveStateRow, name string, saved savedFile, untick func(n 
 // worktrees are gone. saved is nil where no saved copy may be read.
 func readPlanFile(r store.LiveStateRow, name string, saved savedFile) ([]byte, bool) {
 	for _, root := range r.RepoRoots {
-		if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, "spectre", "changes"), name), "tasks.md")); err == nil {
-			return b, true
+		for _, changesDir := range []string{filepath.Join(root, ".flow", "changes"), filepath.Join(root, "spectre", "changes")} {
+			if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(changesDir, name), "tasks.md")); err == nil {
+				return b, true
+			}
 		}
 	}
 	if saved == nil {
