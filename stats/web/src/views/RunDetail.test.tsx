@@ -17,7 +17,7 @@ import {
   type StageRunDTO,
   type StatsResponse,
 } from "../api";
-import { RunDetail, residualCosts, unrecordedRole, closeOpen, policyEffort, versionResolver, headlessRoles, mergeUnrecorded } from "./RunDetail";
+import { RunDetail, residualCosts, unrecordedRole, closeOpen, policyEffort, versionResolver, headlessRoles, mergeUnrecorded, plannerLine } from "./RunDetail";
 
 const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock, runRecordMock, findChangesMock, decisionsMock, fetchRolesMock } = vi.hoisted(() => ({
   fetchRolesMock: vi.fn((): Promise<unknown[]> => Promise.reject(new Error("no roles"))),
@@ -885,8 +885,8 @@ describe("the reworked run view (kan-1048)", () => {
       "planning ✓ → implementation ✓ → review → verification → landing → self-review ● → cleanup",
     );
     expect(within(main).getByTestId("main-summary")).toHaveTextContent(/^tasks 1\/3$/);
-    // The lines add up to the header: the priced dispatch, then the main session's own share.
-    expect(within(main).getAllByTestId("phase-role").map((r) => r.textContent)).toEqual(["implementer ×1opus ×1 ($1.00)$1.00", "main session$5.00"]);
+    // The lines add up to the header: planning's main-session share, the priced dispatch, then the rest of the main session's.
+    expect(within(main).getAllByTestId("phase-role").map((r) => r.textContent)).toEqual(["planner ×2main session ×2$3.00", "implementer ×1opus ×1 ($1.00)$1.00", "main session$2.00"]);
     expect(screen.getByRole("region", { name: "Tasks" })).toHaveTextContent("● 2. Board card");
     const srTasks = screen.getByRole("region", { name: "Self-review tasks" });
     expect(srTasks).toHaveTextContent("Self-review tasks1/2");
@@ -1059,7 +1059,7 @@ describe("the reworked run view (kan-1048)", () => {
       expect(r.some((x) => x?.startsWith("operator-asked"))).toBe(true);
       return r;
     });
-    expect(rows).toEqual(["operator-asked ×1main session ×1 (inline)in main session", "main session$1.00"]);
+    expect(rows).toEqual(["planner ×1main session ×1$1.00", "operator-asked ×1main session ×1 (inline)in main session"]);
   });
 
   it("run detail counts a row naming only its model's alias under the version the change's dispatches name", async () => {
@@ -1190,7 +1190,7 @@ describe("the reworked run view (kan-1048)", () => {
     );
     render(<RunDetail project={PROJECT} change={CHANGE} />);
     const main = await screen.findByRole("region", { name: "Main" });
-    await waitFor(() => expect(within(main).getByTestId("phase-group")).toHaveTextContent("Fix loop"));
+    await waitFor(() => expect(within(main).getAllByTestId("phase-group").map((g) => g.textContent)).toContain("Fix loop"));
     expect(within(main).getAllByTestId("phase-role").some((r) => /^pipeline-fix ×1opus ×1\$0\.25$/.test(r.textContent ?? ""))).toBe(true);
   });
 
@@ -1658,6 +1658,29 @@ describe("interactive run view", () => {
     for (const td of stages) expect(td.querySelector(".lb-expander")).toBeNull();
   });
 
+});
+
+describe("plannerLine", () => {
+  const plan: StageRunDTO = {
+    stageRunId: 1,
+    harness: "claude-code",
+    command: "/flow",
+    stage: "flow.plan",
+    attempt: 1,
+    startedAt: "2026-01-01T00:00:00Z",
+    endedAt: "2026-01-01T00:10:00Z",
+    metrics: { cost_usd: 4, effort: "medium", models: { "claude-opus-5-5": { tokens: { main: { output: 1 } } } }, dispatches: { explorer: { cost_usd: 1.5 } } },
+  };
+
+  it("is flow.plan's main-session share, on the main thread's model and effort", () => {
+    expect(plannerLine([plan], [])).toEqual({ count: 1, models: "opus 5.5 · medium ×1", cost: 2.5, running: false });
+  });
+
+  it("is absent for another command, another stage, or a recorded planner dispatch", () => {
+    expect(plannerLine([{ ...plan, command: "/flow-interactive" }], [])).toBeNull();
+    expect(plannerLine([{ ...plan, stage: "flow.implement" }], [])).toBeNull();
+    expect(plannerLine([plan], [{ role: "planner" } as Parameters<typeof plannerLine>[1][number]])).toBeNull();
+  });
 });
 
 describe("residualCosts", () => {

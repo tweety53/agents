@@ -398,6 +398,30 @@ export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<str
   return { unattributed: keep(unattributed), unrecorded, main: header === null ? null : keep(header - buckets) };
 }
 
+/**
+ * `/flow` plans in the main session and records no dispatch for it, so the
+ * planner line is derived: each flow.plan run's main-session share, with the
+ * main thread's model and effort. Null with no such run, or when a planner
+ * dispatch is recorded (a change planned by a subagent).
+ */
+export function plannerLine(runs: StageRunDTO[], steps: Step[]): { count: number; models: string; cost: number | null; running: boolean } | null {
+  const plans = runs.filter((r) => r.command === "/flow" && canonicalStage(r.stage) === "flow.plan");
+  if (plans.length === 0 || steps.some((d) => (d.policyRole ?? d.role) === "planner")) return null;
+  const pairs = new Map<string, number>();
+  for (const r of plans) {
+    const effort = readEffort(r.metrics);
+    const model = readMainModels(r.metrics)?.map(formatModel).join(", ");
+    const pair = model ? `${model}${effort ? ` · ${effort}` : ""}` : "main session";
+    pairs.set(pair, (pairs.get(pair) ?? 0) + 1);
+  }
+  return {
+    count: plans.length,
+    models: [...pairs].map(([p, n]) => `${p} ×${n}`).join(", "),
+    cost: measuredSum(plans.map((r) => residualCosts([r], steps, dispatchCosts([r])).main)),
+    running: plans.some((r) => !r.endedAt),
+  };
+}
+
 /** Self-review's one-line summary: its plan's done/total, its findings, and its highest fix round when one ran. */
 function selfReviewSummary(tasks: PlanTask[] | undefined, findings: number, steps: Step[]): string {
   const round = fixRound(steps);
@@ -471,9 +495,36 @@ function WorkPanel({
   const costs = dispatchCosts(runs);
   const residual = residualCosts(runs, steps, costs, policy);
   const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, bySlot, versionResolver(steps, runs)), residual.unrecorded);
-  const rest = { ...residual, unrecorded };
+  const planner = plannerLine(runs, steps);
+  // The planner's share leaves the "main session" line, so the lines still add up to the header.
+  const left = residual.main === null ? null : residual.main - (planner?.cost ?? 0);
+  const rest = { ...residual, unrecorded, main: left !== null && Math.abs(left) >= 0.005 ? left : null };
   const groups = useContext(RoleGroupsContext);
   const rowItems: { role: string; node: ReactNode }[] = [
+    ...(planner
+      ? [
+          {
+            role: "planner",
+            node: (
+              <li key="derived-planner" data-testid="phase-role" title="Planning in the main session: its own turns during flow.plan">
+                <span className="lb-role">
+                  planner <span className="lb-muted">×{planner.count}</span>
+                </span>
+                <span className="lb-role-models">{planner.models}</span>
+                <span className="lb-num r">{planner.cost !== null ? formatUsd(planner.cost) : <span className="lb-muted">—</span>}</span>
+                <span className="lb-role-flags">
+                  {planner.running && (
+                    <span className="lb-status">
+                      <span className="lb-dot running" />
+                      running
+                    </span>
+                  )}
+                </span>
+              </li>
+            ),
+          },
+        ]
+      : []),
     ...roles.map((r) => ({
       role: r.group,
       node: (
@@ -590,7 +641,7 @@ function WorkPanel({
           </div>
           {status !== "idle" && (
             <ul className="lb-roles">
-              {roles.length === 0 && <li className="lb-muted">No dispatches yet.</li>}
+              {roles.length === 0 && !planner && <li className="lb-muted">No dispatches yet.</li>}
               {groupedRows(rowItems, groups)}
               {rest.main !== null && (
                 <li data-testid="phase-role" className="lb-muted" title="the main session's own turns: dispatching, reading reports, acting on them">
