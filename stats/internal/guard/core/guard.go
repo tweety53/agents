@@ -24,6 +24,9 @@ type Env struct {
 	Environ func() []string
 	// PairJudgeTimeout is pair-judge's model-call deadline; zero means 60 s.
 	PairJudgeTimeout time.Duration
+	// Sleep is run-verify-list's wait out to the store's inline window; nil
+	// is time.Sleep.
+	Sleep func(time.Duration)
 	// SlotGate turns HeavySlot on: flow-guard's main sets it, so a test's
 	// zero Env never waits on flowd. SlotPoll is the gate's re-ask interval,
 	// zero 2 s; SlotRenew a held slot's renewal interval, zero 20 s.

@@ -217,7 +217,7 @@ func TestRunVerifyListEndsEveryRun(t *testing.T) {
 	run := func() (int, string) {
 		os.Remove(log)
 		var o, e bytes.Buffer
-		rc := RunVerifyList(append([]string{wt, list}, rec...), core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
+		rc := RunVerifyList(append([]string{wt, list}, rec...), core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt, Sleep: rvlNoSleep}, &o, &e)
 		calls, _ := os.ReadFile(log)
 		return rc, string(calls)
 	}
@@ -517,9 +517,13 @@ func rvlRunRows(t *testing.T, dir, path string, extra []string, dispatches func(
 		return ""
 	}
 	var o, e bytes.Buffer
-	rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: dir, Dispatches: dispatches}, &o, &e)
+	rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: dir, Dispatches: dispatches, Sleep: rvlNoSleep}, &o, &e)
 	return rc, o.String() + e.String()
 }
+
+// rvlNoSleep skips the wait out to the store's inline window, which no stub
+// flow enforces; TestRunVerifyListPadsAFastCompletedRow runs the real one.
+func rvlNoSleep(time.Duration) {}
 
 // rvlGit runs git in dir with a fixed identity, failing the test on error.
 func rvlGit(t *testing.T, dir string, args ...string) string {
@@ -731,7 +735,7 @@ func TestRunVerifyListRefusesAnOffContractKey(t *testing.T) {
 	run := func(on, key string) (int, string, string) {
 		os.Remove(log)
 		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{on, "lint", "kan-1", key, "mf-k1", "opus", "low"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: on}, &o, &e)
+		rc := RunVerifyList([]string{on, "lint", "kan-1", key, "mf-k1", "opus", "low"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: on, Sleep: rvlNoSleep}, &o, &e)
 		calls, _ := os.ReadFile(log)
 		return rc, string(calls), e.String()
 	}
@@ -1584,9 +1588,11 @@ func TestRunVerifyListListContract(t *testing.T) {
 func TestRunVerifyListPadsOnlyARecordedRun(t *testing.T) {
 	t.Parallel()
 	repo := rvlFullRepo(t, "true\n")
-	start := time.Now()
-	if rc, out := rvlRunIn(t, repo, "", repo, "test"); rc != 0 || time.Since(start) >= 3*time.Second {
-		t.Errorf("exit %d after %v, want 0 well inside the 3.1 s pad:\n%s", rc, time.Since(start), out)
+	var out, errb bytes.Buffer
+	env := core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: repo,
+		Sleep: func(d time.Duration) { t.Errorf("a run recording nothing waited %v", d) }}
+	if rc := RunVerifyList([]string{repo, "test"}, env, &out, &errb); rc != 0 {
+		t.Errorf("exit %d, want 0:\n%s%s", rc, out.String(), errb.String())
 	}
 }
 

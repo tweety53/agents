@@ -134,6 +134,7 @@ type icCaseDef struct{ name, script string }
 
 // icRunCases runs each case on its own fixture, in parallel.
 func icRunCases(t *testing.T, cases []icCaseDef) {
+	t.Parallel()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

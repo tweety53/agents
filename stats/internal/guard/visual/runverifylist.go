@@ -844,7 +844,11 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		// The store refuses a completed inline row closing sooner than its
 		// inline window as an unmeasured begin-and-end pair.
 		if blockedMark != "" {
-			time.Sleep(3100*time.Millisecond - time.Since(beganAt))
+			sleep := env.Sleep
+			if sleep == nil {
+				sleep = time.Sleep
+			}
+			sleep(3100*time.Millisecond - time.Since(beganAt))
 		}
 		record("end", "-outcome", "completed")
 	}
