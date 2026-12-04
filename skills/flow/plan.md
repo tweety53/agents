@@ -85,12 +85,10 @@ flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.
 - **`PLAN-CHECK-NOT-RUN`** — say so on `**Plan check:**`, never as clean.
 
 If `tasks.md` or `plan.md` changed after the check (including confidence auto-raising), re-run
-`plan-check`. A re-check that carries a `[blocker]` or `[finding]`, or a gap with `closes with: plan`,
-gets another triage in this session and another re-check, up to **2 triage rounds** in all; advisories
-and low confidence alone start no further round. Record the decision from the last check, and report
-its score and findings on `**Confidence:**` and `**Plan check:**` (what the second round leaves is
-reported, not triaged). An operator's plan change updates `plan.md`/`tasks.md` in this session, runs
-one re-check, and hands off again.
+`plan-check` once — at most **1 triage round** in all. Record the decision from the last check, and
+report its score and findings on `**Confidence:**` and `**Plan check:**` (anything the re-check
+leaves is reported, not triaged again). An operator's plan change updates `plan.md`/`tasks.md` in
+this session, runs one re-check, and hands off again.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
