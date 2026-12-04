@@ -111,9 +111,8 @@ type ic struct {
 // commit   the reshape per worktree (`git reset --soft <reshape base>`,
 //
 //	the Task-Id trailers it folds carried into the implementation
-//	commit), the ledger render, commitTwo per
-//	worktree in the set's order, then the push of each reshaped
-//	branch. A
+//	commit), commitTwo per worktree in the set's order, then the push of
+//	each reshaped branch. A
 //	worktree with nothing on the implementation side takes no
 //	subject; the canonical one whose only implementation path is a
 //	link.md takes `chore(spectre): merge order`; any other without

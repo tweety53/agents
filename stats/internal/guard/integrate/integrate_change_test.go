@@ -105,7 +105,8 @@ to_land() {
 
 // icFlowStub is the fixture's fake flow CLI; it finds its fixture from its
 // own path, so one body serves every case and WriteExec links each copy to
-// one assessed inode.
+// one assessed inode. A verb it does not list is logged to unknown-verbs.log,
+// which icRun fails on: a caller may swallow the exit status.
 const icFlowStub = `#!/usr/bin/env bash
 W="${0%/bin/*}"
 case "$1 $2" in
@@ -123,8 +124,9 @@ case "$1 $2" in
   "record dispatches") cat "$W/dispatches.json" 2>/dev/null || echo '[{"key":"task-1-implementer","outcome":"completed"},{"key":"self-review-demo-pass","outcome":"completed"},{"key":"verify","role":"verifier","outcome":"completed","startedAt":"2026-01-02T00:00:00Z"}]' ;;
   "record decisions") echo '[]' ;;
   "record passes") echo '[{"id":1,"round":0,"note":"roster: full"}]' ;;
+  "state add-worktree"|"change file") : ;;
   "change save") echo "$*" >>"$W/saves.log"; [ -f "$W/fail-save" ] && { echo "missing: tasks.md"; exit 1; }; : ;;
-  *) : ;;
+  *) echo "$*" >>"$W/unknown-verbs.log"; exit 2 ;;
 esac
 `
 
@@ -190,6 +192,17 @@ func icRun(t *testing.T, script string) {
 	}
 	if err := cmd.Wait(); err != nil && !t.Failed() {
 		t.Errorf("the case's session failed: %v\n%s", err, stderr.String())
+	}
+	logs, err := filepath.Glob(tmp + "/work.*/unknown-verbs.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, log := range logs {
+		calls, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("the flow stub was called with verbs it does not list:\n%s", calls)
 	}
 }
 

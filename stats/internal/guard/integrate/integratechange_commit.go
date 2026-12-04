@@ -42,11 +42,6 @@ func (c *ic) commit() error {
 				return c.stopAs("reshape-failed", "reshape", "git reset --soft "+rb+" failed in "+c.wt[o]+" — report its output")
 			}
 		}
-		render := c.cmd("/", "flow", "record", "render", "-C", c.main, "-change", c.name, "-kind", "ledger", "-repo", c.canon)
-		render.Stdout = c.stdout
-		if render.Run() != nil {
-			c.say("LEDGER-RENDER-FAILED: a destination was refused or could not be written — report it")
-		}
 		for _, o := range c.order {
 			f := c.reshapeFile(c.wt[o])
 			if !core.IsFile(f) {
