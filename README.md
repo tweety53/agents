@@ -9,15 +9,13 @@ from a project checkout.
 ## Quick start
 
 ```bash
-./setup.sh global                                          # install for Claude Code (~/.claude) + Antigravity CLI (~/.gemini/config)
-go install github.com/tweety53/spectre/cmd/spectre@latest  # needed by /flow only
-make -C stats restart                                      # PostgreSQL, flowd and the flow CLI (~/.local/bin)
+./setup.sh global        # install for Claude Code (~/.claude) + Antigravity CLI (~/.gemini/config)
+make -C stats restart    # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 ```
 
-1. In Claude Code: `/plugin install prime-radiant-inc/superpowers`.
-2. Register Claude Code hooks: paste the snippets the installer prints into `~/.claude/settings.json`,
+1. Register Claude Code hooks: paste the snippets the installer prints into `~/.claude/settings.json`,
    or run `./setup.sh global --register-hooks` to merge them in.
-3. In any project: `/flow <name>`.
+2. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
 `stats/README.md` covers the launchd agent and Jira credentials.
@@ -208,13 +206,13 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
 
 | State | What happens | Your gate |
 |-------|--------------|-----------|
-| `STARTED` | Brainstorm, you answer every ambiguity and approve the design, then spectre artifacts and `tasks.md` | `/clear`, then `/flow <name>` |
+| `STARTED` | Plan in one warm session (inline Q&A), write `plan.md` and `tasks.md`, then run tool-less `plan-check` | `/clear`, then `/flow <name>` |
 | `IN_PROGRESS` | Implement in a worktree (TDD per task), review panel, lint and tests, staged diff | Only when a question is open: otherwise the same run lands it. Describe a fix and `/flow` re-runs without moving the state; a bare `/flow` lands it |
 | `FINISHED` | Cleanup: verify the merge, save to flowd, remove worktrees and branches, issue to Done | none |
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
-- **A plan check** (`flow-guard plan-check`) reads the plan cold and decides the implementer groups,
+- **A plan check** (`flow-guard plan-check`) reviews a compact plan summary (tool-less) and decides the implementer groups,
   review panel and visual verification — each dispatch's model is picked right before it runs; nothing in a
   project configures them.
 
