@@ -8,7 +8,7 @@ Design notes live in the source: each package's doc comment states the requireme
 
 ## Prerequisites
 
-- Go 1.26.5 (`go version` to confirm).
+- Go 1.26.11 (`go version` to confirm).
 - Docker, for the dedicated PostgreSQL stack in `docker-compose.yml`.
 
 ## The PostgreSQL stack
