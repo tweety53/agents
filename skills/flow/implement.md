@@ -24,9 +24,9 @@ Before the first task whose `**Files:**` only add e2e specs/captures/baselines, 
 
 Dispatch one fresh implementer per group in `decision.json`'s `groups` order (background, `description: Task 3/22 (…)` or `Tasks 3+4/22 (…)`), using `core.md`'s **Dispatch envelope**:
 - `Role: implementer`, `Key: task-<ids>`, baseline pointer
-- Tell it to read `<skill-dir>/worker-brief.md` first (and after compaction), work in `<abs-worktree>`, implement `<group's task ids> of <total>` from `plan.md`/`tasks.md`, and write its report to `<abs-worktree>/.flow/sdd/task-report-<k>.md`.
+- Tell it to read `<skill-dir>/worker-brief.md` first (and after compaction), work in `<abs-worktree>`, implement `<group's task ids> of <total>` from `plan.md`/`tasks.md`, tick change `<name>` in `<canonical-wt>`, and write its report to `<abs-worktree>/.flow/sdd/task-report-<k>.md`.
 
-When a group finishes, check each task's `Task-Id:` commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`) and tick it (`flow tasks tick -C <canonical-wt> <name> <id>`). Missing commit → fresh `Role: fixer` (`Key: recommit-<n>-<k>`) to re-commit, nothing ticked, re-check. Failed tick stops.
+When a group finishes, check each task's `Task-Id:` commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`). Missing commit → untick that task if ticked, then fresh `Role: fixer` (`Key: recommit-<n>-<k>`) to re-commit, re-check. Then run `grep -n '^- \[ \]' <changeRoot>/tasks.md` and tick each of the group's tasks it still prints whose commit checked out (`flow tasks tick -C <canonical-wt> <name> <id>`); failed tick stops. Report a task ticked only once the grep no longer prints it.
 
 Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `plan.md`/`tasks.md` in one pass. On `BLOCKED`: take a recommended option under **Auto-resolution**, else pause and report.
 

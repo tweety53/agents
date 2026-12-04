@@ -14,6 +14,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 - **TARGETED TESTS:** Run only the task's `**Tests:**` via the build tool's selector (RED, GREEN, and after source edits).
 - **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with its declared subject and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
   `git -C <wt> add -- <files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <files>`
+- **TICK:** Right after each task's commit, run `flow tasks tick -C <canonical-wt> <name> <id>`; never edit checkboxes by hand, and never tick an uncommitted task.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
 - **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit), `report: <abs path>`, and any open `question:`.
