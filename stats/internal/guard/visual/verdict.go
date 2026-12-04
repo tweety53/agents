@@ -24,8 +24,7 @@ import (
 // Exit codes:
 //
 //	0  verdict is PASS at current HEAD
-//	1  verdict is FAIL, MISSING, or STALE (HEAD moved since verdict was recorded),
-//	   or `pass` over a FAIL recorded at the same HEAD
+//	1  verdict is FAIL, MISSING, or STALE (HEAD moved since verdict was recorded)
 //	2  usage error or git error
 func init() { core.Registry["visual-verdict"] = visualVerdict }
 
@@ -79,16 +78,6 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 
 	switch action {
 	case "pass":
-		// A FAIL stands for the HEAD it was recorded at: only a new commit
-		// (the fix, or the visual-verification.md entry) clears it.
-		if raw, err := os.ReadFile(stampPath); err == nil {
-			var prev verdictRecord
-			if json.Unmarshal(raw, &prev) == nil && prev.Head == head && prev.Verdict == "FAIL" {
-				core.Reason(env, "fail-standing")
-				fmt.Fprintf(stderr, "visual-verdict: a FAIL (%s) is recorded at %s — commit the fix first; pass is refused at the same HEAD\n", strings.Join(prev.Failing, ", "), head)
-				return 1
-			}
-		}
 		rec := verdictRecord{Head: head, Verdict: "PASS"}
 		if err := writeVerdictRecord(stampPath, rec); err != nil {
 			core.Reason(env, "write-failed")

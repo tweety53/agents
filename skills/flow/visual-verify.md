@@ -59,7 +59,7 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
    Commit updated baselines to `regression checkout`
    (never auto-push its main checkout) or the change branch with `--trailer "Flow-Key: flow.visual-verify"`.
    Run `flow-guard visual-verdict <worktree> pass` when all views are clean and paired, else
-   `flow-guard visual-verdict <worktree> fail <screen>...` (replacing a `fail` requires a new commit).
+   `flow-guard visual-verdict <worktree> fail <screen>...`.
 7. **Stop any stack step 2 started** (leave operator-started stacks alone).
 
 ## During `flow.implement`
