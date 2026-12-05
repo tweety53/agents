@@ -45,7 +45,7 @@ Take recommended options unasked (**Auto-resolution**, `core.md`).
    - Multi-repo requests use that repo's worktree, land via that repo's merge-and-push route (not `flow interactive land`), and close with `flow record request end -C <that-wt> …`.
    - Executor setup: `## worktree setup`, `flow-guard prepare-workspace --create <wt-n>` (export vars), `mkdir -p <wt-n>/.flow/sdd/<name>/`.
    - **3a. Implement** (`flow.implement -request <n>`): rebase onto `origin/<base>`, failing test first, one local commit on `<name>-r<n>` (module scope, no trailer/Task-Id). Report `Red: <test> — <failure>` (or `none — <why>`).
-4. **Verify** (`flow.verify -request <n>`, `end` always takes `-outcome completed|failed`, must show in flowd before `ready:`): `flow-guard run-verify-list <wt-n> lint <change>`, scoped `## test` + smoke, and on `ui paths` diff `flow-guard run-verify-list <wt-n> visual <change>` (`skills/flow/visual-verify.md`). Fix failures and re-run; never land red. Return `ready: request-<n> <sha>` + `Red:` lines.
+4. **Verify** (`flow.verify -request <n>`, `end` always takes `-outcome completed|failed`, must show in flowd before `ready:`): `flow-guard run-verify-list <wt-n> lint <change>`, scoped `## test` + smoke, and on `ui paths` diff `flow-guard run-verify-list <wt-n> visual <change>` (`skills/flow/visual-verify.md`). Fix failures and re-run; never land red. Return `ready: request-<n> <sha>` + `Red:` lines (on a `ui paths` diff, also the checklist item lines).
    - **4b. Review** (coordinator, as `skills/flow/review-panel.md`, except `review-decide` picks `primary` + ≤1 slot or skips, no `mutation`, executor fixes):
      ```bash
      flow-guard review-diff <wt-n>/.flow/sdd/final-review.diff <wt-n>:<merge-base>
