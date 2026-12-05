@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tweety53/agents/stats/internal/harvest"
+	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
@@ -438,6 +439,79 @@ func TestBeginStageSupersedesOnlyItsOwnRequestsRuns(t *testing.T) {
 	again := begin(137, at.Add(2*time.Minute))
 	if len(again.SupersededRuns) != 1 || again.SupersededRuns[0].ID != first.ID {
 		t.Fatalf("request 137's second begin superseded %v, want only its own earlier run %d", again.SupersededRuns, first.ID)
+	}
+}
+
+// TestBeginStageSupersedesItsSessionsRunsOfEndedRequests pins that a begin
+// also closes its own session's open run of a request that has since ended,
+// at the request's end, through the same superseded report; a run with no
+// request, a run of a still-open request and another session's run stay
+// open, and a stage end landing after its request's end still records its
+// outcome.
+func TestBeginStageSupersedesItsSessionsRunsOfEndedRequests(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-supersede-ended-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	at := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
+	begin := func(token string, n *int, stage string, min int) store.StageRun {
+		t.Helper()
+		in := baseBeginInput(projectKey, "kan-1", "/flow-interactive", stage)
+		in.SessionToken = ptr(token)
+		in.RequestN = n
+		in.StartedAt = at.Add(time.Duration(min) * time.Minute)
+		run, err := st.BeginStage(ctx, in)
+		if err != nil {
+			t.Fatalf("BeginStage: %v", err)
+		}
+		return run
+	}
+	end := func(n, min int) {
+		t.Helper()
+		e := at.Add(time.Duration(min) * time.Minute)
+		if _, err := st.EndRequest(ctx, projectKey, "kan-1", records.RequestEnd{N: n, Outcome: "answered", EndedAt: &e}); err != nil {
+			t.Fatalf("EndRequest %d: %v", n, err)
+		}
+	}
+	for n := 1; n <= 4; n++ {
+		if _, err := st.BeginRequest(ctx, projectKey, "kan-1", records.RequestBegin{N: n, Title: "r"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noRequest := begin("cc-s-main", nil, "flow.review", 0)
+	ended := begin("cc-s-main", ptr(1), "flow.plan", 1)
+	open := begin("cc-s-main", ptr(2), "flow.plan", 2)
+	other := begin("cc-s-agent", ptr(1), "flow.implement", 3)
+	late := begin("cc-s-late", ptr(3), "flow.implement", 3)
+	end(1, 5)
+	end(3, 6)
+	if err := st.EndStage(ctx, late.ID, at.Add(7*time.Minute), "completed"); err != nil {
+		t.Fatalf("EndStage after its request ended: %v", err)
+	}
+	next := begin("cc-s-main", ptr(4), "flow.plan", 10)
+	if len(next.SupersededRuns) != 1 || next.SupersededRuns[0].ID != ended.ID {
+		t.Fatalf("superseded %v, want only run %d of ended request 1", next.SupersededRuns, ended.ID)
+	}
+	want := map[int64]string{
+		ended.ID:     "14:05 superseded",
+		noRequest.ID: "open",
+		open.ID:      "open",
+		other.ID:     "open",
+		late.ID:      "14:07 completed",
+	}
+	for id, w := range want {
+		r, err := st.GetStageRun(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := "open"
+		if r.EndedAt != nil {
+			got = r.EndedAt.UTC().Format("15:04") + " " + *r.Outcome
+		}
+		if got != w {
+			t.Errorf("run %d = %q, want %q", id, got, w)
+		}
 	}
 }
 

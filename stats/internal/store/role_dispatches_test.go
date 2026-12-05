@@ -97,8 +97,9 @@ func TestRoleDispatchesCountsHeadlessCalls(t *testing.T) {
 	}
 }
 
-// TestRoleDispatchesHidesABackfilledSpan: a row 0138, 0140 or 0141 backfilled has no
-// known span, so it reads with no end and never weighs on a role's median.
+// TestRoleDispatchesHidesABackfilledSpan: a row 0138, 0140 or 0141 backfilled
+// at zero length has no known span, so it reads with no end and never weighs
+// on a role's median; one 0142 gave its transcript's span reads its end.
 func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 	t.Parallel()
 	st, pool := newRecordStore(t)
@@ -116,6 +117,10 @@ func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 		UNION ALL
 		SELECT id, 3, 'panel-rerun', 'opus', 'low', 'a3', 'panel-3-primary', $1::timestamptz, $1::timestamptz, 'completed', 'panel-rerun', 'null'::jsonb,
 			'backfilled by 0141 from session transcripts: panel-3-primary'
+		FROM changes WHERE project_key = 'p' AND name = 'kan-1'
+		UNION ALL
+		SELECT id, 4, 'panel-rerun', 'opus', 'low', 'a4', 'panel-4-primary', $1::timestamptz - interval '3 minutes', $1::timestamptz, 'completed', 'panel-rerun', 'null'::jsonb,
+			'backfilled by 0141 from session transcripts: panel-4-primary'
 		FROM changes WHERE project_key = 'p' AND name = 'kan-1'`, at); err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +129,16 @@ func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 {
+	if len(rows) != 4 {
 		t.Fatalf("rows = %+v, want all backfilled rows", rows)
 	}
 	for _, r := range rows {
+		if r.Key == "panel-4-primary" {
+			if r.EndedAt == nil || !r.EndedAt.Equal(at) {
+				t.Errorf("%s row = %+v, want its end", r.Key, r)
+			}
+			continue
+		}
 		if r.EndedAt != nil || r.Outcome != "completed" {
 			t.Errorf("%s row = %+v, want no end", r.Key, r)
 		}

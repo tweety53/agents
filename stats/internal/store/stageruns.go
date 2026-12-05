@@ -289,7 +289,14 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // carrying no token closes nothing either. A run of the session's token is
 // closed only when it carries this begin's own /flow-interactive request, or
 // both carry none: two executors in flight on one change work different
-// requests, and one's begin is no proof the other's stage is over. The
+// requests, and one's begin is no proof the other's stage is over.
+// A run of the token whose request has already ended is closed too, whatever
+// this begin's request: the session has moved on to a new stage, so that
+// run's end mark was dropped, and the request's end is the latest instant
+// it can have run to. It ends at the earlier of the request's end and this
+// begin (never before its own start). A request's end itself closes nothing:
+// a stage's own end mark may still follow it. A run with no
+// request is not touched by that rule, and neither is one of an open request. The
 // change's auto-opened placeholder is closed whatever its request.
 //
 // ended_at is set to this run's own started_at, not now(): it is the
@@ -423,14 +430,20 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 	// explain. Rows are collected and closed before Commit, as pgx
 	// requires of a transaction that still holds an open rows handle.
 	rows, err := tx.Query(ctx, `
-		UPDATE stage_runs
-		SET ended_at = $2, outcome = 'superseded'
-		WHERE (session_token = $1 OR (auto_opened AND change_id = $4))
-		  AND request_n IS NOT DISTINCT FROM $5
-		  AND ended_at IS NULL
-		  AND id <> $3
-		  AND started_at <= $2
-		RETURNING id, command, stage, attempt
+		UPDATE stage_runs sr
+		SET ended_at = CASE WHEN sr.request_n IS NOT DISTINCT FROM $5 THEN $2
+		                    ELSE GREATEST(sr.started_at, LEAST($2, (
+		                      SELECT r.ended_at FROM requests r WHERE r.change_id = sr.change_id AND r.n = sr.request_n))) END,
+		    outcome = 'superseded'
+		WHERE (sr.session_token = $1 OR (sr.auto_opened AND sr.change_id = $4))
+		  AND (sr.request_n IS NOT DISTINCT FROM $5
+		       OR sr.session_token = $1 AND EXISTS (
+		            SELECT 1 FROM requests r
+		            WHERE r.change_id = sr.change_id AND r.n = sr.request_n AND r.ended_at IS NOT NULL))
+		  AND sr.ended_at IS NULL
+		  AND sr.id <> $3
+		  AND sr.started_at <= $2
+		RETURNING sr.id, sr.command, sr.stage, sr.attempt
 	`, in.SessionToken, run.StartedAt, run.ID, run.ChangeID, in.RequestN)
 	if err != nil {
 		return StageRun{}, err

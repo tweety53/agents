@@ -53,7 +53,8 @@ flow.self-review this way).
 
 -request tags a begin with the /flow-interactive request it works on: a
 positive integer, refused (exit 2) with any other -command. A begin closes
-its session's still-open runs of the same request only. On an end, -request
+its session's still-open runs of the same request, and its session's own
+still-open runs of any request that has already ended. On an end, -request
 closes that request's open run only.
 
 -jira-key records a /flow-plan session against its Jira key before the change
