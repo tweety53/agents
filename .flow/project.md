@@ -85,11 +85,12 @@ recommended
 
 `FLOW_RECORDS_ADDR` is not isolated on purpose: the record family (`flow record`, `flow stage`,
 `flow state`, `flow policy`, `flow self-review ...`, `flow change ...`, `flow interactive land`)
-writes to the persistent store, which must outlive the worktree and never be a removal target.
+resolves its store address from it, and that persistent store must outlive the worktree and never be
+a removal target.
 
 | Command | Runs |
 |---------|------|
 | `create` | `flow-guard workspace create <id>` |
 | `remove` | `flow-guard workspace remove <id>` |
 
-`FLOW_STATE_DIR` and `FLOW_TRANSCRIPTS_DIR` are not isolated (a directory is not a `Resource` word).
+`FLOW_STATE_DIR` and `FLOW_TRANSCRIPTS_DIR` are not isolated (the `Resource` column is closed to `database`, `bucket`, `cache index`, `port`, `url`).
