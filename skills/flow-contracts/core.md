@@ -20,6 +20,7 @@ Every `/flow*` command loads this first; where a skill disagrees, this file wins
 - **Worktrees**: live at `<project>-worktrees/<name>` on `flow/<name>`, resolved from the record's `worktrees` keys else `git worktree list --porcelain`; drop absent paths, never guess, empty set stops.
 - **Change dir**: `<worktree>/.flow/changes/<name>/` (never committed).
 - **Project config**: `<main-checkout>/.flow/project.md`, read via `flow-guard project-get <root> <key>`.
+- **Glossary** (optional `## glossary`): a worktree-relative path to the project's naming glossary (e.g. `CONTEXT.md`). It resolves in the `<project>` repo's worktree the agent works from (`/flow-interactive`: the request's `<wt-n>`; a request working only in another repo: the session worktree), multi-repo changes included. Absent key or file: skip silently. When it exists, every explorer, implementer, fixer, `/flow-interactive` executor (`operator-asked`) and `primary`-slot reviewer dispatch carries `GLOSSARY: <abs path> — read before naming or judging; use its terms`, and the planner reads it itself. No other dispatch carries it: only these roles find, choose or judge names.
 - **Workspace isolation**: before starting app stacks, run `flow-guard prepare-workspace --create <worktree>` and export the `KEY=value` lines it prints (no-op if undeclared; cleanup removes it automatically).
 - **Git & trailers** (`/flow`): parent pushes change commits; task commits carry `Task-Id: <n>`, non-task commits carry `Flow-Key: <key>`.
 

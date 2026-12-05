@@ -21,6 +21,7 @@ Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 ## 2. Plan
 
 1. **Enter Plan Mode** (`EnterPlanMode` on Claude Code; in harnesses without Plan Mode, explore read-only in this warm session) for exploration and drafting.
+   - **Glossary** (`core.md`): read it before exploring or drafting, and use its terms in `plan.md`/`tasks.md`; a term added or redefined gets a task that updates the glossary.
    - Fan out read-only `explorer` subagents via `core.md` **Dispatch envelope** (`Role: explorer`, `Key: explore-<n>`, pair from `flow-guard pair-judge explorer <file>` as `subagent_type: Explore`, `model: <model>`, `effort: <effort>`) when codebase exploration helps.
    - **Clarifications:** ask inline or via **AskUserQuestion** only when no option is honestly recommendable or a wrong pick is costly; otherwise take the recommended option and note it in the plan. Plans over ~15 tasks or 25 frames ask how to split (deferred slices filed as linked Stories `Split from <KEY>`).
    - Confirm approval and exit Plan Mode (`ExitPlanMode` on Claude Code; auto-taken under `## decisions: recommended`).
