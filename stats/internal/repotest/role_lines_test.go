@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
 var (
@@ -22,7 +20,6 @@ var (
 // role of the **Allowed pairs** table (skills/flow-contracts/model-policy.md),
 // so no dispatch template carries a role the policy does not know.
 func TestEveryRoleLineIsAPolicyRow(t *testing.T) {
-	smoke.Heavy(t)
 	root := repoRoot(t)
 	b, err := os.ReadFile(filepath.Join(root, "skills/flow-contracts/model-policy.md"))
 	if err != nil {

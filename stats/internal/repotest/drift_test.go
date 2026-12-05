@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
 // The drift checks: each pins one index or table against the files or code it names, so a file,
@@ -58,7 +56,6 @@ var slashCommand = regexp.MustCompile(`(?:^|[^A-Za-z0-9_./~-])/(flow(?:-[a-z]+)*
 // TestNoStaleSlashCommand: every `/flow…` command the instruction files name is a skill of
 // skills/ with a SKILL.md, so a retired command (`/flow-status`, `/flow-fast`) is never offered.
 func TestNoStaleSlashCommand(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	root := repoRoot(t)
 	seen := 0
@@ -84,7 +81,6 @@ func TestNoStaleSlashCommand(t *testing.T) {
 // `pair-judge <id>` call, or the id as a string literal in a guard — so a role nothing dispatches
 // is retired rather than left in the policy.
 func TestEveryPolicyRoleHasACaller(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	root := repoRoot(t)
 	policy, err := os.ReadFile(filepath.Join(root, "skills/flow-contracts/model-policy.md"))
@@ -125,7 +121,6 @@ var registryKey = regexp.MustCompile(`Registry\["([a-z0-9-]+)"\] = `)
 // `flow-guard <name>` call in a skill, rule, hook, mod, script or project file, or its name as a
 // string literal in another Go file — so a guard nothing calls is retired rather than kept.
 func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	root := repoRoot(t)
 	var text strings.Builder
