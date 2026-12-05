@@ -101,9 +101,6 @@ type chargeableTokens struct {
 	CacheCreation1h      *float64 `json:"cache_creation_1h"`
 	CacheCreationUnknown *float64 `json:"cache_creation_unknown"`
 	CacheRead            *float64 `json:"cache_read"`
-	// OutputUnmeasured is internal/harvest's Bucket.OutputUnmeasured: how
-	// many messages' output the bucket's Output leaves out, never a charge.
-	OutputUnmeasured *float64 `json:"output_unmeasured"`
 }
 
 // hasCharge reports whether t carries at least one of the chargeable
@@ -115,6 +112,17 @@ type chargeableTokens struct {
 func (t chargeableTokens) hasCharge() bool {
 	return t.Input != nil || t.Output != nil || t.CacheCreation5m != nil ||
 		t.CacheCreation1h != nil || t.CacheCreationUnknown != nil || t.CacheRead != nil
+}
+
+// zero reports whether every field t recorded is zero: t costs nothing at
+// any rate.
+func (t chargeableTokens) zero() bool {
+	for _, v := range []*float64{t.Input, t.Output, t.CacheCreation5m, t.CacheCreation1h, t.CacheCreationUnknown, t.CacheRead} {
+		if v != nil && *v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // cost computes t's price under rate, charging only the fields t
@@ -147,13 +155,6 @@ func (t chargeableTokens) hasCharge() bool {
 //     model with no fast rate is unpriceable, not silently priced at the
 //     standard rate.
 func (t chargeableTokens) cost(rate PricingRate, fast bool) (cost float64, ok bool) {
-	// A bucket whose Output leaves out messages no transcript line measured
-	// prices nothing: a cost from it reads as complete while under-pricing
-	// output (kan-920 self-review) -- the partial-sum failure the
-	// CacheCreationUnknown rule below refuses too.
-	if t.OutputUnmeasured != nil && *t.OutputUnmeasured > 0 {
-		return 0, false
-	}
 	if t.CacheCreationUnknown != nil {
 		if rate.CacheWrite1hPerMTok == nil || *rate.CacheWrite1hPerMTok != rate.CacheWrite5mPerMTok {
 			return 0, false
@@ -233,7 +234,6 @@ func combineMainAndSidechain(main, sidechain *chargeableTokens) chargeableTokens
 		CacheCreation1h:      sumOptional(m.CacheCreation1h, sc.CacheCreation1h),
 		CacheCreationUnknown: sumOptional(m.CacheCreationUnknown, sc.CacheCreationUnknown),
 		CacheRead:            sumOptional(m.CacheRead, sc.CacheRead),
-		OutputUnmeasured:     sumOptional(m.OutputUnmeasured, sc.OutputUnmeasured),
 	}
 }
 
@@ -445,12 +445,16 @@ func (s *Store) Price(ctx context.Context, stageRunID int64) error {
 	}
 
 	modelsPatch := make(map[string]any, len(candidates))
-	var missing, unmeasured []string
+	var missing []string
 	var total float64
 	priced := 0
 	for _, c := range candidates {
-		if c.tokens.OutputUnmeasured != nil && *c.tokens.OutputUnmeasured > 0 {
-			unmeasured = append(unmeasured, c.model)
+		if c.tokens.zero() {
+			// Nothing spent costs nothing at any rate, so a zero-only
+			// bucket (the harness's rateless "<synthetic>" model) never
+			// blocks the total.
+			priced++
+			continue
 		}
 		rate, cost, ok, err := priceCandidate(resolveRate, c.model, c.tokens, fast, &missing)
 		if err != nil {
@@ -584,21 +588,7 @@ func (s *Store) Price(ctx context.Context, stageRunID int64) error {
 		}
 	}
 
-	// A bucket refusing for output_unmeasured removes whatever cost an
-	// earlier pass priced before the first unmeasured subagent message
-	// landed: jsonb_deep_merge never deletes, so that figure would stay
-	// and read as complete while leaving out every later token (kan-920
-	// self-review F2).
-	for _, m := range unmeasured {
-		if _, err := s.pool.Exec(ctx, `
-			UPDATE stage_runs SET metrics = (metrics - 'cost_usd') #- ARRAY['models', $2, 'cost_usd']
-			WHERE id = $1
-		`, stageRunID, m); err != nil {
-			return fmt.Errorf("store: price stage run %d: clear unmeasured cost of %s: %w", stageRunID, m, err)
-		}
-	}
-
-	// Likewise a total an earlier pass wrote, before a bucket with no
+	// A total an earlier pass wrote, before a bucket with no
 	// rate joined the run, stays short of that bucket while reading as
 	// complete: drop it whenever this pass could not price every bucket.
 	if len(missing) > 0 {
@@ -651,11 +641,7 @@ func priceCandidate(resolveRate func(string) (PricingRate, error), model string,
 	}
 	cost, ok = tokens.cost(rate, fast)
 	if !ok {
-		if tokens.OutputUnmeasured != nil && *tokens.OutputUnmeasured > 0 {
-			model += " (output not measured)"
-		} else {
-			model += " (a component its rate cannot charge)"
-		}
+		model += " (a component its rate cannot charge)"
 		*missing = append(*missing, model)
 		return PricingRate{}, 0, false, nil
 	}

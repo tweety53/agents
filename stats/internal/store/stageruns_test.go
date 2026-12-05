@@ -1455,7 +1455,7 @@ func TestPriceNamesABucketItsRateCannotCharge(t *testing.T) {
 		t.Fatalf("BeginStage: %v", err)
 	}
 	if err := st.MergeMetrics(ctx, run.ID, json.RawMessage(`{
-		"models": {"claude-opus-5": {"tokens": {"main": {"input": 1000000, "cache_creation_unknown": 500000, "output_unmeasured": 0}}}}
+		"models": {"claude-opus-5": {"tokens": {"main": {"input": 1000000, "cache_creation_unknown": 500000}}}}
 	}`)); err != nil {
 		t.Fatalf("MergeMetrics: %v", err)
 	}
@@ -2823,10 +2823,10 @@ func TestStageCompletedFalseForOtherStage(t *testing.T) {
 	}
 }
 
-// TestPriceClearsCostOnceOutputUnmeasured pins kan-920 self-review F2: a run
-// priced before its first unmeasured subagent message keeps no cost_usd once
-// output_unmeasured lands -- the earlier figure would read as complete.
-func TestPriceClearsCostOnceOutputUnmeasured(t *testing.T) {
+// TestPricePricesStreamStartOutput: a bucket an older harvest stamped
+// output_unmeasured (a subagent's stream-start usage, or a reply the operator
+// cut off) is priced from the tokens it recorded.
+func TestPricePricesStreamStartOutput(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -2845,31 +2845,70 @@ func TestPriceClearsCostOnceOutputUnmeasured(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PutPricing: %v", err)
 	}
-	if err := st.MergeMetrics(ctx, run.ID, json.RawMessage(`{"models": {"claude-unmeasured-test": {"tokens": {"main": {"input": 1000000, "output": 1000}}}}}`)); err != nil {
-		t.Fatalf("MergeMetrics(measured): %v", err)
+	if err := st.MergeMetrics(ctx, run.ID, json.RawMessage(`{"models": {"claude-unmeasured-test": {"tokens": {
+		"main": {"input": 1000000, "output_unmeasured": 1},
+		"sidechain": {"output": 1000000, "output_unmeasured": 2}}}}}`)); err != nil {
+		t.Fatalf("MergeMetrics: %v", err)
 	}
 	if err := st.Price(ctx, run.ID); err != nil {
-		t.Fatalf("Price(measured): %v", err)
-	}
-	if err := st.MergeMetrics(ctx, run.ID, json.RawMessage(`{"models": {"claude-unmeasured-test": {"tokens": {"sidechain": {"output": 10, "output_unmeasured": 1}}}}}`)); err != nil {
-		t.Fatalf("MergeMetrics(unmeasured): %v", err)
-	}
-	if err := st.Price(ctx, run.ID); err == nil || !strings.Contains(err.Error(), "output not measured") {
-		t.Fatalf("Price(unmeasured) err = %v, want ErrPricingNotFound naming output not measured", err)
+		t.Fatalf("Price: %v", err)
 	}
 	got, err := st.GetStageRun(ctx, run.ID)
 	if err != nil {
 		t.Fatalf("GetStageRun: %v", err)
 	}
-	var bag map[string]any
+	var bag struct {
+		CostUSD *float64 `json:"cost_usd"`
+	}
 	if err := json.Unmarshal(got.Metrics, &bag); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if _, ok := bag["cost_usd"]; ok {
-		t.Errorf("top-level cost_usd still present: %s", got.Metrics)
+	if bag.CostUSD == nil || *bag.CostUSD != 18 {
+		t.Errorf("cost_usd = %v, want 18 (3 input + 15 output): %s", bag.CostUSD, got.Metrics)
 	}
-	if _, ok := bag["models"].(map[string]any)["claude-unmeasured-test"].(map[string]any)["cost_usd"]; ok {
-		t.Errorf("models bucket cost_usd still present: %s", got.Metrics)
+}
+
+// TestPriceIgnoresZeroOnlyBucket: a bucket recording only zeros (the
+// harness's "<synthetic>" model, which has no rate) costs nothing whatever
+// the rate, so it never blocks the run's total.
+func TestPriceIgnoresZeroOnlyBucket(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-price-zero-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	in := baseBeginInput(projectKey, "kan-1", "/flow", "SDD + TDD per task")
+	in.StartedAt = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	run, err := st.BeginStage(ctx, in)
+	if err != nil {
+		t.Fatalf("BeginStage: %v", err)
+	}
+	if err := st.PutPricing(ctx, store.PricingRate{
+		Model: "claude-zero-test", EffectiveFrom: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		InputPerMTok: 3, OutputPerMTok: 15, CacheWrite5mPerMTok: 3.75, CacheReadPerMTok: 0.3,
+	}); err != nil {
+		t.Fatalf("PutPricing: %v", err)
+	}
+	if err := st.MergeMetrics(ctx, run.ID, json.RawMessage(`{"models": {
+		"<synthetic>": {"tokens": {"main": {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}}},
+		"claude-zero-test": {"tokens": {"main": {"input": 1000000, "output": 0}}}}}`)); err != nil {
+		t.Fatalf("MergeMetrics: %v", err)
+	}
+	if err := st.Price(ctx, run.ID); err != nil {
+		t.Fatalf("Price: %v", err)
+	}
+	got, err := st.GetStageRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetStageRun: %v", err)
+	}
+	var bag struct {
+		CostUSD *float64 `json:"cost_usd"`
+	}
+	if err := json.Unmarshal(got.Metrics, &bag); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if bag.CostUSD == nil || *bag.CostUSD != 3 {
+		t.Errorf("cost_usd = %v, want 3: %s", bag.CostUSD, got.Metrics)
 	}
 }
 

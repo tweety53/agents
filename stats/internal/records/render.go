@@ -425,11 +425,10 @@ type tokenTotals struct {
 }
 
 type tokenBucket struct {
-	Input            int64 `json:"input"`
-	Output           int64 `json:"output"`
-	CacheCreation    int64 `json:"cache_creation"`
-	CacheRead        int64 `json:"cache_read"`
-	OutputUnmeasured int64 `json:"output_unmeasured"`
+	Input         int64 `json:"input"`
+	Output        int64 `json:"output"`
+	CacheCreation int64 `json:"cache_creation"`
+	CacheRead     int64 `json:"cache_read"`
 }
 
 // tokenLine renders a dispatch's token figures, or the words that say why
@@ -498,12 +497,7 @@ func tokenLine(raw json.RawMessage) string {
 	if m.Tokens != nil {
 		t := *m.Tokens
 		sum := func(a, b int64) int64 { return a + b }
-		// A bucket carrying output_unmeasured left out output no transcript
-		// line measured (internal/harvest's Bucket), so its sum is no figure.
 		output := strconv.FormatInt(sum(t.Main.Output, t.Sidechain.Output), 10)
-		if sum(t.Main.OutputUnmeasured, t.Sidechain.OutputUnmeasured) > 0 {
-			output = reasonNotMeasured
-		}
 		line := fmt.Sprintf("input %d, output %s, cache read %d, cache creation %d",
 			sum(t.Main.Input, t.Sidechain.Input),
 			output,

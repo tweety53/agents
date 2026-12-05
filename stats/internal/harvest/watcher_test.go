@@ -4938,7 +4938,7 @@ func TestStageGapBackfillSkipsATranscriptShorterThanItsOffset(t *testing.T) {
 // warning: a run the back-fill could not price is not retried, and the
 // warning carries the error as the cause instead of promising that a
 // reprice prices it -- a reprice does not price a run whose
-// failure is still in place (live-verification.md's output_unmeasured runs).
+// failure is still in place.
 func TestBackfillPricingWarningNamesTheCause(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)

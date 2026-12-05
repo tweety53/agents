@@ -21,7 +21,7 @@ import { StageRunTable, groupSessions, readDispatchRows, runEnd } from "../compo
 import { StageTimeline } from "../components/StageTimeline";
 import { useRunDetail } from "../hooks/useRunDetail";
 import { formatModel, formatRelative, formatSpan, formatUsd } from "../format";
-import { asObject, readCacheReadTokens, readCostUsd, readEffort, readMainModels, readTotalInputTokens } from "../metrics";
+import { asObject, readCacheReadTokens, readCostUsd, readEffort, readMainModels, readMainTokens, readSidechainTokens, readTotalInputTokens } from "../metrics";
 import { projectLabel } from "../lib/projectLabel";
 import { describeDispatch } from "../lib/describeDispatch";
 import { DecisionsPanel, type Decision } from "../components/DecisionsPanel";
@@ -772,7 +772,13 @@ const SR_COST_GROUP: Record<SrStep, string> = {
  * tail -- under the run's first own dispatch's step, a run with none under
  * landing and filing.
  */
-function selfReviewCosts(runs: StageRunDTO[], records: RecordDispatch[]): Map<string, number> {
+/** Whether a run recorded a token figure above zero: one with usage and no cost is unpriced, one with none cost nothing. */
+function hasUsage(r: StageRunDTO): boolean {
+  return (readMainTokens(r.metrics) ?? 0) + (readSidechainTokens(r.metrics) ?? 0) > 0;
+}
+
+/** A sub-run's rail by what each run did; a run with usage and no cost marks its group unpriced (`unpriced`). */
+function selfReviewCosts(runs: StageRunDTO[], records: RecordDispatch[], unpriced: Set<string>): Map<string, number> {
   const byAgent = new Map(records.filter((d) => d.agentId).map((d) => [d.agentId!, d]));
   const group = (rec: RecordDispatch) => {
     const st = srStep(rec.key);
@@ -786,11 +792,13 @@ function selfReviewCosts(runs: StageRunDTO[], records: RecordDispatch[]): Map<st
       .map(([id, b]) => ({ rec: byAgent.get(id), cost: readCostUsd(b) ?? 0 }))
       .filter((d): d is { rec: RecordDispatch; cost: number } => !!d.rec && Date.parse(d.rec.startedAt) >= Date.parse(r.startedAt) - 1000)
       .sort((a, b) => Date.parse(a.rec.startedAt) - Date.parse(b.rec.startedAt));
+    const home = own.length ? group(own[0].rec) : "Landing and filing";
+    if (readCostUsd(r.metrics) === null && hasUsage(r)) unpriced.add(home);
     for (const d of own) {
       add(group(d.rec), d.cost);
       left -= d.cost;
     }
-    add(own.length ? group(own[0].rec) : "Landing and filing", left);
+    add(home, left);
   }
   return out;
 }
@@ -1036,12 +1044,22 @@ export function RunDetail({ project, change }: RunDetailProps) {
           const subCost = measuredSum((sub?.runs ?? []).map((r) => readCostUsd(r.metrics)));
           // The change's headless calls run outside every stage run: Total carries them once, as Main's header does.
           const headlessCost = measuredSum(headless.map((h) => h.costUSD));
-          const totalCost = measuredSum([summary.totalCostUsd, subCost, headlessCost]);
+          // A stage with a run that recorded usage but holds no cost is unpriced: a partial sum would read as its total.
+          const unpricedStages = new Set<string>();
           // A sub-run's every run is Self-review, so its rail splits by what each run did.
-          const byStage = isSub ? selfReviewCosts(runs, dispatches) : new Map<string, number>();
-          if (!isSub) for (const r of runs) byStage.set(canonicalStage(r.stage), (byStage.get(canonicalStage(r.stage)) ?? 0) + (readCostUsd(r.metrics) ?? 0));
+          const byStage = isSub ? selfReviewCosts(runs, dispatches, unpricedStages) : new Map<string, number>();
+          if (!isSub)
+            for (const r of runs) {
+              const cost = readCostUsd(r.metrics);
+              if (cost === null && hasUsage(r)) unpricedStages.add(canonicalStage(r.stage));
+              byStage.set(canonicalStage(r.stage), (byStage.get(canonicalStage(r.stage)) ?? 0) + (cost ?? 0));
+            }
+          // Total carries the sub-run too, so its unpriced runs leave Total unpriced as well.
+          const unpricedTotal = [...unpricedStages].map(stageLabel);
+          if ((sub?.runs ?? []).some((r) => readCostUsd(r.metrics) === null && hasUsage(r))) unpricedTotal.push("Self-review sub-run");
+          const totalCost = unpricedTotal.length ? null : measuredSum([summary.totalCostUsd, subCost, headlessCost]);
           // A stage that cost nothing, or was never measured, is neither listed nor counted in "N more".
-          const allStageCost = [...byStage].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+          const allStageCost = [...byStage].filter(([s, v]) => v > 0 && !unpricedStages.has(s)).sort((a, b) => b[1] - a[1]);
           const stageCost = allStageCost.slice(0, TOP_STAGES);
           const restStages = allStageCost.slice(TOP_STAGES);
           const maxStage = Math.max(0, ...stageCost.map(([, v]) => v));
@@ -1142,6 +1160,17 @@ export function RunDetail({ project, change }: RunDetailProps) {
                   <span className="r lb-num">{formatUsd(cost)}</span>
                 </div>
               ))}
+              {[...unpricedStages].map((stage) => (
+                <div key={stage} className="lb-hbar">
+                  <span className="lb-n" title={stage}>
+                    <span title={stage}>{stageLabel(stage)}</span>
+                  </span>
+                  <span className="lb-t" />
+                  <span className="r lb-num">
+                    <span className="lb-muted">unpriced</span>
+                  </span>
+                </div>
+              ))}
               {restStages.length > 0 && (
                 <div className="lb-hbar lb-muted" data-testid="stage-cost-rest" title={restStages.map(([s]) => stageLabel(s)).join(", ")}>
                   <span className="lb-n">{restStages.length} more</span>
@@ -1191,8 +1220,8 @@ export function RunDetail({ project, change }: RunDetailProps) {
                 </Kpi>
                 <Kpi
                   label="Total cost"
-                  value={<span className="lb-num">{totalCost === null ? "—" : formatUsd(totalCost)}</span>}
-                  hint={`${summary.runCount} stage runs, ${summary.measuredRuns} measured${subCost !== null ? ` · incl. self-review sub-run ${formatUsd(subCost)}` : ""}`}
+                  value={<span className="lb-num">{unpricedTotal.length ? "unpriced" : totalCost === null ? "—" : formatUsd(totalCost)}</span>}
+                  hint={`${summary.runCount} stage runs, ${summary.measuredRuns} measured${subCost !== null ? ` · incl. self-review sub-run ${formatUsd(subCost)}` : ""}${unpricedTotal.length ? ` · unpriced: ${unpricedTotal.join(", ")}` : ""}`}
                 />
                 <Kpi label="Active time" value={<span className="lb-num">{formatSpan(active)}</span>} hint={`wall clock ${formatSpan(t1 - t0)}`} />
                 <Kpi

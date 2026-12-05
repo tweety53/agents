@@ -1131,6 +1131,27 @@ describe("the reworked run view (kan-1048)", () => {
     expect(within(rail).queryByTestId("stage-cost-rest")).toBeNull();
   });
 
+  it("run detail's Cost by stage shows a stage with an unpriced run as unpriced, never its partial sum", async () => {
+    listStageRunsMock.mockResolvedValue(
+      stageRunsResponse([
+        run(60, "flow.sdd-tdd", "2026-01-01T00:00:00Z", "2026-01-01T00:04:00Z", { metrics: { cost_usd: 5 } }),
+        // Recorded usage with no cost: a rate or a sidechain output is missing.
+        run(61, "flow.sdd-tdd", "2026-01-01T00:04:00Z", "2026-01-01T00:08:00Z", { metrics: { tokens: { main: { input: 100 } } } }),
+        run(62, "flow.verify", "2026-01-01T00:08:00Z", "2026-01-01T00:09:00Z", { metrics: { cost_usd: 2 } }),
+        // All-zero tokens and no cost: nothing spent, so the stage beside it stays priced.
+        run(63, "flow.verify", "2026-01-01T00:09:00Z", "2026-01-01T00:10:00Z", { metrics: { tokens: { main: { input: 0, output: 0 }, sidechain: { input: 0 } } } }),
+      ]),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const rail = await screen.findByRole("region", { name: "Cost by stage" });
+    await waitFor(() => expect(rail.querySelectorAll(".lb-hbar")).toHaveLength(2));
+    expect([...rail.querySelectorAll(".lb-hbar")].map((e) => e.textContent)).toEqual(["Verifying$2.00", "Implementingunpriced"]);
+    // Total is no partial sum either: it names the unpriced stage.
+    const total = screen.getByRole("group", { name: "Total cost" });
+    expect(total.querySelector(".lb-kpi-val")).toHaveTextContent(/^unpriced$/);
+    expect(total).toHaveTextContent("unpriced: Implementing");
+  });
+
   it("run detail prices a dispatch no stage run's bucket holds from its own cost_usd", async () => {
     listStageRunsMock.mockResolvedValue(stageRunsResponse([...planning, implementation[0]]));
     const rev = { id: 4, agentId: "r4", role: "reviewer", key: "panel-1-r4", model: "sonnet", effort: "low", startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:06:00Z", outcome: "clean", metrics: { cost_usd: 0.75 } };
@@ -1228,6 +1249,8 @@ describe("the reworked run view (kan-1048)", () => {
         run(62, "flow.self-review", at(20), at(29), { metrics: { cost_usd: 2, dispatches: { fix: { cost_usd: 1.5 }, pass: { cost_usd: 0.1 } } } }),
         run(63, "flow.self-review", at(30), at(39), { metrics: { cost_usd: 0.4, dispatches: { rr: { cost_usd: 0.3 } } } }),
         run(64, "flow.self-review", at(40), at(45), { metrics: { cost_usd: 0.2 } }),
+        // Usage with no cost: its group is unpriced, never the partial $0.20.
+        run(65, "flow.self-review", at(46), at(47), { metrics: { tokens: { main: { input: 50 } } } }),
       ]),
     );
     const d = (id: number, agentId: string, role: string, suffix: string, m: number, outcome: string) => ({ id, agentId, role, key: `${SUB}-${suffix}`, model: "opus", startedAt: at(m), endedAt: at(m + 8), outcome });
@@ -1254,7 +1277,7 @@ describe("the reworked run view (kan-1048)", () => {
     const rail = screen.getByRole("region", { name: "Cost by stage" });
     await waitFor(() => expect(rail).toHaveTextContent("Fix rounds"));
     const bars = [...rail.querySelectorAll(".lb-hbar")].map((b) => b.textContent);
-    expect(bars).toEqual(["Analysis pass$3.00", "Fix rounds$2.00", "Planning fixes$1.00", "Review rounds$0.40", "Landing and filing$0.20"]);
+    expect(bars).toEqual(["Analysis pass$3.00", "Fix rounds$2.00", "Planning fixes$1.00", "Review rounds$0.40", "Landing and filingunpriced"]);
     expect(rail).not.toHaveTextContent(/^Self-review/);
     // The analysis pass is the analyzer; reviewer stays the re-review's.
     expect(within(main).getAllByTestId("phase-role").map((r) => r.textContent?.split(" ")[0])).toEqual(expect.arrayContaining(["analyzer", "reviewer"]));

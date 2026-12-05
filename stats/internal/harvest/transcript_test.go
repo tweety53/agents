@@ -376,26 +376,22 @@ func TestParseAssistantRecordsTakesLargestOutputPerMessage(t *testing.T) {
 	}
 }
 
-// TestParseAssistantRecordsMarksStreamingOutputUnmeasured pins kan-920's
-// self-review: a subagent transcript writes every line of a message with an
-// explicit "stop_reason": null and its stream-start usage, so its output is
-// not measured. One line carrying a stop_reason measures the message; a line
-// with no stop_reason key is an older shape and stays measured.
-func TestParseAssistantRecordsMarksStreamingOutputUnmeasured(t *testing.T) {
+// TestParseAssistantRecordsStreamStartKeepsRecordedOutput: a message whose
+// lines all carry "stop_reason": null -- a subagent's stream-start usage, or
+// a main-session reply the operator cut off -- keeps the output it recorded,
+// the largest across its lines.
+func TestParseAssistantRecordsStreamStartKeepsRecordedOutput(t *testing.T) {
 	t.Parallel()
-	line := func(id, stop string) string {
-		return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","message":{"id":%q,"model":"m",%s"usage":{"input_tokens":5,"output_tokens":28}}}`+"\n", id, stop)
+	line := func(sidechain bool, out int) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","isSidechain":%t,"message":{"id":"msg_%t","model":"m","stop_reason":null,"usage":{"input_tokens":5,"output_tokens":%d}}}`+"\n", sidechain, sidechain, out)
 	}
-	records := harvest.ParseAssistantRecords([]byte(
-		line("msg_stream", `"stop_reason":null,`) + line("msg_stream", `"stop_reason":null,`) +
-			line("msg_final", `"stop_reason":null,`) + line("msg_final", `"stop_reason":"tool_use",`) +
-			line("msg_old", "")))
-	if len(records) != 3 {
-		t.Fatalf("got %d records, want 3", len(records))
+	records := harvest.ParseAssistantRecords([]byte(line(true, 4) + line(true, 28) + line(false, 9)))
+	if len(records) != 2 {
+		t.Fatalf("got %d records, want 2", len(records))
 	}
-	for i, want := range []bool{true, false, false} {
-		if got := records[i].Usage.OutputUnmeasured; got != want {
-			t.Errorf("%s: OutputUnmeasured = %v, want %v", records[i].MessageID, got, want)
+	for i, want := range []int64{28, 9} {
+		if got := records[i].Usage.OutputTokens; got != want {
+			t.Errorf("%s: output = %d, want %d", records[i].MessageID, got, want)
 		}
 	}
 }
