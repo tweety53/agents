@@ -150,6 +150,8 @@ type GuardHealthRow struct {
 // GuardHealth reports one row per guard that ran in period, optionally
 // restricted to one project, ordered by guard. records.GuardHelpers are
 // marked Helper; records.RetiredGuards are left out, as rows and as parents.
+// Runs with an empty worktree are left out too: 0136 and 0139 copied old
+// dispatch rows' timing into them, no guard recorded them.
 func (s *Store) GuardHealth(ctx context.Context, period Period, project *string) ([]GuardHealthRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT guard,
@@ -163,7 +165,7 @@ func (s *Store) GuardHealth(ctx context.Context, period Period, project *string)
 		FROM guard_runs
 		WHERE recorded_at >= $1 AND recorded_at < $2
 		  AND ($3::text IS NULL OR project_key = $3)
-		  AND guard <> ALL($4::text[])
+		  AND guard <> ALL($4::text[]) AND worktree <> ''
 		GROUP BY guard
 		ORDER BY guard
 	`, period.From, period.To, project, records.RetiredGuards, records.GuardHelpers)
@@ -189,7 +191,7 @@ func (s *Store) GuardHealth(ctx context.Context, period Period, project *string)
 	runs, err := s.pool.Query(ctx, `
 		SELECT guard, worktree, duration_ms, recorded_at FROM guard_runs
 		WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::text IS NULL OR project_key = $3)
-		  AND guard <> ALL($4::text[])
+		  AND guard <> ALL($4::text[]) AND worktree <> ''
 		ORDER BY worktree, recorded_at
 	`, period.From, period.To, project, records.RetiredGuards)
 	if err != nil {
@@ -223,13 +225,14 @@ type ProjectGuardRuns struct {
 }
 
 // GuardHealthProjects counts each project's guard runs in period, helpers
-// excluded as GuardHealth excludes them, count descending then key.
+// and copied runs excluded as GuardHealth excludes them, count descending
+// then key.
 func (s *Store) GuardHealthProjects(ctx context.Context, period Period) ([]ProjectGuardRuns, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT project_key, COUNT(*)::int
 		FROM guard_runs
 		WHERE recorded_at >= $1 AND recorded_at < $2
-		  AND guard <> ALL($3::text[])
+		  AND guard <> ALL($3::text[]) AND worktree <> ''
 		GROUP BY project_key
 		ORDER BY 2 DESC, 1
 	`, period.From, period.To, hiddenGuards())
