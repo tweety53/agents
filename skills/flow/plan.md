@@ -21,17 +21,17 @@ Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 1. **Enter Plan Mode** (`EnterPlanMode` on Claude Code; in harnesses without Plan Mode, explore read-only in this warm session) for exploration and drafting.
    - Use the **Glossary**'s (`core.md`) terms in `plan.md`/`tasks.md`; a term added or redefined gets a task that updates the glossary.
    - Fan out read-only `explorer` subagents (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<n>`, `subagent_type: Explore`) when codebase exploration helps.
-   - **Design tree:** map the open decisions, each branching into those that hang off it. Never ask what you can look up (`explorer` dispatch for codebase facts); ask only for facts no tool may reach (e.g. production state), never assume them.
-   - **Architectural** decisions (data model/schema, module or service boundaries, public interfaces/wire contracts, new dependencies or infrastructure, concurrency/consistency, security model, irreversible migrations): **always ask**. Ask any other only when no option is honestly recommendable or a wrong pick is costly; otherwise take the recommended option and note it in the plan.
-   - **Rounds:** the frontier is every decision to ask whose prerequisites are settled. Ask all of it, numbered, each with a recommended answer and worded so "yes" accepts it; wait for the answers, then recompute until it is empty. A question depending on an open one waits for a later round.
+   - **Design tree:** map the open decisions, each branching into those that hang off it. Look up facts (`explorer` dispatch for codebase facts); ask only for those no tool may reach (e.g. production state).
+   - **Rounds:** ask every open decision whose prerequisites are settled, each with a recommended answer and worded so "yes" accepts it; dependent ones wait for a later round.
      - Every planning question is plain text, never **AskUserQuestion**: put the whole round in one numbered message and end the turn.
-   - Plans over ~15 tasks or 25 frames ask how to split (deferred slices filed as linked Stories `Split from <KEY>`).
-   - Record each answer in `plan.md`'s key decisions below `## Summary`, which is capped at 40 lines.
-   - The operator approves the plan and you exit Plan Mode (`ExitPlanMode` on Claude Code); if anything was asked, the approval carries the summary of what was decided. Write no `<changeRoot>` files before it.
+   - Plans over ~15 tasks or 25 frames ask how to split (after the confirmation, file deferred slices as linked Stories `Split from <KEY>`).
+   - After approval, record each answer in `plan.md`'s key decisions below `## Summary`, which is capped at 40 lines.
+   - **Done** when no decision is open and nothing is assumed; act only after the operator confirms the shared understanding.
+   - That confirmation, given on a summary of the decisions, approves the plan: exit Plan Mode (`ExitPlanMode` on Claude Code). Write no `<changeRoot>` files before it.
 2. After Plan Mode, write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
    - **`plan.md`:** concise Markdown, with a `## Summary` section at its top, written last, once the rest of `plan.md` and `tasks.md` are done (at most 40 lines, no `## ` heading inside: the task as asked, goal, approach, key decisions, risk areas — security, data, concurrency, UI); with `tasks.md` it is all the judges see (`plan-check`, `pair-judge`), so keep it current. Below it: verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
    - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
-   - **UI & mockups:** non-empty `## Undrawn` blocks approval. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
+   - **UI & mockups:** non-empty `## Undrawn` blocks ending planning. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
 
 ## 3. Plan check
 
@@ -41,8 +41,10 @@ flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.
 
 Exit 1/2 stops with stderr. Last line of the report decides:
 - **`PLAN-CHECK-CLEAN`** — proceed.
-- **`PLAN-CHECK-FINDINGS <n>`** — triage inline: fix obvious defects in `plan.md`/`tasks.md`, ask the operator if a fix changes a settled decision, or record `Accepted: <finding> — <why>` in `plan.md`. Re-run `plan-check` once if files changed (at most **1 triage round**; report anything still open).
+- **`PLAN-CHECK-FINDINGS <n>`** — triage inline: fix obvious defects that choose nothing in `plan.md`/`tasks.md`; ask the operator about every other finding, recording one they accept as `Accepted: <finding> — <why>` in `plan.md`. Re-run `plan-check` once if files changed (at most **1 triage round**).
 - **`PLAN-CHECK-NOT-RUN`** — note on `**Plan check:**`, never as clean.
+
+Before running the commands below (also on resume here), leave nothing open: ask about each finding still unresolved, and if any decision (including UI and designer frames) was made or changed after the confirmation, the operator confirms an updated summary.
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
