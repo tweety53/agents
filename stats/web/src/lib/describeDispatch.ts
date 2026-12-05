@@ -4,6 +4,9 @@
 // missing one to the role.
 export function describeDispatch(key: string | undefined, role: string): string {
   if (!key) return role;
+  // A stopped attempt's row (<key>-stopped-<seq>, kept beside its restart) reads as its key's work.
+  const stopped = /^(.+)-stopped-\d+$/.exec(key);
+  if (stopped) return `${describeDispatch(stopped[1], role)} (stopped)`;
   const after = (m: string | undefined) => (m ? ` after fix ${m}` : "");
   let m: RegExpExecArray | null;
   if ((m = /^tasks?-([\d+-]+)(?:-implementer(?:-fix-(\d+))?)?$/.exec(key)))

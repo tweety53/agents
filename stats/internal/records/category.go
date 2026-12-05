@@ -54,6 +54,8 @@ var Categories = []CategoryRow{
 // the key's first task (FirstTaskID), empty when it has none. A key no row
 // matches is "other:<role>".
 func Category(key, role, opener string) (id, label string) {
+	// A stopped attempt's row (<key>-stopped-<seq>) classes as the key it ran under.
+	key = stoppedSuffix.ReplaceAllString(key, "")
 	// An `agent-<tool_use_id>` key names no work; the explorer role the hook began it under does.
 	if strings.HasPrefix(key, "agent-") && role == "explorer" {
 		return "explorer", "explorer"
@@ -65,6 +67,10 @@ func Category(key, role, opener string) (id, label string) {
 	}
 	return "other:" + role, "other: " + role
 }
+
+// stoppedSuffix is the suffix a restart's begin moves a stopped attempt's row to (store
+// recordDispatchTx, -supersedes).
+var stoppedSuffix = regexp.MustCompile(`-stopped-\d+$`)
 
 var taskIDs = regexp.MustCompile(`^tasks?-([\d+]+)(?:-|$)`)
 

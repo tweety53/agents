@@ -115,6 +115,10 @@ type Dispatch struct {
 	// PolicyRole is the allowed-pairs role the dispatch's prompt named on
 	// its `Role:` line (-policy-role); empty where none was passed.
 	PolicyRole string `json:"policyRole,omitempty"`
+	// Supersedes is begin-only input, never a column: the agent id of a
+	// stopped attempt whose row, ended aborted under Key, moves to
+	// <Key>-stopped-<seq> so this begin records the restart as its own row.
+	Supersedes string `json:"supersedes,omitempty"`
 	// Request is the /flow-interactive request an operator-asked dispatch
 	// ran for (-request); nil on every other row (kan-1081 self-review, F5).
 	Request      *int            `json:"request,omitempty"`

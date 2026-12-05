@@ -568,6 +568,22 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 	if err := checkOperatorAsked(ctx, tx, projectKey, change, in); err != nil {
 		return records.Dispatch{}, err
 	}
+	// A restart after a stopped agent: its aborted row, still holding the key,
+	// moves to <key>-stopped-<seq> and keeps its own model, effort, agent id and
+	// cost, so the restart inserts as a row of its own rather than reopening it.
+	// Matched by the stopped agent's id, so a retried restart begin -- the key
+	// now on the restart's open row -- moves nothing and stays a no-op.
+	if in.Supersedes != "" && in.Key != "" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE dispatches d SET dispatch_key = d.dispatch_key || '-stopped-' || d.seq
+			FROM changes c
+			WHERE c.id = d.change_id AND c.project_key = $1 AND c.name = $2
+			  AND d.session_token = $3 AND d.dispatch_key = $4
+			  AND d.outcome = 'aborted' AND d.agent_id = $5`,
+			projectKey, change, nullIfEmpty(in.SessionToken), in.Key, in.Supersedes); err != nil {
+			return records.Dispatch{}, err
+		}
+	}
 	if in.StageRunID == nil {
 		// The stage run holding the begin instant, by the rule
 		// 0069_dispatch_stage_run.sql states -- among the runs of the
@@ -1979,6 +1995,11 @@ func (s *Store) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]
 // recorded intent -- and this call never overwrites it: the WHERE clause
 // requires COALESCE(agent_id, ”) = ”, so a row already named is
 // untouchable here and the method reports false rather than restamping.
+// An agent id another row of the change already holds is never stamped
+// either: a stopped attempt's late launch stamp must not land on its
+// restart's row once -supersedes moved the stopped row off the key. The
+// loop and session stamps below carry the same guard.
+//
 // That is also what makes the stamp idempotent under the harvester's own
 // failure modes: a replayed batch, a doubled launch line, or a second
 // daemon racing the first all land on an already-filled row and change
@@ -2000,6 +2021,7 @@ func (s *Store) StampDispatchAgent(ctx context.Context, sessionToken, key, agent
 		SET agent_id = $3
 		WHERE d.session_token = $1 AND d.dispatch_key = $2
 		  AND COALESCE(d.agent_id, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM dispatches o WHERE o.change_id = d.change_id AND o.id <> d.id AND o.agent_id = $3)
 	`, sessionToken, key, agentID)
 	if err != nil {
 		return false, fmt.Errorf("store: stamp dispatch agent for key %q: %w", key, err)
@@ -2084,6 +2106,7 @@ func (s *Store) StampLoopDispatchAgent(ctx context.Context, key, agentID string)
 			ORDER BY d.started_at DESC, d.id DESC
 			LIMIT 1
 		) AND COALESCE(agent_id, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM dispatches o WHERE o.change_id = dispatches.change_id AND o.id <> dispatches.id AND o.agent_id = $2)
 	`, key, agentID)
 	if err != nil {
 		return false, fmt.Errorf("store: stamp loop dispatch agent for key %q: %w", key, err)
@@ -2113,6 +2136,7 @@ func (s *Store) StampSessionDispatchAgent(ctx context.Context, sessionID, key, a
 			ORDER BY d.started_at DESC, d.id DESC
 			LIMIT 1
 		)
+		  AND NOT EXISTS (SELECT 1 FROM dispatches o WHERE o.change_id = dispatches.change_id AND o.id <> dispatches.id AND o.agent_id = $3)
 	`, sessionID, key, agentID)
 	if err != nil {
 		return false, fmt.Errorf("store: stamp session dispatch agent for key %q: %w", key, err)

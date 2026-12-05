@@ -27,7 +27,10 @@ import (
 //     the input, so the deny returns the exact text to add.
 //  3. A dispatch in a flow session whose change is not FINISHED has its row begun with
 //     `flow record dispatch begin`, unless one is open under its key or the key is the self-review
-//     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. The change, its
+//     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. An open row
+//     whose agent the operator stopped (its meta sidecar's stoppedByUser) is ended aborted on that
+//     agent's id and last transcript write, and the dispatch begun with `-supersedes <that id>`, so
+//     the restart is a row of its own on its own pair (dtStoppedAgent). The change, its
 //     project and /flow-interactive request are the session's latest open stage run's, else its
 //     latest's; the prompt's `Request: <n>` line is the request, else a `<change>-r<n>` worktree
 //     the prompt names, else the stage run's.
@@ -183,9 +186,42 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 	if err != nil || rc != 0 || json.Unmarshal(out, &rows) != nil || rows == nil {
 		return nil
 	}
+	token := caller.For(session, strOf(payload["agent_id"]))
+	held := map[string]bool{} // agent ids some row of the change already names
 	for _, r := range rows {
-		if r["key"] == key && strOf(r["outcome"]) == "" {
-			return nil // a row is open under the key
+		if id := strOf(r["agentId"]); id != "" {
+			held[id] = true
+		}
+	}
+	supersedes := ""
+	for _, r := range rows {
+		if r["key"] != key || strOf(r["sessionToken"]) != token {
+			continue
+		}
+		rowAgent := strOf(r["agentId"])
+		switch strOf(r["outcome"]) {
+		case "":
+			since, _ := time.Parse(time.RFC3339Nano, strOf(r["startedAt"]))
+			stopped, at := dtStoppedAgent(strOf(payload["transcript_path"]), key, rowAgent, since, held)
+			if stopped == "" {
+				return nil // a row is open under the key, its agent not stopped
+			}
+			// The operator stopped the row's agent and this is its restart: the stopped attempt keeps
+			// its own row, ended aborted, and the restart is begun as a row of its own.
+			end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
+				"-session-token", token, "-outcome", "aborted",
+				"-agent-id", stopped, "-ended-at", at.UTC().Format(time.RFC3339Nano)}
+			if _, rc, err := hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...); err != nil || rc != 0 {
+				return nil
+			}
+			supersedes = stopped
+		case "aborted":
+			// Ended aborted on a stopped agent by an earlier restart whose begin never landed.
+			if rowAgent != "" {
+				if stopped, _ := dtStoppedAgent(strOf(payload["transcript_path"]), key, rowAgent, time.Time{}, nil); stopped != "" {
+					supersedes = stopped
+				}
+			}
 		}
 	}
 	effort := strOf(in["effort"])
@@ -214,7 +250,51 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 	if pick := dtReadPick(core.SDDReadPath(filepath.Join(main+"-worktrees", run.change), "pair-judge", key+".pick")); pick != "" {
 		args = append(args, "-pair-pick", pick)
 	}
+	if supersedes != "" {
+		args = append(args, "-supersedes", supersedes)
+	}
 	return args
+}
+
+// dtStoppedAgent is the agent the operator stopped under key in the session whose transcript is
+// session, and when its transcript last changed: the row's own agent when it names one, else the
+// latest-stopped agent under key whose transcript last changed at or after since (the row's begin)
+// and whose id no row holds -- never a stale stop from an earlier attempt. "" when none.
+func dtStoppedAgent(session, key, rowAgent string, since time.Time, held map[string]bool) (string, time.Time) {
+	if session == "" {
+		return "", time.Time{}
+	}
+	paths, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(session, ".jsonl"), "subagents", "agent-*.jsonl"))
+	id, at := "", time.Time{}
+	for _, p := range paths {
+		m := dtAgentTranscript.FindStringSubmatch(filepath.Base(p))
+		if m == nil || (rowAgent != "" && m[1] != rowAgent) || (rowAgent == "" && held[m[1]]) {
+			continue
+		}
+		var meta struct {
+			Description   string `json:"description"`
+			AgentType     string `json:"agentType"`
+			ToolUseID     string `json:"toolUseId"`
+			StoppedByUser bool   `json:"stoppedByUser"`
+		}
+		b, err := os.ReadFile(strings.TrimSuffix(p, ".jsonl") + ".meta.json")
+		if err != nil || json.Unmarshal(b, &meta) != nil || !meta.StoppedByUser {
+			continue
+		}
+		prompt, _, _ := core.AgentTranscript(p)
+		k := ""
+		if km := core.KeyLine.FindStringSubmatch(prompt); km != nil {
+			k = km[1]
+		} else {
+			k = dtKey("", meta.Description, meta.AgentType, meta.ToolUseID)
+		}
+		st, err := os.Stat(p)
+		if k != key || err != nil || !st.ModTime().After(at) || (rowAgent == "" && st.ModTime().Before(since)) {
+			continue
+		}
+		id, at = m[1], st.ModTime()
+	}
+	return id, at
 }
 
 // dtRoleID is the dispatch's policy role id: the prompt's `Role:` line, else -- for a flow-* type --

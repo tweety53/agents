@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -263,6 +264,94 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 		" -outcome completed -agent-id a0123456789abcdef -commit " + sha + "\n"
 	if b, _ := os.ReadFile(log); string(b) != want {
 		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// A re-dispatch under a key whose open row (this session's) belongs to an agent the operator
+// stopped ends that row aborted on the stopped agent's id and instant, then begins the restart as
+// its own row (-supersedes). An agent not stopped, a stop older than the open row's begin, a stopped
+// id another row already holds (a retried PreToolUse after the restart began) leave the open row
+// alone and begin nothing; a row ended aborted on a stopped agent whose restart begin never landed
+// is superseded with no second end; another session's open row is not this dispatch's.
+func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
+	t.Parallel()
+	token := caller.For("s1", "")
+	const stopped = "ab07944286b512b89"
+	row := func(key, agent, outcome, tok, started string) map[string]any {
+		return map[string]any{"key": key, "agentId": agent, "outcome": outcome, "sessionToken": tok, "startedAt": started}
+	}
+	const before, after = "2026-12-04T22:59:22.103846Z", "2026-12-04T23:08:00Z"
+	beginArgs := " -change c1 -role implementer -model opus -effort low -task 1 -request 2 -key task-1 -session-token " + token + " -policy-role implementer"
+	for _, c := range []struct {
+		name      string
+		byUser    bool
+		rows      []map[string]any
+		end, sup  bool
+		beginsAny bool
+	}{
+		{"stopped, row unstamped", true, []map[string]any{row("task-1", "", "", token, before)}, true, true, true},
+		{"stopped, row stamped with it", true, []map[string]any{row("task-1", stopped, "", token, before)}, true, true, true},
+		{"not stopped", false, []map[string]any{row("task-1", "", "", token, before)}, false, false, false},
+		{"stop older than the open row", true, []map[string]any{row("task-1", "", "", token, after)}, false, false, false},
+		{"retried after the restart began", true, []map[string]any{
+			row("task-1-stopped-8", stopped, "aborted", token, before), row("task-1", "", "", token, after)}, false, false, false},
+		{"end landed, begin did not", true, []map[string]any{row("task-1", stopped, "aborted", token, before)}, false, true, true},
+		{"another session's open row", true, []map[string]any{row("task-1", "", "", "cc-other-main", before)}, false, false, true},
+	} {
+		main, linked := repoFixture(t)
+		vars, _ := trackerStore(t, main)
+		bin := t.TempDir()
+		log := filepath.Join(bin, "log")
+		rowsFile := filepath.Join(bin, "rows.json")
+		if err := os.WriteFile(rowsFile, []byte(payloadJSON(t, c.rows)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stub := "#!/bin/sh\nif [ \"$2\" = dispatches ]; then cat '" + rowsFile + "'; exit 0; fi\necho \"$*\" >> '" + log + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, "flow"), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		vars["PATH"] = bin + string(os.PathListSeparator) + os.Getenv("PATH")
+
+		session := filepath.Join(t.TempDir(), "s1.jsonl")
+		subs := filepath.Join(strings.TrimSuffix(session, ".jsonl"), "subagents")
+		if err := os.MkdirAll(subs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		prompt := "Key: task-1\nRole: implementer\n" + pointer
+		tr := filepath.Join(subs, "agent-"+stopped+".jsonl")
+		if err := os.WriteFile(tr, []byte(payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}})+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stopAt := time.Date(2026, 12, 4, 23, 7, 13, 729_000_000, time.UTC)
+		if err := os.Chtimes(tr, stopAt, stopAt); err != nil {
+			t.Fatal(err)
+		}
+		meta := payloadJSON(t, map[string]any{"agentType": "flow-medium", "description": "task-1 (Task 1/2)", "toolUseId": "tu0", "stoppedByUser": c.byUser})
+		if err := os.WriteFile(strings.TrimSuffix(tr, ".jsonl")+".meta.json", []byte(meta), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"transcript_path": session,
+			"tool_input":      map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
+		if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+			t.Fatalf("%s: rc %d, out %q", c.name, rc, out)
+		}
+		want := ""
+		if c.end {
+			want += "record dispatch end -C " + linked + " -change c1 -key task-1 -session-token " + token +
+				" -outcome aborted -agent-id " + stopped + " -ended-at 2026-12-04T23:07:13.729Z\n"
+		}
+		if c.beginsAny {
+			want += "record dispatch begin -C " + linked + beginArgs
+			if c.sup {
+				want += " -supersedes " + stopped
+			}
+			want += "\n"
+		}
+		if b, _ := os.ReadFile(log); string(b) != want {
+			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
+		}
 	}
 }
 

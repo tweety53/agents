@@ -4462,6 +4462,78 @@ func TestRecordDispatchReBeginOfAnAbortedKeyUpdatesSlotModelAndEffort(t *testing
 	rebeginSlotModelEffort(t, true)
 }
 
+// TestRecordDispatchSupersedesAStoppedAgentsRow pins that a begin naming
+// -supersedes <agent> leaves the stopped agent's aborted row as its own
+// dispatch -- its model, effort and agent id, moved to <key>-stopped-<seq> --
+// and records the restart as a new row under the key, on its own pair; a
+// retried begin of that restart stays a no-op.
+func TestRecordDispatchSupersedesAStoppedAgentsRow(t *testing.T) {
+	t.Parallel()
+	st, _ := newRecordStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-supersede-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	d := baseDispatch("implementer", "sonnet")
+	d.SessionToken, d.SessionID, d.Key, d.Effort = "tok", "sess-supersede", "task-5+6+7", "medium"
+	first, err := st.RecordDispatch(ctx, projectKey, "kan-1", d)
+	if err != nil {
+		t.Fatalf("RecordDispatch: %v", err)
+	}
+	if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+		SessionToken: "tok", Key: d.Key, Outcome: "aborted", AgentID: "ab07944286b512b89", EndedAt: d.StartedAt.Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("EndDispatch: %v", err)
+	}
+	re := d
+	re.Model, re.Effort, re.Supersedes = "opus", "low", "ab07944286b512b89"
+	re.StartedAt = d.StartedAt.Add(2 * time.Minute)
+	got, err := st.RecordDispatch(ctx, projectKey, "kan-1", re)
+	if err != nil {
+		t.Fatalf("restart begin: %v", err)
+	}
+	re.StartedAt = re.StartedAt.Add(time.Second) // a retry carries the daemon's later stamp
+	again, err := st.RecordDispatch(ctx, projectKey, "kan-1", re)
+	if err != nil {
+		t.Fatalf("retried restart begin: %v", err)
+	}
+	if again.ID != got.ID {
+		t.Errorf("retried restart begin = row %d, want the restart's row %d", again.ID, got.ID)
+	}
+	rec, err := st.RunRecord(ctx, projectKey, "kan-1")
+	if err != nil {
+		t.Fatalf("RunRecord: %v", err)
+	}
+	if len(rec.Dispatches) != 2 {
+		t.Fatalf("RunRecord has %d dispatches, want 2 (stopped + restart)", len(rec.Dispatches))
+	}
+	byKey := map[string]records.Dispatch{}
+	for _, r := range rec.Dispatches {
+		byKey[r.Key] = r
+	}
+	old := byKey[fmt.Sprintf("task-5+6+7-stopped-%d", first.Seq)]
+	if old.ID != first.ID || old.Model != "sonnet" || old.Effort != "medium" || old.AgentID != "ab07944286b512b89" || old.Outcome != "aborted" || old.EndedAt == nil {
+		t.Errorf("stopped row = %+v, want row %d sonnet/medium ab07944286b512b89 aborted", old, first.ID)
+	}
+	cur := byKey["task-5+6+7"]
+	if cur.ID == first.ID || cur.Model != "opus" || cur.Effort != "low" || cur.AgentID != "" || cur.Outcome != "" || cur.EndedAt != nil {
+		t.Errorf("restart row = %+v, want a new open opus/low row with no agent id yet", cur)
+	}
+
+	// A late stamp of the stopped agent's launch never lands on the restart's row.
+	if ok, err := st.StampDispatchAgent(ctx, "tok", d.Key, "ab07944286b512b89"); err != nil || ok {
+		t.Errorf("StampDispatchAgent(stopped agent) = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := st.StampLoopDispatchAgent(ctx, d.Key, "ab07944286b512b89"); err != nil || ok {
+		t.Errorf("StampLoopDispatchAgent(stopped agent) = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := st.StampSessionDispatchAgent(ctx, d.SessionID, d.Key, "ab07944286b512b89"); err != nil || ok {
+		t.Errorf("StampSessionDispatchAgent(stopped agent) = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := st.StampDispatchAgent(ctx, "tok", d.Key, "afcc1b3f02d053493"); err != nil || !ok {
+		t.Errorf("StampDispatchAgent(restart agent) = (%v, %v), want (true, nil)", ok, err)
+	}
+}
+
 // TestStampLoopDispatchAgentRestampsAReBegunAbortedKey pins that the
 // re-dispatch of an aborted loop key clears the dead attempt's agent id, so
 // the stamp names the re-run's agent rather than leaving the row on the first.

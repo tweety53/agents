@@ -299,5 +299,26 @@
     "opener": "",
     "category": "pipeline-fix-fixer",
     "describe": "Pipeline fix 3: fixing, verify fix round 1"
+  },
+  {
+    "key": "task-5+6+7-stopped-8",
+    "role": "implementer",
+    "opener": "",
+    "category": "planned-implementer",
+    "describe": "Implementing tasks 5, 6, 7 (stopped)"
+  },
+  {
+    "key": "operator-12-stopped-3",
+    "role": "implementer",
+    "opener": "",
+    "category": "operator-request",
+    "describe": "operator-12 (stopped)"
+  },
+  {
+    "key": "panel-1-minor-fix-stopped-4",
+    "role": "implementer",
+    "opener": "",
+    "category": "minor-fixer",
+    "describe": "Code review round 1: minor fix (stopped)"
   }
 ]

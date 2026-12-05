@@ -247,7 +247,7 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name [-task id] [-request n] -role role [-slot name]
                              (an operator-asked begin needs -request and a key the change does not hold)
                              -model model -effort level [-agent-id id|none]
-                             [-diff-base sha[,sha...]] [-round-base sha] [-pair-pick text] [-policy-role id]
+                             [-diff-base sha[,sha...]] [-round-base sha] [-pair-pick text] [-policy-role id] [-supersedes agent-id]
                              [-started-at instant]
                              -key key -session-token token
        flow record dispatch end   [-addr url] [-timeout dur] [-C dir]
@@ -706,6 +706,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 	key := fset.String("key", "", "this dispatch's own literal label, unique within the run -- what the end call closes, and what makes a replayed write land on one row (required)")
 	sessionToken := fset.String("session-token", "", "the run's own literal session token, unchanged from the mark that opened the run -- never a shell substitution (default: the calling agent's, as flow stage begin infers it; required where none is inferred)")
 	startedAt := fset.String("started-at", "", "a back-filled row's real start instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it writes the row")
+	supersedes := fset.String("supersedes", "", "the agent id of a stopped attempt under -key, its row already ended aborted with that id -- optional: the row moves to <key>-stopped-<seq> and this begin records the restart as its own row")
 
 	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
 		return code
@@ -776,6 +777,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		RoundBase:    *roundBase,
 		PairPick:     *pairPick,
 		PolicyRole:   *policyRole,
+		Supersedes:   *supersedes,
 		SessionToken: *sessionToken,
 		SessionID:    sessionID,
 		StartedAt:    started,
