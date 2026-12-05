@@ -174,14 +174,14 @@ function measuredSum(values: (number | null | undefined)[]): number | null {
   return known.length ? known.reduce((a, v) => a + v, 0) : null;
 }
 
-/** One line per role of a phase's dispatches -- bySlot, one per review-panel slot of a role, named `<role> · <slot>`: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
-function roleSummary(steps: Step[], costs: Map<string, number>, bySlot = false, versionOf: (model: string) => string = formatModel) {
+/** One line per role of a phase's dispatches -- a review panel's slots share their role's line, as in any run: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
+function roleSummary(steps: Step[], costs: Map<string, number>, versionOf: (model: string) => string = formatModel) {
   const byRole = new Map<string, Step[]>();
   // The roles table names a role finer than the store's coarse one (a runner is not a visual verifier).
   const groupOf = new Map<string, string>();
   for (const d of steps) {
     const group = d.policyRole ?? d.role;
-    const line = bySlot && d.slot ? `${group} · ${d.slot}` : group;
+    const line = group;
     groupOf.set(line, group);
     byRole.set(line, [...(byRole.get(line) ?? []), d]);
   }
@@ -368,9 +368,12 @@ export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<str
     if (!claimed.has(id)) unattributed += c;
   }
   const byRole = new Map<string, { count: number; cost: number; models: Map<string, number> }>();
+  // An agent whose usage spans several runs has a bucket in each; costs holds its total, so it counts once.
+  const seen = new Set<string>();
   for (const r of runs) {
     for (const [id, b] of Object.entries(asObject(asObject(r.metrics)?.dispatches) ?? {})) {
-      if (!costs.has(id) || claimed.has(id)) continue;
+      if (!costs.has(id) || claimed.has(id) || seen.has(id)) continue;
+      seen.add(id);
       const o = asObject(b);
       const desc = String(o?.description ?? id);
       const role = unrecordedRole(desc, typeof o?.agent_type === "string" ? o.agent_type : undefined);
@@ -460,7 +463,6 @@ function WorkPanel({
   summary,
   note,
   headless,
-  bySlot,
   open = true,
   onToggle,
   order,
@@ -478,8 +480,6 @@ function WorkPanel({
   note?: ReactNode;
   /** The change's headless calls: one role line per role, counted in the header. */
   headless?: HeadlessRow[];
-  /** One role line per review-panel slot: an interactive session's Main. */
-  bySlot?: boolean;
   open?: boolean;
   onToggle?: () => void;
   /** Its place in the single stack narrow widths fall back to. */
@@ -494,7 +494,7 @@ function WorkPanel({
   // Costs are this panel's own runs' priced buckets, so its lines add up to its header.
   const costs = dispatchCosts(runs);
   const residual = residualCosts(runs, steps, costs, policy);
-  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, bySlot, versionResolver(steps, runs)), residual.unrecorded);
+  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, versionResolver(steps, runs)), residual.unrecorded);
   const planner = plannerLine(runs, steps);
   // The planner's share leaves the "main session" line, so the lines still add up to the header.
   const left = residual.main === null ? null : residual.main - (planner?.cost ?? 0);
@@ -1288,7 +1288,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                     <WorkPanel title="Main" runs={runs0} steps={steps} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} headless={headless} order={1} />
                   ) : interactive ? (
                     <>
-                      <WorkPanel title="Main" runs={mainRuns} steps={mainSteps} now={now} order={1} headless={headless} bySlot summary="" />
+                      <WorkPanel title="Main" runs={mainRuns} steps={mainSteps} now={now} order={1} headless={headless} summary="" />
                       {srStarted && (
                         <WorkPanel
                           title="Self-review"

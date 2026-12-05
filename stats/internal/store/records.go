@@ -296,8 +296,8 @@ var ErrTooManyDispatchSeqCollisions = errors.New("store: too many concurrent col
 const dispatchesSeqConstraint = "dispatches_seq_key"
 
 // dispatchesKeyConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, session_token, dispatch_key) constraint in
-// 0012_dispatch_key.sql. RecordDispatch names it in its ON CONFLICT clause
+// UNIQUE (change_id, session_token, dispatch_key, request_key) constraint
+// 0012_dispatch_key.sql added and 0137_dispatch_key_per_request.sql widened. RecordDispatch names it in its ON CONFLICT clause
 // so that recording a dispatch is idempotent under replay -- see that
 // method's own doc comment. Naming the constraint rather than listing the
 // columns is the same call findingsRefConstraint records.
@@ -584,6 +584,23 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 			return records.Dispatch{}, err
 		}
 	}
+	// A begin naming no request replays the key's latest row while it is
+	// open, carries no request, or the begin would leave it closed (a
+	// replay), rather than opening a request-less one beside it; a closed
+	// row of a request is never reopened this way.
+	if in.Request == nil && in.Key != "" {
+		if err := tx.QueryRow(ctx, `
+			SELECT d.request FROM dispatches d JOIN changes c ON c.id = d.change_id
+			WHERE c.project_key = $1 AND c.name = $2 AND d.session_token = $3 AND d.dispatch_key = $4
+			  AND (d.ended_at IS NULL OR d.request IS NULL
+			       OR (d.outcome IS DISTINCT FROM 'aborted' AND $5 <= d.ended_at))
+			  AND d.started_at = (SELECT max(l.started_at) FROM dispatches l
+			    WHERE l.change_id = d.change_id AND l.session_token = d.session_token AND l.dispatch_key = d.dispatch_key)
+			ORDER BY d.id DESC LIMIT 1`,
+			projectKey, change, nullIfEmpty(in.SessionToken), in.Key, in.StartedAt).Scan(&in.Request); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return records.Dispatch{}, err
+		}
+	}
 	if in.StageRunID == nil {
 		// The stage run holding the begin instant, by the rule
 		// 0069_dispatch_stage_run.sql states -- among the runs of the
@@ -684,7 +701,7 @@ func openAutoStageRun(ctx context.Context, tx pgx.Tx, projectKey, change string,
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM stage_runs WHERE change_id = $1 AND ended_at IS NULL
 		               AND ($5::int IS NULL OR request_n IS NULL OR request_n = $5))
-		    OR EXISTS (SELECT 1 FROM dispatches WHERE change_id = $1 AND session_token = $2 AND dispatch_key = $3)
+		    OR EXISTS (SELECT 1 FROM dispatches WHERE change_id = $1 AND session_token = $2 AND dispatch_key = $3 AND request IS NOT DISTINCT FROM $5)
 		    OR EXISTS (SELECT 1 FROM stage_runs WHERE change_id = $1 AND ended_at > $4)`,
 		changeID, nullIfEmpty(in.SessionToken), nullIfEmpty(in.Key), in.StartedAt, in.Request).Scan(&skip); err != nil {
 		return nil, err
@@ -768,8 +785,7 @@ func insertDispatch(ctx context.Context, q interface {
 			model = EXCLUDED.model,
 			effort = EXCLUDED.effort,
 			pair_pick = EXCLUDED.pair_pick,
-			policy_role = COALESCE(EXCLUDED.policy_role, dispatches.policy_role),
-			request = COALESCE(EXCLUDED.request, dispatches.request)
+			policy_role = COALESCE(EXCLUDED.policy_role, dispatches.policy_role)
 		RETURNING `+dispatchColumns+`
 	`,
 		projectKey, change, in.StageRunID, nullIfEmpty(in.TaskID), in.Role, nullIfEmpty(in.Slot),
@@ -877,14 +893,24 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- session token %q runs on a harness whose transcript the harvester reads; drop -tokens, and end an inline row with -agent-id inline -commit <sha>", ErrTokensOnHarvestedSession, projectKey, change, in.Key, in.SessionToken)
 		}
 	}
+	// The row this end closes: the key holds one row per request (0137), so
+	// the named request's, else one whose agent this end names or that
+	// carries no request, else the open one, else the latest.
+	var rowID int64
 	var agentID *string
 	var startedAt time.Time
 	readErr := s.pool.QueryRow(ctx, `
-		SELECT d.agent_id, d.started_at
+		SELECT d.id, d.agent_id, d.started_at
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
 		WHERE c.project_key = $1 AND c.name = $2
-		  AND d.session_token = $3 AND d.dispatch_key = $4`,
-		projectKey, change, in.SessionToken, in.Key).Scan(&agentID, &startedAt)
+		  AND d.session_token = $3 AND d.dispatch_key = $4
+		  AND ($5::int IS NULL OR d.request = $5 OR d.request IS NULL OR d.agent_id = $6::text)
+		ORDER BY COALESCE(d.request = $5, false) DESC, COALESCE(d.agent_id = $6::text, false) DESC, d.ended_at IS NULL DESC, d.started_at DESC, d.id DESC
+		LIMIT 1`,
+		projectKey, change, in.SessionToken, in.Key, in.Request, nullIfEmpty(in.AgentID)).Scan(&rowID, &agentID, &startedAt)
+	if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
+		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q: find row: %w", in.Key, readErr)
+	}
 	// An inline end carrying a derived start moves an inline row begun
 	// late back to it, before any window check reads the start (kan-1044
 	// self-review, F1-b).
@@ -950,12 +976,12 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 		       END
 		FROM changes c
 		WHERE c.id = d.change_id AND c.project_key = $1 AND c.name = $2
-		  AND d.session_token = $3 AND d.dispatch_key = $4
+		  AND d.session_token = $3 AND d.dispatch_key = $4 AND d.id = $15
 		RETURNING `+qualifiedDispatchColumns("d"),
 		projectKey, change, in.SessionToken, in.Key,
 		nullIfEmpty(in.CommitSHA), nullIfEmpty(in.Outcome), in.EndedAt, nullIfEmpty(in.AgentID),
 		nullIfEmpty(in.Cause),
-		reportParam, nullIfEmpty(in.DiffBase), in.ReEnd, movedStart, nullIfEmpty(in.CauseDetail),
+		reportParam, nullIfEmpty(in.DiffBase), in.ReEnd, movedStart, nullIfEmpty(in.CauseDetail), rowID,
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -2017,7 +2043,9 @@ func (s *Store) StampDispatchAgent(ctx context.Context, sessionToken, key, agent
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE dispatches d
 		SET agent_id = $3
-		WHERE d.session_token = $1 AND d.dispatch_key = $2
+		WHERE d.id = (SELECT l.id FROM dispatches l
+		              WHERE l.session_token = $1 AND l.dispatch_key = $2
+		              ORDER BY l.started_at DESC, l.id DESC LIMIT 1)
 		  AND COALESCE(d.agent_id, '') = ''
 		  AND NOT EXISTS (SELECT 1 FROM dispatches o WHERE o.change_id = d.change_id AND o.id <> d.id AND o.agent_id = $3)
 	`, sessionToken, key, agentID)

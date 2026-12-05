@@ -218,9 +218,13 @@ type DispatchRetime struct {
 type DispatchEnd struct {
 	SessionToken string `json:"sessionToken"`
 	Key          string `json:"key"`
-	CommitSHA    string `json:"commitSha,omitempty"`
-	Outcome      string `json:"outcome,omitempty"`
-	Cause        string `json:"cause,omitempty"`
+	// Request names which /flow-interactive request's row under Key ends,
+	// as Dispatch.Request: one key holds a row per request. Nil ends the
+	// row whose agent is AgentID, else the open one, else the latest.
+	Request   *int   `json:"request,omitempty"`
+	CommitSHA string `json:"commitSha,omitempty"`
+	Outcome   string `json:"outcome,omitempty"`
+	Cause     string `json:"cause,omitempty"`
 	// CauseDetail is free text beside Cause (the red verify's log path);
 	// it follows Cause's last-write-wins and is never grouped on.
 	CauseDetail string       `json:"causeDetail,omitempty"`

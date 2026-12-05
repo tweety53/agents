@@ -1611,7 +1611,7 @@ describe("interactive run view", () => {
     dot(1, "running", "running");
   });
 
-  it("interactive run view draws each review-panel reviewer as its own line and agent, named by its slot", async () => {
+  it("interactive run view draws a review panel's slots on one panel-reviewer line, as in any run, and each agent by its slot", async () => {
     listStageRunsMock.mockResolvedValue(stageRunsResponse([...r6, ...r7]));
     const subagents = [{ role: "reviewer", key: "panel-0-performance", model: "opus", effort: "medium", startedAt: at(2) }];
     fetchStatsViewMock.mockImplementation((view: string) =>
@@ -1627,11 +1627,10 @@ describe("interactive run view", () => {
     const main = await screen.findByRole("region", { name: "Main" });
     const lines = await waitFor(() => {
       const l = within(main).getAllByTestId("phase-role").filter((r) => r.textContent!.startsWith("panel-reviewer"));
-      expect(l).toHaveLength(2);
+      expect(l).toHaveLength(1);
       return l;
     });
-    expect(lines[0]).toHaveTextContent(/^panel-reviewer · primary ×1opus · high ×1 \(\$0\.50\)\$0\.501 failed$/);
-    expect(lines[1]).toHaveTextContent(/^panel-reviewer · performance ×1opus · medium ×1 \(\$0\.25\)\$0\.25running$/);
+    expect(lines[0]).toHaveTextContent(/^panel-reviewer ×2opus · high ×1 \(\$0\.50\), opus · medium ×1 \(\$0\.25\)\$0\.751 failedrunning$/);
     expect(within(main).getByTestId("phase-fail")).toHaveTextContent("panel-0-primary failed");
     const agents = screen.getByRole("region", { name: "Agents" });
     expect(agents.querySelectorAll("tbody tr")[1].children[0]).toHaveTextContent("reviewer · performance");
@@ -1693,6 +1692,11 @@ describe("residualCosts", () => {
     // Run 1 measured $10 with agent a's $3 inside it; run 2 has no header and holds agent b's $100.
     const r = residualCosts([run(1, 10, { a: 3 }), run(2, null, { b: 100 })], [], costs);
     expect(r.main).toBe(7);
+  });
+  it("counts an unrecorded agent whose usage spans several runs once, at its total cost", () => {
+    // Agent a's $3 is split $1 + $2 across two runs; costs holds its total.
+    const r = residualCosts([run(1, 10, { a: 1 }), run(2, 10, { a: 2 })], [], new Map([["a", 3]]));
+    expect(r.unrecorded).toEqual([{ role: "other", count: 1, cost: 3, models: "unknown ×1" }]);
   });
 });
 

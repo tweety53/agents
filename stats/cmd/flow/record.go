@@ -929,11 +929,16 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	tokens := fset.String("tokens", "", "the token usage a same-session (inline) dispatch spent, as comma-separated key=value pairs over: input, output, cache-read, cache-creation (optional -- for a harness that writes no transcript the harvester could credit the inline row from)")
 	endedAt := fset.String("ended-at", "", "a back-filled row's real end instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it closes the row")
 	diffBase := fset.String("diff-base", "", "corrects the sha (or comma-joined shas) begin recorded as the HEAD this dispatch verified -- optional: omitted, begin's value stands")
+	request := fset.Int("request", 0, "the /flow-interactive request whose row under -key ends, a positive integer -- optional: omitted, the row of -agent-id, else the open one, else the latest")
 
 	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 	callerToken(sessionToken, getenv)
+	if *request < 0 {
+		fmt.Fprintf(stderr, "flow: -request %d is not a request number: pass the positive /flow-interactive request id, or omit it\n", *request)
+		return 2
+	}
 	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
@@ -1030,6 +1035,9 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		EndedAt:      ended,
 		CommitAt:     commitAt,
 		DiffBase:     *diffBase,
+	}
+	if *request > 0 {
+		in.Request = request
 	}
 	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
 		return cl.EndDispatch(ctx, projectKey, f.change, in)

@@ -261,7 +261,7 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	want := "record dispatch begin -C " + linked + " -change c1 -role implementer -model opus -effort low -task 1 -request 2" +
 		" -key task-1-implementer -session-token " + token + " -policy-role implementer -pair-pick judge: cheapest fit\n" +
 		"record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token +
-		" -outcome completed -agent-id a0123456789abcdef -commit " + sha + "\n"
+		" -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + sha + "\n"
 	if b, _ := os.ReadFile(log); string(b) != want {
 		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
 	}
@@ -272,15 +272,18 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 // its own row (-supersedes). An agent not stopped, a stop older than the open row's begin, a stopped
 // id another row already holds (a retried PreToolUse after the restart began) leave the open row
 // alone and begin nothing; a row ended aborted on a stopped agent whose restart begin never landed
-// is superseded with no second end; another session's open row is not this dispatch's.
+// is superseded with no second end; another session's or another request's open row is not this
+// dispatch's.
 func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 	t.Parallel()
 	token := caller.For("s1", "")
 	const stopped = "ab07944286b512b89"
 	row := func(key, agent, outcome, tok, started string) map[string]any {
-		return map[string]any{"key": key, "agentId": agent, "outcome": outcome, "sessionToken": tok, "startedAt": started}
+		return map[string]any{"key": key, "agentId": agent, "outcome": outcome, "sessionToken": tok, "startedAt": started, "request": 2}
 	}
 	const before, after = "2026-12-04T22:59:22.103846Z", "2026-12-04T23:08:00Z"
+	otherRequest := row("task-1", "", "", token, before)
+	otherRequest["request"] = 1
 	beginArgs := " -change c1 -role implementer -model opus -effort low -task 1 -request 2 -key task-1 -session-token " + token + " -policy-role implementer"
 	for _, c := range []struct {
 		name      string
@@ -297,6 +300,7 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 			row("task-1-stopped-8", stopped, "aborted", token, before), row("task-1", "", "", token, after)}, false, false, false},
 		{"end landed, begin did not", true, []map[string]any{row("task-1", stopped, "aborted", token, before)}, false, true, true},
 		{"another session's open row", true, []map[string]any{row("task-1", "", "", "cc-other-main", before)}, false, false, true},
+		{"another request's open row", false, []map[string]any{otherRequest}, false, false, true},
 	} {
 		main, linked := repoFixture(t)
 		vars, _ := trackerStore(t, main)
@@ -340,7 +344,7 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 		want := ""
 		if c.end {
 			want += "record dispatch end -C " + linked + " -change c1 -key task-1 -session-token " + token +
-				" -outcome aborted -agent-id " + stopped + " -ended-at 2026-12-04T23:07:13.729Z\n"
+				" -outcome aborted -agent-id " + stopped + " -ended-at 2026-12-04T23:07:13.729Z -request 2\n"
 		}
 		if c.beginsAny {
 			want += "record dispatch begin -C " + linked + beginArgs
@@ -403,7 +407,7 @@ func TestDispatchTrackerEndsAVisualVerifyRowOnStop(t *testing.T) {
 		t.Fatalf("end: rc %d, out %q", rc, out)
 	}
 	want := "record dispatch end -C " + linked + " -change c1 -key visual-verify-1 -session-token " + caller.For("s1", "") +
-		" -outcome completed -agent-id a0123456789abcdef\n"
+		" -outcome completed -request 2 -agent-id a0123456789abcdef\n"
 	if b, _ := os.ReadFile(log); string(b) != want {
 		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
 	}

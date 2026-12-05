@@ -5444,8 +5444,9 @@ func TestRecordDispatchRefusesOutOfSequencePlannerKey(t *testing.T) {
 
 // TestRecordDispatchKeepsRequest pins the request column (kan-1081
 // self-review, F5): an operator-asked row records the /flow-interactive
-// request it ran for, and a re-begin that names none keeps the stored one
-// and leaves an ended row ended.
+// request it ran for, a re-begin that names none keeps the stored one and
+// leaves an ended row ended, and a begin for another request is a row of
+// its own (0137).
 func TestRecordDispatchKeepsRequest(t *testing.T) {
 	t.Parallel()
 	st, _ := newRecordStore(t)
@@ -5506,17 +5507,21 @@ func TestRecordDispatchKeepsRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunRecord: %v", err)
 	}
+	var ones []int
 	for _, d := range rec.Dispatches {
 		switch d.Key {
 		case "operator-1":
-			if d.Request == nil || *d.Request != 13 {
-				t.Errorf("stored operator-1: Request = %v, want 13", d.Request)
+			if d.Request != nil {
+				ones = append(ones, *d.Request)
 			}
 		case "operator-2":
 			if d.Request != nil {
 				t.Errorf("stored operator-2: Request = %d, want nil", *d.Request)
 			}
 		}
+	}
+	if fmt.Sprint(ones) != "[12 13]" {
+		t.Errorf("stored operator-1 rows' requests = %v, want [12 13]", ones)
 	}
 }
 

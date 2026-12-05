@@ -32,7 +32,8 @@ import (
 //     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. An open row
 //     whose agent the operator stopped (its meta sidecar's stoppedByUser) is ended aborted on that
 //     agent's id and last transcript write, and the dispatch begun with `-supersedes <that id>`, so
-//     the restart is a row of its own on its own pair (dtStoppedAgent). The change, its
+//     the restart is a row of its own on its own pair (dtStoppedAgent). A key holds one row per
+//     request, so only a row of the dispatch's own request counts as open under it. The change, its
 //     project and /flow-interactive request are the session's latest open stage run's, else its
 //     latest's; the prompt's `Request: <n>` line is the request, else a `<change>-r<n>` worktree
 //     the prompt names, else the stage run's.
@@ -65,7 +66,7 @@ import (
 //     the role's allowed pairs first, there is no override. An unreadable store or policy passes.
 //
 // SubagentStop: the stopping agent's row is ended `completed` with `flow record dispatch end`,
-// under the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
+// under its request (as begin reads it) and the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
 // meta sidecar, its dispatcher's token (caller.For the session and the sidecar's parentAgentId),
 // its agent id and the last `commit: <id> <sha>` line of its final message (the payload's
 // last_assistant_message, else the transcript's). A self-review key is ended by its
@@ -212,9 +213,14 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 			held[id] = true
 		}
 	}
+	request := dtPromptRequest(prompt, run.change)
+	if request == "" {
+		request = run.request
+	}
 	supersedes := ""
 	for _, r := range rows {
-		if r["key"] != key || strOf(r["sessionToken"]) != token {
+		// A key holds one row per request (0137): another request's row under it is not this one's.
+		if r["key"] != key || strOf(r["sessionToken"]) != token || dtRowRequest(r) != request {
 			continue
 		}
 		rowAgent := strOf(r["agentId"])
@@ -230,6 +236,9 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 			end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
 				"-session-token", token, "-outcome", "aborted",
 				"-agent-id", stopped, "-ended-at", at.UTC().Format(time.RFC3339Nano)}
+			if request != "" {
+				end = append(end, "-request", request)
+			}
 			if _, rc, err := hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...); err != nil || rc != 0 {
 				return nil
 			}
@@ -258,10 +267,6 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 	if m := dtTaskKey.FindStringSubmatch(key); m != nil {
 		args = append(args, "-task", m[1])
 	}
-	request := dtPromptRequest(prompt, run.change)
-	if request == "" {
-		request = run.request
-	}
 	if request != "" {
 		args = append(args, "-request", request)
 	}
@@ -273,6 +278,17 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 		args = append(args, "-supersedes", supersedes)
 	}
 	return args
+}
+
+// dtRowRequest is a `flow record dispatches` row's request as the hook passes one, "" for none.
+func dtRowRequest(r map[string]any) string {
+	switch n := r["request"].(type) {
+	case float64:
+		return strconv.Itoa(int(n))
+	case json.Number:
+		return n.String()
+	}
+	return ""
 }
 
 // dtStoppedAgent is the agent the operator stopped under key in the session whose transcript is
@@ -512,6 +528,13 @@ func dtEnd(env core.Env, payload map[string]any) {
 	}
 	end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
 		"-session-token", caller.For(session, meta.Parent), "-outcome", "completed"}
+	request := dtPromptRequest(prompt, run.change)
+	if request == "" {
+		request = run.request
+	}
+	if request != "" {
+		end = append(end, "-request", request) // the key holds a row per request; end this one's
+	}
 	if m := dtAgentTranscript.FindStringSubmatch(filepath.Base(transcript)); m != nil {
 		end = append(end, "-agent-id", m[1]) // lets a resumed agent's later stop move the row's end
 	}

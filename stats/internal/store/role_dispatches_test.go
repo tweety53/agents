@@ -96,3 +96,27 @@ func TestRoleDispatchesCountsHeadlessCalls(t *testing.T) {
 		t.Errorf("row = %+v", r)
 	}
 }
+
+// TestRoleDispatchesHidesABackfilledSpan: a row 0138 backfilled has no
+// known span, so it reads with no end and never weighs on a role's median.
+func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
+	t.Parallel()
+	st, pool := newRecordStore(t)
+	ctx := context.Background()
+	seedChange(t, st, "p", "kan-1")
+	at := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
+	if _, err := pool.Exec(ctx, `INSERT INTO dispatches (change_id, seq, role, model, effort, agent_id, dispatch_key, started_at, ended_at, outcome, policy_role, time_split, notes)
+		SELECT id, 1, 'panel-reviewer', 'opus', 'low', 'a1', 'panel-1-primary', $1, $1, 'completed', 'panel-reviewer', 'null'::jsonb,
+			'backfilled by 0138 from stage run metrics.dispatches: panel-1-primary'
+		FROM changes WHERE project_key = 'p' AND name = 'kan-1'`, at); err != nil {
+		t.Fatal(err)
+	}
+	p := "p"
+	rows, err := st.RoleDispatches(ctx, store.Period{From: at.Add(-time.Hour), To: at.Add(time.Hour)}, &p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].EndedAt != nil || rows[0].Outcome != "completed" {
+		t.Errorf("rows = %+v, want the backfilled row with no end", rows)
+	}
+}
