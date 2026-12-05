@@ -19,8 +19,8 @@ import (
 // — decide one /flow-interactive request's review panel with one headless, tool-less model call on
 // the decider role's first base pair, the same call plan-check makes for /flow. Its system prompt is
 // skills/flow-interactive/review-decide-prompt.md under FLOW_GUARD_REPO_ROOT followed by
-// skills/flow/fragments/review-catalog.md; its stdin is panel-reviewer's base pairs
-// (`## Allowed pairs`), the request brief and the diff, cut at the digest cap.
+// skills/flow/fragments/review-catalog.md; its stdin is panel-reviewer's base pairs,
+// one per line (`## Allowed pairs`), the request brief and the diff, cut at the digest cap.
 //
 // The answer is `{"panel":[{"slots":[<id>],"pair":<pair>,"reason":…}, …],"reason":…}`. An empty
 // panel is a skip: nothing is written and stdout is `review-decide: skip — <reason>`. Otherwise the
@@ -81,7 +81,7 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(base[core.BundleRole]) == 0 {
 		return fail("candidates-empty", core.BundleRole+" has no "+harness+" base pair to pick from")
 	}
-	digest := "## Allowed pairs\n\n- `" + core.BundleRole + "`: " + strings.Join(base[core.BundleRole], ", ") +
+	digest := "## Allowed pairs\n\n" + strings.Join(base[core.BundleRole], "\n") +
 		"\n\n## The request\n\n" + string(in[0]) + "\n\n## Diff\n\n" + string(in[1])
 
 	var system string

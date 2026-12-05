@@ -54,7 +54,7 @@ func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 		t.Errorf("stdout %q", r.Out)
 	}
 	in := stub.stdin(t)
-	for _, want := range []string{"- `panel-reviewer`: opus/flow-low, opus/flow-medium", "Request 7: cache the login lookup.", "+cache"} {
+	for _, want := range []string{"## Allowed pairs\n\nopus/flow-low\nopus/flow-medium\n\n## The request", "Request 7: cache the login lookup.", "+cache"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("digest lacks %q", want)
 		}
@@ -91,7 +91,7 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 		"no primary": {`{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel lacks primary"},
 		"mutation":   {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "mutation is not run per request"},
 		"bundle":     {`{"slots":["primary","principles"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one"},
-		"bad pair":   {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair opus/flow-high is not one of"},
+		"bad pair":   {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair \"opus/flow-high\" is not one of"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

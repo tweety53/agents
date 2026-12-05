@@ -305,7 +305,7 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 	case pair == "":
 		return what + " names no pair"
 	case !slices.Contains(base[role], pair):
-		return fmt.Sprintf("%s's pair %s is not one of %s's allowed pairs (%s)", what, pair, role, strings.Join(base[role], ", "))
+		return fmt.Sprintf("%s's pair %q is not one of %s's allowed pairs (%s)", what, pair, role, strings.Join(base[role], ", "))
 	}
 	return ""
 }
