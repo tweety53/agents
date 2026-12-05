@@ -97,7 +97,7 @@ func TestRoleDispatchesCountsHeadlessCalls(t *testing.T) {
 	}
 }
 
-// TestRoleDispatchesHidesABackfilledSpan: a row 0138 backfilled has no
+// TestRoleDispatchesHidesABackfilledSpan: a row 0138 or 0140 backfilled has no
 // known span, so it reads with no end and never weighs on a role's median.
 func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 	t.Parallel()
@@ -106,8 +106,12 @@ func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 	seedChange(t, st, "p", "kan-1")
 	at := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
 	if _, err := pool.Exec(ctx, `INSERT INTO dispatches (change_id, seq, role, model, effort, agent_id, dispatch_key, started_at, ended_at, outcome, policy_role, time_split, notes)
-		SELECT id, 1, 'panel-reviewer', 'opus', 'low', 'a1', 'panel-1-primary', $1, $1, 'completed', 'panel-reviewer', 'null'::jsonb,
+		SELECT id, 1, 'panel-reviewer', 'opus', 'low', 'a1', 'panel-1-primary', $1::timestamptz, $1::timestamptz, 'completed', 'panel-reviewer', 'null'::jsonb,
 			'backfilled by 0138 from stage run metrics.dispatches: panel-1-primary'
+		FROM changes WHERE project_key = 'p' AND name = 'kan-1'
+		UNION ALL
+		SELECT id, 2, 'panel-rerun', 'opus', 'low', 'a2', 'panel-2-primary', $1::timestamptz, $1::timestamptz, 'completed', 'panel-rerun', 'null'::jsonb,
+			'backfilled by 0140 from stage run metrics.dispatches: panel-2-primary re-review'
 		FROM changes WHERE project_key = 'p' AND name = 'kan-1'`, at); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +120,12 @@ func TestRoleDispatchesHidesABackfilledSpan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].EndedAt != nil || rows[0].Outcome != "completed" {
-		t.Errorf("rows = %+v, want the backfilled row with no end", rows)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want both backfilled rows", rows)
+	}
+	for _, r := range rows {
+		if r.EndedAt != nil || r.Outcome != "completed" {
+			t.Errorf("%s row = %+v, want no end", r.Key, r)
+		}
 	}
 }
