@@ -14,7 +14,7 @@ Resolve worktrees (`core.md`), find the canonical one holding `<changeRoot>/task
 
 Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree. If both `design repo` and `mockups` are declared, run `flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md` (fix non-zero exit first).
 
-Load `skills/flow/visual-verify.md` only if `flow-guard check-visual-trigger <worktree>` matches the diff, `decision.json` requires visual verification, or a task adds/changes a capture spec.
+Load `skills/flow/visual-verify.md` only if `flow-guard visual-verdict -change <name> <worktree> check` exits 1, `decision.json` requires visual verification, or a task adds/changes a capture spec.
 
 ## 3. Execute groups
 

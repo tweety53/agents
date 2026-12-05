@@ -1028,3 +1028,19 @@ func TestRunVerifyListRefusesANonDirectoryCanonicalWorktree(t *testing.T) {
 		}
 	}
 }
+
+// TestRunVerifyListRunsTheRowForAnUnanswerableSibling pins that a sibling
+// worktree whose diff cannot be answered (no base) runs the visual row even
+// when the canonical worktree's own diff misses `ui paths`.
+func TestRunVerifyListRunsTheRowForAnUnanswerableSibling(t *testing.T) {
+	t.Parallel()
+	v := newVVRepos(t)
+	app := v.repo("app", map[string]string{".flow/project.md": "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n\n" +
+		"| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-RAN <specs>` |\n"})
+	web := v.repo("web", nil)
+	v.commit(web, "src/a.tsx")
+	rvlGit(t, web, "remote", "remove", "origin")
+	if rc, out := rvlRunIn(t, app, "", app, "visual"); rc != 0 || !strings.Contains(out, "VISUAL-RAN") {
+		t.Errorf("exit %d, the row did not run for the unanswerable sibling %s:\n%s", rc, web, out)
+	}
+}

@@ -20,7 +20,8 @@
 // worktrees map), else the merge base of HEAD and resolve-base-branch's base,
 // printed as `- kickoff base: not recorded …`. A sibling worktree of the change
 // whose diff touches the `ui paths` as `<its repository name>/<path>` runs the
-// row too, its path and base filling `<frontend-root>` and `<merge-base>`. A
+// row too, its path and base filling `<frontend-root>` and `<merge-base>`. One
+// whose diff cannot be answered (no base, git failing) runs the row as well. A
 // `visual` list runs that row alone; skipped, it prints `- visual verify — not
 // run: …` and exits 0. A `regression checkout` cell runs the row from that
 // checkout's worktree on <worktree>'s branch; with none — or a `git worktree
@@ -165,15 +166,16 @@ func rvlNamedSiblings(env core.Env, canon string) (worktrees []string, bases map
 		if filepath.Dir(m) == parent || !core.IsDir(m) {
 			continue
 		}
+		// A sibling whose base does not resolve is kept with no base: its
+		// diff cannot be answered, which is never read as "no UI change".
+		mb := ""
 		var base bytes.Buffer
-		if core.Registry["resolve-base-branch"]([]string{m}, core.QuietReasons(env), &base, io.Discard) != 0 {
-			continue
+		if core.Registry["resolve-base-branch"]([]string{m}, core.QuietReasons(env), &base, io.Discard) == 0 {
+			if out, ok := core.Capture(git("-C", m, "merge-base", "HEAD", gitops.ResolveRemoteBase(git, m, strings.TrimSpace(base.String())))); ok {
+				mb = strings.TrimSpace(out)
+			}
 		}
-		mb, ok := core.Capture(git("-C", m, "merge-base", "HEAD", gitops.ResolveRemoteBase(git, m, strings.TrimSpace(base.String()))))
-		if !ok {
-			continue
-		}
-		worktrees, bases[m] = append(worktrees, m), strings.TrimSpace(mb)
+		worktrees, bases[m] = append(worktrees, m), mb
 	}
 	if len(worktrees) == 0 {
 		return nil, bases
@@ -197,11 +199,15 @@ func rvlRecordedBases(env core.Env, change, canon string) (worktrees []string, b
 	}
 	st := core.ParseState(string(out))
 	for i, k := range st.Keys {
-		if st.Values[i] != "-" {
-			worktrees, bases[k] = append(worktrees, k), st.Values[i]
-			if r, err := filepath.EvalSymlinks(k); err == nil && bases[r] == "" {
-				bases[r] = st.Values[i]
-			}
+		// A worktree recorded with no base (`-`) is kept with none: its diff
+		// cannot be answered, which is never read as "no UI change".
+		v := st.Values[i]
+		if v == "-" {
+			v = ""
+		}
+		worktrees, bases[k] = append(worktrees, k), v
+		if r, err := filepath.EvalSymlinks(k); err == nil && bases[r] == "" {
+			bases[r] = v
 		}
 	}
 	return worktrees, bases
@@ -259,45 +265,18 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 		return "", "", "", "", false
 	}
 	worktrees, bases := rvlKickoffBases(env, change, canon)
-	mb := ""
-	changed := func() ([]string, error) {
-		r := wt
-		if e, err := filepath.EvalSymlinks(wt); err == nil {
-			r = e
-		}
-		if mb = bases[r]; mb == "" {
-			var base bytes.Buffer
-			if core.Registry["resolve-base-branch"]([]string{wt}, core.QuietReasons(env), &base, io.Discard) != 0 {
-				return nil, fmt.Errorf("no base branch")
-			}
-			ref := gitops.ResolveRemoteBase(git, wt, strings.TrimSpace(base.String()))
-			fmt.Fprintf(stdout, "- kickoff base: not recorded for %s — selecting from merge-base HEAD %s\n", wt, ref)
-			m, ok := core.Capture(git("-C", wt, "merge-base", "HEAD", ref))
-			if !ok {
-				return nil, fmt.Errorf("no merge base")
-			}
-			mb = strings.TrimSpace(m)
-		}
-		names, ok := core.Capture(git("-C", wt, "diff", "--no-renames", "--name-only", mb+"..HEAD"))
-		if !ok {
-			return nil, fmt.Errorf("no diff")
-		}
-		return strings.Split(names, "\n"), nil
-	}
 	// A base that does not resolve runs the row: running more is the safe side.
-	own := visualTrigger(core.QuietReasons(env), wt, changed, io.Discard, io.Discard) != 1
+	mb, _ := rvlOwnBase(env, wt, bases, stdout)
+	own := rvlUIDiff(env, wt, wt, mb) != 1
 	bases[wt] = mb
 	siblings := slices.DeleteFunc(worktrees, func(w string) bool { return w == wt })
-	root, base := siblingFrontend(wt, siblings, bases, func(s string) bool {
-		names, ok := core.Capture(git("-C", s, "diff", "--no-renames", "--name-only", bases[s]+"..HEAD"))
-		common, ok2 := core.Capture(git("-C", s, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-		if !ok || !ok2 {
-			return false
+	answers := map[string]int{}
+	for _, s := range siblings {
+		if answers[s] = rvlUIDiff(env, wt, s, bases[s]); answers[s] == 2 {
+			own = true
 		}
-		e := core.QuietReasons(env)
-		e.Stdin = strings.NewReader(names + "\n")
-		return core.Registry["check-visual-trigger"]([]string{"--repo", filepath.Base(filepath.Dir(common)), wt}, e, io.Discard, io.Discard) == 0
-	})
+	}
+	root, base := siblingFrontend(wt, siblings, bases, func(s string) bool { return answers[s] == 0 })
 	if !own && root == wt {
 		return "", "", "", "", false
 	}
@@ -829,4 +808,62 @@ func rvlGreen(env core.Env, wt, list string) bool {
 	}
 	b, _ := os.ReadFile(g)
 	return strings.TrimSpace(string(b)) == h
+}
+
+// rvlOwnBase is wt's base: its kickoff base in bases (keyed by its
+// symlink-resolved path), else the merge base of HEAD and its remote base
+// branch, printed as `- kickoff base: not recorded …` on stdout.
+func rvlOwnBase(env core.Env, wt string, bases map[string]string, stdout io.Writer) (string, error) {
+	r := wt
+	if e, err := filepath.EvalSymlinks(wt); err == nil {
+		r = e
+	}
+	if mb := bases[r]; mb != "" {
+		return mb, nil
+	}
+	if mb := bases[wt]; mb != "" {
+		return mb, nil
+	}
+	git := core.EnvGit(env)
+	var base bytes.Buffer
+	if core.Registry["resolve-base-branch"]([]string{wt}, core.QuietReasons(env), &base, io.Discard) != 0 {
+		return "", fmt.Errorf("no base branch")
+	}
+	ref := gitops.ResolveRemoteBase(git, wt, strings.TrimSpace(base.String()))
+	fmt.Fprintf(stdout, "- kickoff base: not recorded for %s — selecting from merge-base HEAD %s\n", wt, ref)
+	m, ok := core.Capture(git("-C", wt, "merge-base", "HEAD", ref))
+	if !ok {
+		return "", fmt.Errorf("no merge base")
+	}
+	return strings.TrimSpace(m), nil
+}
+
+// rvlUIDiff answers whether w's diff from base touches canon's `ui paths`:
+// 0 yes, 1 no, 2 cannot answer (no base, git failed, or the trigger could
+// not answer). A worktree other than canon has its paths matched as
+// `<its repository name>/<path>`, its main checkout's basename.
+func rvlUIDiff(env core.Env, canon, w, base string) int {
+	if base == "" {
+		return 2
+	}
+	git := core.EnvGit(env)
+	names, ok := core.Capture(git("-c", "core.quotePath=false", "-C", w, "diff", "-z", "--no-renames", "--name-only", base+"..HEAD"))
+	if !ok {
+		return 2
+	}
+	prefix := ""
+	if w != canon {
+		common, ok := core.Capture(git("-C", w, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+		if !ok {
+			return 2
+		}
+		prefix = filepath.Base(filepath.Dir(strings.TrimSpace(common))) + "/"
+	}
+	var paths []string
+	for _, p := range strings.Split(names, "\x00") {
+		if p != "" {
+			paths = append(paths, prefix+p)
+		}
+	}
+	return visualTrigger(core.QuietReasons(env), canon, func() ([]string, error) { return paths, nil }, io.Discard, io.Discard)
 }

@@ -1,6 +1,7 @@
 package visual
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,18 +14,29 @@ import (
 )
 
 // flow-guard visual-verdict — minimal HEAD-stamped pass/fail gate recording
-// that visual verification ran at the worktree's current HEAD.
+// that visual verification ran at the HEAD of every worktree it covers.
 //
 // Usage:
 //
-//	flow-guard visual-verdict <worktree> pass
-//	flow-guard visual-verdict <worktree> fail <screen>...
-//	flow-guard visual-verdict <worktree> [check]
+//	flow-guard visual-verdict [-change <name>] <worktree> pass
+//	flow-guard visual-verdict [-change <name>] <worktree> fail <screen>...
+//	flow-guard visual-verdict [-change <name>] <worktree> [check]
+//
+// <worktree> is the change's canonical worktree. When its project declares
+// no `## visual verification` section, it alone is covered, always. Otherwise
+// every worktree of the change -- <worktree> and the ones run-verify-list
+// resolves (rvlKickoffBases: the `flow state` record for <change>, else the
+// named siblings) -- is covered when its diff from its base touches the
+// canonical `ui paths` (a sibling's paths as `<its repository name>/<path>`)
+// or that cannot be answered: an unanswered question is never a pass.
+// pass stamps every covered worktree at its own HEAD; fail stamps them, or
+// <worktree> when none is covered. check passes when every covered worktree
+// holds a PASS at its current HEAD -- trivially when none is covered.
 //
 // Exit codes:
 //
-//	0  verdict is PASS at current HEAD
-//	1  verdict is FAIL, MISSING, or STALE (HEAD moved since verdict was recorded)
+//	0  verdict is PASS at current HEAD in every covered worktree
+//	1  a covered worktree's verdict is FAIL, MISSING, UNREADABLE, or STALE
 //	2  usage error or git error
 func init() { core.Registry["visual-verdict"] = visualVerdict }
 
@@ -35,101 +47,158 @@ type verdictRecord struct {
 }
 
 func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
+	usage := func(why string) int {
 		core.Reason(env, "usage")
-		fmt.Fprintln(stderr, "usage: flow-guard visual-verdict <worktree> [pass | fail <screen>... | check]")
+		fmt.Fprintf(stderr, "usage: flow-guard visual-verdict [-change <name>] <worktree> [pass | fail <screen>... | check]%s\n", why)
 		return 2
 	}
-	wt := core.CleanAbs(env, args[0])
+	change := ""
+	if len(args) > 0 && args[0] == "-change" {
+		if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+			return usage(" — -change needs a change name")
+		}
+		change, args = args[1], args[2:]
+	}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usage("")
+	}
 	action := "check"
 	if len(args) >= 2 {
 		action = args[1]
 	}
-	if action != "check" && action != "pass" && action != "fail" {
-		core.Reason(env, "usage")
-		fmt.Fprintf(stderr, "usage: visual-verdict: unknown action %q\n", action)
-		return 2
+	switch {
+	case action != "check" && action != "pass" && action != "fail":
+		return usage(fmt.Sprintf(" — unknown action %q", action))
+	case action == "fail" && len(args) < 3:
+		return usage(" — fail needs at least one <screen>")
+	case action != "fail" && len(args) > 2:
+		return usage(fmt.Sprintf(" — %s takes no further arguments", action))
 	}
-	if action == "fail" && len(args) < 3 {
-		core.Reason(env, "usage")
-		fmt.Fprintln(stderr, "usage: visual-verdict <worktree> fail <screen>...")
-		return 2
-	}
+	wt := core.CleanAbs(env, args[0])
 
+	type stamp struct{ wt, head, path string }
+	var stamps []stamp
 	git := core.EnvGit(env)
-	headOut, ok := core.Capture(git("-C", wt, "rev-parse", "HEAD"))
-	if !ok {
-		core.Reason(env, "git-failed")
-		fmt.Fprintf(stderr, "visual-verdict: cannot resolve HEAD in %s\n", wt)
-		return 2
+	covered := verdictWorktrees(env, change, wt, stdout)
+	if len(covered) == 0 && action == "fail" {
+		covered = []string{wt}
 	}
-	head := strings.TrimSpace(headOut)
-
-	pathOut, ok := core.Capture(git("-C", wt, "rev-parse", "--git-path", "flow-visual-verdict"))
-	if !ok {
-		core.Reason(env, "git-failed")
-		fmt.Fprintf(stderr, "visual-verdict: cannot resolve git-path in %s\n", wt)
-		return 2
+	if len(covered) == 0 {
+		fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS — no change worktree's diff touches `ui paths`\n")
+		return 0
 	}
-	stampPath := strings.TrimSpace(pathOut)
-	if !filepath.IsAbs(stampPath) {
-		stampPath = filepath.Join(wt, stampPath)
+	for _, w := range covered {
+		headOut, ok := core.Capture(git("-C", w, "rev-parse", "HEAD"))
+		if !ok {
+			core.Reason(env, "git-failed")
+			fmt.Fprintf(stderr, "visual-verdict: cannot resolve HEAD in %s — a change worktree that is gone or not a git worktree; restore it, or drop it from the change's `flow state` worktrees record, then re-run\n", w)
+			return 2
+		}
+		pathOut, ok := core.Capture(git("-C", w, "rev-parse", "--git-path", "flow-visual-verdict"))
+		if !ok {
+			core.Reason(env, "git-failed")
+			fmt.Fprintf(stderr, "visual-verdict: cannot resolve git-path in %s\n", w)
+			return 2
+		}
+		p := strings.TrimSpace(pathOut)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(w, p)
+		}
+		stamps = append(stamps, stamp{w, strings.TrimSpace(headOut), p})
 	}
 
 	switch action {
-	case "pass":
-		rec := verdictRecord{Head: head, Verdict: "PASS"}
-		if err := writeVerdictRecord(stampPath, rec); err != nil {
-			core.Reason(env, "write-failed")
-			fmt.Fprintf(stderr, "visual-verdict: write %s: %v\n", stampPath, err)
-			return 2
+	case "pass", "fail":
+		rec := verdictRecord{Verdict: "PASS"}
+		if action == "fail" {
+			rec = verdictRecord{Verdict: "FAIL", Failing: args[2:]}
 		}
-		fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS %s\n", head)
+		for _, s := range stamps {
+			rec.Head = s.head
+			if err := writeVerdictRecord(s.path, rec); err != nil {
+				core.Reason(env, "write-failed")
+				fmt.Fprintf(stderr, "visual-verdict: write %s: %v\n", s.path, err)
+				return 2
+			}
+			if action == "pass" {
+				fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS %s %s\n", s.head, s.wt)
+			} else {
+				fmt.Fprintf(stdout, "VISUAL-VERDICT: FAIL %s %s (%s)\n", s.head, s.wt, strings.Join(rec.Failing, ", "))
+			}
+		}
+		if action == "fail" {
+			core.Reason(env, "visual-fail")
+			return 1
+		}
 		return 0
-
-	case "fail":
-		screens := args[2:]
-		rec := verdictRecord{Head: head, Verdict: "FAIL", Failing: screens}
-		if err := writeVerdictRecord(stampPath, rec); err != nil {
-			core.Reason(env, "write-failed")
-			fmt.Fprintf(stderr, "visual-verdict: write %s: %v\n", stampPath, err)
-			return 2
-		}
-		core.Reason(env, "visual-fail")
-		fmt.Fprintf(stdout, "VISUAL-VERDICT: FAIL %s (%s)\n", head, strings.Join(screens, ", "))
-		return 1
 
 	default: // check
-		raw, err := os.ReadFile(stampPath)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				core.Reason(env, "verdict-missing")
-				fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — no visual verdict recorded for %s\n", wt)
-				return 1
+		rc := 0
+		for _, s := range stamps {
+			if reason, msg := checkVerdict(s.wt, s.head, s.path); reason != "" {
+				if rc == 0 {
+					core.Reason(env, reason)
+				}
+				rc = 1
+				fmt.Fprintln(stderr, msg)
+				continue
 			}
-			core.Reason(env, "verdict-unreadable")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: UNREADABLE — %s: %v\n", stampPath, err)
-			return 1
+			fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS %s %s\n", s.head, s.wt)
 		}
-		var rec verdictRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			core.Reason(env, "verdict-unreadable")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: UNREADABLE — parse %s: %v\n", stampPath, err)
-			return 1
-		}
-		if rec.Head != head {
-			core.Reason(env, "verdict-stale")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: STALE — recorded at %s, HEAD is %s\n", rec.Head, head)
-			return 1
-		}
-		if rec.Verdict != "PASS" {
-			core.Reason(env, "visual-fail")
-			fmt.Fprintf(stderr, "VISUAL-VERDICT: FAIL (%s)\n", strings.Join(rec.Failing, ", "))
-			return 1
-		}
-		fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS %s\n", head)
-		return 0
+		return rc
 	}
+}
+
+// checkVerdict is one worktree's check: the reason id and message when its
+// stamp is not a PASS at head, "" when it is.
+func checkVerdict(wt, head, stampPath string) (reason, msg string) {
+	raw, err := os.ReadFile(stampPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "verdict-missing", fmt.Sprintf("VISUAL-VERDICT: MISSING — no visual verdict recorded for %s", wt)
+		}
+		return "verdict-unreadable", fmt.Sprintf("VISUAL-VERDICT: UNREADABLE — %s: %v", stampPath, err)
+	}
+	var rec verdictRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return "verdict-unreadable", fmt.Sprintf("VISUAL-VERDICT: UNREADABLE — parse %s: %v", stampPath, err)
+	}
+	if rec.Head != head {
+		return "verdict-stale", fmt.Sprintf("VISUAL-VERDICT: STALE — %s recorded at %s, HEAD is %s", wt, rec.Head, head)
+	}
+	if rec.Verdict != "PASS" {
+		return "visual-fail", fmt.Sprintf("VISUAL-VERDICT: FAIL %s (%s)", wt, strings.Join(rec.Failing, ", "))
+	}
+	return "", ""
+}
+
+// verdictWorktrees is the worktrees the verdict covers (see the usage
+// comment): canon alone when its project declares no visual section.
+func verdictWorktrees(env core.Env, change, canon string, stdout io.Writer) []string {
+	var probe bytes.Buffer
+	none := func() ([]string, error) { return nil, nil }
+	if visualTrigger(core.QuietReasons(env), canon, none, io.Discard, &probe) == 2 && strings.Contains(probe.String(), vtNotConfigured) {
+		return []string{canon}
+	}
+	worktrees, bases := rvlKickoffBases(env, change, canon)
+	var out []string
+	if mb, _ := rvlOwnBase(env, canon, bases, stdout); rvlUIDiff(env, canon, canon, mb) != 1 {
+		out = append(out, canon)
+	}
+	rc := canon
+	if r, err := filepath.EvalSymlinks(canon); err == nil {
+		rc = r
+	}
+	for _, s := range worktrees {
+		rs := s
+		if r, err := filepath.EvalSymlinks(s); err == nil {
+			rs = r
+		}
+		if s != canon && rs != rc && rvlUIDiff(env, canon, s, bases[s]) != 1 {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func writeVerdictRecord(path string, rec verdictRecord) error {

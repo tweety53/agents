@@ -20,7 +20,7 @@ Run for each resolved worktree (`<name>` = the change, recorded on the guard run
 
 ### Live check & visual verification
 - **Live check** (when `plan.md` has `### Live check`): start stack, exercise items, write before/after figures to `live-verification.md` (before from a detached merge-base worktree, then removed); failure enters **The fix loop**.
-- **Visual verification:** if `git -C <wt> diff --name-only <merge-base>..HEAD | flow-guard check-visual-trigger <wt>` exits 0 and `decision.json` does not set `visual.verify: skipped`, load `skills/flow/visual-verify.md`, run its loop, and confirm `flow-guard visual-verdict <wt> check` exits 0 before writing `IN_PROGRESS`.
+- **Visual verification:** when the project declares `## visual verification` and `decision.json` does not set `visual.verify: skipped`, run `flow-guard visual-verdict -change <name> <wt> check` (it covers every change worktree whose diff touches `ui paths` or cannot be answered, and passes when none does). Exit 1: load `skills/flow/visual-verify.md`, run its loop, and re-run the check until it exits 0 before writing `IN_PROGRESS`. Exit 2: follow the guard's message (e.g. restore or drop a removed recorded worktree) and re-run; never treat it as a pass, and stop with `## Question` if it cannot be cleared.
 
 ## The fix loop
 

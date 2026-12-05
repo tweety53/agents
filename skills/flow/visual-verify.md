@@ -1,6 +1,6 @@
 # Visual verification
 
-Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visual-trigger` matches `ui paths` and `decision.json` does not set `visual.verify: skipped`.
+Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard visual-verdict -change <name> <worktree> check` exits 1 (a change worktree's UI diff has no PASS at its HEAD) and `decision.json` does not set `visual.verify: skipped`.
 
 ## Loop
 
@@ -26,7 +26,7 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
    - **Still unanswered:** end `flow.verify` with `-outcome stopped` and stop with `## Question` naming the blocker; never record `visual-verdict pass`.
    - Log item lines/verdicts/defects/departures in `<changeRoot>/visual-verification.md`; route defects to `verify.md`'s fix loop and re-capture/re-verify until clean.
    - A scoped re-run may mark an item its scope leaves untouched `n/a`, but not one no earlier round has `checked` or ruled `n/a` for the whole diff.
-6. **Commit & record:** delete and commit task-only captures; commit updated baselines (to `regression checkout` worktree or change branch) with `--trailer "Flow-Key: flow.visual-verify"`; run `flow-guard visual-verdict <worktree> pass` (or `fail <screen>...`).
+6. **Commit & record:** delete and commit task-only captures; commit updated baselines (to `regression checkout` worktree or change branch) with `--trailer "Flow-Key: flow.visual-verify"`; run `flow-guard visual-verdict -change <name> <worktree> pass` (or `fail <screen>...`) with the canonical worktree; it stamps every worktree the check covers, so never stamp one repo by hand.
 7. **Stop** any stack step 2 started.
 
 ## During `flow.implement` & `/flow-interactive`
