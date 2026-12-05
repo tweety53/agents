@@ -53,6 +53,7 @@ Plan alignment and senior code review against `plan.md` and `tasks.md` (or reque
 brief on `/flow-interactive`). Plan-bookkeeping drift is Minor; missing README update for a
 user-visible change is Important; undocumented mockup departure is Important; flake fixes must state
 their reproduction (≤5 bounded runs) or that none reproduced, and never widen tolerances/timeouts/retries/sleeps.
+Given a fix file with `## Still holds`, report each listed behaviour the diff puts at risk as Important.
 Given `GLOSSARY:`, report as Minor a new name contradicting it, or a new domain term it lacks.
 
 ### principles

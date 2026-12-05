@@ -14,6 +14,7 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
    - **Motions:** check start, intermediate, settled states (no flash/empty frame).
    - **Wire contract:** if matched `ui paths` draw nothing (DTOs/converters/filters), verify live API response shape and behaviour.
    - **No regressions:** inspect consumers of changed shared components/styles.
+   - **Still holds** (every full or scoped verification while the latest `fix-<k>.md` has `## Still holds`; a completion verifier, step 5, takes only its unanswered items): one item per line there without a test, reproduced as written; a line the app cannot reproduce is `n/a — <why not observable>`.
    Verifier answers every checklist item with one line, since an unanswered item hides its defects:
    - `<item>: checked — <evidence>` (frame path, response excerpt or consumer list)
    - `<item>: n/a — <why this diff can't affect it>`
