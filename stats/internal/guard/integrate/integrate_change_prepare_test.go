@@ -132,7 +132,9 @@ g -C "$WORK/b" merge -q --ff-only spectre/demo && g -C "$WORK/b" push -q origin 
 sut prepare "$WORK/a" demo
 check "mixed_run1_run2: prepare exits 0" '[ "$RC" -eq 0 ]'
 check "mixed_run1_run2: no base-moved stop, NEXT is commit" \
-  '! printf "%s" "$OUT" | grep -q "STOP: base-moved" && printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: .*commit"'`},
+  '! printf "%s" "$OUT" | grep -q "STOP: base-moved" && printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: .*commit"'
+sut commit "$WORK/a" demo "$WORK/a-worktrees/demo=feat(a): do the work"
+check "mixed_run1_run2: commit skips the landed worktree" '[ "$RC" -eq 0 ]'`},
 		{"mixed_roots", `# --- mixed_roots ---
 fixture
 mkdir -p "$WORK/b-worktrees/demo/openspec/changes/demo"

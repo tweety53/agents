@@ -184,6 +184,9 @@ func (c *ic) prepare() error {
 	for i := range c.wt {
 		f := c.reshapeFile(c.wt[i])
 		os.Remove(f)
+		if !ahead[i] { // landed: no base to reshape to, and nothing to commit
+			continue
+		}
 		rb := c.reshapeBase(c.wt[i], c.rb[i])
 		if err := os.WriteFile(f, []byte(rb+"\n"), 0o644); err != nil {
 			fmt.Fprintf(c.stderr, "integrate-change: %v\n", err)
