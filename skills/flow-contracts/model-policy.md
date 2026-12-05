@@ -5,8 +5,12 @@ Every `flow-*` dispatch carries `Role: <id>` naming a role below (default `gener
 
 Write the prompt to `<abs-worktree>/.flow/sdd/pair-judge/<key>.md`, then dispatch on the pair from
 `flow-guard pair-judge [--harness claude|antigravity] <role> <file>`.
-Claude Code pairs: `opus/flow-low` → `subagent_type: flow-low`, `model: opus` (`@medium` adds `effort: medium`).
-Antigravity pairs: `agy/flash_lite|flash|pro|inherit` → `invoke_subagent` `Model`. An explicit operator instruction overrides the pair.
+pair-judge prints `<model> <effort>`; the role's pair shape gives the type. Claude Code pairs:
+- `<model>/flow-<effort>` → `subagent_type: flow-<effort>`, `model: <model>`, no `effort`.
+- `<model>/<type>@<effort>` → `subagent_type: <type>`, `model: <model>`, `effort: <effort>`. `explorer` dispatches `subagent_type: Explore` with `effort: <effort>` (absent, it inherits the session's). `planner` is the main session, never dispatched.
+
+Antigravity pairs: `agy/flash_lite|flash|pro|inherit` → `invoke_subagent` `Model`.
+In a flow session, `flow-guard hook dispatch-tracker` denies a Claude Code dispatch whose `subagent_type`, `model` and `effort` match none of its role's allowed pairs (`model` always required). An operator who wants another pair adds it to the role's allowed pairs in the Agent roles view; there is no per-dispatch override.
 
 ## Allowed pairs
 

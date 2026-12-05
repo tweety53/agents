@@ -106,7 +106,7 @@ func antigravityNormalize(p map[string]any) map[string]any {
 	case "write_file":
 		out["tool_name"], in["file_path"] = "Write", strOf(args["Path"])
 	case "invoke_subagent":
-		out["tool_name"] = "Agent"
+		out["tool_name"], out["antigravity"] = "Agent", true
 		in["prompt"], in["model"], in["description"], in["subagent_type"] =
 			strOf(args["Prompt"]), strOf(args["Model"]), strOf(args["Role"]), strOf(args["TypeName"])
 	}

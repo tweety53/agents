@@ -21,10 +21,12 @@ import (
 //
 //  1. A fork (subagent_type "fork") inherits the parent's context and passes without the pointer
 //     check.
+//
 //  2. It denies a dispatch whose prompt does not carry the agent-baseline pointer: the rules in
 //     ~/.claude/CLAUDE.md are not inherited by a dispatched agent, so the prompt must name
 //     agent-baseline.md and the sentence that carries it on verbatim. PreToolUse cannot rewrite
 //     the input, so the deny returns the exact text to add.
+//
 //  3. A dispatch in a flow session whose change is not FINISHED has its row begun with
 //     `flow record dispatch begin`, unless one is open under its key or the key is the self-review
 //     pass's (`self-review-…`), whose row /flow-self-review opens and closes itself. An open row
@@ -34,6 +36,7 @@ import (
 //     project and /flow-interactive request are the session's latest open stage run's, else its
 //     latest's; the prompt's `Request: <n>` line is the request, else a `<change>-r<n>` worktree
 //     the prompt names, else the stage run's.
+//
 //  4. In a /flow-interactive session (its stage run's command) whose change is not FINISHED, it
 //     denies an implementer, operator-asked or general dispatch -- not an Explore or Plan type, a
 //     self-review-* or panel-* key -- whose prompt names no request (no `Request: <n>` line, no
@@ -48,6 +51,18 @@ import (
 //     pair pick the `.superpowers/sdd/pair-judge/<key>.pick` flow-guard pair-judge saved. The row's
 //     project is cwd's checkout's when its key is the stage run's, else the `<main>-worktrees/`
 //     checkout the prompt names under that key, else the one the store holds (dtChangeMain).
+//
+//  5. In a flow session whose change is not FINISHED, it denies a dispatch whose subagent_type +
+//     model + effort is none of its role's allowed pairs -- base or opt-in, from flowd's
+//     /api/v1/policy, Claude Code shapes as core.ClaudePair (pair-judge's parser) reads them;
+//     an Antigravity invoke_subagent (antigravityNormalize's marker) is not checked. The role is dtRoleID's
+//     (`Role:` line, else a flow-* type's Key shape, else explorer for Explore and general for
+//     general-purpose/claude/untyped); a type mapping to no role (Plan, claude-code-guide, ...) or a
+//     role the policy does not hold passes. A `<model>/flow-<effort>` pair takes that type with no
+//     effort or that effort; a `<model>/<type>@<effort>` pair needs `effort` passed, since an absent
+//     one inherits the session's. A missing `model` matches no pair. The deny names the role, what
+//     was passed and every allowed subagent_type/model/effort; an operator's other pair is added to
+//     the role's allowed pairs first, there is no override. An unreadable store or policy passes.
 //
 // SubagentStop: the stopping agent's row is ended `completed` with `flow record dispatch end`,
 // under the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
@@ -143,6 +158,10 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 		return
 	}
 	if reason := dtRequestDeny(env, payload, in); reason != "" {
+		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
+		return
+	}
+	if reason := dtPairDeny(env, payload, in); reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
 		return
 	}
@@ -379,6 +398,64 @@ func dtRequestDeny(env core.Env, payload, in map[string]any) string {
 		"(For an ask already recorded and still open, add `Request: <its n>` instead.) A request whose " +
 		"work lives in another repository passes with any worktree path once the prompt carries its " +
 		"`Request:` line."
+}
+
+// dtPairDeny is the deny reason for a dispatch in a flow session whose change is not FINISHED and
+// whose subagent_type + model + effort is none of its role's allowed pairs, "" when it passes (see
+// the header's step 5).
+func dtPairDeny(env core.Env, payload, in map[string]any) string {
+	typ, model, effort := strOf(in["subagent_type"]), strOf(in["model"]), strOf(in["effort"])
+	role := dtRoleID(strOf(in["prompt"]), typ)
+	if role == "" || payload["antigravity"] == true {
+		return ""
+	}
+	run := dtSession(env, strOf(payload["session_id"]))
+	if run.change == "" || run.project == "" || dtFinished(env, run.project, "", run.change) {
+		return ""
+	}
+	v, err := core.GetJSON(env, "/api/v1/policy", hookBound(env, 2*time.Second))
+	table, _ := v.(map[string]any)
+	row, ok := table[role].(map[string]any)
+	if err != nil || !ok {
+		return ""
+	}
+	var lines []string
+	for _, list := range []any{row["base"], row["optin"]} {
+		l, _ := list.([]any)
+		for _, p := range l {
+			pm, pt, pe, fixed, ok := core.ClaudePair(strOf(p))
+			if !ok {
+				continue // another harness's pair
+			}
+			if model != "" && strings.EqualFold(pm, model) && pt == typ && (effort == pe || (fixed && effort == "")) {
+				return ""
+			}
+			if fixed {
+				pe = "(none, or " + pe + ")"
+			}
+			lines = append(lines, "  subagent_type: "+pt+", model: "+pm+", effort: "+pe)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	passedModel, passedEffort := model, effort
+	if passedModel == "" {
+		passedModel = "(none)"
+	}
+	if passedEffort == "" {
+		passedEffort = "(none: inherits the session's)"
+		if m := dtFlowEffort.FindStringSubmatch(typ); m != nil {
+			passedEffort = "(none: " + m[1] + " by its type)"
+		}
+	}
+	return "Dispatch blocked (pair-not-allowed): this dispatch is role " + role + ", and subagent_type " + typ +
+		", model " + passedModel + ", effort " + passedEffort + " is none of its allowed pairs.\n\n" +
+		"Every dispatch runs on a pair its role allows (`flow policy get`, skills/flow-contracts/model-policy.md); " +
+		"pick one with `flow-guard pair-judge " + role + " <prompt file>` and re-send this call with exactly one of:\n\n" +
+		strings.Join(lines, "\n") + "\n\n" +
+		"`model` is required; an Explore or `@<effort>` type takes `effort` explicitly, else it inherits the session's. " +
+		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
 }
 
 // dtKey is a dispatch's row key: the prompt's column-0 `Key:` line, else the description's

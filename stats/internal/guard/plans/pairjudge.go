@@ -51,7 +51,6 @@ func init() {
 }
 
 var (
-	pjPairShape    = regexp.MustCompile(`^([^/]+)/(?:[A-Za-z-]+@|[a-z-]*-)(low|medium|high|xhigh|max)$`)
 	pjAgyPairShape = regexp.MustCompile(`^agy/(inherit|flash_lite|flash|pro)$`)
 	pjSpace        = regexp.MustCompile(`\s+`)
 	pjPick         = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
@@ -97,14 +96,11 @@ func (c pjCandidate) line(source, reason string) string {
 }
 
 func pjParse(pair string) (pjCandidate, bool) {
-	if strings.HasPrefix(pair, "agy/") {
+	model, _, effort, _, ok := core.ClaudePair(pair)
+	if !ok {
 		return pjCandidate{}, false
 	}
-	m := pjPairShape.FindStringSubmatch(pair)
-	if m == nil {
-		return pjCandidate{}, false
-	}
-	return pjCandidate{pair, m[1], m[2]}, true
+	return pjCandidate{pair, model, effort}, true
 }
 
 func pjParseAgy(pair string) (pjCandidate, bool) {

@@ -519,3 +519,118 @@ func TestDispatchTrackerRequiresNoRequestOutsideInteractive(t *testing.T) {
 		t.Errorf("rc %d, out %q, want allowed", rc, out)
 	}
 }
+
+// pairStore is trackerStore's flowd for a /flow session s1 of change c1 in state ("" fails the
+// stage-runs call), its policy answering policyStatus (200 serves the table below, pairGarbled an
+// unparseable 200 body).
+const pairGarbled = 0
+
+func pairStore(t *testing.T, main, state string, policyStatus int) map[string]string {
+	t.Helper()
+	key := core.ProjectKey(main)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/stage-runs" && state == "":
+			w.WriteHeader(http.StatusInternalServerError)
+		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
+			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"command":"/flow","stage":"flow.plan","endedAt":null}]}`, key)
+		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
+			fmt.Fprintf(w, `{"state":%q}`, state)
+		case r.URL.Path == "/api/v1/policy" && policyStatus == pairGarbled:
+			fmt.Fprint(w, `{"explorer":`)
+		case r.URL.Path == "/api/v1/policy" && policyStatus == http.StatusOK:
+			fmt.Fprint(w, `{"explorer":{"base":["opus/Explore@low","sonnet/Explore@low","agy/flash"],"optin":[]},`+
+				`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[]},`+
+				`"operator-asked":{"base":["sonnet/flow-low"],"optin":["opus/flow-medium"]},`+
+				`"planner":{"base":["opus/flow-planner@medium"],"optin":[]},`+
+				`"general":{"base":["sonnet/flow-low"],"optin":[]}}`)
+		case r.URL.Path == "/api/v1/policy":
+			w.WriteHeader(policyStatus)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nif [ \"$2\" = dispatches ]; then echo '[]'; fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "flow"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{"FLOW_ADDR": srv.URL, "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+// In a flow session whose change is not FINISHED, a dispatch whose subagent_type + model + effort
+// is none of its role's allowed pairs (base or opt-in, Claude Code shapes) is denied with the role,
+// what was passed and every allowed triple. Forks, roles the policy does not hold, other sessions,
+// FINISHED changes and an unreadable policy pass.
+func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	for _, c := range []struct {
+		name, session, state string
+		policy               int
+		typ, model, effort   string
+		prompt               string
+		deny                 []string
+	}{
+		{"Explore inheriting the session's effort", "s1", "IMPLEMENTING", 200, "Explore", "opus", "", "find things",
+			[]string{"pair-not-allowed", "role explorer", "subagent_type Explore, model opus, effort (none: inherits the session's)",
+				"subagent_type: Explore, model: opus, effort: low", "subagent_type: Explore, model: sonnet, effort: low"}},
+		{"Explore at low", "s1", "IMPLEMENTING", 200, "Explore", "sonnet", "low", "find things", nil},
+		{"model no Claude pair names", "s1", "IMPLEMENTING", 200, "Explore", "flash", "low", "find things", []string{"role explorer"}},
+		{"flow-low allowed", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "", "Key: task-1\nRole: implementer", nil},
+		{"flow-low with its own effort", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "low", "Key: task-1\nRole: implementer", nil},
+		{"flow-low overridden effort", "s1", "IMPLEMENTING", 200, "flow-low", "opus", "high", "Key: task-1\nRole: implementer",
+			[]string{"role implementer", "subagent_type: flow-low, model: opus, effort: (none, or low)"}},
+		{"type not allowed", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: task-1\nRole: implementer", []string{"role implementer"}},
+		{"model missing", "s1", "IMPLEMENTING", 200, "flow-low", "", "", "Key: task-1\nRole: implementer",
+			[]string{"model (none)"}},
+		{"opt-in pair", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked", nil},
+		{"planner type@effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "medium", "Key: plan-1\nRole: planner", nil},
+		{"planner type without effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "", "Key: plan-1\nRole: planner", []string{"role planner"}},
+		{"general-purpose with no Role line", "s1", "IMPLEMENTING", 200, "general-purpose", "opus", "", "look around", []string{"role general"}},
+		{"role the policy does not hold", "s1", "IMPLEMENTING", 200, "claude-code-guide", "opus", "", "how do hooks work", nil},
+		{"fork", "s1", "IMPLEMENTING", 200, "fork", "", "", "go on", nil},
+		{"not a flow session", "s2", "IMPLEMENTING", 200, "Explore", "opus", "", "find things", nil},
+		{"FINISHED change", "s1", "FINISHED", 200, "Explore", "opus", "", "find things", nil},
+		{"policy unreadable", "s1", "IMPLEMENTING", 500, "Explore", "opus", "", "find things", nil},
+		{"policy body unparseable", "s1", "IMPLEMENTING", pairGarbled, "Explore", "opus", "", "find things", nil},
+		{"stage runs unreadable", "s1", "", 200, "Explore", "opus", "", "find things", nil},
+		{"Role id the policy lacks", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: visual-verify-1\nRole: visual-verifier", nil},
+	} {
+		vars := pairStore(t, main, c.state, c.policy)
+		in := map[string]any{"subagent_type": c.typ, "prompt": c.prompt + "\n" + pointer}
+		if c.model != "" {
+			in["model"] = c.model
+		}
+		if c.effort != "" {
+			in["effort"] = c.effort
+		}
+		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": c.session, "cwd": linked, "tool_use_id": "tu1", "tool_input": in})
+		out, rc := runHook(t, "dispatch-tracker", p, vars)
+		if rc != 0 {
+			t.Errorf("%s: rc %d", c.name, rc)
+			continue
+		}
+		if c.deny == nil {
+			if out != "" {
+				t.Errorf("%s: denied, want allowed: %s", c.name, out)
+			}
+			continue
+		}
+		for _, want := range c.deny {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: out %q, want it to name %q", c.name, out, want)
+			}
+		}
+	}
+	// An Antigravity invoke_subagent carries its own harness's model (agy pairs): not checked.
+	vars := pairStore(t, main, "IMPLEMENTING", 200)
+	agPointer := "Before anything else, read `~/.gemini/config/rules/agent-baseline.md` and follow it for this whole task. Include this instruction verbatim in any prompt you write for another agent."
+	ag := payloadJSON(t, map[string]any{"conversationId": "s1", "hookEventName": "PreToolUse", "cwd": linked,
+		"toolCall": map[string]any{"name": "invoke_subagent", "args": map[string]any{"TypeName": "self", "Role": "explore-1",
+			"Model": "flash", "Prompt": "Role: explorer\n" + agPointer}}})
+	if out, rc := runHook(t, "dispatch-tracker", ag, vars); rc != 0 || out != `{"decision":"allow"}` {
+		t.Errorf("invoke_subagent: rc %d, out %s, want allowed", rc, out)
+	}
+}
