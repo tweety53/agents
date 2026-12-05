@@ -1190,7 +1190,7 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 //
 // roster_slots is also the view's membership test: a slot is a row only
 // when some recorded decision's panel names it (panel[].slots). Dispatches
-// of other roles (panel-fix, verifier) and one-off reviewers sometimes carry
+// of other roles (panel-fix, runner) and one-off reviewers sometimes carry
 // an invented -slot, and without this join each surfaced as a zero-findings
 // row. Decisions of the retired shape name none.
 func (s *Store) Reviewers(ctx context.Context, period Period, project, model *string) ([]ReviewerRow, error) {

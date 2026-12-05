@@ -1431,13 +1431,13 @@ func TestDispatchRoundBaseRoundTrips(t *testing.T) {
 	projectKey := fmt.Sprintf("proj-dispatch-round-base-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, "kan-1")
 
-	scoped := baseDispatch("verifier", "opus")
+	scoped := baseDispatch("visual-verifier", "opus")
 	scoped.Key = "visual-verify-2"
 	scoped.RoundBase = "c75529d2"
 	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", scoped); err != nil {
 		t.Fatalf("RecordDispatch (scoped): %v", err)
 	}
-	full := baseDispatch("verifier", "opus")
+	full := baseDispatch("visual-verifier", "opus")
 	full.Key = "visual-verify-3"
 	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", full); err != nil {
 		t.Fatalf("RecordDispatch (unscoped): %v", err)
@@ -1677,7 +1677,7 @@ func TestEndDispatchRecordsCause(t *testing.T) {
 		t.Fatalf("BeginStage: %v", err)
 	}
 
-	dispatch := baseDispatch("verifier", "sonnet")
+	dispatch := baseDispatch("visual-verifier", "sonnet")
 	dispatch.SessionToken = token
 	dispatch.Key = key
 	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", dispatch); err != nil {
@@ -1738,7 +1738,7 @@ func TestEndDispatchRecordsCauseDetail(t *testing.T) {
 	if _, err := st.BeginStage(ctx, begin); err != nil {
 		t.Fatalf("BeginStage: %v", err)
 	}
-	dispatch := baseDispatch("verifier", "sonnet")
+	dispatch := baseDispatch("visual-verifier", "sonnet")
 	dispatch.SessionToken, dispatch.Key = token, key
 	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", dispatch); err != nil {
 		t.Fatalf("RecordDispatch: %v", err)
@@ -3136,7 +3136,7 @@ func TestDispatchStartedAtReadsTheLatestRowsBegin(t *testing.T) {
 
 	projectKey := fmt.Sprintf("proj-started-at-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, "kan-1")
-	in := baseDispatch("verifier", "opus")
+	in := baseDispatch("visual-verifier", "opus")
 	in.SessionToken, in.Key = "mf-k1", "visual-verify-fix-11-gymie"
 	in.StartedAt = time.Date(2026, 10, 23, 9, 40, 11, 0, time.UTC)
 	if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
@@ -3675,7 +3675,7 @@ func TestEndDispatchTokenReplayIsIdempotent(t *testing.T) {
 		t.Fatalf("BeginStage: %v", err)
 	}
 
-	dispatch := baseDispatch("verifier", "sonnet")
+	dispatch := baseDispatch("visual-verifier", "sonnet")
 	dispatch.SessionToken = token
 	dispatch.Key = key
 	row, err := st.RecordDispatch(ctx, projectKey, "kan-1", dispatch)
@@ -4261,7 +4261,7 @@ func TestRekeyDispatchSetsTheKey(t *testing.T) {
 	seedChange(t, st, projectKey, "kan-1")
 
 	record := func(key string) int64 {
-		b := baseDispatch("verifier", "opus")
+		b := baseDispatch("visual-verifier", "opus")
 		b.Key = key
 		b.SessionToken = "mf-rekey"
 		b.AgentID = "inline"
@@ -4617,7 +4617,7 @@ func TestDispatchWindowsForSessionLeavesAConcurrentInlineSiblingOpen(t *testing.
 	seedChange(t, st, projectKey, "kan-1")
 
 	const sessionID = "session-inline-sibling"
-	first := baseDispatch("verifier", "opus")
+	first := baseDispatch("visual-verifier", "opus")
 	first.SessionToken = "tok-a"
 	first.SessionID = sessionID
 	first.AgentID = "inline"
@@ -4754,7 +4754,7 @@ func TestEndDispatchCorrectsDiffBase(t *testing.T) {
 	projectKey := fmt.Sprintf("proj-end-diff-base-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, "kan-1")
 
-	d := baseDispatch("verifier", "opus")
+	d := baseDispatch("visual-verifier", "opus")
 	d.SessionToken = "mf-diff-base"
 	d.Key = "visual-verify-fix-3-full-gymie"
 	d.DiffBase = "aa758b6a"
@@ -4784,7 +4784,7 @@ func TestFoldDispatchMovesTheDiffBaseAndDropsTheRow(t *testing.T) {
 
 	record := func(key, agent, token, base string) int64 {
 		t.Helper()
-		d := baseDispatch("verifier", "opus")
+		d := baseDispatch("visual-verifier", "opus")
 		d.Key, d.AgentID, d.SessionToken, d.DiffBase = key, agent, token, base
 		row, err := st.RecordDispatch(ctx, projectKey, "kan-1", d)
 		if err != nil {
@@ -4949,7 +4949,7 @@ func TestEndDispatchAdmitsAShortSkippedInlineRow(t *testing.T) {
 	seedChange(t, st, projectKey, "kan-1")
 
 	for _, key := range []string{"verify", "verify-2"} {
-		b := baseDispatch("verifier", "opus")
+		b := baseDispatch("visual-verifier", "opus")
 		b.Key = key
 		b.SessionToken = "mf-end-skipped"
 		b.AgentID = "inline"
@@ -4980,7 +4980,7 @@ func TestSetDispatchOutcome(t *testing.T) {
 	projectKey := fmt.Sprintf("proj-record-reoutcome-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, "kan-1")
 
-	b := baseDispatch("verifier", "opus")
+	b := baseDispatch("visual-verifier", "opus")
 	b.Key = "verify"
 	b.SessionToken = "mf-reoutcome"
 	row, err := st.RecordDispatch(ctx, projectKey, "kan-1", b)
@@ -5391,7 +5391,7 @@ func TestSetDispatchSlot(t *testing.T) {
 	if err := st.SetDispatchSlot(ctx, 1<<62, "primary"); !errors.Is(err, store.ErrDispatchNotFound) {
 		t.Fatalf("unknown id: err = %v, want store.ErrDispatchNotFound", err)
 	}
-	v := baseDispatch("verifier", "opus")
+	v := baseDispatch("visual-verifier", "opus")
 	v.Key = "verify"
 	v.SessionToken = "mf-reslot"
 	vrow, err := st.RecordDispatch(ctx, projectKey, "kan-1", v)
@@ -5438,41 +5438,6 @@ func TestRecordDispatchRefusesOutOfSequencePlannerKey(t *testing.T) {
 			t.Errorf("%s %s: %v, want accepted", tc.token, tc.key, err)
 		case tc.want != "" && (!errors.Is(err, store.ErrPlannerKeyOutOfSequence) || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s %s: %v, want ErrPlannerKeyOutOfSequence naming %s", tc.token, tc.key, err, tc.want)
-		}
-	}
-}
-
-// TestEndDispatchLaterVerifyGroupExtendsInlineVerifierRow pins that the
-// test group's end moves an inline verifier row's finish past the lint
-// group's (kan-1075 self-review, F4), and that an earlier end never pulls
-// it back.
-func TestEndDispatchLaterVerifyGroupExtendsInlineVerifierRow(t *testing.T) {
-	t.Parallel()
-	st, _ := newRecordStore(t)
-	ctx := context.Background()
-	projectKey := fmt.Sprintf("proj-verify-groups-%d", time.Now().UnixNano())
-	seedChange(t, st, projectKey, "kan-1")
-
-	in := baseDispatch("verifier", "sonnet")
-	in.SessionToken = "mf-verify"
-	in.Key = "verify"
-	in.AgentID = "inline"
-	start := in.StartedAt
-	lintEnd, testEnd := start.Add(5*time.Second), start.Add(30*time.Second)
-	for _, step := range []struct{ end, want time.Time }{
-		{lintEnd, lintEnd}, {testEnd, testEnd}, {lintEnd, testEnd},
-	} {
-		if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
-			t.Fatalf("RecordDispatch: %v", err)
-		}
-		out, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
-			SessionToken: in.SessionToken, Key: in.Key, Outcome: "completed", EndedAt: step.end,
-		})
-		if err != nil {
-			t.Fatalf("EndDispatch at %s: %v", step.end, err)
-		}
-		if out.EndedAt == nil || !out.EndedAt.Equal(step.want) {
-			t.Errorf("end at %s: ended_at = %v, want %s", step.end, out.EndedAt, step.want)
 		}
 	}
 }
@@ -5601,7 +5566,7 @@ func TestRestampDispatchEnd(t *testing.T) {
 	seedChange(t, st, projectKey, "kan-1")
 	base := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC)
 	record := func(key string) int64 {
-		in := baseDispatch("verifier", "opus")
+		in := baseDispatch("visual-verifier", "opus")
 		in.SessionToken, in.Key, in.AgentID, in.StartedAt = "mf-x", key, "inline", base
 		got, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
 		if err != nil {
@@ -5941,7 +5906,7 @@ func TestClosedUnmeasuredInlineRows(t *testing.T) {
 	before := start.Add(10 * time.Minute)
 	record := func(key, agent, session string, ended *time.Time) records.Dispatch {
 		t.Helper()
-		in := baseDispatch("verifier", "opus")
+		in := baseDispatch("visual-verifier", "opus")
 		in.Key = key
 		in.SessionToken = "mf-closed-" + key
 		in.SessionID = session

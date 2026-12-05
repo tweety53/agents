@@ -37,7 +37,7 @@ var ErrInvalidGuardRun = errors.New("store: invalid guard run")
 // not hold falls back to the project of the newest change whose worktrees map
 // names the run's worktree, a directory under it: a
 // guard run from a peer repository's worktree keys to that repository, which
-// is no project, and every capture and verifier run of gymie-playwright was
+// is no project, and every capture and lint or test run of gymie-playwright was
 // dropped. Any other unknown project is
 // ErrProjectNotFound: the INSERT ... SELECT inserts nothing, rather than
 // tripping the foreign key, so the refusal is a sentinel and not a 500.
@@ -108,8 +108,8 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 	out := in
 	err := q.QueryRow(ctx, `
 		INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at, reasons,
-			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, wait_ms)
-		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, wait_ms, change)
+		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, '')
 		FROM projects p
 		WHERE p.project_key = COALESCE(
 			(SELECT project_key FROM projects WHERE project_key = $1),
@@ -118,7 +118,7 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 				ORDER BY c.id DESC LIMIT 1))
 		RETURNING id, recorded_at, reasons
 	`, projectKey, in.Guard, in.Worktree, in.ExitCode, in.Outcome, in.DurationMS, recordedAt, reasons,
-		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.WaitMS).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
+		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.WaitMS, in.Change).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.GuardRun{}, fmt.Errorf("%w: %s", ErrProjectNotFound, projectKey)
@@ -266,28 +266,31 @@ type ChangeGuards struct {
 
 // ChangeGuardRuns reads the guard runs each window holds, in two queries
 // whatever the number of windows (decision parent-time-guard-runs).
-// Claimed are every project's runs whose worktree carries the path segment
-// -worktrees/<change> followed by "/" or the end -- any repository's
-// worktree directory of the change -- and whose
+// Claimed are the runs that name the change (guard_runs.change, in
+// ProjectKey) and every project's runs naming none whose worktree carries
+// the path segment -worktrees/<change> followed by "/" or the end -- any
+// repository's worktree directory of the change -- and whose
 // [recorded_at - duration_ms, recorded_at) overlaps [From, To), oldest
 // first. Unclaimed counts ProjectKey's runs in the same window whose
-// worktree carries no -worktrees/ segment: main-checkout runs no change can
-// claim. The result is in ws' order.
+// worktree carries no -worktrees/ segment and that name no change:
+// main-checkout runs no change can claim. The result is in ws' order.
 func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]ChangeGuards, error) {
 	const inWindow = `g.recorded_at > w.f AND g.recorded_at - g.duration_ms * interval '1 millisecond' < w.t`
-	segs, keys := make([]string, len(ws)), make([]string, len(ws))
+	segs, keys, changes := make([]string, len(ws)), make([]string, len(ws)), make([]string, len(ws))
 	froms, tos := make([]time.Time, len(ws)), make([]time.Time, len(ws))
 	for i, w := range ws {
-		segs[i], keys[i], froms[i], tos[i] = "-worktrees/"+w.Change, w.ProjectKey, w.From, w.To
+		segs[i], keys[i], changes[i], froms[i], tos[i] = "-worktrees/"+w.Change, w.ProjectKey, w.Change, w.From, w.To
 	}
 	out := make([]ChangeGuards, len(ws))
 	rows, err := s.pool.Query(ctx, `
-		SELECT w.i, g.id, g.guard, g.worktree, g.exit_code, g.outcome, g.duration_ms, g.recorded_at, g.reasons
-		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS w(seg, f, t, i)
+		SELECT w.i, g.id, g.guard, g.worktree, g.exit_code, g.outcome, g.duration_ms, g.recorded_at, g.reasons, COALESCE(g.change, '')
+		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[], $4::text[], $5::text[]) WITH ORDINALITY AS w(seg, f, t, pk, ch, i)
 		JOIN guard_runs g ON `+inWindow+`
-		  AND (strpos(g.worktree, w.seg || '/') > 0 OR right(g.worktree, length(w.seg)) = w.seg)
+		  AND (g.change IS NULL OR g.change = w.ch)
+		  AND (g.change IS NOT NULL AND g.project_key = w.pk
+		    OR strpos(g.worktree, w.seg || '/') > 0 OR right(g.worktree, length(w.seg)) = w.seg)
 		ORDER BY w.i, g.recorded_at, g.id
-	`, segs, froms, tos)
+	`, segs, froms, tos, keys, changes)
 	if err != nil {
 		return nil, fmt.Errorf("store: change guard runs: %w", err)
 	}
@@ -297,7 +300,7 @@ func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]Change
 			i int64
 			r records.GuardRun
 		)
-		if err := rows.Scan(&i, &r.ID, &r.Guard, &r.Worktree, &r.ExitCode, &r.Outcome, &r.DurationMS, &r.RecordedAt, &r.Reasons); err != nil {
+		if err := rows.Scan(&i, &r.ID, &r.Guard, &r.Worktree, &r.ExitCode, &r.Outcome, &r.DurationMS, &r.RecordedAt, &r.Reasons, &r.Change); err != nil {
 			return nil, fmt.Errorf("store: change guard runs: scan: %w", err)
 		}
 		out[i-1].Claimed = append(out[i-1].Claimed, r)
@@ -308,7 +311,7 @@ func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]Change
 	counts, err := s.pool.Query(ctx, `
 		SELECT w.i, COUNT(g.id)::int
 		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS w(pk, f, t, i)
-		JOIN guard_runs g ON `+inWindow+` AND g.project_key = w.pk AND strpos(g.worktree, '-worktrees/') = 0
+		JOIN guard_runs g ON `+inWindow+` AND g.project_key = w.pk AND strpos(g.worktree, '-worktrees/') = 0 AND g.change IS NULL
 		GROUP BY w.i
 	`, keys, froms, tos)
 	if err != nil {

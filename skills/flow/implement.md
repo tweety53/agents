@@ -35,7 +35,7 @@ Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `p
 Once all tasks are ticked, run for each resolved worktree:
 
 ```bash
-flow-guard run-verify-list <worktree> lint,test
+flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 ```
 
 Handle failures per **Failing checks** (`skills/flow/verify.md`, fixing defects with `Role: fixer`, `Key: test-fix-<n>`, `--trailer "Flow-Key: test-fix-<n>"`); re-run only what failed. Never open a panel on a red branch.

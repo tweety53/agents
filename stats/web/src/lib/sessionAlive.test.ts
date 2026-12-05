@@ -26,7 +26,7 @@ describe("effectiveActivity", () => {
   it("keeps a plain ended turn idle", () =>
     expect(effectiveActivity({ ...base, activity: "idle", activitySince: "2026-01-01T11:00:00Z", sessionSeenAt: "2026-01-01T10:59:00Z" })).toBe("idle"));
   it("reads an ended turn with a subagent running as waiting", () =>
-    expect(effectiveActivity({ ...base, activity: "idle", subagents: [{ role: "verifier", model: "opus", startedAt: "" }] })).toBe("waiting"));
+    expect(effectiveActivity({ ...base, activity: "idle", subagents: [{ role: "explorer", model: "opus", startedAt: "" }] })).toBe("waiting"));
   it("reads a refused stop that kept writing as working", () =>
     expect(effectiveActivity({ ...base, activity: "idle", activitySince: "2026-01-01T11:00:00Z", sessionSeenAt: "2026-01-01T11:01:00Z" })).toBe("working"));
   it("passes other states through", () => expect(effectiveActivity({ ...base, activity: "question" })).toBe("question"));

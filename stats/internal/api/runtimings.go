@@ -6,15 +6,18 @@ package api
 // run detail (decision run-costs-separate-page).
 //
 //   - time-share-sweep: each elementary segment of wall clock is split
-//     equally among the dispatch rows active in it; segments no row holds go
-//     to parent commands or idle / parent, so every breakdown's rows sum to
+//     equally among the dispatch rows active in it and lint & test -- the
+//     union of the change's run-verify-list guard runs, no agent and no
+//     model -- when it covers the segment; segments neither holds go to
+//     parent commands or idle / parent, so every breakdown's rows sum to
 //     wall clock exactly. Busy is a row's own union, shown beside it.
 //   - group-cost-split-even: a task-13+14-… row's cost and time are split
 //     evenly across its task ids, marked estimated.
 //   - repo-from-key-suffix: a row's repository is the longest -<repo> key
 //     suffix naming one of the change's repositories, else change-wide.
 //   - parent-commands-outside-dispatches: parent commands are the union of
-//     the change's guard runs minus the union of its dispatch rows; a run
+//     the change's other guard runs minus the union of its dispatch rows and
+//     lint & test; a run
 //     nested in another collapses into it.
 //
 // Every figure is integer: time in milliseconds, cost in micro-dollars
@@ -207,13 +210,16 @@ var breakdownColumns = []definition{
 }
 
 const (
+	labelChecks = "lint & test"
 	labelParent = "parent commands"
+	// checksGuard is the guard whose runs are the lint & test entry.
+	checksGuard = "run-verify-list"
 	labelIdle   = "idle / parent"
 	changeWide  = "change-wide"
 )
 
 var (
-	fixRoundKey = regexp.MustCompile(`^(visual-verify-fix|verify-fix|panel-fix|full-suite-fix)-\d+`)
+	fixRoundKey = regexp.MustCompile(`^(visual-verify-fix|verify-fix|panel-fix|full-suite-fix|fix)-\d+`)
 )
 
 type span struct{ from, to int64 } // [from, to) in Unix ms
@@ -248,11 +254,19 @@ func computeRun(in runInput, now time.Time) RunTimings {
 		rows[i] = r
 	}
 
-	var guards []span
+	// A run-verify-list run is the lint & test entry: shared like a row, no
+	// agent and no model. Every other guard run is a parent command.
+	var guards, checks []span
 	for _, g := range in.Guards {
-		guards = append(guards, clip(span{g.RecordedAt.UnixMilli() - int64(g.DurationMS), g.RecordedAt.UnixMilli()}, wall))
+		s := clip(span{g.RecordedAt.UnixMilli() - int64(g.DurationMS), g.RecordedAt.UnixMilli()}, wall)
+		if g.Guard == checksGuard {
+			checks = append(checks, s)
+		} else {
+			guards = append(guards, s)
+		}
 	}
-	parentSegs, idleSegs := sweep(rows, guards, wall)
+	checkSegs := union(checks)
+	parentSegs, idleSegs, checkShare := sweep(rows, checkSegs, guards, wall)
 	parentMs, idleMs := length(parentSegs), length(idleSegs)
 	parentRuns := countParentRuns(guards, parentSegs)
 
@@ -278,8 +292,8 @@ func computeRun(in runInput, now time.Time) RunTimings {
 		Totals: runTotals{
 			WallClockMs:        metric[int64]{wallMs, "First stage begin to last stage end (now while a stage is open).", kindDerived},
 			AgentTimeMs:        metric[int64]{agent, "Union of every dispatch row's [begin, end) — overlapping dispatches count once.", kindDerived},
-			ParentCommandsMs:   metric[int64]{parentMs, "Union of recorded parent-side runs (flow-guard commands) outside every dispatch.", kindMeasured},
-			IdleMs:             metric[int64]{idleMs, "Wall clock minus the union of dispatches and parent commands: the parent's own turns, plan edits and waits.", kindDerived},
+			ParentCommandsMs:   metric[int64]{parentMs, "Union of recorded parent-side runs (flow-guard commands) outside every dispatch and lint & test.", kindMeasured},
+			IdleMs:             metric[int64]{idleMs, "Wall clock minus the union of dispatches, lint & test and parent commands: the parent's own turns, plan edits and waits.", kindDerived},
 			Cost:               metric[usd]{total, "Sum of every dispatch row's priced cost_usd plus the parent session's own cost.", kindMeasured},
 			ParentSessionCost:  metric[usd]{parentSession, "Stage-run cost minus the dispatch rows' cost, floored at zero.", kindDerived},
 			VisualVerifyShare:  metric[float64]{visualShare(rows, wallMs), "Union of visual verifier rows, in-run fixes from visual verify and their gated reviewers, over wall clock.", kindDerived},
@@ -295,10 +309,11 @@ func computeRun(in runInput, now time.Time) RunTimings {
 		CostPerVerifyRound: costPerVerifyRound(rows, in.Repos),
 	}
 	tail := []breakdownRow{
+		{Label: labelChecks, Rows: len(checks), ShareMs: checkShare, BusyMs: length(checkSegs)},
 		{Label: labelParent, Rows: parentRuns, ShareMs: parentMs, BusyMs: parentMs},
 		{Label: labelIdle, ShareMs: idleMs, BusyMs: idleMs, Cost: parentSession},
 	}
-	totalRow := breakdownRow{Label: "total", Rows: len(rows) + parentRuns, ShareMs: wallMs, Cost: total, NoTokens: noTokens}
+	totalRow := breakdownRow{Label: "total", Rows: len(rows) + len(checks) + parentRuns, ShareMs: wallMs, Cost: total, NoTokens: noTokens}
 	for by, label := range map[string]func(row) string{
 		"category": func(r row) string { return r.catLabel },
 		"role":     func(r row) string { return r.d.Role },
@@ -313,7 +328,7 @@ func computeRun(in runInput, now time.Time) RunTimings {
 	} {
 		out.Breakdowns[by] = breakdown{Columns: breakdownColumns, Rows: append(group(rows, label), tail...), Total: totalRow}
 	}
-	out.Lanes = lanes(in.Stages, rows, parentSegs, idleSegs, wall.to)
+	out.Lanes = lanes(in.Stages, rows, checkSegs, parentSegs, idleSegs, wall.to)
 	out.Counts = counts(in, rows)
 	out.DataQuality = dataQuality(in, rows, dispatchCost, stageCost)
 	out.Definitions = runDefinitions(out)
@@ -380,16 +395,17 @@ func costOf(metrics json.RawMessage) usd {
 }
 
 // sweep credits each row its equal share of every elementary segment it is
-// active in -- a remainder millisecond to the earliest rows -- and returns
-// the segments no row holds, split into parent commands (a guard run covers
-// it) and idle / parent.
+// active in -- a remainder millisecond to the earliest rows -- with checks
+// (the lint & test runs' union) one more sharer, whose share it returns, and
+// returns the segments neither holds, split into parent commands (a guard
+// run covers it) and idle / parent.
 // ponytail: O(rows × boundaries); an interval tree if a run ever holds tens of thousands of rows.
-func sweep(rows []row, guards []span, wall span) (parent, idle []span) {
+func sweep(rows []row, checks, guards []span, wall span) (parent, idle []span, checkShare int64) {
 	cuts := []int64{wall.from, wall.to}
 	for _, r := range rows {
 		cuts = append(cuts, r.iv.from, r.iv.to)
 	}
-	for _, g := range guards {
+	for _, g := range slices.Concat(guards, checks) {
 		cuts = append(cuts, g.from, g.to)
 	}
 	slices.Sort(cuts)
@@ -403,12 +419,23 @@ func sweep(rows []row, guards []span, wall span) (parent, idle []span) {
 				active = append(active, i)
 			}
 		}
-		if n := int64(len(active)); n > 0 {
+		checked := slices.ContainsFunc(checks, func(c span) bool { return c.from <= a && b <= c.to })
+		n := int64(len(active))
+		if checked {
+			n++
+		}
+		if n > 0 {
 			q, rem := (b-a)/n, (b-a)%n
 			for j, i := range active {
 				rows[i].share += q
 				if int64(j) < rem {
 					rows[i].share++
+				}
+			}
+			if checked {
+				checkShare += q
+				if n-1 < rem {
+					checkShare++
 				}
 			}
 			continue
@@ -420,7 +447,7 @@ func sweep(rows []row, guards []span, wall span) (parent, idle []span) {
 			idle = appendMerged(idle, seg)
 		}
 	}
-	return parent, idle
+	return parent, idle, checkShare
 }
 
 func appendMerged(ss []span, s span) []span {
@@ -588,9 +615,10 @@ func splitPart(v, n int64, j int) int64 {
 	return p
 }
 
-// verifyRound is the verify round a row belongs to: a verify or visual
-// verifier row's key less its repo suffix, or the round its task's Opener
-// names; "" for none.
+// verifyRound is the verify round a row belongs to: a visual verifier row's
+// key (or a historic verify-list row's) less its repo suffix, or the round
+// its task's Opener names; "" for none. Lint and test runs are guard runs and
+// belong to no round.
 func verifyRound(r row, repos []string) string {
 	strip := func(k string) string {
 		if repo := repoOf(k, repos); repo != changeWide {
@@ -642,8 +670,8 @@ func visualShare(rows []row, wallMs int64) float64 {
 }
 
 // lanes are the stage runs, one lane per category in the table's order
-// (other:<role> after, by name), parent commands and idle / parent.
-func lanes(stages []store.StageRun, rows []row, parent, idle []span, wallEnd int64) []runLane {
+// (other:<role> after, by name), lint & test, parent commands and idle / parent.
+func lanes(stages []store.StageRun, rows []row, checks, parent, idle []span, wallEnd int64) []runLane {
 	iv := func(s span, class string) laneInterval {
 		return laneInterval{time.UnixMilli(s.from).UTC(), time.UnixMilli(s.to).UTC(), class}
 	}
@@ -693,7 +721,7 @@ func lanes(stages []store.StageRun, rows []row, parent, idle []span, wallEnd int
 	for _, l := range []struct {
 		label, kind string
 		ss          []span
-	}{{labelParent, "parent", parent}, {labelIdle, "idle", idle}} {
+	}{{labelChecks, "parent", checks}, {labelParent, "parent", parent}, {labelIdle, "idle", idle}} {
 		lane := runLane{Label: l.label, Kind: l.kind, Intervals: []laneInterval{}}
 		for _, s := range l.ss {
 			lane.Intervals = append(lane.Intervals, iv(s, l.kind))
@@ -872,7 +900,7 @@ type roundDepartures struct {
 }
 
 type fixRoundCounts struct {
-	Verify int `json:"verify"` // verify-fix-N and visual-verify-fix-N
+	Verify int `json:"verify"` // distinct N of fix-N, verify-fix-N, visual-verify-fix-N
 	Panel  int `json:"panel"`
 }
 
@@ -904,7 +932,7 @@ type runCounts struct {
 
 // The counts' terms, worded as the prototype's titles.
 var (
-	defFixRounds  = definition{"Fix rounds", "Distinct verify-fix-N and visual-verify-fix-N rounds, plus panel-fix rounds.", kindDerived}
+	defFixRounds  = definition{"Fix rounds", "Distinct verify fix rounds N (fix-N fixer rows, visual-verify-fix-N, historic verify-fix-N), plus panel-fix rounds.", kindDerived}
 	defDepartures = definition{"Departures / visual round", "The departures: line of each visual-verify report, by round.", kindMeasured}
 	defFindings   = definition{"Findings", "Recorded review findings by canonical severity.", kindMeasured}
 	defFlaky      = definition{"Flaky retries", "Tests that passed only on their one retry, summed over recorded verify runs.", kindMeasured}
@@ -918,8 +946,9 @@ var (
 var prototypeDefinitions = []definition{
 	{"Wall clock", "First stage begin to last stage end; now while a stage is open.", kindDerived},
 	{"Agent time", "Union of dispatch rows' [begin, end) — overlap counted once. A category's time is the union of its own rows.", kindDerived},
-	{"Parent commands", "Recorded parent-side command runs (flow-guard), union outside every dispatch.", kindMeasured},
-	{"Idle / parent", "Wall clock minus the union of dispatches and parent commands.", kindDerived},
+	{"Lint & test", "The change's lint and test runs (flow-guard run-verify-list), shared like a dispatch row; no agent, no model.", kindMeasured},
+	{"Parent commands", "Recorded parent-side command runs (flow-guard), union outside every dispatch and lint & test.", kindMeasured},
+	{"Idle / parent", "Wall clock minus the union of dispatches, lint & test and parent commands.", kindDerived},
 	{"Cost", "Priced cost_usd from harvested tokens; a row with no tokens states its reason in Data quality.", kindMeasured},
 	{"Apportioned cost", "A row whose tokens were shared across overlapping inline windows and split by time.", kindEstimated},
 	{"Category", "Read from the dispatch key and, for a task implementer, the task's Opener — one table; changing it re-labels history.", kindDerived},
@@ -936,8 +965,9 @@ func counts(in runInput, rows []row) runCounts {
 		switch fr := fixRound(r); {
 		case strings.HasPrefix(fr, "panel-fix-"):
 			panel[fr] = true
-		case strings.HasPrefix(fr, "verify-fix-"), strings.HasPrefix(fr, "visual-verify-fix-"):
-			verify[fr] = true
+		case strings.HasPrefix(fr, "fix-"), strings.HasPrefix(fr, "verify-fix-"), strings.HasPrefix(fr, "visual-verify-fix-"):
+			// fix-N, verify-fix-N and visual-verify-fix-N are one round N.
+			verify[fr[strings.LastIndex(fr, "-")+1:]] = true
 		}
 		switch {
 		case r.d.EndedAt == nil:

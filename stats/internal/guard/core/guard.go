@@ -24,9 +24,6 @@ type Env struct {
 	Environ func() []string
 	// PairJudgeTimeout is pair-judge's model-call deadline; zero means 60 s.
 	PairJudgeTimeout time.Duration
-	// Sleep is run-verify-list's wait out to the store's inline window; nil
-	// is time.Sleep.
-	Sleep func(time.Duration)
 	// SlotGate turns HeavySlot on: flow-guard's main sets it, so a test's
 	// zero Env never waits on flowd. SlotPoll is the gate's re-ask interval,
 	// zero 2 s; SlotRenew a held slot's renewal interval, zero 20 s.
@@ -58,6 +55,25 @@ type Reasons struct {
 	ids      []string
 	headless *Headless
 	wait     time.Duration
+	change   string
+}
+
+// Change returns the change the run named for its guard-run record, "" when
+// it named none.
+func (r *Reasons) Change() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.change
+}
+
+// RecordChange keeps change as the change the run is recorded against
+// (guard_runs.change); a nil collector makes it a no-op, as Reason.
+func RecordChange(env Env, change string) {
+	if r := env.Reasons; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.change = change
+	}
 }
 
 // Wait returns the time the run spent waiting rather than working -- a

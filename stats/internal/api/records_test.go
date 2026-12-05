@@ -605,6 +605,18 @@ func TestRecordDispatchRouteAnswers400ForAnInvalidAgentID(t *testing.T) {
 	}
 }
 
+// TestRecordDispatchRouteRefusesTheVerifierRole: verifier is no role -- a
+// lint or test run is a guard run -- so the route answers 400 before the
+// store, whichever client sent it.
+func TestRecordDispatchRouteRefusesTheVerifierRole(t *testing.T) {
+	t.Parallel()
+	ts, _ := recordTestServer(t, "proj", "kan-1")
+	resp, respBody := postJSON(t, ts.URL+recordsPath("proj", "kan-1")+"/dispatches", dispatchBody("verifier", "opus"))
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(respBody), "verifier is no role") {
+		t.Fatalf("POST dispatches with role verifier = %d (%s), want 400 naming it", resp.StatusCode, respBody)
+	}
+}
+
 // TestRecordDispatchRouteAnswers400ForANonPanelSlot pins that a reviewer
 // row names panel slots only: a gated per-task reviewer's key as its slot
 // is refused before the store, a panel bundle and an experimental slot pass.

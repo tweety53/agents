@@ -89,8 +89,8 @@ func TestRecordRunAppendsTheRun(t *testing.T) {
 	t.Parallel()
 	dir := gitRepo(t)
 	getenv, path := stateEnv(t, nil)
-	recordRun(getenv, dir, "check-references", 1, nil, nil, 300*time.Millisecond, 1500*time.Millisecond)
-	recordRun(getenv, dir, "check-references", 0, nil, nil, 0, time.Millisecond)
+	recordRun(getenv, dir, "check-references", 1, nil, nil, "kan-1", 300*time.Millisecond, 1500*time.Millisecond)
+	recordRun(getenv, dir, "check-references", 0, nil, nil, "", 0, time.Millisecond)
 	if n := len(lines(t, path)); n != 2 {
 		t.Fatalf("%d lines, want one per run", n)
 	}
@@ -98,7 +98,7 @@ func TestRecordRunAppendsTheRun(t *testing.T) {
 	if err := json.Unmarshal(lines(t, path)[0], &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Guard != "check-references" || got.ExitCode != 1 || got.Outcome != "fired" || got.DurationMS != 1500 || got.WaitMS != 300 || got.Worktree != dir || got.RecordedAt.IsZero() {
+	if got.Guard != "check-references" || got.ExitCode != 1 || got.Outcome != "fired" || got.DurationMS != 1500 || got.WaitMS != 300 || got.Change != "kan-1" || got.Worktree != dir || got.RecordedAt.IsZero() {
 		t.Errorf("line = %+v", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestRecordRunAppendsTheRun(t *testing.T) {
 func TestRecordRunHonoursTheOptOut(t *testing.T) {
 	t.Parallel()
 	getenv, path := stateEnv(t, map[string]string{"FLOW_GUARD_TELEMETRY": "off"})
-	recordRun(getenv, gitRepo(t), "check-references", 0, nil, nil, 0, time.Millisecond)
+	recordRun(getenv, gitRepo(t), "check-references", 0, nil, nil, "", 0, time.Millisecond)
 	if ls := lines(t, path); ls != nil {
 		t.Fatalf("FLOW_GUARD_TELEMETRY=off still appended %q", ls)
 	}
@@ -123,7 +123,7 @@ func TestRecordRunNeverFailsTheGuard(t *testing.T) {
 		}
 		return ""
 	}
-	recordRun(getenv, gitRepo(t), name, 3, []string{"r"}, nil, 0, time.Millisecond)
+	recordRun(getenv, gitRepo(t), name, 3, []string{"r"}, nil, "", 0, time.Millisecond)
 }
 
 // TestRunAndRecordSpawnsNothingOnExit: recording a run starts no git and
@@ -301,7 +301,7 @@ func TestRecordRunRecordsTheHeadlessCall(t *testing.T) {
 	getenv, path := stateEnv(t, nil)
 	usd := 0.05
 	h := &core.Headless{Role: "decider", Model: "opus", Effort: "low", CostUSD: &usd, DurationMS: 4200}
-	recordRun(getenv, gitRepo(t), "plan-check", 0, nil, h, 0, time.Second)
+	recordRun(getenv, gitRepo(t), "plan-check", 0, nil, h, "", 0, time.Second)
 	if got := lastRun(t, path); got.Headless == nil || *got.Headless.CostUSD != usd || got.Headless.Role != "decider" || got.Headless.DurationMS != 4200 {
 		t.Errorf("headless = %+v, want the decider call", got.Headless)
 	}

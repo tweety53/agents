@@ -61,7 +61,7 @@ func rtStage(stage string, from, to float64, cost string) store.StageRun {
 }
 
 func rtGuard(from, to float64) records.GuardRun {
-	return records.GuardRun{Guard: "run-verify-list", Worktree: "/x/gymie-worktrees/kan-1-a", RecordedAt: rtAt(to), DurationMS: int(rtMin(to - from))}
+	return records.GuardRun{Guard: "review-diff", Worktree: "/x/gymie-worktrees/kan-1-a", RecordedAt: rtAt(to), DurationMS: int(rtMin(to - from))}
 }
 
 // rtInput is one run of 160 minutes: overlapping task rows, a group key, a
@@ -75,7 +75,7 @@ func rtInput() runInput {
 			rtDispatch("task-1-implementer", "implementer", 0, 30, "2"),
 			rtDispatch("task-1-reviewer", "reviewer", 20, 40, "1"),
 			rtDispatch("task-13+14-implementer", "implementer", 35, 55, "3"),
-			rtDispatch("verify-fix-3-gymie-frontend", "verifier", 100, 120, "1.5"),
+			rtDispatch("verify-fix-3-gymie-frontend", "runner", 100, 120, "1.5"),
 			rtDispatch("visual-verify-1-gymie", "visual-verifier", 120, 130, "0.5"),
 			rtDispatch("task-4-implementer", "implementer", 150, -1, ""),
 		},
@@ -173,6 +173,70 @@ func TestGuardRunInsideADispatchAddsNoParentTime(t *testing.T) {
 	}
 	if r := rtRow(t, got.Breakdowns["category"], "parent commands"); r.ShareMs != rtMin(10) || r.Rows != 1 {
 		t.Errorf("parent commands row = %+v", r)
+	}
+}
+
+// TestRunTimingsCountsVerifyFixRoundsByNumber: a verify fix round is its
+// number N whichever row names it -- the fixer's fix-N, a visual
+// verifier's visual-verify-fix-N, a historic verify-fix-N -- so a round
+// with several such rows counts once.
+func TestRunTimingsCountsVerifyFixRoundsByNumber(t *testing.T) {
+	t.Parallel()
+	in := rtInput() // verify-fix-3-gymie-frontend
+	in.Dispatches = append(in.Dispatches,
+		rtDispatch("fix-3-implementer", "fixer", 130, 131, "1"),
+		rtDispatch("fix-5-implementer", "fixer", 131, 132, "1"),
+		rtDispatch("fix-5-review", "panel-reviewer", 132, 133, "1"),
+		rtDispatch("visual-verify-fix-5-gymie", "visual-verifier", 133, 134, "1"),
+	)
+	if got := computeRun(in, rtAt(200)).Counts.FixRounds.Value; got != (fixRoundCounts{Verify: 2}) {
+		t.Errorf("fix rounds = %+v, want rounds 3 and 5", got)
+	}
+}
+
+// TestRunTimingsShowsLintAndTest: run-verify-list's runs are the lint & test
+// entry -- shared with the dispatch rows they overlap, its own time outside
+// them, busy their union -- no agent, no model and no parent command; rows
+// still sum to wall clock.
+func TestRunTimingsShowsLintAndTest(t *testing.T) {
+	t.Parallel()
+	in := rtInput()
+	check := func(from, to float64) records.GuardRun {
+		g := rtGuard(from, to)
+		g.Guard, g.Change = "run-verify-list", "kan-1"
+		return g
+	}
+	// 10–20 inside task-1-implementer (0–30, alone there), 140–150 outside
+	// every dispatch, 144–148 nested in it.
+	in.Guards = []records.GuardRun{check(10, 20), check(140, 150), check(144, 148)}
+	got := computeRun(in, rtAt(200))
+	for _, by := range []string{"category", "role", "model"} {
+		r := rtRow(t, got.Breakdowns[by], "lint & test")
+		if r.Rows != 3 || r.ShareMs != rtMin(15) || r.BusyMs != rtMin(20) || r.Cost != 0 {
+			t.Errorf("%s: lint & test row = %+v, want 3 runs, share %d, busy %d", by, r, rtMin(15), rtMin(20))
+		}
+		var share int64
+		for _, r := range got.Breakdowns[by].Rows {
+			share += r.ShareMs
+		}
+		if share != got.Totals.WallClockMs.Value {
+			t.Errorf("%s: Σ share = %d, want wall clock %d", by, share, got.Totals.WallClockMs.Value)
+		}
+	}
+	if got.Totals.ParentCommandsMs.Value != 0 || got.Totals.Dispatches != len(in.Dispatches) || got.Totals.AgentTimeMs.Value != rtMin(95) {
+		t.Errorf("parent %d, dispatches %d, agent %d: lint & test must count as neither", got.Totals.ParentCommandsMs.Value, got.Totals.Dispatches, got.Totals.AgentTimeMs.Value)
+	}
+	if r := rtRow(t, got.Breakdowns["category"], "planned implementer"); r.ShareMs != rtMin(37.5) {
+		t.Errorf("planned implementer share %d, want %d: the lint run inside it shares its time", r.ShareMs, rtMin(37.5))
+	}
+	var lane *runLane
+	for i := range got.Lanes {
+		if got.Lanes[i].Label == "lint & test" {
+			lane = &got.Lanes[i]
+		}
+	}
+	if lane == nil || len(lane.Intervals) != 2 {
+		t.Errorf("lint & test lane = %+v, want the two merged runs", lane)
 	}
 }
 
@@ -603,13 +667,13 @@ func TestRunTimingsCountsIdenticalGuardRunsOnce(t *testing.T) {
 }
 
 // The SPA's NOT_CATEGORIES (web/src/api.ts) is the one copy of the rows this
-// file draws outside the categories; it must name exactly labelParent and labelIdle.
+// file draws outside the categories; it must name exactly labelChecks, labelParent and labelIdle.
 func TestSPANotCategoriesMatchesTheServerLabels(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "api.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("NOT_CATEGORIES = new Set([%q, %q])", labelParent, labelIdle)
+	want := fmt.Sprintf("NOT_CATEGORIES = new Set([%q, %q, %q])", labelChecks, labelParent, labelIdle)
 	if !strings.Contains(string(src), want) {
 		t.Fatalf("web/src/api.ts lacks %s", want)
 	}

@@ -208,7 +208,7 @@ type DispatchRetime struct {
 // dispatch (KAN-525). Where the harness writes a transcript, the harvester
 // credits an `inline` row with the parent's main-thread usage inside its
 // window; on a harness that writes none, a dispatch that ran in the parent
-// session itself -- an inline implementer, an inline verifier -- would
+// session itself -- an inline implementer -- would
 // otherwise carry an empty bag and read "not measured" forever, and the
 // caller, which did the work, reports it here at close. It is optional
 // and nil means "not reported": the ordinary case for every subagent
@@ -589,6 +589,9 @@ type GuardRun struct {
 	Reasons    []string  `json:"reasons,omitempty"`
 	// Headless is the run's headless model call, nil when it made none.
 	Headless *HeadlessCall `json:"headless,omitempty"`
+	// Change is the change the run named (guard_runs.change), "" when it
+	// named none -- every guard but run-verify-list.
+	Change string `json:"change,omitempty"`
 }
 
 // HeadlessCall is one headless model call a guard run made -- pair-judge's

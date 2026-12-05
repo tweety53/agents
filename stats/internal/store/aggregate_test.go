@@ -2626,9 +2626,9 @@ func TestLiveStateBoardCountsFixRoundsAndReviewerRuns(t *testing.T) {
 	dispatch(projectKey, name, "reviewer", "panel-2-mutation")
 	dispatch(projectKey, name, "panel-fix", "panel-fix-1")
 	dispatch(projectKey, name, "reviewer", "panel-2-primary")
-	dispatch(projectKey, name, "verifier", "verify-fix-1")
-	dispatch(projectKey, name, "verifier", "visual-verify-fix-1-gymie")
-	dispatch(projectKey, name, "verifier", "visual-verify-fix-2")
+	dispatch(projectKey, name, "visual-verifier", "verify-fix-1")
+	dispatch(projectKey, name, "visual-verifier", "visual-verify-fix-1-gymie")
+	dispatch(projectKey, name, "visual-verifier", "visual-verify-fix-2")
 	dispatch(projectKey, name, "panel-fix", "full-suite-fix-1")
 	dispatch(projectKey, name, "implementer", "full-suite-fix-2")
 	dispatch(projectKey, name, "implementer", "task-4+5-implementer-fix-1")
@@ -2680,12 +2680,12 @@ func TestLiveStateBoardCountsEachInRunFixRoundOnce(t *testing.T) {
 	name := fmt.Sprintf("kan-%d", time.Now().UnixNano())
 	seedChange(t, st, projectKey, name)
 	for _, d := range []struct{ role, key string }{
-		{"verifier", "verify"},
-		{"verifier", "verify-fix-1"},
-		{"verifier", "visual-verify-fix-1"},
-		{"verifier", "verify-fix-2"},
-		{"verifier", "verify-fix-2-gymie"},
-		{"verifier", "visual-verify-fix-2"},
+		{"visual-verifier", "verify"},
+		{"visual-verifier", "verify-fix-1"},
+		{"visual-verifier", "visual-verify-fix-1"},
+		{"visual-verifier", "verify-fix-2"},
+		{"visual-verifier", "verify-fix-2-gymie"},
+		{"visual-verifier", "visual-verify-fix-2"},
 		{"implementer", "task-29-implementer"},
 		{"implementer", "full-suite-fix-1"},
 		{"panel-fix", "panel-fix-1-verify-fix-3"},

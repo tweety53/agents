@@ -841,7 +841,7 @@ func backfillModels(args []string) error {
 }
 
 // foldDispatch implements `flowd fold-dispatch <keep-id> <drop-id>`
-// (store.Store.FoldDispatch): the repair for a verifier row whose
+// (store.Store.FoldDispatch): the repair for a dispatch row whose
 // -diff-base a second, agentless row was back-filled to correct. It talks
 // to the database directly, so it needs no running daemon.
 func foldDispatch(args []string) error {

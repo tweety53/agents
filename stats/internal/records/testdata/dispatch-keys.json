@@ -148,21 +148,21 @@
   },
   {
     "key": "verify-gymie",
-    "role": "verifier",
+    "role": "runner",
     "opener": "",
     "category": "verify-list",
     "describe": "Running lint and tests · gymie"
   },
   {
     "key": "verify-fix-3-gymie-frontend",
-    "role": "verifier",
+    "role": "runner",
     "opener": "",
     "category": "verify-list",
     "describe": "Running lint and tests after fix 3 · gymie-frontend"
   },
   {
     "key": "visual-verify-fix-2-rest-gymie",
-    "role": "verifier",
+    "role": "visual-verifier",
     "opener": "",
     "category": "visual-verifier",
     "describe": "Checking the UI after fix 2 · rest-gymie"
@@ -225,7 +225,7 @@
   },
   {
     "key": "runner-2",
-    "role": "verifier",
+    "role": "runner",
     "opener": "",
     "category": "runner",
     "describe": "Running the tests, run 2"

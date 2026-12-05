@@ -44,6 +44,9 @@ type guardRun struct {
 	Reasons []string `json:"reasons,omitempty"`
 	// Headless is the run's headless model call, absent when it made none.
 	Headless *core.Headless `json:"headless,omitempty"`
+	// Change is the change the run named (core.RecordChange), absent when
+	// it named none.
+	Change string `json:"change,omitempty"`
 }
 
 // outcomeFor classifies guard name's exit code: 0 is clear, the guard's own
@@ -75,14 +78,14 @@ func gitCheckout(dir string) bool {
 
 // recordRun records one dispatched guard's run, and reports nothing: every
 // failure is swallowed, per this file's header.
-func recordRun(getenv func(string) string, dir, name string, code int, reasons []string, headless *core.Headless, wait, elapsed time.Duration) {
+func recordRun(getenv func(string) string, dir, name string, code int, reasons []string, headless *core.Headless, change string, wait, elapsed time.Duration) {
 	if telemetryOff[strings.ToLower(getenv("FLOW_GUARD_TELEMETRY"))] {
 		return
 	}
 	now := time.Now()
 	run := guardRun{
 		Guard: name, Worktree: dir, ExitCode: code, Outcome: outcomeFor(name, code),
-		DurationMS: int(elapsed.Milliseconds()), WaitMS: int(wait.Milliseconds()), RecordedAt: now.UTC(), Headless: headless,
+		DurationMS: int(elapsed.Milliseconds()), WaitMS: int(wait.Milliseconds()), RecordedAt: now.UTC(), Headless: headless, Change: change,
 	}
 	if run.Outcome != "clear" {
 		run.Reasons = reasons

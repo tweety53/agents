@@ -901,7 +901,7 @@ func (d DispatchDelta) patch() MetricsPatch {
 // parent did itself, which no transcript but the parent's own records. A
 // main-thread record is therefore attributed to the inline window
 // containing it, by interval alone, and lands in the Main bucket --
-// without this, every inline implementer and verifier row read "not
+// without this, every inline implementer row read "not
 // measured" forever, since a parent has no figure of its own to pass to
 // `dispatch end -tokens` (kan-930's ledger: 33 of 79 rows). A
 // main-thread record inside no inline window stays the stage run's alone,

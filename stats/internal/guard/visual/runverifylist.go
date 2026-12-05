@@ -1,7 +1,7 @@
 // flow-guard run-verify-list — run one of a project's verify lists the way **Inline
 // verify** (skills/flow/verify.md) prescribes, and print its `## Report` lines.
 //
-// Usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token|-> <model> <effort> [<canonical-worktree>]]
+// Usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> [<canonical-worktree>]]
 //
 // THE LIST is every non-blank, non-`#` line inside a ```bash fence of
 // `flow-guard project-get <worktree> <list>`'s output, in order. A line holding a
@@ -54,24 +54,18 @@
 //
 // THE GREEN SKIP. Outside -full, a `lint` or `test` list whose stamp names
 // HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD` and
-// runs no command; a recorded run still begins and ends its row. A re-run
-// would prove nothing new.
+// runs no command. A re-run would prove nothing new.
 //
 // THE HEAVY SLOT. A `test` or `visual` list first waits for one of flowd's
 // heavy-run slots (core.HeavySlot) and runs nothing when none frees.
 //
-// RECORDING. Given the five trailing arguments the list records its own
-// `verifier` dispatch row: `begin` (`-agent-id inline`, `-diff-base` the HEAD of
-// <worktree>) before its first command — a refused begin exits 4 — and `end`
-// after its last: `blocked -cause test-failure` when a command failed,
-// `completed` otherwise (held until three seconds
-// after the begin, the store's inline window). <canonical-worktree> is the `-C`
-// of both calls. The key must fold (vgFixSuffix) to `verify` — only when the
-// change has one worktree — or `verify-<worktree basename or repository name>`.
-// Lint and test share the row: each list marks itself running and, when red,
-// blocked, under the git dir; the last to finish ends the row, blocked while any
-// mark says so. Before its begin the list ends `aborted` the open inline rows of
-// its token and key group a killed run left.
+// RECORDING. A lint or test run is no agent dispatch and records no
+// dispatch row: flow-guard records every run as its own guard run, and
+// <change> names the change that run is counted under (core.RecordChange),
+// which run timings show as `lint & test`. <canonical-worktree> is where
+// change's state record is read from. The legacy form, `<change> <key>
+// <session-token|-> <model> <effort> [<canonical-worktree>]`, still parses:
+// its key, token, model and effort are ignored.
 //
 // OUTPUT, one block per command in list order: `- `<command>` — exit <n>`, then
 // its output indented two spaces (past 20 lines the last 20, after `(truncated
@@ -84,10 +78,8 @@
 //
 //	0  every command exited 0
 //	1  a command exited non-zero, or the visual row could not run
-//	2  usage, a template line, project-get exit 2, a key
-//	   that does not fold, no flow binary for the recording, or -full refused
+//	2  usage, a template line, project-get exit 2, or -full refused
 //	3  the list is not declared (project-get exit 1): the caller auto-detects
-//	4  the store refused the recording begin: no command ran
 //	5  no heavy slot freed: no command ran
 
 package visual
@@ -113,7 +105,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // A refusal before any command ran (exit 2) also prints a report-shaped `— exit 2` line on
@@ -352,8 +343,8 @@ func rvlParse(body string) (cmds []string, concurrent []bool) {
 }
 
 func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
-	// A closed reader (`| head`) must not kill the list before its row's
-	// `end`: writes return EPIPE instead. Notify, not Ignore: an ignored
+	// A closed reader (`| head`) must not kill the list before its last
+	// command and stamp: writes return EPIPE instead. Notify, not Ignore: an ignored
 	// SIGPIPE is inherited by every list command.
 	sigpipe := make(chan os.Signal, 1)
 	signal.Notify(sigpipe, syscall.SIGPIPE)
@@ -364,7 +355,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return p
 	}
-	const usage = "usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> <key> <session-token|-> <model> <effort> [<canonical-worktree>]]"
+	const usage = "usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> [<canonical-worktree>]]"
 	full := len(args) > 0 && args[0] == "-full"
 	if full {
 		args = args[1:]
@@ -416,7 +407,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return rc
 	}
-	if (len(args) != 2 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
+	if (len(args) > 4 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
 		fmt.Fprintln(stderr, usage)
 		core.Reason(env, "usage")
 		return 2
@@ -426,7 +417,14 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "usage")
 		return 2
 	}
-	// THE HEAVY SLOT: before the row's begin, so a refused run records none.
+	if c := len(args); c == 4 || c == 8 {
+		if fi, err := os.Stat(abs(args[c-1])); err != nil || !fi.IsDir() {
+			fmt.Fprintf(stderr, "run-verify-list: <canonical-worktree> %s is no directory\n%s\n", args[c-1], usage)
+			core.Reason(env, "usage")
+			return 2
+		}
+	}
+	// THE HEAVY SLOT: before any command.
 	if args[1] != "lint" {
 		release, ok := core.HeavySlot(env, "run-verify-list", "run-verify-list "+args[1]+" "+abs(args[0]), stderr)
 		if !ok {
@@ -435,82 +433,16 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		defer release()
 	}
-	// change and canon name the state record the kickoff base is read from.
+	// change and canon name the state record the kickoff base is read from;
+	// change is also the change the run is recorded under.
 	change, canon := "", ""
-	record := func(string, ...string) bool { return true }
-	abortSuperseded := func() {}
-	blockedMark := ""
-	if len(args) >= 7 {
-		flow, ok := core.LookPath(env, "flow")
-		if !ok {
-			fmt.Fprintln(stderr, "run-verify-list: no flow binary on PATH")
-			core.Reason(env, "no-flow-binary-on-path")
-			return 2
-		}
-		wt, verified := args[0], args[0]
+	switch len(args) {
+	case 3, 4, 7, 8:
 		change = args[2]
-		if len(args) == 8 {
-			wt = args[7]
-			canon = abs(wt)
+		if c := len(args); c == 4 || c == 8 {
+			canon = abs(args[c-1])
 		}
-		key, token, model, effort := args[3], args[4], args[5], args[6]
-		if token == "-" { // the calling session's own token, the one a hand `flow record dispatch end` infers
-			token = core.EnvToken(env)
-		}
-		if !verifyKeyOK(env, abs(args[0]), key, change, abs(wt)) {
-			fmt.Fprintf(stderr, "run-verify-list: key %q does not fold to verify-<repository name>, or to bare verify when the change has one worktree (skills/flow/verify.md, **Recording.**): a change spanning several worktrees requires the -<repository name> suffix — no command ran\n", key)
-			core.Reason(env, "key-does-not-fold")
-			return 2
-		}
-		blockedMark = "flow-verify-blocked-" + key + "-" + token
-		record = func(verb string, flags ...string) bool {
-			argv := []string{"record", "dispatch", verb, "-C", wt, "-change", change}
-			if verb == "begin" {
-				argv = append(argv, "-role", "verifier", "-model", model, "-effort", effort, "-agent-id", "inline")
-				// The verified worktree's HEAD, which the row is judged by; a
-				// worktree git cannot resolve records none.
-				if head, ok := core.Capture(core.EnvGit(env)("-C", abs(verified), "rev-parse", "HEAD")); ok && head != "" {
-					flags = append(flags, "-diff-base", head)
-				}
-			}
-			argv = append(argv, "-key", key, "-session-token", token)
-			argv = append(argv, flags...)
-			rc, out := core.RunCombined(env, "", flow, argv...)
-			if rc == 0 {
-				return true
-			}
-			if verb == "begin" {
-				fmt.Fprintf(stderr, "run-verify-list: flow record dispatch begin refused — no command ran: %s\n", strings.TrimSpace(out))
-			} else {
-				fmt.Fprintf(stderr, "run-verify-list: flow record dispatch %s failed: %s\n", verb, strings.TrimSpace(out))
-			}
-			return false
-		}
-		// The open inline row of this token and key group a killed run left
-		// is ended aborted before this begin.
-		abortSuperseded = func() {
-			raw, err := core.RecordRead(env, env.Dispatches, "dispatches", change, wt)
-			var rows []struct {
-				Key          string `json:"key"`
-				Role         string `json:"role"`
-				AgentID      string `json:"agentId"`
-				SessionToken string `json:"sessionToken"`
-				Outcome      string `json:"outcome"`
-			}
-			if err != nil || json.Unmarshal(raw, &rows) != nil {
-				return
-			}
-			group := vgFixSuffix.ReplaceAllString(key, "verify$2")
-			for _, r := range rows {
-				if records.Class(r.Role) != "verifier" || r.AgentID != "inline" || r.SessionToken != token || r.Outcome != "" ||
-					r.Key == key || vgFixSuffix.ReplaceAllString(r.Key, "verify$2") != group {
-					continue
-				}
-				if rc, out := core.RunCombined(env, "", flow, "record", "dispatch", "end", "-C", wt, "-change", change, "-key", r.Key, "-session-token", token, "-outcome", "aborted"); rc != 0 {
-					fmt.Fprintf(stderr, "run-verify-list: flow record dispatch end of superseded row %s failed: %s\n", r.Key, strings.TrimSpace(out))
-				}
-			}
-		}
+		core.RecordChange(env, change)
 		args = args[:2]
 	}
 	wt, list := args[0], args[1]
@@ -599,7 +531,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 
 	failed := 0
-	lastLog := "" // the last failing command's kept log
 	// report prints one command's block; name is its kept log's basename.
 	report := func(shown string, rc int, file, name string) {
 		if rc != 0 {
@@ -624,7 +555,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		if rc != 0 && keep != "" {
 			log := filepath.Join(keep, name+".log")
 			os.WriteFile(log, out, 0o666)
-			lastLog = log
 			fmt.Fprintf(stdout, "  full output: %s\n", log)
 		}
 	}
@@ -660,26 +590,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		group = nil
 	}
 
-	abortSuperseded()
-	if !record("begin") {
-		core.Reason(env, "record-failed")
-		return 4
-	}
-	// Taken once the begin is recorded, never before: the store stamps the
-	// begin when it receives it, so a clock read earlier pads short.
-	beganAt := time.Now()
-	// This list's running mark, written once its begin is accepted and
-	// removed at its end, so a sibling list ending green leaves the row to
-	// the last one running.
-	running := ""
-	if blockedMark != "" {
-		if p, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", "flow-verify-running-"+strings.TrimPrefix(blockedMark, "flow-verify-blocked-")); ok {
-			running = p
-			os.WriteFile(running+"-"+list, nil, 0o666)
-		}
-	}
-	// THE GREEN SKIP: after the begin, so a recorded row still ends by the
-	// usual rules, with no command run.
+	// THE GREEN SKIP.
 	if !full && (list == "lint" || list == "test") && rvlGreen(env, abs(wt), list) {
 		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", list)
 		cmds = nil
@@ -799,78 +710,7 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if lintSHA != "" && failed == 0 && clean() {
 		os.WriteFile(lintFile, []byte(lintSHA+"\n"), 0o666)
 	}
-	// Lint and test share one dispatch key and run at once: each list marks
-	// its own failure, clears its own mark when green, and ends blocked while
-	// any mark stands. The ends run under one lock, held through the record,
-	// so the list ending last sees the other's mark. A list that would end the
-	// row completed while a sibling's running mark stands records no end.
-	anyBlocked, siblingRunning := false, false
-	if blockedMark != "" {
-		if mark, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", blockedMark); ok {
-			if lock, err := os.OpenFile(mark+".lock", os.O_CREATE|os.O_RDWR, 0o666); err == nil {
-				defer lock.Close()
-				syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
-			}
-			if failed != 0 {
-				os.WriteFile(mark+"-"+list, nil, 0o666)
-			} else {
-				os.Remove(mark + "-" + list)
-			}
-			for _, l := range []string{"lint", "test", "visual"} {
-				if _, err := os.Stat(mark + "-" + l); err == nil {
-					anyBlocked = true
-				}
-			}
-			if running != "" {
-				os.Remove(running + "-" + list)
-				for _, l := range []string{"lint", "test", "visual"} {
-					if _, err := os.Stat(running + "-" + l); err == nil {
-						siblingRunning = true
-					}
-				}
-			}
-		}
-	}
-	switch {
-	case failed != 0 || anyBlocked:
-		if lastLog != "" {
-			record("end", "-outcome", "blocked", "-cause", "test-failure", "-cause-detail", lastLog)
-		} else {
-			record("end", "-outcome", "blocked", "-cause", "test-failure")
-		}
-	case siblingRunning:
-		// A sibling list still runs: it ends the row.
-	default:
-		// The store refuses a completed inline row closing sooner than its
-		// inline window as an unmeasured begin-and-end pair.
-		if blockedMark != "" {
-			sleep := env.Sleep
-			if sleep == nil {
-				sleep = time.Sleep
-			}
-			sleep(3100*time.Millisecond - time.Since(beganAt))
-		}
-		record("end", "-outcome", "completed")
-	}
 	return failed
-}
-
-// verifyKeyOK: key folds, by vgFixSuffix, to `verify` or `verify-<s>`, <s>
-// wt's basename or its repository's name (the directory holding its git
-// common dir); a git failure admits only the basename. Bare `verify` is
-// refused when change's state record, read from canon, holds more than one
-// worktree; change "" skips that read.
-func verifyKeyOK(env core.Env, wt, key, change, canon string) bool {
-	g := vgFixSuffix.ReplaceAllString(key, "verify$2")
-	if g == "verify" {
-		worktrees, _ := rvlKickoffBases(env, change, canon)
-		return len(worktrees) <= 1
-	}
-	if g == "verify-"+filepath.Base(wt) {
-		return true
-	}
-	out, ok := core.Capture(core.EnvGit(env)("-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-	return ok && g == "verify-"+filepath.Base(filepath.Dir(out))
 }
 
 // rgtJob is one command's run: its exit code and the file its merged

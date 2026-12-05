@@ -16,7 +16,7 @@ import (
 // named every role.
 var legacyRoles = map[string]bool{
 	"implementer": true, "reviewer": true, "panel-fix": true, "red-partner": true,
-	"planner": true, "conductor": true, "verifier": true, "explorer": true, "merger": true,
+	"planner": true, "conductor": true, "explorer": true, "merger": true,
 }
 
 // roleClass maps a roles-table role to its coarse class; a role absent from
@@ -37,12 +37,10 @@ var roleClass = map[string]string{
 	"pipeline-fix-review-1": "reviewer", "pipeline-fix-review-r": "reviewer",
 	"self-review-fix": "implementer", "pipeline-fix-fix": "implementer",
 	"self-review-plan": "planner", "pipeline-fix-plan": "planner",
-	// runner, retired for run-verify-list's own re-run (0110).
-	"runner": "verifier", "visual-verifier": "verifier",
 }
 
 // Class is role's coarse class: reviewer, implementer, panel-fix, merger,
-// planner, verifier, or the role itself where it has none.
+// planner, or the role itself where it has none.
 func Class(role string) string {
 	if c, ok := roleClass[role]; ok {
 		return c
@@ -100,8 +98,6 @@ func LaunchRoleID(role, key string) string {
 		return "plan-designer"
 	case role == "planner" && strings.HasPrefix(key, "designer-"):
 		return "designer"
-	case role == "verifier" && strings.HasPrefix(key, "visual-verify"):
-		return "visual-verifier"
 	case role == "implementer" && strings.HasPrefix(key, "operator-"):
 		return "operator-asked"
 	}

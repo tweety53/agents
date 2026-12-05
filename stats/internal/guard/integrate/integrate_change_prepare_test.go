@@ -291,7 +291,7 @@ A="$WORK/a-worktrees/demo"
 printf '**Tasks appended:** 1\n\n- [x] 1. Do the work\n- [x] 2. The fix\n' >"$A/spectre/changes/demo/tasks.md"
 printf 'fix\n' >"$A/fix-a.txt"
 g -C "$A" add fix-a.txt && g -C "$A" commit -qm "fix(a): the appended task" -m "Task-Id: 2"
-echo '[{"key":"task-1-implementer","outcome":"completed","seq":1},{"key":"task-2-implementer","taskId":"2","outcome":"completed","seq":2},{"key":"panel-0-gated","role":"reviewer","outcome":"completed","seq":3},{"key":"verify","role":"verifier","outcome":"completed","seq":4,"startedAt":"2030-01-02T00:00:00Z"}]' >"$WORK/dispatches.json"
+echo '[{"key":"task-1-implementer","outcome":"completed","seq":1},{"key":"task-2-implementer","taskId":"2","outcome":"completed","seq":2},{"key":"panel-0-gated","role":"reviewer","outcome":"completed","seq":3}]' >"$WORK/dispatches.json"
 to_land "rerun_appended_task: " no-report
 T="$(git -C "$A" log -1 --format='%(trailers:key=Task-Id,valueonly,separator=%x2C)' --grep='^feat(a): do the work$')"
 check "rerun_appended_task: the implementation commit keeps the squashed Task-Id trailers" '[ "$T" = "2,1" ]'

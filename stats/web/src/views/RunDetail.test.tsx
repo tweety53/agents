@@ -1079,10 +1079,10 @@ describe("the reworked run view (kan-1048)", () => {
     runRecordMock.mockResolvedValueOnce({
       dispatches: [
         { id: 1, agentId: "inline", role: "implementer", key: "task-1-implementer", model: "opus", effort: "default", metrics: { modelVersion: "claude-opus-5-5", effort: "medium" }, startedAt: "2026-01-01T01:05:00Z", endedAt: "2026-01-01T01:10:00Z" },
-        { id: 2, agentId: "inline", role: "verifier", key: "verify", model: "opus", effort: "default", startedAt: "2026-01-01T01:11:00Z", endedAt: "2026-01-01T01:12:00Z" },
+        { id: 2, agentId: "inline", role: "panel-fix", key: "panel-fix-1", model: "opus", effort: "default", startedAt: "2026-01-01T01:11:00Z", endedAt: "2026-01-01T01:12:00Z" },
         { id: 3, role: "planner", key: "plan-2", model: "opus", effort: "high", startedAt: "2026-01-01T01:13:00Z", endedAt: "2026-01-01T01:14:00Z", outcome: "aborted" },
         { id: 4, role: "explorer", key: "explore-1", model: "sonnet", effort: "low", startedAt: "2026-01-01T01:13:00Z", endedAt: "2026-01-01T01:14:00Z", outcome: "completed" },
-        { id: 5, agentId: "inline", role: "verifier", policyRole: "runner", key: "verify-2", model: "haiku", effort: "medium", startedAt: "2026-01-01T01:15:00Z", endedAt: "2026-01-01T01:16:00Z" },
+        { id: 5, agentId: "inline", role: "implementer", policyRole: "operator-asked", key: "operator-2", model: "haiku", effort: "medium", startedAt: "2026-01-01T01:15:00Z", endedAt: "2026-01-01T01:16:00Z" },
       ],
     });
     render(<RunDetail project={PROJECT} change={CHANGE} />);
@@ -1091,12 +1091,12 @@ describe("the reworked run view (kan-1048)", () => {
     const text = within(main).getAllByTestId("phase-role").map((r) => r.textContent).join(" | ");
     expect(text).toContain("implementer ×1opus 5.5 · medium");
     // An inline row with no served model carries a hand-typed label: it says the main session ran it, never a model.
-    expect(text).toContain("verifier ×1main session");
+    expect(text).toContain("panel-fix ×1main session");
     // A row carrying its roles-table role is listed under it, apart from the coarse store role.
-    expect(text).toContain("runner ×1main session");
+    expect(text).toContain("operator-asked ×1main session");
     expect(text).not.toContain("default");
-    const verifier = within(main).getAllByTestId("phase-role").find((r) => r.textContent?.startsWith("verifier"))!;
-    expect(verifier.querySelector(".lb-role-models")!.getAttribute("title")).toContain("effort unknown");
+    const panelFix = within(main).getAllByTestId("phase-role").find((r) => r.textContent?.startsWith("panel-fix"))!;
+    expect(panelFix.querySelector(".lb-role-models")!.getAttribute("title")).toContain("effort unknown");
     // A dispatch the main session ran itself is priced in its main session line, and says so instead of a bare dash.
     expect(text).toContain("implementer ×1opus 5.5 · medium ×1 (inline)in main session");
     // One that failed before any agent ran never ran; one recorded with no agent id cannot be matched to a cost.

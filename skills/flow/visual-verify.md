@@ -22,5 +22,5 @@ Runs during `flow.verify` (`skills/flow/verify.md`) when `flow-guard check-visua
 ## During `flow.implement` & `/flow-interactive`
 
 - In `flow.implement`: tasks touching `ui paths` capture and inspect their spec against mockups before closing (interact first, assert state, pointer off hover targets). `run-verify-list` appends `verify` to `test` when `ui paths` changed and visual verify isn't skipped.
-- In `/flow-interactive`: executor runs `flow-guard run-verify-list <wt> visual` and inspects frames itself under step 4's checklist (no verifier subagent); commit intended look changes before landing.
+- In `/flow-interactive`: executor runs `flow-guard run-verify-list <wt> visual <change>` and inspects frames itself under step 4's checklist; commit intended look changes before landing.
 - **Departure sign-off:** with `design repo`, dispatch `designer` (`skills/flow/designer-brief.md`) to rule `accept`, `defect`, or `stale` (redrawing stale frames at a new tag). Accepted departures stand and appear in handoff.

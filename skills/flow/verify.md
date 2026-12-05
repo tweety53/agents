@@ -6,15 +6,15 @@ Loaded once `skills/flow/review-panel.md` closes clean, or for a fix run (`IN_PR
 
 ```bash
 flow stage begin -command '/flow' -stage flow.verify <name>
-flow-guard run-verify-list <worktree> lint,test <name> <key> - <model> <effort> [<canonical-worktree>]
+flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 ```
 
-Run for each resolved worktree (`<model>`/`<effort>` = parent's pair; `<key>` = `verify`, `verify-<k>`, or `verify-fix-<k>`; pass `<canonical-worktree>` for non-canonical worktrees; use `run_in_background: true` if >10m). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
+Run for each resolved worktree (`<name>` = the change, recorded on the guard run as lint & test time, never a dispatch; pass `<canonical-worktree>` for non-canonical worktrees; use `run_in_background: true` if >10m). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
 
 ### Failing checks (shared with `implement.md`)
 - `VERDICT: PASS` proceeds.
 - `defect`, data race, traced nondeterminism, or pre-existing failing test → **The fix loop**.
-- `undecided` → dispatch `Role: general`, `Key: triage-<n>` (with failing line and log path) to return `defect | environment` and a one-line reason; `defect` enters **The fix loop**, missing build prerequisite stops with `## Question` and closes the row (`flow record dispatch end -C <canonical-wt> -key verify[-<repo>] -outcome blocked -cause environment`).
+- `undecided` → dispatch `Role: general`, `Key: triage-<n>` (with failing line and log path) to return `defect | environment` and a one-line reason; `defect` enters **The fix loop**, missing build prerequisite stops with `## Question`.
 - **Stale snapshot baselines** (already stale on base): recapture only failing tests, inspect PNGs against old baselines/mockups, commit `test(<module>): re-baseline <spec basenames>`, re-run.
 - After a fix, re-run only what failed — never the whole list again.
 
@@ -26,9 +26,9 @@ Run for each resolved worktree (`<model>`/`<effort>` = parent's pair; `<key>` = 
 
 Fixable verify defects resolve in-run under **Auto-resolution** (`core.md`). `<k>` is one past existing `fix-<k>.md` in `.flow/sdd/`.
 
-1. **Open:** write defect/instructions verbatim to `.flow/sdd/fix-<k>.md` with each worktree's `HEAD` (`fix-start sha`). Close any open failing dispatch (`-outcome blocked -cause test-failure`) and stop `flow.verify` (`-outcome stopped`).
+1. **Open:** write defect/instructions verbatim to `.flow/sdd/fix-<k>.md` with each worktree's `HEAD` (`fix-start sha`). Stop `flow.verify` (`-outcome stopped`).
 2. **Fix** (under `flow.implement`): dispatch `Role: fixer`, `Key: fix-<k>` (reading `worker-brief.md` **Fix mode**, pointing at `fix-<k>.md`). Commit `fix(<module>): <subject>` with `--trailer "Flow-Key: fix-<k>"` (no `Task-Id:`) and push. Unfixed items go to the next fixer or are withdrawn with reason in `visual-verification.md`; `undrawn:` goes to `designer` (`skills/flow/designer-brief.md`).
-3. **Re-verify** (under `flow.verify`, key `verify-fix-<k>`): re-run only the failed check (lint/test first if code changed; on a fix run, lint/test then visual verify if `ui paths` changed) against a fresh build from HEAD.
+3. **Re-verify** (under `flow.verify`): re-run only the failed check (lint/test first if code changed; on a fix run, lint/test then visual verify if `ui paths` changed) against a fresh build from HEAD.
 4. **Late review** (under `flow.review`): generate `late-fix.diff` over `<fix-start sha>` via `flow-guard review-diff` and dispatch `primary` (`Role: panel-reviewer`, `Key: fix-review-<k>`). Critical/Important opens fix `<k+1>`; multi-round loops end with one late review of `<first fix base>..HEAD`.
 
 ## Stage & write `IN_PROGRESS`

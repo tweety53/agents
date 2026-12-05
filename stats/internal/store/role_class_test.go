@@ -24,7 +24,7 @@ func TestDispatchClassMatchesRecordsClass(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	roles := []string{"implementer", "reviewer", "verifier", "explorer", "decider", "unknown-role"}
+	roles := []string{"implementer", "reviewer", "visual-verifier", "explorer", "decider", "unknown-role"}
 	for role := range records.RoleClasses() {
 		roles = append(roles, role)
 	}

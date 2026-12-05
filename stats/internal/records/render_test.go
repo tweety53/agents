@@ -520,7 +520,7 @@ func TestRenderLedgerNamesDispatchKey(t *testing.T) {
 		Change: "demo",
 		Dispatches: []records.Dispatch{
 			{
-				Seq: 31, Role: "verifier", Key: "findings-total: verify-gymie-worktrees", Model: "sonnet",
+				Seq: 31, Role: "visual-verifier", Key: "findings-total: verify-gymie-worktrees", Model: "sonnet",
 				Outcome:   "completed",
 				StartedAt: time.Date(2026, 9, 5, 9, 7, 8, 0, time.UTC),
 			},
@@ -1209,7 +1209,7 @@ func TestLedgerShowsAnInlineRowsServedModelAlone(t *testing.T) {
 // A blocked dispatch's cause reaches the ledger, so a reader can tell why it was blocked.
 func TestRenderLedgerNamesBlockedCause(t *testing.T) {
 	run := records.Run{Change: "demo", Dispatches: []records.Dispatch{{
-		Seq: 1, Role: "verifier", Model: "opus", Outcome: "blocked", Cause: "missing-fixture",
+		Seq: 1, Role: "visual-verifier", Model: "opus", Outcome: "blocked", Cause: "missing-fixture",
 		StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}}}
 	if out := records.RenderLedger(run); !strings.Contains(out, "- Cause: missing-fixture") {

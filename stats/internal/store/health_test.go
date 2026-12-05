@@ -357,6 +357,56 @@ func TestChangeGuardRunsMatchesTheWorktreeSegment(t *testing.T) {
 	}
 }
 
+// TestChangeGuardRunsClaimsTheNamedChange: a run naming its change
+// (guard_runs.change) is that change's in its project wherever it ran -- a
+// request worktree <change>-r<n>, the main checkout -- and under a peer
+// project when it ran in that change's worktree there; never another
+// change's, even under that change's worktree segment; it is never counted
+// unclaimed.
+func TestChangeGuardRunsClaimsTheNamedChange(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	ctx := context.Background()
+	p := fmt.Sprintf("proj-cgr-ch-%d", time.Now().UnixNano())
+	seedChange(t, st, p, "kan-1")
+	seedChange(t, st, p, "kan-2")
+	from := time.Date(2034, 4, 1, 0, 0, 0, 0, time.UTC)
+	at := from.Add(30 * time.Minute)
+	run := func(wt, change string) records.GuardRun {
+		r := guardRun("run-verify-list", "clear", 0, 1000, at)
+		r.Worktree, r.Change = wt, change
+		return r
+	}
+	recordGuardRuns(t, st, p,
+		run("/x/gymie-worktrees/kan-1-r23", "kan-1"),
+		run("/x/gymie", "kan-1"),
+		run("/x/gymie-worktrees/kan-1", "kan-2"),
+	)
+	peer := fmt.Sprintf("proj-cgr-peer-%d", time.Now().UnixNano())
+	seedChange(t, st, peer, "kan-7")
+	recordGuardRuns(t, st, peer,
+		run("/x/gymie-frontend-worktrees/kan-1", "kan-1"),
+		run("/x/gymie-frontend", "kan-1"),
+	)
+	gs, err := st.ChangeGuardRuns(ctx, []store.GuardWindow{{ProjectKey: p, Change: "kan-1", From: from, To: from.Add(time.Hour)}})
+	if err != nil {
+		t.Fatalf("ChangeGuardRuns: %v", err)
+	}
+	var got []string
+	for _, r := range gs[0].Claimed {
+		if r.Change != "kan-1" {
+			t.Errorf("claimed run %s names change %q, want kan-1", r.Worktree, r.Change)
+		}
+		got = append(got, r.Worktree)
+	}
+	if want := []string{"/x/gymie-worktrees/kan-1-r23", "/x/gymie", "/x/gymie-frontend-worktrees/kan-1"}; !slices.Equal(got, want) {
+		t.Errorf("claimed = %v, want %v", got, want)
+	}
+	if gs[0].Unclaimed != 0 {
+		t.Errorf("unclaimed = %d, want 0: a run naming a change is claimed", gs[0].Unclaimed)
+	}
+}
+
 // TestGuardHealthParent: a guard whose runs mostly sit inside another guard's run in the same worktree
 // names that guard as its Parent; one that mostly ran alone names none.
 func TestGuardHealthParent(t *testing.T) {

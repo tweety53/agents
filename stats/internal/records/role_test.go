@@ -4,9 +4,6 @@ import "testing"
 
 func TestStoredRole(t *testing.T) {
 	for _, c := range []struct{ role, key, policy, want string }{
-		{"verifier", "verify", "", "verifier"},
-		{"verifier", "verify-2-gymie", "", "verifier"},
-		{"verifier", "visual-verify-2", "", "visual-verifier"},
 		{"reviewer", "panel-1-primary", "", "panel-reviewer"},
 		{"reviewer", "panel-1-primary", "panel-rerun", "panel-rerun"},
 		{"reviewer", "task-1-reviewer", "", "reviewer"},
@@ -26,7 +23,7 @@ func TestStoredRole(t *testing.T) {
 
 func TestClassFoldsRolesTableRolesToTheCoarseClass(t *testing.T) {
 	for role, want := range map[string]string{
-		"runner": "verifier", "visual-verifier": "verifier", "panel-reviewer": "reviewer",
+		"runner": "runner", "visual-verifier": "visual-verifier", "panel-reviewer": "reviewer",
 		"panel-rerun": "reviewer", "panel-merger": "merger", "minor-fix": "panel-fix",
 		"plan-designer": "planner", "designer": "planner", "operator-asked": "implementer",
 		"explorer": "explorer", "reviewer": "reviewer", "decider": "decider",

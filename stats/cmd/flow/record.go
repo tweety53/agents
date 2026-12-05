@@ -29,15 +29,14 @@ import (
 
 // recordRoles is the closed set of roles a dispatch row may record --
 // design.md's own `implementer · reviewer · panel-fix · red-partner ·
-// planner · conductor · verifier`. plan.md's design, artifacts and plan steps and
+// planner · conductor`. plan.md's design, artifacts and plan steps and
 // flow.document-fix, which design.md's planner-role once dispatched, are the
 // parent's own inline work now. Conductor is the
 // subagent `/flow` dispatches to run skills/flow/implement.md,
 // review-panel.md and verify.md
-// (design.md's conductor-runs-implementation-half), and verifier being the
-// subagent `/flow` dispatches from skills/flow/verify.md to run
-// the project's lint and test commands and its visual verification steps
-// on a fixed model (design.md's verifier-role-recorded). It is checked
+// (design.md's conductor-runs-implementation-half). Lint and test runs are
+// no dispatch: flow-guard run-verify-list records them as its own guard
+// runs. It is checked
 // here, before the store is ever contacted, for exactly the reason
 // `stage begin` checks its stage key against internal/stages first: an
 // unrecognised role is a defect in the caller, refused before any network
@@ -48,7 +47,7 @@ import (
 // explorer is an Explore subagent a /flow planning session dispatches during
 // flow.plan; a Plan subagent there records planner (kan-1033,
 // design.md §1).
-var recordRoles = []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor", "verifier", "explorer"}
+var recordRoles = []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor", "explorer"}
 
 // locationLineRe is what a non-empty finding -location must carry: a line
 // number after a colon (path:12, path:12-20).
@@ -346,7 +345,7 @@ closed goes on claiming its successors' tokens.
 makes "begin" idempotent. Write it as a literal, unique among the
 dispatches of one -session-token.
 
--role is one of: implementer, reviewer, panel-fix, red-partner, planner, conductor, verifier, explorer.
+-role is one of: implementer, reviewer, panel-fix, red-partner, planner, conductor, explorer.
 Any role of the roles table (flow policy get) is accepted too, and the row is stored under its roles-table role.
 
 -agent-id is the harness's identifier for the dispatched subagent. It is
@@ -414,10 +413,14 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 // roleAccepted is whether role may be recorded: a coarse name of recordRoles,
 // or a role of flowd's roles table. A daemon that cannot answer leaves the
 // roles table unread, and a well-formed role name then passes (the write
-// reports the outage itself).
+// reports the outage itself). "verifier" is never a role: lint and test runs
+// are guard runs, not dispatches, so it is refused even with flowd down.
 func roleAccepted(ctx context.Context, f recordIdentityFlags, role string) bool {
 	if slices.Contains(recordRoles, role) {
 		return true
+	}
+	if role == "verifier" {
+		return false
 	}
 	raw, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
 		return cl.Policy(ctx)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,132 +21,20 @@ import (
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// TestRunVerifyListRecordsTheVerifyRow pins kan-1033's self-review: given
-// the five trailing arguments the list records its own verify row — begin
-// before its first command, end once its commands ran (TestRunVerifyListEndsEveryRun
-// pins each outcome).
-// smoke: core — the verify row a list records for itself
-func TestRunVerifyListRecordsTheVerifyRow(t *testing.T) {
+// TestRunVerifyListRecordsNoDispatchRow: a lint or test run is no agent
+// dispatch. Given a change -- alone, or in the legacy five-argument form an
+// older skill passes -- the list records no dispatch row and names the change
+// on its own guard run (core.RecordChange).
+// smoke: core — lint and test runs record no dispatch row
+func TestRunVerifyListRecordsNoDispatchRow(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
+	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\necho \"flow $*\" >> "+log+"\n")
 	wt, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := dir + ":" + os.Getenv("PATH")
-	environ := append(os.Environ(), "PATH="+path, "FLOW_SESSION_TOKEN=mf-k1")
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	run := func(args ...string) (int, string) {
-		os.Remove(log)
-		var o, e bytes.Buffer
-		rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		if strings.Contains(string(calls), "-tokens") {
-			t.Errorf("an end carries -tokens:\n%s", calls)
-		}
-		return rc, string(calls)
-	}
-	project := func(cmds string) {
-		guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n"+cmds+"\n```\n")
-	}
-	rec := []string{"kan-1", "verify", "mf-k1", "opus", "low"}
-	begin := "flow record dispatch begin -C " + wt + " -change kan-1 -role verifier -model opus -effort low -agent-id inline -key verify -session-token mf-k1\n"
-	end := "flow record dispatch end -C " + wt + " -change kan-1 -key verify -session-token mf-k1 -outcome completed\n"
-
-	project("echo first >> " + log + "\necho last >> " + log)
-	rc, calls := run(append([]string{wt, "test"}, rec...)...)
-	if rc != 0 || !strings.HasPrefix(calls, begin) || !strings.HasSuffix(calls, end) || strings.Count(calls, "flow ") != 2 {
-		t.Errorf("a passing list: exit %d, calls:\n%s", rc, calls)
-	}
-	if rc, calls := run(wt, "test", "kan-1", "verify", "-", "opus", "low"); rc != 0 || !strings.HasPrefix(calls, begin) || !strings.HasSuffix(calls, end) {
-		t.Errorf("token `-` is the session's own token: exit %d, calls:\n%s", rc, calls)
-	}
-
-	project("echo ran >> " + log + "; exit 1")
-	if rc, calls := run(append([]string{wt, "test"}, rec...)...); rc != 1 || calls != begin+"ran\n"+strings.Replace(end, "-outcome completed", "-outcome blocked -cause test-failure", 1) {
-		t.Errorf("a failing list: exit %d, calls:\n%s", rc, calls)
-	}
-
-	project("true")
-	if rc, calls := run(wt, "test"); rc != 0 || calls != "" {
-		t.Errorf("the two-argument form: exit %d, calls:\n%s", rc, calls)
-	}
-	for n := 3; n <= 6; n++ {
-		if rc, calls := run(append([]string{wt, "test"}, rec[:n-2]...)...); rc != 2 || calls != "" {
-			t.Errorf("%d arguments: exit %d, calls %q", n, rc, calls)
-		}
-	}
-}
-
-// TestRunVerifyListStopsOnARefusedBegin pins kan-1032's self-review: a begin
-// the store refuses stops the list, exit 4, before any command; a failed end
-// never changes the exit code.
-func TestRunVerifyListStopsOnARefusedBegin(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\necho ran >> "+log+"\n```\n")
-	run := func(flow string) (int, string, string) {
-		os.Remove(log)
-		guardtest.WriteExec(t, filepath.Join(dir, "flow"), flow)
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{wt, "test", "kan-1", "verify", "mf-k1", "opus", "low"},
-			core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		return rc, string(calls), e.String()
-	}
-
-	rc, calls, stderr := run("#!/bin/sh\ncase \"$3\" in begin) echo 'flow: record dispatch refused: dirty'; exit 2;; esac\n")
-	want := "run-verify-list: flow record dispatch begin refused — no command ran: flow: record dispatch refused: dirty"
-	if rc != 4 || calls != "" || !strings.Contains(stderr, want) {
-		t.Errorf("a refused begin: exit %d, calls %q, stderr %q", rc, calls, stderr)
-	}
-
-	if rc, calls, _ := run("#!/bin/sh\ncase \"$3\" in end) exit 1;; esac\n"); rc != 0 || calls != "ran\n" {
-		t.Errorf("a failed end: exit %d, calls %q", rc, calls)
-	}
-}
-
-// TestRunVerifyListRecordsAgainstTheCanonicalWorktree pins kan-1014's
-// self-review: verifying a worktree that holds no spectre/changes/<name>, the
-// optional eighth argument names the worktree that does, and every recording
-// call carries it as -C.
-func TestRunVerifyListRecordsAgainstTheCanonicalWorktree(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	canon, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, filepath.Join(canon, "spectre/changes/kan-1/tasks.md"), "")
 	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n")
 	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 	getenv := func(k string) string {
@@ -158,243 +45,36 @@ func TestRunVerifyListRecordsAgainstTheCanonicalWorktree(t *testing.T) {
 		}
 		return ""
 	}
-	run := func(args ...string) (int, string) {
+	for _, tc := range []struct {
+		args   []string
+		change string
+	}{
+		{[]string{wt, "test"}, ""},
+		{[]string{wt, "test", "kan-1"}, "kan-1"},
+		{[]string{wt, "test", "kan-1", wt}, "kan-1"},
+		{[]string{wt, "test", "kan-1", "verify", "mf-k1", "opus", "low"}, "kan-1"},
+		{[]string{wt, "test", "kan-1", "verify", "-", "opus", "low", wt}, "kan-1"},
+	} {
 		os.Remove(log)
+		reasons := &core.Reasons{}
 		var o, e bytes.Buffer
-		rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
+		rc := RunVerifyList(tc.args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt, Reasons: reasons}, &o, &e)
 		calls, _ := os.ReadFile(log)
-		return rc, string(calls)
-	}
-	rec := []string{wt, "test", "kan-1", "verify", "mf-k1", "opus", "low"}
-	allCarry := func(calls, target string) bool {
-		lines := strings.Split(strings.TrimSpace(calls), "\n")
-		for _, l := range lines {
-			if !strings.Contains(l, " -C "+target+" ") {
-				return false
-			}
-		}
-		return len(lines) == 2 // begin, end
-	}
-
-	if rc, calls := run(append(rec, canon)...); rc != 0 || !allCarry(calls, canon) {
-		t.Errorf("eight arguments: exit %d, calls:\n%s", rc, calls)
-	}
-	if rc, calls := run(rec...); rc != 0 || !allCarry(calls, wt) {
-		t.Errorf("seven arguments: exit %d, calls:\n%s", rc, calls)
-	}
-	for _, args := range [][]string{rec[:6], append(rec, canon, "extra")} {
-		if rc, calls := run(args...); rc != 2 || calls != "" {
-			t.Errorf("%d arguments: exit %d, calls %q", len(args), rc, calls)
+		if rc != 0 || strings.Contains(string(calls), "dispatch") || reasons.Change() != tc.change {
+			t.Errorf("%v: exit %d, change %q (want %q), flow calls:\n%s%s", tc.args[2:], rc, reasons.Change(), tc.change, calls, e.String())
 		}
 	}
-}
-
-// TestRunVerifyListEndsEveryRun pins kan-1017's self-review: every list that
-// began its row ends it -- blocked with cause test-failure on a failure,
-// completed otherwise -- and no end
-// carries -tokens.
-func TestRunVerifyListEndsEveryRun(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	rec := []string{"kan-1", "verify", "mf-k1", "opus", "low"}
-	list := "test"
-	run := func() (int, string) {
-		os.Remove(log)
+	for _, args := range [][]string{{wt, "test", "kan-1", "verify", "mf-k1"}, {wt, "test", "kan-1", "verify", "mf-k1", "opus", "low", wt, "extra"}} {
 		var o, e bytes.Buffer
-		rc := RunVerifyList(append([]string{wt, list}, rec...), core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt, Sleep: rvlNoSleep}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		return rc, string(calls)
-	}
-	endWith := func(outcome string) string {
-		return "flow record dispatch end -C " + wt + " -change kan-1 -key verify -session-token mf-k1 " + outcome + "\n"
-	}
-	gitIn := func(t *testing.T, dir string, args ...string) {
-		t.Helper()
-		if out, err := exec.Command(guardtest.FixtureGit, append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+		if rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e); rc != 2 {
+			t.Errorf("%v: exit %d, want 2 (usage)", args[2:], rc)
 		}
-	}
-	commit := func(cmds, msg string) {
-		guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\n"+cmds+"\n```\n")
-		gitIn(t, wt, "add", "-A")
-		gitIn(t, wt, "commit", "-q", "-m", msg)
-	}
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-
-	commit("exit 1", "one")
-	if rc, calls := run(); rc != 1 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure -cause-detail "+filepath.Join(wt, ".git", "flow-verify-failed", "test-0.log"))) {
-		t.Errorf("a failing list: exit %d, calls:\n%s", rc, calls)
-	}
-	commit("true", "two")
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("a green list: exit %d, calls:\n%s", rc, calls)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n| `screenshots` | `web/tests/visual` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-RAN <specs>` |\n| `capture` | `true <spec>` |\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "visual")
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("a green list with a visual verify: exit %d, calls:\n%s", rc, calls)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, "web/src/a.tsx"), "x\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "ui")
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("a green list whose visual verify ran: exit %d, calls:\n%s", rc, calls)
-	}
-	// A lint list whose every command is skipped ends completed, never skipped.
-	list = "lint"
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "three")
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("a green lint list: exit %d, calls:\n%s", rc, calls)
-	}
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("an all-skipped lint list: exit %d, calls:\n%s", rc, calls)
-	}
-	// A blocked lint group is never masked by the test group ending the same
-	// row later, whether that test group ends skipped or completed.
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\nexit 1\n```\n\n## test\n\n```bash\ntrue\n```\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "four")
-	list = "test"
-	run()
-	list = "lint"
-	if rc, calls := run(); rc != 1 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure -cause-detail "+filepath.Join(wt, ".git", "flow-verify-failed", "lint-0.log"))) {
-		t.Errorf("a failing lint list: exit %d, calls:\n%s", rc, calls)
-	}
-	list = "test"
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure")) {
-		t.Errorf("a skipped test list after a blocked lint: exit %d, calls:\n%s", rc, calls)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\nexit 1\n```\n\n## test\n\n```bash\necho changed\n```\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "five")
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure")) {
-		t.Errorf("a completed test list after a blocked lint: exit %d, calls:\n%s", rc, calls)
-	}
-	list = "lint"
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n\n## test\n\n```bash\ntrue\n```\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "six")
-	run()
-	list = "test"
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome completed")) {
-		t.Errorf("a test list after a lint list re-run green: exit %d, calls:\n%s", rc, calls)
-	}
-	// Both groups run at once under one key, so either may end first: a
-	// blocked test group is never masked by the lint group ending green later
-	// (kan-1058 self-review, R2).
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n\n## test\n\n```bash\nexit 1\n```\n")
-	gitIn(t, wt, "add", "-A")
-	gitIn(t, wt, "commit", "-q", "-m", "seven")
-	if rc, calls := run(); rc != 1 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure -cause-detail "+filepath.Join(wt, ".git", "flow-verify-failed", "test-0.log"))) {
-		t.Errorf("a failing test list: exit %d, calls:\n%s", rc, calls)
-	}
-	list = "lint"
-	if rc, calls := run(); rc != 0 || !strings.HasSuffix(calls, endWith("-outcome blocked -cause test-failure")) {
-		t.Errorf("a green lint list after a blocked test: exit %d, calls:\n%s", rc, calls)
-	}
-}
-
-// TestRunVerifyListLeavesTheRowOpenWhileASiblingRuns pins kan-1086
-// self-review, F3: lint and test share one row, and a group that ends green
-// while its sibling still runs — or was killed before its end — records no
-// end; the last group to finish ends the row.
-func TestRunVerifyListLeavesTheRowOpenWhileASiblingRuns(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	gate := filepath.Join(dir, "go")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	git := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command(guardtest.FixtureGit, append([]string{"-C", wt, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run := func(list string) int {
-		var o, e bytes.Buffer
-		return RunVerifyList([]string{wt, list, "kan-1", "verify", "mf-k1", "opus", "low"},
-			core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-	}
-	calls := func() string { b, _ := os.ReadFile(log); return string(b) }
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"),
-		"## lint\n\n```bash\ntrue\n```\n\n## test\n\n```bash\nwhile [ ! -f "+gate+" ]; do sleep 0.05; done\n```\n")
-	git("add", "-A")
-	git("commit", "-q", "-m", "one")
-
-	done := make(chan int)
-	go func() { done <- run("test") }()
-	for deadline := time.Now().Add(30 * time.Second); !strings.Contains(calls(), "dispatch begin"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the test group never began")
-		}
-	}
-	before := len(calls())
-	if rc := run("lint"); rc != 0 {
-		t.Fatalf("lint exit %d", rc)
-	}
-	lint := calls()[before:]
-	if !strings.Contains(lint, "dispatch begin") || strings.Contains(lint, "dispatch end") {
-		t.Errorf("a lint group ending green while test runs must begin and not end the row, calls:\n%s", lint)
-	}
-	guardtest.WriteFile(t, gate, "")
-	if rc := <-done; rc != 0 {
-		t.Fatalf("test exit %d", rc)
-	}
-	all := strings.Split(strings.TrimRight(calls(), "\n"), "\n")
-	if last := all[len(all)-1]; !strings.Contains(last, "dispatch end") || !strings.HasSuffix(last, "-outcome completed") {
-		t.Errorf("the last group to finish must end the row completed, last call %q", last)
-	}
-
-	// A test group killed before its end leaves its running mark: a later
-	// green lint group leaves the row open for the parent.
-	guardtest.WriteFile(t, git("rev-parse", "--path-format=absolute", "--git-path", "flow-verify-running-verify-mf-k1-test"), "")
-	os.Remove(log)
-	if rc := run("lint"); rc != 0 {
-		t.Fatalf("lint exit %d", rc)
-	}
-	if c := calls(); strings.Contains(c, "dispatch end") {
-		t.Errorf("a green lint group beside a killed test group's mark must not end the row, calls:\n%s", c)
 	}
 }
 
 // TestRunVerifyListSurvivesAClosedStdout pins decision f6-ignore-sigpipe
 // (kan-1037): with stdout a pipe whose reader is gone (`| head`), the list is
-// not killed by SIGPIPE and still records its row's end. The guard runs in a
+// not killed by SIGPIPE and still exits 0 once its commands ran. The guard runs in a
 // child copy of this test binary, since SIGPIPE ends its process.
 func TestRunVerifyListSurvivesAClosedStdout(t *testing.T) {
 	smoke.Heavy(t)
@@ -404,8 +84,7 @@ func TestRunVerifyListSurvivesAClosedStdout(t *testing.T) {
 			core.Env{Getenv: os.Getenv, Environ: os.Environ, Dir: wt}, os.Stdout, os.Stderr))
 	}
 	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
+	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\nexit 0\n")
 	wt, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -435,9 +114,8 @@ func TestRunVerifyListSurvivesAClosedStdout(t *testing.T) {
 			t.Fatalf("run-verify-list died of %v; stderr %q", ws.Signal(), stderr.String())
 		}
 	}
-	calls, _ := os.ReadFile(log)
-	if want := "flow record dispatch end -C " + wt + " -change kan-1 -key verify -session-token mf-k1 -outcome completed\n"; !strings.HasSuffix(string(calls), want) {
-		t.Errorf("err %v, calls:\n%s\nwant the row's end %q; stderr %q", err, calls, want, stderr.String())
+	if err != nil {
+		t.Errorf("err %v, want exit 0; stderr %q", err, stderr.String())
 	}
 }
 
@@ -488,13 +166,6 @@ var rvlOperator = []string{rvlOperatorFull + "=1"}
 // entries that make every run a default one no operator asked to widen.
 func rvlRunEnv(t *testing.T, dir, path string, extra []string, args ...string) (int, string) {
 	t.Helper()
-	return rvlRunRows(t, dir, path, extra, nil, args...)
-}
-
-// rvlRunRows is rvlRunEnv with dispatches standing for `flow record
-// dispatches` when set.
-func rvlRunRows(t *testing.T, dir, path string, extra []string, dispatches func(string) ([]byte, error), args ...string) (int, string) {
-	t.Helper()
 	var bare []string
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := os.Stat(filepath.Join(d, "flow")); err != nil {
@@ -517,13 +188,9 @@ func rvlRunRows(t *testing.T, dir, path string, extra []string, dispatches func(
 		return ""
 	}
 	var o, e bytes.Buffer
-	rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: dir, Dispatches: dispatches, Sleep: rvlNoSleep}, &o, &e)
+	rc := RunVerifyList(args, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: dir}, &o, &e)
 	return rc, o.String() + e.String()
 }
-
-// rvlNoSleep skips the wait out to the store's inline window, which no stub
-// flow enforces; TestRunVerifyListPadsAFastCompletedRow runs the real one.
-func rvlNoSleep(time.Duration) {}
 
 // rvlGit runs git in dir with a fixed identity, failing the test on error.
 func rvlGit(t *testing.T, dir string, args ...string) string {
@@ -705,110 +372,6 @@ func TestRunVerifyListTestListRefusesTheMainCheckout(t *testing.T) {
 	ran := regexp.MustCompile(`(?m)^\s*VISUAL-RAN`).MatchString(out)
 	if rc != 1 || ran || !strings.Contains(out, "holds no worktree on this branch") {
 		t.Fatalf("exit %d, want 1 and a not-run line with no visual run\n%s", rc, out)
-	}
-}
-
-// TestRunVerifyListRefusesAnOffContractKey pins the kan-1067 self-review fix,
-// 1-C: a recording key that does not fold to verify or verify-<repository
-// name> is refused, exit 2, before the begin and before any command.
-func TestRunVerifyListRefusesAnOffContractKey(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt := filepath.Join(tmp, "repo-x")
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	run := func(on, key string) (int, string, string) {
-		os.Remove(log)
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{on, "lint", "kan-1", key, "mf-k1", "opus", "low"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: on, Sleep: rvlNoSleep}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		return rc, string(calls), e.String()
-	}
-	project := func(on string) {
-		guardtest.WriteFile(t, filepath.Join(on, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n")
-	}
-	project(wt)
-	base := filepath.Base(wt)
-	admitted := func(on, key string) {
-		rc, calls, errs := run(on, key)
-		if rc != 0 || !strings.HasPrefix(calls, "flow record dispatch begin ") || !strings.Contains(strings.SplitN(calls, "\n", 2)[0], "-key "+key+" ") {
-			t.Errorf("key %s on %s: exit %d, calls %q, stderr %q", key, on, rc, calls, errs)
-		}
-	}
-	for _, key := range []string{"verify", "verify-2", "verify-fix-1", "verify-" + base, "verify-fix-2-" + base} {
-		admitted(wt, key)
-	}
-	for _, key := range []string{"verify-fix-1b", "verify-2b", "verify-other"} {
-		rc, calls, errs := run(wt, key)
-		if rc != 2 || calls != "" || !strings.Contains(errs, key) || !strings.Contains(errs, "verify.md") {
-			t.Errorf("key %s: exit %d, calls %q, stderr %q", key, rc, calls, errs)
-		}
-	}
-	guardtest.GitRun(t, wt, "commit", "-q", "--allow-empty", "-m", "init")
-	other := filepath.Join(tmp, "other")
-	guardtest.GitRun(t, wt, "worktree", "add", "-q", other)
-	project(other)
-	admitted(other, "verify-"+base)
-}
-
-// TestRunVerifyListRecordsHead pins verify-row-records-head: the recording
-// begin carries `-diff-base` with the HEAD of the verified worktree (the first
-// argument), never the canonical one.
-func TestRunVerifyListRecordsHead(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\necho \"flow $*\" >> "+log+"\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	canon, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n")
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	guardtest.GitRun(t, wt, "add", "-A")
-	guardtest.GitRun(t, wt, "commit", "-qm", "a")
-	guardtest.FixtureRepo(t, canon, guardtest.RepoShape{Commit: "c"})
-	head := func(d string) string {
-		out, err := exec.Command("git", "-C", d, "rev-parse", "HEAD").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	var o, e bytes.Buffer
-	rc := RunVerifyList([]string{wt, "test", "kan-1", "verify", "mf-k1", "opus", "low", canon}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-	calls, _ := os.ReadFile(log)
-	first := strings.SplitN(string(calls), "\n", 2)[0]
-	if rc != 0 || !strings.HasPrefix(first, "flow record dispatch begin ") || !strings.HasSuffix(first, " -diff-base "+head(wt)) {
-		t.Fatalf("exit %d, begin %q, want -diff-base %s\n%s", rc, first, head(wt), e.String())
 	}
 }
 
@@ -1255,8 +818,7 @@ func rvlFullRepo(t *testing.T, list string) string {
 }
 
 // TestRunVerifyListFullRunsEverySuite: a default run puts FLOW_VERIFY_FULL=
-// in every command's environment, -full puts FLOW_VERIFY_FULL=1 there and
-// records its row like any run.
+// in every command's environment, -full puts FLOW_VERIFY_FULL=1 there.
 func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 	smoke.Heavy(t)
 	t.Parallel()
@@ -1269,11 +831,8 @@ func TestRunVerifyListFullRunsEverySuite(t *testing.T) {
 	if rc, out := rvlRunEnv(t, repo, stub, rvlOperator, "-full", repo, "test", "kan-1", "verify", "mf-k1", "opus", "low"); rc != 0 || !strings.Contains(out, "  FULL=1\n") {
 		t.Errorf("-full run: exit %d, want 0 and FULL=1:\n%s", rc, out)
 	}
-	calls, _ := os.ReadFile(log)
-	for _, want := range []string{"dispatch begin", "-role verifier", "-outcome completed"} {
-		if !strings.Contains(string(calls), want) {
-			t.Errorf("flow log lacks %q:\n%s", want, calls)
-		}
+	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "dispatch") {
+		t.Errorf("-full recorded a dispatch:\n%s", calls)
 	}
 }
 
@@ -1333,166 +892,12 @@ func TestRunVerifyListFullNeedsTheOperator(t *testing.T) {
 	}
 }
 
-// rvlRows is a `flow record dispatches` answer of verifier rows, key then
-// diffBase.
-func rvlRows(t *testing.T, pairs ...string) func(string) ([]byte, error) {
-	t.Helper()
-	var rows []map[string]string
-	for i := 0; i < len(pairs); i += 2 {
-		rows = append(rows, map[string]string{"key": pairs[i], "role": "verifier", "diffBase": pairs[i+1]})
-	}
-	b, err := json.Marshal(rows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return func(string) ([]byte, error) { return b, nil }
-}
-
-// TestRunVerifyListRefusesAnUnsuffixedKeyInAMultiWorktreeChange pins
-// f5-verify-key-suffix (kan-1099 self-review, F5): a key folding to bare
-// `verify` is refused when the change's state record holds more than one
-// worktree, before any `begin`; the suffixed key, or a one-worktree change,
-// runs.
-func TestRunVerifyListRefusesAnUnsuffixedKeyInAMultiWorktreeChange(t *testing.T) {
-	t.Parallel()
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt := filepath.Join(tmp, "repo-a")
-	if err := os.MkdirAll(wt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## lint\n\n```bash\ntrue\n```\n")
-	run := func(state, key string) (int, string, string) {
-		dir, log := rvlFlowStub(t, state, 0)
-		environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-		getenv := func(k string) string {
-			for i := len(environ) - 1; i >= 0; i-- {
-				if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-					return v
-				}
-			}
-			return ""
-		}
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{wt, "lint", "kan-1", key, "mf-k1", "sonnet", "medium", wt}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		return rc, string(calls), e.String()
-	}
-	two := rvlStateJSON(t, map[string]string{wt: "abc", filepath.Join(tmp, "repo-b"): "def"})
-	one := rvlStateJSON(t, map[string]string{wt: "abc"})
-	if rc, calls, errs := run(two, "verify-fix-5"); rc != 2 || strings.Contains(calls, "record dispatch begin") || !strings.Contains(errs, "-<repository name>") {
-		t.Errorf("unsuffixed key, two worktrees: exit %d, calls %q, stderr %q", rc, calls, errs)
-	}
-	if rc, calls, errs := run(two, "verify-fix-5-repo-a"); rc != 0 || !strings.Contains(calls, "record dispatch begin") {
-		t.Errorf("suffixed key, two worktrees: exit %d, calls %q, stderr %q", rc, calls, errs)
-	}
-	if rc, calls, errs := run(one, "verify-fix-5"); rc != 0 || !strings.Contains(calls, "record dispatch begin") {
-		t.Errorf("unsuffixed key, one worktree: exit %d, calls %q, stderr %q", rc, calls, errs)
-	}
-}
-
-// TestRunVerifyListAbortsTheSupersededOpenRow pins kan-1099 self-review F11:
-// a verify group's begin ends `-outcome aborted` the open inline verifier row
-// of its own token and group that a killed run left, and nothing else.
-func TestRunVerifyListAbortsTheSupersededOpenRow(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	rows := `[{"key":"verify-a","role":"verifier","agentId":"inline","sessionToken":"mf-k1"},` +
-		`{"key":"verify-b","role":"verifier","agentId":"inline","sessionToken":"mf-k1"},` +
-		`{"key":"verify-fix-1-a","role":"verifier","agentId":"inline","sessionToken":"mf-k1"},` +
-		`{"key":"verify-a","role":"verifier","agentId":"inline","sessionToken":"mf-other"},` +
-		`{"key":"verify-2-a","role":"verifier","agentId":"inline","sessionToken":"mf-k1","outcome":"completed"}]`
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := filepath.Join(wt, "a")
-	guardtest.FixtureRepo(t, a, guardtest.RepoShape{})
-	guardtest.WriteFile(t, filepath.Join(a, ".flow/project.md"), "## lint\n\n```bash\necho ran >> "+log+"\n```\n")
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	run := func(endRC int) (int, string, string) {
-		os.Remove(log)
-		guardtest.WriteExec(t, filepath.Join(dir, "flow"), fmt.Sprintf("#!/bin/sh\n[ \"$1\" = state ] && exit 0\n"+
-			"[ \"$2\" = dispatches ] && { echo '%s'; exit 0; }\necho \"flow $*\" >> %s\n"+
-			"[ \"$3\" = end ] && echo nope && exit %d\nexit 0\n", rows, log, endRC))
-		var o, e bytes.Buffer
-		rc := RunVerifyList([]string{a, "lint", "kan-1", "verify-fix-1-a", "mf-k1", "opus", "low"},
-			core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: a}, &o, &e)
-		calls, _ := os.ReadFile(log)
-		return rc, string(calls), e.String()
-	}
-	abort := "flow record dispatch end -C " + a + " -change kan-1 -key verify-a -session-token mf-k1 -outcome aborted\n"
-	rc, calls, _ := run(0)
-	if i := strings.Index(calls, "dispatch begin"); rc != 0 || !strings.HasPrefix(calls, abort) || i < len(abort) ||
-		strings.Count(calls, "-outcome aborted") != 1 {
-		t.Errorf("the superseded row must be ended aborted before the begin, alone: exit %d, calls:\n%s", rc, calls)
-	}
-	rc, calls, stderr := run(1)
-	if !strings.Contains(stderr, "superseded row verify-a failed") || !strings.Contains(calls, "ran\n") {
-		t.Errorf("a failing abort must warn and run the list: exit %d, stderr %q, calls:\n%s", rc, stderr, calls)
-	}
-}
-
-// TestRunVerifyListPadsAFastCompletedRow pins the store's inline window: a
-// list that runs in milliseconds still ends its completed row no sooner than
-// the three seconds the store demands, or the end is refused (kan-1157).
-func TestRunVerifyListPadsAFastCompletedRow(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	dir := t.TempDir()
-	guardtest.WriteExec(t, filepath.Join(dir, "flow"), "#!/bin/sh\n[ \"$1\" = state ] && exit 0\n[ \"$2\" = dispatches ] && exit 0\n[ \"$3\" = begin ] && touch "+dir+"/begin\n[ \"$3\" = end ] && touch "+dir+"/end\nexit 0\n")
-	wt, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.FixtureRepo(t, wt, guardtest.RepoShape{})
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow/project.md"), "## test\n\n```bash\ntrue\n```\n")
-	if out, err := exec.Command(guardtest.FixtureGit, "-C", wt, "add", "-A").CombinedOutput(); err != nil {
-		t.Fatalf("git add: %v\n%s", err, out)
-	}
-	if out, err := exec.Command(guardtest.FixtureGit, "-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x").CombinedOutput(); err != nil {
-		t.Fatalf("git commit: %v\n%s", err, out)
-	}
-	environ := append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
-	getenv := func(k string) string {
-		for i := len(environ) - 1; i >= 0; i-- {
-			if v, ok := strings.CutPrefix(environ[i], k+"="); ok {
-				return v
-			}
-		}
-		return ""
-	}
-	var o, e bytes.Buffer
-	if rc := RunVerifyList([]string{wt, "test", "kan-1", "verify", "mf-k1", "opus", "low"}, core.Env{Getenv: getenv, Environ: func() []string { return environ }, Dir: wt}, &o, &e); rc != 0 {
-		t.Fatalf("exit %d:\n%s%s", rc, o.String(), e.String())
-	}
-	b, err1 := os.Stat(filepath.Join(dir, "begin"))
-	en, err2 := os.Stat(filepath.Join(dir, "end"))
-	if err1 != nil || err2 != nil {
-		t.Fatalf("begin/end marks: %v, %v", err1, err2)
-	}
-	if d := en.ModTime().Sub(b.ModTime()); d < 3*time.Second {
-		t.Errorf("a fast completed row closed %s after its begin, want at least 3s", d)
-	}
-}
-
 // TestRunVerifyListUsageNamesAnExitOnStdout pins that a usage refusal prints a report-shaped
 // `— exit 2` line on stdout, so a reader counting `— exit [1-9]` lines never reads it as green.
 func TestRunVerifyListUsageNamesAnExitOnStdout(t *testing.T) {
 	t.Parallel()
 	var out, errb bytes.Buffer
-	rc := core.Registry["run-verify-list"]([]string{t.TempDir(), "lint", "-caller-agent", "x"}, core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: t.TempDir()}, &out, &errb)
+	rc := core.Registry["run-verify-list"]([]string{t.TempDir(), "lint", "-caller-agent", "x", "y"}, core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: t.TempDir()}, &out, &errb)
 	if rc != 2 || !strings.Contains(out.String(), "— exit 2") {
 		t.Errorf("rc=%d stdout=%q, want 2 and a `— exit 2` line", rc, out.String())
 	}
@@ -1583,19 +988,6 @@ func TestRunVerifyListListContract(t *testing.T) {
 	}
 }
 
-// TestRunVerifyListPadsOnlyARecordedRun: the wait out to the store's inline
-// window guards a recorded row's end; a run recording nothing never waits.
-func TestRunVerifyListPadsOnlyARecordedRun(t *testing.T) {
-	t.Parallel()
-	repo := rvlFullRepo(t, "true\n")
-	var out, errb bytes.Buffer
-	env := core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: repo,
-		Sleep: func(d time.Duration) { t.Errorf("a run recording nothing waited %v", d) }}
-	if rc := RunVerifyList([]string{repo, "test"}, env, &out, &errb); rc != 0 {
-		t.Errorf("exit %d, want 0:\n%s%s", rc, out.String(), errb.String())
-	}
-}
-
 // TestRunVerifyListNamesEveryVisualFailure: every visual-verify failure that
 // fails a `test` list -- a refused regression checkout, a failing `specs`
 // row -- prints a `failing:` line, the block the parent routes from.
@@ -1616,5 +1008,23 @@ func TestRunVerifyListNamesEveryVisualFailure(t *testing.T) {
 				t.Errorf("exit %d, want 1 and %q after VERDICT: FAIL:\n%s", rc, tc.want, out)
 			}
 		})
+	}
+}
+
+// TestRunVerifyListRefusesANonDirectoryCanonicalWorktree: a
+// <canonical-worktree> that is no directory -- a typo, or an old caller's
+// effort word in its place -- is a usage error before any command runs.
+func TestRunVerifyListRefusesANonDirectoryCanonicalWorktree(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	for _, args := range [][]string{
+		{wt, "lint", "kan-1", filepath.Join(wt, "missing")},
+		{wt, "lint", "kan-1", "verify", "-", "opus", "low", "medium"},
+	} {
+		var out, errb bytes.Buffer
+		rc := core.Registry["run-verify-list"](args, core.Env{Getenv: func(string) string { return "" }, Environ: os.Environ, Dir: wt}, &out, &errb)
+		if rc != 2 || !strings.Contains(errb.String(), "is no directory") {
+			t.Errorf("%v: rc=%d stderr=%q, want 2 naming the canonical worktree", args, rc, errb.String())
+		}
 	}
 }

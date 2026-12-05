@@ -112,7 +112,7 @@ var dtRowRole = map[string]string{
 	"implementer": "implementer", "operator-asked": "implementer",
 	"panel-reviewer": "reviewer", "panel-rerun": "reviewer",
 	"fixer":           "panel-fix",
-	"visual-verifier": "verifier",
+	"visual-verifier": "visual-verifier",
 	"planner":         "planner", "designer": "planner",
 	"explorer": "explorer", "general": "general",
 }

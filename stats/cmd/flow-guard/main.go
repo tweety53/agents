@@ -68,7 +68,7 @@ func runAndRecord(args []string, stdout, stderr io.Writer, getenv func(string) s
 			if !gitCheckout(wt) {
 				wt = dir // an argument that is no git checkout: record under the cwd
 			}
-			recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+			recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Change(), reasons.Wait(), time.Since(start))
 		}
 	}
 	return code
@@ -107,7 +107,7 @@ func nester(getenv func(string) string) func(string, core.Func, []string, core.E
 		if !gitCheckout(wt) {
 			wt = env.Dir
 		}
-		recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Wait(), time.Since(start))
+		recordRun(getenv, wt, name, code, reasons.IDs(), reasons.Headless(), reasons.Change(), reasons.Wait(), time.Since(start))
 		return code
 	}
 }

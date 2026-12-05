@@ -67,9 +67,9 @@ func seedDynamics(t *testing.T) (*store.Store, string) {
 	fx.finding("a", "A3", "primary", "minor", 2, &a1)
 	fx.dispatch("a", "implementer", "", "opus", "low", "task-1-implementer", "completed", day(week1, 0).Add(-2*time.Hour))
 	fx.dispatch("a", "implementer", "", "opus", "low", "task-2-implementer", "blocked", day(week1, 0).Add(-time.Hour))
-	fx.dispatch("a", "verifier", "", "opus", "low", "visual-verify", "completed", day(week1, 1))
-	fx.dispatch("a", "verifier", "", "opus", "low", "visual-verify-fix-1", "completed", day(week1, 1).Add(time.Hour))
-	fx.dispatch("a", "verifier", "", "opus", "low", "visual-verify-fix-2", "completed", day(week1, 1).Add(2*time.Hour))
+	fx.dispatch("a", "visual-verifier", "", "opus", "low", "visual-verify", "completed", day(week1, 1))
+	fx.dispatch("a", "visual-verifier", "", "opus", "low", "visual-verify-fix-1", "completed", day(week1, 1).Add(time.Hour))
+	fx.dispatch("a", "visual-verifier", "", "opus", "low", "visual-verify-fix-2", "completed", day(week1, 1).Add(2*time.Hour))
 
 	// Change B, week 1: one clean test-sanity dispatch, nothing else.
 	fx.dispatch("b", "reviewer", "test-sanity", "sonnet", "low", "panel-0-test-sanity", "completed", day(week1, 2))
@@ -78,7 +78,7 @@ func seedDynamics(t *testing.T) (*store.Store, string) {
 	// carries, one verifier run that passed first time.
 	fx.dispatch("c", "reviewer", "primary", "sonnet", "high", "panel-0-primary", "completed", day(week2, 1))
 	fx.finding("c", "C1", "primary", "Minor", 0, nil)
-	fx.dispatch("c", "verifier", "", "opus", "low", "visual-verify", "completed", day(week2, 2))
+	fx.dispatch("c", "visual-verifier", "", "opus", "low", "visual-verify", "completed", day(week2, 2))
 
 	return st, fx.project
 }

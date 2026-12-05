@@ -934,12 +934,10 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	}
 	// An end naming the row's own agent extends it too: a resumed agent stops
 	// again after its first end, which would otherwise keep that stop's instant.
-	// An inline verifier row's later end extends it: flow-guard run-verify-list
-	// ends one row per group under one key, and the test group's end is the
-	// stage's finish (kan-1075 self-review, F4). GREATEST skips a NULL.
+	// GREATEST skips a NULL.
 	out, err := scanDispatchRow(s.pool.QueryRow(ctx, `
 		UPDATE dispatches d
-		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $12 THEN $7 WHEN d.agent_id = $8 AND d.agent_id <> 'inline' OR d.agent_id = 'inline' AND dispatch_class(d.role) = 'verifier' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, end_written_at = now(), started_at = COALESCE($13, d.started_at), agent_id = COALESCE($8, d.agent_id),
+		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $12 THEN $7 WHEN d.agent_id = $8 AND d.agent_id <> 'inline' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, end_written_at = now(), started_at = COALESCE($13, d.started_at), agent_id = COALESCE($8, d.agent_id),
 		    cause = $9, cause_detail = $14, diff_base = COALESCE($11, d.diff_base),
 		    metrics = CASE WHEN $10::text IS NULL THEN d.metrics
 		               ELSE jsonb_set(
@@ -1800,7 +1798,7 @@ func (s *Store) MarkDispatchUnattributed(ctx context.Context, id int64, reason s
 // or before before whose metrics carry neither tokens nor an unattributed
 // stamp, ordered by (started_at, id): the settle pass's candidates read from
 // the store, so a row settles whatever form its begin command took and after
-// a restart (kan-1091's verifier rows begun through a shell function). The
+// a restart (rows begun through a shell function). The
 // session binds as DispatchWindowsForSession binds it.
 func (s *Store) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string, before time.Time) ([]harvest.InlineRow, error) {
 	rows, err := s.pool.Query(ctx, `
@@ -1885,8 +1883,8 @@ func (s *Store) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string
 // a later run taking the main thread is the point the never-ended one
 // stopped holding it. A begin under
 // minInlineWindow after the row's own is no such successor but a sibling
-// begun beside it -- the per-worktree inline verifier rows one Bash call
-// begins together (skills/flow/verify.md, **Recording.**) --
+// begun beside it -- per-worktree inline rows one Bash call begins
+// together --
 // so it caps nothing; capping there left the earlier row a 30 ms window
 // and gave the sibling every record of the run. With no such begin the
 // window stays open.

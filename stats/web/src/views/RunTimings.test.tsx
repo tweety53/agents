@@ -83,7 +83,7 @@ function fixture(): RunTimingsDTO {
       { round: "visual-verify-fix-1-rest", rows: 3, shareMs: 2 * H, cost: 13.95 },
     ],
     counts: {
-      fixRounds: m({ verify: 13, panel: 3 }, "Distinct verify-fix-N and visual-verify-fix-N rounds, plus panel-fix rounds.", "derived"),
+      fixRounds: m({ verify: 13, panel: 3 }, "Distinct verify fix rounds N (fix-N fixer rows, visual-verify-fix-N, historic verify-fix-N), plus panel-fix rounds.", "derived"),
       departures: m([{ round: "visual-verify-fix-1-rest-gymie", departures: 9 }, { round: "visual-verify-fix-2-gymie", departures: 0 }], "The departures: line of each visual-verify report, by round.", "measured"),
       findings: m({ critical: 2, important: 11, minor: 19 }, "Recorded review findings by canonical severity.", "measured"),
       flakyRetries: m({ retries: 7, runs: 55 }, "Tests that passed only on their one retry.", "measured"),

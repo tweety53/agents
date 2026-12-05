@@ -415,7 +415,7 @@ func TestRecordRejectsUnknownRoleWithoutContactingStore(t *testing.T) {
 	if contacted {
 		t.Error("the store was contacted for an unrecognised role -- it must be refused first")
 	}
-	for _, role := range []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor", "verifier"} {
+	for _, role := range []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor"} {
 		if !strings.Contains(stderr.String(), role) {
 			t.Errorf("stderr does not name the accepted role %q:\n%s", role, stderr.String())
 		}
@@ -548,11 +548,10 @@ func TestRecordAcceptsConductorRole(t *testing.T) {
 	}
 }
 
-// TestRecordAcceptsVerifierRole pins that "verifier" is in the
-// accepted-role allowlist -- the role `/flow` records for the subagent
-// skills/flow/verify.md dispatches for flow.verify and
-// flow.visual-verify.
-func TestRecordAcceptsVerifierRole(t *testing.T) {
+// TestRecordRefusesVerifierRole pins that "verifier" is no role: a lint or
+// test run is no dispatch, and a visual verify records visual-verifier. It
+// is refused before the store is contacted.
+func TestRecordRefusesVerifierRole(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
 	env := newTestEnv(t)
@@ -561,7 +560,7 @@ func TestRecordAcceptsVerifierRole(t *testing.T) {
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		contacted = true
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"verifier","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
+		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"visual-verifier","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
 	}))
 	defer srv.Close()
 
@@ -572,11 +571,11 @@ func TestRecordAcceptsVerifierRole(t *testing.T) {
 			"-session-token", "mf-record-verifier-role"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
 	}
-	if !contacted {
-		t.Error("the store was not contacted for the verifier role")
+	if contacted {
+		t.Error("the store was contacted for the verifier role")
 	}
 }
 
@@ -925,7 +924,7 @@ func causeEndRun(t *testing.T, env testEnv, extra ...string) (int, bytes.Buffer,
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 		contacted = true
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
+		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
 	}))
 	defer srv.Close()
 
@@ -1074,7 +1073,7 @@ func TestDispatchEndCauseAccepted(t *testing.T) {
 			t.Errorf("read request body: %v", err)
 		}
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
+		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
 	}))
 	defer srv.Close()
 
@@ -1117,7 +1116,7 @@ func TestDispatchEndCauseDetail(t *testing.T) {
 		}
 		gotBody, _ = readAll(r)
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
+		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
 	}))
 	defer srv.Close()
 	var stdout, stderr2 bytes.Buffer
@@ -3004,7 +3003,7 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 				}
 				contacted = true
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
+				_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
 			}))
 			defer srv.Close()
 			var stdout, stderr bytes.Buffer
@@ -3650,7 +3649,7 @@ func TestDispatchEndDiffBaseCarriedOnWire(t *testing.T) {
 				t.Errorf("read request body: %v", err)
 			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":7,"seq":48,"role":"verifier","model":"opus","endedAt":"2026-10-23T00:55:20Z"}`))
+			_, _ = w.Write([]byte(`{"id":7,"seq":48,"role":"visual-verifier","model":"opus","endedAt":"2026-10-23T00:55:20Z"}`))
 		}))
 		defer srv.Close()
 		var stdout, stderr bytes.Buffer
@@ -3684,14 +3683,14 @@ func dispatchCall(t *testing.T, env testEnv, verb string, extra ...string) (int,
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"verifier","model":"opus","startedAt":"2026-01-02T03:04:05Z","endedAt":"2026-01-02T03:44:05Z"}`))
+		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"opus","startedAt":"2026-01-02T03:04:05Z","endedAt":"2026-01-02T03:44:05Z"}`))
 	}))
 	defer srv.Close()
 
 	args := []string{"record", "dispatch", verb, "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 		"-change", "kan-327", "-session-token", "mf-record-key-shape"}
 	if verb == "begin" {
-		args = append(args, "-role", "verifier", "-model", "opus", "-effort", "default")
+		args = append(args, "-role", "visual-verifier", "-model", "opus", "-effort", "default")
 	}
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), append(args, extra...), env.get, strings.NewReader(""), &stdout, &stderr)
@@ -3913,9 +3912,8 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 		{"kan-258", "reviewer", "fix-2-review", nil, "recorded: dispatch 7\ndescription: fix-2-review\nRole: panel-reviewer\n"},
 		{"kan-258", "implementer", "fix-2-implementer", nil, "recorded: dispatch 7\ndescription: fix-2-implementer\nRole: implementer\n"},
 		{"kan-258", "planner", "plan-short-2", nil, "recorded: dispatch 7\ndescription: plan-short-2\n"},
-		{"kan-258", "verifier", "visual-verify-2", []string{"-diff-base", "abc123"}, "recorded: dispatch 7\ndescription: visual-verify-2\nRole: visual-verifier\n"},
+		{"kan-258", "visual-verifier", "visual-verify-2", []string{"-diff-base", "abc123"}, "recorded: dispatch 7\ndescription: visual-verify-2\nRole: visual-verifier\n"},
 		{"kan-258", "implementer", "task-1-implementer", []string{"-started-at", "2026-10-30T09:00:00Z"}, "recorded: dispatch 7\n"},
-		{"kan-258", "verifier", "verify", []string{"-agent-id", "inline"}, "recorded: dispatch 7\n"},
 		{"kan-259", "implementer", "task-1-implementer", nil, "recorded: dispatch 7\nRole: implementer\n"},
 	} {
 		code, stdout, stderr := begin(c.change, c.role, c.key, c.extra...)

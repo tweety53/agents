@@ -158,6 +158,9 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if in.Role == "" || in.Model == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: role and model are both required: a dispatch row records what ran and on what", ErrInvalidRecord)
 	}
+	if in.Role == "verifier" {
+		return records.Dispatch{}, fmt.Errorf("%w: verifier is no role: a lint or test run is a guard run (flow-guard run-verify-list <wt> <list> <change>), a visual verify records visual-verifier", ErrInvalidRecord)
+	}
 	if records.Class(in.Role) == "reviewer" && in.Slot != "" {
 		for _, slot := range strings.Split(strings.ToLower(strings.TrimSpace(in.Slot)), "+") {
 			if !panelSlots[slot] && !(strings.HasPrefix(slot, "exp-") && len(slot) > len("exp-")) {
