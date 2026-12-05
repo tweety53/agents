@@ -1,12 +1,6 @@
 # Agent Instructions (agents)
 
-## Lint
-
-```bash
-cd stats && gofmt -w .                                      # auto-fix (Go only)
-cd stats && make -s web-dist && go vet ./... && gofmt -l .  # Go check
-cd stats && make -s web-dist && cd web && npx tsc -b        # SPA check
-```
+Lint and tests: `.flow/project.md`, `## lint` and `## test`.
 
 ## Repo Rules
 
