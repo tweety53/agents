@@ -70,10 +70,6 @@ merge and push
 
 none
 
-## decisions
-
-recommended
-
 ## workspace isolation
 
 | Resource | Variable | Default | In a workspace |

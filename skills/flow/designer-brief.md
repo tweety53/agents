@@ -12,4 +12,4 @@ Dispatch `Role: designer`, `Key: designer-<k>` (`core.md` **Dispatch envelope**)
 
 Cite returned frames in `<changeRoot>/plan.md` as `<mockups root>/<tag>/<frame id>.png`.
 
-**Designer review** (skipped under `## decisions: recommended`): show anchored review URLs and ask **Continue with the planning** *(recommended)* vs changes (which re-dispatch `designer` on the same worktree). On **Continue**, stop the designer's server, fast-forward `HEAD:<default branch>` (rebasing if needed), and `git -C <design clone> pull --ff-only`. Never land an unapproved branch.
+**Designer review**: show anchored review URLs and ask **Continue with the planning** *(recommended)* vs changes (which re-dispatch `designer` on the same worktree). On **Continue**, stop the designer's server, fast-forward `HEAD:<default branch>` (rebasing if needed), and `git -C <design clone> pull --ff-only`. Never land an unapproved branch.
