@@ -413,6 +413,40 @@ func TestDispatchTrackerEndsAVisualVerifyRowOnStop(t *testing.T) {
 	}
 }
 
+// An agent's stop reads its report: a final `status: BLOCKED` line ends the row aborted (blocked
+// takes a -cause the report does not carry), and a `commit:` line's short SHA resolves through git
+// to the full one -- or records no commit when git cannot resolve it.
+func TestDispatchTrackerEndsFromTheReportsStatusAndShortCommit(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	full := gitIn(t, linked, "rev-parse", "HEAD")
+	token := caller.For("s1", "")
+	for _, c := range []struct{ name, report, tail string }{
+		{"blocked, short sha", "status: DONE\n- status: BLOCKED\ncommit: 1 " + full[:9], " -outcome aborted -request 2 -agent-id a0123456789abcdef -commit " + full},
+		{"done", "status: DONE\ncommit: 1 " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + full},
+		{"unresolvable short sha", "status: DONE\ncommit: 1 deadbeef1", " -outcome completed -request 2 -agent-id a0123456789abcdef"},
+	} {
+		vars, log := trackerStore(t, main)
+		prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer
+		tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
+		lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
+			payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "text", "text": c.report}}}}) + "\n"
+		if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
+			"agent_transcript_path": tr})
+		if out, rc := runHook(t, "dispatch-tracker", end, vars); rc != 0 || out != "" {
+			t.Fatalf("%s: rc %d, out %q", c.name, rc, out)
+		}
+		want := "record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token + c.tail + "\n"
+		if b, _ := os.ReadFile(log); string(b) != want {
+			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
+		}
+	}
+}
+
 // A stop whose agent was told to report through SubagentHandback and has not called it is not the
 // agent's end: the harness re-prompts it, so no row is ended.
 func TestDispatchTrackerEndsNoRowOnAStopOwingTheHandback(t *testing.T) {

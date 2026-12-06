@@ -17,7 +17,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 - **TICK:** Right after each task's commit, run `flow tasks tick -C <canonical-wt> <name> <id>`; never edit checkboxes by hand, and never tick an uncommitted task.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
-- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit), `report: <abs path>`, and any open `question:`.
+- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit, `<sha>` the commit's hex SHA, full or abbreviated), `report: <abs path>`, and any open `question:`.
 
 ## Fix mode
 

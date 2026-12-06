@@ -11,9 +11,12 @@ import (
 var (
 	// KeyLine is a prompt's column-0 `Key: <key>` line.
 	KeyLine = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
-	// CommitLine is a report's `commit: <id> <40-hex sha>` line; on a change spanning repositories,
-	// whose line carries a `<worktree>=<sha>[,…]` map, the map's first sha.
-	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*\S+[ \t]+(?:[^=\s]+=)?([0-9a-f]{40})\b`)
+	// CommitLine is a report's `commit: <id> <sha>` line, the sha full or abbreviated (7-40 hex);
+	// on a change spanning repositories, whose line carries a `<worktree>=<sha>[,…]` map, the map's
+	// first worktree and sha.
+	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*\S+[ \t]+(?:([^=\s]+)=)?([0-9a-f]{7,40})\b`)
+	// StatusLine is a report's `status: <word>` line, bulleted or not.
+	StatusLine = regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?status:[ \t]*(\S+)`)
 )
 
 // AgentTranscript is an agent transcript's last user prompt carrying a `Key:` line, else its first
@@ -48,12 +51,19 @@ func AgentTranscript(path string) (prompt, final string, err error) {
 	return prompt, final, sc.Err()
 }
 
-// LastCommit is `-commit <sha>` for report's last commit: line, else nothing.
-func LastCommit(report string) []string {
+// LastCommit is report's last commit: line's sha and the worktree its map names ("" when none);
+// both "" when report has no commit: line.
+func LastCommit(report string) (worktree, sha string) {
 	if c := CommitLine.FindAllStringSubmatch(report, -1); len(c) > 0 {
-		return []string{"-commit", c[len(c)-1][1]}
+		return c[len(c)-1][1], c[len(c)-1][2]
 	}
-	return nil
+	return "", ""
+}
+
+// Blocked is whether report's last status: line says BLOCKED.
+func Blocked(report string) bool {
+	s := StatusLine.FindAllStringSubmatch(report, -1)
+	return len(s) > 0 && s[len(s)-1][1] == "BLOCKED"
 }
 
 // contentText is a message content's text: the string itself, or its text parts joined, plus a
