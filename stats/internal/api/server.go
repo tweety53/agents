@@ -383,7 +383,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	sh := &stageHandler{store: ss, logger: logger}
 	sth := &statsHandler{store: sts, logger: logger, commitBase: so.commitBase, changeFiles: so.changeFiles}
 	rh := &recordHandler{store: rs, logger: logger, agentEnd: so.agentEnd}
-	srb := &selfreviewHandler{store: rs, git: selfreview.ExecRunner{}, build: so.build, logger: logger}
+	srb := &selfreviewHandler{store: rs, git: selfreview.ExecRunner{}, build: so.build, transcripts: so.transcriptsRoot, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
 	// The Jira transition endpoint exists whenever the daemon has the
 	// FLOWD_JIRA_* block; without it the handler is built with a nil

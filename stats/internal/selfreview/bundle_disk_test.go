@@ -31,11 +31,11 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 	_, wt := changeWorktree(t, "demo")
 	files := map[string]string{
 		"tasks.md":               "# demo tasks\n",
-		"design.md":              "# demo design\n",
 		"narrative.md":           "# demo narrative\n",
 		"visual-verification.md": "# demo visual\n",
 		"live-verification.md":   "# demo live\n",
 	}
+	files["design.md"] = "# demo design\n"
 	for file, body := range files {
 		p := filepath.Join(wt, "spectre/changes/demo", file)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -49,9 +49,13 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 		t.Fatalf("the change directory must be ignored, status = %q, %v", out, err)
 	}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", []string{wt}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
+	}
+	delete(files, "design.md")
+	if strings.Contains(bundle, "design.md") || strings.Contains(bundle, "# demo design") {
+		t.Errorf("bundle serves or names design.md, which is not a bundle source:\n%s", bundle)
 	}
 	for file, body := range files {
 		if !strings.Contains(bundle, "## .flow/changes/demo/"+file+"\n\n"+body) {
@@ -75,7 +79,7 @@ func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", []string{wt}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -104,7 +108,7 @@ func TestBundleFinishRangeUsesLandBaseAfterLand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", []string{wt}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}

@@ -39,7 +39,7 @@ func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	wt := linkedWorktree(t, repo, "demo")
-	writeChangeFile(t, wt, "spectre/changes/demo/design.md", "# demo design, never committed\n")
+	writeChangeFile(t, wt, "spectre/changes/demo/narrative.md", "# demo narrative, never committed\n")
 
 	st := storetest.NewStore(t)
 	projectKey, mainCheckout, err := fallback.ProjectKey(wt)
@@ -64,8 +64,8 @@ func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "## .flow/changes/demo/design.md\n\n# demo design, never committed") {
-		t.Errorf("bundle missing the on-disk design.md:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "## .flow/changes/demo/narrative.md\n\n# demo narrative, never committed") {
+		t.Errorf("bundle missing the on-disk narrative.md:\n%s", stdout.String())
 	}
 	written, err := os.ReadFile(filepath.Join(wt, ".flow/sdd/demo/self-review-context.md"))
 	if err != nil {

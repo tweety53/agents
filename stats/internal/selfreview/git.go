@@ -157,8 +157,8 @@ func changeBranchLog(g Runner, repo, change string) string {
 }
 
 // requestsLog renders a /flow-interactive session's requests in n order --
-// the git-log source for a change with requests (design.md's Explicit stop
-// step 2), whose session branch's own log is empty by stop time: each
+// the git-log source for a change with requests (the flow-interactive skill's
+// Explicit stop step 2), whose session branch's own log is empty by stop time: each
 // request's `### Request <n>: <title> — <state>` heading (an empty title
 // reads `(untitled)`), then for a landed one each commit of its base..commit
 // range: its `git log -1 --stat` the first time any request lists it, and
@@ -378,7 +378,7 @@ func trimmedOutput(b []byte, err error) string {
 // live-verification.md the live check's before/after figures
 // (skills/flow/verify.md); a change with neither reports each
 // skipped like any absent source.
-var changeFiles = []string{"tasks.md", "design.md", "narrative.md", "visual-verification.md", "live-verification.md"}
+var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md", "live-verification.md"}
 
 // Bundle assembles the whole self-review context bundle for change as one
 // Markdown document: the header, the found/skipped summary line, one
@@ -417,8 +417,10 @@ var changeFiles = []string{"tasks.md", "design.md", "narrative.md", "visual-veri
 // a ref. build names the serving daemon's own build, the note leading the
 // bundle's notes when non-empty: a source reported skipped that the tree
 // holds then reads as a daemon older than the source, never as an absence
-// (KAN-771).
-func Bundle(change string, run records.Run, summary string, summaryFound bool, panelRan bool, build string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
+// (KAN-771). transcripts is the Claude Code transcripts root the
+// "dispatch transcripts to open" source resolves each listed dispatch's
+// transcript under (renderTranscriptsToOpen); "" leaves every path unknown.
+func Bundle(change string, run records.Run, summary string, summaryFound bool, panelRan bool, build, transcripts string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
 	if !records.ValidChangeName(change) {
 		return "", fmt.Errorf("change name %q is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
 	}
@@ -474,6 +476,8 @@ func Bundle(change string, run records.Run, summary string, summaryFound bool, p
 	add(".flow/sdd/reviews/"+change+"-panel.md", panel, run.HasRows())
 	toolErrors, ok := records.RenderToolErrors(run)
 	add("failed tool calls per dispatch", toolErrors, ok)
+	toOpen, ok := renderTranscriptsToOpen(run, transcripts)
+	add(transcriptsLabel, toOpen, ok)
 
 	for _, file := range changeFiles {
 		label := liveDir + "/" + change + "/" + file

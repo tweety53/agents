@@ -60,17 +60,21 @@ type selfreviewStore interface {
 // /api/v1/self-review/{project}/{change}/bundle?repo=<abs-path>: the whole
 // self-review context bundle, assembled server-side — the ledger and panel
 // record rendered from the store exactly as the render route renders them,
-// the change directory's tasks.md, design.md, narrative.md,
+// the change directory's tasks.md, narrative.md,
 // visual-verification.md and live-verification.md read from disk in the
-// worktree the caller named — gitignored, never committed (KAN-1073) — and
-// the git log of its first-parent merge-base..HEAD range, derived here
+// worktree the caller named — gitignored, never committed (KAN-1073) — the
+// dispatch transcripts worth opening, listed from the dispatch rows with
+// their paths under the transcripts root, and the git log of its first-parent merge-base..HEAD range, derived here
 // rather than in any Bash the caller would have to run. The CLI transports the result and
 // constructs none of it, the record-render rule.
 type selfreviewHandler struct {
-	store  selfreviewStore
-	git    selfreview.Runner
-	build  string
-	logger *slog.Logger
+	store selfreviewStore
+	git   selfreview.Runner
+	build string
+	// transcripts is the Claude Code transcripts root the bundle's
+	// "dispatch transcripts to open" source resolves paths under.
+	transcripts string
+	logger      *slog.Logger
 }
 
 // bundle answers with text/markdown. repo is required: without it the
@@ -172,7 +176,7 @@ func (h *selfreviewHandler) bundle(w http.ResponseWriter, r *http.Request) {
 			siblings = append(siblings, root.MainCheckoutPath)
 		}
 	}
-	bundle, err := selfreview.Bundle(change, rec, summary, summaryFound, panelRan, h.build, []string{repo}, requests, git, siblings...)
+	bundle, err := selfreview.Bundle(change, rec, summary, summaryFound, panelRan, h.build, h.transcripts, []string{repo}, requests, git, siblings...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

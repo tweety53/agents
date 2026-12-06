@@ -33,15 +33,15 @@ func selfReviewPath(project, change, repo string) string {
 
 // TestSelfReviewBundleHandlerServesAssembledBundle drives the route end to
 // end over a real repository: the ledger renders from the recorded
-// dispatches, and the dropped design.md is read out of the drop commit's
+// dispatches, and the change's narrative.md is read out of the drop commit's
 // parent on the change branch spectre/<name> of the repository the request named — no path arrives
 // from the store.
 func TestSelfReviewBundleHandlerServesAssembledBundle(t *testing.T) {
 	t.Parallel()
 	repo := bundleGitRepo(t)
 	bundleChangeBranch(t, repo, "kan-1", map[string]string{
-		"tasks.md":  "- [ ] 1. do it\n",
-		"design.md": "# kan-1 design\n",
+		"tasks.md":     "- [ ] 1. do it\n",
+		"narrative.md": "# kan-1 narrative\n",
 	})
 
 	ts, _ := recordTestServer(t, "proj", "kan-1")
@@ -66,8 +66,8 @@ func TestSelfReviewBundleHandlerServesAssembledBundle(t *testing.T) {
 	for _, want := range []string{
 		"# Self-review context bundle for kan-1",
 		"## .flow/sdd/ledgers/kan-1.md",
-		"## .flow/changes/kan-1/design.md",
-		"# kan-1 design",
+		"## .flow/changes/kan-1/narrative.md",
+		"# kan-1 narrative",
 		"## git log --stat",
 		"feat(app): the change's work",
 	} {

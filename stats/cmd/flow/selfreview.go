@@ -24,8 +24,10 @@ const selfReviewUsage = `usage: flow self-review bundle [-addr url] [-timeout du
 
 Prints a change's whole self-review context bundle on stdout --
 the ledger and panel record rendered from the store, the change directory's
-tasks.md, design.md, narrative.md, visual-verification.md and
-live-verification.md read from the worktree on disk, and the git log of its
+tasks.md, narrative.md, visual-verification.md and live-verification.md read
+from the worktree on disk, the dispatch transcripts worth opening (failed,
+retried, fix-round, finding-raising or cost-outlier dispatches, each with its
+transcript path), and the git log of its
 first-parent merge-base..HEAD range, assembled by the daemon. The CLI
 constructs none of it, the record-render rule: the bundle's shape is decided
 where it is produced.
