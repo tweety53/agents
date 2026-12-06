@@ -22,8 +22,9 @@ Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
    - Use the **Glossary**'s (`core.md`) terms in `plan.md`/`tasks.md`; a term added or redefined gets a task that updates the glossary.
    - Fan out read-only `explorer` subagents (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<n>`, `subagent_type: Explore`) when codebase exploration helps.
    - **Design tree:** map the open decisions, each branching into those that hang off it. Look up facts (`explorer` dispatch for codebase facts); ask only for those no tool may reach (e.g. production state).
-   - **Rounds:** ask every open decision whose prerequisites are settled, each with a recommended answer and worded so "yes" accepts it; dependent ones wait for a later round.
-     - Every planning question is plain text, never **AskUserQuestion**: put the whole round in one numbered message and end the turn.
+   - **Rounds:** ask every open decision whose prerequisites are settled (no cap per round), each with a recommended answer so "yes" accepts it; dependent ones wait for a later round.
+     - Every planning question is plain text, never **AskUserQuestion**: put the whole round in one message and end the turn.
+     - **Format:** questions first, numbered across the round. Each: a bold title of at most 10 words; lettered options `a.`, `b.` …, one line each, the recommended one first and tagged `← recommended`; at most one `Why:` line. Close with `Reply "yes" for all recommended, or e.g. "2b, 7b".` Status lines (what was done) go after the questions.
    - Plans over ~15 tasks or 25 frames ask how to split (after the confirmation, file deferred slices as linked Stories `Split from <KEY>`).
    - After approval, record each answer in `plan.md`'s key decisions below `## Summary`, which is capped at 40 lines.
    - **Done** when no decision is open and nothing is assumed; act only after the operator confirms the shared understanding.
