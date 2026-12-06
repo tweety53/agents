@@ -12,7 +12,7 @@
 // never written to the URL (reviewers-chip-state-local).
 //
 // Every ratio, rank, tile and footer total is derived here from the rows:
-// a weighted finding is critical 20 · important 8 · minor 1 (format.ts weightedOf), withdrawn findings
+// a weighted finding is critical 5 · important 2 · minor 0.25 (format.ts weightedOf), withdrawn findings
 // excluded (reviewers-withdrawn-excluded-shown); Severity ranks on weighted per
 // dispatch, ties by critical count (reviewers-severity-rank-weighted); a slot
 // ranks on its withdrawn share whatever its sample (reviewers-rank-small-samples-as-is);

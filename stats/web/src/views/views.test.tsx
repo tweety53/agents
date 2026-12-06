@@ -226,7 +226,7 @@ const WEEKLY_MODEL_ROWS = [
 ];
 
 // The Reviewers fixture, listed in an order no rank uses; able and gamma differ on
-// weighted per dispatch (2.50, 0.40), which critical count and name break differently.
+// weighted per dispatch (0.625, 0.10), which critical count and name break differently.
 const rv = (slot: string, dispatches: number, pricedDispatches: number, costUsd: number, critical: number, important: number, minor: number, withdrawn: number) => ({
   slot,
   experimental: false,
@@ -939,7 +939,7 @@ describe("views render their fixture response's actual values", () => {
   it("reviewers states the weights in the panel note", async () => {
     render(<Reviewers />);
     await screen.findByRole("table");
-    expect(document.querySelector(".lb-panel-note")).toHaveTextContent("weighted finding = critical 20 · important 8 · minor 1, withdrawn excluded");
+    expect(document.querySelector(".lb-panel-note")).toHaveTextContent("weighted finding = critical 5 · important 2 · minor 0.25, withdrawn excluded");
   });
 
   it("reviewers names every slot tied on most critical, each", async () => {
@@ -966,13 +966,13 @@ describe("views render their fixture response's actual values", () => {
     render(<Reviewers />);
     await screen.findByRole("table");
     const [cost, severity, alarms] = [...document.querySelectorAll<HTMLElement>(".rv-tiles .lb-tile")];
-    expect(cost).toHaveTextContent("Cost · best value$0.04beta per weighted findingleast: gamma $1.00found nothing: exp-delta ($0.60)");
+    expect(cost).toHaveTextContent("Cost · best value$0.16beta per weighted findingleast: gamma $4.00found nothing: exp-delta ($0.60)");
     expect(cost.querySelector(".lb-val")).toHaveClass("rv-best");
-    expect(severity).toHaveTextContent("Severity · most found5.00beta weighted per dispatchmost critical: beta (1)");
+    expect(severity).toHaveTextContent("Severity · most found1.25beta weighted per dispatchmost critical: beta (1)");
     expect(alarms).toHaveTextContent("False alarms · most withdrawn50%alpha 5 of 10 findingsfewest: eps 0%");
     expect(alarms.querySelector(".lb-val")).toHaveClass("rv-worst");
     const foot = [...document.querySelectorAll("tfoot td")].map((td) => td.textContent);
-    expect(foot).toEqual(["All slots", "26", "$9.00 21 of 26 priced", "$0.15", "1", "6", "7", "2.88", "6 30%"]);
+    expect(foot).toEqual(["All slots", "26", "$9.00 21 of 26 priced", "$0.59", "1", "6", "7", "0.72", "6 30%"]);
   });
 
   it("reviewers chips request the window and project, and Clear keeps the rank", async () => {
@@ -2038,18 +2038,18 @@ describe("review dynamics", () => {
     fetchStatsViewMock.mockResolvedValue(
       envelope("review-dynamics", {
         ...rows,
-        // (20*1 + 8*2 + 5)/4 = 10.25 against (20*2 + 8*4 + 6)/4 = 19.5: down 47%.
+        // (5*1 + 2*2 + 0.25*5)/4 = 2.5625 against (5*2 + 2*4 + 0.25*6)/4 = 4.875: down 47%.
         heat: [{ slot: "primary", model: "opus", effort: "low", dispatches: 4, critical: 1, important: 2, minor: 5 }],
         previousHeat: [{ slot: "primary", model: "opus", effort: "low", dispatches: 4, critical: 2, important: 4, minor: 6 }],
       }),
     );
     render(<ReviewDynamics />);
     const heat = (await screen.findByText(/Weighted findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
-    expect(heat).toHaveTextContent("critical 20 · important 8 · minor 1");
-    const cell = within(heat).getByText("10.25").closest("td")!;
+    expect(heat).toHaveTextContent("critical 5 · important 2 · minor 0.25");
+    const cell = within(heat).getByText("2.56").closest("td")!;
     expect(cell).toHaveTextContent("▼ 47%");
     expect(cell).toHaveAttribute("title", expect.stringContaining("1 critical · 2 important · 5 minor"));
-    expect(cell).toHaveAttribute("title", expect.stringContaining("10.25 weighted per dispatch"));
+    expect(cell).toHaveAttribute("title", expect.stringContaining("2.56 weighted per dispatch"));
   });
 
   it("review dynamics opens on the last 7 days and picks 7, 14, 30 or 60", async () => {

@@ -103,6 +103,6 @@ export function hm(ms: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
-/** The finding weights every reviewer score uses: critical 20, important 8, minor 1 (withdrawn findings are excluded). */
-export const FINDING_WEIGHTS_TEXT = "critical 20 · important 8 · minor 1";
-export const weightedOf = (r: { critical: number; important: number; minor: number }) => 20 * r.critical + 8 * r.important + r.minor;
+/** The finding weights every reviewer score uses: critical 5, important 2, minor 0.25 (withdrawn findings are excluded). */
+export const FINDING_WEIGHTS_TEXT = "critical 5 · important 2 · minor 0.25";
+export const weightedOf = (r: { critical: number; important: number; minor: number }) => 5 * r.critical + 2 * r.important + 0.25 * r.minor;
