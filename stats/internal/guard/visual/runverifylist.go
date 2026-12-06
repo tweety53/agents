@@ -322,6 +322,13 @@ func rvlParse(body string) (cmds []string, concurrent []bool) {
 }
 
 func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
+	return rvlRun(args, env, stdout, stderr, nil)
+}
+
+// rvlRun is one run-verify-list run. A single-list run (into nil) prints a
+// `test` list's VERDICT itself; a list run as part of a comma run appends its
+// failing lines to *into instead, for the one combined VERDICT.
+func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]string) int {
 	// A closed reader (`| head`) must not kill the list before its last
 	// command and stamp: writes return EPIPE instead. Notify, not Ignore: an ignored
 	// SIGPIPE is inherited by every list command.
@@ -356,9 +363,10 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) >= 2 && strings.Contains(args[1], ",") {
 		lists := strings.Split(args[1], ",")
 		type res struct {
-			rc  int
-			out bytes.Buffer
-			err bytes.Buffer
+			rc      int
+			out     bytes.Buffer
+			err     bytes.Buffer
+			failing []string
 		}
 		results := make([]res, len(lists))
 		var wg sync.WaitGroup
@@ -372,17 +380,32 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			wg.Add(1)
 			go func(idx int, a []string) {
 				defer wg.Done()
-				results[idx].rc = RunVerifyList(a, env, &results[idx].out, &results[idx].err)
+				results[idx].rc = rvlRun(a, env, &results[idx].out, &results[idx].err, &results[idx].failing)
 			}(i, subArgs)
 		}
 		wg.Wait()
-		rc := 0
+		rc, failing, tested := 0, []string(nil), false
 		for i := range results {
 			_, _ = stdout.Write(results[i].out.Bytes())
 			_, _ = stderr.Write(results[i].err.Bytes())
 			if results[i].rc != 0 && rc == 0 {
 				rc = results[i].rc
 			}
+			tested = tested || lists[i] == "test"
+			failing = append(failing, results[i].failing...)
+			if results[i].rc != 0 && len(results[i].failing) == 0 {
+				failing = append(failing, fmt.Sprintf("%s list — exit %d", lists[i], results[i].rc))
+			}
+		}
+		// One VERDICT for the whole run: a failed list fails it.
+		switch {
+		case rc != 0:
+			fmt.Fprintln(stdout, "VERDICT: FAIL")
+			for _, v := range failing {
+				fmt.Fprintf(stdout, "  failing: %s\n", v)
+			}
+		case tested:
+			fmt.Fprintln(stdout, "VERDICT: PASS")
 		}
 		return rc
 	}
@@ -510,10 +533,14 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 
 	failed := 0
+	var verdict []string // each failure's VERDICT line
 	// report prints one command's block; name is its kept log's basename.
 	report := func(shown string, rc int, file, name string) {
 		if rc != 0 {
 			failed = 1
+			if list == "lint" {
+				verdict = append(verdict, "`"+shown+"` — lint")
+			}
 		}
 		fmt.Fprintf(stdout, "- `%s` — exit %d\n", shown, rc)
 		out, _ := os.ReadFile(file)
@@ -574,7 +601,6 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", list)
 		cmds = nil
 	}
-	var verdict []string // each failing test command's VERDICT line
 	if list == "test" {
 		argvs := make([][]string, len(cmds))
 		for i, c := range cmds {
@@ -676,7 +702,9 @@ func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	if list == "test" {
+	if into != nil {
+		*into = append(*into, verdict...)
+	} else if list == "test" {
 		if failed == 0 {
 			fmt.Fprintln(stdout, "VERDICT: PASS")
 		} else {

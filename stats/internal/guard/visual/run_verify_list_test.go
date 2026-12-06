@@ -598,6 +598,26 @@ func TestRunVerifyListClassifiesAFailingTestCommand(t *testing.T) {
 	}
 }
 
+// TestRunVerifyListCommaRunFailsOnAFailingLint: a `lint,test` run whose lint
+// fails and whose tests pass prints one `VERDICT: FAIL` naming the failing
+// lint command, never the test list's `VERDICT: PASS`, and exits non-zero.
+func TestRunVerifyListCommaRunFailsOnAFailingLint(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(repo, ".flow/project.md"), "## lint\n\n```bash\ntrue\necho bad; exit 4\n```\n\n## test\n\n```bash\ntrue\n```\n")
+	guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
+	rc, out := rvlRunIn(t, repo, "", repo, "lint,test")
+	if rc == 0 || strings.Contains(out, "VERDICT: PASS") || strings.Count(out, "VERDICT:") != 1 {
+		t.Errorf("exit %d, want non-zero and one VERDICT, never PASS:\n%s", rc, out)
+	}
+	if want := "VERDICT: FAIL\n  failing: `echo bad; exit 4` — lint\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q:\n%s", want, out)
+	}
+}
+
 // rvlScript writes body as an executable script and returns `bash <path>`,
 // a table-safe `verify` or `specs` cell.
 func rvlScript(t *testing.T, body string) string {

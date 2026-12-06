@@ -12,8 +12,8 @@ flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 Run for each resolved worktree (`<name>` = the change, recorded on the guard run as lint & test time, never a dispatch; pass `<canonical-worktree>` for non-canonical worktrees; use `run_in_background: true` if >10m). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
 
 ### Failing checks (shared with `implement.md`)
-- `VERDICT: PASS` proceeds.
-- `defect`, data race, traced nondeterminism, or pre-existing failing test → **The fix loop**.
+- `VERDICT: PASS` proceeds. A comma run prints one VERDICT for all its lists; any failed list makes it `VERDICT: FAIL`.
+- `lint`, `defect`, data race, traced nondeterminism, or pre-existing failing test → **The fix loop**.
 - `undecided` → dispatch `Role: general`, `Key: triage-<n>` (with failing line and log path) to return `defect | environment` and a one-line reason; `defect` enters **The fix loop**, missing build prerequisite stops with `## Question`.
 - **Stale snapshot baselines** (already stale on base): recapture only failing tests, inspect PNGs against old baselines/mockups, commit `test(<module>): re-baseline <spec basenames>`, re-run.
 - After a fix, re-run only what failed — never the whole list again.
