@@ -1,10 +1,11 @@
 // ReviewDynamics -- the Reviewer findings view (#/review-dynamics): findings
-// per dispatch for each current review slot × model · effort, against the
+// weighted score per dispatch for each current review slot × model · effort, against the
 // range just before it of the same length. One Range control picks the last
 // 7, 14, 30 or 60 days and steps that window back and forth by its own
 // length, never past now; the view carries no other filter.
 import { useState } from "react";
 import type { HeatCell, ReviewDynamicsRows } from "../api";
+import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
 
 const DAY_MS = 86400000;
@@ -35,7 +36,7 @@ const CURRENT_SLOTS = new Set([
 ]);
 
 function Heatmap({ cells, previous }: { cells: HeatCell[]; previous: HeatCell[] }) {
-  const rate = (c: HeatCell) => (c.dispatches === 0 ? 0 : (c.critical + c.important + c.minor) / c.dispatches);
+  const rate = (c: HeatCell) => (c.dispatches === 0 ? 0 : weightedOf(c) / c.dispatches);
   const key = (c: { slot: string; model: string; effort: string }) => `${c.slot}|${c.model}|${c.effort}`;
   // Rows run busiest slot first, as the panel roster does; columns run by
   // model, then effort low → high (heatmap-order).
@@ -51,10 +52,10 @@ function Heatmap({ cells, previous }: { cells: HeatCell[]; previous: HeatCell[] 
 
   return (
     <div className="dynamics-panel">
-      <h2>Findings per dispatch: slot × model · effort</h2>
+      <h2>Weighted findings per dispatch: slot × model · effort</h2>
       <p className="dynamics-sub">
-        Darker = more findings per dispatch. Arrow: change against the range just before, of the same length. Hover a
-        cell for its counts.
+        Weighted finding = {FINDING_WEIGHTS_TEXT}. Darker = higher weighted score per dispatch. Arrow: change against the
+        range just before, of the same length. Hover a cell for its counts and score.
       </p>
       <div className="dynamics-scroll">
         <table className="dynamics-heat">
@@ -96,7 +97,7 @@ function Heatmap({ cells, previous }: { cells: HeatCell[]; previous: HeatCell[] 
                         background: `rgba(var(--heat), ${alpha.toFixed(2)})`,
                         color: alpha > 0.55 ? "#111217" : "var(--text-primary)",
                       }}
-                      title={`${slot} · ${model} ${effort}\n${c.dispatches} dispatches\n${c.critical} critical · ${c.important} important · ${c.minor} minor`}
+                      title={`${slot} · ${model} ${effort}\n${c.dispatches} dispatches\n${c.critical} critical · ${c.important} important · ${c.minor} minor\n${r.toFixed(2)} weighted per dispatch`}
                     >
                       <div className="dynamics-heat-r">{r.toFixed(2)}</div>
                       {change !== null && (

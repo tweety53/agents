@@ -225,8 +225,8 @@ const WEEKLY_MODEL_ROWS = [
   me("2026-06-03", "claude-sonnet-5", "low", 1),
 ];
 
-// The Reviewers fixture, listed in an order no rank uses; beta and able tie on
-// weighted per dispatch (2.50), which critical count and name break differently.
+// The Reviewers fixture, listed in an order no rank uses; able and gamma differ on
+// weighted per dispatch (2.50, 0.40), which critical count and name break differently.
 const rv = (slot: string, dispatches: number, pricedDispatches: number, costUsd: number, critical: number, important: number, minor: number, withdrawn: number) => ({
   slot,
   experimental: false,
@@ -905,14 +905,14 @@ describe("views render their fixture response's actual values", () => {
     const sorted = () => screen.getAllByRole("columnheader").filter((th) => th.hasAttribute("aria-sort"));
     const rank = (name: string) => user.click(within(screen.getByRole("group", { name: "Rank by" })).getByRole("button", { name }));
 
-    expect(slots()).toEqual(["beta", "able", "alpha", "gamma", "eps", "exp-delta"]);
+    expect(slots()).toEqual(["beta", "alpha", "able", "gamma", "eps", "exp-delta"]);
     screen.getByText("Every slot, best value first");
     expect(sorted()).toHaveLength(1);
     expect(sorted()[0]).toHaveTextContent("$ per weighted finding");
     expect(sorted()[0]).toHaveAttribute("aria-sort", "ascending");
 
     await rank("Severity");
-    expect(slots()).toEqual(["beta", "able", "alpha", "eps", "gamma", "exp-delta"]);
+    expect(slots()).toEqual(["beta", "alpha", "eps", "able", "gamma", "exp-delta"]);
     screen.getByText("Every slot, most severe first");
     expect(sorted()).toHaveLength(1);
     expect(sorted()[0]).toHaveTextContent("Weighted per dispatch");
@@ -934,6 +934,12 @@ describe("views render their fixture response's actual values", () => {
     expect(row("gamma").getAllByRole("cell")[9]).toHaveTextContent("1 33%");
     expect(row("beta").getAllByRole("cell")[4]).toHaveClass("rv-best");
     expect(row("gamma").getAllByRole("cell")[4]).toHaveClass("rv-worst");
+  });
+
+  it("reviewers states the weights in the panel note", async () => {
+    render(<Reviewers />);
+    await screen.findByRole("table");
+    expect(document.querySelector(".lb-panel-note")).toHaveTextContent("weighted finding = critical 20 · important 8 · minor 1, withdrawn excluded");
   });
 
   it("reviewers names every slot tied on most critical, each", async () => {
@@ -960,13 +966,13 @@ describe("views render their fixture response's actual values", () => {
     render(<Reviewers />);
     await screen.findByRole("table");
     const [cost, severity, alarms] = [...document.querySelectorAll<HTMLElement>(".rv-tiles .lb-tile")];
-    expect(cost).toHaveTextContent("Cost · best value$0.08beta per weighted findingleast: gamma $1.00found nothing: exp-delta ($0.60)");
+    expect(cost).toHaveTextContent("Cost · best value$0.04beta per weighted findingleast: gamma $1.00found nothing: exp-delta ($0.60)");
     expect(cost.querySelector(".lb-val")).toHaveClass("rv-best");
-    expect(severity).toHaveTextContent("Severity · most found2.50beta weighted per dispatchmost critical: beta (1)");
+    expect(severity).toHaveTextContent("Severity · most found5.00beta weighted per dispatchmost critical: beta (1)");
     expect(alarms).toHaveTextContent("False alarms · most withdrawn50%alpha 5 of 10 findingsfewest: eps 0%");
     expect(alarms.querySelector(".lb-val")).toHaveClass("rv-worst");
     const foot = [...document.querySelectorAll("tfoot td")].map((td) => td.textContent);
-    expect(foot).toEqual(["All slots", "26", "$9.00 21 of 26 priced", "$0.27", "1", "6", "7", "1.58", "6 30%"]);
+    expect(foot).toEqual(["All slots", "26", "$9.00 21 of 26 priced", "$0.15", "1", "6", "7", "2.88", "6 30%"]);
   });
 
   it("reviewers chips request the window and project, and Clear keeps the rank", async () => {
@@ -2020,17 +2026,36 @@ describe("review dynamics", () => {
       }),
     );
     render(<ReviewDynamics />);
-    const heat = (await screen.findByText(/Findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
+    const heat = (await screen.findByText(/Weighted findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
     expect(within(heat).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["test-sanity", "mutation"]);
     expect(within(heat).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "opuslow", "opusmedium", "opushigh", "sonnetlow"]);
     for (const gone of ["Review panel", "Implementer", "Visual verify"]) expect(screen.queryByText(gone)).toBeNull();
     expect(screen.queryByRole("group", { name: "Projects" })).toBeNull();
   });
 
+  it("review dynamics shows the weighted score per dispatch and compares weighted scores", async () => {
+    const rows = reviewDynamicsRows();
+    fetchStatsViewMock.mockResolvedValue(
+      envelope("review-dynamics", {
+        ...rows,
+        // (20*1 + 8*2 + 5)/4 = 10.25 against (20*2 + 8*4 + 6)/4 = 19.5: down 47%.
+        heat: [{ slot: "primary", model: "opus", effort: "low", dispatches: 4, critical: 1, important: 2, minor: 5 }],
+        previousHeat: [{ slot: "primary", model: "opus", effort: "low", dispatches: 4, critical: 2, important: 4, minor: 6 }],
+      }),
+    );
+    render(<ReviewDynamics />);
+    const heat = (await screen.findByText(/Weighted findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
+    expect(heat).toHaveTextContent("critical 20 · important 8 · minor 1");
+    const cell = within(heat).getByText("10.25").closest("td")!;
+    expect(cell).toHaveTextContent("▼ 47%");
+    expect(cell).toHaveAttribute("title", expect.stringContaining("1 critical · 2 important · 5 minor"));
+    expect(cell).toHaveAttribute("title", expect.stringContaining("10.25 weighted per dispatch"));
+  });
+
   it("review dynamics opens on the last 7 days and picks 7, 14, 30 or 60", async () => {
     fetchStatsViewMock.mockResolvedValue(envelope("review-dynamics", reviewDynamicsRows()));
     render(<ReviewDynamics />);
-    await screen.findByText(/Findings per dispatch: slot/);
+    await screen.findByText(/Weighted findings per dispatch: slot/);
     expect(days(lastParams())).toBe(7);
     expect(Math.abs(lastParams().to.getTime() - Date.now())).toBeLessThan(60_000);
     const range = screen.getByRole("group", { name: "Range" });
@@ -2042,7 +2067,7 @@ describe("review dynamics", () => {
   it("review dynamics steps the range back and forth by its own length, never past now", async () => {
     fetchStatsViewMock.mockResolvedValue(envelope("review-dynamics", reviewDynamicsRows()));
     render(<ReviewDynamics />);
-    await screen.findByText(/Findings per dispatch: slot/);
+    await screen.findByText(/Weighted findings per dispatch: slot/);
     const range = screen.getByRole("group", { name: "Range" });
     const later = within(range).getByRole("button", { name: "Later" });
     expect(later).toBeDisabled();

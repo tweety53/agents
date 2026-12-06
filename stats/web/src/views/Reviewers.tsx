@@ -12,7 +12,7 @@
 // never written to the URL (reviewers-chip-state-local).
 //
 // Every ratio, rank, tile and footer total is derived here from the rows:
-// a weighted finding is critical 10 · important 4 · minor 1, withdrawn findings
+// a weighted finding is critical 20 · important 8 · minor 1 (format.ts weightedOf), withdrawn findings
 // excluded (reviewers-withdrawn-excluded-shown); Severity ranks on weighted per
 // dispatch, ties by critical count (reviewers-severity-rank-weighted); a slot
 // ranks on its withdrawn share whatever its sample (reviewers-rank-small-samples-as-is);
@@ -26,7 +26,7 @@ import { useState } from "react";
 import type { ReviewerProject, ReviewerRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
 import { Panel } from "../components/Panel";
-import { PERIOD_DAYS, type PeriodChip, formatUsdCompact, sum, windowFor } from "../format";
+import { FINDING_WEIGHTS_TEXT, PERIOD_DAYS, type PeriodChip, formatUsdCompact, sum, weightedOf, windowFor } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
 
@@ -57,7 +57,6 @@ interface Slot {
   share: number | null;
 }
 
-const weightedOf = (r: { critical: number; important: number; minor: number }) => 10 * r.critical + 4 * r.important + r.minor;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const int = (v: number) => v.toLocaleString("en-US");
 
@@ -340,7 +339,7 @@ export function Reviewers() {
       <div className="lb-panel">
         <div className="lb-panel-h">
           <span>{TITLE[rank]}</span>
-          <span className="lb-panel-note">weighted finding = critical 10 · important 4 · minor 1, withdrawn excluded</span>
+          <span className="lb-panel-note">weighted finding = {FINDING_WEIGHTS_TEXT}, withdrawn excluded</span>
         </div>
         <div className="lb-scroll">
           {!ready ? (
