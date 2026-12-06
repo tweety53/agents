@@ -162,6 +162,23 @@ describe("DecisionsPanel with a plan-check decision", () => {
     ]);
   });
 
+  it("a dash-joined bare implementer key shows its pair, a group with no dispatch stays not run yet", () => {
+    const run = (key: string, model: string, effort: string, role = "implementer") => ({ id: 1, key, role, model, effort, startedAt: "2026-01-01T00:00:00Z" });
+    render(
+      <DecisionsPanel
+        decision={{ groups: [{ tasks: ["1", "2", "3"], reason: "a" }, { tasks: ["4", "5"], reason: "b" }, { tasks: ["6", "7", "8"], reason: "c" }, { tasks: ["9"], reason: "d" }, { tasks: ["10", "11"], reason: "e" }] }}
+        dispatches={[run("task-1-2-3", "opus", "low"), run("task-4-5", "sonnet", "medium"), run("task-6-7-8", "opus", "low"), run("task-10-11", "opus", "high", "reviewer")]}
+      />,
+    );
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
+      "Tasks 1, 2, 3opus · lowa",
+      "Tasks 4, 5sonnet · mediumb",
+      "Tasks 6, 7, 8opus · lowc",
+      "Task 9not run yetd",
+      "Tasks 10, 11not run yete",
+    ]);
+  });
+
   it("resolves every pair of a line, and leaves \"not run yet\" alone", () => {
     const run = (key: string, model: string) => ({ id: 1, key, role: "x", model, effort: "high", startedAt: "2026-01-01T00:00:00Z" });
     render(

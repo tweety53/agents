@@ -50,11 +50,11 @@ function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
   return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
 }
 
-/** The pairs of the implementer dispatches whose key `task-<ids>-implementer` -- or a bare `task-<ids>` under the implementer role -- names any task of a group: the run may bundle the plan's groups together or split them. Task ids may join by `+` or `-` (task-3-4-implementer), which dispatchTasks does not parse. */
+/** The pairs of the implementer dispatches whose key `task-<ids>-implementer` -- or a bare `task-<ids>` under the implementer role -- names any task of a group: the run may bundle the plan's groups together or split them. Task ids may join by `+` or `-` (task-3-4-implementer, bare task-3-4), which dispatchTasks does not parse. */
 function implemented(dispatches: RecordDispatch[], ids: string[]): string {
   const latest = new Map<string, RecordDispatch>();
   for (const d of dispatches) {
-    const m = d.key ? (/^tasks?-(\d+(?:[+-]\d+)*)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^tasks?-(\d+(?:\+\d+)*)$/.exec(d.key) : null)) : null;
+    const m = d.key ? (/^tasks?-(\d+(?:[+-]\d+)*)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^tasks?-(\d+(?:[+-]\d+)*)$/.exec(d.key) : null)) : null;
     if (!m || !m[1].split(/[+-]/).some((i) => ids.includes(i))) continue;
     const have = latest.get(d.key!);
     if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(d.key!, d);
