@@ -147,25 +147,9 @@ describe("DecisionsPanel with a plan-check decision", () => {
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 1not run yet", "Task 5opus · low"]);
   });
 
-  it("shows a task's pair-judge reason without its source label and spend, none for an undispatched task", () => {
-    const run = (key: string, pairPick: string) => ({ id: 1, key, role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z", pairPick });
-    render(
-      <DecisionsPanel
-        decision={{ tasks: [{ id: "1" }, { id: "2" }, { id: "3" }] }}
-        dispatches={[run("task-1-implementer", "judge: Task 1 is mechanical. Fits a cheap model. (judge 6.9s, $0.0328)"), run("task-2-implementer", "fallback: judge unavailable")]}
-        titles={new Map([["1", "Wire"], ["2", "Docs"], ["3", "Later"]])}
-      />,
-    );
-    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
-      "Task 1opus · lowWireTask 1 is mechanical. Fits a cheap model.",
-      "Task 2opus · lowDocsjudge unavailable",
-      "Task 3not run yetLater",
-    ]);
-  });
-
-  it("keeps a reason that starts with another word and a colon", () => {
-    const run = { id: 1, key: "task-1-implementer", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z", pairPick: "judge: note: keep this (judge 1.0s, $0.01)" };
-    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} dispatches={[run]} />);
-    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 1opus · lownote: keep this"]);
+  it("shows a dispatched task's pair and title, not the pair-judge pick", () => {
+    const run = { id: 1, key: "task-1-implementer", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z", pairPick: "judge: Task 1 is mechanical. (judge 6.9s, $0.0328)" };
+    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} dispatches={[run]} titles={new Map([["1", "Wire"]])} />);
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 1opus · lowWire"]);
   });
 });

@@ -51,9 +51,6 @@ function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
   return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
 }
 
-/** A pair-judge pick's reason alone: its "judge: "/"fallback: " label and trailing "(judge 6.9s, $0.0328)" spend dropped. */
-const judged = (pick: string) => pick.replace(/^(?:judge|fallback): /, "").replace(/ \(judge [^)]*\)$/, "");
-
 /** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the latest implementer dispatch's pair (key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role), else "not run yet", with the task's title beneath. */
 function implemented(dispatches: RecordDispatch[], planned: { id: string }[], titles: Map<string, string>): Line[] {
   const latest = new Map<number, RecordDispatch>();
@@ -68,7 +65,7 @@ function implemented(dispatches: RecordDispatch[], planned: { id: string }[], ti
   return ids.map((id) => {
     const d = latest.get(id);
     const title = titles.get(String(id));
-    return { role: `Task ${id}`, model: d ? pairOf(d) : "not run yet", reason: title, prose: !!title, why: d?.pairPick ? judged(d.pairPick) : undefined };
+    return { role: `Task ${id}`, model: d ? pairOf(d) : "not run yet", reason: title, prose: !!title };
   });
 }
 
@@ -131,7 +128,6 @@ export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m
               </span>
             </span>
             {l.prose && <span className="lb-decision-why">{l.reason}</span>}
-            {l.why && <span className="lb-decision-why">{l.why}</span>}
           </div>
         ))}
       </div>
