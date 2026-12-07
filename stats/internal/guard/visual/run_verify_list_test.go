@@ -618,6 +618,22 @@ func TestRunVerifyListCommaRunFailsOnAFailingLint(t *testing.T) {
 	}
 }
 
+// TestRunVerifyListCommaRunRunsTheListsInOrder: in `lint,test` the test list
+// starts only after the lint list finished, so tests see what lint wrote.
+func TestRunVerifyListCommaRunRunsTheListsInOrder(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(repo, ".flow/project.md"), "## lint\n\n```bash\nsleep 0.3; touch formatted.txt\n```\n\n## test\n\n```bash\ntest -f formatted.txt\n```\n")
+	guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
+	rc, out := rvlRunIn(t, repo, "", repo, "lint,test")
+	if rc != 0 || !strings.Contains(out, "VERDICT: PASS") {
+		t.Errorf("exit %d, want 0 and PASS:\n%s", rc, out)
+	}
+}
+
 // rvlScript writes body as an executable script and returns `bash <path>`,
 // a table-safe `verify` or `specs` cell.
 func rvlScript(t *testing.T, body string) string {

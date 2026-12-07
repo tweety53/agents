@@ -10,7 +10,9 @@
 // -c`, stdin /dev/null, its own process group, and the whole list always runs.
 // A `test` list's commands run at once and report in list order. A `lint` list
 // runs in order, except that consecutive commands each under a `# concurrent`
-// line run at once, at most one per CPU.
+// line run at once, at most one per CPU. A comma list (`lint,test`) runs its
+// lists one after the other in the order written, all of them even after a
+// failure, under one VERDICT.
 //
 // THE VISUAL TAIL. A `test` list ends with the `## visual verification`
 // `verify` row, run after every other command, when the row is declared,
@@ -362,39 +364,23 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 	}
 	if len(args) >= 2 && strings.Contains(args[1], ",") {
 		lists := strings.Split(args[1], ",")
-		type res struct {
-			rc      int
-			out     bytes.Buffer
-			err     bytes.Buffer
-			failing []string
-		}
-		results := make([]res, len(lists))
-		var wg sync.WaitGroup
-		for i, l := range lists {
+		rc, failing, tested := 0, []string(nil), false
+		for _, l := range lists {
 			subArgs := make([]string, len(args))
 			copy(subArgs, args)
 			subArgs[1] = l
 			if full {
 				subArgs = append([]string{"-full"}, subArgs...)
 			}
-			wg.Add(1)
-			go func(idx int, a []string) {
-				defer wg.Done()
-				results[idx].rc = rvlRun(a, env, &results[idx].out, &results[idx].err, &results[idx].failing)
-			}(i, subArgs)
-		}
-		wg.Wait()
-		rc, failing, tested := 0, []string(nil), false
-		for i := range results {
-			_, _ = stdout.Write(results[i].out.Bytes())
-			_, _ = stderr.Write(results[i].err.Bytes())
-			if results[i].rc != 0 && rc == 0 {
-				rc = results[i].rc
+			var listFailing []string
+			listRC := rvlRun(subArgs, env, stdout, stderr, &listFailing)
+			if listRC != 0 && rc == 0 {
+				rc = listRC
 			}
-			tested = tested || lists[i] == "test"
-			failing = append(failing, results[i].failing...)
-			if results[i].rc != 0 && len(results[i].failing) == 0 {
-				failing = append(failing, fmt.Sprintf("%s list — exit %d", lists[i], results[i].rc))
+			tested = tested || l == "test"
+			failing = append(failing, listFailing...)
+			if listRC != 0 && len(listFailing) == 0 {
+				failing = append(failing, fmt.Sprintf("%s list — exit %d", l, listRC))
 			}
 		}
 		// One VERDICT for the whole run: a failed list fails it.
