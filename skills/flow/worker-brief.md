@@ -6,7 +6,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 
 - **NO DELEGATION:** Do the work yourself; never call `Agent`/`Task` or spawn subagents.
 - **FOREGROUND ONLY:** Never end your turn with a background build, test, or guard still running; write your report file last.
-- **OUTPUT BUDGET:** Cap noisy searches (`| head -40`) and build/lint/test output (`| tail -30`).
+- **OUTPUT BUDGET:** Cap noisy searches (`| head -40`).
 
 ## Implement
 
