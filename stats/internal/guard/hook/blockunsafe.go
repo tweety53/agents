@@ -21,6 +21,9 @@ import (
 //   - a Bash `git commit|add|reset|checkout|restore|stash|merge|rebase|rm|mv|clean|cherry-pick|
 //     revert|am|apply|switch` run there — in the call's cwd, after a `cd <dir>`, or with
 //     `git -C <dir>` — matched as a whole word, so `merge-base` passes;
+//   - from a subagent (a payload with an agent_id), a `git switch`, or a `git checkout` with no `--`
+//     pathspec, run in a linked worktree whose branch is flow/* — HEAD of a change worktree is
+//     shared with the coordinator and every other dispatch on it;
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
 //     lies inside a main checkout on any branch;
@@ -82,7 +85,7 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 		reason = bucMainDenial(env, bucResolve(env, p, cwd))
 	case tool == "Bash":
 		cmd := strOf(input["command"])
-		reason = bucBashDenial(env, cmd, cwd)
+		reason = bucBashDenial(env, cmd, cwd, strOf(payload["agent_id"]))
 		if reason == "" {
 			reason = checkPlannerPair(env, payload, cmd)
 		}
@@ -105,8 +108,9 @@ func recordCallerAgent(env core.Env, payload map[string]any) {
 	_ = caller.Record(caller.Dir(env.Getenv("HOME")), strOf(payload["session_id"]), strOf(payload["agent_id"]), command)
 }
 
-// bucBashDenial is the reason command is refused, else "".
-func bucBashDenial(env core.Env, command, cwd string) string {
+// bucBashDenial is the reason command is refused, else "". agent is the payload's agent_id, "" for
+// the parent session.
+func bucBashDenial(env core.Env, command, cwd, agent string) string {
 	cur, delim := cwd, ""
 	suites, exported := !core.OperatorFullSuite(env.Getenv), false
 	lines := strings.Split(command, "\n")
@@ -175,6 +179,11 @@ func bucBashDenial(env core.Env, command, cwd string) string {
 			case bucMainVerbs[verb]:
 				if deny := bucMainDenial(env, dir); deny != "" {
 					return deny
+				}
+				if agent != "" && (verb == "switch" || verb == "checkout" && !bucHasPathspec(rest)) {
+					if deny := bucFlowHeadDenial(env, dir, verb); deny != "" {
+						return deny
+					}
 				}
 			}
 			i = j
@@ -258,10 +267,47 @@ func bucMainDenial(env core.Env, path string) string {
 		"user must act here, hand them the exact command to run with the `!` prefix."
 }
 
-// bucMainCheckout is the top of the main checkout path lies in, on any branch, and a git runner
-// there; "" when it lies in none — a linked worktree, or no repository. A path that does not exist
-// yet is judged by its nearest existing directory.
-func bucMainCheckout(env core.Env, path string) (string, func(...string) string) {
+// bucHasPathspec is whether args, up to the next command separator, hold a `--` followed by at
+// least one path — a bare trailing `--` still lets checkout move HEAD.
+func bucHasPathspec(args []string) bool {
+	dashes := false
+	for _, a := range args {
+		switch {
+		case a != "" && strings.Trim(a, "();|&") == "":
+			return false
+		case dashes:
+			return true
+		case a == "--":
+			dashes = true
+		}
+	}
+	return false
+}
+
+// bucFlowHeadDenial is the reason a subagent's `git <verb>` in dir, a linked worktree on a flow/*
+// branch, is refused, else "".
+func bucFlowHeadDenial(env core.Env, dir, verb string) string {
+	d, git := bucGitAt(env, dir)
+	if git == nil {
+		return ""
+	}
+	gitDir := git("rev-parse", "--path-format=absolute", "--absolute-git-dir")
+	if gitDir == "" || gitDir == git("rev-parse", "--path-format=absolute", "--git-common-dir") {
+		return "" // no repository, or a main checkout
+	}
+	branch := git("branch", "--show-current")
+	if !strings.HasPrefix(branch, "flow/") {
+		return ""
+	}
+	return "Blocked: `git " + verb + "` would move HEAD of " + d + ", a change worktree on `" + branch +
+		"` shared with the coordinator — leave HEAD alone. Read another commit with\n\n" +
+		"  git show <sha>:<path>\n  git -C " + d + " worktree add --detach <path> <sha>\n\n" +
+		"and report BLOCKED if the branch looks wrong."
+}
+
+// bucGitAt is the nearest existing directory to path and a git runner there; nil when path is "" or
+// no directory of it exists.
+func bucGitAt(env core.Env, path string) (string, func(...string) string) {
 	if path == "" {
 		return "", nil
 	}
@@ -272,12 +318,22 @@ func bucMainCheckout(env core.Env, path string) (string, func(...string) string)
 		}
 		d = filepath.Dir(d)
 	}
-	git := func(args ...string) string {
+	return d, func(args ...string) string {
 		out, rc, err := hookRun(env, hookBound(env, 5*time.Second), "", "git", append([]string{"-C", d}, args...)...)
 		if err != nil || rc != 0 {
 			return ""
 		}
 		return strings.TrimSpace(string(out))
+	}
+}
+
+// bucMainCheckout is the top of the main checkout path lies in, on any branch, and a git runner
+// there; "" when it lies in none — a linked worktree, or no repository. A path that does not exist
+// yet is judged by its nearest existing directory.
+func bucMainCheckout(env core.Env, path string) (string, func(...string) string) {
+	_, git := bucGitAt(env, path)
+	if git == nil {
+		return "", nil
 	}
 	top, gitDir := git("rev-parse", "--show-toplevel"), git("rev-parse", "--path-format=absolute", "--absolute-git-dir")
 	if top == "" || gitDir == "" || gitDir != git("rev-parse", "--path-format=absolute", "--git-common-dir") {

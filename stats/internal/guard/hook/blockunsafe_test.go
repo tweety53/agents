@@ -168,3 +168,70 @@ func TestBlockUnsafeCommandsFullSuites(t *testing.T) {
 		}
 	}
 }
+
+// A subagent never moves HEAD of a linked worktree on a flow/* branch: `git switch` and a
+// `git checkout` with no `--` pathspec are denied there. The parent session, pathspec checkouts,
+// other branches and a `git -C` aimed at a detached copy pass.
+func TestBlockUnsafeCommandsFlowWorktreeHead(t *testing.T) {
+	t.Parallel()
+	main, _ := repoFixture(t)
+	root := filepath.Dir(main)
+	flowWT := filepath.Join(root, "repo-worktrees", "flow-x")
+	gitIn(t, main, "worktree", "add", "-q", flowWT, "-b", "flow/x")
+	retry := filepath.Join(root, "repo-worktrees", "x-r3")
+	gitIn(t, main, "worktree", "add", "-q", retry, "-b", "x-r3")
+	detached := filepath.Join(root, "copy")
+	gitIn(t, main, "worktree", "add", "-q", "--detach", detached, "HEAD")
+	sha := gitIn(t, main, "rev-parse", "HEAD")
+	bash := func(agent, cmd, cwd string) string {
+		p := map[string]any{"tool_name": "Bash", "cwd": cwd, "tool_input": map[string]any{"command": cmd}}
+		if agent != "" {
+			p["agent_id"] = agent
+		}
+		return payloadJSON(t, p)
+	}
+	const deny = "leave HEAD alone"
+	for _, c := range []struct {
+		name, payload, deny string
+	}{
+		{"subagent checkout --detach", bash("a1", "git checkout -q --detach "+sha, flowWT), deny},
+		{"subagent switch -", bash("a1", "git switch -", flowWT), deny},
+		{"subagent checkout branch", bash("a1", "cd "+flowWT+" && git checkout main", root), deny},
+		{"parent detach", bash("", "git checkout --detach "+sha, flowWT), ""},
+		{"subagent pathspec checkout", bash("a1", "git checkout -- f", flowWT), ""},
+		{"subagent on a -r branch", bash("a1", "git checkout --detach "+sha, retry), ""},
+		{"subagent detach with an empty pathspec", bash("a1", "git checkout --detach "+sha+" --", flowWT), deny},
+		{"subagent checkout with -- before a separator", bash("a1", "git checkout "+sha+" -- ;", flowWT), deny},
+		{"subagent -- only after a separator", bash("a1", "git checkout x && git log -- y", flowWT), deny},
+		{"subagent pathspec from a ref", bash("a1", "git checkout main -- f", flowWT), ""},
+		{"subagent -C detached copy", bash("a1", "git -C "+detached+" checkout "+sha, flowWT), ""},
+	} {
+		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
+		switch {
+		case rc != 0:
+			t.Errorf("%s: rc %d", c.name, rc)
+		case c.deny == "" && out != "":
+			t.Errorf("%s: denied, want allowed: %s", c.name, out)
+		case c.deny != "" && (!strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, c.deny)):
+			t.Errorf("%s: out %q, want a deny naming %q", c.name, out, c.deny)
+		}
+	}
+}
+
+func TestBucHasPathspec(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]bool{
+		"-- f":              true,
+		"main -- f g":       true,
+		"--":                false,
+		"--detach abc --":   false,
+		"abc -- ;":          false,
+		"-b other --":       false,
+		"x && git log -- y": false,
+		"main":              false,
+	} {
+		if got := bucHasPathspec(strings.Fields(in)); got != want {
+			t.Errorf("bucHasPathspec(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
