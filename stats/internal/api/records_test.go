@@ -1333,15 +1333,15 @@ func TestRecordDecisionRejectsEmptyBody(t *testing.T) {
 
 // decisionWithModels is a full sdd-shaped decision body whose five model
 // fields carry the given values, in path order: implementer, fixer,
-// panel.dispatches[0], panel.rerun_dispatch, groups[1].
-func decisionWithModels(impl, fixer, dispatch, rerun, group string) string {
+// panel.dispatches[0], panel.rerun_dispatch, extra_dispatch.
+func decisionWithModels(impl, fixer, dispatch, rerun, extra string) string {
 	return fmt.Sprintf(`{"class":"big","execution":"sdd",`+
 		`"implementer":{"model":%q,"effort":"medium","reason":"r"},`+
 		`"fixer":{"model":%q,"effort":"medium","reason":"r"},`+
 		`"panel":{"roster":[{"slot":"primary"}],"dispatches":[{"model":%q,"effort":"high","slots":["primary"],"reason":"r"}],`+
 		`"rerun_dispatch":{"model":%q,"effort":"low","reason":"r"}},`+
-		`"groups":[{"bundles":[1],"model":"opus","effort":"low"},{"bundles":[2],"model":%q,"effort":"medium"}]}`,
-		impl, fixer, dispatch, rerun, group)
+		`"extra_dispatch":{"slots":["test-sanity"],"model":%q,"effort":"medium","reason":"r"}}`,
+		impl, fixer, dispatch, rerun, extra)
 }
 
 // TestRecordDecisionAcceptsFableReviewer pins that a panel.dispatches[]
@@ -1358,12 +1358,12 @@ func TestRecordDecisionAcceptsFableReviewer(t *testing.T) {
 
 // TestRecordDecisionAcceptsRecordedStrings pins that the string-valued
 // pairs a micro or inline decision records (implementer/fixer "skipped —
-// inline", panel "default", groups null) carry no model and pass, and that
+// inline", panel "default") carry no model and pass, and that
 // a full sdd body on opus and sonnet records.
 func TestRecordDecisionAcceptsRecordedStrings(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"micro":    `{"class":"micro","execution":"inline","implementer":"skipped — inline","fixer":"skipped — inline","panel":"default","groups":null}`,
+		"micro":    `{"class":"micro","execution":"inline","implementer":"skipped — inline","fixer":"skipped — inline","panel":"default"}`,
 		"full sdd": decisionWithModels("opus", "sonnet", "opus", "sonnet", "sonnet"),
 	} {
 		t.Run(name, func(t *testing.T) {

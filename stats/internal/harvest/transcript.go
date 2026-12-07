@@ -463,8 +463,8 @@ type AgentLaunch struct {
 	LoopKey string
 	// Key is launchKey of the launch: its prompt's column-0 Key: line when
 	// it carries one (kan-1099 self-review, F12), else from its Agent-tool
-	// description: the key prefix "task-<ids>-" for a task launch described "Task <ids>/<n>" or
-	// "Tasks <ids>/<n>", otherwise the description's first
+	// description: the key prefix "task-<id>-" for a task launch described "Task <id>/<n>" (or,
+	// in stored historical transcripts of task groups, "Tasks <ids>/<n>"), otherwise the description's first
 	// whitespace-delimited word, "" when it has none. **Every dispatch's
 	// Agent-tool description** (skills/flow/implement.md) opens every
 	// non-task row's description with its dispatch key and every task

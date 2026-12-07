@@ -6,7 +6,7 @@ import "encoding/json"
 const BundleRole = "panel-reviewer"
 
 type PlanDecision struct {
-	Groups []DecisionEntry `json:"groups"`
+	Tasks  []DecisionTask  `json:"tasks"`
 	Panel  []DecisionEntry `json:"panel"`
 	Visual struct {
 		Verify string `json:"verify"`
@@ -16,8 +16,14 @@ type PlanDecision struct {
 }
 
 type DecisionEntry struct {
-	Tasks  []string `json:"tasks,omitempty"`
 	Slots  []string `json:"slots,omitempty"`
 	Pair   string   `json:"pair,omitempty"`
 	Reason string   `json:"reason"`
+}
+
+// DecisionTask is one plan task: the earlier tasks it depends on and the paths it edits.
+type DecisionTask struct {
+	Id      string   `json:"id"`
+	Depends []string `json:"depends"`
+	Paths   []string `json:"paths"`
 }

@@ -67,8 +67,7 @@ var (
 
 // TaskBody is one task of a tasks.md.
 type TaskBody struct {
-	Id       string
-	taskLine int // 1-based line of the task line
+	Id string
 }
 
 // IterTasks is iter_tasks.
@@ -77,7 +76,7 @@ func IterTasks(lines []string) []TaskBody {
 	open, openID, inFence := -1, "", false
 	closeAt := func() {
 		if open >= 0 {
-			tasks = append(tasks, TaskBody{openID, open + 1})
+			tasks = append(tasks, TaskBody{openID})
 		}
 	}
 	for i, line := range lines {

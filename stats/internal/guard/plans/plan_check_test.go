@@ -39,7 +39,7 @@ func dgpvRead(t *testing.T, out string) core.PlanDecision {
 	return d
 }
 
-const dgpvGood = `{"groups":[{"tasks":["1","3"],"reason":"a"},{"tasks":["2"],"reason":"b"}],` +
+const dgpvGood = `{"tasks":[{"id":"1","depends":[],"paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","depends":[],"paths":["c.go"]}],` +
 	`"panel":[{"slots":["primary"],"reason":"c"},{"slots":["principles"],"reason":"f"},{"slots":["failure-modes"],"reason":"g"},{"slots":["mutation"],"reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
@@ -71,14 +71,14 @@ func TestPlanCheckWritesReportAndDecision(t *testing.T) {
 	if !strings.HasSuffix(strings.TrimSpace(string(b)), "PLAN-CHECK-FINDINGS 1") || strings.Contains(string(b), "===DECISION===") {
 		t.Errorf("report %q", b)
 	}
-	if d := dgpvRead(t, out); len(d.Groups) != 2 || d.Visual.Verify != "skipped" || d.Overrides == nil {
+	if d := dgpvRead(t, out); len(d.Tasks) != 3 || d.Visual.Verify != "skipped" || d.Overrides == nil {
 		t.Errorf("decision %+v", d)
 	}
 	if !strings.Contains(r.Stdout, "plan-check (judge):") {
 		t.Errorf("stdout %q does not name the judge as the source", r.Stdout)
 	}
-	if !strings.Contains(r.Stdout, " · 2 groups · panel ") || strings.Contains(r.Stdout, "gated") {
-		t.Errorf("stdout %q names a gated review, or lacks the groups and panel", r.Stdout)
+	if !strings.Contains(r.Stdout, " · 3 tasks · panel ") || strings.Contains(r.Stdout, "gated") {
+		t.Errorf("stdout %q names a gated review, or lacks the tasks and panel", r.Stdout)
 	}
 }
 
@@ -109,7 +109,7 @@ func TestPlanCheckPartialFallbacks(t *testing.T) {
 		reportNotRun, decisionFallbk bool
 	}{
 		"bad last line":   {pcAnswer("findings\nmaybe\n", dgpvGood), true, false},
-		"bad decision":    {pcAnswer(pcReport, `{"groups":[]}`), false, true},
+		"bad decision":    {pcAnswer(pcReport, `{"tasks":[]}`), false, true},
 		"no separator":    {pcReport + dgpvGood, true, true},
 		"clean report ok": {pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), false, false},
 	} {
@@ -151,7 +151,7 @@ func TestPlanCheckRunsToolLess(t *testing.T) {
 	if i := slices.Index(a, "--tools"); i < 0 || a[i+1] != "" {
 		t.Errorf("argv %q, want --tools \"\"", a)
 	}
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "1. **Implementer groups:**") {
+	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "1. **Tasks:**") {
 		t.Errorf("plan-check prompt lacks the shared decision rules: %q", a)
 	}
 	want, _ := filepath.EvalSymlinks(wt)
@@ -171,10 +171,16 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		"no pair":             {pjPolicy(`"pair-judge":{"base":["opus/flow-low"],"optin":[],"marked":[]}`), pjJSON("", ""), "no decider pair"},
 		"command fails":       {pjPolicy(dgpvPolicy), "exit 3\n", "exit 3"},
 		"not an object":       {pjPolicy(dgpvPolicy), pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", "no idea"), ""), "not a JSON object"},
-		"task missing":        {pjPolicy(dgpvPolicy), swap(`["1","3"]`, `["1"]`), "task 3 is in no group"},
+		"task missing":        {pjPolicy(dgpvPolicy), swap(`,{"id":"3","depends":[],"paths":["c.go"]}`, ``), "task 3 is not in tasks"},
 		"no primary":          {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["performance"]`), "the panel lacks primary"},
-		"unknown task":        {pjPolicy(dgpvPolicy), swap(`["1","3"]`, `["1","3","9"]`), "names task 9, which the plan lacks"},
-		"task in two groups":  {pjPolicy(dgpvPolicy), swap(`["2"]`, `["3"]`), "task 3 is in two groups"},
+		"unknown task":        {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"9"`), "tasks entry 3 names task 9, which the plan lacks"},
+		"task twice":          {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"2"`), "task 2 is in tasks twice"},
+		"later dependency":    {pjPolicy(dgpvPolicy), swap(`"depends":[]`, `"depends":["2"]`), "task 1 depends on 2, which is not an earlier task"},
+		"no paths":            {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[]`), "task 3 names no paths"},
+		"dot path":            {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["c.go","."]`), "task 3 names path \".\", which is no file or directory"},
+		"absolute path":       {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["/etc/c.go"]`), "task 3 names path \"/etc/c.go\", which is no file or directory"},
+		"parent path":         {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["a/../../c.go"]`), "task 3 names path \"a/../../c.go\", which is no file or directory"},
+		"empty path":          {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[" "]`), "task 3 names path \" \", which is no file or directory"},
 		"two slots":           {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["primary","test-sanity"]`), "panel entry 1 holds 2 slots, want one"},
 		"no slots":            {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `[]`), "panel entry 4 holds 0 slots, want one"},
 		"slot not in catalog": {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `["bogus"]`), "bogus, which the catalog lacks"},
@@ -268,36 +274,20 @@ func TestDgpvCatalogMatchesTheDecisionTable(t *testing.T) {
 	}
 }
 
-// TestDgpvInvalidGroupSizeLimit: a group of four tasks is refused.
-func TestDgpvInvalidGroupSizeLimit(t *testing.T) {
+// TestDgpvInvalidMutationNeedsNoTaskCount: the mutation slot is the review panel's own pick — a
+// decision of one task may name it as one of two tasks may.
+func TestDgpvInvalidMutationNeedsNoTaskCount(t *testing.T) {
 	t.Parallel()
-	var tasks []TaskBody
-	var ids []string
-	for i, id := range []string{"1", "2", "3", "4"} {
-		tasks = append(tasks, TaskBody{Id: id, taskLine: i + 1})
-		ids = append(ids, id)
-	}
-	d := core.PlanDecision{Groups: []core.DecisionEntry{{Tasks: ids}}}
-	if got := dgpvInvalid(d, tasks, make([]string, 6), false); got != "group 1 holds 4 tasks" {
-		t.Errorf("dgpvInvalid = %q", got)
-	}
-}
-
-// TestDgpvInvalidMutationNeedsNoGroupCount: the mutation slot is the review panel's own pick — a
-// decision of one implementer group may name it as two groups may.
-func TestDgpvInvalidMutationNeedsNoGroupCount(t *testing.T) {
-	t.Parallel()
-	tasks := []TaskBody{{Id: "1", taskLine: 1}, {Id: "2", taskLine: 2}}
 	panel := []core.DecisionEntry{{Slots: []string{"primary"}}, {Slots: []string{"mutation"}}}
-	one := core.PlanDecision{Groups: []core.DecisionEntry{{Tasks: []string{"1", "2"}}}, Panel: panel}
+	one := core.PlanDecision{Tasks: []core.DecisionTask{{Id: "1", Paths: []string{"a"}}}, Panel: panel}
 	one.Visual.Verify = "not configured"
 	two := one
-	two.Groups = []core.DecisionEntry{{Tasks: []string{"1"}}, {Tasks: []string{"2"}}}
-	if got := dgpvInvalid(one, tasks, make([]string, 4), false); got != "" {
-		t.Errorf("one group: dgpvInvalid = %q", got)
+	two.Tasks = append(two.Tasks, core.DecisionTask{Id: "2", Depends: []string{"1"}, Paths: []string{"a"}})
+	if got := dgpvInvalid(one, []TaskBody{{Id: "1"}}, false); got != "" {
+		t.Errorf("one task: dgpvInvalid = %q", got)
 	}
-	if got := dgpvInvalid(two, tasks, make([]string, 4), false); got != "" {
-		t.Errorf("two groups: dgpvInvalid = %q", got)
+	if got := dgpvInvalid(two, []TaskBody{{Id: "1"}, {Id: "2"}}, false); got != "" {
+		t.Errorf("two tasks: dgpvInvalid = %q", got)
 	}
 }
 
@@ -346,7 +336,7 @@ func TestPlanCheckRetriesAReportWithNoTerminalLine(t *testing.T) {
 func TestPlanCheckAsksTheModelAtMostTwice(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
-	bad := pjJSON(pcAnswer("no terminal line\n", `{"groups":[]}`), "")
+	bad := pjJSON(pcAnswer("no terminal line\n", `{"tasks":[]}`), "")
 	stub := pcSeq(t, bad, bad)
 	r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	if r.Rc != 1 || stub.calls() != "2" || !strings.Contains(strings.Join(stub.argv(t), " "), "Your previous answer could not be used: plan-check decision rejected") {
@@ -418,14 +408,14 @@ var pcPairPolicy = pjPolicy(dgpvPolicy,
 	`"implementer":{"base":["opus/flow-low","sonnet/flow-medium"],"optin":["opus/flow-high"],"marked":[]}`,
 	`"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
-// dgpvPaired is dgpvGood with a pair on every group and slot, as an earlier decider wrote them.
-const dgpvPaired = `{"groups":[{"tasks":["1","3"],"pair":"sonnet/flow-medium","reason":"a"},{"tasks":["2"],"pair":"opus/flow-low","reason":"b"}],` +
+// dgpvPaired is dgpvGood with a pair on every slot, as an earlier decider wrote them.
+const dgpvPaired = `{"tasks":[{"id":"1","paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","paths":["c.go"]}],` +
 	`"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"c"},{"slots":["principles"],"pair":"opus/flow-low","reason":"f"},` +
 	`{"slots":["failure-modes"],"pair":"opus/flow-low","reason":"g"},{"slots":["mutation"],"pair":"opus/flow-low","reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
 // TestPlanCheckDecidesNoPair: the decider is shown no allowed pairs, and every pair an answer
-// names (a group's or a slot's, inside the role's pairs or not) is dropped from the written
+// names (a slot's, inside the role's pairs or not) is dropped from the written
 // decision, since each dispatch takes the pair judge's pick right before it runs.
 func TestPlanCheckDecidesNoPair(t *testing.T) {
 	t.Parallel()
@@ -436,7 +426,7 @@ func TestPlanCheckDecidesNoPair(t *testing.T) {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
 	d := dgpvRead(t, out)
-	for _, e := range append(d.Groups, d.Panel...) {
+	for _, e := range d.Panel {
 		if e.Pair != "" {
 			t.Errorf("decision entry %+v keeps a pair", e)
 		}

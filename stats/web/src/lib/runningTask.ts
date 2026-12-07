@@ -28,7 +28,7 @@ export function lastAction(row: StateBoardRow): string | null {
   return row.activity === "working" && row.activityDetail ? `Last: ${row.activityDetail}` : null;
 }
 
-/** The plan task numbers a dispatch carries: its taskId's and its task-<ids> key's together (a group's taskId may name only its first), each id of a `+`-joined task group apart. */
+/** The plan task numbers a dispatch carries: its taskId's and its task-<ids> key's together (a group's taskId may name only its first), each id of a stored `+`-joined key apart (historical task groups; new runs key one task). */
 export function dispatchTasks(d: { taskId?: string; key?: string }): number[] {
   const ids = `${d.taskId ?? ""}+${/^tasks?-([\d+]+)(?:-|$)/.exec(d.key ?? "")?.[1] ?? ""}`.split("+").filter(Boolean).map(Number);
   return [...new Set(ids)];

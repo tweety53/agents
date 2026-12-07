@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -2074,14 +2075,15 @@ func mutationRoots(ctx context.Context, f recordIdentityFlags, projectKey string
 }
 
 // parseDecision checks only what a consumer of a recorded decision.json
-// reads: every group names its tasks (an implementer dispatch per group),
+// reads: every task names its id and paths (one implementer dispatch per task),
 // every panel entry is one slot or a kept decision's two-slot bundle, and
 // visual.verify is one of its three words.
 func parseDecision(body []byte) error {
 	var d struct {
-		Groups []struct {
-			Tasks []string `json:"tasks"`
-		} `json:"groups"`
+		Tasks []struct {
+			ID    string   `json:"id"`
+			Paths []string `json:"paths"`
+		} `json:"tasks"`
 		Panel []struct {
 			Slots []string `json:"slots"`
 		} `json:"panel"`
@@ -2092,12 +2094,17 @@ func parseDecision(body []byte) error {
 	if err := json.Unmarshal(body, &d); err != nil {
 		return fmt.Errorf("not a decision: %v", err)
 	}
-	if len(d.Groups) == 0 {
-		return errors.New("groups is empty: every task belongs to one group")
+	if len(d.Tasks) == 0 {
+		return errors.New("tasks is empty: the decision lists every task")
 	}
-	for i, g := range d.Groups {
-		if strings.TrimSpace(strings.Join(g.Tasks, "")) == "" {
-			return fmt.Errorf("groups[%d] names no tasks", i)
+	for i, t := range d.Tasks {
+		if strings.TrimSpace(t.ID) == "" || len(t.Paths) == 0 {
+			return fmt.Errorf("tasks[%d] names no id or no paths", i)
+		}
+		for _, p := range t.Paths {
+			if c := path.Clean(strings.TrimSpace(p)); c == "." || c == ".." || path.IsAbs(c) || strings.HasPrefix(c, "../") {
+				return fmt.Errorf("tasks[%d] names path %q, which is no file or directory", i, p)
+			}
 		}
 	}
 	for i, b := range d.Panel {

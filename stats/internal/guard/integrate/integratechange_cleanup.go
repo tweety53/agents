@@ -121,6 +121,13 @@ func (c *ic) cleanup() error {
 		}
 		rbase[i] = c.base
 	}
+	// Task worktrees (`<name>-t<id>`) each hold their own workspace; their branches are read
+	// before remove-change-worktrees deletes them, and their workspaces dropped after.
+	tasks := map[string][]string{}
+	for _, m := range c.mains {
+		refs, _ := c.capture(c.cmd(m, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"))
+		tasks[m] = gitops.TaskBranches(refs, c.name)
+	}
 	for _, m := range c.mains {
 		c.runIn(gitops.RemoveChangeWorktrees, m, c.name)
 		if c.rc != 0 {
@@ -130,6 +137,11 @@ func (c *ic) cleanup() error {
 	id := gitops.WorkspaceID(c.name)
 	for _, m := range c.mains {
 		row, _ := c.removeWorkspace(m, id)
+		for _, b := range tasks[m] {
+			if row != "" {
+				c.removeWorkspace(m, gitops.WorkspaceID(b))
+			}
+		}
 		if row == "" {
 			continue
 		}

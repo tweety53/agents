@@ -267,6 +267,36 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	}
 }
 
+// TestDispatchTrackerBeginsAPerTaskRow: an implementer dispatched as `Key: task-3` begins a row
+// under that key carrying task 3.
+func TestDispatchTrackerBeginsAPerTaskRow(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	vars, log := trackerStore(t, main)
+	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+		"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": "Task 3/22 (seeder)",
+			"prompt": "Key: task-3\nRole: implementer\n" + pointer}})
+	if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+		t.Fatalf("begin: rc %d, out %q", rc, out)
+	}
+	b, _ := os.ReadFile(log)
+	if !strings.Contains(string(b), "record dispatch begin -C "+linked+" -change c1 -role implementer -model opus -effort low -task 3 ") ||
+		!strings.Contains(string(b), " -key task-3 ") {
+		t.Errorf("flow calls:\n%s\nwant a task-3 row begun", b)
+	}
+}
+
+// TestDtKeyTaskKeys: a description word begun as a single task key is the row key; a `+`-joined
+// task word is no key shape.
+func TestDtKeyTaskKeys(t *testing.T) {
+	t.Parallel()
+	for desc, want := range map[string]string{"task-3 (Task 3/22)": "task-3", "task-3-implementer": "task-3-implementer", "task-3+4 (x)": "agent-tu"} {
+		if got := dtKey("", desc, "flow-low", "tu"); got != want {
+			t.Errorf("dtKey(%q) = %q, want %q", desc, got, want)
+		}
+	}
+}
+
 // A re-dispatch under a key whose open row (this session's) belongs to an agent the operator
 // stopped ends that row aborted on the stopped agent's id and instant, then begins the restart as
 // its own row (-supersedes). An agent not stopped, a stop older than the open row's begin, a stopped

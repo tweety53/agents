@@ -355,7 +355,8 @@ func WorkspaceAbs(env core.Env, p string) string {
 
 // changeWorktrees reads `git worktree list --porcelain` output: the
 // worktrees checked out on refs/heads/spectre/<name>, and the detached or
-// flow-copy/-branched mutation copies of that change's apply worktree (ccMutationCopy), each
+// flow-copy/-branched mutation copies of that change's apply worktree (ccMutationCopy) and its
+// task worktrees on `<name>-t<id>` (TaskBranches), each
 // in git's listed order. remove-change-worktrees removes them.
 //
 // The path is the whole rest of the `worktree ` line, never a
@@ -374,6 +375,8 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 		} else if b, ok := strings.CutPrefix(l, "branch "); ok {
 			if f := strings.Fields(b); len(f) > 0 && (f[0] == "refs/heads/"+core.ChangeBranch(name) || f[0] == "refs/heads/"+core.LegacyChangeBranchPrefix+name) {
 				wts = append(wts, wt)
+			} else if len(f) > 0 && len(TaskBranches(strings.TrimPrefix(f[0], "refs/heads/"), name)) == 1 {
+				copies = append(copies, wt)
 			} else if len(f) > 0 && f[0] == "refs/heads/flow-copy/"+wt[strings.LastIndex(wt, "/")+1:] && ccMutationCopy(wt, name) {
 				copies = append(copies, wt)
 			}
@@ -399,6 +402,18 @@ func ccMutationCopy(path, name string) bool {
 	base := path[strings.LastIndex(path, "/")+1:]
 	g, ok := strings.CutPrefix(base, name+"-mutation-")
 	return ok && g != "" && strings.Trim(g, "0123456789") == ""
+}
+
+// TaskBranches is the change name's task branches (`<name>-t<id>`, implement.md's task
+// worktrees) among refs, one short branch name per line.
+func TaskBranches(refs, name string) []string {
+	var out []string
+	for _, b := range strings.Split(refs, "\n") {
+		if id, ok := strings.CutPrefix(b, name+"-t"); ok && id != "" && strings.Trim(id, "0123456789") == "" {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // WorkspaceID derives a short deterministic workspace identifier from a change

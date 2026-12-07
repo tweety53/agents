@@ -163,8 +163,9 @@ type taskCost struct {
 	ShareMs   int64  `json:"shareMs"`
 	Cost      usd    `json:"cost"`
 	Estimated bool   `json:"estimated"`
-	// Group is the task ids of the group key the task's cost was split
-	// from, "13+14+16+20"; empty for a task only its own keys name.
+	// Group is the task ids of the stored group key the task's cost was split
+	// from, "13+14+16+20" (historical task groups; new runs key one task); empty
+	// for a task only its own keys name.
 	Group string `json:"group,omitempty"`
 }
 
@@ -574,7 +575,7 @@ func repoOf(key string, repos []string) string {
 }
 
 // costPerTask splits each task-naming row's cost and time share evenly
-// across the task ids it names, a group's marked estimated; a task
+// across the task ids it names (several only in stored rows of historical task groups), a group's marked estimated; a task
 // several group keys name is labelled with the first.
 func costPerTask(rows []row) []taskCost {
 	idx := map[string]int{}

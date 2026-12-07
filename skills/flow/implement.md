@@ -14,19 +14,27 @@ Resolve worktrees (`core.md`), find the canonical one holding `<changeRoot>/task
 
 Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree. If both `design repo` and `mockups` are declared, run `flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md` (fix non-zero exit first).
 
+**Resume task worktrees:** for each repository worktree, list `git -C <worktree> branch --list '<name>-t*'`. A task branch whose task is unticked and that holds its `Task-Id:` commit is merged, checked and ticked as in §3 (in `tasks.md` order); every other one (ticked, or no commit) is removed as in §3. Then continue in §3.
+
 Load `skills/flow/visual-verify.md` only if `flow-guard visual-verdict -change <name> <worktree> check` exits 1, `decision.json` requires visual verification, or a task adds/changes a capture spec.
 
-## 3. Execute groups
+## 3. Execute tasks
 
-**At most one mutator per worktree at a time.** Never report a stage boundary or ask the operator with a child in flight; a dead agent is ended `aborted` by the hook (print `/flow <name>`, don't retry).
+**Only you touch a repository worktree; each implementer works in its own task worktree.** Never report a stage boundary or ask the operator with a child in flight; a dead agent is ended `aborted` by the hook (print `/flow <name>`, don't retry).
 
 Before the first task that only adds e2e specs/captures/baselines, start the canonical worktree's stack once (`## stop` if declared, then `## run`; keep up for `flow.verify`).
 
-Dispatch one fresh implementer per group in `decision.json`'s `groups` order (background, `description: Task 3/22 (…)` or `Tasks 3+4/22 (…)`), using `core.md`'s **Dispatch envelope**:
-- `Role: implementer`, `Key: task-<ids>`, baseline pointer
-- Tell it to read `<skill-dir>/worker-brief.md` first (and after compaction), work in `<abs-worktree>`, implement `<group's task ids> of <total>` from `plan.md`/`tasks.md`, tick change `<name>` in `<canonical-wt>`, and write its report to `<abs-worktree>/.flow/sdd/task-report-<k>.md`.
+**Scheduling.** One fresh implementer per task, at most 3 in flight. A task's repository is the `## <repo>` heading it sits under in `plan.md`/`tasks.md` (none → the one repository); `<wt>` below is that repository's worktree. A task is ready when it is unticked, every id in its `decision.json` `depends` is ticked, and none of its `paths` equals, contains or lies inside a path of an in-flight task of the same repository. Three kinds run alone (nothing else in flight): a task `decision.json` `tasks` does not list, a task that only adds e2e specs/captures/baselines (it uses the canonical worktree's stack), and a redo. Once a redo is queued, nothing new is dispatched: in-flight tasks finish and integrate, then the redo runs. Otherwise dispatch ready tasks in `tasks.md` order while fewer than 3 are in flight, the rest waiting in that order and re-checked each time one finishes.
 
-When a group finishes, check each task's `Task-Id:` commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`). Missing commit → untick that task if ticked, then fresh `Role: fixer` (`Key: recommit-<n>-<k>`) to re-commit, re-check. Then run `grep -n '^- \[ \]' <changeRoot>/tasks.md` and tick each of the group's tasks it still prints whose commit checked out (`flow tasks tick -C <canonical-wt> <name> <id>`); failed tick stops. Report a task ticked only once the grep no longer prints it.
+**Dispatch** task `<id>`:
+- Create its worktree from `<wt>`'s tip: `git -C <wt> worktree add <wt>-t<id> -b <name>-t<id> HEAD`. Warm it: run `## worktree setup` if declared, and symlink read-only dependency dirs present in `<wt>` but missing in the copy (`node_modules` at root and subpackages, `.venv`/`venv`; never writable build dirs). Then `flow-guard prepare-workspace --create <wt>-t<id>` and put the printed lines in the brief.
+- Dispatch it in background, `description: Task <id>/<total> (…)`, using `core.md`'s **Dispatch envelope**: `Role: implementer`, `Key: task-<id>`, baseline pointer. Tell it to read `<skill-dir>/worker-brief.md` first (and after compaction), work in `<wt>-t<id>` with those variables exported, implement task `<id> of <total>` from `<changeRoot>/plan.md` and `<changeRoot>/tasks.md` (absolute paths in the canonical worktree; the task worktree has no `.flow/changes/`), and write its report to `<canonical-wt>/.flow/sdd/task-report-<id>.md`.
+
+**Integrate** finished tasks in `tasks.md` order: a finished task waits until every earlier dispatched task is integrated. For each:
+1. Its `Task-Id:` commit missing → fresh `Role: fixer`, `Key: recommit-<id>-<attempt>`, to commit the task's work in `<wt>-t<id>` (dispatching continues); re-check.
+2. `git -C <wt> merge --no-edit <name>-t<id>`. A conflict means the plan's `paths` were wrong: `git -C <wt> merge --abort`, remove the task worktree (step 4), and queue a redo: fresh `Role: fixer`, `Key: recommit-<id>-<attempt>`, re-implementing the task in a new `<wt>-t<id>` from the current tip, run alone as **Scheduling** says.
+3. Check the commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`), then tick it (`flow tasks tick -C <canonical-wt> <name> <id>`; failed tick stops) and confirm `grep -n '^- \[ \]' <changeRoot>/tasks.md` no longer prints it.
+4. Remove its worktree: `git -C <wt> worktree remove --force <wt>-t<id>`, `git -C <wt> branch -D <name>-t<id>`, and the `## workspace isolation` `remove` command for its `WORKSPACE_ID` if declared. A failed removal is reported and does not stop the run; landing's cleanup removes leftovers.
 
 Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `plan.md`/`tasks.md` in one pass. On `BLOCKED`: take a recommended option under **Auto-resolution**, else pause and report.
 

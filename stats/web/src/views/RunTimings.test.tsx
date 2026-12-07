@@ -18,7 +18,6 @@ vi.mock("../api", async (importOriginal) => {
     fetchStatsView: vi.fn(async () => ({
       rows: [{ name: C, project: P, state: "FINISHED", tasks: [{ n: 13, title: "Fold the guards in-process", state: "done" }, { n: 14, title: "Drop the old guard", state: "done" }, { n: 31, title: "Price the run", state: "done" }] }],
     })),
-    getDecisions: vi.fn(async () => [{ decision: { groups: [{ tasks: ["13", "14"], reason: "" }, { tasks: ["31"], reason: "" }] } }]),
   };
 });
 
@@ -201,16 +200,16 @@ describe("RunTimings", () => {
     expect(items[2].querySelector("summary ul")).toBeNull();
   });
 
-  it("run timings sums its tasks' cost per implementer group, each group's task titles beneath", async () => {
+  it("run timings lists each task's cost, its title beneath", async () => {
     render(<RunTimings project={P} change={C} />);
-    const panel = await screen.findByRole("region", { name: "Cost per group" });
-    expect(within(panel).getByText("2 groups")).toBeInTheDocument();
+    const panel = await screen.findByRole("region", { name: "Cost per task" });
+    expect(within(panel).getByText("2 tasks")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Timeline" })).toBeNull();
-    await within(panel).findByText("Fold the guards in-process · Drop the old guard");
+    await within(panel).findByText("Fold the guards in-process");
     const rows = within(panel).getAllByRole("row").slice(1).map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
     expect(rows).toEqual([
-      ["Group 2 · Task 31Price the run", "1h 00m", "$9.88"],
-      ["Group 1 · Tasks 13, 14Fold the guards in-process · Drop the old guard", "0h 30m", "$3.68"],
+      ["Task 31Price the run", "1h 00m", "$9.88"],
+      ["Task 13Fold the guards in-process", "0h 30m", "$3.68"],
     ]);
     const rounds = screen.getByRole("region", { name: "Cost per verify round" });
     expect(within(rounds).getByText("2 rounds")).toBeInTheDocument();

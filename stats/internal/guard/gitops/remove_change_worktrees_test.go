@@ -307,3 +307,37 @@ func TestRemoveChangeWorktreesRemovesACopyUnasked(t *testing.T) {
 		t.Errorf("REMOVED lines %q, want the copy first, then the worktree and the branch", l)
 	}
 }
+
+// TestRemoveChangeWorktreesRemovesTaskWorktrees pins that a leftover task worktree
+// `<wt>-t<id>` on branch `<name>-t<id>` is removed with its branch, and that a task
+// branch left without a worktree is deleted too; another change's `-t` branch stays.
+func TestRemoveChangeWorktreesRemovesTaskWorktrees(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	task := fx.wt + "-t3"
+	fx.g.Git(fx.wt, "worktree", "add", "-q", "-b", "demo-t3", task)
+	fx.g.Write(task+"/scratch.txt", "unmerged scratch")
+	fx.g.Git(fx.repo, "branch", "demo-t4", "main")
+	fx.g.Git(fx.repo, "branch", "demox-t5", "main")
+	code, out, errb := fx.run(t, nil)
+	if code != 0 || guardtest.Exists(task) {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	}
+	for _, ref := range []string{"refs/heads/demo-t3", "refs/heads/demo-t4"} {
+		if fx.hasRef(ref) {
+			t.Errorf("%s survived", ref)
+		}
+	}
+	if !fx.hasRef("refs/heads/demox-t5") {
+		t.Error("another change's task branch was deleted")
+	}
+}
+
+// TestTaskBranches: only `<name>-t<digits>` branches are the change's task branches.
+func TestTaskBranches(t *testing.T) {
+	t.Parallel()
+	got := TaskBranches("demo-t3\ndemo-t\ndemo-tx\ndemox-t5\ndemo-t12\n", "demo")
+	if strings.Join(got, ",") != "demo-t3,demo-t12" {
+		t.Errorf("TaskBranches = %q", got)
+	}
+}

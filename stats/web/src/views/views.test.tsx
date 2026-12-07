@@ -2325,7 +2325,7 @@ describe("AgentRoles", () => {
     },
     {
       role: "implementer", base: ["opus/flow-low"], optin: [],
-      group: "Implementation", does: "Writes the code for a group of tasks, tests first.",
+      group: "Implementation", does: "Writes the code for one task, tests first.",
     },
   ];
   beforeEach(() => {

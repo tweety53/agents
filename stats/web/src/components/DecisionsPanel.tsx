@@ -9,14 +9,13 @@ import type { RecordDispatch } from "../api";
 // Older rows hold `pairs` as prose rather than a list; this panel ignores those.
 type Override = { to?: string; pairs?: unknown; instruction?: string };
 
-type Pick = { model?: string; effort?: string; pair?: string; reason?: string; slots?: string[]; bundles?: number[]; tasks?: string[] };
+type Pick = { model?: string; effort?: string; pair?: string; reason?: string; slots?: string[] };
 
 /** A recorded decision, as `flow record decision` stores it; only the fields this panel reads. */
 export interface Decision {
   class?: string;
   execution?: string;
   implementer?: Pick;
-  groups?: Pick[];
   fixer?: Pick;
   /** A plan-check decision lists its review bundles; an older one nests them under dispatches. */
   panel?: Pick[] | { dispatches?: Pick[]; rerun_dispatch?: Pick };
@@ -50,16 +49,17 @@ function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
   return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
 }
 
-/** The pairs of the implementer dispatches whose key `task-<ids>-implementer` -- or a bare `task-<ids>` under the implementer role -- names any task of a group: the run may bundle the plan's groups together or split them. Task ids may join by `+` or `-` (task-3-4-implementer, bare task-3-4), which dispatchTasks does not parse. */
-function implemented(dispatches: RecordDispatch[], ids: string[]): string {
-  const latest = new Map<string, RecordDispatch>();
+/** One line per task the run dispatched an implementer for -- key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role -- in task order, with the latest such dispatch's pair. */
+function implemented(dispatches: RecordDispatch[]): Line[] {
+  const latest = new Map<number, RecordDispatch>();
   for (const d of dispatches) {
-    const m = d.key ? (/^tasks?-(\d+(?:[+-]\d+)*)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^tasks?-(\d+(?:[+-]\d+)*)$/.exec(d.key) : null)) : null;
-    if (!m || !m[1].split(/[+-]/).some((i) => ids.includes(i))) continue;
-    const have = latest.get(d.key!);
-    if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(d.key!, d);
+    const m = d.key ? (/^task-(\d+)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^task-(\d+)$/.exec(d.key) : null)) : null;
+    if (!m) continue;
+    const id = Number(m[1]);
+    const have = latest.get(id);
+    if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(id, d);
   }
-  return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
+  return [...latest].sort(([a], [b]) => a - b).map(([id, d]) => ({ role: `Task ${id}`, model: pairOf(d) }));
 }
 
 /** A decided "<model>/<agent definition>" pair as "model · effort": the effort after an `@`
@@ -87,13 +87,8 @@ function lines(d: Decision, dispatches: RecordDispatch[]): Line[] {
   const overrides = (Array.isArray(d.overrides) ? (d.overrides as Override[]) : []).flatMap((o) => {
     return (Array.isArray(o.pairs) ? o.pairs : []).map((role) => ({ role: role[0].toUpperCase() + role.slice(1), model: named(o.to ?? ""), reason: o.instruction }));
   });
-  const implementers = d.groups?.length
-    ? d.groups.flatMap((g) =>
-        ((ids) => pick(`${ids.length > 1 ? "Tasks" : "Task"} ${ids.join(", ")}`, g, implemented(dispatches, ids)))(
-          g.tasks ?? (g.bundles ?? []).map(String),
-        ),
-      )
-    : pick("Implementer", d.implementer);
+  const tasks = implemented(dispatches);
+  const implementers = tasks.length ? tasks : pick("Implementer", d.implementer);
   return [
     ...overrides,
     ...implementers,

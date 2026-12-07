@@ -63,7 +63,8 @@ func RoleClasses() map[string]string {
 func IsLegacyRole(role string) bool { return legacyRoles[role] }
 
 var (
-	// launchTaskKey is a task row's key: task-<ids>-implementer…, ids +-joined.
+	// launchTaskKey is a task row's key: task-<id>-implementer…; the +-joined ids are stored
+	// rows' (historical task groups; new runs key one task).
 	launchTaskKey       = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-implementer(.*)$`)
 	fixReviewKeyRE      = regexp.MustCompile(`^fix-[1-9][0-9]*-review$`)
 	fixImplementerKeyRE = regexp.MustCompile(`^fix-[1-9][0-9]*-implementer$`)

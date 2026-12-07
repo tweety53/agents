@@ -23,7 +23,8 @@ import (
 //
 // The worktrees are the ones `git -C <repo> worktree list --porcelain` lists on
 // refs/heads/spectre/<name>, plus every throwaway copy of one, detached or on
-// its own flow-copy/ branch (`<worktree>-mutation-<round>`). A listed worktree whose directory is gone is
+// its own flow-copy/ branch (`<worktree>-mutation-<round>`), and every task worktree on a
+// `<name>-t<id>` branch. Every `<name>-t<id>` branch is deleted (-D) once the worktrees are gone. A listed worktree whose directory is gone is
 // already removed: success, its registration pruned.
 //
 // First the save gate: an apply worktree holding a file `flow change save`
@@ -199,6 +200,16 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	// Pruned before the branch delete, so a gone worktree's registration
 	// does not hold the branch as checked out.
 	_ = git("-C", repo, "worktree", "prune").Run()
+	// Task branches go whole: their work was merged into the change branch, or was abandoned.
+	refs, _ := git("-C", repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Output()
+	for _, b := range TaskBranches(string(refs), name) {
+		if out, err := git("-C", repo, "branch", "-D", b).CombinedOutput(); err != nil {
+			failed = true
+			fmt.Fprintf(stdout, "REFUSED: %s — git branch -D: %s\n", b, Flat(string(out)))
+		} else {
+			fmt.Fprintf(stdout, "REMOVED: %s\n", b)
+		}
+	}
 	branch := core.ChangeBranch(name)
 	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() != nil &&
 		git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+core.LegacyChangeBranchPrefix+name).Run() == nil {

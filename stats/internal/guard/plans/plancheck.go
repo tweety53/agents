@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,7 +16,7 @@ import (
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
-// — review a change's plan and its tasks and decide its implementer groups, review panel
+// — review a change's plan and its tasks and decide its tasks' dependencies and paths, review panel
 // slots and visual verdict with one headless, tool-less model call.
 //
 // The call is pjRun on the decider role's first base pair, run in <worktree>
@@ -30,6 +31,10 @@ import (
 // and must end in `PLAN-CHECK-CLEAN` or `PLAN-CHECK-FINDINGS <n>`; the decision
 // is checked by dgpvInvalid and
 // written to <out-decision.json> in the same schema.
+//
+// The decision lists every plan task once, in any order, with the earlier tasks it depends on and
+// the paths it edits; /flow runs up to three tasks at once only when neither depends on the other
+// and their paths are disjoint.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
 // change gives something to read, each once, or the decision is unusable. The decision names no pair — every implementer and reviewer dispatch takes the
@@ -50,7 +55,7 @@ import (
 // separator is retried within those two calls and then BLOCKS — exit 1, one stderr line naming the cause, reason
 // decision-unusable, nothing written — since a run on a made-up decision is an unplanned run.
 // Otherwise stdout is one line, `plan-check (judge): <report> · <n>
-// groups · panel <a+b> … · visual <verify>`.
+// tasks · panel <a+b> … · visual <verify>`.
 //
 // Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
 // stdout: usage (reason usage), a tasks.md that is unreadable or holds no
@@ -128,9 +133,8 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 
 	var report, source, spend, cause, note string
 	var d *core.PlanDecision
-	repoAt := pdgRepositories(env, planPath, lines)
 	for range pcAsks {
-		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, repoAt, visual, note)
+		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, visual, note)
 		spend += sp
 		if dd != nil || d == nil { // a usable first answer is never traded for an unusable retry
 			report, d, source, cause = r, dd, src, c
@@ -178,14 +182,14 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	for _, p := range d.Panel {
 		slots = append(slots, strings.Join(p.Slots, "+"))
 	}
-	fmt.Fprintf(stdout, "plan-check (%s): %s · %d groups · panel %s · visual %s%s\n", source, last, len(d.Groups), strings.Join(slots, " "), d.Visual.Verify, spend)
+	fmt.Fprintf(stdout, "plan-check (%s): %s · %d tasks · panel %s · visual %s%s\n", source, last, len(d.Tasks), strings.Join(slots, " "), d.Visual.Verify, spend)
 	return 0
 }
 
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
 // is the part to fall back. retry is why the answer is owed one more model call ("" none): a
 // failed run, an unusable decision, or a report with no terminal line.
-func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, repoAt []string, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
+func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
 	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
 	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-prompt.md"))
@@ -210,7 +214,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, repo
 	if !pcHasTerminal(result) {
 		retry = pcNoTerminal
 	}
-	report, d, source, cause = pcParse(result, tasks, repoAt, visual, spend)
+	report, d, source, cause = pcParse(result, tasks, visual, spend)
 	if d == nil {
 		retry = cause
 	}
@@ -246,7 +250,7 @@ func planContext(root string) string {
 }
 
 // pcParse splits one answer into its report and its checked decision.
-func pcParse(result string, tasks []TaskBody, repoAt []string, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
+func pcParse(result string, tasks []TaskBody, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
 	source = "fallback"
 	loc := pcSeparator.FindStringIndex(result)
 	if loc == nil {
@@ -271,7 +275,7 @@ func pcParse(result string, tasks []TaskBody, repoAt []string, visual bool, spen
 		return report, nil, source, "plan-check decision is not a JSON object: " + text + spend
 	}
 	dgpvClearPairs(&got)
-	if why := dgpvInvalid(got, tasks, repoAt, visual); why != "" {
+	if why := dgpvInvalid(got, tasks, visual); why != "" {
 		return report, nil, source, "plan-check decision rejected: " + why + spend
 	}
 	return report, &got, source, cause
@@ -289,9 +293,6 @@ func dgpvBasePairs(rows map[string][]core.PolicyRow) map[string][]string {
 }
 
 func dgpvClearPairs(d *core.PlanDecision) {
-	for i := range d.Groups {
-		d.Groups[i].Pair = ""
-	}
 	for i := range d.Panel {
 		d.Panel[i].Pair = ""
 	}
@@ -315,36 +316,37 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "security", "mutation"}
 
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
-func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, repoAt []string, visual bool) string {
-	byID := map[string]TaskBody{}
-	for _, t := range tasks {
-		byID[t.Id] = t
+func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
+	pos := map[string]int{}
+	for i, t := range tasks {
+		pos[t.Id] = i
 	}
-	groupOf := map[string]int{}
-	for gi, g := range d.Groups {
-		if len(g.Tasks) == 0 {
-			return fmt.Sprintf("group %d names no task", gi+1)
+	listed := map[string]bool{}
+	for i, t := range d.Tasks {
+		at, ok := pos[t.Id]
+		switch {
+		case !ok:
+			return fmt.Sprintf("tasks entry %d names task %s, which the plan lacks", i+1, t.Id)
+		case listed[t.Id]:
+			return fmt.Sprintf("task %s is in tasks twice", t.Id)
+		case len(t.Paths) == 0:
+			return fmt.Sprintf("task %s names no paths", t.Id)
 		}
-		for _, id := range g.Tasks {
-			t, ok := byID[id]
-			if !ok {
-				return fmt.Sprintf("group %d names task %s, which the plan lacks", gi+1, id)
-			}
-			if _, dup := groupOf[id]; dup {
-				return fmt.Sprintf("task %s is in two groups", id)
-			}
-			groupOf[id] = gi
-			if repoAt[t.taskLine] != repoAt[byID[g.Tasks[0]].taskLine] {
-				return fmt.Sprintf("group %d spans two repositories", gi+1)
+		listed[t.Id] = true
+		for _, p := range t.Paths {
+			if c := path.Clean(strings.TrimSpace(p)); c == "." || c == ".." || path.IsAbs(c) || strings.HasPrefix(c, "../") {
+				return fmt.Sprintf("task %s names path %q, which is no file or directory", t.Id, p)
 			}
 		}
-		if len(g.Tasks) > 3 {
-			return fmt.Sprintf("group %d holds %d tasks", gi+1, len(g.Tasks))
+		for _, dep := range t.Depends {
+			if p, ok := pos[dep]; !ok || p >= at {
+				return fmt.Sprintf("task %s depends on %s, which is not an earlier task", t.Id, dep)
+			}
 		}
 	}
 	for _, t := range tasks {
-		if _, ok := groupOf[t.Id]; !ok {
-			return fmt.Sprintf("task %s is in no group", t.Id)
+		if !listed[t.Id] {
+			return fmt.Sprintf("task %s is not in tasks", t.Id)
 		}
 	}
 	var seen []string

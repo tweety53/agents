@@ -195,7 +195,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			return pwRun(t, repo)
 		}, []check{
 			{"a detached worktree is exit 2 naming detached HEAD", func(r pwResult) bool {
-				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name> or <name>-r<n> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
+				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name>, <name>-r<n> or <name>-t<id> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
 			}},
 		}},
 	}
@@ -220,7 +220,7 @@ func TestPrepareWorkspace(t *testing.T) {
 // and each <name>-r<n> executor branch names its own, whole.
 func TestPwChangeNameExecutorBranches(t *testing.T) {
 	t.Parallel()
-	for branch, want := range map[string]bool{"kan-1-x": false, "kan-1-x-r1": true, "kan-1-x-r2": true, "kan-1-x-r": false, "kan-1-x-rx": false} {
+	for branch, want := range map[string]bool{"kan-1-x": false, "kan-1-x-r1": true, "kan-1-x-r2": true, "kan-1-x-r": false, "kan-1-x-rx": false, "kan-1-x-t3": true, "kan-1-x-t": false, "kan-1-x-tx": false} {
 		name, ok := ChangeName(branch)
 		if ok != want || (ok && name != branch) {
 			t.Errorf("pwChangeName(%q) = %q, %v; want %v", branch, name, ok, want)

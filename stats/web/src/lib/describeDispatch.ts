@@ -42,5 +42,5 @@ export function describeDispatch(key: string | undefined, role: string): string 
   return key;
 }
 
-/** "task 3", or "tasks 1, 2, 3" for a `+`-joined task group. */
+/** "task 3", or "tasks 1, 2, 3" for a stored `+`-joined key (historical task groups; new runs key one task). */
 const taskWord = (ids: string) => (/[+-]/.test(ids) ? `tasks ${ids.replace(/[+-]/g, ", ")}` : `task ${ids}`);

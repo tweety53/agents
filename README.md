@@ -212,8 +212,8 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
-- **A plan check** (`flow-guard plan-check`) reviews a compact plan summary (tool-less) and decides the implementer groups,
-  review panel and visual verification — each dispatch's model is picked right before it runs; nothing in a
+- **A plan check** (`flow-guard plan-check`) reviews a compact plan summary (tool-less) and decides each task's dependencies and
+  paths, the review panel and visual verification — each dispatch's model is picked right before it runs; nothing in a
   project configures them.
 
 Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land.md`

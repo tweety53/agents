@@ -97,11 +97,11 @@ var (
 	dtPlanningKey = regexp.MustCompile(`(?:^|\s)((?:explore|design)-\d+)(?:\s|$)`)
 	// dtBeginKey is a description word begun as a key: a Key shape of the dispatch sites the skills
 	// name, or a planner's Explore/Plan agent's explore-<n>/design-<n>.
-	dtBeginKey = regexp.MustCompile(`^(?:task-\d+(?:\+\d+)*(?:-(?:implementer|reviewer)(?:-[a-z0-9-]+)?)?` +
+	dtBeginKey = regexp.MustCompile(`^(?:task-\d+(?:-(?:implementer|reviewer)(?:-[a-z0-9-]+)?)?` +
 		`|recommit-\d+-\d+|panel-\d+-[a-z][a-z0-9+-]*|panel-fix-\d+(?:-\d+)?(?:-retry)?|minor-fix-\d+` +
 		`|fix-\d+(?:-(?:implementer|review))?|fix-review-\d+|(?:test|full-suite)-fix-\d+` +
 		`|visual-verify(?:-[a-z0-9][a-z0-9-]*)?|plan-\d+|designer-\d+|operator-\d+(?:-[a-z0-9][a-z0-9-]*)?|explore-\d+|design-\d+)$`)
-	dtTaskKey         = regexp.MustCompile(`^task-(\d+)(?:-|\+|$)`)
+	dtTaskKey         = regexp.MustCompile(`^task-(\d+)(?:-|$)`)
 	dtFlowEffort      = regexp.MustCompile(`^flow-(low|medium|high|xhigh|max)$`)
 	dtWorktreesPath   = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
 	dtAgentTranscript = regexp.MustCompile(`^agent-(a[0-9a-f]{16})\.jsonl$`)
@@ -124,7 +124,7 @@ var dtKeyRoles = []struct {
 	key  *regexp.Regexp
 	role string
 }{
-	{regexp.MustCompile(`^task-\d+(?:\+\d+)*(?:-implementer(?:-resume-\d+)?)?$`), "implementer"},
+	{regexp.MustCompile(`^task-\d+(?:-implementer(?:-resume-\d+)?)?$`), "implementer"},
 	{regexp.MustCompile(`^recommit-\d+-\d+$`), "fixer"},
 	{regexp.MustCompile(`^(?:test|full-suite)-fix-\d+$`), "fixer"},
 	{regexp.MustCompile(`^fix-\d+(?:-implementer)?$`), "fixer"},

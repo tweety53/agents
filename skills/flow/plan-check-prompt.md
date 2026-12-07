@@ -21,7 +21,7 @@ Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-
 
 ## Decision
 
-1. **Implementer groups:** every task in one group (≤3 tasks), filled in plan order keeping dependent and closely related tasks together.
+1. **Tasks:** list every task once with `depends` (the ids of earlier tasks it needs: it reads their code or output, or edits after them) and `paths` (every file or directory it creates or edits, plus any shared sequence directory it adds to, such as a migrations directory). Tasks that neither depend on each other nor share a path are built in parallel, so leave no dependency or path out.
 2. **Review panel:** pick from **The review catalog** below only reviewers with something to read (`primary` always; docs-only → `primary` alone). One slot per entry.
 3. **Visual verification:** `not configured` if no `## visual verification`; else `required` if anything user-visible can change (including consumed API responses, CORS, auth, routing; doubt → `required`), else `skipped`. Name no model or effort.
 
@@ -31,7 +31,7 @@ Report, then a line reading exactly `===DECISION===`, then the decision JSON alo
 
 ```json
 {
-  "groups": [{ "tasks": ["1", "2"], "reason": "…" }],
+  "tasks": [{ "id": "1", "depends": [], "paths": ["src/a.go"] }, { "id": "2", "depends": ["1"], "paths": ["src/b.go"] }],
   "panel": [{ "slots": ["primary"], "reason": "…" }],
   "visual": { "verify": "required", "reason": "…" }
 }

@@ -14,7 +14,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 - **TARGETED TESTS:** Run only the tests covering the task (those you add or change and those exercising the code you touch) via the build tool's selector (RED, GREEN, and after source edits).
 - **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
   `git -C <wt> add -- <changed files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <changed files>`
-- **TICK:** Right after each task's commit, run `flow tasks tick -C <canonical-wt> <name> <id>`; never edit checkboxes by hand, and never tick an uncommitted task.
+- **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
 - **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit, `<sha>` the commit's hex SHA, full or abbreviated), `report: <abs path>`, and any open `question:`.

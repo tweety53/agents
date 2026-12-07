@@ -1847,13 +1847,13 @@ func TestRunRecordDispatchesNullDispatchesPrintsEmptyArray(t *testing.T) {
 
 // TestRunRecordDecisionRefusesBadBody pins the caller-mistake path `flow
 // record decision` shares with every other write verb: a body that is not
-// valid JSON, or no decision (no groups), is refused before the store is
+// valid JSON, or no decision (no tasks, or a task without paths), is refused before the store is
 // ever contacted, exit 2, nothing
 // written -- the validateFindingStatus posture the dispatch prompt
 // names.
 func TestRunRecordDecisionRefusesBadBody(t *testing.T) {
 	t.Parallel()
-	for _, body := range []string{"not json", `{"class":"regular"}`} {
+	for _, body := range []string{"not json", `{"class":"regular"}`, `{"tasks":[{"id":"1"}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["./"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["/a"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`, `{"tasks":[{"id":"1","paths":["../a"]}],"panel":[{"slots":["primary"]}],"visual":{"verify":"skipped"}}`} {
 		repo := gitRepo(t)
 		env := newTestEnv(t)
 
@@ -1894,7 +1894,7 @@ func TestRunRecordDecisionFailsLoudlyWhenUnreachable(t *testing.T) {
 	env := newTestEnv(t)
 
 	file := filepath.Join(t.TempDir(), "decision.json")
-	body := `{"groups":[{"tasks":["1"],"reason":"r"}],"panel":[{"slots":["primary"],"reason":"r"}],"visual":{"verify":"skipped","reason":"r"},"overrides":[]}`
+	body := `{"tasks":[{"id":"1","depends":[],"paths":["a.go"]}],"panel":[{"slots":["primary"],"reason":"r"}],"visual":{"verify":"skipped","reason":"r"},"overrides":[]}`
 	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 		t.Fatalf("write decision file: %v", err)
 	}

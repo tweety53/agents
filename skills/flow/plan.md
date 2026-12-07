@@ -54,4 +54,4 @@ flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 
 ## Handoff
 
-End here so `/flow <name>` implements on a fresh context. The `core.md` **Handoff output** carries: a 2–4 line product summary, `**Decision:**` (groups · panel · visual), the `plan.md` and plan-check report paths (with clean/fixed/accepted/not-run status) and any Jira note; `Next:` is `/flow <name>`.
+End here so `/flow <name>` implements on a fresh context. The `core.md` **Handoff output** carries: a 2–4 line product summary, `**Decision:**` (tasks · panel · visual), the `plan.md` and plan-check report paths (with clean/fixed/accepted/not-run status) and any Jira note; `Next:` is `/flow <name>`.

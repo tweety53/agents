@@ -81,7 +81,8 @@ import (
 func init() { core.Registry["prepare-workspace"] = prepareWorkspace }
 
 // ChangeName is the change a worktree's branch names: the <name> of
-// `flow/<name>` (or legacy `spectre/<name>`), or a parallel executor's `<name>-r<n>` whole;
+// `flow/<name>` (or legacy `spectre/<name>`), or a parallel executor's `<name>-r<n>` or a /flow task worktree's `<name>-t<id>` whole
+// (its own workspace id, so `create` and `remove` name the same one);
 // ok false on any other branch, a detached HEAD's "" included.
 func ChangeName(branch string) (name string, ok bool) {
 	if name, ok = core.TrimChangeBranch(branch); ok {
@@ -90,8 +91,8 @@ func ChangeName(branch string) (name string, ok bool) {
 	return branch, pwExecutorBranch.MatchString(branch)
 }
 
-// pwExecutorBranch is a parallel executor's `<name>-r<n>` branch.
-var pwExecutorBranch = regexp.MustCompile(`^[^/]+-r[0-9]+$`)
+// pwExecutorBranch is a parallel executor's `<name>-r<n>` or a task worktree's `<name>-t<id>` branch.
+var pwExecutorBranch = regexp.MustCompile(`^[^/]+-[rt][0-9]+$`)
 
 // pwHeading is the bash's `grep -qiE '^##[[:space:]]+workspace
 // isolation[[:space:]]*$'`, matched against the ASCII-lowered line.
@@ -166,7 +167,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 
 	// The change name, read from the worktree's own branch. Every apply
 	// worktree is created on `spectre/<name>` per skills/flow/implement.md, a
-	// parallel executor's on `<name>-r<n>`, its name whole. The id is derived from the change name
+	// parallel executor's on `<name>-r<n>` and a task worktree's on `<name>-t<id>`, its name whole. The id is derived from the change name
 	// and nothing else, per **The workspace id**
 	// (skills/flow-contracts/workspace.md).
 	branch, _ := Exec(env.Dir, nil, io.Discard, "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -177,7 +178,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 		if got == "" {
 			got = "detached HEAD"
 		}
-		fmt.Fprintf(stderr, "prepare-workspace: %s is not on a flow/<name> or <name>-r<n> branch (got '%s') — cannot derive a workspace id without the change name\n", worktree, got)
+		fmt.Fprintf(stderr, "prepare-workspace: %s is not on a flow/<name>, <name>-r<n> or <name>-t<id> branch (got '%s') — cannot derive a workspace id without the change name\n", worktree, got)
 		core.Reason(env, "not-on-a-flow-name")
 		return 2
 	}

@@ -537,7 +537,8 @@ func orElse(s, fallback string) string {
 }
 
 // keyTask is the task-id prefix of implement.md's dispatch key shapes
-// `task-<ids>-implementer` and `task-<n+n+n>-reviewer`.
+// `task-<id>-implementer`; `+`-joined ids and `task-<n+n+n>-reviewer` are stored rows'
+// (historical task groups and per-task reviews; new runs key one task).
 var keyTask = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-`)
 
 // taskOf is the task a dispatch ran against: its recorded -task, else the
