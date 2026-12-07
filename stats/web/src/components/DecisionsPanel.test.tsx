@@ -114,7 +114,7 @@ describe("DecisionsPanel with a plan-check decision", () => {
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Visual check: requiredsonnet · lowUI"]);
   });
 
-  it("lists one row per task the run dispatched an implementer for, in task order, with its latest pair", () => {
+  it("lists one row per task the run dispatched an implementer for, in task order, with its main and rerun pair", () => {
     const run = (key: string, effort: string, startedAt = "2026-01-01T00:00:00Z", role = "implementer") => ({ id: 1, key, role, model: "opus", effort, startedAt });
     render(
       <DecisionsPanel
@@ -122,7 +122,7 @@ describe("DecisionsPanel with a plan-check decision", () => {
         dispatches={[run("task-10", "low"), run("task-3-implementer", "low"), run("task-3", "high", "2026-01-02T00:00:00Z"), run("task-1-implementer-fix-1", "low"), run("task-12", "low", undefined, "reviewer")]}
       />,
     );
-    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 3opus · high", "Task 10opus · low"]);
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 3opus · low (main) / opus · high (rerun)", "Task 10opus · low"]);
   });
 
   it("lists every planned task in id order, the dispatched one with its pair, the rest not run yet, each with its title", () => {
@@ -151,5 +151,43 @@ describe("DecisionsPanel with a plan-check decision", () => {
     const run = { id: 1, key: "task-1-implementer", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z", pairPick: "judge: Task 1 is mechanical. (judge 6.9s, $0.0328)" };
     render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} dispatches={[run]} titles={new Map([["1", "Wire"]])} />);
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 1opus · lowWire"]);
+  });
+
+  const at = (key: string, model: string, startedAt: string, role = "implementer") => ({ id: 1, key, role, model, effort: "low", startedAt });
+  const texts = () => screen.getAllByTestId("decision-row").map((r) => r.textContent);
+
+  it("a task dispatched twice shows the first pair as main and the later one as rerun", () => {
+    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} dispatches={[at("task-1-implementer", "sonnet", "2026-01-02T00:00:00Z"), at("task-1-implementer", "opus", "2026-01-01T00:00:00Z")]} />);
+    expect(texts()).toEqual(["Task 1opus · low (main) / sonnet · low (rerun)"]);
+  });
+
+  it("a review's re-run and later-round panels are the rerun, not the main", () => {
+    render(
+      <DecisionsPanel
+        decision={{ panel: [{ slots: ["primary"], reason: "r" }] }}
+        dispatches={[at("panel-2-primary", "sonnet", "2026-01-03T00:00:00Z", "panel-reviewer"), at("panel-1-primary-rerun", "sonnet", "2026-01-02T00:00:00Z", "panel-rerun"), at("panel-1-primary", "opus", "2026-01-01T00:00:00Z", "panel-reviewer")]}
+      />,
+    );
+    expect(texts()).toEqual(["Review: primaryopus · low (main) / sonnet · low (rerun)r"]);
+  });
+
+  it("a repo-suffixed re-run key still joins its group", () => {
+    render(
+      <DecisionsPanel
+        decision={{ panel: [{ slots: ["primary"], reason: "r" }] }}
+        dispatches={[at("panel-1-primary-gymie", "opus", "2026-01-01T00:00:00Z", "panel-reviewer"), at("panel-1-primary-gymie-rerun", "sonnet", "2026-01-02T00:00:00Z", "panel-rerun")]}
+      />,
+    );
+    expect(texts()).toEqual(["Review: primaryopus · low (main) / sonnet · low (rerun)r"]);
+  });
+
+  it("the visual check dispatched twice shows the first as main", () => {
+    render(<DecisionsPanel decision={{ visual: { verify: "required", reason: "UI" } }} dispatches={[at("visual-verify", "sonnet", "2026-01-02T00:00:00Z", "visual-verifier"), at("visual-verify", "opus", "2026-01-01T00:00:00Z", "visual-verifier")]} />);
+    expect(texts()).toEqual(["Visual check: requiredopus · low (main) / sonnet · low (rerun)UI"]);
+  });
+
+  it("a point dispatched once shows the bare pair", () => {
+    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} dispatches={[at("task-1-implementer", "opus", "2026-01-01T00:00:00Z")]} />);
+    expect(texts()).toEqual(["Task 1opus · low"]);
   });
 });

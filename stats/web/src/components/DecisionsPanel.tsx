@@ -32,40 +32,49 @@ type Line = { role: string; model: string; reason?: string; prose?: boolean; why
 
 const pairOf = (d: RecordDispatch) => (d.effort && d.effort !== "default" ? `${d.model} · ${d.effort}` : d.model);
 
-/** The pair of the latest dispatch whose key `want` accepts, "not run yet" when none ran. */
-function decided(dispatches: RecordDispatch[], want: (key: string) => boolean): string {
-  const d = dispatches.filter((x) => x.key && want(x.key)).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-  return d ? pairOf(d) : "not run yet";
+const byStart = (a: RecordDispatch, b: RecordDispatch) => Date.parse(a.startedAt) - Date.parse(b.startedAt);
+
+/** The row text for points' dispatches, one list per point: each point's ORIGINAL (earliest) dispatch is its main pair and never
+ * replaced by a later fix, re-run, redo or later-round dispatch; the latest later one is its rerun pair. With no re-run the bare
+ * pair(s), else "<main> (main) / <rerun> (rerun)"; "not run yet" when none ran. */
+function pairsOf(points: RecordDispatch[][]): string {
+  const ran = points.filter((p) => p.length).map((p) => [...p].sort(byStart));
+  if (!ran.length) return "not run yet";
+  const mains = [...new Set(ran.map((p) => pairOf(p[0])))];
+  const reruns = [...new Set(ran.filter((p) => p.length > 1).map((p) => pairOf(p[p.length - 1])))];
+  if (!reruns.length) return mains.join(" / ");
+  return [...mains.map((m) => `${m} (main)`), ...reruns.map((r) => `${r} (rerun)`)].join(" / ");
 }
 
-/** The pairs of the dispatches that covered any of a review's slots, one per slot group the run dispatched (the run may regroup the slots the plan listed), "not run yet" when none ran. */
+/** The pairs of the dispatches whose key `want` accepts (one point): the earliest as main, the latest later one as rerun. */
+function decided(dispatches: RecordDispatch[], want: (key: string) => boolean): string {
+  return pairsOf([dispatches.filter((x) => x.key && want(x.key))]);
+}
+
+/** The pairs of the dispatches that covered any of a review's slots, one point per slot group the run dispatched (the run may regroup the slots the plan listed; a repo suffix keeps its own group). A group's `panel-<round>-<slots>` dispatch is its main; its `-rerun` keys and later-round panels of the same slots are the rerun. "not run yet" when none ran. */
 function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
   const covers = slots.map((s) => new RegExp(`^panel-\\d+-(?:[^+]+\\+)*${escapeRe(s)}(?:\\+|-[a-z0-9-]+$|$)`));
-  const latest = new Map<string, RecordDispatch>();
+  const groups = new Map<string, RecordDispatch[]>();
   for (const d of dispatches) {
     if (!d.key || !covers.some((re) => re.test(d.key!))) continue;
-    const group = d.key.replace(/^panel-\d+-/, "");
-    const have = latest.get(group);
-    if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(group, d);
+    const group = d.key.replace(/^panel-\d+-/, "").replace(/-rerun(?=-|$)/, "");
+    groups.set(group, [...(groups.get(group) ?? []), d]);
   }
-  return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
+  return pairsOf([...groups.values()]);
 }
 
-/** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the latest implementer dispatch's pair (key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role), else "not run yet", with the task's title beneath. */
+/** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the task's first implementer dispatch's pair (key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role) as main, a later one as rerun, else "not run yet", with the task's title beneath. */
 function implemented(dispatches: RecordDispatch[], planned: { id: string }[], titles: Map<string, string>): Line[] {
-  const latest = new Map<number, RecordDispatch>();
+  const all = new Map<number, RecordDispatch[]>();
   for (const d of dispatches) {
     const m = d.key ? (/^task-(\d+)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^task-(\d+)$/.exec(d.key) : null)) : null;
     if (!m) continue;
-    const id = Number(m[1]);
-    const have = latest.get(id);
-    if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(id, d);
+    all.set(Number(m[1]), [...(all.get(Number(m[1])) ?? []), d]);
   }
-  const ids = [...new Set([...planned.map((t) => Number(t.id)).filter(Number.isFinite), ...latest.keys()])].sort((a, b) => a - b);
+  const ids = [...new Set([...planned.map((t) => Number(t.id)).filter(Number.isFinite), ...all.keys()])].sort((a, b) => a - b);
   return ids.map((id) => {
-    const d = latest.get(id);
     const title = titles.get(String(id));
-    return { role: `Task ${id}`, model: d ? pairOf(d) : "not run yet", reason: title, prose: !!title };
+    return { role: `Task ${id}`, model: pairsOf([all.get(id) ?? []]), reason: title, prose: !!title };
   });
 }
 
@@ -108,8 +117,8 @@ function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, st
   ];
 }
 
-/** Each model of a line's "model · effort / model · effort" as `versionOf` names it; "not run yet" matches nothing. */
-const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ |$)/g, (_, sep, model) => sep + versionOf(model));
+/** Each model of a line's "model · effort (main) / model · effort (rerun)" as `versionOf` names it; "not run yet" matches nothing. */
+const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ | \(|$)/g, (_, sep, model) => sep + versionOf(model));
 
 export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m, titles = new Map() }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string; titles?: Map<string, string> }) {
   return (
