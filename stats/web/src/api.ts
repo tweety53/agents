@@ -847,6 +847,8 @@ export interface RecordDispatch {
   notes?: string;
   startedAt: string;
   endedAt?: string;
+  /** The pair judge's `<source>: <reason> (judge <s>s, $<n>)` the dispatch began with; absent where no judge picked. */
+  pairPick?: string;
   /** The harvester's figures: the exact model, and an inline row's real effort (its own column records "default"). */
   metrics?: { modelVersion?: string; effort?: string; cost_usd?: number };
 }

@@ -1394,7 +1394,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
 
               {!interactive && (
                 <>
-                  {decision && <DecisionsPanel decision={decision} dispatches={dispatches} versionOf={versionOf} />}
+                  {decision && <DecisionsPanel decision={decision} dispatches={dispatches} versionOf={versionOf} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />}
                   {timelinePanel}
                   {stageRunsPanel}
                 </>

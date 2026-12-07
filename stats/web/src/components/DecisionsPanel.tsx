@@ -22,11 +22,13 @@ export interface Decision {
   visual?: { verify?: string; reason?: string };
   extra_dispatch?: Pick;
   extra_dispatch_mutation?: Pick;
+  /** A plan-check decision lists every planned task. */
+  tasks?: { id: string }[];
   /** An array of Override; legacy rows hold an object, which this panel ignores. */
   overrides?: unknown;
 }
 
-type Line = { role: string; model: string; reason?: string; prose?: boolean };
+type Line = { role: string; model: string; reason?: string; prose?: boolean; why?: string };
 
 const pairOf = (d: RecordDispatch) => (d.effort && d.effort !== "default" ? `${d.model} · ${d.effort}` : d.model);
 
@@ -49,8 +51,11 @@ function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
   return latest.size ? [...new Set([...latest.values()].map(pairOf))].join(" / ") : "not run yet";
 }
 
-/** One line per task the run dispatched an implementer for -- key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role -- in task order, with the latest such dispatch's pair. */
-function implemented(dispatches: RecordDispatch[]): Line[] {
+/** A pair-judge pick's reason alone: its "judge: "/"fallback: " label and trailing "(judge 6.9s, $0.0328)" spend dropped. */
+const judged = (pick: string) => pick.replace(/^(?:judge|fallback): /, "").replace(/ \(judge [^)]*\)$/, "");
+
+/** One line per planned task -- the decision's own, plus any task the run dispatched an implementer for that it does not list -- in task order: the latest implementer dispatch's pair (key `task-<id>-implementer`, or a bare `task-<id>` under the implementer role), else "not run yet", with the task's title beneath. */
+function implemented(dispatches: RecordDispatch[], planned: { id: string }[], titles: Map<string, string>): Line[] {
   const latest = new Map<number, RecordDispatch>();
   for (const d of dispatches) {
     const m = d.key ? (/^task-(\d+)-implementer$/.exec(d.key) ?? (d.role === "implementer" ? /^task-(\d+)$/.exec(d.key) : null)) : null;
@@ -59,7 +64,12 @@ function implemented(dispatches: RecordDispatch[]): Line[] {
     const have = latest.get(id);
     if (!have || Date.parse(d.startedAt) > Date.parse(have.startedAt)) latest.set(id, d);
   }
-  return [...latest].sort(([a], [b]) => a - b).map(([id, d]) => ({ role: `Task ${id}`, model: pairOf(d) }));
+  const ids = [...new Set([...planned.map((t) => Number(t.id)).filter(Number.isFinite), ...latest.keys()])].sort((a, b) => a - b);
+  return ids.map((id) => {
+    const d = latest.get(id);
+    const title = titles.get(String(id));
+    return { role: `Task ${id}`, model: d ? pairOf(d) : "not run yet", reason: title, prose: !!title, why: d?.pairPick ? judged(d.pairPick) : undefined };
+  });
 }
 
 /** A decided "<model>/<agent definition>" pair as "model · effort": the effort after an `@`
@@ -78,7 +88,7 @@ const pick = (role: string, p: Pick | undefined, run?: string): Line[] =>
 
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function lines(d: Decision, dispatches: RecordDispatch[]): Line[] {
+function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, string>): Line[] {
   const review = (p: Pick | undefined): Line[] => {
     // A multi-repository change dispatches each slot per repo: `panel-<round>-<slots>-<repo>`.
     return pick(`Review: ${p?.slots?.join(", ") ?? ""}`, p, reviewed(dispatches, p?.slots ?? []));
@@ -87,7 +97,7 @@ function lines(d: Decision, dispatches: RecordDispatch[]): Line[] {
   const overrides = (Array.isArray(d.overrides) ? (d.overrides as Override[]) : []).flatMap((o) => {
     return (Array.isArray(o.pairs) ? o.pairs : []).map((role) => ({ role: role[0].toUpperCase() + role.slice(1), model: named(o.to ?? ""), reason: o.instruction }));
   });
-  const tasks = implemented(dispatches);
+  const tasks = implemented(dispatches, d.tasks ?? [], titles);
   const implementers = tasks.length ? tasks : pick("Implementer", d.implementer);
   return [
     ...overrides,
@@ -104,7 +114,7 @@ function lines(d: Decision, dispatches: RecordDispatch[]): Line[] {
 /** Each model of a line's "model · effort / model · effort" as `versionOf` names it; "not run yet" matches nothing. */
 const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ |$)/g, (_, sep, model) => sep + versionOf(model));
 
-export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string }) {
+export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m, titles = new Map() }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string; titles?: Map<string, string> }) {
   return (
     <section className="lb-panel" aria-label="Decisions">
       <div className="lb-panel-h">
@@ -112,7 +122,7 @@ export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m
         {decision.class && <span className="lb-panel-note">{[decision.class, decision.execution].filter(Boolean).join(" · ")}</span>}
       </div>
       <div className="lb-panel-b lb-decisions">
-        {lines(decision, dispatches).map((l, i) => (
+        {lines(decision, dispatches, titles).map((l, i) => (
           <div key={i} className={l.prose ? "lb-decision lb-decision-prose" : "lb-decision"} data-testid="decision-row" title={l.prose ? undefined : l.reason}>
             <span className="lb-decision-head">
               <span className="lb-n">{l.role}</span>
@@ -121,6 +131,7 @@ export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m
               </span>
             </span>
             {l.prose && <span className="lb-decision-why">{l.reason}</span>}
+            {l.why && <span className="lb-decision-why">{l.why}</span>}
           </div>
         ))}
       </div>
