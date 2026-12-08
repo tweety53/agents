@@ -67,6 +67,7 @@ var rbbMasters = sync.OnceValues(func() (rbbFixture, error) {
 		{"-C", seed, "remote", "add", "origin", f.remote},
 		{"-C", seed, "push", "-q", "origin", "main"},
 		{"-C", seed, "push", "-q", "origin", "main:feature/offline-mode"},
+		{"-C", seed, "push", "-q", "origin", "main:feature/other"},
 		{"-C", f.noOrigin, "add", "file.txt"},
 		{"-C", f.noOrigin, "commit", "-qm", "base"},
 	}

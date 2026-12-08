@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,20 +50,34 @@ import (
 // fetched from the declared remote once (`git fetch <remote>
 // refs/tags/<tag>:refs/tags/<tag>`). The tree is exported with `git archive`
 // into a temp directory, so the clone, its work tree and any server on it
-// are never touched. The frame is found by its id alone: exactly one
-// `id="<id>" data-frame` across the tree's top-level `*.html` pages
-// (`_gen/` and other sub-directories hold generator sources that repeat
-// ids). A review page (`<name> Changes.dc.html`) redraws canonical frames: an
-// id found in exactly one other page renders from that page, never refused. The renderer runs `node` with the program below on the `regression
-// checkout`'s own `@playwright/test`: one page at DPR 2, requests to http://design.local/ fulfilled
-// from the exported tree (no server process), the frame scrolled into view,
+// are never touched. The frame is found by its id alone, two ways:
+//   - a tree with `flows/frame-map.json` and `index.html` keeps flow frames
+//     as data: an id whose `frames[<id>].flow` names a `flows/<slug>.json`
+//     that draws it renders through
+//     the viewer, `index.html?flow=<slug>#<id>`, its panes the frame's
+//     `[data-mig-pane="0"]` (light) and `"1"` (dark);
+//   - any other id (the map lacks it, its slug is invalid, its flow file
+//     does not draw it, or the tree has no viewer), and every id in a tree
+//     without the map, is
+//     exactly one `id="<id>" data-frame` across the tree's top-level
+//     `*.html` pages (the Design System pages stay `.dc.html`; `_gen/` and
+//     other sub-directories hold generator sources that repeat ids). A
+//     review page (`<name> Changes.dc.html`) redraws canonical frames: an
+//     id found in exactly one other page renders from that page, never
+//     refused.
+// The renderer runs `node` with the program below on the `regression
+// checkout`'s own `@playwright/test`: one page at DPR 2, requests to
+// http://design.local/ fulfilled by URL path, query and hash ignored, from
+// the exported tree (no server process), the frame scrolled into view,
 // reported as intersecting — no other [data-frame] ever is, so the page's
 // lazy-fill queue holds this frame's panes alone, whatever was scrolled
 // past — and its lazy panes filled — the data-mig-filled flag set and every
 // [data-mig-pane] holding an element, since the page sets the flag when it
-// queues the panes and fills them later (KAN-1087). Each of the frame's phones — outermost
-// elements 390 css px wide with 28 px corners, in document order — is
-// screenshotted at an integer-aligned 390×844 box with animations disabled:
+// queues the panes and fills them later (KAN-1087). Each of the frame's
+// phones — outermost elements 390 css px wide with 28 px corners, in
+// document order — is screenshotted at an integer-aligned 390×844 box with
+// animations disabled, which runs every finite animation (a sheet sliding
+// in) to its end, so the shot is the settled state:
 // the first as `<id>.png`, the second as `dk-<id>.png`; a one-phone
 // (light-only) frame gets no `dk-`. A render that comes out blank is
 // deleted and reported as a finding, never left as the frame.
@@ -77,7 +92,7 @@ import (
 // renders blank; 2 cannot
 // answer: a usage error, an unreadable <file>, no `design repo`, `mockups`
 // or `regression checkout` row, the clone missing, a tag unfetchable or
-// unexportable, a tag naming a committed sub-directory, `node` or
+// unexportable, a tag's `flows/frame-map.json` unreadable, a tag naming a committed sub-directory, `node` or
 // `@playwright/test` unresolvable, or the renderer failing.
 //
 // Nothing read from the files is run through a shell: the tag and id pass
@@ -88,6 +103,7 @@ func init() { core.Registry["render-frames"] = renderFrames }
 var (
 	rfSidecarFrame = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_-]+)$`)
 	rfDark         = "dk-"
+	rfSlug         = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
 // rfRef is one `<tag>/<frame id>` reference.
@@ -245,13 +261,61 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 		}
 	}
 
-	type job struct{ File, ID string }
+	// The new layout keeps frames as data: flows/frame-map.json maps an id
+	// to its flow, rendered by index.html?flow=<slug>.
+	var frameMap struct {
+		Frames map[string]struct{ Flow string } `json:"frames"`
+	}
+	if b, err := os.ReadFile(filepath.Join(tree, "flows", "frame-map.json")); err == nil {
+		if err := json.Unmarshal(b, &frameMap); err != nil {
+			return refuse("frame-map-unreadable", "cannot parse flows/frame-map.json at tag `%s`: %v", tag, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return refuse("cannot-read-at-tag", "cannot read flows/frame-map.json at tag `%s`: %v", tag, err)
+	}
+
+	// inFlow reports whether flows/<slug>.json at the tag draws frame id; a
+	// flow file that is missing or unparseable draws nothing.
+	flows := map[string]map[string]bool{}
+	inFlow := func(slug, id string) bool {
+		if ids, ok := flows[slug]; ok {
+			return ids[id]
+		}
+		var flow struct {
+			Sections []struct {
+				Frames []struct{ ID string } `json:"frames"`
+			} `json:"sections"`
+		}
+		ids := map[string]bool{}
+		if b, err := os.ReadFile(filepath.Join(tree, "flows", slug+".json")); err == nil && json.Unmarshal(b, &flow) == nil {
+			for _, sec := range flow.Sections {
+				for _, f := range sec.Frames {
+					ids[f.ID] = true
+				}
+			}
+		}
+		flows[slug] = ids
+		return ids[id]
+	}
+	viewer := core.IsFile(filepath.Join(tree, "index.html"))
+
+	// job.Page is the page's URL path under http://design.local/; Viewer
+	// marks a frame the viewer mounts from flow data.
+	type job struct {
+		Page, ID string
+		Viewer   bool
+	}
 	var jobs []job
 	var findings []string
 	queued := map[string]bool{}
 	for _, id := range pending {
 		frame := strings.TrimPrefix(id, rfDark)
 		if queued[frame] {
+			continue
+		}
+		if slug := frameMap.Frames[frame].Flow; viewer && rfSlug.MatchString(slug) && inFlow(slug, frame) {
+			queued[frame] = true
+			jobs = append(jobs, job{"index.html?flow=" + url.QueryEscape(slug), frame, true})
 			continue
 		}
 		var in, canon []string
@@ -278,7 +342,7 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 			continue
 		}
 		queued[frame] = true
-		jobs = append(jobs, job{in[0], frame})
+		jobs = append(jobs, job{url.PathEscape(in[0]), frame, false})
 	}
 	if len(jobs) == 0 {
 		return 0, findings, 0
@@ -390,7 +454,7 @@ func rfExport(env core.Env, clone, ref, dir string) error {
 }
 
 // rfProgram is the renderer: argv is the regression checkout, the exported
-// tree, the output directory and the jobs as JSON ([{File, ID}]). It prints
+// tree, the output directory and the jobs as JSON ([{Page, ID, Viewer}]). It prints
 // `PHONES <id> <n>` per job, exits 3 when @playwright/test does not resolve.
 const rfProgram = `
 const [checkout, tree, out, spec] = process.argv.slice(1);
@@ -430,20 +494,21 @@ const jobs = JSON.parse(spec);
       };
     });
     let loaded = '';
-    for (const { File, ID } of jobs) {
-      if (loaded !== File) {
-        await page.goto('http://design.local/' + encodeURIComponent(File), { waitUntil: 'load', timeout: 60000 });
-        loaded = File;
+    for (const { Page, ID, Viewer } of jobs) {
+      if (loaded !== Page) {
+        await page.goto('http://design.local/' + Page + (Viewer ? '#' + encodeURIComponent(ID) : ''), { waitUntil: 'load', timeout: 60000 });
+        loaded = Page;
       }
       const frame = page.locator('[id="' + ID + '"][data-frame]');
       await frame.scrollIntoViewIfNeeded();
-      await frame.evaluate(f => new Promise(res => {
+      await frame.evaluate((f, viewer) => new Promise(res => {
         window.__renderWant(f.id);
         const t0 = Date.now();
-        const filled = () => f.dataset.migFilled && [...f.querySelectorAll('[data-mig-pane]')].every(p => p.firstElementChild);
-        const chk = () => (f.dataset.mig === undefined || filled() || Date.now() - t0 > 8000) ? res() : setTimeout(chk, 100);
+        const filled = () => (viewer || f.dataset.migFilled) && [...f.querySelectorAll('[data-mig-pane]')].every(p => p.firstElementChild);
+        const lazy = viewer || f.dataset.mig !== undefined;
+        const chk = () => (!lazy || filled() || Date.now() - t0 > 8000) ? res() : setTimeout(chk, 100);
         chk();
-      }));
+      }), Viewer);
       await page.evaluate(() => document.fonts.ready);
       const n = await frame.evaluate(f => {
         const all = [...f.querySelectorAll('div')].filter(d =>

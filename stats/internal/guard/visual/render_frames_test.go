@@ -2,6 +2,7 @@ package visual
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/draw"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
@@ -153,6 +155,18 @@ func TestRenderFramesCannotAnswer(t *testing.T) {
 		f := rfCite(t, root, "docs/design/mockups/t9/F1.png")
 		if out, rc := rfRun(t, env, root, f); rc != 2 || !strings.Contains(out, "cannot be fetched") {
 			t.Errorf("rc=%d out=%q, want 2", rc, out)
+		}
+	})
+	t.Run("frame map unreadable", func(t *testing.T) {
+		t.Parallel()
+		design, root := rfFixture(t, "/nowhere")
+		guardtest.WriteFile(t, filepath.Join(design, "flows", "frame-map.json"), "{")
+		guardtest.GitRun(t, design, "add", "-A")
+		guardtest.GitRun(t, design, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "bad map")
+		guardtest.GitRun(t, design, "tag", "t6")
+		f := rfCite(t, root, "docs/design/mockups/t6/F1.png")
+		if out, rc := rfRun(t, env, root, f); rc != 2 || !strings.Contains(out, "cannot parse flows/frame-map.json") {
+			t.Errorf("rc=%d out=%q, want 2 naming the frame map", rc, out)
 		}
 	})
 	t.Run("node absent", func(t *testing.T) {
@@ -324,6 +338,114 @@ func TestRenderFramesSkipsTheLazyQueue(t *testing.T) {
 	out, rc := rfRun(t, vvEnv("/"), root, f)
 	if rc != 0 || out != "FRAMES-RENDERED: 1 rendered, 0 already present\n" {
 		t.Fatalf("rc=%d out=%q, want 0 with one rendered", rc, out)
+	}
+}
+
+// rfViewer is a tiny new-layout viewer (gymie-design's index.html): it reads
+// ?flow=<slug>, loads flows/<slug>.json and styles.css, builds each frame's
+// light and dark pane slots, and mounts a frame's panes when it is the URL
+// hash or scrolls near the viewport. Mounting starts the paused sheet
+// animation, so an early screenshot catches the sheet half open.
+const rfViewer = `<!doctype html><html><head><link rel="stylesheet" href="styles.css"></head><body style="margin:0;background:#888"><div id="app"></div>
+<script>
+(async () => {
+  const slug = new URLSearchParams(location.search).get('flow');
+  const flow = await (await fetch('flows/' + slug + '.json')).json();
+  const app = document.getElementById('app');
+  const mount = f => {
+    if (f.dataset.mounted) return;
+    f.dataset.mounted = '1';
+    f.querySelectorAll('[data-mig-pane]').forEach(s => { s.innerHTML = f._panes[Number(s.dataset.migPane)] || f._panes[0]; });
+    f.querySelectorAll('[data-anim]').forEach(n => { n.style.animationPlayState = 'running'; });
+  };
+  const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && mount(e.target)), { rootMargin: '1200px 0px' });
+  for (const sec of flow.sections) for (const fr of sec.frames) {
+    const el = document.createElement('section');
+    el.id = fr.id;
+    el.setAttribute('data-frame', '');
+    el.style.cssText = 'display:flex;gap:40px;padding:20px;width:820px;margin-bottom:400px';
+    el.innerHTML = '<div data-mig-pane="0"></div><div data-mig-pane="1"></div>';
+    el._panes = fr.panes;
+    app.appendChild(el);
+    io.observe(el);
+  }
+  const t = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (t) mount(t);
+})();
+</script></body></html>
+`
+
+// rfSheetPane is a phone whose blue sheet slides up from below over 4s once
+// mounted: fully open, the phone's bottom is blue.
+func rfSheetPane(bg string) string {
+	return `<div style="width:390px;height:844px;border-radius:28px;background:` + bg + `;position:relative;overflow:hidden"><div style="height:150px"></div><div data-anim style="position:absolute;left:0;right:0;bottom:0;height:500px;background:#4080c0;animation:rfSheet 4s linear both paused"></div></div>`
+}
+
+// rfNewLayout commits gymie-design's new layout to design and tags it t5:
+// index.html, styles.css, flows/frame-map.json naming N1 and N2 in flow
+// `main` and L1 in an invalid slug, and flows/main.json holding N1 alone
+// (map/flow drift for N2). The tree keeps Page.dc.html, so F1 (not in the
+// map) and L1 (invalid slug) are found in that page.
+func rfNewLayout(t *testing.T, design string) {
+	t.Helper()
+	guardtest.WriteFile(t, filepath.Join(design, "index.html"), rfViewer)
+	guardtest.WriteFile(t, filepath.Join(design, "styles.css"), "@keyframes rfSheet { from { transform: translateY(100%) } to { transform: none } }\n")
+	guardtest.WriteFile(t, filepath.Join(design, "flows", "frame-map.json"), `{"frames":{"N1":{"flow":"main","title":"n1"},"N2":{"flow":"main","title":"n2"},"L1":{"flow":"../x","title":"l1"}}}`)
+	flow, _ := json.Marshal(map[string]any{"slug": "main", "sections": []any{map[string]any{"id": "s", "frames": []any{
+		map[string]any{"id": "N1", "title": "n1", "panes": []string{rfSheetPane("#ffffff"), rfSheetPane("#000000")}},
+	}}}})
+	guardtest.WriteFile(t, filepath.Join(design, "flows", "main.json"), string(flow))
+	guardtest.GitRun(t, design, "add", "-A")
+	guardtest.GitRun(t, design, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "flows")
+	guardtest.GitRun(t, design, "tag", "t5")
+}
+
+// TestRenderFramesNewLayout: in a tree with flows/frame-map.json, a mapped
+// frame renders through index.html?flow=<slug> with its sheet settled open
+// in both panes; an id missing from the map, or mapped to an invalid slug,
+// still renders from its page; an id found nowhere, or mapped to a flow file
+// that does not draw it and in no page, is a finding, never a stall.
+func TestRenderFramesNewLayout(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	design, root := rfFixture(t, rfPlaywright(t))
+	rfNewLayout(t, design)
+	f := rfCite(t, root, "docs/design/mockups/t5/N1.png docs/design/mockups/t5/dk-N1.png docs/design/mockups/t5/F1.png docs/design/mockups/t5/L1.png docs/design/mockups/t5/NOPE.png docs/design/mockups/t5/N2.png")
+	start := time.Now()
+	out, rc := rfRun(t, vvEnv("/"), root, f)
+	if rc != 1 || out != "RENDER-FINDING: t5/NOPE — no frame `NOPE` at the tag\nRENDER-FINDING: t5/N2 — no frame `N2` at the tag\nFRAMES-MISSING: 2 reference(s) not rendered\n" {
+		t.Fatalf("rc=%d out=%q, want 1 naming t5/NOPE and t5/N2", rc, out)
+	}
+	if d := time.Since(start); d > 25*time.Second {
+		t.Errorf("render took %v: an unresolvable frame stalled the renderer", d)
+	}
+	dir := filepath.Join(root, "docs/design/mockups/t5")
+	for name, wantLight := range map[string]bool{"N1.png": true, "dk-N1.png": false, "F1.png": true, "L1.png": true} {
+		fh, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(fh)
+		fh.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if b := img.Bounds(); b.Dx() != 780 || b.Dy() != 1688 {
+			t.Errorf("%s is %dx%d, want 780x1688", name, b.Dx(), b.Dy())
+		}
+		if r, _, _, _ := img.At(390, 100).RGBA(); (r > 0x8000) != wantLight {
+			t.Errorf("%s top red=%#x, want light=%v", name, r, wantLight)
+		}
+		if name == "N1.png" || name == "dk-N1.png" {
+			// The sheet's top edge settles at css y 344 (px 688): just below
+			// it is blue, just above it the phone.
+			if r, g, b, _ := img.At(390, 700).RGBA(); r>>8 != 0x40 || g>>8 != 0x80 || b>>8 != 0xc0 {
+				t.Errorf("%s below the sheet edge is %02x%02x%02x, want the sheet open (4080c0)", name, r>>8, g>>8, b>>8)
+			}
+			if r, _, _, _ := img.At(390, 670).RGBA(); (r > 0x8000) != wantLight {
+				t.Errorf("%s above the sheet edge red=%#x, want the phone (light=%v): the sheet overshoots", name, r, wantLight)
+			}
+		}
 	}
 }
 
