@@ -18,18 +18,18 @@ Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 
 ## 2. Plan
 
-1. **Enter Plan Mode** (`EnterPlanMode` on Claude Code; in harnesses without Plan Mode, explore read-only in this warm session) for exploration and drafting.
+1. **Plan read-only**: explore the codebase with `explorer` subagents, draft the plan, write no files until the operator confirms, except the prompt file each dispatch's `pair-judge` reads (`<abs-worktree>/.flow/sdd/pair-judge/<key>.md`).
    - Use the **Glossary**'s (`core.md`) terms in `plan.md`/`tasks.md`; a term added or redefined gets a task that updates the glossary.
-   - Fan out read-only `explorer` subagents (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<n>`, `subagent_type: Explore`) when codebase exploration helps.
+   - Dispatch `explorer` subagents (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<n>`, `subagent_type: Explore`) for every codebase question.
    - **Design tree:** map the open decisions, each branching into those that hang off it. Look up facts (`explorer` dispatch for codebase facts); ask only for those no tool may reach (e.g. production state).
    - **Rounds:** ask every open decision whose prerequisites are settled (no cap per round), each with a recommended answer so "yes" accepts it; dependent ones wait for a later round.
      - Every planning question is plain text, never **AskUserQuestion**: put the whole round in one message and end the turn.
      - **Format:** questions first, numbered across the round. Each starts `❓ <n>.` then the question body in plain text: no separate title, no word limit, as many short paragraphs as needed to understand, without prior context, what is decided and why. The lettered options `a.`, `b.` … are part of the body, one per line, the recommended one first and marked `✅` (no other option carries an emoji); at most one `💡 Why:` line. Close with `👉 Reply "yes" for all recommended, or e.g. "2b, 7b".` "yes" accepts every `✅` option. Status lines (`✅ 🔄 🔍 ⏳ ⛔`) go after the questions.
    - Plans over ~15 tasks or 25 frames ask how to split (after the confirmation, file deferred slices as linked Stories `Split from <KEY>`).
    - After approval, record each answer in `plan.md`'s key decisions below `## Summary`, which is capped at 40 lines.
-   - **Done** when no decision is open and nothing is assumed; act only after the operator confirms the shared understanding.
-   - That confirmation, given on a summary of the decisions, approves the plan: exit Plan Mode (`ExitPlanMode` on Claude Code). Write no `<changeRoot>` files before it.
-2. After Plan Mode, write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
+   - **Done** when no decision in the design tree is open and nothing is assumed; act only after the operator confirms the shared understanding.
+   - That confirmation, given on a summary of the decisions, approves the plan. Write no `<changeRoot>` files before it.
+2. After the confirmation, write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
    - **`plan.md`:** concise Markdown, with a `## Summary` section at its top, written last, once the rest of `plan.md` and `tasks.md` are done (at most 40 lines, no `## ` heading inside: the task as asked, goal, approach, key decisions, risk areas — security, data, concurrency, UI); with `tasks.md` it is all the judges see (`plan-check`, `pair-judge`), so keep it current. Below it: verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
    - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
    - **UI & mockups:** non-empty `## Undrawn` blocks ending planning. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
