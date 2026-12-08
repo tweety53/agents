@@ -64,6 +64,10 @@ import (
 //     one inherits the session's. A missing `model` matches no pair. The deny names the role, what
 //     was passed and every allowed subagent_type/model/effort; an operator's other pair is added to
 //     the role's allowed pairs first, there is no override. An unreadable store or policy passes.
+//     An allowed pair is also the pair `flow-guard pair-judge` picked: the dispatch's key must have
+//     the `.superpowers/sdd/pair-judge/<key>.pick` that command saved, naming this model and effort
+//     (pair-pick-missing, pair-pick-mismatch); a `self-review-` key, whose skill picks and records
+//     its own pair, and an unreadable worktree pass.
 //
 // SubagentStop: the stopping agent's row is ended `completed` with `flow record dispatch end`,
 // under its request (as begin reads it) and the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
@@ -444,7 +448,7 @@ func dtPairDeny(env core.Env, payload, in map[string]any) string {
 				continue // another harness's pair
 			}
 			if model != "" && strings.EqualFold(pm, model) && pt == typ && (effort == pe || (fixed && effort == "")) {
-				return ""
+				return dtPickDeny(env, payload, in, run, role, typ, model, effort)
 			}
 			if fixed {
 				pe = "(none, or " + pe + ")"
@@ -472,6 +476,39 @@ func dtPairDeny(env core.Env, payload, in map[string]any) string {
 		strings.Join(lines, "\n") + "\n\n" +
 		"`model` is required; an Explore or `@<effort>` type takes `effort` explicitly, else it inherits the session's. " +
 		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
+}
+
+// dtPickDeny is the deny reason for an allowed pair that is not the one flow-guard pair-judge picked
+// for the dispatch's key, "" when it is (see the header's step 5).
+func dtPickDeny(env core.Env, payload, in map[string]any, run dtRun, role, typ, model, effort string) string {
+	prompt := strOf(in["prompt"])
+	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
+	if strings.HasPrefix(key, "self-review-") {
+		return ""
+	}
+	main, _ := dtChangeMain(env, strOf(payload["cwd"]), run.project, prompt)
+	if main == "" {
+		return ""
+	}
+	if effort == "" {
+		if m := dtFlowEffort.FindStringSubmatch(typ); m != nil {
+			effort = m[1]
+		}
+	}
+	path := core.SDDReadPath(filepath.Join(main+"-worktrees", run.change), "pair-judge", key+".pick")
+	how := "write the prompt to " + strings.TrimSuffix(path, ".pick") + ".md, run `flow-guard pair-judge " + role + " " +
+		strings.TrimSuffix(path, ".pick") + ".md`, carry a column-0 `Key: " + key + "` line in the prompt, and dispatch on the pair it prints"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "Dispatch blocked (pair-pick-missing): this dispatch is role " + role + " and key " + key + ", and flow-guard pair-judge has not picked its pair.\n\n" +
+			"Every dispatch runs on the pair pair-judge picks, never one chosen by hand: " + how + "."
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	if f := strings.Fields(line); len(f) >= 2 && strings.EqualFold(f[0], model) && f[1] == effort {
+		return ""
+	}
+	return "Dispatch blocked (pair-pick-mismatch): this dispatch is role " + role + " and key " + key + " on model " + model + ", effort " + effort +
+		", but flow-guard pair-judge picked `" + line + "`.\n\nRe-send it on the picked pair, or re-run the pick: " + how + "."
 }
 
 // dtKey is a dispatch's row key: the prompt's column-0 `Key:` line, else the description's

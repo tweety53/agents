@@ -627,6 +627,66 @@ func pairStore(t *testing.T, main, state string, policyStatus int) map[string]st
 	return map[string]string{"FLOW_ADDR": srv.URL, "PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 }
 
+// pickKey is the key a dispatch of prompt carries: its `Key:` line, else the tool_use_id's.
+func pickKey(prompt string) string {
+	if m := core.KeyLine.FindStringSubmatch(prompt); m != nil {
+		return m[1]
+	}
+	return "agent-tu1"
+}
+
+// writePick saves the pick flow-guard pair-judge would for key: model and the effort its type or
+// the dispatch names.
+func writePick(t *testing.T, main, key, model, effort, typ string) {
+	t.Helper()
+	if effort == "" {
+		effort = strings.TrimPrefix(typ, "flow-")
+	}
+	path := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", key+".pick")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(model+" "+effort+" judge fits\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An allowed pair is dispatched only when it is the one flow-guard pair-judge picked for the key:
+// no pick file and another pair's pick are denied; a self-review key passes without one.
+func TestDispatchTrackerRequiresThePairJudgesPick(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	for _, c := range []struct {
+		name, key, pick, deny string // pick is the pick file's line, "" for none
+	}{
+		{"no pick", "task-1", "", "pair-pick-missing"},
+		{"another pair's pick", "task-1", "sonnet low judge x", "pair-pick-mismatch"},
+		{"a pick of another effort", "task-1", "opus medium judge x", "pair-pick-mismatch"},
+		{"the picked pair", "task-1", "opus low judge x", ""},
+		{"a self-review key needs none", "self-review-pass", "", ""},
+	} {
+		vars := pairStore(t, main, "IMPLEMENTING", 200)
+		if c.pick != "" {
+			path := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", c.key+".pick")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(c.pick+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": "Key: " + c.key + "\nRole: implementer\n" + pointer}
+		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1", "tool_input": in})
+		out, rc := runHook(t, "dispatch-tracker", p, vars)
+		if rc != 0 {
+			t.Errorf("%s: rc %d", c.name, rc)
+		}
+		if c.deny == "" && out != "" || c.deny != "" && !strings.Contains(out, c.deny) {
+			t.Errorf("%s: out %q, want %q", c.name, out, c.deny)
+		}
+	}
+}
+
 // In a flow session whose change is not FINISHED, a dispatch whose subagent_type + model + effort
 // is none of its role's allowed pairs (base or opt-in, Claude Code shapes) is denied with the role,
 // what was passed and every allowed triple. Forks, roles the policy does not hold, other sessions,
@@ -667,6 +727,7 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 		{"Role id the policy lacks", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: visual-verify-1\nRole: visual-verifier", nil},
 	} {
 		vars := pairStore(t, main, c.state, c.policy)
+		writePick(t, main, pickKey(c.prompt), c.model, c.effort, c.typ)
 		in := map[string]any{"subagent_type": c.typ, "prompt": c.prompt + "\n" + pointer}
 		if c.model != "" {
 			in["model"] = c.model
