@@ -1064,6 +1064,7 @@ describe("views render their fixture response's actual values", () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("kan-1#3"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("flow self-review finding-get 3"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("propose"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("prompts/tooling"));
     expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("Implement"));
 
     await user.type(screen.getByLabelText("Reason"), "worth it");
