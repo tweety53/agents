@@ -179,7 +179,8 @@ export them first.
 
 ### Older issues
 
-A late review's `older:` lines — defects a fix diff did not cause — are recorded with
+A late review's `older:` lines — defects a fix diff did not cause — are collected in the worktree's `.flow/sdd/older-defects.md` during the fix loop and, once the
+surviving ones are settled (before the `IN_PROGRESS` write), recorded with
 `flow record older -change <name> -text '<defect> — <file:line>'` (`POST
 /api/v1/records/{project}/{change}/older`; `flow record older -list` and `GET
 /api/v1/older/{project}` read the project's rows across changes, each with `filedIn`, the Jira
