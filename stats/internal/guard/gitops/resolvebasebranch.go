@@ -239,8 +239,31 @@ func fetchURL(url string) string {
 // recordedBase is the base kickoff-worktree.sh recorded on branch, or ""
 // when none was: `git config branch.<branch>.flowBase`.
 func RecordedBase(git func(...string) *exec.Cmd, dir, branch string) string {
-	rec, _ := core.Capture(git("-C", dir, "config", "--get", "branch."+branch+".flowBase"))
-	return strings.TrimRight(strings.ReplaceAll(rec, "\x00", ""), "\n")
+	get := func(br string) string {
+		rec, _ := core.Capture(git("-C", dir, "config", "--get", "branch."+br+".flowBase"))
+		return strings.TrimRight(strings.ReplaceAll(rec, "\x00", ""), "\n")
+	}
+	if rec := get(branch); rec != "" {
+		return rec
+	}
+	// A request branch `<session>-r<n>` inherits its session branch's base.
+	if i := strings.LastIndex(branch, "-r"); i > 0 && rbbDigits(branch[i+2:]) {
+		return get(branch[:i])
+	}
+	return ""
+}
+
+// rbbDigits reports whether s is a non-empty run of ASCII digits.
+func rbbDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // rbbRemote runs a git call that reaches origin, its process group killed

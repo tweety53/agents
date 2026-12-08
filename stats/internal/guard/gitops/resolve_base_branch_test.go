@@ -242,6 +242,21 @@ func TestResolveBaseBranch(t *testing.T) {
 			rbbGit(t, wt, "config", "branch.spectre/fixture.flowBase", "-x")
 			return res{label: "hostile recorded flowBase: leading dash", args: []string{wt}, code: 1, err: invalid}
 		}},
+		// A request branch `<session>-r<n>` inherits its session branch's
+		// recorded base; its own record wins.
+		{"17", func(t *testing.T, fx rbbFixture) res {
+			wt := rbbCopy(t, fx.wt)
+			rbbGit(t, wt, "config", "branch.spectre/fixture.flowBase", "feature/offline-mode")
+			rbbGit(t, wt, "checkout", "-q", "-b", "spectre/fixture-r2")
+			return res{label: "request branch inherits the session flowBase", args: []string{wt}, out: "feature/offline-mode"}
+		}},
+		{"18", func(t *testing.T, fx rbbFixture) res {
+			wt := rbbCopy(t, fx.wt)
+			rbbGit(t, wt, "config", "branch.spectre/fixture.flowBase", "feature/offline-mode")
+			rbbGit(t, wt, "checkout", "-q", "-b", "spectre/fixture-r2")
+			rbbGit(t, wt, "config", "branch.spectre/fixture-r2.flowBase", "feature/other")
+			return res{label: "request branch's own flowBase wins over the session's", args: []string{wt}, out: "feature/other"}
+		}},
 	}
 	fn := core.Registry["resolve-base-branch"]
 	for _, c := range cases {

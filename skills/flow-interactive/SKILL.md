@@ -23,6 +23,7 @@ git -C <project> fetch origin
 git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
 git -C <project>-worktrees/<name> push -u origin <name>
 ```
+When the operator names a base other than the default, record it: `git -C <project>-worktrees/<name> config branch.<name>.flowBase <base>` (request branches inherit it).
 
 Route must be `merge and push` and `handoff` not `required` (else stop naming the section). Run `## worktree setup`, `mkdir -p <changeRoot>` (`<project>-worktrees/<name>/.flow/sdd/<name>/`), and read `## lint`, `## test`, `## visual verification`, `## run` once.
 
