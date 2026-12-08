@@ -66,9 +66,9 @@ flowchart TD
     appr{{"Approve the design"}}:::you
     build["3 · Build<br/>TDD in a worktree"]:::agent
     lint["4 · Lint + tests"]:::guard
-    panel["5 · Review panel"]:::agent
+    vv["5 · Visual verify"]:::agent
     trig{"UI files changed?"}:::guard
-    vv["6 · Visual verify"]:::agent
+    panel["6 · Review panel"]:::agent
     diff{{"7 · Human code review & test<br/>if needed"}}:::you
     land["8 · Land"]:::guard
     sr["9 · Self-review"]:::agent
@@ -78,12 +78,14 @@ flowchart TD
     pc -- problems --> tri
     pc -- "clean · /clear, /flow name" --> build
     tri -- "/clear, /flow name" --> build
-    build --> lint --> panel --> trig
-    trig -- yes --> vv --> diff
-    trig -- no --> diff
+    build --> lint --> trig
+    trig -- yes --> vv --> panel
+    trig -- no --> panel
+    panel --> diff
     lint -. red .-> build
     panel -. "fix changed HEAD" .-> lint
     vv -. defect .-> build
+    panel -. "fix touched UI" .-> vv
     diff -. "describe a fix" .-> build
     diff --> land --> sr --> done
 

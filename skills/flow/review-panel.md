@@ -19,7 +19,7 @@ Run the decided panel (only an explicit operator instruction adds a slot, record
 2. **Dispatch.** One fresh subagent per slot (in parallel, **at most three at once**, pass 1 on a green branch) using `core.md`'s **Dispatch envelope**:
    - `Role: panel-reviewer` (or `panel-rerun` on re-run), `Key: panel-<round>-<id>`, baseline pointer
    - Pair-judge digest includes the prompt + `git -C <wt> diff --stat <RANGE>` (`/flow-interactive` pass 1 uses `review-decide`'s pair).
-   - Point it to `reviewers.md` (contract + `<id>` lens), the diff file, range, worktree, `REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<id>.md`, plus role inputs (`plan.md`/`tasks.md` for `primary`; `COPIES:`/`TESTS:` for `mutation`; prior `FINDINGS:`/`FIX REPORT:` for `panel-rerun`).
+   - Point it to `reviewers.md` (contract + `<id>` lens), the diff file, range, worktree, `REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<id>.md`, plus role inputs (`plan.md`/`tasks.md` and `<changeRoot>/visual-verification.md` when present for `primary`, so visual defects already ruled on are not re-raised; `COPIES:`/`TESTS:` for `mutation`; prior `FINDINGS:`/`FIX REPORT:` for `panel-rerun`).
 3. **Record.** A failed/unparsable slot is `not run`, never clean (missing report written as `no verbatim report captured — <reason>`). Write findings to `findings-<round>.jsonl` and record in one call:
    ```bash
    flow record finding -change <name> -from <abs-worktree>/.flow/sdd/findings-<round>.jsonl
