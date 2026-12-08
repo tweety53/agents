@@ -3,6 +3,7 @@ package visual
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -516,4 +518,157 @@ func TestRfBlankFaintSkeleton(t *testing.T) {
 
 func vvEnv(dir string) core.Env {
 	return core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: dir}
+}
+
+// rfStickyViewer is gymie-design's viewer shape: a sticky toolbar over
+// frames that skip layout off screen (content-visibility: auto with a 960px
+// guess), each frame padded by a column of its own height, and the hash
+// target scrolled to on the next animation frame. A frame with `cover`
+// draws a sibling over the lower half of both its phones.
+const rfStickyViewer = `<!doctype html><html><head><style>
+[data-frame] { content-visibility: auto; contain-intrinsic-size: auto 960px; }
+.v-nav { position: sticky; top: 0; z-index: 50; height: 120px; background: #ff0000; }
+@keyframes rfDrift { from { transform: none } to { transform: translateY(100000px) } }
+</style></head><body style="margin:0;background:#888"><div class="v-nav">GYMIE V2 &gt; flow</div><div id="app"></div>
+<script>
+(async () => {
+  const slug = new URLSearchParams(location.search).get('flow');
+  const flow = await (await fetch('flows/' + slug + '.json')).json();
+  const app = document.getElementById('app');
+  for (const sec of flow.sections) for (const fr of sec.frames) {
+    const el = document.createElement('section');
+    el.id = fr.id;
+    el.setAttribute('data-frame', '');
+    el.style.cssText = 'position:relative;display:flex;gap:40px;padding:20px;width:1200px;margin-bottom:60px';
+    el.innerHTML = '<div data-mig-pane="0">' + fr.panes[0] + '</div><div data-mig-pane="1">' + fr.panes[1] + '</div><div style="width:10px;height:' + fr.h + 'px"></div>' +
+      (fr.cover ? '<div style="position:absolute;left:20px;top:500px;width:820px;height:300px;background:#00ff00"></div>' : '');
+    app.appendChild(el);
+  }
+  if (location.hash) {
+    const t = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (t) requestAnimationFrame(() => t.scrollIntoView({ block: 'start' }));
+  }
+})();
+</script></body></html>
+`
+
+// rfBandPane is a phone of colour bg with a blue band below its status line;
+// drift slides it down for as long as the page runs.
+func rfBandPane(bg string, drift bool) string {
+	anim := ""
+	if drift {
+		anim = ";animation:rfDrift 1000s linear infinite"
+	}
+	return `<div style="width:390px;height:844px;border-radius:28px;background:` + bg + anim + `"><div style="height:150px"></div><div style="height:200px;background:#4080c0"></div></div>`
+}
+
+// TestRenderFramesStickyViewer: in a viewer whose frames skip layout off
+// screen and whose toolbar sticks to the top, frames of different heights
+// rendered in one call each come out as their own phone alone, light
+// and dark: never shifted, never under the toolbar. A phone something in
+// the page covers, or one that moves during its capture, is a finding, its
+// PNG deleted.
+func TestRenderFramesStickyViewer(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	design, root := rfFixture(t, rfPlaywright(t))
+	colours := map[string][2]string{}
+	var frames []any
+	fm := map[string]any{}
+	cite := ""
+	add := func(id string, f map[string]any, cited ...string) {
+		f["id"] = id
+		frames = append(frames, f)
+		fm[id] = map[string]string{"flow": "main"}
+		for _, c := range cited {
+			cite += " docs/design/mockups/t6/" + c + ".png"
+		}
+	}
+	for i, h := range []int{2600, 300, 1900, 120, 3400, 700} {
+		id := "V" + string(rune('1'+i))
+		c := [2]string{"#f" + string(rune('0'+i)) + "f0f0", "#1" + string(rune('0'+i)) + "1010"}
+		colours[id] = c
+		add(id, map[string]any{"h": h, "panes": []string{rfBandPane(c[0], false), rfBandPane(c[1], false)}}, id, "dk-"+id)
+	}
+	add("VC", map[string]any{"h": 900, "cover": true, "panes": []string{rfBandPane("#ffffff", false), rfBandPane("#000000", false)}}, "VC", "dk-VC")
+	add("VM", map[string]any{"h": 900, "panes": []string{rfBandPane("#ffffff", true), rfBandPane("#000000", false)}}, "VM")
+	flow, _ := json.Marshal(map[string]any{"slug": "main", "sections": []any{map[string]any{"id": "s", "frames": frames}}})
+	mp, _ := json.Marshal(map[string]any{"frames": fm})
+	guardtest.WriteFile(t, filepath.Join(design, "index.html"), rfStickyViewer)
+	guardtest.WriteFile(t, filepath.Join(design, "flows", "frame-map.json"), string(mp))
+	guardtest.WriteFile(t, filepath.Join(design, "flows", "main.json"), string(flow))
+	guardtest.GitRun(t, design, "add", "-A")
+	guardtest.GitRun(t, design, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "viewer")
+	guardtest.GitRun(t, design, "tag", "t6")
+
+	out, rc := rfRun(t, vvEnv("/"), root, rfCite(t, root, cite))
+	if rc != 1 || strings.Count(out, "RENDER-FINDING") != 3 || !strings.HasSuffix(out, "FRAMES-MISSING: 3 reference(s) not rendered\n") ||
+		!strings.Contains(out, "RENDER-FINDING: t6/VC — the shot is not its phone alone, so it was deleted: something other than the phone is on top") ||
+		!strings.Contains(out, "RENDER-FINDING: t6/dk-VC — the shot is not its phone alone, so it was deleted: something other than the phone is on top") ||
+		!strings.Contains(out, "RENDER-FINDING: t6/VM — the shot is not its phone alone, so it was deleted: the phone moved from") {
+		t.Errorf("rc=%d out=%q, want 1 with three findings: t6/VC and t6/dk-VC covered, t6/VM moved", rc, out)
+	}
+	dir := filepath.Join(root, "docs/design/mockups/t6")
+	for _, name := range []string{"VC.png", "dk-VC.png", "VM.png"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s left behind for a refused shot: %v", name, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.part")); len(left) > 0 {
+		t.Errorf("temporary shots left behind: %v", left)
+	}
+	for id, c := range colours {
+		for k, name := range []string{id + ".png", "dk-" + id + ".png"} {
+			fh, err := os.Open(filepath.Join(dir, name))
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			img, err := png.Decode(fh)
+			fh.Close()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if b := img.Bounds(); b.Dx() != 780 || b.Dy() != 1688 {
+				t.Errorf("%s is %dx%d, want 780x1688", name, b.Dx(), b.Dy())
+				continue
+			}
+			want := rfHex(c[k])
+			bad, first := 0, ""
+			// Every 8th device row, from the very top (the toolbar's place)
+			// down, skipping the band's anti-aliased edges and the corners.
+			for y := 2; y < 1688-2; y += 8 {
+				if (y > 296 && y < 304) || (y > 696 && y < 704) {
+					continue
+				}
+				for x := 60; x < 780-60; x += 40 {
+					r, g, b, _ := img.At(x, y).RGBA()
+					px := color.RGBA{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8), 255}
+					band := y >= 300 && y < 700
+					if (band && px != (color.RGBA{0x40, 0x80, 0xc0, 255})) || (!band && px != want) {
+						if bad == 0 {
+							first = fmt.Sprintf("(%d,%d)=%02x%02x%02x", x, y, px.R, px.G, px.B)
+						}
+						bad++
+					}
+				}
+			}
+			if bad > 0 {
+				t.Errorf("%s: %d sampled pixels are not its own phone (%s with the band at css y 150–350), first %s: shifted or covered", name, bad, c[k], first)
+			}
+		}
+	}
+}
+
+// rfHex parses #rrggbb (either case).
+func rfHex(s string) color.RGBA {
+	var v [3]uint8
+	for i := range v {
+		n, err := strconv.ParseUint(s[1+2*i:3+2*i], 16, 8)
+		if err != nil {
+			panic(s)
+		}
+		v[i] = uint8(n)
+	}
+	return color.RGBA{v[0], v[1], v[2], 255}
 }

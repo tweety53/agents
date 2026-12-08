@@ -79,8 +79,20 @@ import (
 // animations disabled, which runs every finite animation (a sheet sliding
 // in) to its end, so the shot is the settled state:
 // the first as `<id>.png`, the second as `dk-<id>.png`; a one-phone
-// (light-only) frame gets no `dk-`. A render that comes out blank is
-// deleted and reported as a finding, never left as the frame.
+// (light-only) frame gets no `dk-`. While rendering, every frame lays out in
+// full (content-visibility off, a precaution no test proves today: Chromium
+// settles such layout before the measure), every fixed or sticky
+// element outside the frames (a viewer's toolbar) is made transparent, and
+// two animation frames pass before each measure, so a scroll the page
+// queued (a viewer scrolling to its hash target) lands first. A render that comes out
+// blank, whose phone's box after the capture differs from the clip, or
+// whose clip shows anything on top of the phone, is deleted and reported as
+// a finding, never left as the frame. The cover check asks the page which
+// element is hit at each point, so it cannot see an overlay with
+// pointer-events: none, and reads a phone whose own root has
+// pointer-events: none as covered. A shot is written under a temporary name
+// and renamed into place only once checked; only the phones still pending
+// are shot, so a present sibling is never overwritten.
 //
 // Prints one `RENDER-FINDING: <tag>/<id> — <why>` line per reference that
 // cannot be rendered, then ONE verdict line:
@@ -89,7 +101,7 @@ import (
 //
 // Exit 0 every reference rendered or present; 1 a reference whose id is not
 // at its tag (absent or not unique), whose phone is not found, or that
-// renders blank; 2 cannot
+// renders blank, moved or covered; 2 cannot
 // answer: a usage error, an unreadable <file>, no `design repo`, `mockups`
 // or `regression checkout` row, the clone missing, a tag unfetchable or
 // unexportable, a tag's `flows/frame-map.json` unreadable, a tag naming a committed sub-directory, `node` or
@@ -300,22 +312,31 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 	viewer := core.IsFile(filepath.Join(tree, "index.html"))
 
 	// job.Page is the page's URL path under http://design.local/; Viewer
-	// marks a frame the viewer mounts from flow data.
+	// marks a frame the viewer mounts from flow data; Want lists the phones
+	// still pending (0 light, 1 dark), so a present sibling is never shot.
 	type job struct {
 		Page, ID string
 		Viewer   bool
+		Want     []int
 	}
 	var jobs []job
 	var findings []string
 	queued := map[string]bool{}
+	slot := map[string]int{}
 	for _, id := range pending {
 		frame := strings.TrimPrefix(id, rfDark)
+		want := 0
+		if frame != id {
+			want = 1
+		}
 		if queued[frame] {
+			jobs[slot[frame]].Want = append(jobs[slot[frame]].Want, want)
 			continue
 		}
+		slot[frame] = len(jobs)
 		if slug := frameMap.Frames[frame].Flow; viewer && rfSlug.MatchString(slug) && inFlow(slug, frame) {
 			queued[frame] = true
-			jobs = append(jobs, job{"index.html?flow=" + url.QueryEscape(slug), frame, true})
+			jobs = append(jobs, job{"index.html?flow=" + url.QueryEscape(slug), frame, true, []int{want}})
 			continue
 		}
 		var in, canon []string
@@ -342,7 +363,7 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 			continue
 		}
 		queued[frame] = true
-		jobs = append(jobs, job{url.PathEscape(in[0]), frame, false})
+		jobs = append(jobs, job{url.PathEscape(in[0]), frame, false, []int{want}})
 	}
 	if len(jobs) == 0 {
 		return 0, findings, 0
@@ -370,11 +391,13 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 	default:
 		return refuse("renderer-exited", "the renderer exited %d: %s", rc, strings.TrimSpace(errb.String()))
 	}
-	phones := map[string]int{}
+	phones, badCrop := map[string]int{}, map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(stdout))
 	for sc.Scan() {
 		if f := strings.Fields(sc.Text()); len(f) == 3 && f[0] == "PHONES" {
 			phones[f[1]], _ = strconv.Atoi(f[2])
+		} else if len(f) > 2 && f[0] == "BADCROP" {
+			badCrop[f[1]] = strings.Join(f[2:], " ")
 		}
 	}
 	rendered := 0
@@ -389,6 +412,10 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 		}
 		if phones[frame] < need {
 			findings = append(findings, fmt.Sprintf("%s/%s — frame `%s` draws %d phone(s), none at position %d", tag, id, frame, phones[frame], need))
+			continue
+		}
+		if why, ok := badCrop[id]; ok {
+			findings = append(findings, tag+"/"+id+" — the shot is not its phone alone, so it was deleted: "+why)
 			continue
 		}
 		if p := filepath.Join(out, id+".png"); rfBlank(p) {
@@ -494,10 +521,13 @@ const jobs = JSON.parse(spec);
       };
     });
     let loaded = '';
-    for (const { Page, ID, Viewer } of jobs) {
+    for (const { Page, ID, Viewer, Want } of jobs) {
       if (loaded !== Page) {
         await page.goto('http://design.local/' + Page + (Viewer ? '#' + encodeURIComponent(ID) : ''), { waitUntil: 'load', timeout: 60000 });
         loaded = Page;
+        // Frames lay out in full, so no frame can change height when it nears
+        // the viewport and move the phone after it is measured.
+        await page.addStyleTag({ content: '[data-frame] { content-visibility: visible !important; contain-intrinsic-size: none !important; }' });
       }
       const frame = page.locator('[id="' + ID + '"][data-frame]');
       await frame.scrollIntoViewIfNeeded();
@@ -518,16 +548,62 @@ const jobs = JSON.parse(spec);
         outer.forEach((d, i) => d.setAttribute('data-render-phone', i));
         return outer.length;
       });
-      for (let k = 0; k < Math.min(n, 2); k++) {
+      // Nothing outside the frames that stays put while the page scrolls (a
+      // sticky toolbar, a fixed banner) may draw over the phone.
+      await page.evaluate(() => {
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+          acceptNode: el => el.matches('[data-frame]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        });
+        for (let el = w.nextNode(); el; el = w.nextNode()) {
+          const p = getComputedStyle(el).position;
+          if ((p === 'fixed' || p === 'sticky') && !el.querySelector('[data-frame]')) {
+            el.style.setProperty('opacity', '0', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+          }
+        }
+      });
+      // Two animation frames run every scroll the page queued (a viewer
+      // scrolling to its hash target), so none lands after the measure.
+      const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      for (const k of Want) {
+        if (k >= n) continue;
         const phone = frame.locator('[data-render-phone="' + k + '"]');
+        const name = (k ? 'dk-' : '') + ID;
+        const file = path.join(out, name + '.png'), part = file + '.part';
+        await settle();
         await phone.evaluate(d => d.scrollIntoView({ block: 'center', inline: 'center' }));
         await phone.evaluate(d => Promise.all([...d.querySelectorAll('img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))));
+        await settle();
         const b = await phone.boundingBox();
-        await page.screenshot({
-          path: path.join(out, (k ? 'dk-' : '') + ID + '.png'),
-          clip: { x: Math.round(b.x), y: Math.round(b.y), width: 390, height: 844 },
-          animations: 'disabled',
-        });
+        const clip = { x: Math.round(b.x), y: Math.round(b.y), width: 390, height: 844 };
+        // The shot lands under a temporary name and takes its own only once
+        // checked, so a renderer killed mid-way never leaves an unchecked crop.
+        await page.screenshot({ path: part, type: 'png', clip, animations: 'disabled' });
+        // The shot stands only if the phone is still where it was clipped and
+        // it alone is on top across the clip (corners left out).
+        const a = await phone.boundingBox();
+        let bad = '';
+        if (!a || Math.round(a.x) !== clip.x || Math.round(a.y) !== clip.y) {
+          bad = 'the phone moved from (' + clip.x + ',' + clip.y + ') to ' + (a ? '(' + Math.round(a.x) + ',' + Math.round(a.y) + ')' : 'nowhere') + ' during the capture';
+        } else {
+          bad = await phone.evaluate((d, c) => {
+            for (let y = c.y + 30; y <= c.y + c.height - 30; y += 20) {
+              for (let x = c.x + 30; x <= c.x + c.width - 30; x += 20) {
+                const el = document.elementFromPoint(x, y);
+                if (!el || !d.contains(el)) {
+                  return 'something other than the phone is on top at (' + (x - c.x) + ',' + (y - c.y) + '): ' + (el ? el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : '') : 'nothing');
+                }
+              }
+            }
+            return '';
+          }, clip);
+        }
+        if (bad) {
+          fs.rmSync(part, { force: true });
+          console.log('BADCROP ' + name + ' ' + bad);
+        } else {
+          fs.renameSync(part, file);
+        }
       }
       console.log('PHONES ' + ID + ' ' + n);
     }
