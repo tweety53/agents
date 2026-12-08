@@ -42,6 +42,9 @@ import (
 // misses `sh -c`, eval and subshells and may block a quoted look-alike; widen it when a miss shows
 // up in a repo's reflog.
 //
+// It also denies a main-thread edit or `git commit|push` in a session opened with /flow-interactive
+// that has no stage run yet (sessiongate.go).
+//
 // It also records who sent each `flow` call (recordCallerAgent), writing nothing to stdout.
 //
 // Fails open: any unexpected input, git failure or internal fault exits 0 and lets the call through.
@@ -89,6 +92,9 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 		if reason == "" {
 			reason = checkPlannerPair(env, payload, cmd)
 		}
+	}
+	if reason == "" {
+		reason = checkInteractiveSession(env, payload, strOf(payload["tool_name"]), input)
 	}
 	if reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
