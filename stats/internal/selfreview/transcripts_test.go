@@ -187,6 +187,28 @@ func TestBundleDoesNotCallOrdinaryRequestRowsRetries(t *testing.T) {
 	}
 }
 
+// TestBundleRetryIsPerRequest: a key reused by two requests is not a retry;
+// a key restarted inside one request is.
+func TestBundleRetryIsPerRequest(t *testing.T) {
+	t.Parallel()
+	run := records.Run{Change: "demo", Dispatches: []records.Dispatch{
+		{Seq: 1, Key: "panel-1-primary", Role: "panel-reviewer", Request: intp(1), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 2, Key: "panel-1-primary", Role: "panel-reviewer", Request: intp(2), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 3, Key: "operator-5-stopped-3", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+		{Seq: 4, Key: "operator-5", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
+	}}
+	bundle, err := Bundle("demo", run, "", false, false, "", t.TempDir(), nil, nil, &fakeGit{})
+	if err != nil {
+		t.Fatalf("Bundle: %v", err)
+	}
+	if strings.Contains(bundle, "- panel-1-primary · ") {
+		t.Errorf("a key shared by two requests listed as a retry:\n%s", bundle)
+	}
+	if !strings.Contains(bundle, "- operator-5 · ") {
+		t.Errorf("a key restarted within one request not listed:\n%s", bundle)
+	}
+}
+
 // TestTranscriptsToOpenOutcomesAndNotes pins every unhealthy outcome and
 // every transcript note: no agent id, inline with and without a session,
 // a session-less row found under any session, an empty root, and a cost

@@ -73,8 +73,9 @@ func median(xs []float64) float64 {
 // path under root when the file exists (otherwise the line says so). A
 // dispatch is worth opening when it
 //   - ended failed, aborted, stopped, blocked or cancelled, or with no outcome;
-//   - shares its key (a -stopped-<n> attempt included) with another row: a
-//     retry (several rows of one role in one request are ordinary — tasks,
+//   - shares its key (a -stopped-<n> attempt included) and request with
+//     another row: a retry (a key holds one row per request, so another
+//     request's row never marks one; several rows of one role in one request are ordinary — tasks,
 //     panel slots — so role alone never marks one);
 //   - is a fix round: role fixer;
 //   - is a dispatch findings name (Finding.DispatchSeq): a reviewer that
@@ -87,10 +88,19 @@ func median(xs []float64) float64 {
 // worth opening.
 func renderTranscriptsToOpen(run records.Run, root string) (string, bool) {
 	keyRuns := map[string]int{}
+	// runOf names the key a dispatch's attempts share: its key less any
+	// -stopped-<n> suffix, within its request.
+	runOf := func(d records.Dispatch) string {
+		r := -1
+		if d.Request != nil {
+			r = *d.Request
+		}
+		return fmt.Sprintf("%s\x00%d", stoppedSuffix.ReplaceAllString(d.Key, ""), r)
+	}
 	costsByRole := map[string][]float64{}
 	for _, d := range run.Dispatches {
 		if d.Key != "" {
-			keyRuns[stoppedSuffix.ReplaceAllString(d.Key, "")]++
+			keyRuns[runOf(d)]++
 		}
 		if c := dispatchCost(d); c != nil && *c > 0 {
 			costsByRole[d.Role] = append(costsByRole[d.Role], *c)
@@ -117,7 +127,7 @@ func renderTranscriptsToOpen(run records.Run, root string) (string, bool) {
 		case "":
 			mark(worthFailed, "no outcome")
 		}
-		if d.Key != "" && keyRuns[stoppedSuffix.ReplaceAllString(d.Key, "")] > 1 {
+		if d.Key != "" && keyRuns[runOf(d)] > 1 {
 			mark(worthRetry, "retry (key ran more than once)")
 		}
 		if d.Role == "fixer" {
