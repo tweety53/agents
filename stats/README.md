@@ -177,6 +177,21 @@ as an `EnvironmentVariables` dictionary in the installed plist (an
 operator step, like loading the agent itself); when run from a shell,
 export them first.
 
+### Older issues
+
+A late review's `older:` lines — defects a fix diff did not cause — are recorded with
+`flow record older -change <name> -text '<defect> — <file:line>'` (`POST
+/api/v1/records/{project}/{change}/older`; `flow record older -list` and `GET
+/api/v1/older/{project}` read the project's rows across changes, each with `filedIn`, the Jira
+key it went to, empty until filed). At landing `flow-guard older-file <name>` calls `POST
+/api/v1/jira/older` with `{"project", "change"}`: every unfiled row of the project becomes one
+`- <text> (<change>)` line in a Task titled exactly `Older issues <PROJECT> #<n>`, `<PROJECT>` the
+prefix of the change's `jiraIssue`. Lines go to the highest-numbered open bucket while it holds
+fewer than 10, then to a new bucket numbered one past the highest of any status. Each row is marked
+with its bucket's key, and a line a bucket already carries is not added again, so a rerun files
+nothing twice. No Jira block (503), no Jira issue on the change (422) or a Jira failure leaves the
+rows unfiled for the next landing; the guard prints `⚠ Jira: skipped — <reason>` and exits 0.
+
 ## Pricing
 
 `flowd` seeds the published Anthropic per-model rates (`internal/store

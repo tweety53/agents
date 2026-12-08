@@ -47,4 +47,4 @@ flow-guard integrate-change cleanup <main-checkout> <name>
 
 Run with `timeout: 600000` (can restart `flowd`). `STOP` handling: `self-review-report` → run self-review pass, re-run; `change-save` → restore file, re-run; `worktree-cleanup` `REFUSED: … check 3` → Run 1 again.
 
-Transition Jira to Done on `JIRA: transition <KEY> to Done` (failure: `⚠ Jira: skipped — <reason>`). Report finished status (change, worktrees, remote branch, main checkout, Jira, plus any `REFRESH-REFUSED`/`FLOWD-RESTART-FAILED` verbatim). No next command.
+Run `flow-guard older-file <name>` (files recorded `older:` defects in Jira; exits 0, `⚠ Jira: skipped — <reason>` on failure), then transition Jira to Done on `JIRA: transition <KEY> to Done` (failure: `⚠ Jira: skipped — <reason>`). Report finished status (change, worktrees, remote branch, main checkout, Jira, the `older-file` line, plus any `REFRESH-REFUSED`/`FLOWD-RESTART-FAILED` verbatim). No next command.

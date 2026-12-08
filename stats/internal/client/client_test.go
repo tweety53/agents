@@ -1047,6 +1047,18 @@ func (stubStageStore) RecordPass(context.Context, string, string, records.Pass) 
 	return records.Pass{}, errStageStoreNotImplemented
 }
 
+func (stubStageStore) RecordOlder(context.Context, string, string, records.Older) (records.Older, error) {
+	return records.Older{}, errStageStoreNotImplemented
+}
+
+func (stubStageStore) ListOlder(context.Context, string, bool) ([]records.Older, error) {
+	return nil, errStageStoreNotImplemented
+}
+
+func (stubStageStore) MarkOlderFiled(context.Context, []int64, []string) error {
+	return errStageStoreNotImplemented
+}
+
 var _ api.RecordStore = stubStageStore{}
 
 // ProjectKeysByDisplayName is here for the same reason

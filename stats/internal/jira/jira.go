@@ -128,7 +128,8 @@ type Result struct {
 	Moved  bool
 }
 
-// Client performs transitions against one Atlassian site.
+// Client performs transitions, and files older issues (older.go), against
+// one Atlassian site.
 type Client struct {
 	cfg        Config
 	httpClient *http.Client
@@ -158,20 +159,30 @@ func (c *Client) Transition(ctx context.Context, issueKey string, target Positio
 	if target == PositionUnknown {
 		return Result{}, fmt.Errorf("jira: cannot transition to an unknown position")
 	}
+	return retry(ctx, c, fmt.Sprintf("%s to %s", issueKey, target), func(ctx context.Context) (Result, error) {
+		return c.transitionOnce(ctx, issueKey, target)
+	})
+}
+
+// retry runs once until it answers anything but errRetryable, inside
+// c.budget and maxAttempts; running out answers ErrTransientExhausted
+// naming what.
+func retry[T any](ctx context.Context, c *Client, what string, once func(context.Context) (T, error)) (T, error) {
+	var zero T
 	budget, cancel := context.WithTimeout(ctx, c.budget)
 	defer cancel()
 	exhausted := func(cause error) error {
-		return fmt.Errorf("%w: %s to %s: %w", ErrTransientExhausted, issueKey, target, cause)
+		return fmt.Errorf("%w: %s: %w", ErrTransientExhausted, what, cause)
 	}
 	delay := baseDelay
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if attempt > 1 {
 			if err := c.wait(budget, delay); err != nil {
-				return Result{}, exhausted(err)
+				return zero, exhausted(err)
 			}
 		}
-		result, err := c.transitionOnce(budget, issueKey, target)
+		result, err := once(budget)
 		var retryable errRetryable
 		if !errors.As(err, &retryable) {
 			return result, err
@@ -182,7 +193,7 @@ func (c *Client) Transition(ctx context.Context, issueKey string, target Positio
 			break
 		}
 	}
-	return Result{}, exhausted(lastErr)
+	return zero, exhausted(lastErr)
 }
 
 // backoffDelay doubles baseDelay per attempt, jittered ±20%; a 429's

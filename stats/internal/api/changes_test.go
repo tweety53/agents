@@ -125,6 +125,10 @@ type fakeStore struct {
 
 	recordPassErr error
 
+	// --- older-defect rows (internal/api/older_test.go's fakeStore
+	// methods operate on these) ---
+	older []olderRecord
+
 	// recordCalls counts every call that reached one of the record
 	// methods, so a test can assert that a request rejected on its way in
 	// -- a body that did not decode -- never reached the store at all,

@@ -33,6 +33,13 @@ type RecordWriter interface {
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 
 	RecordPass(ctx context.Context, projectKey, change string, in records.Pass) (records.Pass, error)
+
+	// RecordOlder, ListOlder and MarkOlderFiled are the older-defect rows
+	// (older.go): recorded per change, listed across a project's changes,
+	// and marked filed by the Jira older endpoint.
+	RecordOlder(ctx context.Context, projectKey, change string, in records.Older) (records.Older, error)
+	ListOlder(ctx context.Context, projectKey string, unfiledOnly bool) ([]records.Older, error)
+	MarkOlderFiled(ctx context.Context, ids []int64, keys []string) error
 }
 
 // RecordStore is the store dependency the run-record endpoints need,

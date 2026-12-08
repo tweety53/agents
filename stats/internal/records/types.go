@@ -645,6 +645,7 @@ var GuardHelpers = []string{
 	"hook",
 	"integrate-change",
 	"kickoff-worktree",
+	"older-file",
 	"pair-judge",
 	"plan-check",
 	"prepare-workspace",
@@ -697,4 +698,24 @@ type Request struct {
 	BaseSHA          string     `json:"baseSha"`
 	Reason           string     `json:"reason"`
 	State            string     `json:"state"`
+}
+
+// Older is one older defect -- a late review's `older:` line, a defect the
+// fix diff did not cause (skills/flow/verify.md) -- recorded by `flow record
+// older` and filed into a Jira "Older issues" bucket at landing. Text is the
+// line verbatim, `<defect> — <file:line>`; FiledIn is the bucket's issue key,
+// empty until filed. A write carries Text alone.
+type Older struct {
+	ID        int64     `json:"id"`
+	Change    string    `json:"change"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"createdAt"`
+	FiledIn   string    `json:"filedIn"`
+}
+
+// OlderFiling is POST /api/v1/jira/older's answer: how many rows it filed,
+// and the bucket keys they went to, in filing order.
+type OlderFiling struct {
+	Filed int      `json:"filed"`
+	Keys  []string `json:"keys"`
 }

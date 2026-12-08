@@ -18,6 +18,7 @@ var registryKeys = []string{
 	"check-visual-trigger",
 	"hook",
 	"integrate-change", "kickoff-worktree",
+	"older-file",
 	"pair-judge",
 	"plan-check", "prepare-workspace", "project-get",
 	"render-frames", "resolve-base-branch",

@@ -391,17 +391,19 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	// a normal daemon state rather than a startup failure (see
 	// jiraHandler's doc comment).
 	var jiraTransitions JiraTransitioner
+	var jiraOlder JiraOlderFiler
 	if cfg.Jira.Configured() {
-		jiraTransitions = jira.New(jira.Config{
+		client := jira.New(jira.Config{
 			Site:     cfg.Jira.Site,
 			Email:    cfg.Jira.Email,
 			APIToken: cfg.Jira.APIToken,
 		}, nil)
+		jiraTransitions, jiraOlder = client, client
 	}
 	if so.jira != nil {
 		jiraTransitions = so.jira
 	}
-	jh := &jiraHandler{transitions: jiraTransitions, logger: logger}
+	jh := &jiraHandler{transitions: jiraTransitions, older: jiraOlder, changes: cs, records: rs, logger: logger}
 	mux := http.NewServeMux()
 	slots := cfg.HeavySlots
 	if slots == 0 {
@@ -443,7 +445,10 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/requests/end", withChangeProject(cs, logger, rh.recordRequestEnd))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/requests", rh.listRequests)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/passes", withChangeProject(cs, logger, rh.recordPass))
+	mux.HandleFunc("POST /api/v1/records/{project}/{change}/older", withChangeProject(cs, logger, rh.recordOlder))
+	mux.HandleFunc("GET /api/v1/older/{project}", rh.listOlder)
 	mux.HandleFunc("POST /api/v1/jira/transition", jh.transition)
+	mux.HandleFunc("POST /api/v1/jira/older", jh.fileOlder)
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})

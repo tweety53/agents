@@ -506,6 +506,16 @@ func (fakeStore) RecordPass(context.Context, string, string, records.Pass) (reco
 	return records.Pass{}, nil
 }
 
+func (fakeStore) RecordOlder(context.Context, string, string, records.Older) (records.Older, error) {
+	return records.Older{}, nil
+}
+
+func (fakeStore) ListOlder(context.Context, string, bool) ([]records.Older, error) {
+	return nil, nil
+}
+
+func (fakeStore) MarkOlderFiled(context.Context, []int64, []string) error { return nil }
+
 func (fakeStore) ListDecisions(context.Context, string, string) ([]records.Decision, error) {
 	return nil, nil
 }

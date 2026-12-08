@@ -289,6 +289,9 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
        flow record request end [-addr url] [-timeout dur] [-C dir]
                              -change name -n n -outcome landed|answered|dropped
                              [-commit sha -base sha] [-reason why]
+       flow record older    [-addr url] [-timeout dur] [-C dir]
+                             -change name -text '<defect> — <file:line>'
+       flow record older    [-addr url] [-timeout dur] [-C dir] -list
 
 -change, where omitted, is the branch (less spectre/) of the checkout
 holding -C when that checkout carries the change's directory. An explicit
@@ -318,6 +321,13 @@ carrying .superpowers/sdd/<change>/ -- has -commit on origin/<base> and
 -base an ancestor of -commit, and, when check-visual-trigger matches the
 files of -base..-commit, the request's latest flow.verify run carrying
 -screenshot ended completed.
+
+older records one late review's older: line -- a defect the fix diff did
+not cause -- against the change; an identical -text for the change keeps
+the stored row. Landing files the project's unfiled rows into Jira
+(flow-guard older-file). -list prints the project's rows, every change's,
+as a JSON array, each with the Jira key it was filed in (filedIn, empty
+until filed).
 
 next-round prints the panel round a run opens next: one more than the
 highest -round any pass, finding, mutation or panel reviewer dispatch row
@@ -404,6 +414,8 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 		return runRecordPass(ctx, args[1:], getenv, stdout, stderr)
 	case "request":
 		return runRecordRequest(ctx, args[1:], getenv, stdout, stderr)
+	case "older":
+		return runRecordOlder(ctx, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)

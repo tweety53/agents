@@ -71,6 +71,7 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
   "review-diff": { does: "Writes a combined panel review diff across worktree:base pairs, applying ## panel diff exclude globs", approved: true },
   "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
+  "older-file": { does: "Files a landing project's recorded older defects into Jira Older issues buckets, never blocking the landing", approved: false },
   "plan-check": { does: "Reviews an approved plan and decides its tasks' dependencies and paths, review panel and visual verdict in one headless call", approved: true },
   "review-decide": { does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
@@ -87,7 +88,7 @@ const GROUPS: { title: string; guards: string[] }[] = [
     title: "Workspace and git",
     guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff", "stop-worktree-processes"],
   },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "plan-check", "review-decide", "pair-judge"] },
+  { title: "Pipeline orchestration", guards: ["integrate-change", "older-file", "plan-check", "review-decide", "pair-judge"] },
 ];
 const GROUP_NOTE: Record<string, string> = {
   Checks: "gates that can refuse",
