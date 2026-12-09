@@ -1295,3 +1295,52 @@ func TestStageEndRequestFlag(t *testing.T) {
 		t.Errorf("-command /flow -request 3 exit = %d, want 2 naming -request; stderr:\n%s", code, stderr)
 	}
 }
+
+// TestStageMarkRecordsSessionStartChoices pins that the /flow-interactive start mark's -no-jira and
+// -new-session choices, given after the name too, reach the store as the flow.plan end's one-line
+// reason, and that another command
+// refuses them.
+func TestStageMarkRecordsSessionStartChoices(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	env := newTestEnv(t)
+
+	var mu sync.Mutex
+	var reasons []string
+	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.URL.Path == "/api/v1/stages/end" {
+			m, _ := body["metrics"].(map[string]any)
+			mu.Lock()
+			reasons = append(reasons, fmt.Sprint(m["reason"]))
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
+	}))
+	defer srv.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(),
+		[]string{"stage", "mark", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+			"-command", "/flow-interactive", "-stages", "flow.plan", "interactive-20261209-1600", "-no-jira", "-new-session", "parallel\nwork"},
+		env.get, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	mu.Lock()
+	got := strings.Join(reasons, "|")
+	mu.Unlock()
+	if got != "no jira; new session: parallel work" {
+		t.Errorf("end reasons = %q", got)
+	}
+
+	stderr.Reset()
+	code = run(context.Background(),
+		[]string{"stage", "mark", "-addr", srv.URL, "-C", repo, "-no-jira", "-command", "/flow", "-stages", "flow.plan", "kan-1"},
+		env.get, strings.NewReader(""), &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "-no-jira") {
+		t.Errorf("a /flow mark with -no-jira: exit %d, stderr %q; want 2 naming the flag", code, stderr.String())
+	}
+}

@@ -39,7 +39,8 @@ const stageUsage = `usage: flow stage begin [-addr url] [-timeout dur] [-C dir] 
                         -command cmd -stage key -outcome outcome
                         [-fix-rounds n] [-panel-rounds n] [-findings json] [-reason line] [-screenshot path] [<change> | -change name | -jira-key KEY]
        flow stage mark [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id]
-                        -command cmd -stages key,key,... [-session-token token] [<change> | -change name | -jira-key KEY]
+                        -command cmd -stages key,key,... [-session-token token] [-no-jira] [-new-session reason]
+                        [<change> | -change name | -jira-key KEY]
        flow stage completed [-addr url] [-timeout dur] [-C dir] -stage key <change>
 
 -stage takes a stage KEY, not its prose name -- one of README.md's "The steps a run marks"
@@ -669,7 +670,10 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 	fset.String("harness", "", "the harness running this mark (default: $FLOW_HARNESS, else \"claude-code\" under CLAUDECODE=1, else \"unknown\")")
 	fset.String("session", "", "the harness session id, if known; defaults to CLAUDE_CODE_SESSION_ID when set")
 	fset.String("session-token", "", "a literal, unique token this run generates once and passes unchanged on every mark it makes (optional: defaults to <change>-<UTC start time>)")
-	if err := fset.Parse(args); err != nil {
+	noJira := fset.Bool("no-jira", false, "/flow-interactive session start: the operator chose no Jira issue")
+	newSession := fset.String("new-session", "", "/flow-interactive session start: why the operator chose a new session over the idle open one")
+	pos, err := parseInterspersed(fset, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stderr, stageUsage)
 			return 0
@@ -680,6 +684,19 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 	noteAddrUsage(fset, stderr, f.addr, getenv)
 	if *stagesFlag == "" || f.stage != "" {
 		stageErr(stderr, "mark", errors.New("takes -stages, never -stage"))
+		return 2
+	}
+	// The session-start choices block-unsafe-commands' interactive start gate asks for, recorded
+	// as the end reason of every key marked.
+	var choices []string
+	if *noJira {
+		choices = append(choices, "no jira")
+	}
+	if *newSession != "" {
+		choices = append(choices, "new session: "+strings.Join(strings.Fields(*newSession), " "))
+	}
+	if len(choices) > 0 && f.command != "/flow-interactive" {
+		stageErr(stderr, "mark", errors.New("-no-jira and -new-session belong to -command /flow-interactive only"))
 		return 2
 	}
 	keys := strings.Split(*stagesFlag, ",")
@@ -694,10 +711,13 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 	// -addr so neither repeats the FLOW_ADDR note printed above.
 	beginArgs := []string{"-addr=" + f.addr}
 	endArgs := []string{"-addr=" + f.addr, "-outcome=" + stages.OutcomeCompleted}
+	if len(choices) > 0 {
+		endArgs = append(endArgs, "-reason="+strings.Join(choices, "; "))
+	}
 	fset.Visit(func(fl *flag.Flag) {
 		arg := "-" + fl.Name + "=" + fl.Value.String()
 		switch fl.Name {
-		case "addr", "stages":
+		case "addr", "stages", "no-jira", "new-session":
 		case "harness", "session", "session-token":
 			beginArgs = append(beginArgs, arg)
 		default:
@@ -707,10 +727,10 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 	})
 	for _, key := range keys {
 		stage := []string{"-stage=" + key}
-		if rc := runStageBegin(ctx, append(append(stage, beginArgs...), fset.Args()...), getenv, stderr); rc != 0 {
+		if rc := runStageBegin(ctx, append(append(stage, beginArgs...), pos...), getenv, stderr); rc != 0 {
 			return rc
 		}
-		if rc := runStageEnd(ctx, append(append(stage, endArgs...), fset.Args()...), getenv, stderr); rc != 0 {
+		if rc := runStageEnd(ctx, append(append(stage, endArgs...), pos...), getenv, stderr); rc != 0 {
 			return rc
 		}
 	}

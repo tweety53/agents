@@ -92,6 +92,9 @@ func blockUnsafeCommands(env core.Env, payload map[string]any, stdout, _ io.Writ
 		if reason == "" {
 			reason = checkPlannerPair(env, payload, cmd)
 		}
+		if reason == "" {
+			reason = checkInteractiveStart(env, cmd, cwd)
+		}
 	}
 	if reason == "" {
 		reason = checkInteractiveSession(env, payload, strOf(payload["tool_name"]), input)

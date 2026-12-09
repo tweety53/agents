@@ -192,6 +192,9 @@ flowchart TD
     classDef store fill:#eee,stroke:#666,color:#111
 ```
 
+A new session's start mark is denied without a Jira-keyed name (`interactive-jira-missing`; override `-no-jira`) or
+beside an idle open session (`interactive-session-idle`; override `-new-session '<reason>'`); resuming is never denied.
+
 Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
