@@ -322,7 +322,7 @@ func run(logger *slog.Logger) error {
 		return at, found
 	}
 	restampRecentEnds(ctx, st, time.Now(), agentEnd, logger)
-	srv, err := api.New(cfg, st, st, st, st, logger, api.WithSPA(spaHandler), api.WithChangeFiles(st), api.WithRunTimings(st), api.WithStateRoot(fallback.StateRoot(os.Getenv)), api.WithTranscriptsRoot(transcriptsRoot), api.WithRepricer(st), api.WithQuotaReadings(st), api.WithPolicy(st, embedded.Table), api.WithRoleCosts(st, roleCostsSince),
+	srv, err := api.New(cfg, st, st, st, st, logger, api.WithSPA(spaHandler), api.WithChangeFiles(st), api.WithRunTimings(st), api.WithStateRoot(fallback.StateRoot(os.Getenv)), api.WithTranscriptsRoot(transcriptsRoot), api.WithRepricer(st), api.WithQuotaSnapshots(st), api.WithPolicy(st, embedded.Table), api.WithRoleCosts(st, roleCostsSince),
 		api.WithCommitBase(commitBaseFromRemote(originRemote())), api.WithBuild(buildIdentity()),
 		api.WithAgentEnds(agentEnd))
 	if err != nil {

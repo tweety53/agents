@@ -134,15 +134,31 @@ review, low below 70%), the plans to review lowest score first — each approved
 average score for each of the last 12 weeks. Older implement-stage rows stay stored and never show.
 The run page shows no confidence.
 
-## Quota readings
+## Quota snapshots
 
-The SPA's **Daily costs** view takes the operator's weekly-quota reading for a local day — the
-cumulative % the Claude usage page shows — and stores it account-wide in `quota_readings`, one row
-per day: `PUT /api/v1/quota-readings/{YYYY-MM-DD}` with `{"pct": 0..100}` sets it,
-`DELETE /api/v1/quota-readings/{YYYY-MM-DD}` clears it, and
-`GET /api/v1/quota-readings?from=&to=` reads an inclusive window of at most 366 days. Each day's bar
-then shows the quota % that day used — its reading less the day before's, or the reading itself
-when it dropped, a new quota week — and the day's overall dollars per 1 % of quota.
+`flow quota snapshot` records the account's weekly-quota % without typing: it reads the Claude Code
+status-line JSON on stdin and, when `.rate_limits.seven_day.used_percentage` (0-100) is present and
+flowd's latest snapshot is not within the past hour (or there is none), asks flowd to store it. It
+makes one `GET /api/v1/quota-snapshots/latest` (204 when empty) and at most one
+`PUT /api/v1/quota-snapshots` with `{"pct": 0..100}`, which flowd stamps with its own now and
+stores only when it holds no snapshot from the past hour (one atomic insert, answering success
+either way), under a 500 ms timeout (`-timeout`, `-addr`), and exits 0 silently when the field
+is absent, the hour is not up, or flowd is unreachable. Snapshots are kept at most hourly in
+`quota_snapshots`; `GET /api/v1/quota-snapshots?from=&to=` (RFC 3339 instants) reads a half-open
+window of at most 366 days.
+
+The operator's status line must pipe into it on every refresh: in `~/.claude/statusline-command.sh`,
+right after `input=$(cat)`, add
+
+```bash
+printf '%s' "$input" | flow quota snapshot >/dev/null 2>&1 &
+```
+
+The SPA's **Daily costs** view puts on each day's bar the quota % that day used — the day's last
+snapshot less the day before's last, or the day's last itself when it dropped, a new quota week —
+and the day's overall dollars per 1 % of quota; a day lacking a snapshot on either side shows none.
+There is no manual entry: migration 0144 moved the earlier hand-entered readings into
+`quota_snapshots` (each reading for day D at noon UTC of D−1, as the last snapshot of the day before) and dropped `quota_readings`.
 
 ## Jira transitions
 

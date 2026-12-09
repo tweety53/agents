@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/caller"
 )
@@ -39,6 +40,7 @@ commands:
   record decisions    print a change's recorded decisions as a JSON array
   interactive land     land a /flow-interactive request: rebase, check, push (see: flow interactive)
   policy get  read role pairs (see: flow policy)
+  quota snapshot  store the status line's weekly-quota %, at most hourly (see: flow quota)
   tasks tick <change> <task-id>  flip a task's checkbox and its steps' checkboxes
   change save <name>   keep a change's tasks.md, self-review bundle and run reports in flowd (see: flow change)
   change file <name> <path>  print one saved file of a change
@@ -92,6 +94,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return runChange(ctx, args[1:], getenv, stdout, stderr)
 	case "self-review":
 		return runSelfReview(ctx, args[1:], getenv, stdout, stderr)
+	case "quota":
+		return runQuota(ctx, args[1:], getenv, stdin, stderr, time.Now)
 	case "setup":
 		return runSetup(args[1:], getenv, stdout, stderr)
 	case "interactive":
