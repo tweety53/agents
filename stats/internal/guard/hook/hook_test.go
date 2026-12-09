@@ -209,6 +209,11 @@ func trackerStore(t *testing.T, main string) (vars map[string]string, log string
 		switch {
 		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
 			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"stage":"flow.implement","request":2,"endedAt":null}]}`, key)
+		case r.URL.Path == "/api/v1/stage-runs" && (r.URL.Query().Get("name") == "c1" || r.URL.Query().Get("name") == "k-r2") &&
+			r.URL.Query().Get("project_key") == key:
+			fmt.Fprintf(w, `{"stageRuns":[{"changeName":%q,"projectKey":%q,"stage":"flow.implement","request":2,"endedAt":null}]}`, r.URL.Query().Get("name"), key)
+		case r.URL.Path == "/api/v1/stage-runs":
+			fmt.Fprint(w, `{"stageRuns":[]}`)
 		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
 			fmt.Fprint(w, `{"state":"IMPLEMENTING"}`)
 		default:
@@ -264,6 +269,37 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 		" -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + sha + "\n"
 	if b, _ := os.ReadFile(log); string(b) != want {
 		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// TestDispatchTrackerResumedSessionFallsBackToTheWorktreeChange: a dispatch from a session the
+// store holds no stage run for (a resumed session's new id) still begins a row, under the open
+// run of the change named by its cwd's branch (as is, else less a request's `-r<n>`), else by the
+// branch of the `Worktree:` path its prompt names.
+func TestDispatchTrackerResumedSessionFallsBackToTheWorktreeChange(t *testing.T) {
+	t.Parallel()
+	main, _ := repoFixture(t)
+	vars, log := trackerStore(t, main)
+	wts := map[string]string{}
+	for _, b := range []string{"c1-r2", "k-r2"} {
+		wts[b] = filepath.Join(filepath.Dir(main), "repo-worktrees", b)
+		gitIn(t, main, "worktree", "add", "-q", wts[b], "-b", b)
+	}
+	for i, c := range []struct{ name, cwd, worktree, want string }{
+		{"request worktree cwd", wts["c1-r2"], "", "-C " + wts["c1-r2"] + " -change c1 "},
+		{"a change named like a request branch", wts["k-r2"], "", "-C " + wts["k-r2"] + " -change k-r2 "},
+		{"main checkout cwd, prompt worktree", main, "Worktree: " + wts["c1-r2"] + " (branch c1-r2)\n", "-C " + main + " -change c1 "},
+	} {
+		_ = os.Remove(log)
+		prompt := c.worktree + "Key: task-1-implementer\nRole: implementer\n" + pointer
+		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s2", "cwd": c.cwd, "tool_use_id": fmt.Sprint("tu", i),
+			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
+		if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+			t.Fatalf("%s: begin: rc %d, out %q", c.name, rc, out)
+		}
+		if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), "record dispatch begin "+c.want) {
+			t.Errorf("%s: flow calls %q, want a begin with %q", c.name, b, c.want)
+		}
 	}
 }
 
@@ -600,8 +636,10 @@ func pairStore(t *testing.T, main, state string, policyStatus int) map[string]st
 		switch {
 		case r.URL.Path == "/api/v1/stage-runs" && state == "":
 			w.WriteHeader(http.StatusInternalServerError)
-		case r.URL.Path == "/api/v1/stage-runs" && r.URL.Query().Get("session_id") == "s1":
+		case r.URL.Path == "/api/v1/stage-runs" && (r.URL.Query().Get("session_id") == "s1" || r.URL.Query().Get("name") == "c1"):
 			fmt.Fprintf(w, `{"stageRuns":[{"changeName":"c1","projectKey":%q,"command":"/flow","stage":"flow.plan","endedAt":null}]}`, key)
+		case r.URL.Path == "/api/v1/stage-runs":
+			fmt.Fprint(w, `{"stageRuns":[]}`)
 		case r.URL.Path == "/api/v1/changes/"+key+"/c1":
 			fmt.Fprintf(w, `{"state":%q}`, state)
 		case r.URL.Path == "/api/v1/policy" && policyStatus == pairGarbled:
@@ -761,5 +799,21 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 			"Model": "flash", "Prompt": "Role: explorer\n" + agPointer}}})
 	if out, rc := runHook(t, "dispatch-tracker", ag, vars); rc != 0 || out != `{"decision":"allow"}` {
 		t.Errorf("invoke_subagent: rc %d, out %s, want allowed", rc, out)
+	}
+}
+
+// TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair: a resumed session (no stage run under its
+// id) still meets the pair policy of the change its prompt's worktree names.
+func TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair(t *testing.T) {
+	t.Parallel()
+	main, _ := repoFixture(t)
+	wt := filepath.Join(filepath.Dir(main), "repo-worktrees", "c1-r2")
+	gitIn(t, main, "worktree", "add", "-q", wt, "-b", "c1-r2")
+	vars := pairStore(t, main, "IMPLEMENTING", 200)
+	in := map[string]any{"subagent_type": "flow-medium", "model": "opus",
+		"prompt": "Worktree: " + wt + "\nKey: task-1\nRole: implementer\n" + pointer}
+	p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s2", "cwd": main, "tool_use_id": "tu1", "tool_input": in})
+	if out, rc := runHook(t, "dispatch-tracker", p, vars); rc != 0 || !strings.Contains(out, "pair-not-allowed") {
+		t.Errorf("rc %d, out %q, want a pair-not-allowed deny", rc, out)
 	}
 }

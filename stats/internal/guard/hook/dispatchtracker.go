@@ -162,21 +162,23 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 		_, _ = io.WriteString(stdout, hookDenyJSON(dtPointerReason))
 		return
 	}
-	if reason := dtRequestDeny(env, payload, in); reason != "" {
+	run := dtSession(env, strOf(payload["session_id"]), strOf(payload["cwd"]), prompt)
+	if reason := dtRequestDeny(env, payload, in, run); reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
 		return
 	}
-	if reason := dtPairDeny(env, payload, in); reason != "" {
+	if reason := dtPairDeny(env, payload, in, run); reason != "" {
 		_, _ = io.WriteString(stdout, hookDenyJSON(reason))
 		return
 	}
-	if args := dtBegin(env, payload, in); args != nil {
+	if args := dtBegin(env, payload, in, run); args != nil {
 		_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", args...)
 	}
 }
 
-// dtBegin is the `flow record dispatch begin` argv for the dispatch, nil when none is owed.
-func dtBegin(env core.Env, payload, in map[string]any) []string {
+// dtBegin is the `flow record dispatch begin` argv for the dispatch under run, nil when none is
+// owed.
+func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
 	roleID := dtRoleID(prompt, typ)
 	role := dtRowRole[roleID]
@@ -197,7 +199,6 @@ func dtBegin(env core.Env, payload, in map[string]any) []string {
 		session == "" || cwd == "" {
 		return nil
 	}
-	run := dtSession(env, session)
 	if run.change == "" {
 		return nil
 	}
@@ -366,7 +367,7 @@ func dtPromptRequest(prompt, change string) string {
 
 // dtRequestDeny is the deny reason for a /flow-interactive dispatch whose request is not open in
 // the store, "" when it passes (see the header's step 4).
-func dtRequestDeny(env core.Env, payload, in map[string]any) string {
+func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
 	switch dtRoleID(prompt, typ) {
 	case "implementer", "operator-asked", "general":
@@ -377,7 +378,6 @@ func dtRequestDeny(env core.Env, payload, in map[string]any) string {
 	if typ == "Explore" || typ == "Plan" || strings.HasPrefix(key, "self-review-") || strings.HasPrefix(key, "panel-") {
 		return ""
 	}
-	run := dtSession(env, strOf(payload["session_id"]))
 	if run.command != "/flow-interactive" || run.change == "" || run.project == "" ||
 		dtFinished(env, run.project, "", run.change) {
 		return ""
@@ -423,13 +423,12 @@ func dtRequestDeny(env core.Env, payload, in map[string]any) string {
 // dtPairDeny is the deny reason for a dispatch in a flow session whose change is not FINISHED and
 // whose subagent_type + model + effort is none of its role's allowed pairs, "" when it passes (see
 // the header's step 5).
-func dtPairDeny(env core.Env, payload, in map[string]any) string {
+func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	typ, model, effort := strOf(in["subagent_type"]), strOf(in["model"]), strOf(in["effort"])
 	role := dtRoleID(strOf(in["prompt"]), typ)
 	if role == "" || payload["antigravity"] == true {
 		return ""
 	}
-	run := dtSession(env, strOf(payload["session_id"]))
 	if run.change == "" || run.project == "" || dtFinished(env, run.project, "", run.change) {
 		return ""
 	}
@@ -558,7 +557,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 		strings.HasPrefix(key, "self-review-") {
 		return
 	}
-	run := dtSession(env, session)
+	run := dtSession(env, session, strOf(payload["cwd"]), prompt)
 	_, dir := dtChangeMain(env, strOf(payload["cwd"]), run.project, prompt)
 	if run.change == "" || dir == "" {
 		return
@@ -608,14 +607,53 @@ func dtCommit(env core.Env, report, cwd, dir string) string {
 
 type dtRun struct{ change, project, request, command string }
 
-// dtSession is the session's latest open stage run, else its latest; all "" when the store does
-// not answer.
-func dtSession(env core.Env, session string) dtRun {
-	if session == "" {
-		return dtRun{}
+// dtSession is the session's latest open stage run, else its latest. When the session holds none
+// (a resumed session runs under a new id), it is the same of the change named by the branch of
+// cwd, else of a `<main>-worktrees/<dir>` path the prompt names — the branch as is, else with a
+// request branch's `-r<n>` cut — under that checkout's project. All "" when none resolves or the
+// store does not answer.
+func dtSession(env core.Env, session, cwd, prompt string) dtRun {
+	if session != "" {
+		if run, err := dtLatestRun(env, url.Values{"session_id": {session}}); run.change != "" || err != nil {
+			return run
+		}
 	}
+	for _, d := range append([]string{cwd}, dtWorktreeDir.FindAllString(prompt, -1)...) {
+		if d == "" {
+			continue
+		}
+		out, rc, err := hookRun(env, hookBound(env, 5*time.Second), "", "git", "-C", d, "branch", "--show-current")
+		branch := strings.TrimSpace(string(out))
+		main, _ := dtChangeMain(env, d, "", "")
+		if err != nil || rc != 0 || branch == "" || main == "" {
+			continue
+		}
+		names := []string{branch}
+		if cut := dtRequestBranch.ReplaceAllString(branch, ""); cut != branch {
+			names = append(names, cut)
+		}
+		for _, name := range names {
+			if run, err := dtLatestRun(env, url.Values{"name": {name}, "project_key": {core.ProjectKey(main)}}); run.change != "" || err != nil {
+				return run
+			}
+		}
+	}
+	return dtRun{}
+}
+
+var (
+	// dtRequestBranch is a /flow-interactive request branch's `-r<n>` suffix.
+	dtRequestBranch = regexp.MustCompile(`-r\d+$`)
+	// dtWorktreeDir is a `<main>-worktrees/<dir>` path a prompt names.
+	dtWorktreeDir = regexp.MustCompile("/[^\\s`'\"]+?-worktrees/[^\\s`'\"/]+")
+)
+
+// dtLatestRun is the latest open stage run q filters to, else its latest; all "" and err when the
+// store does not answer.
+func dtLatestRun(env core.Env, q url.Values) (dtRun, error) {
 	// ponytail: an open run older than the 50 latest is missed; filter ended_at server-side if that bites.
-	q := url.Values{"session_id": {session}, "sort": {"-started_at"}, "limit": {"50"}}
+	q.Set("sort", "-started_at")
+	q.Set("limit", "50")
 	v, err := core.GetJSON(env, "/api/v1/stage-runs?"+q.Encode(), hookBound(env, 2*time.Second))
 	body, _ := v.(map[string]any)
 	list, _ := body["stageRuns"].([]any)
@@ -637,7 +675,7 @@ func dtSession(env core.Env, session string) dtRun {
 	if n, ok := run["request"].(json.Number); ok && n.String() != "0" {
 		out.request = n.String()
 	}
-	return out
+	return out, err
 }
 
 // dtChangeMain is the main checkout of the session's change and the directory a `flow record`
