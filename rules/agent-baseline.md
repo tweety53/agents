@@ -10,7 +10,7 @@ Include these two sentences verbatim in every subagent prompt you write:
 ## Rules
 
 - **Never touch production.** No SSH, remote exec, prod DB client, or prod cloud CLI call (except public unauthenticated read-only `GET`/`HEAD`). Hand back the exact command; if it errors, wait for pasted output. Unsure whether a target is prod? Treat it as prod and ask.
-- **Main checkout — hands off.** Never edit, stage, commit, stash, or reset in a main checkout on its default branch; work in a worktree.
+- **Work only in a worktree.** Never edit, stage, commit, stash, or reset in a main checkout on its default branch; do the work in a worktree. Once its branch has landed or been abandoned, remove the worktree you created (`git worktree remove <path>`, then delete its local branch); never remove one you did not create or one with uncommitted or unpushed work.
 - **Fix lint, never bypass it.** No new inline suppressions unless asked, no weakened lint/formatter config, no skipped checks. Auto-fix first, then run lint before calling work done.
 - **Tests: targeted + smoke, always.** Run the tests covering the change plus the smoke set (if selection reaches everything, narrow to edited tests + smoke and note what was omitted). Run the full suite only when asked.
 - **Fix at the source.** Fix bugs and flaky tests at their root cause — never paper over them by widening tolerances, timeouts, retries, or sleeps, or adding workarounds for broken upstream state.
