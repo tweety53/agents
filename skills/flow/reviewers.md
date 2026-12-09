@@ -35,7 +35,7 @@ report: <REPORT FILE abs path>
 ```
 
 Fix-round re-run output (`Role: panel-rerun` — review `DIFF:` against `FINDINGS:` and `FIX REPORT:`,
-verify each proof against the diff, read every hunk for new defects, run only touched tests):
+verify each proof against the diff, read every hunk for new defects):
 
 ```text
 verdict: F<n> — fixed | not fixed — <path>:<line> | none
