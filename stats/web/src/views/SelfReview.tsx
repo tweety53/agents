@@ -27,7 +27,7 @@ export const findingRef = (r: SelfReviewRow) => `${r.change}#${r.id}`;
 
 /** The line to paste to an agent: the identifier and how it reads the finding. */
 export const agentPrompt = (r: SelfReviewRow) =>
-  `Analyze self-review finding ${findingRef(r)} and propose a solution, without implementing it yet: read it with \`flow self-review finding-get ${r.id}\`. First test that the solution cuts prompts/tooling.`;
+  `Analyze self-review finding ${findingRef(r)} and propose a solution, without implementing it yet: read it with \`flow self-review finding-get ${r.id}\`. First check whether a simplification or cut (less prompt, tooling or code) resolves it; propose another solution only if cutting cannot.`;
 
 /** The theme tag a note opens with (`[theme: <tag>] `), and the note without it. */
 export function splitTheme(note: string): { theme: string; title: string } {

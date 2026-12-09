@@ -22,7 +22,7 @@ import { FlowHealth, nested, panelOf } from "./FlowHealth";
 import { DailyCosts } from "./DailyCosts";
 import { ReviewDynamics } from "./ReviewDynamics";
 import { Reviewers } from "./Reviewers";
-import { SelfReview } from "./SelfReview";
+import { SelfReview, agentPrompt } from "./SelfReview";
 import { StageLeaderboard } from "./StageLeaderboard";
 import { StateBoard } from "./StateBoard";
 import { Trend } from "./Trend";
@@ -1036,6 +1036,11 @@ describe("views render their fixture response's actual values", () => {
     });
   const fixtureRows = () => (fixtures["self-review"].rows as unknown as SelfReviewRow[]);
 
+  it("self-review: the agent prompt ends by asking to check a cut before another solution", () => {
+    const prompt = agentPrompt(fixtureRows()[0]);
+    expect(prompt).toMatch(/First check whether a simplification or cut \(less prompt, tooling or code\) resolves it; propose another solution only if cutting cannot\.$/);
+  });
+
   it("self-review: opens on To review with the structured detail; approve sends the reason", async () => {
     servePages(fixtureRows());
     const user = userEvent.setup();
@@ -1058,7 +1063,7 @@ describe("views render their fixture response's actual values", () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("kan-1#3"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("flow self-review finding-get 3"));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("propose"));
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("prompts/tooling"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("only if cutting cannot"));
     expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("Implement"));
 
     await user.type(screen.getByLabelText("Reason"), "worth it");
