@@ -1054,12 +1054,12 @@ var hookChecks = func() []hookCheck {
 				"    Add this entry to \"PreToolUse\" in {settings}:"},
 			snippet: `
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "matcher": "*",
         "hooks": [
           { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true", "timeout": 300 }
         ]
       }`,
-			regs: []hookReg{{event: "PreToolUse", matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash", timeout: 300}}},
+			regs: []hookReg{{event: "PreToolUse", matcher: "*", timeout: 300}}},
 	}
 }()
 
@@ -1145,17 +1145,32 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 				"  would print the wrong remedy.", config, c.label, err)
 		}
 		if bytes.Contains(b, []byte(c.identifier)) {
-			m := snippetTimeout.FindStringSubmatch(c.snippet)
-			if m == nil {
-				return
+			v, _ := decodeJSON(b)
+			root, _ := v.(map[string]any)
+			hooks, _ := root["hooks"].(map[string]any)
+			stale := false
+			for _, r := range c.regs {
+				if len(staleMatcherGroups(hooks[r.event], c.identifier, r.matcher)) > 0 {
+					warning = []string{
+						fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"matcher\": %q,", c.label, config, r.matcher),
+						"    so it misses calls it checks. Register it as:"}
+					stale = true
+					break
+				}
 			}
-			want, _ := strconv.ParseFloat(m[1], 64)
-			if v, err := decodeJSON(b); err == nil && hasTimeout(v, c.identifier, want) {
-				return
+			if !stale {
+				m := snippetTimeout.FindStringSubmatch(c.snippet)
+				if m == nil {
+					return
+				}
+				want, _ := strconv.ParseFloat(m[1], 64)
+				if hasTimeout(v, c.identifier, want) {
+					return
+				}
+				warning = []string{
+					fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"timeout\": %s,", c.label, config, m[1]),
+					"    so the harness may kill it mid-check. Register it as:"}
 			}
-			warning = []string{
-				fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"timeout\": %s,", c.label, config, m[1]),
-				"    so the harness may kill it mid-check. Register it as:"}
 		}
 	}
 	fmt.Fprintln(s.stdout)
@@ -1163,6 +1178,47 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 		fmt.Fprintln(s.stdout, strings.ReplaceAll(l, "{settings}", config))
 	}
 	fmt.Fprintf(s.stdout, "%s\n\n", c.snippet)
+}
+
+// staleMatcherGroups is every group of groups (an event's hook list) holding an entry whose command
+// names identifier and whose "matcher" is not want; none when want is "".
+func staleMatcherGroups(groups any, identifier, want string) []map[string]any {
+	list, _ := groups.([]any)
+	var out []map[string]any
+	for _, g := range list {
+		m, _ := g.(map[string]any)
+		if want != "" && m != nil && m["matcher"] != want && len(commandObjects(m, identifier)) > 0 {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// splitForeign leaves group (one of an event's hook groups) without its entries naming identifier
+// and returns them when a hook not run by flow-guard-hook shares the group, so a matcher fix never
+// widens the user's own hook; nil, group untouched, when every entry is flow's.
+func splitForeign(group map[string]any, identifier string) []any {
+	list, _ := group["hooks"].([]any)
+	var mine, rest []any
+	foreign := false
+	for _, e := range list {
+		m, _ := e.(map[string]any)
+		cmd, _ := m["command"].(string)
+		switch {
+		case strings.Contains(cmd, identifier):
+			mine = append(mine, e)
+		case !strings.Contains(cmd, "flow-guard-hook"):
+			foreign = true
+			rest = append(rest, e)
+		default:
+			rest = append(rest, e)
+		}
+	}
+	if !foreign {
+		return nil
+	}
+	group["hooks"] = rest
+	return mine
 }
 
 // hasTimeout reports whether any object anywhere in v whose "command" names identifier carries
@@ -1321,6 +1377,19 @@ func mergeRegistrations(root map[string]any, out io.Writer) bool {
 			hooks := object(root, "hooks")
 			groups, _ := hooks[r.event].([]any)
 			found := commandObjects(groups, c.identifier)
+			stale := staleMatcherGroups(groups, c.identifier, r.matcher)
+			for _, g := range stale {
+				if moved := splitForeign(g, c.identifier); moved != nil {
+					groups = append(groups, map[string]any{"matcher": r.matcher, "hooks": moved})
+					hooks[r.event] = groups
+				} else {
+					g["matcher"] = r.matcher
+				}
+			}
+			if len(stale) > 0 {
+				fmt.Fprintf(out, "  ✓ set \"matcher\": %q on %s hook %s\n", r.matcher, r.event, c.identifier)
+				changed = true
+			}
 			switch {
 			case len(found) == 0:
 				entry := map[string]any{"type": "command", "command": hookCommand(c.identifier)}
@@ -1340,7 +1409,7 @@ func mergeRegistrations(root map[string]any, out io.Writer) bool {
 				}
 				fmt.Fprintf(out, "  ✓ set \"timeout\": %d on %s hook %s\n", r.timeout, r.event, c.identifier)
 				changed = true
-			default:
+			case len(stale) == 0:
 				fmt.Fprintf(out, "  – %s hook %s already present\n", r.event, c.identifier)
 			}
 		}

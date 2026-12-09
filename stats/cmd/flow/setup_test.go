@@ -113,10 +113,13 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 	if !strings.Contains(out, `  ✓ set "timeout": 300 on PreToolUse hook block-unsafe-commands`) {
 		t.Fatalf("the timeout-less block-unsafe hook was not fixed:\n%s", out)
 	}
+	if !strings.Contains(out, `  ✓ set "matcher": "*" on PreToolUse hook block-unsafe-commands`) {
+		t.Fatalf("the block-unsafe hook's narrow matcher was not widened:\n%s", out)
+	}
 	assertAllRegistered(t, path)
 	got, _ := os.ReadFile(path)
 	s := string(got)
-	for _, want := range []string{`"model": "opus"`, `"N": 1.50`, `"Bash(ls *)"`, `"deny": [`, `"command": "mine.sh"`, `"timeout": 5`, `"command": "say done"`, `"zlast": true`} {
+	for _, want := range []string{`"matcher": "*"`, `"model": "opus"`, `"N": 1.50`, `"Bash(ls *)"`, `"deny": [`, `"command": "mine.sh"`, `"timeout": 5`, `"command": "say done"`, `"zlast": true`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("lost %s:\n%s", want, s)
 		}
@@ -433,5 +436,63 @@ func TestLegacyJournalsWarnNamesEachFile(t *testing.T) {
 	warnLegacyJournals(t.TempDir(), &stderr)
 	if stderr.Len() != 0 {
 		t.Errorf("an empty state root warned: %q", stderr.String())
+	}
+}
+
+// A hook registered under a narrower matcher than its check's is warned about with the snippet.
+func TestWarnUnregisteredHookNamesANarrowMatcher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	in := `{"hooks": {"PreToolUse": [{"matcher": "Edit|Bash", "hooks": [{"type": "command", "command": "` +
+		`\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true", "timeout": 300}]}]}}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	s := &installer{stdout: &out, stderr: &out}
+	for _, c := range hookChecks {
+		if c.identifier == "block-unsafe-commands" {
+			s.warnUnregisteredHook(path, c)
+		}
+	}
+	if !strings.Contains(out.String(), `without "matcher": "*"`) {
+		t.Fatalf("no matcher warning:\n%s", out.String())
+	}
+}
+
+// A narrow-matcher group the user's own hook shares keeps its matcher and that hook; the flow
+// entry moves to its own "*" group.
+func TestRegisterHooksSplitsASharedNarrowGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	in := `{"hooks": {"PreToolUse": [{"matcher": "Edit|Bash", "hooks": [
+  {"type": "command", "command": "mine.sh"},
+  {"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true", "timeout": 300}]}]}}`
+	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRegister(t, path); err != nil {
+		t.Fatal(err)
+	}
+	assertAllRegistered(t, path)
+	b, _ := os.ReadFile(path)
+	v, err := decodeJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, _ := v.(map[string]any)["hooks"].(map[string]any)["PreToolUse"].([]any)
+	var user, flow map[string]any
+	for _, g := range groups {
+		m := g.(map[string]any)
+		if len(commandObjects(m, "mine.sh")) > 0 {
+			user = m
+		}
+		if len(commandObjects(m, "block-unsafe-commands")) > 0 {
+			flow = m
+		}
+	}
+	if user == nil || user["matcher"] != "Edit|Bash" || len(user["hooks"].([]any)) != 1 {
+		t.Fatalf("the user's group changed: %s", b)
+	}
+	if flow == nil || flow["matcher"] != "*" || len(flow["hooks"].([]any)) != 1 {
+		t.Fatalf("the flow entry is not alone in a \"*\" group: %s", b)
 	}
 }

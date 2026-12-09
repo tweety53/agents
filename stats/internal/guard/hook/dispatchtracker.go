@@ -605,7 +605,7 @@ func dtCommit(env core.Env, report, cwd, dir string) string {
 	return ""
 }
 
-type dtRun struct{ change, project, request, command string }
+type dtRun struct{ change, project, request, command, stage string }
 
 // dtSession is the session's latest open stage run, else its latest. When the session holds none
 // (a resumed session runs under a new id), it is the same of the change named by the branch of
@@ -614,7 +614,7 @@ type dtRun struct{ change, project, request, command string }
 // store does not answer.
 func dtSession(env core.Env, session, cwd, prompt string) dtRun {
 	if session != "" {
-		if run, err := dtLatestRun(env, url.Values{"session_id": {session}}); run.change != "" || err != nil {
+		if run, err := dtLatestRun(env, url.Values{"session_id": {session}}, hookBound(env, 2*time.Second)); run.change != "" || err != nil {
 			return run
 		}
 	}
@@ -633,7 +633,7 @@ func dtSession(env core.Env, session, cwd, prompt string) dtRun {
 			names = append(names, cut)
 		}
 		for _, name := range names {
-			if run, err := dtLatestRun(env, url.Values{"name": {name}, "project_key": {core.ProjectKey(main)}}); run.change != "" || err != nil {
+			if run, err := dtLatestRun(env, url.Values{"name": {name}, "project_key": {core.ProjectKey(main)}}, hookBound(env, 2*time.Second)); run.change != "" || err != nil {
 				return run
 			}
 		}
@@ -649,12 +649,12 @@ var (
 )
 
 // dtLatestRun is the latest open stage run q filters to, else its latest; all "" and err when the
-// store does not answer.
-func dtLatestRun(env core.Env, q url.Values) (dtRun, error) {
+// store does not answer within bound.
+func dtLatestRun(env core.Env, q url.Values, bound time.Duration) (dtRun, error) {
 	// ponytail: an open run older than the 50 latest is missed; filter ended_at server-side if that bites.
 	q.Set("sort", "-started_at")
 	q.Set("limit", "50")
-	v, err := core.GetJSON(env, "/api/v1/stage-runs?"+q.Encode(), hookBound(env, 2*time.Second))
+	v, err := core.GetJSON(env, "/api/v1/stage-runs?"+q.Encode(), bound)
 	body, _ := v.(map[string]any)
 	list, _ := body["stageRuns"].([]any)
 	var run map[string]any
@@ -671,7 +671,7 @@ func dtLatestRun(env core.Env, q url.Values) (dtRun, error) {
 			break
 		}
 	}
-	out := dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"]), command: strOf(run["command"])}
+	out := dtRun{change: strOf(run["changeName"]), project: strOf(run["projectKey"]), command: strOf(run["command"]), stage: strOf(run["stage"])}
 	if n, ok := run["request"].(json.Number); ok && n.String() != "0" {
 		out.request = n.String()
 	}

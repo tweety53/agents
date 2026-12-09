@@ -194,6 +194,8 @@ flowchart TD
 
 A new session's start mark is denied without a Jira-keyed name (`interactive-jira-missing`; override `-no-jira`) or
 beside an idle open session (`interactive-session-idle`; override `-new-session '<reason>'`); resuming is never denied.
+Until the session holds that mark and an open request, every tool call outside the start sequence is denied
+(`interactive-session-missing`, `interactive-request-missing`), so every ask is recorded.
 
 Canonical: `skills/flow-interactive/SKILL.md`.
 
