@@ -65,7 +65,7 @@ import (
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
 func init() { core.Registry["plan-check"] = planCheck }
 
-const pcLimit = 120 * time.Second
+const pcLimit = 5 * time.Minute
 
 var (
 	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
