@@ -6,9 +6,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// The self-review pass runs after land and gates cleanup: its marker is
-// flowd's completed flow.self-review stage run, never a committed report
-// (KAN-1073). The fixture's flow stub answers `flow stage completed` from
+// The self-review pass runs after land and is optional for cleanup: its
+// marker is flowd's completed flow.self-review stage run, never a committed
+// report (KAN-1073). The fixture's flow stub answers `flow stage completed` from
 // $WORK/sr-completed, and $WORK/sr-unreachable stands in for a flowd that
 // cannot answer.
 
@@ -62,21 +62,23 @@ sut land "$WORK/a" demo
 check "reland: flowLandBase kept" '[ "$(git -C "$WORK/a-worktrees/demo" config branch.spectre/demo.flowLandBase)" = first-base ]'`}})
 }
 
-// TestCleanupRefusesWithoutSelfReview pins cleanup's gate: no completed run
-// is exit 1, flowd unreachable exit 2, and nothing is removed.
-func TestCleanupRefusesWithoutSelfReview(t *testing.T) {
+// TestCleanupRunsWithoutSelfReview pins that a self-review pass that never
+// ran does not block cleanup: no completed run still finishes, while a flowd
+// that cannot answer is exit 2 and removes nothing.
+func TestCleanupRunsWithoutSelfReview(t *testing.T) {
 	smoke.Heavy(t)
-	icRunCases(t, []icCaseDef{{"cleanup_refuses", `# --- cleanup_refuses ---
+	icRunCases(t, []icCaseDef{{"cleanup_without_self_review", `# --- cleanup_without_self_review ---
 fixture
-to_land "cleanup_refuses: " no-report
+to_land "cleanup_without_self_review: " no-report
 sut land "$WORK/a" demo
-sut cleanup "$WORK/a" demo
-check "cleanup_refuses: no completed run stops cleanup" \
-  '[ "$RC" -eq 1 ] && printf "%s" "$OUT" | tail -1 | grep -q "^STOP: self-review-report — flow.self-review has not completed for demo"'
-check "cleanup_refuses: nothing was removed" '[ -d "$WORK/a-worktrees/demo" ] && [ -d "$WORK/b-worktrees/demo" ]'
 touch "$WORK/sr-unreachable"
 sut cleanup "$WORK/a" demo
-check "cleanup_refuses: flowd unreachable is exit 2" '[ "$RC" -eq 2 ] && grep -q "flowd cannot say whether flow.self-review completed for demo" "$WORK/stderr"'`}})
+check "cleanup_without_self_review: flowd unreachable is exit 2" '[ "$RC" -eq 2 ] && grep -q "flowd cannot say whether flow.self-review completed for demo" "$WORK/stderr"'
+check "cleanup_without_self_review: nothing was removed" '[ -d "$WORK/a-worktrees/demo" ] && [ -d "$WORK/b-worktrees/demo" ]'
+rm "$WORK/sr-unreachable"
+sut cleanup "$WORK/a" demo
+check "cleanup_without_self_review: no completed run still finishes" '[ "$RC" -eq 0 ] && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'
+check "cleanup_without_self_review: the open flow.self-review run closes skipped" 'grep -q "stage end .*-stage flow.self-review -outcome skipped" "$WORK/stages.log"'`}})
 }
 
 // TestCleanupRefusesStageWithoutPassRow pins that a completed flow.self-review
@@ -105,7 +107,8 @@ to_land "cleanup_runs: " no-report
 sut land "$WORK/a" demo
 touch "$WORK/sr-completed"
 sut cleanup "$WORK/a" demo
-check "cleanup_runs: cleanup finishes" '[ "$RC" -eq 0 ] && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'`}})
+check "cleanup_runs: cleanup finishes" '[ "$RC" -eq 0 ] && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'
+check "cleanup_runs: a completed flow.self-review run is not ended again" '! grep -q "stage end .*-stage flow.self-review" "$WORK/stages.log"'`}})
 }
 
 // TestLandPrintsNoInReviewTransition pins that no route's land output asks

@@ -14,8 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tweety53/agents/stats/internal/api"
+	"github.com/tweety53/agents/stats/internal/config"
+	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/smoke"
+	"github.com/tweety53/agents/stats/internal/store"
+	"github.com/tweety53/agents/stats/internal/storetest"
 )
 
 // TestInteractiveLand pins `flow interactive land` (kan-1081 self-review,
@@ -322,5 +327,66 @@ func writeTestFile(t *testing.T, path, body string) {
 	}
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestInteractiveCloseWithoutSelfReview pins that `flow interactive close`
+// finishes a session whose self-review pass never ran: no
+// self-review-context.md on disk and no flow.self-review stage in flowd. The
+// worktree goes and the change ends FINISHED.
+func TestInteractiveCloseWithoutSelfReview(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainDir := filepath.Join(root, "main")
+	wt := filepath.Join(root, "main-worktrees", "demo")
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main", mainDir)
+	git("-C", mainDir, "commit", "-q", "--allow-empty", "-m", "base")
+	git("-C", mainDir, "worktree", "add", "-q", "-b", "demo", wt)
+
+	env := newTestEnv(t)
+	st := storetest.NewStore(t)
+	projectKey, mainCheckout, err := fallback.ProjectKey(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutChange(context.Background(), store.Change{
+		ProjectKey: projectKey, MainCheckoutPath: mainCheckout, Name: "demo",
+		State: store.StateInProgress, UpdatedAt: time.Now(), UpdatedBy: "test",
+	}); err != nil {
+		t.Fatalf("seed change: %v", err)
+	}
+	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, st, st, st, st, nil, api.WithChangeFiles(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var stdout, stderr strings.Builder
+	if code := run(context.Background(), []string{"interactive", "close", "-addr", ts.URL, "-C", mainDir, "demo"},
+		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("close exit = %d, want 0; stderr: %s", code, stderr.String())
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree %s still present (stat err %v)", wt, err)
+	}
+	got, err := st.GetChange(context.Background(), projectKey, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != store.StateFinished {
+		t.Errorf("state = %q, want %q", got.State, store.StateFinished)
 	}
 }

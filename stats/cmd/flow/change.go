@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -25,13 +26,12 @@ save keeps the files of a change that outlive its worktree in flowd
 (KAN-1073): its plan, <wt>/spectre/changes/<name>/tasks.md or else
 /flow-fast's <wt>/.superpowers/sdd/<name>/tasks.md, saved as tasks.md, and
 <wt>/.superpowers/sdd/<name>/self-review-context.md, <wt> the git worktree
--C names (default: cwd). A change with no plan at all (/flow-interactive)
-saves the bundle alone. It also keeps every *-report-*.md and
+-C names (default: cwd). The bundle and the plan are each optional: a
+change holding neither saves nothing and exits 0. It also keeps every *-report-*.md and
 visual-manifest-*.json under .superpowers/sdd/ of that worktree and of every
 other worktree the change's record names, each as
 reports.<repository>.<file>; one that cannot be read or saved is skipped. Every /flow* cleanup runs it once, before the
-worktrees are removed. A missing bundle is refused, exit 1, naming it,
-before anything is written; a second save replaces the bodies.
+worktrees are removed. A second save replaces the bodies.
 
 file prints one saved file's body on stdout; exit 1 when flowd holds none.
 
@@ -120,32 +120,28 @@ func runChange(ctx context.Context, args []string, getenv func(string) string, s
 		return 1
 	}
 	wt := strings.TrimSpace(string(top))
-	// The first plan found is saved, and none is no refusal; the bundle is
-	// required (checked under .flow/sdd/ first, then legacy .superpowers/sdd/).
+	// The first plan found is saved and so is the bundle (checked under
+	// .flow/sdd/ first, then legacy .superpowers/sdd/); a missing one is
+	// skipped, while one that exists but cannot be read exits 1.
 	var files [][2]string
 	var bodies []string
 	savedKind := map[string]bool{}
-	var lastBundleErr error
-	var lastBundlePath string
 	for _, file := range changeSavedFiles(name) {
 		if savedKind[file[0]] {
 			continue
 		}
 		p := filepath.Join(wt, file[1])
 		b, err := os.ReadFile(p)
-		if err != nil {
-			if file[0] == "self-review-context.md" && lastBundleErr == nil {
-				lastBundleErr, lastBundlePath = err, p
-			}
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "flow: change save: %v\n", err)
+			return 1
 		}
 		savedKind[file[0]] = true
 		files = append(files, file)
 		bodies = append(bodies, string(b))
-	}
-	if !savedKind["self-review-context.md"] {
-		fmt.Fprintf(stderr, "flow: change save: cannot read %s: %v\n", lastBundlePath, lastBundleErr)
-		return 1
 	}
 	reports, reportBodies := changeReports(ctx, f, projectKey, name, wt)
 	files, bodies = append(files, reports...), append(bodies, reportBodies...)

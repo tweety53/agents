@@ -89,20 +89,27 @@ func (c *ic) cleanup() error {
 	if !ok {
 		return c.die("self-review-state-unknown", "flowd cannot say whether flow.self-review completed for %s — nothing was removed", c.name)
 	}
+	// The self-review pass is optional: a change whose pass never ran cleans
+	// up; one whose flow.self-review stage completed must hold its pass row.
+	if done {
+		passed, err := c.selfReviewPassRow()
+		if err != nil {
+			return err
+		}
+		if !passed {
+			return c.stopAs("self-review-pass-missing", "self-review-report", "flow.self-review completed for "+c.name+" with no completed self-review-"+c.name+"-pass dispatch row — run the self-review pass, then re-run cleanup; nothing was removed")
+		}
+	}
 	if !done {
-		return c.stopAs("self-review-not-done", "self-review-report", "flow.self-review has not completed for "+c.name+" — run the self-review pass and end its stage completed, then re-run cleanup; nothing was removed")
-	}
-	passed, err := c.selfReviewPassRow()
-	if err != nil {
-		return err
-	}
-	if !passed {
-		return c.stopAs("self-review-pass-missing", "self-review-report", "flow.self-review completed for "+c.name+" with no completed self-review-"+c.name+"-pass dispatch row — run the self-review pass, then re-run cleanup; nothing was removed")
+		// land began flow.self-review; a pass that never ran closes skipped so
+		// the FINISHED change keeps no open stage run.
+		c.markEnd("flow.self-review", "skipped", "self-review pass not run before cleanup")
 	}
 	c.markBegin("flow.cleanup")
-	// The save keeps tasks.md and self-review-context.md in flowd before
-	// anything removes a worktree; a re-run past a removed canonical worktree
-	// already saved, since remove-change-worktrees refuses an unsaved one.
+	// The save keeps whichever of tasks.md and self-review-context.md the
+	// worktree holds in flowd before anything removes a worktree (each is
+	// optional); a re-run past a removed canonical worktree already saved,
+	// since remove-change-worktrees refuses one holding an unsaved file.
 	if c.findCanonical() {
 		out, rc := c.capture(c.cmd("/", "flow", "change", "save", "-C", c.canon, c.name))
 		if out != "" {

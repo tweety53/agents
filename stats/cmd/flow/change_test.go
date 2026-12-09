@@ -80,34 +80,61 @@ func TestChangeSaveUpsertsBothFiles(t *testing.T) {
 	}
 }
 
-// TestChangeSaveRefusesAMissingFileBeforeWriting pins the save's
-// all-or-nothing refusal: with only tasks.md on disk it exits 1 naming the
-// missing bundle, and flowd sees no PUT at all.
-func TestChangeSaveRefusesAMissingFileBeforeWriting(t *testing.T) {
+// TestChangeSaveWithoutBundleSavesWhatExists pins the optional bundle: with
+// only tasks.md on disk the save exits 0 and keeps tasks.md; with nothing on
+// disk it exits 0 and writes nothing.
+func TestChangeSaveWithoutBundleSavesWhatExists(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		label string
+		plan  bool
+		puts  int
+	}{{"plan only", true, 1}, {"nothing", false, 0}} {
+		t.Run(tc.label, func(t *testing.T) {
+			repo := gitRepo(t)
+			env := newTestEnv(t)
+			puts := 0
+			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					puts++
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer srv.Close()
+			if tc.plan {
+				writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", "# demo\n")
+			}
+			var stdout, stderr strings.Builder
+			code := run(context.Background(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
+				env.get, strings.NewReader(""), &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("exit = %d, want 0; stderr: %s", code, stderr.String())
+			}
+			if puts != tc.puts {
+				t.Errorf("flowd saw %d PUT(s), want %d", puts, tc.puts)
+			}
+		})
+	}
+}
+
+// TestChangeSaveUnreadableFileExitsOne pins that only a missing file is
+// skipped: a bundle that exists but cannot be read stops the save.
+func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
-	puts := 0
 	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut {
-			puts++
-		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", "# demo\n")
-
+	if err := os.MkdirAll(filepath.Join(repo, ".flow/sdd/demo/self-review-context.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr strings.Builder
 	code := run(context.Background(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1; stderr: %s", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), ".flow/sdd/demo/self-review-context.md") {
-		t.Errorf("stderr = %q, want the missing file named", stderr.String())
-	}
-	if puts != 0 {
-		t.Errorf("flowd saw %d PUT(s), want none before every file is present", puts)
 	}
 }
 
