@@ -11,7 +11,7 @@ Load `skills/flow-contracts/core.md` first. Argument is empty, a first request, 
 
 ## Session start & resume
 
-Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Until the `flow.plan` mark below exists, edits and `git commit|push` are denied.
+Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Until the `flow.plan` mark below exists, edits and `git commit|push` are denied. An ask to preview, draft, or confirm first holds only the edit: start the session, record the request, show the draft in step 1 (Look), then wait.
 
 Check `flow state list` (open changes): matching key/name resumes (**Resume**); `flow state get <key>` finding `FINISHED` ends in one line.
 - **Jira:** key in args, else latest In Progress `Interactive session` issue, else create `Interactive session <YYYY-MM-DD>` (no description; stop step writes it) and move to In Progress (skip on "no jira"; failures: `⚠ Jira: skipped — <reason>`).
