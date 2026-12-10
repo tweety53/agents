@@ -78,6 +78,21 @@ check "no_own_work: the clean HEAD==mb worktree prints CLEAN, no commits of its 
 check "no_own_work: it is not rebased" '! printf "%s" "$OUT" | grep -q "^REBASED: $B"'
 check "no_own_work: it is not reshaped" '! printf "%s" "$OUT" | grep -q "^WORKTREE: $B"'
 check "no_own_work: the worktree with a commit is still rebased" 'printf "%s" "$OUT" | grep -q "^REBASED: $WORK/a-worktrees/demo"'`},
+		{"base_mismatch", `# --- base_mismatch: a merge base that is not on origin/<base> stops, nothing rebased ---
+fixture
+B="$WORK/b-worktrees/demo"
+old="$(git -C "$WORK/b" rev-parse main)"
+fake="$(git -C "$B" commit-tree -p main -m other main^{tree})"
+sed -i.bak "s/$old/$fake/" "$WORK/state.json"
+sut prepare "$WORK/a" demo
+check "base_mismatch: prepare stops with exit 1" '[ "$RC" -eq 1 ]'
+check "base_mismatch: the stop is STOP: base naming the merge base and origin/main" 'printf "%s" "$OUT" | tail -1 | grep -q "^STOP: base — .*$fake.*origin/main.*flowBase"'
+check "base_mismatch: nothing was rebased" '! printf "%s" "$OUT" | grep -q "^REBASED:"'`},
+		{"base_match", `# --- base_match: a merge base on origin/<base> proceeds ---
+fixture
+sut prepare "$WORK/a" demo
+check "base_match: prepare exits 0" '[ "$RC" -eq 0 ]'
+check "base_match: no base stop" '! printf "%s" "$OUT" | grep -q "^STOP: base"'`},
 		{"no_own_work_dirty", `# --- no_own_work_dirty: HEAD==mb with a dirty tree is still rebased ---
 fixture
 B="$WORK/b-worktrees/demo"

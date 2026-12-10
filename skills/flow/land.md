@@ -12,7 +12,7 @@ Delete and commit task-only captures first, then:
 flow-guard integrate-change prepare <main-checkout> <name>
 ```
 
-`NEXT:` naming `cleanup` skips to **Run 2**. `STOP` handling: `unfinished-work` → finish per `verify.md`, re-run `prepare`; `sync-conflict` → **Conflict**, re-run `prepare`; `no-remote` → report.
+`NEXT:` naming `cleanup` skips to **Run 2**. `STOP` handling: `unfinished-work` → finish per `verify.md`, re-run `prepare`; `sync-conflict` → **Conflict**, re-run `prepare`; `base-mismatch` → set `branch.<branch>.flowBase` per the stop line, re-run `prepare`; `no-remote` → report.
 
 Take `ROUTE: <route>` unasked (`## default landing route`); only `ROUTE: ask` asks (**Open a pull request** *(recommended)*, **Merge and push**, or **Handle it manually**).
 
