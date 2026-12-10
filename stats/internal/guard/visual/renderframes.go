@@ -41,8 +41,13 @@ import (
 // Each reference not yet rendered — its PNG absent or blank (below the top
 // eighth, under 0.5% of pixels off the centre colour: a lazy pane caught
 // before it painted) — is rendered into
-// `<project root>/<mockups root>/<tag>/`, a directory this guard creates
-// with a `.gitignore` of `*`, so nothing in it is ever committed. A <tag>
+// `<mockups root>/<tag>/` — the mockups root resolved like every path cell
+// (an absolute `mockups` row as-is, a relative one under <project root>), the
+// exact path citations and consumers use, even when the root is a design
+// repo checkout outside the project. The guard creates only that one
+// sub-directory, with a `.gitignore` of `*`, so nothing it writes is ever
+// committed or shown by `git status` of the checkout holding the root, and no
+// tracked file is modified. A <tag>
 // equal to a committed sub-directory of the mockups root is refused (exit
 // 2): its frames would be the committed ones, not the tag's.
 //
@@ -149,6 +154,7 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return refuse("design-repo-clone-missing", "the `design repo` clone %s is missing or not a git checkout", clone)
 	}
 
+	mroot := cellPath(root, mockups)
 	cite := regexp.MustCompile(`(^|[^A-Za-z0-9_./-])` + regexp.QuoteMeta(mockups) + `/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_-]+)\.png`)
 	byTag := map[string][]string{}
 	seen := map[rfRef]bool{}
@@ -186,8 +192,8 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 		if tag == "." || tag == ".." || strings.Contains(tag, "..") {
 			return refuse("not-a-tag-name", "`%s` is not a tag name", tag)
 		}
-		rel := mockups + "/" + tag
-		tracked, ok := core.Capture(vvGitClean(env, "-C", root, "ls-files", "--", rel))
+		rel := filepath.Join(mroot, tag)
+		tracked, ok := rfTracked(env, mroot, tag)
 		if !ok {
 			return refuse("commit-state-unknown", "cannot tell whether %s is committed in %s", rel, args[0])
 		}
@@ -200,14 +206,14 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 				return refuse("tag-names-committed-dir", "tag `%s` names a committed sub-directory %s — its frames would be the committed ones, not the tag's", tag, rel)
 			}
 			for _, id := range byTag[tag] {
-				if !core.IsFile(filepath.Join(root, rel, id+".png")) {
+				if !core.IsFile(filepath.Join(rel, id+".png")) {
 					return refuse("frame-missing-from-tag", "tag `%s` is committed in %s and not in the design repo, and frame %s is missing from it", tag, rel, id)
 				}
 				present++
 			}
 			continue
 		}
-		out := filepath.Join(root, rel)
+		out := rel
 		var pending []string
 		for _, id := range byTag[tag] {
 			if p := filepath.Join(out, id+".png"); core.IsFile(p) && !rfBlank(p) {
@@ -236,6 +242,21 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "FRAMES-RENDERED: %d rendered, %d already present\n", rendered, present)
 	return 0
+}
+
+// rfTracked lists what git tracks at tag under the resolved mockups root. A
+// root that does not exist or sits in no git repository has nothing tracked;
+// any other git failure reports ok=false.
+func rfTracked(env core.Env, mroot, tag string) (string, bool) {
+	if st, err := os.Stat(mroot); err != nil || !st.IsDir() {
+		return "", true
+	}
+	probe := vvGitClean(env, "-C", mroot, "rev-parse", "--show-toplevel")
+	probe.Env = append(probe.Env, "LC_ALL=C")
+	if b, err := probe.CombinedOutput(); err != nil {
+		return "", strings.Contains(string(b), "not a git repository")
+	}
+	return core.Capture(vvGitClean(env, "-C", mroot, "ls-files", "--", tag))
 }
 
 // rfRenderTag renders tag's pending ids into out: the tag fetched once when

@@ -672,3 +672,96 @@ func rfHex(s string) color.RGBA {
 	}
 	return color.RGBA{v[0], v[1], v[2], 255}
 }
+
+// rfAbsFixture is rfFixture whose `mockups` row is an absolute directory
+// outside the project repo; asRepo makes that directory a git checkout.
+func rfAbsFixture(t *testing.T, checkout string, asRepo bool) (root, abs string) {
+	t.Helper()
+	_, root = rfFixture(t, checkout)
+	abs = filepath.Join(t.TempDir(), "gymie-design")
+	guardtest.Mkdir(t, abs)
+	if asRepo {
+		guardtest.FixtureRepo(t, abs, guardtest.RepoShape{})
+	}
+	p := filepath.Join(root, ".flow", "project.md")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, p, strings.Replace(string(b), "docs/design/mockups", abs, 1))
+	return root, abs
+}
+
+func TestRenderFramesAbsoluteMockupsRoot(t *testing.T) {
+	t.Parallel()
+	env := vvEnv("/")
+	for name, asRepo := range map[string]bool{"git checkout": true, "not a repo": false} {
+		t.Run("present frame, "+name, func(t *testing.T) {
+			t.Parallel()
+			root, abs := rfAbsFixture(t, "/nowhere", asRepo)
+			if !asRepo && exec.Command("git", "-C", abs, "rev-parse").Run() == nil {
+				t.Skip("TMPDIR sits inside a git repository")
+			}
+			rfWritePNG(t, filepath.Join(abs, "t1", "F1.png"), true)
+			f := rfCite(t, root, abs+"/t1/F1.png")
+			out, rc := rfRun(t, env, root, f)
+			if rc != 0 || out != "FRAMES-RENDERED: 0 rendered, 1 already present\n" {
+				t.Errorf("rc=%d out=%q, want 0 with one already present", rc, out)
+			}
+		})
+	}
+	t.Run("missing resolved root proceeds", func(t *testing.T) {
+		t.Parallel()
+		root, abs := rfAbsFixture(t, "/nowhere", false)
+		if err := os.RemoveAll(abs); err != nil {
+			t.Fatal(err)
+		}
+		f := rfCite(t, root, abs+"/t9/F1.png")
+		out, rc := rfRun(t, env, root, f)
+		if rc != 2 || strings.Contains(out, "cannot tell whether") || !strings.Contains(out, "cannot be fetched") {
+			t.Errorf("rc=%d out=%q, want to proceed past the committed check", rc, out)
+		}
+	})
+	t.Run("relative root in a project that is not a repo proceeds", func(t *testing.T) {
+		t.Parallel()
+		_, root := rfFixture(t, "/nowhere")
+		if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		if exec.Command("git", "-C", root, "rev-parse").Run() == nil {
+			t.Skip("TMPDIR sits inside a git repository")
+		}
+		guardtest.WriteFile(t, filepath.Join(root, "docs/design/mockups/t1/F1.png"), "x")
+		rfWritePNG(t, filepath.Join(root, "docs/design/mockups/t1/F1.png"), true)
+		f := rfCite(t, root, "docs/design/mockups/t1/F1.png")
+		if out, rc := rfRun(t, env, root, f); rc != 0 || out != "FRAMES-RENDERED: 0 rendered, 1 already present\n" {
+			t.Errorf("rc=%d out=%q, want 0 with one already present", rc, out)
+		}
+	})
+	t.Run("committed dir in an absolute checkout still refuses", func(t *testing.T) {
+		t.Parallel()
+		root, abs := rfAbsFixture(t, "/nowhere", true)
+		guardtest.WriteFile(t, filepath.Join(abs, "t1", "F1.png"), "png")
+		guardtest.GitRun(t, abs, "add", "-A")
+		f := rfCite(t, root, abs+"/t1/F1.png")
+		if out, rc := rfRun(t, env, root, f); rc != 2 || !strings.Contains(out, "committed sub-directory") {
+			t.Errorf("rc=%d out=%q, want 2 naming the committed sub-directory", rc, out)
+		}
+	})
+}
+
+func TestRenderFramesAbsoluteRootStaysClean(t *testing.T) {
+	smoke.Heavy(t)
+	t.Parallel()
+	root, abs := rfAbsFixture(t, rfPlaywright(t), true)
+	f := rfCite(t, root, abs+"/t1/F1.png")
+	if out, rc := rfRun(t, vvEnv("/"), root, f); rc != 0 || out != "FRAMES-RENDERED: 1 rendered, 0 already present\n" {
+		t.Fatalf("rc=%d out=%q, want 0 with one rendered", rc, out)
+	}
+	if !core.IsFile(filepath.Join(abs, "t1", "F1.png")) {
+		t.Error("frame not rendered at <abs root>/<tag>/")
+	}
+	if st, _ := core.Capture(exec.Command("git", "-C", abs, "status", "--porcelain")); st != "" {
+		t.Errorf("design checkout not clean: %q", st)
+	}
+}
