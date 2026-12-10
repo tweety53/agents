@@ -9,10 +9,10 @@ Transition issue to In Progress, begin stage, write `STARTED`, and create worktr
 ```bash
 flow stage begin -command '/flow' -stage flow.plan <name>
 # state JSON: { "state": "STARTED", "branch": null, "worktrees": {}, "jiraIssue": "<key|null>", "prUrl": null, "updatedBy": "/flow" }
-flow-guard kickoff-worktree <project> <name>
+flow-guard kickoff-worktree <project> <name> [<base>]
 ```
 
-Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
+`<base>`: the branch the change is cut from and lands on, when it is not origin/HEAD's (e.g. the Jira issue names a feature branch); it is recorded as the branch's `flowBase`. Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 
 **Resuming at `STARTED`:** say `resuming <name> at <point>` for the first missing item: worktree → kickoff worktree; `plan.md`/`tasks.md` → **2. Plan**; `flow record decisions -change <name>` → **3. Plan check**; else `skills/flow/implement.md`.
 
