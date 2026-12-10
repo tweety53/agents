@@ -64,6 +64,30 @@ onto="$(git -C "$WORK/b" rev-parse HEAD)"
 sut prepare "$WORK/a" demo
 check "rebase_reshape_base: prepare exits 0" '[ "$RC" -eq 0 ]'
 check "rebase_reshape_base: the reshape base is the REBASED onto sha" 'printf "%s" "$OUT" | grep -qF "WORKTREE: $WORK/b-worktrees/demo — base main, reshape base $onto"'`},
+		{"no_own_work_not_rebased", `# --- no_own_work_not_rebased: a clean worktree at its merge base is not rebased; one with a commit is ---
+fixture
+B="$WORK/b-worktrees/demo"
+g -C "$B" reset -q --hard main
+printf 'base side\n' >"$WORK/b/unrelated.txt"
+g -C "$WORK/b" add unrelated.txt && g -C "$WORK/b" commit -qm "base: unrelated" && g -C "$WORK/b" push -q origin main
+printf 'base side\n' >"$WORK/a/unrelated.txt"
+g -C "$WORK/a" add unrelated.txt && g -C "$WORK/a" commit -qm "base: unrelated" && g -C "$WORK/a" push -q origin main
+sut prepare "$WORK/a" demo
+check "no_own_work: prepare exits 0" '[ "$RC" -eq 0 ]'
+check "no_own_work: the clean HEAD==mb worktree prints CLEAN, no commits of its own" 'printf "%s" "$OUT" | grep -qF "CLEAN: $B — no commits of its own, nothing to rebase"'
+check "no_own_work: it is not rebased" '! printf "%s" "$OUT" | grep -q "^REBASED: $B"'
+check "no_own_work: it is not reshaped" '! printf "%s" "$OUT" | grep -q "^WORKTREE: $B"'
+check "no_own_work: the worktree with a commit is still rebased" 'printf "%s" "$OUT" | grep -q "^REBASED: $WORK/a-worktrees/demo"'`},
+		{"no_own_work_dirty", `# --- no_own_work_dirty: HEAD==mb with a dirty tree is still rebased ---
+fixture
+B="$WORK/b-worktrees/demo"
+g -C "$B" reset -q --hard main
+printf 'wip\n' >"$B/wip.txt"
+printf 'base side\n' >"$WORK/b/unrelated.txt"
+g -C "$WORK/b" add unrelated.txt && g -C "$WORK/b" commit -qm "base: unrelated" && g -C "$WORK/b" push -q origin main
+sut prepare "$WORK/a" demo
+check "no_own_work_dirty: the dirty worktree is rebased" 'printf "%s" "$OUT" | grep -q "^REBASED: $B"'
+check "no_own_work_dirty: no CLEAN no-commits line" '! printf "%s" "$OUT" | grep -qF "CLEAN: $B — no commits of its own"'`},
 		{"rebase_lint_rewrite", `# --- rebase_lint_rewrite: a passing list that rewrote tracked files stops ---
 fixture
 mkdir -p "$WORK/b/.flow"

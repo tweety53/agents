@@ -153,6 +153,11 @@ func (c *ic) prepare() error {
 		if !ahead[i] { // a RUN2 worktree, already landed: nothing to sync
 			continue
 		}
+		if c.noOwnWork(i) { // HEAD is its merge base and the tree is clean: nothing to rebase or reshape
+			c.say("CLEAN: " + c.wt[i] + " — no commits of its own, nothing to rebase")
+			ahead[i] = false
+			continue
+		}
 		onto, rc := c.rebaseOntoBase(c.wt[i], c.bases[i])
 		switch rc {
 		case 0:
@@ -204,6 +209,21 @@ func (c *ic) prepare() error {
 	}
 	c.say("NEXT: flow-guard integrate-change commit " + c.main + " " + c.name + subjects + " " + c.flags())
 	return nil
+}
+
+// noOwnWork: worktree i's HEAD is its recorded merge base and its tree is
+// clean, so a rebase onto the base has nothing of its own to replay.
+func (c *ic) noOwnWork(i int) bool {
+	mb, ok := c.gitQuiet("-C", c.wt[i], "rev-parse", "--verify", c.mb[i]+"^{commit}")
+	if !ok {
+		return false
+	}
+	head, ok := c.gitQuiet("-C", c.wt[i], "rev-parse", "HEAD")
+	if !ok || head != mb {
+		return false
+	}
+	st, ok := c.gitQuiet("-C", c.wt[i], "status", "--porcelain", "--untracked-files=normal")
+	return ok && st == ""
 }
 
 // defaultRoute is project-get.sh's `default landing route`, or nothing.
