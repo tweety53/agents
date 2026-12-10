@@ -137,22 +137,27 @@ func cut(s string, n int) string {
 	return s
 }
 
-// flow-guard kickoff-worktree <project> <name> [<base>] — /flow's kickoff
-// worktree step (skills/flow/plan.md **1. Kickoff**), in order, in one call.
+// flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>] — /flow's
+// kickoff worktree step (skills/flow/plan.md **1. Kickoff**), in order, in one call.
 //
-// <base> names the branch the change is cut from and lands on instead of origin/HEAD's; an
-// origin/<base> this origin lacks is first pushed from its default branch (one stderr line), and
-// it is written as `branch.spectre/<name>.flowBase` for resolve-base-branch. A name failing
-// resolve-base-branch's validation is exit 2.
+// <base> is a bare branch name the change is cut from and lands on instead of origin/HEAD's;
+// it is written as `branch.flow/<name>.flowBase` for resolve-base-branch. A name failing
+// resolve-base-branch's validation, or starting with a configured remote's name and `/`, is
+// exit 2. An origin/<base> this origin lacks is exit 2, unless --create-base (the operator asked
+// for it) first pushes it from the default branch (one stderr line).
+//
+// -C <dir> names the change's project as `flow state` resolves it (default <project>), so a
+// worktree of another repository joins the change's existing record.
 //
 //  0. `flow` must be on PATH: a worktree step 2 could not persist is never created.
-//  2. `git fetch origin`; `git worktree add <project>-worktrees/<name>` on spectre/<name>,
-//     tracking origin/spectre/<name> when it exists (which must descend from origin/<base>),
-//     else `-b` from origin/<base> or origin/HEAD's branch, never HEAD. The merge base is the
-//     new worktree's HEAD, persisted at once by `flow state add-worktree`; then
+//  2. `git fetch origin`; `git worktree add <project>-worktrees/<name>` on flow/<name>,
+//     tracking origin/flow/<name> when it exists (which must descend from origin/<base>),
+//     else `-b --no-track` from origin/<base> or origin/HEAD's branch, never HEAD. The merge base is the
+//     new worktree's HEAD, persisted at once by `flow state add-worktree` (its failure,
+//     or the flowBase write's, removes the worktree and any branch this run created); then
 //     `flow-guard ignore-scratch <worktree>` (its exit 1 stops the run).
 //  3. `## worktree setup`'s fenced lines run in order from the worktree root (KickoffSetup).
-//  4. `git -C <worktree> push -u origin spectre/<name>`.
+//  4. `git -C <worktree> push -u origin flow/<name>`.
 //
 // stdout on success: `worktree: <path>`, `merge-base: <sha>`. Exit 0 done; 1 a step stopped the run (its output relayed; the worktree
 // already persisted when step 2 got that far); 2 usage, no `flow`, no resolvable default branch,
@@ -198,13 +203,26 @@ func Fenced(body string) []string {
 
 func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int {
 	const self = "kickoff-worktree"
-	const usage = "usage: flow-guard kickoff-worktree <project> <name> [<base>]\n"
+	const usage = "usage: flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]\n"
+	stateDir, createBase := "", false
+	for len(args) > 0 {
+		if args[0] == "--create-base" {
+			createBase, args = true, args[1:]
+		} else if args[0] == "-C" && len(args) > 1 && args[1] != "" {
+			stateDir, args = core.Abs(env, args[1]), args[2:]
+		} else {
+			break
+		}
+	}
 	if len(args) < 2 || len(args) > 3 || args[0] == "" || args[1] == "" || (len(args) == 3 && args[2] == "") {
 		fmt.Fprint(stderr, usage)
 		core.Reason(env, "usage")
 		return 2
 	}
 	project, name := core.Abs(env, args[0]), args[1]
+	if stateDir == "" {
+		stateDir = project
+	}
 	// An optional base names the branch the change is cut from and lands
 	// on; it flows into refs and a git config value, so it passes the
 	// name validation resolve-base-branch applies.
@@ -263,10 +281,29 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		}
 		return strings.TrimSpace(out), true
 	}
-	// A base this origin lacks is created from its default branch, so every
-	// repository of the change records the same base.
+	// A base this origin lacks is created from its default branch only when
+	// the operator asked (--create-base), so every repository of the change
+	// records the same base.
 	if base != "" {
 		if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+base); rc != 0 {
+			// A missing base carrying a remote prefix was meant as that
+			// remote's branch, never one to create as origin/<remote>/<branch>.
+			rc, out := Stdout(env, "", git, "-C", project, "remote")
+			if rc != 0 {
+				return relay("remote-list-failed", 1, out)
+			}
+			for _, r := range strings.Fields(out) {
+				if bare, ok := strings.CutPrefix(base, r+"/"); ok {
+					fmt.Fprintf(stderr, "%s: <base> %s starts with the remote name %s and origin/%s does not exist — pass the bare branch name %s\n", self, base, r, base, bare)
+					core.Reason(env, "base-has-remote-prefix")
+					return 2
+				}
+			}
+			if !createBase {
+				fmt.Fprintf(stderr, "%s: origin/%s does not exist in %s — check the branch name; pass --create-base only when the operator asked to create it from the default branch\n", self, base, project)
+				core.Reason(env, "base-missing-on-origin")
+				return 2
+			}
 			def, ok := defaultBranch()
 			if !ok {
 				core.Reason(env, "default-branch-unresolved")
@@ -282,6 +319,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		}
 	}
 	add := []string{"-C", project, "worktree", "add", wt, branch}
+	created := false
 	if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "origin/"+branch); rc != 0 {
 		start := "origin/" + base
 		if base == "" {
@@ -292,7 +330,9 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 			}
 			start = def
 		}
-		add = []string{"-C", project, "worktree", "add", wt, "-b", branch, start}
+		// --no-track: a bare `git push` from the new branch never lands on the base.
+		add = []string{"-C", project, "worktree", "add", "--no-track", wt, "-b", branch, start}
+		created = true
 	} else if base != "" {
 		// Resuming a pushed branch: it must already sit on <base>, or
 		// flowBase would record a base the branch was never cut from.
@@ -310,14 +350,23 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return relay("head-unresolved", 1, out)
 	}
 	mergeBase := strings.TrimSpace(out)
-	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", project, name, wt, mergeBase); rc != 0 {
-		return relay("state-add-worktree-failed", 1, out)
+	// rollback removes the worktree and the branch this run created, so a
+	// failure before the worktree is recorded never blocks a re-run.
+	rollback := func(id string, out string) int {
+		core.RunCombined(env, "", git, "-C", project, "worktree", "remove", "--force", wt)
+		if created {
+			core.RunCombined(env, "", git, "-C", project, "branch", "-D", branch)
+		}
+		return relay(id, 1, out)
+	}
+	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", stateDir, name, wt, mergeBase); rc != 0 {
+		return rollback("state-add-worktree-failed", out)
 	}
 	// Recorded on the branch, so resolve-base-branch and every guard it
 	// feeds land the change back on <base> rather than on origin/HEAD.
 	if base != "" {
 		if rc, out := core.RunCombined(env, "", git, "-C", wt, "config", "branch."+branch+".flowBase", base); rc != 0 {
-			return relay("config-write-failed", 1, out)
+			return rollback("config-write-failed", out)
 		}
 	}
 	// The session's scratch never rides along in a commit (kan-1081

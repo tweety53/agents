@@ -9,10 +9,10 @@ Transition issue to In Progress, begin stage, write `STARTED`, and create worktr
 ```bash
 flow stage begin -command '/flow' -stage flow.plan <name>
 # state JSON: { "state": "STARTED", "branch": null, "worktrees": {}, "jiraIssue": "<key|null>", "prUrl": null, "updatedBy": "/flow" }
-flow-guard kickoff-worktree <project> <name> [<base>]
+flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]
 ```
 
-`<base>`: the branch the change is cut from and lands on, when it is not origin/HEAD's (e.g. the Jira issue names a feature branch); it is recorded as the branch's `flowBase`. Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
+`<base>`: the bare branch name (no remote prefix: `feature/x`, never `origin/feature/x`) the change is cut from and lands on, when it is not origin/HEAD's (e.g. the Jira issue names a feature branch); it is recorded as the branch's `flowBase`, and the new `flow/<name>` branch never tracks it. A base missing on origin exits 2; pass `--create-base` only when the operator asked to create it from the default branch. `-C <dir>`: the change's project (as `flow state -C` resolves it; default `<project>`), so another repository's worktree joins the existing record. Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 
 **Resuming at `STARTED`:** say `resuming <name> at <point>` for the first missing item: worktree → kickoff worktree; `plan.md`/`tasks.md` → **2. Plan**; `flow record decisions -change <name>` → **3. Plan check**; else `skills/flow/implement.md`.
 
@@ -31,7 +31,7 @@ flow-guard kickoff-worktree <project> <name> [<base>]
    - That confirmation, given on a summary of the decisions, approves the plan. Write no `<changeRoot>` files before it.
 2. After the confirmation, write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
    - **`plan.md`:** concise Markdown, with a `## Summary` section at its top, written last, once the rest of `plan.md` and `tasks.md` are done (at most 40 lines, no `## ` heading inside: the task as asked, goal, approach, key decisions, risk areas — security, data, concurrency, UI); with `tasks.md` it is all the judges see (`plan-check`, `pair-judge`), so keep it current. Below it: verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
-   - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. A multi-repo change puts its tasks under `## <repo>` headings (`<repo>` = the main checkout's basename); a task's steps name paths relative to that repo, with no `Repo:` lines and no absolute or `../` paths. A single-repo change has no headings. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
+   - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. A multi-repo change puts its tasks under `## <repo>` headings (`<repo>` = the main checkout's basename); every repo with a heading gets its worktree now, before **3. Plan check**: `flow-guard kickoff-worktree -C <main checkout of the change's project> [--create-base] <repo main checkout> <name> [<base>]`; a task's steps name paths relative to that repo, with no `Repo:` lines and no absolute or `../` paths. A single-repo change has no headings. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
    - **UI & mockups:** non-empty `## Undrawn` blocks ending planning. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
 
 ## 3. Plan check
