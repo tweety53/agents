@@ -1734,6 +1734,14 @@ describe("unrecordedRole", () => {
     expect(unrecordedRole("pipeline-fix-98 fix-r1 stale citations")).toBe("pipeline-fix");
     expect(unrecordedRole("pipeline-fix-98 review-r1")).toBe("pipeline-fix");
     expect(unrecordedRole("Frontend runner gap table", "Explore")).toBe("explorer");
+    expect(unrecordedRole("panel-1-primary review r26")).toBe("panel-reviewer");
+    expect(unrecordedRole("panel-1-failure-modes review r27")).toBe("panel-reviewer");
+    expect(unrecordedRole("panel-2-primary rerun r26")).toBe("panel-rerun");
+    expect(unrecordedRole("panel-2-mutation re-run r27")).toBe("panel-rerun");
+    expect(unrecordedRole("operator-3 request 28")).toBe("operator-asked");
+    expect(unrecordedRole("designer-2 draw empty state")).toBe("designer");
+    expect(unrecordedRole("visual-verify-1 screenshots")).toBe("visual-verifier");
+    expect(unrecordedRole("self-review-kan-1-pass")).toBe("self-review-pass");
   });
 });
 

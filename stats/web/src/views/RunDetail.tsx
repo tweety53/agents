@@ -276,7 +276,7 @@ export function closeOpen<T extends { endedAt?: string }>(xs: T[], at: string): 
   return xs.map((x) => (x.endedAt ? x : { ...x, endedAt: at }));
 }
 
-/** The role an unrecorded agent has, never its description: an Explore agent is an explorer, else its description's leading word says the role (`fix-visual-4 …` is a fixer), anything else is `other`. */
+/** The role an unrecorded agent has, never its description: an Explore agent is an explorer, else its description's leading word says the role (`fix-visual-4 …` is a fixer, `panel-1-primary review r26` a panel reviewer, or a panel rerun when it says rerun), anything else is `other`. */
 export function unrecordedRole(desc: string, agentType?: string): string {
   const d = desc.trim().toLowerCase();
   if (agentType === "Explore" || d.startsWith("explor")) return "explorer";
@@ -284,6 +284,11 @@ export function unrecordedRole(desc: string, agentType?: string): string {
   if (/^pipeline-fix\b/.test(d)) return "pipeline-fix";
   if (/^runner\b/.test(d)) return "runner";
   if (/^live[ -]check\b/.test(d)) return "live-check";
+  if (/^panel-\d/.test(d)) return /\bre-?run\b/.test(d) ? "panel-rerun" : "panel-reviewer";
+  if (/^operator-\d/.test(d)) return "operator-asked";
+  if (/^designer-\d/.test(d)) return "designer";
+  if (/^visual-verify-\d/.test(d)) return "visual-verifier";
+  if (/^self-review-.*-pass\b/.test(d)) return "self-review-pass";
   return "other";
 }
 
