@@ -11,6 +11,32 @@ import (
 func TestIntegrateChangeLandCleanup(t *testing.T) {
 	smoke.Heavy(t)
 	icRunCases(t, []icCaseDef{
+		{"clean_worktree_skipped", `# --- clean_worktree_skipped: a worktree at its merge base is neither pushed nor landed ---
+fixture
+g -C "$WORK/b-worktrees/demo" reset -q --hard main
+to_land "clean_worktree_skipped: "
+check "clean_worktree_skipped: commit prints CLEAN for b" 'printf "%s\n" "$OUT" | grep -q "^CLEAN: $WORK/b-worktrees/demo"'
+sut land "$WORK/a" demo
+check "clean_worktree_skipped: land exits 0" '[ "$RC" -eq 0 ]'
+check "clean_worktree_skipped: a landed" 'git --git-dir="$WORK/a-origin.git" log --format=%s main | grep -qF "feat(a): do the work"'
+check "clean_worktree_skipped: b has no empty branch on its remote" '! git --git-dir="$WORK/b-origin.git" rev-parse -q --verify refs/heads/spectre/demo'
+check "clean_worktree_skipped: nothing replayed onto b's base" '[ "$(git --git-dir="$WORK/b-origin.git" log --format=%s main | wc -l | tr -d " ")" = 1 ]'
+sut cleanup "$WORK/a" demo
+check "clean_worktree_skipped: cleanup still removes both worktrees" '[ "$RC" -eq 0 ] && [ ! -d "$WORK/a-worktrees/demo" ] && [ ! -d "$WORK/b-worktrees/demo" ]'`},
+		{"all_clean_land", `# --- all_clean_land: every worktree skipped still records IN_PROGRESS and prints NEXT ---
+fixture
+for r in a b; do g -C "$WORK/$r-worktrees/demo" reset -q --hard main; done
+sut prepare "$WORK/a" demo
+touch "$WORK/sr-completed"
+sut land "$WORK/a" demo
+check "all_clean_land: land exits 0 with IN_PROGRESS and NEXT" '[ "$RC" -eq 0 ] && [ "$(jq -r .state "$WORK/state.json")" = IN_PROGRESS ] && printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: run the self-review pass"'`},
+		{"dirty_at_base_not_skipped", `# --- dirty_at_base_not_skipped: a dirty tree at HEAD==mb is still processed ---
+fixture
+g -C "$WORK/b-worktrees/demo" reset -q --hard main
+printf 'dirty\n' >"$WORK/b-worktrees/demo/work-b.txt"
+sut prepare "$WORK/a" demo
+sut commit "$WORK/a" demo "$WORK/a-worktrees/demo=feat(a): do the work" "$WORK/b-worktrees/demo=feat(b): do the work"
+check "dirty_at_base_not_skipped: no CLEAN line for b" '! printf "%s\n" "$OUT" | grep -q "^CLEAN: $WORK/b-worktrees/demo"'`},
 		{"rebase_lint_land", `# --- rebase_lint_land: land's re-sync after a rejected push runs the list ---
 fixture
 sut prepare "$WORK/a" demo

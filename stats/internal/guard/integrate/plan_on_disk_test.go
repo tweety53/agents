@@ -1,10 +1,13 @@
 package integrate
 
 import (
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
@@ -54,7 +57,7 @@ func TestMergeOrderMissingLinkIsSingleRepo(t *testing.T) {
 	guardtest.GitRun(t, a, "rm", "-r", "-q", "spectre/changes/demo")
 	guardtest.GitRun(t, a, "commit", "-q", "-m", "chore(spectre): drop demo")
 
-	c := &ic{wt: []string{a, b}, name: "demo", canon: a, spec: "spectre"}
+	c := &ic{env: core.Env{Getenv: os.Getenv}, stdout: io.Discard, stderr: io.Discard, wt: []string{a, b}, mb: []string{"", ""}, name: "demo", canon: a, spec: "spectre"}
 	c.mergeOrder()
 	if want := []int{0, 1}; !slices.Equal(c.order, want) {
 		t.Fatalf("order %v, want %v: a missing link.md is the single-repository order", c.order, want)

@@ -605,9 +605,15 @@ func (c *ic) idxOf(w string) int {
 
 // mergeOrder: the worktree indexes in the set's order — a change is
 // single-repository, so there is no cross-repository merge order to read.
+// A worktree with no work of its own (noOwnWork) is left out: there is
+// nothing of it to commit, push, or land. Call it after loadSet.
 func (c *ic) mergeOrder() {
 	c.order = nil
 	for i := range c.wt {
+		if c.noOwnWork(i) {
+			c.say("CLEAN: " + c.wt[i] + " — no commits of its own, nothing to commit or land")
+			continue
+		}
 		c.order = append(c.order, i)
 	}
 }
