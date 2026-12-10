@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -58,7 +59,8 @@ import (
 // tasks · panel <a+b> … · visual <verify>`.
 //
 // Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
-// stdout: usage (reason usage), a tasks.md that is unreadable or holds no
+// stdout: usage (reason usage), a multi-repo change whose tasks sit under no recorded `## <repo>`
+// heading (tasks-outside-repo-headings, before any judge run), a tasks.md that is unreadable or holds no
 // task, or a plan.md without a `## Summary` section (plan-unreadable), or a decision or report that cannot be written
 // (cannot-write-result).
 //
@@ -128,6 +130,11 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "plan-unreadable")
 		return 2
 	}
+	if why := pcRepoHeadings(env, wt, root, lines); why != "" {
+		fmt.Fprintf(stderr, "plan-check: %s\n", why)
+		core.Reason(env, "tasks-outside-repo-headings")
+		return 2
+	}
 	project, _ := os.ReadFile(filepath.Join(wt, ".flow", "project.md"))
 	visual := dgpvVisualHeading.Match(project)
 
@@ -184,6 +191,58 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "plan-check (%s): %s · %d tasks · panel %s · visual %s%s\n", source, last, len(d.Tasks), strings.Join(slots, " "), d.Visual.Verify, spend)
 	return 0
+}
+
+var pcRepoHeadingRE = regexp.MustCompile(`^## +(\S.*?) *$`)
+
+// pcRecordedRepos is the repositories (main checkout basenames) of the change's state record
+// worktrees, each `<main>-worktrees/<name>`; nil when the record is unreadable.
+func pcRecordedRepos(env core.Env, wt, change string) []string {
+	flow, ok := core.LookPath(env, "flow")
+	if !ok {
+		return nil
+	}
+	get := exec.Command(flow, "state", "get", "-C", wt, change)
+	get.Dir, get.Env = env.Dir, core.ChildEnv(env)
+	out, err := get.Output()
+	if err != nil {
+		return nil
+	}
+	var repos []string
+	for _, tree := range core.ParseState(string(out)).Keys {
+		dir := filepath.Base(filepath.Dir(filepath.Clean(tree)))
+		if !strings.HasSuffix(dir, "-worktrees") { // not in the `<main>-worktrees/<name>` layout
+			continue
+		}
+		if repo := strings.TrimSuffix(dir, "-worktrees"); repo != "" && !slices.Contains(repos, repo) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+// pcRepoHeadings is why tasks.md's tasks do not sit under the `## <repo>` headings a multi-repo
+// change needs ("" when the change records one repository or fewer, or they do). It costs no judge run.
+func pcRepoHeadings(env core.Env, wt, root string, lines []string) string {
+	repos := pcRecordedRepos(env, wt, filepath.Base(filepath.Clean(root)))
+	if len(repos) < 2 {
+		return ""
+	}
+	fix := fmt.Sprintf("the change records %d repositories (%s): in tasks.md put every task under a `## <repo>` heading naming one of them (<repo> = the main checkout's basename), with paths relative to that repo, and no `Repo:` lines", len(repos), strings.Join(repos, ", "))
+	heading, why := "", ""
+	tcfUnfenced(lines, func(_ int, line string) bool {
+		if m := pcRepoHeadingRE.FindStringSubmatch(line); m != nil {
+			if heading = m[1]; !slices.Contains(repos, heading) {
+				why = fmt.Sprintf("tasks.md has a `## %s` heading, which names no recorded repository; %s", heading, fix)
+				return true
+			}
+		} else if tcfTaskLineRE.MatchString(line) && heading == "" {
+			why = fmt.Sprintf("tasks.md task %s sits under no `## <repo>` heading; %s", tcfTaskLineRE.FindStringSubmatch(line)[2], fix)
+			return true
+		}
+		return false
+	})
+	return why
 }
 
 // pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
@@ -335,7 +394,7 @@ func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
 		listed[t.Id] = true
 		for _, p := range t.Paths {
 			if c := path.Clean(strings.TrimSpace(p)); c == "." || c == ".." || path.IsAbs(c) || strings.HasPrefix(c, "../") {
-				return fmt.Sprintf("task %s names path %q, which is no file or directory", t.Id, p)
+				return fmt.Sprintf("task %s names path %q, which is not repo-relative (absolute, `.` or `../`)", t.Id, p)
 			}
 		}
 		for _, dep := range t.Depends {

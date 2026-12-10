@@ -177,10 +177,10 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		"task twice":          {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"2"`), "task 2 is in tasks twice"},
 		"later dependency":    {pjPolicy(dgpvPolicy), swap(`"depends":[]`, `"depends":["2"]`), "task 1 depends on 2, which is not an earlier task"},
 		"no paths":            {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[]`), "task 3 names no paths"},
-		"dot path":            {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["c.go","."]`), "task 3 names path \".\", which is no file or directory"},
-		"absolute path":       {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["/etc/c.go"]`), "task 3 names path \"/etc/c.go\", which is no file or directory"},
-		"parent path":         {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["a/../../c.go"]`), "task 3 names path \"a/../../c.go\", which is no file or directory"},
-		"empty path":          {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[" "]`), "task 3 names path \" \", which is no file or directory"},
+		"dot path":            {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["c.go","."]`), "task 3 names path \".\", which is not repo-relative (absolute, `.` or `../`)"},
+		"absolute path":       {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["/etc/c.go"]`), "task 3 names path \"/etc/c.go\", which is not repo-relative (absolute, `.` or `../`)"},
+		"parent path":         {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["a/../../c.go"]`), "task 3 names path \"a/../../c.go\", which is not repo-relative (absolute, `.` or `../`)"},
+		"empty path":          {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[" "]`), "task 3 names path \" \", which is not repo-relative (absolute, `.` or `../`)"},
 		"two slots":           {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["primary","test-sanity"]`), "panel entry 1 holds 2 slots, want one"},
 		"no slots":            {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `[]`), "panel entry 4 holds 0 slots, want one"},
 		"slot not in catalog": {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `["bogus"]`), "bogus, which the catalog lacks"},
@@ -224,6 +224,58 @@ func TestPlanCheckRefuses(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Errorf("a refusal wrote %s", out)
+	}
+}
+
+// TestPlanCheckRefusesTasksOutsideRepoHeadings: a change recorded with several worktrees needs every
+// task under a `## <repo>` heading naming a recorded repo; the check runs before any judge call.
+func TestPlanCheckRefusesTasksOutsideRepoHeadings(t *testing.T) {
+	t.Parallel()
+	state := `{"worktrees":{"/p/web-worktrees/chg":"main","/p/api-worktrees/chg":"main"}}`
+	for name, tasks := range map[string]string{
+		"no heading":      "# Tasks\n\n- [ ] 1. first\n  - Repo: /p/web\n",
+		"task above":      "- [ ] 1. first\n\n## web\n\n- [ ] 2. second\n",
+		"unrecorded repo": "## web\n\n- [ ] 1. first\n\n## ghost\n\n- [ ] 2. second\n",
+	} {
+		wt, root, out := dgpvFixture(t)
+		root = filepath.Join(root, "chg")
+		guardtest.WriteFile(t, root+"/tasks.md", tasks)
+		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
+		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
+		env := guardtest.FakeFlowEnvBare(t, "[ \"$1 $2\" = \"policy get\" ] && { printf '%s\\n' '{"+dgpvPolicy+"}'; exit 0; }\n"+
+			"[ \"$1 $2\" = \"state get\" ] && { printf '%s\\n' '"+state+"'; exit 0; }\nexit 1\n",
+			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+		r := runGuard("plan-check", []string{wt, root, out}, env)
+		if r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, "## <repo>") {
+			t.Errorf("%s: rc=%d stdout=%q stderr=%q, want 2, nothing, and the heading fix", name, r.Rc, r.Stdout, r.Err)
+		}
+		if stub.ran() {
+			t.Errorf("%s: the judge ran", name)
+		}
+	}
+}
+
+// TestPlanCheckAcceptsValidRepoLayouts: tasks under recorded headings of a two-repo record, and a
+// one-repo record (or non-layout worktrees) with no headings, reach the judge.
+func TestPlanCheckAcceptsValidRepoLayouts(t *testing.T) {
+	t.Parallel()
+	two := `{"worktrees":{"/p/web-worktrees/chg":"main","/p/api-worktrees/chg":"main"}}`
+	one := `{"worktrees":{"/p/web-worktrees/chg":"main","/p/regression":"main"}}`
+	for name, c := range map[string][2]string{
+		"two repos, headed": {two, "## web\n\n- [ ] 1. first\n\n## api\n\n- [ ] 2. second\n\n- [ ] 3. third\n"},
+		"one repo":          {one, dgpvPlan},
+	} {
+		wt, root, out := dgpvFixture(t)
+		root = filepath.Join(root, "chg")
+		guardtest.WriteFile(t, root+"/tasks.md", c[1])
+		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
+		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
+		env := guardtest.FakeFlowEnvBare(t, "[ \"$1 $2\" = \"policy get\" ] && { printf '%s\\n' '{"+dgpvPolicy+"}'; exit 0; }\n"+
+			"[ \"$1 $2\" = \"state get\" ] && { printf '%s\\n' '"+c[0]+"'; exit 0; }\nexit 1\n",
+			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+		if r := runGuard("plan-check", []string{wt, root, out}, env); r.Rc != 0 || !stub.ran() {
+			t.Errorf("%s: rc=%d ran=%v err=%q, want 0 and a judge run", name, r.Rc, stub.ran(), r.Err)
+		}
 	}
 }
 

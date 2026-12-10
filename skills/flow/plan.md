@@ -31,7 +31,7 @@ flow-guard kickoff-worktree <project> <name> [<base>]
    - That confirmation, given on a summary of the decisions, approves the plan. Write no `<changeRoot>` files before it.
 2. After the confirmation, write directly to `<changeRoot>` (`<worktree>/.flow/changes/<name>/`, gitignored):
    - **`plan.md`:** concise Markdown, with a `## Summary` section at its top, written last, once the rest of `plan.md` and `tasks.md` are done (at most 40 lines, no `## ` heading inside: the task as asked, goal, approach, key decisions, risk areas — security, data, concurrency, UI); with `tasks.md` it is all the judges see (`plan-check`, `pair-judge`), so keep it current. Below it: verification (add `### Live check` if touching a running service/stored state, and `## Undrawn` if any user-visible element lacks a mockup).
-   - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
+   - **`tasks.md`:** column-0 `- [ ] <n>. <title>` (flat integer `<n>`), brief steps, nothing else. A multi-repo change puts its tasks under `## <repo>` headings (`<repo>` = the main checkout's basename); a task's steps name paths relative to that repo, with no `Repo:` lines and no absolute or `../` paths. A single-repo change has no headings. Cover decided behaviour with tests; user-visible/CLI/pipeline changes update `<project>/README.md`.
    - **UI & mockups:** non-empty `## Undrawn` blocks ending planning. With `design repo`, dispatch `designer` (`skills/flow/designer-brief.md` — `Role: designer`, `Key: designer-<k>`, pair from `flow-guard pair-judge designer <file>`); without one, resolve inline with the operator.
 
 ## 3. Plan check
@@ -40,7 +40,7 @@ flow-guard kickoff-worktree <project> <name> [<base>]
 flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.json
 ```
 
-Exit 1/2 stops with stderr. Last line of the report decides:
+Exit 1/2 stops with stderr. Exit 2 with reason `tasks-outside-repo-headings` (no judge ran): fix `tasks.md` as stderr says and re-run `plan-check` (the one allowed re-run; the paid judge is still never re-run). Last line of the report decides:
 - **`PLAN-CHECK-CLEAN`** — proceed.
 - **`PLAN-CHECK-FINDINGS <n>`** — triage inline: fix obvious defects that choose nothing in `plan.md`/`tasks.md`; ask the operator about every other finding, recording one they accept as `Accepted: <finding> — <why>` in `plan.md`. Run `plan-check` once only: never re-run it; continue after the fixes.
 - **`PLAN-CHECK-NOT-RUN`** — note on `**Plan check:**`, never as clean.
