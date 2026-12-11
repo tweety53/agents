@@ -9,7 +9,7 @@ flow stage begin -command '/flow' -stage flow.verify <name>
 flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 ```
 
-Run for each resolved worktree (`<name>` = the change, recorded on the guard run as lint & test time, never a dispatch; pass `<canonical-worktree>` for non-canonical worktrees; use `run_in_background: true` if >10m). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
+Run for each resolved worktree (`<name>` = the change, recorded on the guard run as lint & test time, never a dispatch; pass `<canonical-worktree>` for non-canonical worktrees). Exit 3 (undeclared) → auto-detect commands. If a dev stack is running and `fingerprint` is declared under `## visual verification`, restart (`## stop`, then `## run`) if stale. **Only the operator runs the full suite** (`FLOW_OPERATOR_FULL_SUITE=1 flow-guard run-verify-list -full <wt> test`).
 
 ### Failing checks (shared with `implement.md`)
 - `VERDICT: PASS` proceeds. A comma run prints one VERDICT for all its lists; any failed list makes it `VERDICT: FAIL`.

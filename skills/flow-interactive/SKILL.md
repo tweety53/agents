@@ -40,7 +40,7 @@ Take recommended options unasked (**Auto-resolution**, `core.md`).
 
 1. **Look** (under `flow.plan -request <n>`): check live state then code. Big requests (restructuring, several modules, new schema): ask **Run it here** vs **File a Jira task** (if Jira, file it and end `answered`). Non-code asks end `answered` at step 8.
 2. **Brainstorm** (rare — new table/endpoint/layout or materially different readings): record `-brainstorm-reason '<why>'` and ask via **AskUserQuestion**.
-3. **Execute:** code requests always run in a fresh `operator-asked` subagent (never coordinator). Create `<wt-n>` = `<project>-worktrees/<name>-r<n>` (`git -C <project> fetch origin && git -C <project> worktree add <wt-n> -b <name>-r<n> origin/<base>`). In-flight count is `git worktree list` entries on `refs/heads/<name>-r*`; dispatch in background while <3 and paths don't overlap an in-flight brief, else queue in number order.
+3. **Execute:** code requests always run in a fresh `operator-asked` subagent (never coordinator). Create `<wt-n>` = `<project>-worktrees/<name>-r<n>` (`git -C <project> fetch origin && git -C <project> worktree add <wt-n> -b <name>-r<n> origin/<base>`). In-flight count is `git worktree list` entries on `refs/heads/<name>-r*`; dispatch while <3 and paths don't overlap an in-flight brief, else queue in number order.
    Dispatch using `core.md`'s **Dispatch envelope**:
    - `Role: operator-asked`, `Key: operator-<k>`, `Request: <n>`, baseline pointer
    - Give worktree `<wt-n>`, branch `<name>-r<n>`, the ask, step-1 findings, paths, and tell it to run steps 3a–7 of this file (stopping after step 4 with `ready: request-<n> <sha>` and waiting for `"fix: <findings>"` or `"land: run steps 5–7"`).
