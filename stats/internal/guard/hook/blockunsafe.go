@@ -174,7 +174,9 @@ func bucBashDenial(env core.Env, command, cwd, agent string) string {
 					"belong to another change — the stash list is shared by every worktree of the repository. " +
 					"Never use git stash pop/apply/drop/branch except on an explicit `stash@{N}` made on the " +
 					"current branch. If a worktree looks wrong, stop and report BLOCKED with the exact " +
-					"`git status` output."
+					"`git status` output. To prove a regression test fails without the fix, save the fix's " +
+					"production-file diff to a scratch patch (`git diff -- <fix files> > <scratch>.patch`), " +
+					"`git apply -R` it, run the test, then `git apply` it back; never stash."
 			case verb == "worktree" && len(rest) > 0 && rest[0] == "add":
 				if t := bucWorktreeTarget(rest[1:]); t != "" && (!filepath.IsAbs(t) || strings.ContainsAny(t, "$`~")) {
 					return "Blocked: `git worktree add` target `" + t + "` is not a literal absolute path — a relative " +

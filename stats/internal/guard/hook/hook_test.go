@@ -117,6 +117,7 @@ func TestBlockUnsafeCommands(t *testing.T) {
 		{"heredoc body is data", bash("cat <<'EOF'\ngit -C "+main+" commit\nEOF", linked), ""},
 		{"bare stash pop", bash("git stash pop", linked), "names no `stash@{N}`"},
 		{"bare stash drop after a separator", bash("git stash list && git stash drop", linked), "names no `stash@{N}`"},
+		{"bare stash pop names the fail-before alternative", bash("git stash pop", linked), "git apply -R"},
 		{"stash pop of a named entry", bash("git stash pop stash@{0}", linked), ""},
 		{"worktree add relative", bash("git worktree add ../y -b y", linked), "is not a literal absolute path"},
 		{"worktree add variable", bash("git worktree add $WT -b y", linked), "is not a literal absolute path"},
