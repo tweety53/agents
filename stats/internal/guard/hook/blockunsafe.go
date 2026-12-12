@@ -27,6 +27,11 @@ import (
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
 //     lies inside a main checkout on any branch;
+//   - from a subagent, in a task worktree (a linked worktree on a `<change>-t<digits>` branch; the cwd
+//     moved by `cd`), a shell read — `cat|head|tail|grep|rg|find|sed` (no -i) with a file or directory
+//     operand — (task-worktree-shell-read; use Read/Grep/Glob), and a file edit by `sed -i`, `perl -i`
+//     or a python/node heredoc, -c or -e body that writes (task-worktree-script-edit; use Edit/Write,
+//     or mark a bulk transform with `# bulk-transform`). A command after a `|` is a filter and passes;
 //   - an unscoped full test suite: `gradlew`/`gradle` running `test`, `allTests`, `check`, `build`,
 //     `assemble`, `desktopTest` or `wasmJsBrowserTest` (bare or `:<module>:`-qualified) with no
 //     `--tests` selector, `--dry-run` or `-m`; `playwright test` naming no spec, `--grep` or
@@ -120,28 +125,11 @@ func recordCallerAgent(env core.Env, payload map[string]any) {
 // bucBashDenial is the reason command is refused, else "". agent is the payload's agent_id, "" for
 // the parent session.
 func bucBashDenial(env core.Env, command, cwd, agent string) string {
-	cur, delim := cwd, ""
+	cur := cwd
 	suites, exported := !core.OperatorFullSuite(env.Getenv), false
-	lines := strings.Split(command, "\n")
-	for k := 0; k < len(lines); k++ {
-		line := lines[k]
-		if delim != "" {
-			if strings.TrimSpace(line) == delim {
-				delim = ""
-			}
-			continue
-		}
-		for bucContinues(line) && k+1 < len(lines) {
-			k++
-			line = line[:len(line)-1] + lines[k]
-		}
-		if m := bucHeredocRE.FindStringSubmatch(strings.ReplaceAll(line, "<<<", "")); m != nil {
-			delim = m[1]
-		}
-		words, err := bucSplit(line)
-		if err != nil {
-			words = strings.Fields(line)
-		}
+	lines := bucLines(command)
+	for _, ln := range lines {
+		words := bucWords(ln.text)
 		if suites {
 			if r := bucSuiteDenial(words, &exported); r != "" {
 				return r
@@ -200,7 +188,50 @@ func bucBashDenial(env core.Env, command, cwd, agent string) string {
 			i = j
 		}
 	}
+	if agent != "" {
+		return bucTaskShellDenial(env, lines, cwd)
+	}
 	return ""
+}
+
+// bucLine is one logical line of a Bash command — backslash continuations joined — with the
+// heredoc body it opens, if any.
+type bucLine struct{ text, body string }
+
+// bucLines splits command into logical lines, each carrying the heredoc body that follows it.
+func bucLines(command string) []bucLine {
+	var out []bucLine
+	delim := ""
+	raw := strings.Split(command, "\n")
+	for k := 0; k < len(raw); k++ {
+		line := raw[k]
+		if delim != "" {
+			if strings.TrimSpace(line) == delim {
+				delim = ""
+			} else {
+				out[len(out)-1].body += line + "\n"
+			}
+			continue
+		}
+		for bucContinues(line) && k+1 < len(raw) {
+			k++
+			line = line[:len(line)-1] + raw[k]
+		}
+		if m := bucHeredocRE.FindStringSubmatch(strings.ReplaceAll(line, "<<<", "")); m != nil {
+			delim = m[1]
+		}
+		out = append(out, bucLine{text: line})
+	}
+	return out
+}
+
+// bucWords is line read as shell words, falling back to blank-separated fields on a parse error.
+func bucWords(line string) []string {
+	words, err := bucSplit(line)
+	if err != nil {
+		return strings.Fields(line)
+	}
+	return words
 }
 
 // bucContinues is whether line ends in a live backslash-newline continuation: an odd run of
