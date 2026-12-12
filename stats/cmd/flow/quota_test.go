@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,5 +104,53 @@ func TestQuotaSnapshotSilentNoOps(t *testing.T) {
 	srv.Close()
 	if code, errOut := runQuotaSnapshot(env, srv.URL, quotaStatusLine); code != 0 || errOut != "" {
 		t.Fatalf("flowd down = %d %q, want silent 0", code, errOut)
+	}
+}
+
+func quotaStatusLineResetting(pct float64, resetsAt time.Time) string {
+	return fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%v,"resets_at":%d}}}`, pct, resetsAt.Unix())
+}
+
+// A lower reading is stored only when the latest snapshot predates the reading's window.
+func TestQuotaSnapshotLowerReadingNeedsARealReset(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
+	srv := d.server(t)
+	defer srv.Close()
+
+	// Window began 12-05: the latest snapshot lies inside it, so 19 is a stale session's reading.
+	runQuotaSnapshot(env, srv.URL, quotaStatusLineResetting(19, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)))
+	if len(d.puts) != 0 {
+		t.Fatalf("puts = %q, want a stale lower reading skipped", d.puts)
+	}
+	// Window began 12-09 12:00, after the latest snapshot: a genuine reset.
+	runQuotaSnapshot(env, srv.URL, quotaStatusLineResetting(3, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)))
+	if len(d.puts) != 1 || d.puts[0] != `{"pct":3}` {
+		t.Fatalf("puts = %q, want the post-reset reading stored", d.puts)
+	}
+}
+
+func TestQuotaSnapshotHigherReadingStoredWithResetsAt(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
+	srv := d.server(t)
+	defer srv.Close()
+	runQuotaSnapshot(env, srv.URL, quotaStatusLineResetting(50, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)))
+	if len(d.puts) != 1 || d.puts[0] != `{"pct":50}` {
+		t.Fatalf("puts = %q, want the higher reading stored", d.puts)
+	}
+}
+
+func TestQuotaSnapshotLowerReadingWithoutResetsAtUnchanged(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
+	srv := d.server(t)
+	defer srv.Close()
+	runQuotaSnapshot(env, srv.URL, quotaStatusLine)
+	if len(d.puts) != 1 {
+		t.Fatalf("puts = %q, want a lower reading stored when resets_at is absent", d.puts)
 	}
 }
