@@ -66,8 +66,10 @@ flowd's heavy-run slots for as long as they run, so at most `FLOWD_HEAVY_SLOTS`
 every worktree. The slots live in flowd's memory (`internal/api/slots.go`):
 `POST /api/v1/slots/acquire`, `POST /api/v1/slots/release`, and
 `GET /api/v1/slots`, which lists the holders. A holder whose pid is gone, or
-that went 60 seconds without renewing, is dropped. A guard that cannot reach
-flowd runs without a slot (`internal/guard/core/heavyslot.go`).
+that went 60 seconds without renewing, is dropped. The guard asks the shared
+flowd `FLOW_RECORDS_ADDR` names (then `FLOW_ADDR`), never a workspace's
+isolated one, so the cap holds across workspace-isolated worktrees. A guard
+that cannot reach flowd runs without a slot (`internal/guard/core/heavyslot.go`).
 
 ## Agent roles
 

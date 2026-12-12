@@ -379,10 +379,13 @@ func TestRunVerifyListTestListRefusesTheMainCheckout(t *testing.T) {
 // fix (F5): the `## test` list's suites run at once, so each Go suite's
 // command runs under a third of the cores — both `-race` suites taking every
 // core starved the SPA suite until a 235 ms vitest test passed its 5 s
-// timeout.
+// timeout. GOMAXPROCS alone is no share: `go test` also defaults -p to it,
+// running that many test binaries at once, each on that many cores, so each
+// line runs one package at a time (-p 1) -- with the default the SPA suite's
+// first test still passed its 5 s timeout.
 func TestProjectTestListRunsGoSuitesOnACoreShare(t *testing.T) {
 	t.Parallel()
-	const share = "GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 ))"
+	const share = "GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 "
 	b, err := os.ReadFile("../../../../.flow/project.md")
 	if err != nil {
 		t.Fatal(err)

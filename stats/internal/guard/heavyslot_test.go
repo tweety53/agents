@@ -68,7 +68,7 @@ func (f *fakeSlots) serve(t *testing.T) string {
 func slotEnv(addr, wait string) core.Env {
 	return core.Env{SlotGate: true, SlotPoll: time.Millisecond, SlotRenew: time.Millisecond, Getenv: func(k string) string {
 		switch k {
-		case "FLOW_ADDR":
+		case "FLOW_RECORDS_ADDR":
 			return addr
 		case "FLOW_SLOT_WAIT":
 			return wait
@@ -121,6 +121,38 @@ func TestHeavySlot(t *testing.T) {
 		t.Errorf("unreachable: %v %q", ok, errb.String())
 	} else {
 		release()
+	}
+}
+
+// TestHeavySlotAsksTheSharedFlowd: the slot is machine-wide, so a worktree
+// whose FLOW_ADDR names its own isolated flowd (`## workspace isolation`, no
+// daemon listening there) still asks the shared one FLOW_RECORDS_ADDR names
+// -- never running ungated beside every other worktree's heavy run.
+func TestHeavySlotAsksTheSharedFlowd(t *testing.T) {
+	t.Parallel()
+	f := &fakeSlots{}
+	shared := f.serve(t)
+	env := core.Env{SlotGate: true, SlotPoll: time.Millisecond, SlotRenew: time.Millisecond, Getenv: func(k string) string {
+		switch k {
+		case "FLOW_ADDR":
+			return "http://127.0.0.1:1"
+		case "FLOW_RECORDS_ADDR":
+			return shared
+		case "FLOW_SLOT_WAIT":
+			return "0"
+		}
+		return os.Getenv(k)
+	}}
+	var errb bytes.Buffer
+	release, ok := core.HeavySlot(env, "x", "o", &errb)
+	if !ok || errb.Len() != 0 {
+		t.Fatalf("shared flowd: %v %q", ok, errb.String())
+	}
+	release()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.acquires == 0 || f.released != 1 {
+		t.Errorf("shared flowd: acquires %d released %d, want the slot taken and released there", f.acquires, f.released)
 	}
 }
 

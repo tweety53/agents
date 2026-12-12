@@ -22,7 +22,10 @@ const heavySlotTTL = 60 * time.Second
 // HeavySlot holds a heavy run -- flow-guard run-verify-list's `test` and
 // `visual` lists -- until flowd grants it one of its
 // heavy-run slots (FLOWD_HEAVY_SLOTS, 2 unset), so at most that many run at
-// once across every worktree on the machine. owner names the run in flowd's
+// once across every worktree on the machine. The flowd asked is the shared
+// one, RecordsAddr's: a worktree under `## workspace isolation` points
+// FLOW_ADDR at its own flowd, which would gate it alone -- or, with none
+// listening there, not at all. owner names the run in flowd's
 // GET /api/v1/slots listing. While no slot is free, name prints one `waiting`
 // line on stderr and asks again every 2 seconds for up to FLOW_SLOT_WAIT
 // seconds, 1800 unset; still refused then, HeavySlot returns false and the
@@ -38,7 +41,7 @@ func HeavySlot(env Env, name, owner string, stderr io.Writer) (release func(), o
 	if !env.SlotGate {
 		return none, true
 	}
-	addr := FlowAddr(env)
+	addr := RecordsAddr(env)
 	wait := 1800 * time.Second
 	if s, err := strconv.Atoi(env.Getenv("FLOW_SLOT_WAIT")); err == nil && s >= 0 {
 		wait = time.Duration(s) * time.Second
