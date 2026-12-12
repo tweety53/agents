@@ -3231,6 +3231,7 @@ func TestReviewersKindSplitsInitialFromRerun(t *testing.T) {
 	initial := record("panel-reviewer", "panel-0-primary", 0)
 	rerun1 := record("panel-rerun", "panel-1-primary", time.Hour)
 	rerun2 := record("panel-rerun", "panel-2-primary", 2*time.Hour)
+	record("panel-fix", "panel-1-fix", 3*time.Hour) // not a reviewer: counts in no kind, only in ""
 	for _, f := range []struct {
 		ref, sev string
 		seq      int
@@ -3247,7 +3248,7 @@ func TestReviewersKindSplitsInitialFromRerun(t *testing.T) {
 	for _, c := range []struct {
 		kind                         string
 		dispatches, crit, imp, minor int
-	}{{"initial", 1, 1, 0, 0}, {"rerun", 2, 0, 1, 2}, {"", 3, 1, 1, 2}} {
+	}{{"initial", 1, 1, 0, 0}, {"rerun", 2, 0, 1, 2}, {"", 4, 1, 1, 2}} {
 		rows, err := st.Reviewers(ctx, period, &projectKey, nil, c.kind)
 		if err != nil {
 			t.Fatalf("Reviewers %q: %v", c.kind, err)

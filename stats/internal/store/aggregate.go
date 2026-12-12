@@ -1107,8 +1107,9 @@ const (
 	KindRerun   = "rerun"
 )
 
-// reviewKindSQL restricts dispatch d to the kind in $5.
-const reviewKindSQL = `($5::text = '' OR ($5::text = 'rerun') = (d.role = 'panel-rerun'))`
+// reviewKindSQL restricts dispatch d to the kind in $5: a reviewer-class
+// dispatch, a re-run when its role is panel-rerun and an initial review otherwise.
+const reviewKindSQL = `($5::text = '' OR (dispatch_class(d.role) = 'reviewer' AND ($5::text = 'rerun') = (d.role = 'panel-rerun')))`
 
 // reviewerPricingSQL continues reviewerScopeSQL for Reviewers: it prices
 // each scoped row by summing stage_runs.metrics.dispatches.<agent_id>.cost_usd

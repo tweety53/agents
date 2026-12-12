@@ -439,8 +439,17 @@ func TestReviewDynamicsKindSplitsHeat(t *testing.T) {
 	r := fx.dispatch("k", "panel-rerun", "primary", "opus", "low", "panel-1-primary", "completed", at.Add(time.Hour))
 	fx.finding("k", "R1", "primary", "Minor", 1, &r)
 	fx.finding("k", "R2", "primary", "Minor", 1, &r)
+	// The range before: one initial dispatch with 2 important, one rerun with 3 critical.
+	pi := fx.dispatch("k", "panel-reviewer", "primary", "opus", "low", "panel-0-prev", "completed", at.Add(-3*24*time.Hour))
+	fx.finding("k", "PI1", "primary", "Important", 0, &pi)
+	fx.finding("k", "PI2", "primary", "Important", 0, &pi)
+	pr := fx.dispatch("k", "panel-rerun", "primary", "opus", "low", "panel-1-prev", "completed", at.Add(-3*24*time.Hour+time.Hour))
+	fx.finding("k", "PR1", "primary", "Critical", 1, &pr)
+	fx.finding("k", "PR2", "primary", "Critical", 1, &pr)
+	fx.finding("k", "PR3", "primary", "Critical", 1, &pr)
 	period := store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}
 
+	prev := map[string][2]int{"initial": {0, 2}, "rerun": {3, 0}, "": {3, 2}} // critical, important
 	for _, c := range []struct {
 		kind                string
 		dispatches, cr, min int
@@ -448,6 +457,16 @@ func TestReviewDynamicsKindSplitsHeat(t *testing.T) {
 		got, err := st.ReviewDynamics(context.Background(), period, &fx.project, c.kind)
 		if err != nil {
 			t.Fatalf("ReviewDynamics %q: %v", c.kind, err)
+		}
+		for name, heat := range map[string][]store.HeatCell{"previousHeat": got.PreviousHeat, "previousHeatVersion": got.PreviousHeatVersion} {
+			want := prev[c.kind]
+			wantDispatches := 1
+			if c.kind == "" {
+				wantDispatches = 2
+			}
+			if len(heat) != 1 || heat[0].Dispatches != wantDispatches || heat[0].Critical != want[0] || heat[0].Important != want[1] {
+				t.Errorf("kind %q %s = %+v, want %d dispatches, %d critical, %d important", c.kind, name, heat, wantDispatches, want[0], want[1])
+			}
 		}
 		for name, heat := range map[string][]store.HeatCell{"heat": got.Heat, "heatVersion": got.HeatVersion} {
 			if len(heat) != 1 || heat[0].Dispatches != c.dispatches || heat[0].Critical != c.cr || heat[0].Minor != c.min {
