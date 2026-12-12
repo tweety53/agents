@@ -360,6 +360,37 @@ export function versionResolver(steps: Step[], runs: StageRunDTO[] = []): (model
   return (model) => formatModel(versions.find((v) => v.replace(/^claude-/, "").startsWith(`${model}-`)) ?? model);
 }
 
+/**
+ * Panel reviewers a run never recorded a dispatch row for, rebuilt from their priced buckets (agent ids no recorded row claims) whose
+ * description's first word is the panel key (`panel-0-primary review`, `panel-1-test-sanity rerun`). For the Decisions panel only:
+ * the cost card already counts these buckets. A bucket carries no start time, so `startedAt` is the epoch plus the key's round in
+ * seconds, which orders the rows by round -- all the Decisions panel's main/rerun pairing needs. Ids are negative: no row's own.
+ */
+export function panelBucketDispatches(runs: StageRunDTO[], dispatches: RecordDispatch[]): RecordDispatch[] {
+  const claimed = new Set(dispatches.map((d) => d.agentId).filter((a): a is string => !!a));
+  const seen = new Set<string>();
+  const out: RecordDispatch[] = [];
+  for (const r of runs) {
+    for (const [agentId, b] of Object.entries(asObject(asObject(r.metrics)?.dispatches) ?? {})) {
+      const o = asObject(b);
+      const key = String(o?.description ?? "").trim().split(/\s+/)[0];
+      const round = /^panel-(\d+)-[a-z][a-z0-9+-]*$/.exec(key)?.[1];
+      if (round === undefined || claimed.has(agentId) || seen.has(agentId) || typeof o?.model !== "string" || o.model === "") continue;
+      seen.add(agentId);
+      out.push({
+        id: -(out.length + 1),
+        agentId,
+        key,
+        role: "reviewer",
+        model: o.model,
+        effort: /^flow-(low|medium|high|xhigh)$/.exec(String(o.agent_type ?? ""))?.[1],
+        startedAt: new Date(Number(round) * 1000).toISOString(),
+      });
+    }
+  }
+  return out.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+}
+
 export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<string, number>, policy: Record<string, { base: string[] }> | null = null): { unattributed: number | null; unrecorded: UnrecordedRole[]; main: number | null } {
   const header = measuredSum(runs.map((r) => readCostUsd(r.metrics)));
   // A run with no measured header cost holds buckets the header never counted: they are no part of
@@ -1399,7 +1430,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
 
               {!interactive && (
                 <>
-                  {decision && <DecisionsPanel decision={decision} dispatches={dispatches} versionOf={versionOf} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />}
+                  {decision && <DecisionsPanel decision={decision} dispatches={[...dispatches, ...panelBucketDispatches(runs, dispatches)]} versionOf={versionOf} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />}
                   {timelinePanel}
                   {stageRunsPanel}
                 </>

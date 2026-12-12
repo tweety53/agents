@@ -17,7 +17,7 @@ import {
   type StageRunDTO,
   type StatsResponse,
 } from "../api";
-import { RunDetail, residualCosts, unrecordedRole, closeOpen, policyEffort, versionResolver, headlessRoles, mergeUnrecorded, plannerLine } from "./RunDetail";
+import { RunDetail, residualCosts, unrecordedRole, closeOpen, policyEffort, versionResolver, headlessRoles, mergeUnrecorded, plannerLine, panelBucketDispatches } from "./RunDetail";
 
 const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock, runRecordMock, findChangesMock, decisionsMock, fetchRolesMock } = vi.hoisted(() => ({
   fetchRolesMock: vi.fn((): Promise<unknown[]> => Promise.reject(new Error("no roles"))),
@@ -1324,6 +1324,22 @@ describe("the reworked run view (kan-1048)", () => {
     expect(panel).toHaveTextContent("Fixeropus 5.5 · low");
   });
 
+  it("run detail shows a Review row's pairs from panel agents that left only priced buckets", async () => {
+    decisionsMock.mockResolvedValueOnce([{ decision: { panel: { dispatches: [{ slots: ["test-sanity"], pair: "sonnet/flow-low", reason: "r" }] } } }]);
+    listStageRunsMock.mockResolvedValueOnce({
+      stageRuns: [{
+        stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review-panel", attempt: 1, startedAt: "2026-01-01T01:00:00Z",
+        metrics: { dispatches: {
+          p0: { description: "panel-0-test-sanity review", model: "sonnet", agent_type: "flow-high", cost_usd: 1 },
+          p1: { description: "panel-1-test-sanity rerun", model: "sonnet", agent_type: "flow-low", cost_usd: 1 },
+        } },
+      }],
+    });
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const panel = await screen.findByRole("region", { name: "Decisions" });
+    await waitFor(() => expect(panel).toHaveTextContent("sonnet · high (main) / sonnet · low (rerun)"));
+  });
+
   it("run detail names a running subagent's model alias by the version the change's dispatches name", async () => {
     const aliased = { ...boardRow, activity: "working", subagents: [{ role: "explorer", key: "explore-2", model: "opus", effort: "low", startedAt: "2026-01-01T02:58:00Z" }] };
     runRecordMock.mockResolvedValueOnce({
@@ -1812,5 +1828,31 @@ describe("a role with recorded and unrecorded agents renders as one line (reques
   it("an unpriced recorded role takes the unrecorded cost", () => {
     const { roles } = mergeUnrecorded([{ ...recorded[0], cost: null }], unrecorded);
     expect(roles[0].cost).toBe(0.33);
+  });
+});
+
+describe("panelBucketDispatches", () => {
+  const run = (buckets: Record<string, unknown>): StageRunDTO => ({
+    stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review-panel", attempt: 1, startedAt: "2026-01-01T01:00:00Z", metrics: { dispatches: buckets },
+  });
+  it("turns unclaimed panel buckets into reviewer rows keyed by their panel word, ordered by round", () => {
+    const rows = panelBucketDispatches(
+      [run({
+        b: { description: "panel-1-test-sanity rerun", model: "sonnet", agent_type: "flow-low" },
+        a: { description: "panel-0-primary review", model: "opus", agent_type: "flow-high" },
+        c: { description: "panel-0-x review", model: "opus", agent_type: "flow-high" },
+        d: { description: "fix-visual-4 something", model: "opus" },
+        e: { description: "panel-2-Bad review", model: "opus" },
+        f: { description: "panel-0-explore review", model: "opus" },
+      })],
+      [{ id: 1, agentId: "c", role: "reviewer", key: "panel-0-x", model: "opus", startedAt: "2026-01-01T01:00:00Z" }],
+    );
+    expect(rows.map((r) => [r.key, r.role, r.model, r.effort])).toEqual([
+      ["panel-0-primary", "reviewer", "opus", "high"],
+      ["panel-0-explore", "reviewer", "opus", undefined],
+      ["panel-1-test-sanity", "reviewer", "sonnet", "low"],
+    ]);
+    expect(rows.every((r) => r.id < 0)).toBe(true);
+    expect(Date.parse(rows[2].startedAt)).toBeGreaterThan(Date.parse(rows[0].startedAt));
   });
 });
