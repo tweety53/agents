@@ -2,7 +2,7 @@
 
 Dispatched by the parent when `## Undrawn` is non-empty and `.flow/project.md` declares `design repo` (`<clone path> <remote>`), or for **Departure sign-off** (`skills/flow/visual-verify.md`). Verify `git -C <clone> remote get-url origin` matches `<remote>` first (mismatch → ask operator).
 
-Dispatch `Role: designer`, `Key: designer-<k>` (`core.md` **Dispatch envelope**) naming mode (`undrawn` or `departure-signoff`), change, design repo, cited frames, and the `## Undrawn` / departure input verbatim:
+Dispatch `Role: designer`, `Key: designer-<k>` (`core.md` **Dispatch envelope**) naming mode (`undrawn` or `departure-signoff`), change, design repo, cited frames, and the `## Undrawn` / departure input verbatim. When the input spans more than ~5 frames across independent flows or screens, split into sequential rounds by flow/screen group (one `designer` at a time on the shared design worktree) so each dispatch stays bounded:
 
 1. Work in `<design clone>-worktrees/<change>` on branch `<change>` (create from default branch if absent, else reuse).
 2. Follow the design repo's instructions, style guide, and tokens verbatim.

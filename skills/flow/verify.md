@@ -23,7 +23,7 @@ Run for each resolved worktree (`<name>` = the change, recorded on the guard run
 
 ## The fix loop
 
-Fixable verify defects resolve in-run under **Auto-resolution** (`core.md`). `<k>` is one past existing `pair-judge/fix-<k>.md`.
+Fixable verify defects resolve in-run under **Auto-resolution** (`core.md`). `<k>` is one past existing `pair-judge/fix-<k>.md`. Whenever a fix round stops for a handoff, include `/clear` above `/flow <name>` so subsequent fix runs start without stale prior-round context (all fix inputs and `older-defects.md` live on disk).
 
 1. **Open:** write fixer prompt `.flow/sdd/pair-judge/fix-<k>.md` (**Dispatch envelope**, `Role: fixer`, `Key: fix-<k>`, read `worker-brief.md` **Fix mode**, `REPORT FILE: <abs-worktree>/.flow/sdd/fix-<k>-report.md`): defect/instructions verbatim and each worktree's `HEAD` (`fix-start sha`). From `fix-2` on, add `## Still holds`, since a fixer shown only current defects can undo earlier fixes: the previous file's `## Still holds` lines plus the last round's fixes, each line giving the defect, how to reproduce it, and its regression test or `none — <why>`. A defect that breaks a `## Still holds` line is written as `broke: <line> — by fix-<k>`, `<k>` being the fix that broke it. Stop `flow.verify` (`-outcome stopped`).
 2. **Fix** (under `flow.implement`): dispatch it. Commit `fix(<module>): <subject>` with `--trailer "Flow-Key: fix-<k>"` (no `Task-Id:`) and push. Unfixed items go to the next fixer or are withdrawn with reason in `visual-verification.md`; `undrawn:` goes to `designer` (`skills/flow/designer-brief.md`). Read the report: a `broken` line opens fix `<k+1>`, written as `broke:` (step 1).

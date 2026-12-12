@@ -16,7 +16,8 @@ import (
 // 0102 added the designer role, 0109 merged the self-review and pipeline-fix
 // loop roles into the loop-* roles, on the self-review rows' pairs, 0119
 // dropped the gated per-task review's two roles, 0125 moved the planner effort from its
-// type (flow-planner-<effort>) onto the call (flow-planner@<effort>).
+// type (flow-planner-<effort>) onto the call (flow-planner@<effort>), and 0145 promoted
+// sonnet/flow-low to position 0 for implementer, fixer, and visual-verifier when present.
 func TestRolePairsSeedMatchesTable(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -27,8 +28,8 @@ func TestRolePairsSeedMatchesTable(t *testing.T) {
 	want := map[string]store.RolePolicy{
 		"explorer":         {Base: []string{"opus/Explore@low", "opus/Explore@medium"}, Optin: []string{}},
 		"planner":          {Base: []string{"opus/flow-planner@medium", "opus/flow-planner@low", "opus/flow-planner@high", "opus/flow-planner@xhigh", "fable/flow-planner@xhigh", "fable/flow-planner@high", "fable/flow-planner@medium"}, Optin: []string{}},
-		"implementer":      {Base: []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-low", "sonnet/flow-medium"}, Optin: []string{}},
-		"fixer":            {Base: []string{"opus/flow-low", "opus/flow-medium", "sonnet/flow-low", "sonnet/flow-medium"}, Optin: []string{}},
+		"implementer":      {Base: []string{"sonnet/flow-low", "opus/flow-low", "opus/flow-medium", "sonnet/flow-medium"}, Optin: []string{}},
+		"fixer":            {Base: []string{"sonnet/flow-low", "opus/flow-low", "opus/flow-medium", "sonnet/flow-medium"}, Optin: []string{}},
 		"operator-asked":   {Base: []string{"opus/flow-medium", "opus/flow-high", "sonnet/flow-medium"}, Optin: []string{}},
 		"decider":          {Base: []string{"opus/flow-low"}, Optin: []string{}},
 		"panel-reviewer":   {Base: []string{"opus/flow-low", "opus/flow-medium", "fable/flow-low", "fable/flow-medium"}, Optin: []string{}},

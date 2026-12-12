@@ -617,3 +617,26 @@ func TestPairJudgeCrossHarnessFiltering(t *testing.T) {
 		t.Errorf("claude fallback saw wrong candidates:\n%s", sys)
 	}
 }
+
+// TestPairJudgePromptCheapAndDearGuidance: the judge's system prompt places
+// routine implementation, bounded UI fixes and first-pass visual verification
+// at the cheap end, and escalated/multi-round fixes at the dear end.
+func TestPairJudgePromptCheapAndDearGuidance(t *testing.T) {
+	t.Parallel()
+	stub := newPJStub(t, pjAnswer)
+	policy := pjPolicy(`"fixer":{"base":["sonnet/flow-low","opus/flow-low"],"optin":[],"marked":[]}`)
+	if r := runGuard("pair-judge", []string{"fixer", pjDigest(t, "fix padding")}, pjEnv(t, policy, stub)); r.Rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
+	}
+	sys := stub.systemPrompt(t)
+	for _, want := range []string{
+		"routine single-task implementation",
+		"bounded UI/copy/style fixes",
+		"first-pass visual verification",
+		"escalated/multi-round fixes",
+	} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("system prompt missing %q:\n%s", want, sys)
+		}
+	}
+}
