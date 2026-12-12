@@ -843,3 +843,77 @@ func TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair(t *testing.T) {
 		t.Errorf("rc %d, out %q, want a pair-not-allowed deny", rc, out)
 	}
 }
+
+// TestDispatchTrackerResolvesPointerPromptRoles: a flow-* dispatch whose prompt only points at its
+// pair-judge file (no Role/Key line) takes its role from the key its description's first word
+// names, for every dtBeginKey shape, and begins its row under that role.
+func TestDispatchTrackerResolvesPointerPromptRoles(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	for _, c := range []struct{ desc, key, row, policy string }{
+		{"task-3 (Task 3/22)", "task-3", "implementer", "implementer"},
+		{"task-3-implementer", "task-3-implementer", "implementer", "implementer"},
+		{"task-3-reviewer-spec", "task-3-reviewer-spec", "reviewer", "panel-reviewer"},
+		{"recommit-2-1", "recommit-2-1", "panel-fix", "fixer"},
+		{"panel-1-primary review", "panel-1-primary", "reviewer", "panel-reviewer"},
+		{"panel-1-primary rerun", "panel-1-primary", "reviewer", "panel-rerun"},
+		{"panel-fix-2", "panel-fix-2", "panel-fix", "fixer"},
+		{"panel-fix-2-1-retry", "panel-fix-2-1-retry", "panel-fix", "fixer"},
+		{"minor-fix-1", "minor-fix-1", "panel-fix", "fixer"},
+		{"fix-4", "fix-4", "panel-fix", "fixer"},
+		{"fix-4-implementer", "fix-4-implementer", "panel-fix", "fixer"},
+		{"fix-4-review", "fix-4-review", "reviewer", "panel-reviewer"},
+		{"fix-review-4", "fix-review-4", "reviewer", "panel-reviewer"},
+		{"test-fix-1", "test-fix-1", "panel-fix", "fixer"},
+		{"full-suite-fix-1", "full-suite-fix-1", "panel-fix", "fixer"},
+		{"visual-verify", "visual-verify", "visual-verifier", "visual-verifier"},
+		{"visual-verify-home", "visual-verify-home", "visual-verifier", "visual-verifier"},
+		{"plan-1", "plan-1", "planner", "planner"},
+		{"designer-2", "designer-2", "planner", "designer"},
+		{"operator-15", "operator-15", "implementer", "operator-asked"},
+		{"operator-15-retry", "operator-15-retry", "implementer", "operator-asked"},
+		{"explore-1", "explore-1", "explorer", "explorer"},
+		{"design-1", "design-1", "planner", "planner"},
+	} {
+		vars, log := trackerStore(t, main)
+		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": c.desc,
+				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/" + c.key + ".md\n" + pointer}})
+		if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+			t.Errorf("%s: rc %d, out %q", c.desc, rc, out)
+			continue
+		}
+		b, _ := os.ReadFile(log)
+		if !strings.Contains(string(b), " -role "+c.row+" ") || !strings.Contains(string(b), " -key "+c.key+" ") ||
+			!strings.Contains(string(b), " -policy-role "+c.policy) {
+			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s under %s", c.desc, b, c.row, c.key, c.policy)
+		}
+	}
+}
+
+// TestDispatchTrackerDeniesAnUnresolvableFlowDispatch: in a flow session, a flow-* dispatch whose
+// role neither a Role line nor its key resolves is denied with the envelope lines to add; non-flow
+// types are unaffected.
+func TestDispatchTrackerDeniesAnUnresolvableFlowDispatch(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	vars, _ := trackerStore(t, main)
+	send := func(typ, desc string) string {
+		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"tool_input": map[string]any{"subagent_type": typ, "model": "opus", "description": desc,
+				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/thing.md\n" + pointer}})
+		out, rc := runHook(t, "dispatch-tracker", p, vars)
+		if rc != 0 {
+			t.Fatalf("%s: rc %d", typ, rc)
+		}
+		return out
+	}
+	if out := send("flow-low", "do the thing"); !strings.Contains(out, "role-missing") || !strings.Contains(out, "Role: <id>") || !strings.Contains(out, "Key: <key>") {
+		t.Errorf("unresolvable flow-low: out %q, want a role-missing deny", out)
+	}
+	for _, typ := range []string{"Explore", "general-purpose", "fork"} {
+		if out := send(typ, "do the thing"); strings.Contains(out, "deny") {
+			t.Errorf("%s: out %q, want no deny", typ, out)
+		}
+	}
+}

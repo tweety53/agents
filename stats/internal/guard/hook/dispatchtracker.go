@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ import (
 //     request's work may live in another repository than the session's: with a `Request:` line any
 //     worktree path passes. A store that does not answer the request list lets the dispatch through.
 //     The key is dtKey's; the role the prompt's `Role:` line, else -- for a flow-* type -- the one
-//     role its Key shape names (dtKeyRoles), else explorer (Explore) or general, mapped to the row
+//     role its key's shape names (dtKeyRoles), else explorer (Explore) or general, mapped to the row
 //     role dtRowRole gives it; the token caller.For the session and the payload's agent_id; the
 //     pair pick the `.superpowers/sdd/pair-judge/<key>.pick` flow-guard pair-judge saved. The row's
 //     project is cwd's checkout's when its key is the stage run's, else the `<main>-worktrees/`
@@ -57,9 +58,10 @@ import (
 //     model + effort is none of its role's allowed pairs -- base or opt-in, from flowd's
 //     /api/v1/policy, Claude Code shapes as core.ClaudePair (pair-judge's parser) reads them;
 //     an Antigravity invoke_subagent (antigravityNormalize's marker) is not checked. The role is dtRoleID's
-//     (`Role:` line, else a flow-* type's Key shape, else explorer for Explore and general for
-//     general-purpose/claude/untyped); a type mapping to no role (Plan, claude-code-guide, ...) or a
-//     role the policy does not hold passes. A `<model>/flow-<effort>` pair takes that type with no
+//     (`Role:` line, else a flow-* type's key shape, else explorer for Explore and general for
+//     general-purpose/claude/untyped); a flow-* type neither resolves is denied (role-missing) with
+//     the `Role:`/`Key:` lines to add, while a non-flow type mapping to no role (Plan,
+//     claude-code-guide, ...) or a role the policy does not hold passes. A `<model>/flow-<effort>` pair takes that type with no
 //     effort or that effort; a `<model>/<type>@<effort>` pair needs `effort` passed, since an absent
 //     one inherits the session's. A missing `model` matches no pair. The deny names the role, what
 //     was passed and every allowed subagent_type/model/effort; an operator's other pair is added to
@@ -94,6 +96,11 @@ const dtPointerReason = "Dispatch blocked (pointer-missing): the subagent prompt
 	"The second sentence is not optional: it is what carries the rules past depth 1.\n" +
 	"Exempt: subagent_type \"fork\", which inherits this session's context already."
 
+const dtRoleMissingReason = "Dispatch blocked (role-missing): this flow-* dispatch names no role: its prompt has no `Role:` " +
+	"line and its key (a `Key:` line, else the description's first word) is no dispatch site's key shape.\n\n" +
+	"Its role decides its allowed pairs and its dispatch row, so it cannot pass unresolved. Re-send this call with " +
+	"column-0 `Role: <id>` and `Key: <key>` lines in the Agent prompt (skills/flow-contracts/core.md, Dispatch envelope)."
+
 var (
 	dtRoleLine    = regexp.MustCompile(`(?m)^Role:[ \t]*(\S+)[ \t]*$`)
 	dtRequestLine = regexp.MustCompile(`(?m)^Request:[ \t]*([1-9][0-9]*)[ \t]*$`)
@@ -122,10 +129,8 @@ var dtRowRole = map[string]string{
 	"explorer": "explorer", "general": "general",
 }
 
-var dtPanelWord = regexp.MustCompile(`^panel-\d+-[a-z][a-z0-9+-]*$`)
-
-// dtKeyRoles maps a `Key:` line's shape to the one role that dispatch site sends, for a flow-*
-// prompt with no `Role:` line.
+// dtKeyRoles maps a dispatch key's shape (dtKey) to the one role that dispatch site sends, for a
+// flow-* prompt with no `Role:` line; first match wins.
 var dtKeyRoles = []struct {
 	key  *regexp.Regexp
 	role string
@@ -137,11 +142,14 @@ var dtKeyRoles = []struct {
 	{regexp.MustCompile(`^(?:fix-review-\d+|fix-\d+-review)$`), "panel-reviewer"},
 	{regexp.MustCompile(`^panel-fix-\d+(?:-\d+)?(?:-retry)?$`), "fixer"},
 	{regexp.MustCompile(`^(?:minor-fix-\d+|panel-\d+-minor-fix)$`), "fixer"},
+	{regexp.MustCompile(`^(?:panel-\d+-[a-z][a-z0-9+-]*|task-\d+-reviewer(?:-[a-z0-9-]+)?)$`), "panel-reviewer"},
 	{regexp.MustCompile(`^visual-verify(?:-[a-z0-9][a-z0-9-]*)?$`), "visual-verifier"},
 	{regexp.MustCompile(`^triage-\d+$`), "general"},
 	{regexp.MustCompile(`^designer-\d+$`), "designer"},
 	{regexp.MustCompile(`^plan-\d+$`), "planner"},
 	{regexp.MustCompile(`^operator-\d+(?:-[a-z0-9][a-z0-9-]*)?$`), "operator-asked"},
+	{regexp.MustCompile(`^explore-\d+$`), "explorer"},
+	{regexp.MustCompile(`^design-\d+$`), "planner"},
 }
 
 func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) {
@@ -330,27 +338,25 @@ func dtStoppedAgent(session, key, rowAgent string, since time.Time, held map[str
 }
 
 // dtRoleID is the dispatch's policy role id: the prompt's `Role:` line, else -- for a flow-* type --
-// the one role its Key shape names, else -- for a flow-* type whose description opens with a
-// panel-<n>-<slot> word (a pointer-prompt panel reviewer) -- panel-rerun when the description says
-// "rerun", else panel-reviewer; else explorer (Explore) or general.
+// the one role its key (dtKey: the `Key:` line, else the description's key word) names in
+// dtKeyRoles, a panel reviewer's being panel-rerun when the description says "rerun"; else explorer
+// (Explore) or general. "" for a flow-* type neither resolves.
 func dtRoleID(prompt, description, typ string) string {
 	if m := dtRoleLine.FindStringSubmatch(prompt); m != nil {
 		return m[1]
 	}
-	if k := core.KeyLine.FindStringSubmatch(prompt); k != nil && strings.HasPrefix(typ, "flow-") {
+	if strings.HasPrefix(typ, "flow-") {
+		key := dtKey(prompt, description, typ, "")
 		for _, kr := range dtKeyRoles {
-			if kr.key.MatchString(k[1]) {
-				return kr.role
+			if !kr.key.MatchString(key) {
+				continue
 			}
-		}
-	}
-	if w := strings.Fields(description); len(w) > 0 && strings.HasPrefix(typ, "flow-") && dtPanelWord.MatchString(w[0]) {
-		for _, x := range w[1:] {
-			if x == "rerun" {
+			if kr.role == "panel-reviewer" && slices.Contains(strings.Fields(description), "rerun") {
 				return "panel-rerun"
 			}
+			return kr.role
 		}
-		return "panel-reviewer"
+		return ""
 	}
 	return map[string]string{"Explore": "explorer", "general-purpose": "general", "claude": "general", "": "general"}[typ]
 }
@@ -428,11 +434,14 @@ func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	typ, model, effort := strOf(in["subagent_type"]), strOf(in["model"]), strOf(in["effort"])
 	role := dtRoleID(strOf(in["prompt"]), strOf(in["description"]), typ)
-	if role == "" || payload["antigravity"] == true {
+	if (role == "" && !strings.HasPrefix(typ, "flow-")) || payload["antigravity"] == true {
 		return ""
 	}
 	if run.change == "" || run.project == "" || dtFinished(env, run.project, "", run.change) {
 		return ""
+	}
+	if role == "" {
+		return dtRoleMissingReason
 	}
 	v, err := core.GetJSON(env, "/api/v1/policy", hookBound(env, 2*time.Second))
 	table, _ := v.(map[string]any)
