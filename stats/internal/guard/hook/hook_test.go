@@ -323,6 +323,31 @@ func TestDispatchTrackerBeginsAPerTaskRow(t *testing.T) {
 	}
 }
 
+// TestDispatchTrackerBeginsAPointerPromptPanelReviewer: a panel reviewer sent a pointer prompt
+// (no Role/Key line) is recognised by its description's panel-<n>-<slot> word and begins a
+// reviewer row under that key.
+func TestDispatchTrackerBeginsAPointerPromptPanelReviewer(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	for _, c := range []struct{ desc, key, policy string }{
+		{"panel-1-test-sanity rerun", "panel-1-test-sanity", "panel-rerun"},
+		{"panel-0-primary review", "panel-0-primary", "panel-reviewer"},
+	} {
+		vars, log := trackerStore(t, main)
+		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": c.desc,
+				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/" + c.key + ".md\n" + pointer}})
+		if out, rc := runHook(t, "dispatch-tracker", begin, vars); rc != 0 || out != "" {
+			t.Fatalf("%s: rc %d, out %q", c.desc, rc, out)
+		}
+		b, _ := os.ReadFile(log)
+		if !strings.Contains(string(b), " -role reviewer ") || !strings.Contains(string(b), " -key "+c.key+" ") ||
+			!strings.Contains(string(b), " -policy-role "+c.policy) {
+			t.Errorf("%s: flow calls:\n%s\nwant a reviewer row %s under %s", c.desc, b, c.key, c.policy)
+		}
+	}
+}
+
 // TestDtKeyTaskKeys: a description word begun as a single task key is the row key; a `+`-joined
 // task word is no key shape.
 func TestDtKeyTaskKeys(t *testing.T) {

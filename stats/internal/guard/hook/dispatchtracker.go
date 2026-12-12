@@ -122,6 +122,8 @@ var dtRowRole = map[string]string{
 	"explorer": "explorer", "general": "general",
 }
 
+var dtPanelWord = regexp.MustCompile(`^panel-\d+-[a-z][a-z0-9+-]*$`)
+
 // dtKeyRoles maps a `Key:` line's shape to the one role that dispatch site sends, for a flow-*
 // prompt with no `Role:` line.
 var dtKeyRoles = []struct {
@@ -180,18 +182,8 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 // owed.
 func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
-	roleID := dtRoleID(prompt, typ)
+	roleID := dtRoleID(prompt, strOf(in["description"]), typ)
 	role := dtRowRole[roleID]
-	if m := dtRoleLine.FindStringSubmatch(prompt); m != nil {
-		roleID = m[1]
-	} else if k := core.KeyLine.FindStringSubmatch(prompt); k != nil && strings.HasPrefix(typ, "flow-") {
-		for _, kr := range dtKeyRoles {
-			if kr.key.MatchString(k[1]) {
-				roleID = kr.role
-				break
-			}
-		}
-	}
 	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
 	unkeyed := strings.HasPrefix(key, "agent-") && typ != "Explore" && typ != "Plan" && role != "explorer" && role != "general"
 	session, cwd := strOf(payload["session_id"]), strOf(payload["cwd"])
@@ -338,8 +330,10 @@ func dtStoppedAgent(session, key, rowAgent string, since time.Time, held map[str
 }
 
 // dtRoleID is the dispatch's policy role id: the prompt's `Role:` line, else -- for a flow-* type --
-// the one role its Key shape names, else explorer (Explore) or general.
-func dtRoleID(prompt, typ string) string {
+// the one role its Key shape names, else -- for a flow-* type whose description opens with a
+// panel-<n>-<slot> word (a pointer-prompt panel reviewer) -- panel-rerun when the description says
+// "rerun", else panel-reviewer; else explorer (Explore) or general.
+func dtRoleID(prompt, description, typ string) string {
 	if m := dtRoleLine.FindStringSubmatch(prompt); m != nil {
 		return m[1]
 	}
@@ -349,6 +343,14 @@ func dtRoleID(prompt, typ string) string {
 				return kr.role
 			}
 		}
+	}
+	if w := strings.Fields(description); len(w) > 0 && strings.HasPrefix(typ, "flow-") && dtPanelWord.MatchString(w[0]) {
+		for _, x := range w[1:] {
+			if x == "rerun" {
+				return "panel-rerun"
+			}
+		}
+		return "panel-reviewer"
 	}
 	return map[string]string{"Explore": "explorer", "general-purpose": "general", "claude": "general", "": "general"}[typ]
 }
@@ -369,7 +371,7 @@ func dtPromptRequest(prompt, change string) string {
 // the store, "" when it passes (see the header's step 4).
 func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
-	switch dtRoleID(prompt, typ) {
+	switch dtRoleID(prompt, strOf(in["description"]), typ) {
 	case "implementer", "operator-asked", "general":
 	default:
 		return ""
@@ -425,7 +427,7 @@ func dtRequestDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 // the header's step 5).
 func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	typ, model, effort := strOf(in["subagent_type"]), strOf(in["model"]), strOf(in["effort"])
-	role := dtRoleID(strOf(in["prompt"]), typ)
+	role := dtRoleID(strOf(in["prompt"]), strOf(in["description"]), typ)
 	if role == "" || payload["antigravity"] == true {
 		return ""
 	}
