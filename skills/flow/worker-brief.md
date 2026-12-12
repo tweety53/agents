@@ -14,8 +14,8 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 
 - **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor; debug unplanned failures at their root cause.
 - **TARGETED TESTS:** Run only the tests covering the task (those you add or change and those exercising the code you touch) via the build tool's selector (RED, GREEN, and after source edits).
-- **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break (those `tasks.md` names, e.g. tests built on an old schema/DTO/signature shape) before writing all the new tests, so surprises surface early.
-- **FORMAT ONCE:** If the project's `## lint` has an auto-formatter, run it once before the final test run instead of hand-checking line lengths or fixing formatting by hand.
+- **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break (those `tasks.md` names) before writing all the new tests.
+- **FORMAT ONCE:** If the project's `## lint` has an auto-formatter, run it once before the final test run.
 - **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
   `git -C <wt> add -- <changed files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <changed files>`
 - **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
