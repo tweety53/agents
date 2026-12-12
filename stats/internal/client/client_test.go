@@ -935,14 +935,14 @@ func (stubStageStore) TrendFinishedChanges(context.Context, store.Period) ([]sto
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) Reviewers(context.Context, store.Period, *string, *string) ([]store.ReviewerRow, error) {
+func (stubStageStore) Reviewers(context.Context, store.Period, *string, *string, string) ([]store.ReviewerRow, error) {
 	return nil, errStageStoreNotImplemented
 }
 
 func (stubStageStore) SelfReviewFindingsInPeriod(context.Context, store.Period, *string) ([]store.SelfReviewFindingRow, error) {
 	return nil, nil
 }
-func (stubStageStore) ReviewDynamics(context.Context, store.Period, *string) (store.ReviewDynamics, error) {
+func (stubStageStore) ReviewDynamics(context.Context, store.Period, *string, string) (store.ReviewDynamics, error) {
 	return store.ReviewDynamics{}, nil
 }
 

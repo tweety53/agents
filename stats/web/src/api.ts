@@ -91,6 +91,8 @@ export type StatsViewSlug = Exclude<ViewName, "agent-roles"> | CostPerChangeView
  * unbounded one the server does not offer -- so they are required here
  * too, rather than left optional and rejected only at the network hop.
  */
+export type ReviewKind = "initial" | "rerun";
+
 export interface StatsViewParams {
   from: Date;
   to: Date;
@@ -125,6 +127,8 @@ export interface StatsViewParams {
   model?: string;
   /** Ask stage-leaderboard or weekly-costs for its per-project spend, reviewers for its per-project dispatch count, or guard-health for its per-project guard-run count (`projects=1`). */
   projects?: boolean;
+  /** Restrict reviewers or review-dynamics to the panel's first round (`initial`) or its fix-round re-runs (`rerun`); omitted counts both. */
+  kind?: ReviewKind;
   /**
    * The command and stage naming the exact cost-per-change *row* to break
    * down -- required together with breakdown and change, both of them,
@@ -604,6 +608,9 @@ export function buildStatsViewQuery(params: StatsViewParams): URLSearchParams {
   }
   if (params.projects) {
     qs.set("projects", "1");
+  }
+  if (params.kind) {
+    qs.set("kind", params.kind);
   }
   return qs;
 }

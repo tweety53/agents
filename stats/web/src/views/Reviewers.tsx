@@ -23,11 +23,11 @@
 // reviewers-display-formats; the Changes column, the model variable and
 // the table search and dropdowns are gone (reviewers-dropped-elements).
 import { useState } from "react";
-import type { ReviewerProject, ReviewerRow } from "../api";
+import type { ReviewKind, ReviewerProject, ReviewerRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
 import { Panel } from "../components/Panel";
 import { FINDING_WEIGHTS_TEXT, PERIOD_DAYS, type PeriodChip, formatUsdCompact, sum, weightedOf, windowFor } from "../format";
-import { useStatsView } from "../hooks/useStatsView";
+import { type StatsViewState, useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
 
 const RANKS = { value: "Value", severity: "Severity", alarms: "False alarms" } as const;
@@ -282,20 +282,49 @@ function Table({ slots, rank }: { slots: Slot[]; rank: Rank }) {
   );
 }
 
+// The panel is drawn twice, once per kind: the review panel's first round, and
+// its fix-round re-runs. Each copy counts only its own dispatches and findings.
+const TITLES: Record<ReviewKind, string> = { initial: "Initial reviews only", rerun: "Re-runs only" };
+
+function KindPanel({ title, rank, state }: { title: string; rank: Rank; state: StatsViewState<ReviewerRow[], ReviewerProject> }) {
+  const ready = state.status === "ready" && state.data.recorded && !state.data.unmeasured;
+  const slots = state.status === "ready" ? state.data.rows.map(derive) : [];
+  return (
+    <section aria-label={title} className="rv-kind">
+      <h3>{title}</h3>
+      {ready && slots.length > 0 && <Tiles slots={slots} />}
+      <div className="lb-panel">
+        <div className="lb-panel-h">
+          <span>{TITLE[rank]}</span>
+          <span className="lb-panel-note">weighted finding = {FINDING_WEIGHTS_TEXT}, withdrawn excluded</span>
+        </div>
+        <div className="lb-scroll">
+          {!ready ? (
+            // Loading, error, not-recorded and unmeasured read as Panel renders them.
+            <Panel title={TITLE[rank]} state={state}>
+              {() => null}
+            </Panel>
+          ) : !slots.length ? (
+            <div className="sl-empty">No reviewer dispatches in this period.</div>
+          ) : (
+            <Table slots={slots} rank={rank} />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Reviewers() {
   const [f, setF] = useState<Filters>(defaults);
   const [rank, setRank] = useState<Rank>("value");
-  const state = useStatsView<ReviewerRow[], ReviewerProject>("reviewers", {
-    from: f.from,
-    to: f.to,
-    project: f.project ?? undefined,
-    projects: true,
-  });
+  const range = { from: f.from, to: f.to, project: f.project ?? undefined };
+  // The project chips' dispatch counts span both kinds, so the initial call alone asks for them.
+  const initial = useStatsView<ReviewerRow[], ReviewerProject>("reviewers", { ...range, kind: "initial", projects: true });
+  const rerun = useStatsView<ReviewerRow[], ReviewerProject>("reviewers", { ...range, kind: "rerun" });
 
   const offDefaults = f.period !== "7d" || f.project !== null;
-  const ready = state.status === "ready" && state.data.recorded && !state.data.unmeasured;
-  const slots = state.status === "ready" ? state.data.rows.map(derive) : [];
-  const projects = state.status === "ready" ? (state.data.projects ?? []) : [];
+  const projects = initial.status === "ready" ? (initial.data.projects ?? []) : [];
 
   return (
     <section aria-label="Reviewers" className="dashboard lb sl">
@@ -335,25 +364,8 @@ export function Reviewers() {
           </button>
         )}
       </div>
-      {ready && slots.length > 0 && <Tiles slots={slots} />}
-      <div className="lb-panel">
-        <div className="lb-panel-h">
-          <span>{TITLE[rank]}</span>
-          <span className="lb-panel-note">weighted finding = {FINDING_WEIGHTS_TEXT}, withdrawn excluded</span>
-        </div>
-        <div className="lb-scroll">
-          {!ready ? (
-            // Loading, error, not-recorded and unmeasured read as Panel renders them.
-            <Panel title={TITLE[rank]} state={state}>
-              {() => null}
-            </Panel>
-          ) : !slots.length ? (
-            <div className="sl-empty">No reviewer dispatches in this period.</div>
-          ) : (
-            <Table slots={slots} rank={rank} />
-          )}
-        </div>
-      </div>
+      <KindPanel title={TITLES.initial} rank={rank} state={initial} />
+      <KindPanel title={TITLES.rerun} rank={rank} state={rerun} />
     </section>
   );
 }

@@ -62,7 +62,7 @@ func (f *fakeStore) WeeklyModelEffortCosts(_ context.Context, _ store.Period, _ 
 func (f *fakeStore) ReviewerProjects(context.Context, store.Period) ([]store.ProjectDispatches, error) {
 	return nil, nil
 }
-func (f *fakeStore) Reviewers(_ context.Context, _ store.Period, project, _ *string) ([]store.ReviewerRow, error) {
+func (f *fakeStore) Reviewers(_ context.Context, _ store.Period, project, _ *string, _ string) ([]store.ReviewerRow, error) {
 	f.lastStatsProject = project
 	return f.reviewers, f.reviewersErr
 }
@@ -84,7 +84,7 @@ func (f *fakeStore) SelfReviewFindingsInPeriod(_ context.Context, _ store.Period
 func (f *fakeStore) SelfReviewFindingsPage(_ context.Context, _ store.Period, _ *string, _, _ string, _, _ int) (store.SelfReviewPage, error) {
 	return store.SelfReviewPage{}, nil
 }
-func (f *fakeStore) ReviewDynamics(_ context.Context, _ store.Period, _ *string) (store.ReviewDynamics, error) {
+func (f *fakeStore) ReviewDynamics(_ context.Context, _ store.Period, _ *string, _ string) (store.ReviewDynamics, error) {
 	return store.ReviewDynamics{}, nil
 }
 func (f *fakeStore) CountRunsWithoutModel(_ context.Context, _ store.Period, _ *string) (int, error) {
@@ -146,6 +146,7 @@ type statsFake struct {
 	guardHealthProjectsCalled bool
 	selfReview                []store.SelfReviewFindingRow
 	reviewDynamics            store.ReviewDynamics
+	lastKind                  string // the review kind the last Reviewers/ReviewDynamics call asked for
 	aggErr                    error
 
 	countRunsWithoutModel    int
@@ -238,8 +239,8 @@ func (f *statsFake) ReviewerProjects(context.Context, store.Period) ([]store.Pro
 	}
 	return f.reviewerProjects, f.aggErr
 }
-func (f *statsFake) Reviewers(_ context.Context, _ store.Period, p, m *string) ([]store.ReviewerRow, error) {
-	f.lastProject, f.lastModel = p, m
+func (f *statsFake) Reviewers(_ context.Context, _ store.Period, p, m *string, kind string) ([]store.ReviewerRow, error) {
+	f.lastProject, f.lastModel, f.lastKind = p, m, kind
 	return f.reviewers, f.aggErr
 }
 func (f *statsFake) SelfReviewFindingsInPeriod(_ context.Context, _ store.Period, p *string) ([]store.SelfReviewFindingRow, error) {
@@ -252,8 +253,8 @@ func (f *statsFake) SelfReviewFindingsPage(_ context.Context, _ store.Period, p 
 	f.lastProject, f.pageAsked = p, fmt.Sprintf("%s/%s/%d/%d", show, status, limit, offset)
 	return store.SelfReviewPage{Rows: f.selfReview, Total: 7, ToReview: 3, Approved: 2, Declined: 2}, f.aggErr
 }
-func (f *statsFake) ReviewDynamics(_ context.Context, _ store.Period, p *string) (store.ReviewDynamics, error) {
-	f.lastProject = p
+func (f *statsFake) ReviewDynamics(_ context.Context, _ store.Period, p *string, kind string) (store.ReviewDynamics, error) {
+	f.lastProject, f.lastKind = p, kind
 	return f.reviewDynamics, f.aggErr
 }
 func (f *statsFake) GuardHealth(_ context.Context, _ store.Period, p *string) ([]store.GuardHealthRow, error) {
@@ -2441,5 +2442,33 @@ func TestStatsDailyCostsKeysADayByItsStartInstant(t *testing.T) {
 	mustDecodeRows(t, env, body, &rows)
 	if len(rows) != 1 || rows[0].Week != "2026-08-11T21:00:00Z" || rows[0].OverallUSD == nil || *rows[0].OverallUSD != 4 {
 		t.Errorf("rows = %+v, want one row keyed 2026-08-11T21:00:00Z with overall 4", rows)
+	}
+}
+
+// TestStatsReviewKind pins the kind query parameter: reviewers and
+// review-dynamics pass "initial" or "rerun" to the store, absent means both,
+// any other value is a 400, and no other view accepts it.
+func TestStatsReviewKind(t *testing.T) {
+	t.Parallel()
+	for _, view := range []string{"reviewers", "review-dynamics"} {
+		for _, kind := range []string{"initial", "rerun"} {
+			sts := &statsFake{}
+			ts := newStatsTestServer(t, sts)
+			if status, _, body := getStats(t, ts, periodPath(view)+"&kind="+kind); status != http.StatusOK || sts.lastKind != kind {
+				t.Errorf("%s kind=%s: status %d, store kind %q, body %s", view, kind, status, sts.lastKind, body)
+			}
+		}
+		sts := &statsFake{lastKind: "unset"}
+		ts := newStatsTestServer(t, sts)
+		if status, _, body := getStats(t, ts, periodPath(view)); status != http.StatusOK || sts.lastKind != "" {
+			t.Errorf("%s no kind: status %d, store kind %q, body %s", view, status, sts.lastKind, body)
+		}
+		if status, raw := doGetRaw(t, ts, periodPath(view)+"&kind=other"); status != http.StatusBadRequest || !strings.Contains(string(raw), "kind") {
+			t.Errorf("%s kind=other = %d %s, want 400 naming kind", view, status, raw)
+		}
+	}
+	ts := newStatsTestServer(t, &statsFake{})
+	if status, raw := doGetRaw(t, ts, periodPath("weekly-costs")+"&kind=initial"); status != http.StatusBadRequest || !strings.Contains(string(raw), "kind") {
+		t.Errorf("weekly-costs kind=initial = %d %s, want 400 naming kind", status, raw)
 	}
 }

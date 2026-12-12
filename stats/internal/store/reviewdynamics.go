@@ -104,6 +104,10 @@ var implBadOutcomes = []string{"blocked", "aborted", "failed", "stopped", "cance
 //     0 when none; cohort = first visual-verifier dispatch keyed visual-verify%.
 //   - vv-first-pass (first-pass): share of those changes with 0 rounds.
 //
+// Per-dispatch metrics (and so the heatmaps) cover only the dispatches of
+// kind (KindInitial, KindRerun, or "" for both); the per-change metrics
+// span the change whatever the kind.
+//
 // Per-dispatch metrics bucket each reviewer dispatch by its own started_at
 // and count the findings joined to it by dispatch and slot, unnesting a
 // bundle's slot as Reviewers does; a slot-less row drops out:
@@ -118,18 +122,18 @@ var implBadOutcomes = []string{"blocked", "aborted", "failed", "stopped", "cance
 //     bucket with an implBadOutcomes outcome ÷ all of them.
 //
 // The summary applies the same formulas to the whole period.
-func (s *Store) ReviewDynamics(ctx context.Context, period Period, project *string) (ReviewDynamics, error) {
+func (s *Store) ReviewDynamics(ctx context.Context, period Period, project *string, kind string) (ReviewDynamics, error) {
 	unit := "week"
 	if period.To.Sub(period.From) <= 14*24*time.Hour {
 		unit = "day"
 	}
 	out := ReviewDynamics{Bucket: unit}
 
-	cur, err := s.dynamicsFor(ctx, period, project, unit)
+	cur, err := s.dynamicsFor(ctx, period, project, unit, kind)
 	if err != nil {
 		return ReviewDynamics{}, err
 	}
-	prev, err := s.dynamicsFor(ctx, Period{From: period.From.Add(-period.To.Sub(period.From)), To: period.From}, project, unit)
+	prev, err := s.dynamicsFor(ctx, Period{From: period.From.Add(-period.To.Sub(period.From)), To: period.From}, project, unit, kind)
 	if err != nil {
 		return ReviewDynamics{}, err
 	}
@@ -162,7 +166,7 @@ type dynamicsPeriod struct {
 	summary           DynamicsSummary
 }
 
-func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string, unit string) (dynamicsPeriod, error) {
+func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string, unit, kind string) (dynamicsPeriod, error) {
 	var out dynamicsPeriod
 	add := func(b time.Time, metric, series string, value float64, basis int) {
 		out.series = append(out.series, DynamicsPoint{Bucket: b, Metric: metric, Series: series, Value: value, Basis: basis})
@@ -247,7 +251,8 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 			FROM dispatches d JOIN changes c ON c.id = d.change_id
 			WHERE dispatch_class(d.role) = 'reviewer'
 			  AND d.started_at >= $1 AND d.started_at < $2
-			  AND ($3::text IS NULL OR c.project_key = $3)`+`
+			  AND ($3::text IS NULL OR c.project_key = $3)
+			  AND `+reviewKindSQL+`
 		)
 		SELECT d.id, date_trunc($4::text, d.started_at AT TIME ZONE 'UTC'), d.slot, d.model, d.version, d.effort,
 			count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'critical'),
@@ -255,7 +260,7 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 			count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'minor')
 		FROM d LEFT JOIN findings f ON f.dispatch_id = d.id AND f.slot = d.slot
 		GROUP BY d.id, d.started_at, d.slot, d.model, d.version, d.effort
-	`, args, func(scan func(...any) error) error {
+	`, append(args[:4:4], kind), func(scan func(...any) error) error {
 		var id int64
 		var b time.Time
 		var slot, model, version, effort string

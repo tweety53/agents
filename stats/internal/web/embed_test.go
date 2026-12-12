@@ -387,14 +387,14 @@ func (fakeStore) TrendFinishedChanges(context.Context, store.Period) ([]store.Tr
 	return nil, nil
 }
 
-func (fakeStore) Reviewers(context.Context, store.Period, *string, *string) ([]store.ReviewerRow, error) {
+func (fakeStore) Reviewers(context.Context, store.Period, *string, *string, string) ([]store.ReviewerRow, error) {
 	return nil, nil
 }
 
 func (fakeStore) SelfReviewFindingsInPeriod(context.Context, store.Period, *string) ([]store.SelfReviewFindingRow, error) {
 	return nil, nil
 }
-func (fakeStore) ReviewDynamics(context.Context, store.Period, *string) (store.ReviewDynamics, error) {
+func (fakeStore) ReviewDynamics(context.Context, store.Period, *string, string) (store.ReviewDynamics, error) {
 	return store.ReviewDynamics{}, nil
 }
 

@@ -1059,7 +1059,8 @@ type ProjectDispatches struct {
 
 // reviewerScopeSQL is the CTE chain Reviewers and ReviewerProjects share,
 // so a project's dispatch count covers exactly the dispatches the rows count:
-// $1/$2 the period, $3 the project and $4 the model (NULL for all).
+// $1/$2 the period, $3 the project and $4 the model (NULL for all), and $5
+// the review kind (reviewKindSQL; "" for both).
 //
 // scoped_dispatches unnests a bundle once per role. It carries no cost:
 // pricing is reviewerPricingSQL's, appended by Reviewers alone, so
@@ -1077,6 +1078,7 @@ const reviewerScopeSQL = `
 			WHERE d.started_at >= $1 AND d.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
 			  AND ($4::text IS NULL OR d.model = $4)
+			  AND ` + reviewKindSQL + `
 		),
 		scoped_findings AS (
 			SELECT DISTINCT f.change_id, f.slot, f.ref, f.severity, f.status
@@ -1097,6 +1099,16 @@ const reviewerScopeSQL = `
 			FROM decisions
 		)
 `
+
+// Review kinds: a panel's first round (initial) and its fix-round re-runs
+// (rerun, role panel-rerun). The empty kind is both.
+const (
+	KindInitial = "initial"
+	KindRerun   = "rerun"
+)
+
+// reviewKindSQL restricts dispatch d to the kind in $5.
+const reviewKindSQL = `($5::text = '' OR ($5::text = 'rerun') = (d.role = 'panel-rerun'))`
 
 // reviewerPricingSQL continues reviewerScopeSQL for Reviewers: it prices
 // each scoped row by summing stage_runs.metrics.dispatches.<agent_id>.cost_usd
@@ -1141,7 +1153,7 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 		JOIN roster_slots rs ON rs.slot = sd.slot
 		GROUP BY sd.project_key
 		ORDER BY 2 DESC, 1
-	`, period.From, period.To, nil, nil)
+	`, period.From, period.To, nil, nil, "")
 	if err != nil {
 		return nil, fmt.Errorf("store: reviewer projects: %w", err)
 	}
@@ -1186,14 +1198,15 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // canonical_severity() (migration 0049), so every spelling a caller wrote
 // ("major", "blocking", "low", any casing) lands in one of the three counts,
 // and a finding whose status begins "withdrawn" counts under Withdrawn only.
-// Cost and pricing are reviewerPricingSQL's.
+// Cost and pricing are reviewerPricingSQL's. kind (KindInitial, KindRerun, or "" for both)
+// keeps the dispatches of that kind and, through the join, only their findings.
 //
 // roster_slots is also the view's membership test: a slot is a row only
 // when some recorded decision's panel names it (panel[].slots). Dispatches
 // of other roles (panel-fix, runner) and one-off reviewers sometimes carry
 // an invented -slot, and without this join each surfaced as a zero-findings
 // row. Decisions of the retired shape name none.
-func (s *Store) Reviewers(ctx context.Context, period Period, project, model *string) ([]ReviewerRow, error) {
+func (s *Store) Reviewers(ctx context.Context, period Period, project, model *string, kind string) ([]ReviewerRow, error) {
 	rows, err := s.pool.Query(ctx, reviewerScopeSQL+reviewerPricingSQL+`
 		SELECT
 			da.slot,
@@ -1210,7 +1223,7 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project, model *st
 		JOIN roster_slots rs ON rs.slot = da.slot
 		LEFT JOIN finding_agg fa ON fa.slot = da.slot
 		ORDER BY da.slot
-	`, period.From, period.To, project, model)
+	`, period.From, period.To, project, model, kind)
 	if err != nil {
 		return nil, fmt.Errorf("store: reviewers: %w", err)
 	}

@@ -1462,7 +1462,7 @@ func TestReviewersCountsBySeverityAndMarksExperimental(t *testing.T) {
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		To:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 	}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1568,7 +1568,7 @@ func TestReviewersFoldsSeverityAndCountsWithdrawn(t *testing.T) {
 	}
 
 	period := store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1622,7 +1622,7 @@ func TestReviewersPricesFromStageRunBuckets(t *testing.T) {
 	}
 
 	period := store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1680,7 +1680,7 @@ func TestReviewersPricesSharedAgentIDOnce(t *testing.T) {
 			t.Fatalf("RecordDispatch %s: %v", d.slot, err)
 		}
 	}
-	rows, err := st.Reviewers(ctx, store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1758,7 +1758,7 @@ func TestReviewersCountsASlotOnceAcrossRosters(t *testing.T) {
 	}
 
 	period := store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1834,7 +1834,7 @@ func TestReviewersSplitsBundledSlots(t *testing.T) {
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		To:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 	}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1907,7 +1907,7 @@ func TestReviewersIncludesExtraDispatchSlots(t *testing.T) {
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		To:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 	}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -1971,7 +1971,7 @@ func TestReviewersCountsMutationExtraDispatch(t *testing.T) {
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		To:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
 	}
-	rows, err := st.Reviewers(ctx, period, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, period, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -2089,7 +2089,7 @@ func TestReviewersScopesByDispatchStart(t *testing.T) {
 	rows, err := st.Reviewers(ctx, store.Period{
 		From: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
 		To:   time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
-	}, &projectKey, nil)
+	}, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -2948,7 +2948,7 @@ func TestReviewersCountsFoldedTaskReviews(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RecordDecision: %v", err)
 	}
-	rows, err := st.Reviewers(ctx, store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}, &projectKey, nil)
+	rows, err := st.Reviewers(ctx, store.Period{From: started.Add(-time.Hour), To: started.Add(time.Hour)}, &projectKey, nil, "")
 	if err != nil {
 		t.Fatalf("Reviewers: %v", err)
 	}
@@ -3204,5 +3204,61 @@ func TestDailyCostsBucketsFromTheCallersMidnight(t *testing.T) {
 	}
 	if got := points[1].ReviewUSD; got == nil || *got != 7 {
 		t.Errorf("points[1].ReviewUSD = %v, want 7", got)
+	}
+}
+
+// TestReviewersKindSplitsInitialFromRerun pins the kind selector: the initial
+// panel's dispatches (and their findings) count under "initial", a fix-round
+// re-run's (role panel-rerun) under "rerun", and "" counts both.
+func TestReviewersKindSplitsInitialFromRerun(t *testing.T) {
+	t.Parallel()
+	st, _ := newRecordStore(t)
+	ctx := context.Background()
+	projectKey := fmt.Sprintf("proj-reviewers-kind-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	at := time.Date(2026, 6, 10, 9, 0, 0, 0, time.UTC)
+
+	record := func(role, key string, offset time.Duration) records.Dispatch {
+		t.Helper()
+		d := baseDispatch(role, "sonnet")
+		d.Slot, d.Key, d.StartedAt = "primary", key, at.Add(offset)
+		out, err := st.RecordDispatch(ctx, projectKey, "kan-1", d)
+		if err != nil {
+			t.Fatalf("RecordDispatch %s: %v", key, err)
+		}
+		return out
+	}
+	initial := record("panel-reviewer", "panel-0-primary", 0)
+	rerun1 := record("panel-rerun", "panel-1-primary", time.Hour)
+	rerun2 := record("panel-rerun", "panel-2-primary", 2*time.Hour)
+	for _, f := range []struct {
+		ref, sev string
+		seq      int
+	}{{"I1", "Critical", initial.Seq}, {"R1", "Important", rerun1.Seq}, {"R2", "Minor", rerun2.Seq}, {"R3", "Minor", rerun2.Seq}} {
+		fd := baseFinding(f.ref, 1)
+		fd.Slot, fd.Severity, fd.DispatchSeq = "primary", f.sev, &f.seq
+		if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", fd); err != nil {
+			t.Fatalf("UpsertFinding %s: %v", f.ref, err)
+		}
+	}
+	seedRoster(t, st, projectKey, "kan-1", "primary")
+	period := store.Period{From: at.Add(-time.Hour), To: at.Add(24 * time.Hour)}
+
+	for _, c := range []struct {
+		kind                         string
+		dispatches, crit, imp, minor int
+	}{{"initial", 1, 1, 0, 0}, {"rerun", 2, 0, 1, 2}, {"", 3, 1, 1, 2}} {
+		rows, err := st.Reviewers(ctx, period, &projectKey, nil, c.kind)
+		if err != nil {
+			t.Fatalf("Reviewers %q: %v", c.kind, err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("kind %q: %d rows, want 1", c.kind, len(rows))
+		}
+		r := rows[0]
+		if r.Dispatches != c.dispatches || r.Critical != c.crit || r.Important != c.imp || r.Minor != c.minor {
+			t.Errorf("kind %q = %d dispatches %d/%d/%d, want %d dispatches %d/%d/%d", c.kind,
+				r.Dispatches, r.Critical, r.Important, r.Minor, c.dispatches, c.crit, c.imp, c.minor)
+		}
 	}
 }

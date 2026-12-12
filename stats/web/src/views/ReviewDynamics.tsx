@@ -2,7 +2,9 @@
 // weighted score per dispatch for each current review slot × model · effort, against the
 // range just before it of the same length. One Range control picks the last
 // 7, 14, 30 or 60 days and steps that window back and forth by its own
-// length, never past now; the view carries no other filter.
+// length, never past now; the view carries no other filter. The heatmap is
+// drawn twice over that range: initial review dispatches only, then fix-round
+// re-runs only.
 import { useState } from "react";
 import type { HeatCell, ReviewDynamicsRows } from "../api";
 import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
@@ -35,7 +37,7 @@ const CURRENT_SLOTS = new Set([
   "mutation",
 ]);
 
-function Heatmap({ cells, previous }: { cells: HeatCell[]; previous: HeatCell[] }) {
+function Heatmap({ title, cells, previous }: { title: string; cells: HeatCell[]; previous: HeatCell[] }) {
   const rate = (c: HeatCell) => (c.dispatches === 0 ? 0 : weightedOf(c) / c.dispatches);
   const key = (c: { slot: string; model: string; effort: string }) => `${c.slot}|${c.model}|${c.effort}`;
   // Rows run busiest slot first, as the panel roster does; columns run by
@@ -51,8 +53,10 @@ function Heatmap({ cells, previous }: { cells: HeatCell[]; previous: HeatCell[] 
   const max = Math.max(0, ...cells.map(rate)) || 1;
 
   return (
-    <div className="dynamics-panel">
-      <h2>Weighted findings per dispatch: slot × model · effort</h2>
+    <div className="dynamics-panel" role="group" aria-label={title}>
+      <h2>
+        Weighted findings per dispatch: slot × model · effort — {title}
+      </h2>
       <p className="dynamics-sub">
         Weighted finding = {FINDING_WEIGHTS_TEXT}. Darker = higher weighted score per dispatch. Arrow: change against the
         range just before, of the same length. Hover a cell for its counts and score.
@@ -125,8 +129,9 @@ export function ReviewDynamics() {
   const [back, setBack] = useState(0);
   const to = new Date(end - back * days * DAY_MS);
   const from = new Date(to.getTime() - days * DAY_MS);
-  const state = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to });
-  const rows = state.status === "ready" ? state.data.rows : null;
+  // The heatmap is drawn twice, once per kind, over the same range.
+  const initial = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, kind: "initial" });
+  const rerun = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, kind: "rerun" });
   const shown = (c: HeatCell) => CURRENT_SLOTS.has(c.slot);
 
   return (
@@ -154,9 +159,16 @@ export function ReviewDynamics() {
           ›
         </button>
       </div>
-      {state.status === "loading" && <p role="status">Loading…</p>}
-      {state.status === "error" && <p role="alert">Failed to load: {state.message}</p>}
-      {rows && <Heatmap cells={rows.heat.filter(shown)} previous={rows.previousHeat} />}
+      {[
+        { title: "initial reviews only", state: initial },
+        { title: "re-runs only", state: rerun },
+      ].map(({ title, state }) => (
+        <div key={title}>
+          {state.status === "loading" && <p role="status">Loading…</p>}
+          {state.status === "error" && <p role="alert">Failed to load: {state.message}</p>}
+          {state.status === "ready" && <Heatmap title={title} cells={state.data.rows.heat.filter(shown)} previous={state.data.rows.previousHeat} />}
+        </div>
+      ))}
     </section>
   );
 }

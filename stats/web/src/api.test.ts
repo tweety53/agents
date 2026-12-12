@@ -21,6 +21,11 @@ describe("buildStatsViewQuery", () => {
     expect(buildStatsViewQuery({ from, to: from, projects: true }).get("projects")).toBe("1");
     expect(buildStatsViewQuery({ from, to: from }).has("projects")).toBe(false);
   });
+  it("sends kind only when a review kind is asked for", () => {
+    const from = new Date("2026-01-01T00:00:00Z");
+    expect(buildStatsViewQuery({ from, to: from, kind: "rerun" }).get("kind")).toBe("rerun");
+    expect(buildStatsViewQuery({ from, to: from }).has("kind")).toBe(false);
+  });
   it("carries from and to as RFC 3339 instants", () => {
     const qs = buildStatsViewQuery({
       from: new Date("2026-01-01T00:00:00.000Z"),

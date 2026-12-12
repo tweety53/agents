@@ -65,7 +65,7 @@ type StatsStore interface {
 	// Reviewers backs the "reviewers" view (design.md's "Stats views ›
 	// reviewers", task 16): one row per review-panel slot's dispatch and
 	// finding record within period.
-	Reviewers(ctx context.Context, period store.Period, project, model *string) ([]store.ReviewerRow, error)
+	Reviewers(ctx context.Context, period store.Period, project, model *string, kind string) ([]store.ReviewerRow, error)
 	// ReviewerProjects backs the reviewers response's projects (decision reviewers-projects-dispatch-count).
 	ReviewerProjects(ctx context.Context, period store.Period) ([]store.ProjectDispatches, error)
 	QueryStageRuns(ctx context.Context, q store.Query) ([]store.StageRun, int, error)
@@ -81,7 +81,7 @@ type StatsStore interface {
 	// SelfReviewFindingsPage backs GET /api/v1/stats/self-review-findings: one page, never all rows.
 	SelfReviewFindingsPage(ctx context.Context, period store.Period, project *string, show, status string, limit, offset int) (store.SelfReviewPage, error)
 	// ReviewDynamics backs the "review-dynamics" view.
-	ReviewDynamics(ctx context.Context, period store.Period, project *string) (store.ReviewDynamics, error)
+	ReviewDynamics(ctx context.Context, period store.Period, project *string, kind string) (store.ReviewDynamics, error)
 	// CountRunsWithoutModel and ListModels back task 21's model filter:
 	// the former only called when a model filter is set (statsResponse's
 	// ExcludedNoModel), the latter GET /api/v1/models's only source.
@@ -169,13 +169,16 @@ var statsQueryParams = map[string]bool{
 	// guard-health for its per-project guard-run count;
 	// each view sends it on its current-window call only.
 	"projects": true,
+	// "kind" splits reviewers and review-dynamics into the panel's first
+	// round ("initial") and its fix-round re-runs ("rerun").
+	"kind": true,
 }
 
 // acceptedStatsQueryParamNames is statsQueryParams' keys, named in the
 // unrecognised-parameter error message -- kept as one literal alongside the
 // map it names, rather than duplicated at each call site, so adding a
 // parameter to the map cannot silently leave the error message stale.
-const acceptedStatsQueryParamNames = "from, to, project, change, model"
+const acceptedStatsQueryParamNames = "from, to, project, change, model, kind"
 
 // statsResponse is the JSON envelope every view answers with: the request
 // that was actually served (never merely echoed -- From/To are the parsed
@@ -473,6 +476,18 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The review kind only splits the two reviewer views; elsewhere it would
+	// be an inert control, so it is refused as a model restriction is.
+	switch kind := firstValue(values, "kind"); {
+	case kind == "":
+	case name != viewReviewers && name != viewReviewDynamics:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("view %q does not accept a kind: only reviewers and review-dynamics split initial from rerun", name))
+		return
+	case kind != store.KindInitial && kind != store.KindRerun:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unrecognised kind %q; accepted: %s, %s", kind, store.KindInitial, store.KindRerun))
+		return
+	}
+
 	recorded, err := h.recorded(r.Context(), period, project)
 	if err != nil {
 		status, msg := mapStoreError(h.logger, "resolve recorded period for "+string(name), err)
@@ -658,7 +673,8 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		return toWeeklyModelEffortDTOs(points), 0, ""
 
 	case viewReviewers:
-		reviewers, err := h.store.Reviewers(ctx, period, project, model)
+		kind := firstValue(values, "kind")
+		reviewers, err := h.store.Reviewers(ctx, period, project, model, kind)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "reviewers", err)
 			return nil, s, m
@@ -669,7 +685,7 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		return h.healthRows(ctx, name, period, project, model)
 
 	case viewReviewDynamics:
-		d, err := h.store.ReviewDynamics(ctx, period, project)
+		d, err := h.store.ReviewDynamics(ctx, period, project, firstValue(values, "kind"))
 		if err != nil {
 			s, m := mapStoreError(h.logger, "review dynamics", err)
 			return nil, s, m

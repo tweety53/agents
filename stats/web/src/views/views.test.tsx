@@ -891,35 +891,38 @@ describe("views render their fixture response's actual values", () => {
     expect(await screen.findByText("No costed stage runs in this period.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
+  // The Reviewers view draws its panel twice; the initial copy is the first.
+  const initialPanel = () => screen.getByRole("region", { name: "Initial reviews only" });
+
   it("reviewers ranks by value, severity and false alarms", async () => {
     const user = userEvent.setup();
     render(<Reviewers />);
-    await screen.findByRole("table");
-    const slots = () => [...document.querySelectorAll("tbody .rv-slot")].map((e) => e.firstChild?.textContent);
-    const sorted = () => screen.getAllByRole("columnheader").filter((th) => th.hasAttribute("aria-sort"));
+    await screen.findAllByRole("table");
+    const slots = () => [...initialPanel().querySelectorAll("tbody .rv-slot")].map((e) => e.firstChild?.textContent);
+    const sorted = () => within(initialPanel()).getAllByRole("columnheader").filter((th) => th.hasAttribute("aria-sort"));
     const rank = (name: string) => user.click(within(screen.getByRole("group", { name: "Rank by" })).getByRole("button", { name }));
 
     expect(slots()).toEqual(["beta", "alpha", "able", "gamma", "eps", "exp-delta"]);
-    screen.getByText("Every slot, best value first");
+    expect(screen.getAllByText("Every slot, best value first")).toHaveLength(2);
     expect(sorted()).toHaveLength(1);
     expect(sorted()[0]).toHaveTextContent("$ per weighted finding");
     expect(sorted()[0]).toHaveAttribute("aria-sort", "ascending");
 
     await rank("Severity");
     expect(slots()).toEqual(["beta", "alpha", "eps", "able", "gamma", "exp-delta"]);
-    screen.getByText("Every slot, most severe first");
+    expect(screen.getAllByText("Every slot, most severe first")).toHaveLength(2);
     expect(sorted()).toHaveLength(1);
     expect(sorted()[0]).toHaveTextContent("Weighted per dispatch");
     expect(sorted()[0]).toHaveAttribute("aria-sort", "descending");
 
     await rank("False alarms");
     expect(slots()).toEqual(["alpha", "gamma", "able", "beta", "eps", "exp-delta"]);
-    screen.getByText("Every slot, most false alarms first");
+    expect(screen.getAllByText("Every slot, most false alarms first")).toHaveLength(2);
     expect(sorted()).toHaveLength(1);
     expect(sorted()[0]).toHaveTextContent("Withdrawn");
     expect(sorted()[0]).toHaveAttribute("aria-sort", "descending");
 
-    const row = (slot: string) => within(screen.getByText(slot, { selector: ".rv-slot > :first-child" }).closest("tr")!);
+    const row = (slot: string) => within(within(initialPanel()).getByText(slot, { selector: ".rv-slot > :first-child" }).closest("tr")!);
     expect(row("exp-delta").getByRole("img", { name: "experimental reviewer" })).toHaveAttribute("title", "D desc");
     const eps = row("eps").getAllByRole("cell");
     expect(eps[3]).toHaveTextContent(/^—$/);
@@ -930,27 +933,45 @@ describe("views render their fixture response's actual values", () => {
     expect(row("gamma").getAllByRole("cell")[4]).toHaveClass("rv-worst");
   });
 
+  it("reviewers draws the panel twice, each copy from its own kind's rows under the same filters", async () => {
+    fetchStatsViewMock.mockImplementation((_v: string, p: { kind?: string; projects?: boolean }) =>
+      Promise.resolve({ ...envelope("reviewers", p.kind === "initial" ? [rv("alpha", 4, 4, 1, 1, 0, 0, 0)] : [rv("beta", 2, 2, 1, 0, 1, 0, 0)]), projects: p.projects ? REVIEWER_PROJECTS : undefined }),
+    );
+    render(<Reviewers />);
+    await screen.findAllByRole("table");
+    const [initial, rerun] = ["Initial reviews only", "Re-runs only"].map((name) => within(screen.getByRole("region", { name })));
+    expect(initial.getByRole("heading", { name: "Initial reviews only" })).toBeInTheDocument();
+    expect(rerun.getByRole("heading", { name: "Re-runs only" })).toBeInTheDocument();
+    const slotsIn = (name: string) => [...screen.getByRole("region", { name }).querySelectorAll("tbody .rv-slot")].map((e) => e.textContent);
+    expect(slotsIn("Initial reviews only")).toEqual(["alpha"]);
+    expect(slotsIn("Re-runs only")).toEqual(["beta"]);
+    const asked = fetchStatsViewMock.mock.calls.map((c) => c[1] as { kind: string; projects?: boolean; from: Date });
+    expect(asked.map((c) => c.kind).sort()).toEqual(["initial", "rerun"]);
+    expect(asked.find((c) => c.kind === "initial")!.projects).toBe(true);
+    expect(asked[0].from.getTime()).toBe(asked[1].from.getTime());
+  });
+
   it("reviewers states the weights in the panel note", async () => {
     render(<Reviewers />);
-    await screen.findByRole("table");
-    expect(document.querySelector(".lb-panel-note")).toHaveTextContent("weighted finding = critical 5 · important 2 · minor 0.25, withdrawn excluded");
+    await screen.findAllByRole("table");
+    expect(initialPanel().querySelector(".lb-panel-note")).toHaveTextContent("weighted finding = critical 5 · important 2 · minor 0.25, withdrawn excluded");
   });
 
   it("reviewers names every slot tied on most critical, each", async () => {
     fetchStatsViewMock.mockResolvedValueOnce({ ...envelope("reviewers", [rv("one", 2, 2, 1, 2, 0, 0, 0), rv("two", 2, 2, 1, 2, 0, 0, 0)]), projects: [] });
     render(<Reviewers />);
-    await screen.findByRole("table");
-    expect(document.querySelectorAll(".rv-tiles .lb-tile")[1]).toHaveTextContent("most critical: one, two (2 each)");
+    await screen.findAllByRole("table");
+    expect(initialPanel().querySelectorAll(".rv-tiles .lb-tile")[1]).toHaveTextContent("most critical: one, two (2 each)");
   });
 
   it("reviewers shows no tiles when the rows are not recorded or unmeasured", async () => {
     for (const [recorded, unmeasured] of [[false, false], [true, true]]) {
-      fetchStatsViewMock.mockResolvedValueOnce({ ...envelope("reviewers", REVIEWER_ROWS, recorded, unmeasured), projects: [] });
+      fetchStatsViewMock.mockResolvedValue({ ...envelope("reviewers", REVIEWER_ROWS, recorded, unmeasured), projects: [] });
       const { unmount } = render(<Reviewers />);
       await waitFor(() => expect(fetchStatsViewMock).toHaveBeenCalled());
       await screen.findByRole("toolbar");
       await waitFor(() => expect(screen.queryByText(/loading/i)).not.toBeInTheDocument());
-      expect(document.querySelector(".rv-tiles")).toBeNull();
+      expect(initialPanel().querySelector(".rv-tiles")).toBeNull();
       unmount();
       fetchStatsViewMock.mockClear();
     }
@@ -958,24 +979,24 @@ describe("views render their fixture response's actual values", () => {
 
   it("reviewers tiles and footer derive from the rows", async () => {
     render(<Reviewers />);
-    await screen.findByRole("table");
-    const [cost, severity, alarms] = [...document.querySelectorAll<HTMLElement>(".rv-tiles .lb-tile")];
+    await screen.findAllByRole("table");
+    const [cost, severity, alarms] = [...initialPanel().querySelectorAll<HTMLElement>(".rv-tiles .lb-tile")];
     expect(cost).toHaveTextContent("Cost · best value$0.16beta per weighted findingleast: gamma $4.00found nothing: exp-delta ($0.60)");
     expect(cost.querySelector(".lb-val")).toHaveClass("rv-best");
     expect(severity).toHaveTextContent("Severity · most found1.25beta weighted per dispatchmost critical: beta (1)");
     expect(alarms).toHaveTextContent("False alarms · most withdrawn50%alpha 5 of 10 findingsfewest: eps 0%");
     expect(alarms.querySelector(".lb-val")).toHaveClass("rv-worst");
-    const foot = [...document.querySelectorAll("tfoot td")].map((td) => td.textContent);
+    const foot = [...initialPanel().querySelectorAll("tfoot td")].map((td) => td.textContent);
     expect(foot).toEqual(["All slots", "26", "$9.00 21 of 26 priced", "$0.59", "1", "6", "7", "0.72", "6 30%"]);
   });
 
   it("reviewers chips request the window and project, and Clear keeps the rank", async () => {
     const user = userEvent.setup();
-    const reqs = () => fetchStatsViewMock.mock.calls.filter((c) => c[0] === "reviewers").map((c) => c[1] as { from: Date; to: Date; project?: string; projects?: boolean });
+    const reqs = () => fetchStatsViewMock.mock.calls.filter((c) => c[0] === "reviewers" && (c[1] as { kind?: string }).kind === "initial").map((c) => c[1] as { from: Date; to: Date; project?: string; projects?: boolean });
     const day = 24 * 60 * 60 * 1000;
     const now = BOARD_NOW.getTime();
     const { unmount } = render(<Reviewers />);
-    await screen.findByRole("table");
+    await screen.findAllByRole("table");
     expect(reqs()).toHaveLength(1);
     expect(reqs()[0]).toMatchObject({ projects: true, project: undefined });
     expect([reqs()[0].from.getTime(), reqs()[0].to.getTime()]).toEqual([now - 7 * day, now]);
@@ -990,11 +1011,11 @@ describe("views render their fixture response's actual values", () => {
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
     await user.click(group("Period").getByRole("button", { name: "30d" }));
     await waitFor(() => expect([reqs().at(-1)!.from.getTime(), reqs().at(-1)!.to.getTime()]).toEqual([now - 30 * day, now]));
-    await screen.findByRole("table");
+    await screen.findAllByRole("table");
     pressed("Rank by", "Severity");
     await user.click(group("Project").getByRole("button", { name: /^gymie/ }));
     await waitFor(() => expect(reqs().at(-1)).toMatchObject({ project: "gymie-7c1f238a", projects: true }));
-    await screen.findByRole("table");
+    await screen.findAllByRole("table");
     pressed("Rank by", "Severity");
     pressed("Period", "30d");
     expect(group("Project").getByRole("button", { name: /^gymie/ })).toHaveAttribute("title", "gymie-7c1f238a");
@@ -1009,17 +1030,17 @@ describe("views render their fixture response's actual values", () => {
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
     unmount();
 
-    fetchStatsViewMock.mockResolvedValueOnce({ ...envelope("reviewers", []), projects: [] });
+    fetchStatsViewMock.mockResolvedValue({ ...envelope("reviewers", []), projects: [] });
     render(<Reviewers />);
-    expect(await screen.findByText("No reviewer dispatches in this period.")).toBeInTheDocument();
+    expect(await screen.findAllByText("No reviewer dispatches in this period.")).toHaveLength(2);
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(document.querySelector(".rv-tiles")).toBeNull();
+    expect(initialPanel().querySelector(".rv-tiles")).toBeNull();
   });
 
   it("reviewers opens on the 7d chip and requests its 7-day window", async () => {
-    const reqs = () => fetchStatsViewMock.mock.calls.filter((c) => c[0] === "reviewers").map((c) => c[1] as { from: Date; to: Date });
+    const reqs = () => fetchStatsViewMock.mock.calls.filter((c) => c[0] === "reviewers" && (c[1] as { kind?: string }).kind === "initial").map((c) => c[1] as { from: Date; to: Date });
     render(<Reviewers />);
-    await screen.findByRole("table");
+    await screen.findAllByRole("table");
     const day = 24 * 60 * 60 * 1000;
     const now = BOARD_NOW.getTime();
     expect(reqs()).toHaveLength(1);
@@ -2026,7 +2047,7 @@ describe("review dynamics", () => {
       }),
     );
     render(<ReviewDynamics />);
-    const heat = (await screen.findByText(/Weighted findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
+    const heat = await screen.findByRole("group", { name: "initial reviews only" });
     expect(within(heat).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["test-sanity", "mutation"]);
     expect(within(heat).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["", "opuslow", "opusmedium", "opushigh", "sonnetlow"]);
     for (const gone of ["Review panel", "Implementer", "Visual verify"]) expect(screen.queryByText(gone)).toBeNull();
@@ -2044,7 +2065,7 @@ describe("review dynamics", () => {
       }),
     );
     render(<ReviewDynamics />);
-    const heat = (await screen.findByText(/Weighted findings per dispatch: slot/)).closest(".dynamics-panel") as HTMLElement;
+    const heat = await screen.findByRole("group", { name: "initial reviews only" });
     expect(heat).toHaveTextContent("critical 5 · important 2 · minor 0.25");
     const cell = within(heat).getByText("2.56").closest("td")!;
     expect(cell).toHaveTextContent("▼ 47%");
@@ -2052,10 +2073,29 @@ describe("review dynamics", () => {
     expect(cell).toHaveAttribute("title", expect.stringContaining("2.56 weighted per dispatch"));
   });
 
+  it("review dynamics draws the heatmap twice, each copy from its own kind's rows over the same range", async () => {
+    const rows = reviewDynamicsRows();
+    const cell = (slot: string, dispatches: number, critical: number) => ({ slot, model: "opus", effort: "low", dispatches, critical, important: 0, minor: 0 });
+    fetchStatsViewMock.mockImplementation((_v: string, p: { kind?: string }) =>
+      Promise.resolve(envelope("review-dynamics", { ...rows, heat: p.kind === "initial" ? [cell("primary", 3, 1)] : [cell("mutation", 2, 0)] })),
+    );
+    render(<ReviewDynamics />);
+    const initial = await screen.findByRole("group", { name: "initial reviews only" });
+    const rerun = await screen.findByRole("group", { name: "re-runs only" });
+    expect(within(initial).getByRole("heading")).toHaveTextContent("initial reviews only");
+    expect(within(rerun).getByRole("heading")).toHaveTextContent("re-runs only");
+    expect(within(initial).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["primary"]);
+    expect(within(rerun).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["mutation"]);
+    const asked = fetchStatsViewMock.mock.calls.map((c) => c[1] as { kind: string; from: Date; to: Date });
+    expect(asked.map((c) => c.kind).sort()).toEqual(["initial", "rerun"]);
+    expect(asked[0].from.getTime()).toBe(asked[1].from.getTime());
+    expect(asked[0].to.getTime()).toBe(asked[1].to.getTime());
+  });
+
   it("review dynamics opens on the last 7 days and picks 7, 14, 30 or 60", async () => {
     fetchStatsViewMock.mockResolvedValue(envelope("review-dynamics", reviewDynamicsRows()));
     render(<ReviewDynamics />);
-    await screen.findByText(/Weighted findings per dispatch: slot/);
+    await screen.findAllByText(/Weighted findings per dispatch: slot/);
     expect(days(lastParams())).toBe(7);
     expect(Math.abs(lastParams().to.getTime() - Date.now())).toBeLessThan(60_000);
     const range = screen.getByRole("group", { name: "Range" });
@@ -2067,7 +2107,7 @@ describe("review dynamics", () => {
   it("review dynamics steps the range back and forth by its own length, never past now", async () => {
     fetchStatsViewMock.mockResolvedValue(envelope("review-dynamics", reviewDynamicsRows()));
     render(<ReviewDynamics />);
-    await screen.findByText(/Weighted findings per dispatch: slot/);
+    await screen.findAllByText(/Weighted findings per dispatch: slot/);
     const range = screen.getByRole("group", { name: "Range" });
     const later = within(range).getByRole("button", { name: "Later" });
     expect(later).toBeDisabled();

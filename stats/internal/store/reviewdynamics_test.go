@@ -98,7 +98,7 @@ func TestReviewDynamicsSeries(t *testing.T) {
 	ctx := context.Background()
 	period := store.Period{From: week1, To: week1.Add(15 * 24 * time.Hour)}
 
-	got, err := st.ReviewDynamics(ctx, period, &project)
+	got, err := st.ReviewDynamics(ctx, period, &project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestReviewDynamicsSeries(t *testing.T) {
 		}
 	}
 
-	short, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(14 * 24 * time.Hour)}, &project)
+	short, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(14 * 24 * time.Hour)}, &project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics 14 days: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestReviewDynamicsSeries(t *testing.T) {
 	}
 
 	other := "proj-dynamics-none"
-	empty, err := st.ReviewDynamics(ctx, period, &other)
+	empty, err := st.ReviewDynamics(ctx, period, &other, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics other project: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestReviewDynamicsSeries(t *testing.T) {
 	// A day-bucketed window over week 1 alone holds change d's folded
 	// review as the one primary cell under opus · low, and its previous
 	// range holds none of the fixture.
-	d1, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &project)
+	d1, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics week 1: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestReviewDynamicsHeatSummary(t *testing.T) {
 	st, project := seedGatedDynamics(seedDynamics(t))
 	ctx := context.Background()
 	// Week 2 alone, so week 1 is the previous range.
-	got, err := st.ReviewDynamics(ctx, store.Period{From: week2, To: week2.Add(7 * 24 * time.Hour)}, &project)
+	got, err := st.ReviewDynamics(ctx, store.Period{From: week2, To: week2.Add(7 * 24 * time.Hour)}, &project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestReviewDynamicsModelVersions(t *testing.T) {
 		}
 	}
 
-	got, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &fx.project)
+	got, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &fx.project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestReviewDynamicsPrefersServedModelAndEffort(t *testing.T) {
 		t.Fatalf("stamp served metrics: %v", err)
 	}
 
-	got, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &fx.project)
+	got, err := st.ReviewDynamics(ctx, store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}, &fx.project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestReviewDynamicsProjects(t *testing.T) {
 		fx.dispatch("x", d.role, "primary", "opus", "low", "panel-0-primary", "completed", d.at)
 	}
 
-	got, err := st.ReviewDynamics(ctx, period, &project)
+	got, err := st.ReviewDynamics(ctx, period, &project, "")
 	if err != nil {
 		t.Fatalf("ReviewDynamics: %v", err)
 	}
@@ -421,6 +421,38 @@ func TestReviewDynamicsProjects(t *testing.T) {
 	for p, want := range map[string]bool{project: true, other: true, idle: false, edge: false} {
 		if listed[p] != want {
 			t.Errorf("Projects lists %q = %v, want %v (Projects = %v)", p, listed[p], want, got.Projects)
+		}
+	}
+}
+
+// TestReviewDynamicsKindSplitsHeat pins the kind selector on the heatmaps: an
+// initial-panel dispatch (panel-reviewer) and a fix-round re-run (panel-rerun)
+// land only in their own kind's cells, and "" holds both.
+func TestReviewDynamicsKindSplitsHeat(t *testing.T) {
+	t.Parallel()
+	st, _ := newRecordStore(t)
+	fx := dynamicsFixture{st: st, project: fmt.Sprintf("proj-dynamics-kind-%d", time.Now().UnixNano())}
+	seedChange(t, st, fx.project, "k")
+	at := week1.Add(9 * time.Hour)
+	i := fx.dispatch("k", "panel-reviewer", "primary", "opus", "low", "panel-0-primary", "completed", at)
+	fx.finding("k", "I1", "primary", "Critical", 0, &i)
+	r := fx.dispatch("k", "panel-rerun", "primary", "opus", "low", "panel-1-primary", "completed", at.Add(time.Hour))
+	fx.finding("k", "R1", "primary", "Minor", 1, &r)
+	fx.finding("k", "R2", "primary", "Minor", 1, &r)
+	period := store.Period{From: week1, To: week1.Add(7 * 24 * time.Hour)}
+
+	for _, c := range []struct {
+		kind                string
+		dispatches, cr, min int
+	}{{"initial", 1, 1, 0}, {"rerun", 1, 0, 2}, {"", 2, 1, 2}} {
+		got, err := st.ReviewDynamics(context.Background(), period, &fx.project, c.kind)
+		if err != nil {
+			t.Fatalf("ReviewDynamics %q: %v", c.kind, err)
+		}
+		for name, heat := range map[string][]store.HeatCell{"heat": got.Heat, "heatVersion": got.HeatVersion} {
+			if len(heat) != 1 || heat[0].Dispatches != c.dispatches || heat[0].Critical != c.cr || heat[0].Minor != c.min {
+				t.Errorf("kind %q %s = %+v, want 1 cell of %d dispatches, %d critical, %d minor", c.kind, name, heat, c.dispatches, c.cr, c.min)
+			}
 		}
 	}
 }
