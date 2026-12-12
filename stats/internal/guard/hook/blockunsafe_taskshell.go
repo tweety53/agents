@@ -3,6 +3,7 @@ package hook
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -10,10 +11,11 @@ import (
 
 var (
 	bucTaskBranchRE = regexp.MustCompile(`.-t\d+$`)
-	bucSedInPlaceRE = regexp.MustCompile(`^-[nErsuz]*i`)
-	bucPerlInPlace  = regexp.MustCompile(`^-[pnlas0-9]*i`)
+	bucSedInPlaceRE = regexp.MustCompile(`^(-[nErsuz]*i|--in-place)`)
+	bucPerlInPlace  = regexp.MustCompile(`^-[pnlaswW0-9]*i`)
 	bucScriptWrite  = regexp.MustCompile(`write_text|write_bytes|\.write\(|writeFile|appendFile|fs\.write|` +
 		`open\([^)]*,\s*(mode\s*=\s*)?['"][rbt]*[wax+][rwaxbt+]*['"]`)
+	bucStdWriteRE   = regexp.MustCompile(`\bstd(out|err)\.write\(`)
 	bucScriptRunner = regexp.MustCompile(`^(python[0-9.]*|node|nodejs)$`)
 	// bucReadValueOpts are the options of the read commands that take the next word as their value.
 	bucReadValueOpts = map[string]map[string]bool{
@@ -34,7 +36,10 @@ const bucBulkMarker = "# bulk-transform"
 // only once a command looks denied. Any doubt passes.
 func bucTaskShellDenial(env core.Env, lines []bucLine, cwd string) string {
 	cur := cwd
-	bulk := strings.Contains(strings.Join(lineTexts(lines), "\n"), bucBulkMarker)
+	bulk := false
+	for _, ln := range lines {
+		bulk = bulk || strings.Contains(ln.text, bucBulkMarker) || strings.Contains(ln.body, bucBulkMarker)
+	}
 	for _, ln := range lines {
 		var seg []string
 		filter := false
@@ -50,7 +55,7 @@ func bucTaskShellDenial(env core.Env, lines []bucLine, cwd string) string {
 					if len(seg) >= 2 && seg[0] == "cd" {
 						cur = bucResolve(env, seg[1], cur)
 					} else if !filter {
-						if reason, id := bucTaskSegmentDenial(seg, ln, bulk); reason != "" && bucInTaskWorktree(env, cur) {
+						if reason, id := bucTaskSegmentDenial(seg, ln, bulk); reason != "" && bucSegmentInTask(env, seg, cur) {
 							core.Reason(env, id)
 							return reason
 						}
@@ -71,12 +76,18 @@ func bucTaskShellDenial(env core.Env, lines []bucLine, cwd string) string {
 	return ""
 }
 
-func lineTexts(lines []bucLine) []string {
-	out := make([]string, 0, 2*len(lines))
-	for _, l := range lines {
-		out = append(out, l.text, l.body)
+// bucSegmentInTask is whether the command runs in a task worktree: its directory, or any absolute
+// path among its words, lies in one.
+func bucSegmentInTask(env core.Env, seg []string, cur string) bool {
+	if bucInTaskWorktree(env, cur) {
+		return true
 	}
-	return out
+	for _, w := range seg {
+		if filepath.IsAbs(w) && !strings.ContainsAny(w, "$`") && bucInTaskWorktree(env, filepath.Clean(w)) {
+			return true
+		}
+	}
+	return false
 }
 
 // bucInTaskWorktree is whether dir lies in a linked worktree on a `<change>-t<digits>` branch.
@@ -104,13 +115,13 @@ func bucTaskSegmentDenial(seg []string, ln bucLine, bulk bool) (string, string) 
 	}
 	cmd, args := filepath.Base(seg[0]), seg[1:]
 	switch {
-	case cmd == "sed" && anyWord(args, bucSedInPlaceRE.MatchString, "--in-place") || cmd == "perl" && anyWord(args, bucPerlInPlace.MatchString, ""):
+	case cmd == "sed" && hasFlag(args, bucSedInPlaceRE) || cmd == "perl" && hasFlag(args, bucPerlInPlace):
 		if !bulk {
 			return bucScriptEditReason, "task-worktree-script-edit"
 		}
 	case bucScriptRunner.MatchString(cmd):
-		scripted := strings.Contains(ln.text, "<<") || anyWord(args, func(a string) bool { return a == "-c" || a == "-e" || a == "-p" || a == "-" }, "")
-		if scripted && !bulk && bucScriptWrite.MatchString(ln.text+"\n"+ln.body) {
+		scripted := strings.Contains(ln.text, "<<") || slices.ContainsFunc(args, func(a string) bool { return a == "-c" || a == "-e" || a == "-p" || a == "-" })
+		if scripted && !bulk && bucScriptWrite.MatchString(bucStdWriteRE.ReplaceAllString(ln.text+"\n"+ln.body, "")) {
 			return bucScriptEditReason, "task-worktree-script-edit"
 		}
 	case bucReadsFiles(cmd, args):
@@ -119,13 +130,9 @@ func bucTaskSegmentDenial(seg []string, ln bucLine, bulk bool) (string, string) 
 	return "", ""
 }
 
-func anyWord(args []string, match func(string) bool, exact string) bool {
-	for _, a := range args {
-		if a == exact && exact != "" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && match(a) {
-			return true
-		}
-	}
-	return false
+// hasFlag is whether any option word of args matches re.
+func hasFlag(args []string, re *regexp.Regexp) bool {
+	return slices.ContainsFunc(args, re.MatchString)
 }
 
 // bucReadsFiles is whether cmd with args reads a file or directory operand.
