@@ -1088,3 +1088,26 @@ export function getQuotaSnapshots(from: string, to: string, init?: RequestInit):
 export function getPolicy(): Promise<Record<string, { base: string[]; optin: string[] }>> {
   return getJSON("/api/v1/policy");
 }
+
+/** One item in GET /api/v1/changes/{project}/{name}/steps. */
+export interface ChangeStep {
+  id: string;
+  title: string;
+  status: "pending" | "in_progress" | "done" | "skipped" | "failed";
+  detail?: string;
+  dynamic?: boolean;
+}
+
+/** Wire response from GET /api/v1/changes/{project}/{name}/steps. */
+export interface ChangeStepsResponse {
+  projectKey: string;
+  name: string;
+  state: string;
+  interactive: boolean;
+  steps: ChangeStep[];
+}
+
+/** GET /api/v1/changes/{project}/{name}/steps -- the change's derived abstract step list. */
+export function getChangeSteps(project: string, name: string, init?: RequestInit): Promise<ChangeStepsResponse> {
+  return getJSON(`/api/v1/changes/${encodeURIComponent(project)}/${encodeURIComponent(name)}/steps`, init);
+}

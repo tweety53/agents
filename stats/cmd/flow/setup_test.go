@@ -260,7 +260,7 @@ func TestRegisterHooksRemovesDeletedHooks(t *testing.T) {
 			t.Errorf("no %q line:\n%s", want, out)
 		}
 	}
-	for _, gone := range []string{`"PostToolUse"`, `"UserPromptSubmit"`, `"SessionEnd"`} {
+	for _, gone := range []string{`"UserPromptSubmit"`, `"SessionEnd"`} {
 		if strings.Contains(s, gone) {
 			t.Errorf("emptied event %s kept:\n%s", gone, s)
 		}

@@ -1060,6 +1060,19 @@ var hookChecks = func() []hookCheck {
         ]
       }`,
 			regs: []hookReg{{event: "PreToolUse", matcher: "*", timeout: 300}}},
+		{identifier: "steps-sync", label: "steps-sync",
+			warning: []string{
+				"  ⚠ The steps-sync hook is installed but NOT registered, so flow step updates",
+				"    will not be surfaced automatically after flow CLI calls.",
+				"    Add this entry to \"PostToolUse\" in {settings}:"},
+			snippet: `
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook steps-sync || true", "timeout": 30 }
+        ]
+      }`,
+			regs: []hookReg{{event: "PostToolUse", matcher: "Bash", timeout: 30}}},
 	}
 }()
 

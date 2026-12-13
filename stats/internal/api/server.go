@@ -383,6 +383,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	sh := &stageHandler{store: ss, logger: logger}
 	sth := &statsHandler{store: sts, logger: logger, commitBase: so.commitBase, changeFiles: so.changeFiles}
 	rh := &recordHandler{store: rs, logger: logger, agentEnd: so.agentEnd}
+	stph := &stepsHandler{changes: cs, stats: sts, records: rs, changeFiles: so.changeFiles, logger: logger}
 	srb := &selfreviewHandler{store: rs, git: selfreview.ExecRunner{}, build: so.build, transcripts: so.transcriptsRoot, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
 	// The Jira transition endpoint exists whenever the daemon has the
@@ -415,6 +416,7 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/changes/heads", h.heads)
 	mux.HandleFunc("GET /api/v1/changes/{project}/{name}", h.get)
 	mux.HandleFunc("PUT /api/v1/changes/{project}/{name}", h.put)
+	mux.HandleFunc("GET /api/v1/changes/{project}/{name}/steps", stph.get)
 	mux.HandleFunc("POST /api/v1/stages/begin", sh.begin)
 	mux.HandleFunc("POST /api/v1/stages/end", sh.end)
 	mux.HandleFunc("GET /api/v1/stages/{project}/{change}/{stage}/completed", rh.stageCompleted)

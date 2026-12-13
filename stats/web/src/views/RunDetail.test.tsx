@@ -19,9 +19,10 @@ import {
 } from "../api";
 import { RunDetail, residualCosts, unrecordedRole, closeOpen, policyEffort, versionResolver, headlessRoles, mergeUnrecorded, plannerLine, panelBucketDispatches } from "./RunDetail";
 
-const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock, runRecordMock, findChangesMock, decisionsMock, fetchRolesMock } = vi.hoisted(() => ({
+const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock, runRecordMock, findChangesMock, decisionsMock, fetchRolesMock, changeStepsMock } = vi.hoisted(() => ({
   fetchRolesMock: vi.fn((): Promise<unknown[]> => Promise.reject(new Error("no roles"))),
   decisionsMock: vi.fn((_project: string, _change: string) => Promise.resolve([] as unknown[])),
+  changeStepsMock: vi.fn((_project: string, _change: string) => Promise.resolve({ projectKey: "", name: "", state: "", interactive: false, steps: [] as unknown[] })),
   listStageRunsMock: vi.fn(),
   findChangesMock: vi.fn((_name: string) => Promise.resolve({ records: [] as unknown[] })),
   runRecordMock: vi.fn((_project: string, _change: string) => Promise.resolve({ dispatches: [] as unknown[] })),
@@ -32,7 +33,7 @@ const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock,
 
 vi.mock("../api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api")>();
-  return { ...actual, listStageRuns: listStageRunsMock, fetchStatsView: fetchStatsViewMock, listStages: listStagesMock, listSelfReviewFindings: listFindingsMock, getRunRecord: runRecordMock, findChanges: findChangesMock, getDecisions: decisionsMock, fetchRoles: fetchRolesMock };
+  return { ...actual, listStageRuns: listStageRunsMock, fetchStatsView: fetchStatsViewMock, listStages: listStagesMock, listSelfReviewFindings: listFindingsMock, getRunRecord: runRecordMock, findChanges: findChangesMock, getDecisions: decisionsMock, fetchRoles: fetchRolesMock, getChangeSteps: changeStepsMock };
 });
 
 function stageRunsResponse(stageRuns: StageRunDTO[], total?: number): ListStageRunsResponse {
@@ -1854,5 +1855,62 @@ describe("panelBucketDispatches", () => {
     ]);
     expect(rows.every((r) => r.id < 0)).toBe(true);
     expect(Date.parse(rows[2].startedAt)).toBeGreaterThan(Date.parse(rows[0].startedAt));
+  });
+});
+
+describe("Steps panel", () => {
+  afterEach(() => {
+    changeStepsMock.mockResolvedValue({ projectKey: "", name: "", state: "", interactive: false, steps: [] });
+  });
+
+  it("renders derived steps above the Tasks panel with status marks and details", async () => {
+    const board = {
+      projectKey: PROJECT,
+      name: CHANGE,
+      state: "STARTED",
+      command: "/flow",
+      updatedAt: "2026-01-01T00:05:00Z",
+      updatedBy: "flow",
+      nextCommand: "/flow",
+      runCount: 2,
+      costUsd: 0.5,
+      wallClockMs: 0,
+      errors: 0,
+      cost24h: 0,
+      cost7d: 0,
+      cost30d: 0,
+      tasks: [{ n: 1, title: "First task", state: "done" }],
+    };
+    listStageRunsMock.mockResolvedValue(stageRunsResponse([]));
+    fetchStatsViewMock.mockImplementation((view: string) =>
+      Promise.resolve(view === "state-board" ? { ...aggregateEnvelope([]), view, rows: [board] } : aggregateEnvelope([])),
+    );
+    changeStepsMock.mockResolvedValue({
+      projectKey: PROJECT,
+      name: CHANGE,
+      state: "STARTED",
+      interactive: false,
+      steps: [
+        { id: "plan", title: "Plan & plan-check", status: "done", detail: "1 tasks" },
+        { id: "implement", title: "Implement tasks (1/1)", status: "done" },
+        { id: "review-fix-1", title: "Fix review findings (round 1)", status: "in_progress", detail: "2 open", dynamic: true },
+        { id: "verify", title: "Verify", status: "skipped", detail: "visual skipped" },
+        { id: "land", title: "Land", status: "failed" },
+      ],
+    });
+
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const stepsRegion = await screen.findByRole("region", { name: "Steps" });
+    const tasksRegion = await screen.findByRole("region", { name: "Tasks" });
+
+    // Steps sits above Tasks in DOM and flex order.
+    expect(stepsRegion.compareDocumentPosition(tasksRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(stepsRegion).getByText("3/5")).toBeInTheDocument();
+    const items = within(stepsRegion).getAllByRole("listitem");
+    expect(items).toHaveLength(5);
+    expect(items[2]).toHaveAttribute("aria-current", "step");
+    expect(items[2]).toHaveTextContent("Fix review findings (round 1)(2 open)");
+    expect(items[3]).toHaveClass("skipped");
+    expect(items[4]).toHaveClass("failed");
   });
 });

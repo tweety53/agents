@@ -34,7 +34,7 @@ import { SR_STEPS, selfReviewNow, srStep, type SrStep } from "../lib/selfReviewN
 import { canonicalStage, stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
 import { currentRequest, focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
-import { fetchRoles, findChanges, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type HeadlessRow, type PlanTask, type RecordDispatch, type RoleEntry, type SelfReviewFinding, type StageRunDTO } from "../api";
+import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type RoleEntry, type SelfReviewFinding, type StageRunDTO } from "../api";
 
 export interface RunDetailProps {
   project: string;
@@ -695,6 +695,45 @@ function WorkPanel({
   );
 }
 
+const STEP_MARK: Record<ChangeStep["status"], string> = {
+  done: "✔",
+  in_progress: "●",
+  pending: "◻",
+  skipped: "–",
+  failed: "✕",
+};
+
+const STEP_CLASS: Record<ChangeStep["status"], string> = {
+  done: "done",
+  in_progress: "current",
+  pending: "pending",
+  skipped: "skipped",
+  failed: "failed",
+};
+
+/** Derived abstract step list from flowd, rendered above the Tasks/Requests panel. */
+function StepsPanel({ steps, order }: { steps: ChangeStep[]; order: number }) {
+  const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  return (
+    <section className="lb-panel lb-tasks-panel lb-steps-panel" aria-label="Steps" style={{ order }}>
+      <div className="lb-panel-h">
+        <span>Steps</span>
+        <span className="lb-panel-note">
+          {done}/{steps.length}
+        </span>
+      </div>
+      <ul className="lb-tasks lb-steps">
+        {steps.map((s) => (
+          <li key={s.id} className={STEP_CLASS[s.status]} aria-current={s.status === "in_progress" ? "step" : undefined}>
+            <span className="lb-task-mark">{STEP_MARK[s.status]}</span> {s.title}
+            {s.detail && <span className="lb-step-detail">({s.detail})</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** A work panel's plan as its own card, closed to its header while its panel is. */
 function TasksPanel({ title, tasks, current, open = true, order }: { title: string; tasks: PlanTask[]; current: number[]; open?: boolean; order: number }) {
   return (
@@ -899,12 +938,16 @@ export function RunDetail({ project, change }: RunDetailProps) {
   }, []);
   const [findings, setFindings] = useState<SelfReviewFinding[]>([]);
   const [decision, setDecision] = useState<Decision | null>(null);
+  const [changeSteps, setChangeSteps] = useState<ChangeStep[]>([]);
   useEffect(() => {
     let live = true;
     const load = () => {
       getDecisions(project, change)
         .then((r) => live && setDecision(r?.[0]?.decision ?? null))
         .catch(() => live && setDecision(null));
+      getChangeSteps(project, change)
+        .then((r) => live && setChangeSteps(r?.steps ?? []))
+        .catch(() => live && setChangeSteps([]));
       getRunRecord(project, change)
         .then((r) => {
           if (!live) return;
@@ -1413,6 +1456,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                   {interactive && stageRunsPanel}
                 </div>
                 <div className="lb-work-col">
+                  {changeSteps.length > 0 && <StepsPanel steps={changeSteps} order={1} />}
                   {board?.tasks &&
                     (interactive ? (
                       <RequestsPanel tasks={board.tasks} order={2} />
