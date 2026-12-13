@@ -459,6 +459,9 @@ func deriveReviewSteps(stageRuns []store.StageRun, run records.Run, reviewPassed
 	roundSet := map[int]bool{}
 
 	for _, d := range run.Dispatches {
+		if stepStoppedKeyRE.MatchString(d.Key) {
+			continue
+		}
 		if m := stepPanelFixKeyRE.FindStringSubmatch(d.Key); m != nil {
 			rawRound := m[1]
 			if rawRound == "" {
@@ -649,14 +652,11 @@ func stageStatus(runs []store.StageRun, canonical string, passed bool) string {
 		return "done"
 	case "failed", "aborted":
 		return "failed"
-	case "stopped":
+	case "stopped", "abandoned":
 		if passed {
 			return "done"
 		}
 		return "failed"
-	}
-	if passed {
-		return "done"
 	}
 	return "done"
 }
@@ -709,7 +709,8 @@ func capSteps(steps []StepDTO, limit int) []StepDTO {
 	isDone := func(s StepDTO) bool {
 		return s.Status == "done" || s.Status == "skipped"
 	}
-	foldContiguous := func(in []StepDTO, match func(StepDTO) bool, id, label string) []StepDTO {
+	foldSeq := 0
+	foldContiguous := func(in []StepDTO, match func(StepDTO) bool, idPrefix, label string) []StepDTO {
 		for len(in) > limit {
 			bestStart, bestLen := -1, 0
 			for i := 0; i < len(in); {
@@ -733,6 +734,11 @@ func capSteps(steps []StepDTO, limit int) []StepDTO {
 			if needDrop > bestLen {
 				needDrop = bestLen
 			}
+			foldSeq++
+			id := idPrefix
+			if foldSeq > 1 {
+				id = fmt.Sprintf("%s-%d", idPrefix, foldSeq)
+			}
 			summary := StepDTO{
 				ID:      id,
 				Title:   fmt.Sprintf("%s (%d done)", label, needDrop),
@@ -748,14 +754,14 @@ func capSteps(steps []StepDTO, limit int) []StepDTO {
 		return in
 	}
 
-	steps = foldContiguous(steps, func(s StepDTO) bool { return s.Dynamic && isDone(s) }, "prior-dynamic", "Prior rounds/requests")
-	steps = foldContiguous(steps, isDone, "prior-steps", "Prior steps")
+	steps = foldContiguous(steps, func(s StepDTO) bool { return s.Dynamic && isDone(s) && !strings.HasPrefix(s.ID, "prior-") }, "prior-dynamic", "Prior rounds/requests")
+	steps = foldContiguous(steps, func(s StepDTO) bool { return isDone(s) && !strings.HasPrefix(s.ID, "prior-") }, "prior-steps", "Prior steps")
 	if len(steps) > limit {
 		// Last resort: keep the tail (active/upcoming) rather than dropping land/cleanup.
 		drop := len(steps) - limit + 1
 		out := make([]StepDTO, 0, limit)
 		out = append(out, StepDTO{
-			ID:     "prior-steps",
+			ID:     "prior-steps-tail",
 			Title:  fmt.Sprintf("Prior steps (%d)", drop),
 			Status: "done",
 		})

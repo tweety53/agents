@@ -16,6 +16,10 @@ func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/stage-runs":
+			if gotSort := r.URL.Query().Get("sort"); gotSort != "-started_at" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"stageRuns": []map[string]any{
 					{"projectKey": "agents", "changeName": "kan-1", "stage": "flow.implement"},

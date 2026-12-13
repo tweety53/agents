@@ -89,7 +89,7 @@ func stepsSync(env core.Env, payload map[string]any, stdout, _ io.Writer) {
 func stepsSyncSessionChange(env core.Env, session string, bound time.Duration) (string, string, bool) {
 	q := url.Values{
 		"session_id": {session},
-		"sort":       {"started_at:desc"},
+		"sort":       {"-started_at"},
 		"limit":      {"1"},
 	}
 	raw, err := getRecordsJSON(env, "/api/v1/stage-runs?"+q.Encode(), bound)
