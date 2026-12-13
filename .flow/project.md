@@ -31,12 +31,14 @@ cd stats && ./bin/flowd
 ## test
 
 ```bash
-cd stats && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...
-cd stats && make -s web-dist && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/')
-cd stats && make -s web-dist && cd web && npm test
+if [ -n "${FLOW_VERIFY_FULL:-}" ]; then cd stats && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 ${FLOW_VERIFY_FULL:+-race} -short -count=1 ./internal/guard/...; else rts go run --root . --module stats --go-arg=-short --prepare "make -s web-dist" --state "$HOME/.cache/rts/agents.json" && cd stats/web && npm test; fi
+if [ -n "${FLOW_VERIFY_FULL:-}" ]; then cd stats && make -s web-dist && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 ${FLOW_VERIFY_FULL:+-race} -short -count=1 $(go list ./... | grep -v -e '/internal/guard$' -e '/internal/guard/'); fi
+if [ -n "${FLOW_VERIFY_FULL:-}" ]; then cd stats && make -s web-dist && cd web && npm test; fi
 ```
 
 Default run is the smoke set (`-short`): every light test (<1 s) plus `// smoke: core` tests; heavy tests call `smoke.Heavy(t)` (`stats/internal/smoke`). Full suite runs under `FLOW_VERIFY_FULL=1` (`-race`, no skips) only when asked.
+
+The default run's Go packages go through `rts` (regression test selection, https://github.com/tweety53/rts, `cargo install --git` that URL): it runs only the packages whose inputs changed since they last passed — their code, and the files, environment and programs their tests were seen to use — and remembers the green ones in `~/.cache/rts/agents.json`, which every worktree shares. Its `rts: {…}` lines carry the counts; deleting the state file makes the next run every package. rts learns a package's inputs from the files read while its tests run, so the default run does nothing beside it: the SPA suite follows on the same line. The full run calls `go test` itself, the three suites at once, and remembers nothing.
 
 ## lint
 

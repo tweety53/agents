@@ -415,6 +415,55 @@ func TestProjectTestListRunsGoSuitesOnACoreShare(t *testing.T) {
 	}
 }
 
+// TestProjectTestListSelectsTheDefaultGoRun: the `## test` list's default run
+// hands the Go packages to `rts go run`, which runs only the packages whose
+// inputs changed since they last passed, and a plain `go test` line runs only
+// under FLOW_VERIFY_FULL, where every package must run. rts learns a
+// package's inputs from the files read while its tests run, so nothing else
+// may read the worktree meanwhile: the SPA suite follows rts on its line, and
+// every other line runs under FLOW_VERIFY_FULL alone.
+func TestProjectTestListSelectsTheDefaultGoRun(t *testing.T) {
+	t.Parallel()
+	const full = `if [ -n "${FLOW_VERIFY_FULL:-}" ]; then `
+	b, err := os.ReadFile("../../../../.flow/project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sec, ok := strings.Cut(string(b), "\n## test\n")
+	if !ok {
+		t.Fatal(".flow/project.md has no `## test` section")
+	}
+	_, fence, ok := strings.Cut(sec, "```bash\n")
+	if !ok {
+		t.Fatal("`## test` has no ```bash fence")
+	}
+	fence, _, _ = strings.Cut(fence, "```")
+	defaults := 0
+	for line := range strings.SplitSeq(fence, "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, full) {
+			t.Errorf("a line runs whatever FLOW_VERIFY_FULL says: %s", line)
+			continue
+		}
+		_, byDefault, ok := strings.Cut(line, "; else ")
+		if !ok {
+			continue
+		}
+		defaults++
+		if !strings.HasPrefix(byDefault, "rts go run ") || !strings.HasSuffix(byDefault, " && npm test; fi") {
+			t.Errorf("the default run is not rts and then the SPA suite: %s", byDefault)
+		}
+		if strings.Contains(byDefault, "go test ") {
+			t.Errorf("the default run calls `go test` itself: %s", byDefault)
+		}
+	}
+	if defaults != 1 {
+		t.Errorf("`## test` holds %d default runs, want 1", defaults)
+	}
+}
+
 // TestRunVerifyListStampsGreen pins the kan-1081 self-review fix (F1): a
 // `lint` list that exits 0 on a tree clean before and after it writes HEAD to
 // the worktree's `flow-lint-green`, the evidence a landed request end reads;
