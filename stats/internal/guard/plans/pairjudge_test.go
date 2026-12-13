@@ -640,3 +640,59 @@ func TestPairJudgePromptCheapAndDearGuidance(t *testing.T) {
 		}
 	}
 }
+
+// TestPairJudgeOperatorOptIn: a digest's single column-0 `Pair: <model> <effort>` line naming one of
+// the role's opt-in pairs is dispatched as `operator` with no judge call; any other Pair line is
+// ignored, the judge runs, and the printed reason says so.
+func TestPairJudgeOperatorOptIn(t *testing.T) {
+	t.Parallel()
+	const row = `"operator-asked":{"base":["opus/flow-low","opus/flow-medium"],"optin":["fable/flow-high","sonnet/Explore@low"],"marked":[]}`
+	cases := []struct {
+		name    string
+		policy  string
+		digest  string
+		want    string // stdout prefix
+		judged  bool
+		reasonY string // text the printed reason must carry
+	}{
+		{"opt-in pair honored without a judge", row, "work\nPair: fable high\n", "fable high operator ", false, "operator opt-in"},
+		{"model case ignored", row, "Pair: Fable high\n", "fable high operator ", false, "operator opt-in"},
+		{"effort case ignored", row, "Pair: fable High\n", "fable high operator ", false, "operator opt-in"},
+		{"typed opt-in pair honored", row, "Pair: sonnet low\nwork\n", "sonnet low operator ", false, "operator opt-in"},
+		{"pair not in the opt-in list ignored", row, "Pair: fable max\n", "opus low judge ", true, "Pair line ignored"},
+		{"two Pair lines ignored", row, "Pair: fable high\nPair: fable high\n", "opus low judge ", true, "Pair line ignored"},
+		{"extra tokens ignored", row, "Pair: fable high now\n", "opus low judge ", true, "Pair line ignored"},
+		{"base pair named ignored", row, "Pair: opus medium\n", "opus low judge ", true, "Pair line ignored"},
+		{"indented Pair line is no Pair line", row, "  Pair: fable high\n", "opus low judge ", true, ""},
+		{"role with no opt-in", `"operator-asked":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`, "Pair: fable high\n", "opus low judge ", true, "Pair line ignored"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+			digest := pjDigest(t, c.digest)
+			r := runGuard("pair-judge", []string{"operator-asked", digest}, pjEnv(t, pjPolicy(c.policy), stub))
+			if saved := mustRead(t, strings.TrimSuffix(digest, ".md")+".pick"); saved != r.Stdout {
+				t.Errorf("saved pick %q, want the printed %q", saved, r.Stdout)
+			}
+			if r.Rc != 0 || !strings.HasPrefix(r.Stdout, c.want) || !strings.Contains(r.Stdout, c.reasonY) {
+				t.Errorf("rc=%d stdout=%q, want 0 opening %q carrying %q", r.Rc, r.Stdout, c.want, c.reasonY)
+			}
+			if stub.ran() != c.judged {
+				t.Errorf("judge ran = %v, want %v", stub.ran(), c.judged)
+			}
+		})
+	}
+}
+
+// TestPairJudgeOperatorPairIgnoredOnAntigravity: opt-in pairs are Claude Code pairs, so the Pair
+// line is ignored under --harness antigravity and the normal pick runs.
+func TestPairJudgeOperatorPairIgnoredOnAntigravity(t *testing.T) {
+	t.Parallel()
+	stub := newPJStub(t, pjJSON("PAIR: agy/flash\nREASON: r", ""))
+	policy := pjPolicy(`"operator-asked":{"base":["opus/flow-low"],"optin":["fable/flow-high"],"marked":[]}`)
+	r := runGuard("pair-judge", []string{"--harness", "antigravity", "operator-asked", pjDigest(t, "Pair: fable high\n")}, pjEnv(t, policy, stub))
+	if r.Rc != 0 || strings.Contains(r.Stdout, " operator ") || !strings.Contains(r.Stdout, "Pair line ignored") || !stub.ran() {
+		t.Errorf("rc=%d stdout=%q ran=%v, want 0, a judged pick naming the ignored Pair line", r.Rc, r.Stdout, stub.ran())
+	}
+}

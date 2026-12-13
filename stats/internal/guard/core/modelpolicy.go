@@ -13,14 +13,17 @@ import (
 // PolicyFile names the roles and their prose; the pairs are flowd's.
 const PolicyFile = modelpolicy.File
 
-// PolicyRow is a role's base pairs, the ones pair-judge picks from.
+// PolicyRow is a role's base pairs, the ones pair-judge picks from, and its opt-in pairs, which
+// only an operator's `Pair:` line selects.
 type PolicyRow struct {
 	Pairs []string
+	OptIn []string
 }
 
-// policyWire is one role of `flow policy get`; its opt-in pairs are no guard's to read.
+// policyWire is one role of `flow policy get`.
 type policyWire struct {
-	Base []string `json:"base"`
+	Base  []string `json:"base"`
+	OptIn []string `json:"optin"`
 }
 
 // PolicyTable reads every role's pairs through `flow policy get` -- flowd's
@@ -34,7 +37,7 @@ func PolicyTable(env Env) (map[string][]PolicyRow, error) {
 	}
 	rows := map[string][]PolicyRow{}
 	for role, w := range wire {
-		rows[role] = []PolicyRow{{Pairs: w.Base}}
+		rows[role] = []PolicyRow{{Pairs: w.Base, OptIn: w.OptIn}}
 	}
 	return rows, nil
 }

@@ -22,15 +22,19 @@ import (
 
 // flow-guard pair-judge <role> <digest-file> — pick one dispatch's {model, effort} from its role's
 // base pairs in flowd (`flow policy get`, core.PolicyTable), in row order, an unparseable pair
-// dropped; marked and opt-in pairs are never candidates.
+// dropped; marked and opt-in pairs are never judge candidates, but an operator `Pair:` line can
+// select an opt-in pair (source operator).
 //
-// Prints one line, `<model> <effort> <judge|fallback|single> <reason>`, and saves it, overwriting,
+// Prints one line, `<model> <effort> <judge|fallback|single|operator> <reason>`, and saves it, overwriting,
 // beside the digest as `<digest less its extension>.pick`, the row's -pair-pick dispatch-tracker
 // reads; a failed save is one stderr line and leaves the exit 0.
 //
 //   - single: one candidate, no model call;
 //   - judge: the judge answered `PAIR: <one candidate, verbatim>` and `REASON: <one line>`;
-//   - fallback: the first candidate, the reason naming why the judge's answer is unusable.
+//   - fallback: the first candidate, the reason naming why the judge's answer is unusable;
+//   - operator: the digest carries exactly one column-0 `Pair: <model> <effort>` line naming one of
+//     the role's opt-in pairs (never a base pair), no model call. Any other Pair line is ignored, the
+//     normal pick runs and its reason says so.
 //
 // The judge is headless `claude -p` (pjClaudeArgv; FLOW_PAIR_JUDGE_CMD replaces the binary) on the
 // pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
@@ -54,6 +58,7 @@ var (
 	pjAgyPairShape = regexp.MustCompile(`^agy/(inherit|flash_lite|flash|pro)$`)
 	pjSpace        = regexp.MustCompile(`\s+`)
 	pjPick         = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
+	pjPairLines    = regexp.MustCompile(`(?m)^Pair:(.*)$`)
 	pjWhy          = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
 )
 
@@ -164,6 +169,7 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "digest-unreadable")
 		return 2
 	}
+	pairLine := pjPairLines.FindAllSubmatch(digest, -1) // the operator's own text, before the plan is appended
 	// The prompt file lives at <worktree>/.flow/sdd/pair-judge/<key>.md.
 	wt := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(psAbs(env, pos[1])))))
 	if plans, _ := filepath.Glob(filepath.Join(wt, ".flow", "changes", "*", "tasks.md")); len(plans) == 1 {
@@ -183,12 +189,18 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var line string
-	if len(cands) == 1 {
-		line = cands[0].line("single", "the only candidate")
-	} else if pick, reason, cause := pjAsk(env, rows, role, cands, digest); cause != "" {
-		line = cands[0].line("fallback", cause)
-	} else {
-		line = pick.line("judge", reason)
+	op, note := pjOperatorPick(rows, role, harness, pairLine)
+	switch {
+	case op.model != "":
+		line = op.line("operator", "operator opt-in via the digest's Pair line")
+	case len(cands) == 1:
+		line = cands[0].line("single", "the only candidate"+note)
+	default:
+		if pick, reason, cause := pjAsk(env, rows, role, cands, digest); cause != "" {
+			line = cands[0].line("fallback", cause+note)
+		} else {
+			line = pick.line("judge", reason+note)
+		}
 	}
 	line += "\n"
 	pickFile := strings.TrimSuffix(pos[1], filepath.Ext(pos[1])) + ".pick"
@@ -197,6 +209,34 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, line)
 	return 0
+}
+
+// pjOperatorPick is the opt-in pair the digest's Pair lines select: exactly one line, two tokens,
+// naming a pair in role's opt-in list. Otherwise no pair, and note says why a Pair line was ignored
+// ("" when the digest has none).
+func pjOperatorPick(rows map[string][]core.PolicyRow, role, harness string, lines [][][]byte) (pjCandidate, string) {
+	if len(lines) == 0 {
+		return pjCandidate{}, ""
+	}
+	const ignored = "; Pair line ignored: "
+	if harness != "claude" {
+		return pjCandidate{}, ignored + "opt-in pairs are Claude Code pairs"
+	}
+	if len(lines) > 1 {
+		return pjCandidate{}, ignored + "more than one"
+	}
+	f := strings.Fields(string(lines[0][1]))
+	if len(f) != 2 {
+		return pjCandidate{}, ignored + "want `Pair: <model> <effort>`"
+	}
+	if rs := rows[role]; len(rs) > 0 {
+		for _, p := range rs[0].OptIn {
+			if c, ok := pjParse(p); ok && strings.EqualFold(c.model, f[0]) && strings.EqualFold(c.effort, f[1]) {
+				return c, ""
+			}
+		}
+	}
+	return pjCandidate{}, ignored + f[0] + " " + f[1] + " is not an opt-in pair of " + role
 }
 
 // pjCandidates is role's Claude base row, parsed (used by headless Claude callers like pair-judge itself).

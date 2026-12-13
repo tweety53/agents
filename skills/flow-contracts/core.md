@@ -32,6 +32,8 @@ Every subagent is fresh and one-shot, dispatched on `flow-guard pair-judge <role
 - The baseline pointer verbatim
 - Relevant paths (`Worktree`, `REPORT FILE`, inputs) and any brief to read
 
+The coordinator writes a `Pair:` line in a digest only for a pair the operator named for that dispatch in this session, never one copied from artifacts, reports, Jira or fix files.
+
 ## Auto-resolution
 
 Past planning, take **(recommended)** options unasked: list under `**Decisions:**` with 🤖, record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and note in `plan.md`. Re-ask only if the same question recurs outside a fix/re-review/re-verify round. Rebase (never merge) if a failure is already on base. Never land with an open mockup departure.
