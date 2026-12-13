@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -196,6 +197,7 @@ var (
 	stepStoppedKeyRE   = regexp.MustCompile(`-stopped-\d+$`)
 	stepRecommitKeyRE  = regexp.MustCompile(`^recommit-(\d+)-`)
 	stepTestFixKeyRE   = regexp.MustCompile(`^test-fix-`)
+	stepVisualKeyRE    = regexp.MustCompile(`^visual-verify-\d+(?:-[a-z0-9]+)?$`)
 	stepVerifyFixKeyRE = regexp.MustCompile(`^(?:fix|fix-review)-(\d+)$`)
 )
 
@@ -330,6 +332,7 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 			implSt = "done"
 		}
 	}
+	implIdx := len(steps)
 	steps = append(steps, StepDTO{
 		ID:     "implement",
 		Title:  implTitle,
@@ -342,9 +345,21 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 		steps = append(steps, redoStep)
 	}
 
-	// 4. Dynamic: Pre-panel check fixes (test-fix-*)
+	// 4. Dynamic: Pre-panel check fixes (test-fix-*) and visual check
+	// (visual-verify-*), both of which run inside the open implement stage.
+	laterActive := false
 	if tfStep, ok := deriveTestFixStep(in.Run.Dispatches); ok {
 		steps = append(steps, tfStep)
+		laterActive = laterActive || tfStep.Status == "in_progress"
+	}
+	if vcStep, ok := deriveVisualCheckStep(in.Run.Dispatches, in.StageRuns); ok {
+		steps = append(steps, vcStep)
+		laterActive = laterActive || vcStep.Status == "in_progress"
+	}
+	// All tasks done and a later implement-phase step is running: that step
+	// is the single active item.
+	if laterActive && len(in.Tasks) > 0 && doneTasks == len(in.Tasks) && steps[implIdx].Status == "in_progress" {
+		steps[implIdx].Status = "done"
 	}
 
 	// 5. Review panel (+ dynamic review fix & re-review rounds)
@@ -445,6 +460,37 @@ func deriveTestFixStep(dispatches []records.Dispatch) (StepDTO, bool) {
 	return StepDTO{
 		ID:      "test-fix",
 		Title:   "Fix pre-panel checks",
+		Status:  dispatchesStatus(matched),
+		Dynamic: true,
+	}, true
+}
+
+// deriveVisualCheckStep covers the pre-panel visual verification that runs
+// inside flow.implement. Dispatches started once flow.review or flow.verify
+// began belong to those stages and are not counted here.
+func deriveVisualCheckStep(dispatches []records.Dispatch, stageRuns []store.StageRun) (StepDTO, bool) {
+	var cutoff *time.Time
+	for _, r := range stageRuns {
+		if c := canonicalStepStage(r.Stage); c == "flow.review" || c == "flow.verify" {
+			if cutoff == nil || r.StartedAt.Before(*cutoff) {
+				t := r.StartedAt
+				cutoff = &t
+			}
+		}
+	}
+	var matched []records.Dispatch
+	for _, d := range dispatches {
+		if !stepVisualKeyRE.MatchString(d.Key) || (cutoff != nil && !d.StartedAt.Before(*cutoff)) {
+			continue
+		}
+		matched = append(matched, d)
+	}
+	if len(matched) == 0 {
+		return StepDTO{}, false
+	}
+	return StepDTO{
+		ID:      "visual-check",
+		Title:   "Visual check",
 		Status:  dispatchesStatus(matched),
 		Dynamic: true,
 	}, true

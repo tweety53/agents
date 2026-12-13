@@ -260,3 +260,80 @@ func TestCapSteps_PreservesOrderAndTail(t *testing.T) {
 		t.Fatalf("ordering broken: %+v", got)
 	}
 }
+
+func TestDeriveSteps_VisualCheck(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	done := now.Add(-time.Minute)
+	tasks := []taskDTO{{N: 1, Title: "A", State: "done"}, {N: 2, Title: "B", State: "done"}}
+	stages := func(extra ...store.StageRun) []store.StageRun {
+		return append([]store.StageRun{
+			{Stage: "flow.plan", StartedAt: now.Add(-9 * time.Minute), EndedAt: &done, Outcome: strPtr("completed")},
+			{Stage: "flow.implement", StartedAt: now.Add(-8 * time.Minute)},
+		}, extra...)
+	}
+	run := func(ds ...records.Dispatch) records.Run { return records.Run{Dispatches: ds} }
+	statuses := func(resp StepsResponse) map[string]StepDTO {
+		m := map[string]StepDTO{}
+		for _, s := range resp.Steps {
+			m[s.ID] = s
+		}
+		return m
+	}
+	change := store.Change{ProjectKey: "agents", Name: "kan-6", State: store.StateStarted}
+
+	t.Run("open verifier makes visual-check active and implement done", func(t *testing.T) {
+		t.Parallel()
+		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks, Run: run(
+			records.Dispatch{Key: "visual-verify-1-a", Role: "visual-verifier", StartedAt: now},
+			records.Dispatch{Key: "visual-verify-1-b", Role: "visual-verifier", StartedAt: now, EndedAt: &done, Outcome: "completed"},
+		)})
+		m := statuses(resp)
+		if m["implement"].Status != "done" {
+			t.Errorf("implement = %+v, want done", m["implement"])
+		}
+		if s := m["visual-check"]; s.Status != "in_progress" || !s.Dynamic || s.Title != "Visual check" {
+			t.Errorf("visual-check = %+v", s)
+		}
+		active := 0
+		for _, s := range resp.Steps {
+			if s.Status == "in_progress" {
+				active++
+			}
+		}
+		if active != 1 {
+			t.Errorf("active steps = %d, want 1: %+v", active, resp.Steps)
+		}
+	})
+
+	t.Run("finished verifier keeps implement open", func(t *testing.T) {
+		t.Parallel()
+		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks, Run: run(
+			records.Dispatch{Key: "visual-verify-1", Role: "visual-verifier", StartedAt: now.Add(-time.Minute), EndedAt: &done, Outcome: "completed"},
+		)})
+		m := statuses(resp)
+		if m["implement"].Status != "in_progress" || m["visual-check"].Status != "done" {
+			t.Errorf("implement=%+v visual-check=%+v", m["implement"], m["visual-check"])
+		}
+	})
+
+	t.Run("no visual dispatches no step", func(t *testing.T) {
+		t.Parallel()
+		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(), Tasks: tasks})
+		if _, ok := statuses(resp)["visual-check"]; ok {
+			t.Errorf("unexpected visual-check in %+v", resp.Steps)
+		}
+	})
+
+	t.Run("dispatches after verify started are not counted", func(t *testing.T) {
+		t.Parallel()
+		resp := deriveSteps(stepsInput{Change: change, StageRuns: stages(
+			store.StageRun{Stage: "flow.verify", StartedAt: now.Add(-time.Minute)},
+		), Tasks: tasks, Run: run(
+			records.Dispatch{Key: "visual-verify-2", Role: "visual-verifier", StartedAt: now},
+		)})
+		if _, ok := statuses(resp)["visual-check"]; ok {
+			t.Errorf("post-verify visual dispatch double counted: %+v", resp.Steps)
+		}
+	})
+}
