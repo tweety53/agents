@@ -58,15 +58,15 @@ func runSteps(ctx context.Context, args []string, getenv func(string) string, st
 		return 1
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	c := client.New(addr, &http.Client{})
+	c := client.New(addr, &http.Client{Timeout: timeout})
 
 	name := ""
 	if len(pos) == 1 {
 		name = pos[0]
 	} else {
-		open, err := c.ListOpenChanges(reqCtx, projectKey)
+		listCtx, listCancel := context.WithTimeout(ctx, timeout)
+		open, err := c.ListOpenChanges(listCtx, projectKey)
+		listCancel()
 		if err != nil {
 			return storeUnreachable(stderr, err)
 		}
@@ -86,18 +86,24 @@ func runSteps(ctx context.Context, args []string, getenv func(string) string, st
 		}
 	}
 
-	resp, err := c.GetSteps(reqCtx, projectKey, name)
+	getSteps := func(target string) (client.StepsResponse, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return c.GetSteps(reqCtx, projectKey, target)
+	}
+
+	resp, err := getSteps(name)
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
 			if resolved, ambiguous, candidates := resolvePrefixCandidate(ctx, addr, timeout, projectKey, name); resolved != "" {
-				resp, err = c.GetSteps(reqCtx, projectKey, resolved)
+				resp, err = getSteps(resolved)
 			} else if ambiguous {
 				names := make([]string, len(candidates))
 				for i, cand := range candidates {
 					names[i] = cand.Name
 				}
 				fmt.Fprintf(stderr, "flow: ambiguous change prefix %q (%s)\n", name, strings.Join(names, ", "))
-				return 1
+				return 2
 			}
 		}
 		if err != nil {

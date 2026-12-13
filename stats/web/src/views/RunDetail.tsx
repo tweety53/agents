@@ -722,7 +722,7 @@ function StepsPanel({ steps, order }: { steps: ChangeStep[]; order: number }) {
           {done}/{steps.length}
         </span>
       </div>
-      <ul className="lb-tasks lb-steps">
+      <ul className="lb-tasks">
         {steps.map((s) => (
           <li key={s.id} className={STEP_CLASS[s.status]} aria-current={s.status === "in_progress" ? "step" : undefined}>
             <span className="lb-task-mark">{STEP_MARK[s.status]}</span> {s.title}

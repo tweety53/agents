@@ -36,13 +36,16 @@ func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
 
 	env := core.Env{
 		Getenv: func(k string) string {
-			if k == "FLOW_RECORDS_ADDR" || k == "FLOW_ADDR" {
+			if k == "FLOW_RECORDS_ADDR" {
 				return srv.URL
+			}
+			if k == "FLOW_ADDR" {
+				return "http://127.0.0.1:1" // unreachable if mistakenly used
 			}
 			return ""
 		},
 		LookupEnv: func(k string) (string, bool) {
-			if k == "FLOW_RECORDS_ADDR" || k == "FLOW_ADDR" {
+			if k == "FLOW_RECORDS_ADDR" {
 				return srv.URL, true
 			}
 			return "", false
@@ -72,14 +75,39 @@ func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
 		t.Fatalf("unexpected context: %q", decoded.HSO.Ctx)
 	}
 
-	// Non-flow bash commands produce no output.
+	// Subagent calls (agent_id set) produce no output.
+	out.Reset()
+	stepsSync(env, map[string]any{
+		"session_id": "sess-1",
+		"agent_id":   "sub-1",
+		"tool_name":  "Bash",
+		"tool_input": map[string]any{"command": "flow record finding -change kan-1"},
+	}, &out, &bytes.Buffer{})
+	if out.Len() != 0 {
+		t.Fatalf("expected empty output for subagent call, got %q", out.String())
+	}
+
+	// flow interactive land matches.
 	out.Reset()
 	stepsSync(env, map[string]any{
 		"session_id": "sess-1",
 		"tool_name":  "Bash",
-		"tool_input": map[string]any{"command": "git status"},
+		"tool_input": map[string]any{"command": "cd /tmp && flow interactive land -change kan-1 -n 1"},
 	}, &out, &bytes.Buffer{})
-	if out.Len() != 0 {
-		t.Fatalf("expected empty output for non-flow command, got %q", out.String())
+	if out.Len() == 0 {
+		t.Fatalf("expected output for flow interactive land")
+	}
+
+	// Non-flow bash commands and commit messages mentioning flow produce no output.
+	for _, nonCmd := range []string{"git status", `git commit -m "fix: flow stage handling"`} {
+		out.Reset()
+		stepsSync(env, map[string]any{
+			"session_id": "sess-1",
+			"tool_name":  "Bash",
+			"tool_input": map[string]any{"command": nonCmd},
+		}, &out, &bytes.Buffer{})
+		if out.Len() != 0 {
+			t.Fatalf("expected empty output for %q, got %q", nonCmd, out.String())
+		}
 	}
 }

@@ -76,7 +76,7 @@ func (h *stepsHandler) get(w http.ResponseWriter, r *http.Request) {
 			{Field: "name", Op: store.OpEq, Value: name},
 		},
 		Sort:  []store.SortKey{{Field: "started_at", Desc: false}},
-		Limit: 500,
+		Limit: store.NoLimit,
 	})
 	if err != nil {
 		h.logger.Error("query stage runs for steps failed", "project", project, "change", name, "err", err)
@@ -191,7 +191,9 @@ type stepsInput struct {
 
 var (
 	stepPanelKeyRE     = regexp.MustCompile(`^panel-(\d+)-`)
-	stepPanelFixKeyRE  = regexp.MustCompile(`^(?:panel-fix|minor-fix)-(\d+)(?:-\d+)?$`)
+	stepPanelFixKeyRE  = regexp.MustCompile(`^(?:(?:panel-fix|minor-fix)-(\d+)|panel-(\d+)-minor-fix)(?:-\d+)?$`)
+	stepPanelMergerRE  = regexp.MustCompile(`^panel-\d+-merger(?:-\d+)?$`)
+	stepStoppedKeyRE   = regexp.MustCompile(`-stopped-\d+$`)
 	stepRecommitKeyRE  = regexp.MustCompile(`^recommit-(\d+)-`)
 	stepTestFixKeyRE   = regexp.MustCompile(`^test-fix-`)
 	stepVerifyFixKeyRE = regexp.MustCompile(`^(?:fix|fix-review)-(\d+)$`)
@@ -216,7 +218,7 @@ func deriveSteps(in stepsInput) StepsResponse {
 }
 
 func deriveInteractiveSteps(in stepsInput) []StepDTO {
-	finished := in.Change.State == store.StateFinished
+	finished := in.Change.State == store.StateFinished && !in.Change.Withdrawn
 	planSt := stageStatus(in.StageRuns, "flow.plan", finished || len(in.Requests) > 0)
 	if planSt == "pending" && len(in.StageRuns) == 0 {
 		planSt = "in_progress"
@@ -265,7 +267,7 @@ func deriveInteractiveSteps(in stepsInput) []StepDTO {
 }
 
 func deriveFlowSteps(in stepsInput) []StepDTO {
-	finished := in.Change.State == store.StateFinished
+	finished := in.Change.State == store.StateFinished && !in.Change.Withdrawn
 	hasStage := func(s string) bool {
 		return slices.ContainsFunc(in.StageRuns, func(r store.StageRun) bool {
 			return canonicalStepStage(r.Stage) == s
@@ -457,13 +459,19 @@ func deriveReviewSteps(stageRuns []store.StageRun, run records.Run, reviewPassed
 	roundSet := map[int]bool{}
 
 	for _, d := range run.Dispatches {
-		if m := stepPanelKeyRE.FindStringSubmatch(d.Key); m != nil {
+		if m := stepPanelFixKeyRE.FindStringSubmatch(d.Key); m != nil {
+			rawRound := m[1]
+			if rawRound == "" {
+				rawRound = m[2]
+			}
+			r, _ := strconv.Atoi(rawRound)
+			fixByRound[r] = append(fixByRound[r], d)
+			roundSet[r] = true
+		} else if stepPanelMergerRE.MatchString(d.Key) {
+			continue
+		} else if m := stepPanelKeyRE.FindStringSubmatch(d.Key); m != nil {
 			r, _ := strconv.Atoi(m[1])
 			panelByRound[r] = append(panelByRound[r], d)
-			roundSet[r] = true
-		} else if m := stepPanelFixKeyRE.FindStringSubmatch(d.Key); m != nil {
-			r, _ := strconv.Atoi(m[1])
-			fixByRound[r] = append(fixByRound[r], d)
 			roundSet[r] = true
 		}
 	}
@@ -589,18 +597,26 @@ func deriveVerifyFixSteps(dispatches []records.Dispatch) []StepDTO {
 }
 
 func dispatchesStatus(ds []records.Dispatch) string {
-	if len(ds) == 0 {
+	var live []records.Dispatch
+	for _, d := range ds {
+		if stepStoppedKeyRE.MatchString(d.Key) {
+			continue
+		}
+		live = append(live, d)
+	}
+	if len(live) == 0 {
 		return "pending"
 	}
-	for _, d := range ds {
+	for _, d := range live {
 		if d.EndedAt == nil {
 			return "in_progress"
 		}
 	}
-	last := ds[len(ds)-1]
-	switch strings.ToLower(last.Outcome) {
-	case "failed", "blocked", "aborted", "timed-out", "cancelled", "stopped":
-		return "failed"
+	for _, d := range live {
+		switch strings.ToLower(d.Outcome) {
+		case "failed", "blocked", "aborted", "timed-out", "cancelled", "stopped":
+			return "failed"
+		}
 	}
 	return "done"
 }
@@ -628,11 +644,19 @@ func stageStatus(runs []store.StageRun, canonical string, passed bool) string {
 	if last.Outcome != nil {
 		outcome = strings.ToLower(*last.Outcome)
 	}
-	if outcome == "completed" || passed {
+	switch outcome {
+	case "completed":
 		return "done"
-	}
-	if outcome == "failed" || outcome == "stopped" || outcome == "aborted" {
+	case "failed", "aborted":
 		return "failed"
+	case "stopped":
+		if passed {
+			return "done"
+		}
+		return "failed"
+	}
+	if passed {
+		return "done"
 	}
 	return "done"
 }
@@ -641,13 +665,14 @@ func visualVerifySkipped(decisions []records.Decision) bool {
 	if len(decisions) == 0 {
 		return false
 	}
-	last := decisions[len(decisions)-1]
+	// ListDecisions returns newest-first (decisions[0] is the latest).
+	latest := decisions[0]
 	var body struct {
 		Visual struct {
 			Verify string `json:"verify"`
 		} `json:"visual"`
 	}
-	if json.Unmarshal(last.Decision, &body) == nil && strings.EqualFold(body.Visual.Verify, "skipped") {
+	if json.Unmarshal(latest.Decision, &body) == nil && strings.EqualFold(body.Visual.Verify, "skipped") {
 		return true
 	}
 	return false
@@ -674,50 +699,68 @@ func canonicalStepStage(stage string) string {
 	}
 }
 
-// capSteps bounds the list to limit items by collapsing completed dynamic
-// items first so active, failed, and upcoming items stay visible.
+// capSteps bounds the list to limit items without reordering or truncating
+// active/failed/upcoming tail steps. It folds contiguous runs of completed
+// dynamic items first, then contiguous runs of any completed/skipped steps.
 func capSteps(steps []StepDTO, limit int) []StepDTO {
 	if len(steps) <= limit {
 		return steps
 	}
-	// Collect indices of completed/skipped dynamic steps that can be folded.
-	var foldable []int
-	for i, s := range steps {
-		if s.Dynamic && (s.Status == "done" || s.Status == "skipped") {
-			foldable = append(foldable, i)
-		}
+	isDone := func(s StepDTO) bool {
+		return s.Status == "done" || s.Status == "skipped"
 	}
-	if len(foldable) >= 2 {
-		needDrop := len(steps) - limit + 1 // +1 for the summary slot we insert
-		if needDrop > len(foldable) {
-			needDrop = len(foldable)
-		}
-		dropSet := map[int]bool{}
-		firstDropped := foldable[0]
-		for _, idx := range foldable[:needDrop] {
-			dropSet[idx] = true
-		}
-		out := make([]StepDTO, 0, limit)
-		inserted := false
-		for i, s := range steps {
-			if dropSet[i] {
-				if !inserted && i == firstDropped {
-					out = append(out, StepDTO{
-						ID:      "prior-dynamic",
-						Title:   fmt.Sprintf("Prior rounds/requests (%d done)", needDrop),
-						Status:  "done",
-						Dynamic: true,
-					})
-					inserted = true
+	foldContiguous := func(in []StepDTO, match func(StepDTO) bool, id, label string) []StepDTO {
+		for len(in) > limit {
+			bestStart, bestLen := -1, 0
+			for i := 0; i < len(in); {
+				if !match(in[i]) {
+					i++
+					continue
 				}
-				continue
+				j := i
+				for j < len(in) && match(in[j]) {
+					j++
+				}
+				if j-i > bestLen {
+					bestStart, bestLen = i, j-i
+				}
+				i = j
 			}
-			out = append(out, s)
+			if bestLen < 2 {
+				break
+			}
+			needDrop := len(in) - limit + 1
+			if needDrop > bestLen {
+				needDrop = bestLen
+			}
+			summary := StepDTO{
+				ID:      id,
+				Title:   fmt.Sprintf("%s (%d done)", label, needDrop),
+				Status:  "done",
+				Dynamic: in[bestStart].Dynamic,
+			}
+			next := make([]StepDTO, 0, len(in)-needDrop+1)
+			next = append(next, in[:bestStart]...)
+			next = append(next, summary)
+			next = append(next, in[bestStart+needDrop:]...)
+			in = next
 		}
-		steps = out
+		return in
 	}
+
+	steps = foldContiguous(steps, func(s StepDTO) bool { return s.Dynamic && isDone(s) }, "prior-dynamic", "Prior rounds/requests")
+	steps = foldContiguous(steps, isDone, "prior-steps", "Prior steps")
 	if len(steps) > limit {
-		steps = steps[:limit]
+		// Last resort: keep the tail (active/upcoming) rather than dropping land/cleanup.
+		drop := len(steps) - limit + 1
+		out := make([]StepDTO, 0, limit)
+		out = append(out, StepDTO{
+			ID:     "prior-steps",
+			Title:  fmt.Sprintf("Prior steps (%d)", drop),
+			Status: "done",
+		})
+		out = append(out, steps[drop:]...)
+		steps = out
 	}
 	return steps
 }
