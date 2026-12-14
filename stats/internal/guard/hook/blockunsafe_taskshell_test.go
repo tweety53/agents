@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// A subagent's Bash call inside a task worktree (a linked worktree on `<change>-t<digits>`) reads
-// with Read/Grep/Glob and edits with Edit/Write: shell reads and script edits are denied there.
+// A subagent's Bash call inside a task worktree (a linked worktree on `<change>-t<digits>`) edits
+// with Edit/Write: script edits are denied there; shell reads pass.
 // Pipe filters, git, ls, build tools, read-only scripts, a `# bulk-transform` script, the parent
 // session, other worktrees and unparsable input pass.
 func TestBlockUnsafeCommandsTaskWorktreeShell(t *testing.T) {
@@ -25,29 +25,9 @@ func TestBlockUnsafeCommandsTaskWorktreeShell(t *testing.T) {
 		}
 		return payloadJSON(t, p)
 	}
-	const read, edit = "task-worktree-shell-read", "task-worktree-script-edit"
+	const edit = "task-worktree-script-edit"
 	pyWrite := "python3 - <<'EOF'\nfrom pathlib import Path\nPath('a').write_text('x')\nEOF"
 	for _, c := range []struct{ name, payload, deny string }{
-		{"cat", bash("a1", "cat a.txt", task), read},
-		{"head", bash("a1", "head -n 5 a.txt", task), read},
-		{"tail", bash("a1", "tail -20 a.txt", task), read},
-		{"grep", bash("a1", "grep -rn foo src", task), read},
-		{"grep -e", bash("a1", "grep -e foo src", task), read},
-		{"rg", bash("a1", "rg -t kotlin foo src", task), read},
-		{"find", bash("a1", "find . -name '*.kt'", task), read},
-		{"sed -n", bash("a1", "sed -n '1,20p' a.txt", task), read},
-		{"after &&", bash("a1", "echo x && cat a.txt", task), read},
-		{"after ;", bash("a1", "echo x; cat a.txt", task), read},
-		{"after newline", bash("a1", "echo x\ncat a.txt", task), read},
-		{"after || ", bash("a1", "false || head a.txt", task), read},
-		{"absolute command path", bash("a1", "/bin/cat a.txt", task), read},
-		{"env prefix", bash("a1", "LC_ALL=C grep foo a.txt", task), read},
-		{"cd into the task from elsewhere", bash("a1", "cd "+task+" && cat a.txt", root), read},
-		{"redirect then cat", bash("a1", "echo x 2>&1 && cat a.txt", task), read},
-		{"first segment of a pipe", bash("a1", "cat a.txt | head", task), read},
-		{"cat absolute operand from the coordinator wt", bash("a1", "cat "+task+"/a.txt", main), read},
-		{"grep absolute operand from a sibling", bash("a1", "grep -rn foo "+task+"/src", other), read},
-		{"sed -n absolute operand", bash("a1", "sed -n '1,5p' "+task+"/a.txt", other), read},
 		{"sed -i absolute operand", bash("a1", "sed -i 's/a/b/' "+task+"/a.txt", other), edit},
 		{"sed --in-place=SUFFIX", bash("a1", "sed --in-place=.bak 's/a/b/' f", task), edit},
 		{"perl -wpi", bash("a1", "perl -wpi -e 's/a/b/' f", task), edit},
@@ -64,6 +44,8 @@ func TestBlockUnsafeCommandsTaskWorktreeShell(t *testing.T) {
 		{"node heredoc fs.write", bash("a1", "node <<'EOF'\nfs.writeSync(1, 'x')\nEOF", task), edit},
 		{"python heredoc replace then write", bash("a1", "python3 <<'EOF'\ns = open('a').read()\ns = s.replace('a','b')\nopen('a','w').write(s)\nEOF", task), edit},
 
+		{"plain cat", bash("a1", "cat a.txt", task), ""},
+		{"plain grep", bash("a1", "grep -rn foo src", task), ""},
 		{"pipe filter grep", bash("a1", "./gradlew test --tests X 2>&1 | grep -E 'FAIL|ok'", task), ""},
 		{"pipe filter head", bash("a1", "./gradlew compileKotlin | head -60", task), ""},
 		{"pipe filter tail", bash("a1", "go test ./... 2>&1 | tail -30", task), ""},

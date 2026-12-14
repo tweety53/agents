@@ -17,19 +17,11 @@ var (
 		`open\([^)]*,\s*(mode\s*=\s*)?['"][rbt]*[wax+][rwaxbt+]*['"]`)
 	bucStdWriteRE   = regexp.MustCompile(`\bstd(out|err)\.write\(`)
 	bucScriptRunner = regexp.MustCompile(`^(python[0-9.]*|node|nodejs)$`)
-	// bucReadValueOpts are the options of the read commands that take the next word as their value.
-	bucReadValueOpts = map[string]map[string]bool{
-		"head": bucSet("-n", "-c"), "tail": bucSet("-n", "-c"),
-		"grep": bucSet("-A", "-B", "-C", "-m", "-e", "-f", "--include", "--exclude", "--exclude-dir"),
-		"rg": bucSet("-A", "-B", "-C", "-m", "-e", "-f", "-g", "-t", "-T", "-j", "-M", "-E", "--glob", "--type",
-			"--type-not", "--max-count", "--max-depth", "--threads", "--sort", "--sortr"),
-		"sed": bucSet("-e", "-f", "-l"),
-	}
 )
 
 const bucBulkMarker = "# bulk-transform"
 
-// bucTaskShellDenial is the reason a subagent's Bash call is refused for reading with the shell or
+// bucTaskShellDenial is the reason a subagent's Bash call is refused for
 // editing with a script from a task worktree — a linked worktree on `<change>-t<digits>` — else "".
 // Each line is cut into simple commands at `&&`, `||`, `;`, `&` and parentheses; a command after a
 // `|` is a filter and passes. The directory is the call's cwd moved by `cd`. The worktree test runs
@@ -124,8 +116,6 @@ func bucTaskSegmentDenial(seg []string, ln bucLine, bulk bool) (string, string) 
 		if scripted && !bulk && bucScriptWrite.MatchString(bucStdWriteRE.ReplaceAllString(ln.text+"\n"+ln.body, "")) {
 			return bucScriptEditReason, "task-worktree-script-edit"
 		}
-	case bucReadsFiles(cmd, args):
-		return bucShellReadReason, "task-worktree-shell-read"
 	}
 	return "", ""
 }
@@ -134,46 +124,6 @@ func bucTaskSegmentDenial(seg []string, ln bucLine, bulk bool) (string, string) 
 func hasFlag(args []string, re *regexp.Regexp) bool {
 	return slices.ContainsFunc(args, re.MatchString)
 }
-
-// bucReadsFiles is whether cmd with args reads a file or directory operand.
-func bucReadsFiles(cmd string, args []string) bool {
-	var operands []string
-	patternFlag := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--":
-			operands = append(operands, args[i+1:]...)
-			i = len(args)
-		case strings.HasPrefix(a, "-") && a != "-":
-			if bucReadValueOpts[cmd][a] {
-				patternFlag = patternFlag || a == "-e" || a == "-f"
-				i++
-			} else if cmd == "find" && !bucSet("-H", "-L", "-P")[a] {
-				i = len(args) // find's expression starts here; operands before it are the paths
-			}
-		case cmd == "find" && (a == "!" || a == "("):
-			i = len(args)
-		default:
-			operands = append(operands, a)
-		}
-	}
-	switch cmd {
-	case "cat", "head", "tail", "find":
-		return len(operands) >= 1
-	case "grep", "rg", "sed":
-		if patternFlag {
-			return len(operands) >= 1
-		}
-		return len(operands) >= 2
-	}
-	return false
-}
-
-const bucShellReadReason = "Blocked (task-worktree-shell-read): shell reads (`cat`, `head`, `tail`, `grep`, `rg`, `find`, `sed -n`) " +
-	"on files are not allowed in a task worktree. Use `Read` (with `offset`/`limit`), `Grep` and `Glob` with " +
-	"absolute worktree paths — they take absolute paths directly, so no `cd` is needed. A pipe filter " +
-	"(`./gradlew … | grep …`), `git`, `ls`, `wc`, `jq` and build tools stay allowed."
 
 const bucScriptEditReason = "Blocked (task-worktree-script-edit): `sed -i`, `perl -i` and python/node scripts that write files " +
 	"are not allowed for code edits in a task worktree. Use `Edit` / `Write`. For a genuine bulk or regex " +

@@ -28,8 +28,7 @@ import (
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
 //     lies inside a main checkout on any branch;
 //   - from a subagent, in a task worktree (a linked worktree on a `<change>-t<digits>` branch; the cwd
-//     moved by `cd`), a shell read — `cat|head|tail|grep|rg|find|sed` (no -i) with a file or directory
-//     operand — (task-worktree-shell-read; use Read/Grep/Glob), and a file edit by `sed -i`, `perl -i`
+//     moved by `cd`), a file edit by `sed -i`, `perl -i`
 //     or a python/node heredoc, -c or -e body that writes (task-worktree-script-edit; use Edit/Write,
 //     or mark a bulk transform with `# bulk-transform`). A command after a `|` is a filter and passes;
 //   - an unscoped full test suite: `gradlew`/`gradle` running `test`, `allTests`, `check`, `build`,

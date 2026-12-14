@@ -6,9 +6,9 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 
 - **NO DELEGATION:** Do the work yourself; never call `Agent`/`Task` or spawn subagents.
 - Write your report file last.
-- **OUTPUT BUDGET:** Use `Read` (with `offset`/`limit` on large files) and `Grep`/`Glob` with absolute paths instead of shell `cat`/`sed`/`head`/`tail`/`grep`/`rg`/`find`; in a task worktree the shell forms are denied. Outside one, bound a shell read or search (`sed -n 'a,bp'`, `| head -40`; never bare `cat` on whole files or uncapped `rg`/`grep`).
+- **OUTPUT BUDGET:** Use `Read` (with `offset`/`limit` on large files) with absolute paths; bound any shell read or search (`sed -n 'a,bp'`, `| head -40`; never bare `cat` on whole files or uncapped `rg`/`grep`).
 - **EDITS:** Use `Edit`/`Write` for code edits rather than `sed -i` or inline `Bash` `python3`/`node` heredocs; in a task worktree those are denied. Reserve scripts for genuine bulk or regex transforms, which carry the literal `# bulk-transform` in the script body.
-- **BATCH + PATHS:** Issue independent `Read`/`Grep`/`Glob` calls, and independent `Edit` calls, together in one turn rather than one per turn. These tools take absolute worktree paths directly; never `cd <wt> &&` into a shell just to read or edit.
+- **BATCH + PATHS:** Issue independent `Read` calls, and independent `Edit` calls, together in one turn rather than one per turn. These tools take absolute worktree paths directly; never `cd <wt> &&` into a shell just to read or edit.
 
 ## Implement
 
