@@ -305,7 +305,7 @@ exit is never restarted, only a crash or failure is), and logs to
 `~/Library/Logs/flowd.log`. It binds loopback only, the same guarantee
 `flowd` itself enforces at startup regardless of how it is launched.
 
-`make restart` also installs the `flow` CLI to `~/.local/bin/flow` and runs `flowd` outside launchd instead, appending its log to `/tmp/flow-live.log` (`LIVE_LOG`, `stats/Makefile`); while it does, `~/Library/Logs/flowd.log` is not written. Postgres logs lock waits and statements slower than one second (`ALTER SYSTEM`, kan-1040), so a store stall leaves evidence in `docker logs flow-postgres`.
+`make restart` also installs the `flow` CLI to `~/.local/bin/flow`, then starts `flowd` through this agent when it is loaded (`flow setup start-daemon`, `stats/cmd/flow/setup_daemon.go`), so the daemon keeps the agent's `EnvironmentVariables`, `FLOWD_JIRA_*` among them. With no agent loaded it starts `flowd` detached, appending its log to `/tmp/flow-live.log` (`LIVE_LOG`, `stats/Makefile`), without that environment. Postgres logs lock waits and statements slower than one second (`ALTER SYSTEM`, kan-1040), so a store stall leaves evidence in `docker logs flow-postgres`.
 
 **Loading this agent is a manual operator step.** No skill or command in
 this repository loads it — an agent left running unattended during this

@@ -83,6 +83,11 @@ func runSetup(args []string, getenv func(string) string, stdout, stderr io.Write
 		}
 	}()
 	removeBootstrapBuild(getenv)
+	// start-daemon is `make restart`'s start step (setup_daemon.go); it installs nothing, so it
+	// needs no checkout.
+	if len(args) > 0 && args[0] == "start-daemon" {
+		return runStartDaemon(args[1:], getenv, stdout, stderr)
+	}
 	if s.repo == "" {
 		s.die("flow setup runs through <agents repo>/setup.sh, which names the checkout to install from")
 	}

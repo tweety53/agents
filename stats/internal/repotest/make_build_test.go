@@ -96,7 +96,7 @@ func TestMakeBuild(t *testing.T) {
 		// It runs last: a skipped slot exits 1, and a stop before the daemon restart would leave the
 		// new CLI beside the old flowd -- the split KAN-284 warns about.
 		recipe := strings.Join(body, "\n")
-		if g, d := strings.Index(recipe, "setup guard-binary"), strings.Index(recipe, "nohup ./$(LIVE_BIN)"); g < d {
+		if g, d := strings.Index(recipe, "setup guard-binary"), strings.Index(recipe, "setup start-daemon ./$(LIVE_BIN)"); g < d {
 			t.Error("`restart:` installs flow-guard before it restarts flowd; a failed install would leave the CLI and daemon split")
 		}
 	})

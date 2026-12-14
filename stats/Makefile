@@ -137,10 +137,12 @@ down:
 # has to replace -- including a daemon whose pidfile someone removed by hand,
 # and excluding one whose pidfile is stale because it was SIGKILLed.
 #
-# The daemon is started with nohup and detached: the operator's own foreground
-# run dies with their terminal, and this target is invoked from wherever, so a
-# child of `make` would die when Make exits. Its output goes to $(LIVE_LOG)
-# rather than the terminal for the same reason.
+# The daemon is started by `flow setup start-daemon`: through the launchd agent
+# when the operator has loaded it, so it keeps the agent's environment
+# (FLOWD_JIRA_*), else detached in its own session -- the operator's own
+# foreground run dies with their terminal, and this target is invoked from
+# wherever, so a child of `make` would die when Make exits. A detached start
+# writes to $(LIVE_LOG) rather than the terminal for the same reason.
 #
 # A DETACHED LIVE DAEMON HARVESTS TRANSCRIPTS UNATTENDED. It scans the real
 # FLOW_TRANSCRIPTS_DIR every 5s (harvestInterval, cmd/flowd/main.go) and
@@ -212,8 +214,10 @@ restart: build
 	else \
 		echo "restart: nothing was listening on :$(LIVE_PORT) -- starting a daemon that was not previously running"; \
 	fi
-	@nohup ./$(LIVE_BIN) >> $(LIVE_LOG) 2>&1 & \
-	echo "restart: started flowd (pid $$!), logging to $(LIVE_LOG)"
+	# Started through the launchd agent when it is loaded, so flowd keeps the agent's
+	# EnvironmentVariables (FLOWD_JIRA_*); a hand start inherits this shell's environment
+	# and comes up without Jira (cmd/flow/setup_daemon.go).
+	@$(LIVE_CLI) setup start-daemon ./$(LIVE_BIN) $(LIVE_LOG)
 	@echo "restart: waiting for flowd to answer on :$(LIVE_PORT)"
 	@trap 'rm -f "$(LIVE_MARKER)"; exit 130' INT TERM; \
 	for i in $$(seq 1 60); do \
@@ -221,7 +225,7 @@ restart: build
 			{ echo "restart: ready on http://127.0.0.1:$(LIVE_PORT)"; rm -f "$(LIVE_MARKER)"; exit 0; }; \
 		sleep 1; \
 	done; \
-	echo "restart: flowd did not answer on :$(LIVE_PORT) within 60s -- see $(LIVE_LOG)" >&2; \
+	echo "restart: flowd did not answer on :$(LIVE_PORT) within 60s -- see the log named above" >&2; \
 	rm -f "$(LIVE_MARKER)"; \
 	exit 1
 	# The `flow-guard` on PATH is a build of this checkout too
