@@ -20,7 +20,23 @@
 // `skipped`, and `git diff --name-only <base>..HEAD` touches a `ui paths` glob —
 // <base> the commit `flow.kickoff` branched <worktree> from (`flow state get`'s
 // worktrees map), else the merge base of HEAD and resolve-base-branch's base,
-// printed as `- kickoff base: not recorded …`. A sibling worktree of the change
+// printed as `- kickoff base: not recorded …`. The canonical worktree's run
+// (<canonical-worktree>, or a run given none) records a passing row: when the
+// row exits 0 on specs its `specs` row mapped (neither the smoke fallback nor
+// -full), it writes git file `flow-visual-row`, atomically, as `<root> <HEAD>
+// <base> <row dir> <row dir HEAD>` -- the sibling the specs were filled from,
+// its HEAD and base, and the directory the row runs in (the canonical
+// worktree, or its `regression checkout` worktree) with its HEAD, all read
+// before the specs were mapped and found unmoved after the row, both trees
+// clean (untracked files included) before and after it; a failed write fails the list. Every canonical visual tail
+// first removes the previous record, so only a pass of the latest one can be
+// matched; a record that cannot be removed fails the list. A sibling worktree
+// prints `- visual verify — not run here` and runs no row only when that
+// record names exactly its own real path, HEAD and base, its tree is clean, and
+// the row directory is still clean at the recorded HEAD; with none, an
+// unreadable one, or any difference, it runs its own row. Run the canonical
+// worktree first: a sibling checked earlier costs a second visual run.
+// A sibling worktree of the change
 // whose diff touches the `ui paths` as `<its repository name>/<path>` runs the
 // row too, its path and base filling `<frontend-root>` and `<merge-base>`. One
 // whose diff cannot be answered (no base, git failing) runs the row as well. A
@@ -221,17 +237,17 @@ func rvlRecordedBases(env core.Env, change, canon string) (worktrees []string, b
 // run. ok true with cmd "" is a `specs` row with no merge base. refuse, when
 // set, is why the `regression checkout` cannot host the row. full runs the row
 // whenever it is declared, `<specs>` emptied and no `specs` row.
-func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, stdout io.Writer) (cmd, specs, dir, refuse string, ok bool) {
+func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, stdout io.Writer) (cmd, specs, dir, refuse string, ok bool, root, base string) {
 	if canon == "" {
 		canon = wt
 	}
 	b, err := os.ReadFile(filepath.Join(wt, ".flow", "project.md"))
 	if err != nil {
-		return "", "", "", "", false
+		return "", "", "", "", false, "", ""
 	}
 	cells := core.Cells(string(b))
 	if cells["verify"] == "" {
-		return "", "", "", "", false
+		return "", "", "", "", false, "", ""
 	}
 	git := core.EnvGit(env)
 	// checkout is the change's worktree of the `regression checkout` on wt's
@@ -256,7 +272,7 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 	}
 	if full {
 		dir, refuse = checkout()
-		return strings.ReplaceAll(cells["verify"], "<specs>", ""), "", dir, refuse, true
+		return strings.ReplaceAll(cells["verify"], "<specs>", ""), "", dir, refuse, true, "", ""
 	}
 	var d struct {
 		Visual struct {
@@ -264,7 +280,7 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 		} `json:"visual"`
 	}
 	if raw, err := os.ReadFile(core.SDDReadPath(wt, "decision.json")); err == nil && json.Unmarshal(raw, &d) == nil && d.Visual.Verify == "skipped" {
-		return "", "", "", "", false
+		return "", "", "", "", false, "", ""
 	}
 	worktrees, bases := rvlKickoffBases(env, change, canon)
 	// A base that does not resolve runs the row: running more is the safe side.
@@ -278,18 +294,124 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 			own = true
 		}
 	}
-	root, base := siblingFrontend(wt, siblings, bases, func(s string) bool { return answers[s] == 0 })
+	root, base = siblingFrontend(wt, siblings, bases, func(s string) bool { return answers[s] == 0 })
 	if !own && root == wt {
-		return "", "", "", "", false
+		return "", "", "", "", false, "", ""
 	}
 	dir, refuse = checkout()
 	if s := cells["specs"]; s != "" {
 		if base == "" {
-			return "", "", dir, refuse, true
+			return "", "", dir, refuse, true, root, base
 		}
-		return cells["verify"], strings.NewReplacer("<frontend-root>", root, "<merge-base>", base).Replace(s), dir, refuse, true
+		return cells["verify"], strings.NewReplacer("<frontend-root>", root, "<merge-base>", base).Replace(s), dir, refuse, true, root, base
 	}
-	return cells["verify"], "", dir, refuse, true
+	return cells["verify"], "", dir, refuse, true, root, base
+}
+
+// rvlDefersVisual reports whether wt leaves THE VISUAL TAIL to canon's run:
+// only on positive proof, canon's record (git file `flow-visual-row`) of a
+// passing row that ran the specs mapped from wt's diff -- `<wt> <HEAD> <base>
+// <row dir> <row dir HEAD>`: exactly wt's real path, current HEAD and base on a
+// clean tree, and the directory the row ran in still at its HEAD, clean. No
+// record, an unreadable one,
+// a failed `--git-path` or anything else leaves wt its own row.
+func rvlDefersVisual(env core.Env, wt, change, canon string) bool {
+	if canon == "" || rvlReal(wt) == rvlReal(canon) {
+		return false
+	}
+	git := core.EnvGit(env)
+	path, ok := rvlRecordFile(env, canon)
+	if !ok {
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	// The row tested files on disk: a dirty tree is no HEAD.
+	head, ok := core.Capture(git("-C", wt, "rev-parse", "HEAD"))
+	if !ok || !rvlClean(env, wt) {
+		return false
+	}
+	_, bases := rvlKickoffBases(env, change, canon)
+	base := bases[wt]
+	if base == "" {
+		base = bases[rvlReal(wt)]
+	}
+	rest, found := strings.CutPrefix(strings.TrimSpace(string(raw)), rvlReal(wt)+" "+strings.TrimSpace(head)+" "+base+" ")
+	if !found {
+		return false
+	}
+	// The row ran in rowDir, at rowHead: both must still hold.
+	i := strings.LastIndex(rest, " ")
+	if i < 0 || !rvlClean(env, rest[:i]) {
+		return false
+	}
+	rowHead, ok := core.Capture(git("-C", rest[:i], "rev-parse", "HEAD"))
+	return ok && strings.TrimSpace(rowHead) == rest[i+1:]
+}
+
+// rvlClean reports whether w's tree holds no change, untracked files included.
+func rvlClean(env core.Env, w string) bool {
+	st, ok := core.Capture(core.EnvGit(env)("-C", w, "status", "--porcelain", "--untracked-files=all"))
+	return ok && st == ""
+}
+
+func rvlReal(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// rvlRecordFile is canon's `flow-visual-row` git file.
+func rvlRecordFile(env core.Env, canon string) (string, bool) {
+	p, ok := core.Capture(core.EnvGit(env)("-C", canon, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-row"))
+	return strings.TrimSpace(p), ok
+}
+
+// rvlVisualHeads reads, before the specs are mapped (and again after the row,
+// to show no HEAD moved), the path of canon's
+// `flow-visual-row` git file and its content: `<root> <HEAD> <base> <row dir>
+// <row dir HEAD>`: the one worktree the row's `specs` are filled from
+// (rvlVisualVerify's root), its HEAD and base, and the directory the row runs
+// in with its HEAD. Written after a pass (rvlWriteVisualHeads), it names what the
+// row ran at, never a commit that landed while it ran.
+func rvlVisualHeads(env core.Env, canon, root, base, rowDir string) (path string, content []byte, err error) {
+	git := core.EnvGit(env)
+	path, ok := rvlRecordFile(env, canon)
+	if !ok {
+		return "", nil, fmt.Errorf("cannot locate the git path of %s", canon)
+	}
+	head, ok := core.Capture(git("-C", root, "rev-parse", "HEAD"))
+	if !ok {
+		return "", nil, fmt.Errorf("cannot read the HEAD of %s", root)
+	}
+	rowHead, ok := core.Capture(git("-C", rowDir, "rev-parse", "HEAD"))
+	if !ok {
+		return "", nil, fmt.Errorf("cannot read the HEAD of %s", rowDir)
+	}
+	return path, []byte(rvlReal(root) + " " + strings.TrimSpace(head) + " " + base + " " + rvlReal(rowDir) + " " + strings.TrimSpace(rowHead) + "\n"), nil
+}
+
+// rvlWriteVisualHeads writes content to path through a temp file and a
+// rename, so a reader never sees a partial file.
+func rvlWriteVisualHeads(path string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".flow-visual-row-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(content)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // rvlParse reads a verify list out of `project-get <worktree> <list>`'s
@@ -630,8 +752,37 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 				change = branch
 			}
 		}
-		cmd, specs, dir, refuse, ok := rvlVisualVerify(env, abs(wt), full, change, canon, stdout)
+		cmd, specs, dir, refuse, ok, root, base := "", "", "", "", false, "", ""
+		deferred := !full && rvlDefersVisual(env, abs(wt), change, canon)
+		// A canonical visual tail drops the last pass's record, once read:
+		// only a pass of this run can be matched, whatever this run does.
+		canonical := canon == "" || rvlReal(abs(wt)) == rvlReal(canon)
+		stampDir := canon
+		if stampDir == "" {
+			stampDir = abs(wt)
+		}
+		stampPath, located := rvlRecordFile(env, stampDir)
+		if canonical && located {
+			if err := os.Remove(stampPath); err != nil && !os.IsNotExist(err) {
+				failed = 1
+				verdict = append(verdict, "`flow-visual-row` — visual")
+				fmt.Fprintf(stdout, "- visual verify — stale pass record not removed: %v\n", err)
+			}
+		}
+		if !deferred {
+			cmd, specs, dir, refuse, ok, root, base = rvlVisualVerify(env, abs(wt), full, change, canon, stdout)
+		}
+		// The root's and the row directory's HEADs are read here, before the
+		// specs are mapped: they are what the specs, and so the row, test.
+		var stamp []byte
+		var stampErr error
+		early := canonical && !full && !deferred && ok && refuse == "" && root != "" && rvlClean(env, root) && rvlClean(env, dir)
+		if early {
+			_, stamp, stampErr = rvlVisualHeads(env, stampDir, root, base, dir)
+		}
 		switch {
+		case deferred:
+			fmt.Fprintf(stdout, "- visual verify — not run here: it runs once per change, from the canonical worktree %s\n", canon)
 		case !ok:
 			if list == "visual" {
 				fmt.Fprintln(stdout, "- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change")
@@ -681,8 +832,24 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 				fmt.Fprintf(stderr, "run-verify-list: the visual verify runs the smoke set alone (`%s`) — %s; the whole suite runs only when the operator asks\n", rvlSmokeSet, smokeWhy)
 			}
 			cmd = strings.ReplaceAll(rawVerify, "<specs>", strings.Join(tokens, " "))
+			// Only the canonical worktree's own passing run, on specs it
+			// mapped, records the pass: at the HEADs read before the specs were
+			// mapped, both trees clean before and after the row, no HEAD moved.
+			record := early && smokeWhy == ""
 			r := runIn(dir, cmd)
 			report(cmd, r.rc, r.out, list+"-visual")
+			if r.rc == 0 && record {
+				if stampErr == nil {
+					if _, again, err := rvlVisualHeads(env, stampDir, root, base, dir); err == nil && bytes.Equal(again, stamp) && rvlClean(env, root) && rvlClean(env, dir) {
+						stampErr = rvlWriteVisualHeads(stampPath, stamp)
+					}
+				}
+				if stampErr != nil {
+					failed = 1
+					verdict = append(verdict, "`flow-visual-row` — visual")
+					fmt.Fprintf(stdout, "- visual verify — pass not recorded: %v\n", stampErr)
+				}
+			}
 			if r.rc != 0 {
 				verdict = append(verdict, "`"+cmd+"` — visual")
 			}

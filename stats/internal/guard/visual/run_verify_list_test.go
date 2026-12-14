@@ -1132,3 +1132,395 @@ func TestRunVerifyListRunsTheRowForAnUnanswerableSibling(t *testing.T) {
 		t.Errorf("exit %d, the row did not run for the unanswerable sibling %s:\n%s", rc, web, out)
 	}
 }
+
+// rvlSiblings is a change over a canonical `app` and the siblings `admin`
+// and `web`, each declaring its own `ui paths` and `verify` row; app's `ui
+// paths` reach both siblings (admin sorts first: the specs are filled from
+// it) and both commit src/a.tsx. canonSpecs is app's `specs` table row ("" for
+// none), canonPre sections before its visual section.
+func rvlSiblings(t *testing.T, canonRow, canonSpecs, canonPre string) (app, web, admin string, v vvRepos) {
+	t.Helper()
+	v = newVVRepos(t)
+	ui := func(pre, paths, row, specs string) map[string]string {
+		return map[string]string{".flow/project.md": pre + "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `" + paths + "` |\n\n" +
+			"| Command | Runs |\n|---------|------|\n| `verify` | `" + row + "` |\n" + specs}
+	}
+	const own = "| `specs` | `echo <frontend-root>` |\n"
+	app = v.repo("app", ui(canonPre, "web/src/**,admin/src/**", canonRow, canonSpecs))
+	web = v.repo("web", ui("", "src/**", "echo VISUAL-WEB <specs>", own))
+	admin = v.repo("admin", ui("", "src/**", "echo VISUAL-ADMIN <specs>", own))
+	v.commit(web, "src/a.tsx")
+	v.commit(admin, "src/a.tsx")
+	return app, web, admin, v
+}
+
+const (
+	rvlCanonRow   = "echo VISUAL-CANON <specs>"
+	rvlCanonSpecs = "| `specs` | `echo <frontend-root>` |\n"
+)
+
+func rvlVisual(t *testing.T, wt, app string) (int, string) {
+	t.Helper()
+	return rvlRunIn(t, wt, "", wt, "visual", "chg", app)
+}
+
+func rvlRecordPath(t *testing.T, app string) string {
+	t.Helper()
+	return rvlGit(t, app, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-row")
+}
+
+// rvlRan reports whether out shows the row marker (`- `echo VISUAL-<m> `) ran.
+func rvlRan(out, m string) bool { return strings.Contains(out, "- `echo VISUAL-"+m+" ") }
+
+// TestRunVerifyListDefersOnlyOnAnExactRecord pins that a sibling prints `not
+// run here` only when the canonical run recorded a passing row at the
+// sibling's own root, HEAD and base.
+func TestRunVerifyListDefersOnlyOnAnExactRecord(t *testing.T) {
+	t.Parallel()
+	t.Run("exact record defers; only the root", func(t *testing.T) {
+		app, web, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		if rc, out := rvlVisual(t, app, app); rc != 0 || !rvlRan(out, "CANON") {
+			t.Fatalf("canonical: exit %d:\n%s", rc, out)
+		}
+		if rc, out := rvlVisual(t, admin, app); rc != 0 || rvlRan(out, "ADMIN") || !strings.Contains(out, "not run here") {
+			t.Errorf("the root did not defer to the exact record: exit %d\n%s", rc, out)
+		}
+		if _, out := rvlVisual(t, web, app); !rvlRan(out, "WEB") {
+			t.Errorf("a sibling the specs were not filled from did not keep its own row:\n%s", out)
+		}
+	})
+	t.Run("sibling first, no record", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("the sibling deferred with no record:\n%s", out)
+		}
+	})
+	t.Run("canonical smoke-only pass records nothing", func(t *testing.T) {
+		for name, specs := range map[string]string{"no specs row": "", "specs maps nothing": "| `specs` | `true` |\n"} {
+			app, _, admin, _ := rvlSiblings(t, rvlCanonRow, specs, "")
+			if rc, out := rvlVisual(t, app, app); rc != 0 || !rvlRan(out, "CANON") {
+				t.Fatalf("%s: canonical: exit %d:\n%s", name, rc, out)
+			}
+			if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+				t.Errorf("%s: a smoke-only pass left a record", name)
+			}
+			if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") {
+				t.Errorf("%s: the sibling deferred to a smoke-only pass:\n%s", name, out)
+			}
+		}
+	})
+	t.Run("canonical fails, no record", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow+"; false", rvlCanonSpecs, "")
+		if rc, _ := rvlVisual(t, app, app); rc == 0 {
+			t.Fatal("the failing canonical row passed")
+		}
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a failed canonical row left a record")
+		}
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") {
+			t.Errorf("the sibling deferred to a failed row:\n%s", out)
+		}
+	})
+	t.Run("sibling new HEAD after the record", func(t *testing.T) {
+		app, _, admin, v := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		v.commit(admin, "src/fix.tsx")
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("a new HEAD was taken as covered:\n%s", out)
+		}
+	})
+	t.Run("root moves at an unchanged HEAD", func(t *testing.T) {
+		app, web, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		rvlGit(t, admin, "rm", "-q", "src/a.tsx")
+		rvlGit(t, admin, "commit", "-q", "-m", "revert")
+		if _, out := rvlVisual(t, web, app); !rvlRan(out, "WEB") || strings.Contains(out, "not run here") {
+			t.Errorf("web deferred to a pass that never selected it:\n%s", out)
+		}
+	})
+	t.Run("base differs", func(t *testing.T) {
+		app, _, admin, v := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		v.commit(admin, "src/b.tsx")
+		bases := func(adminBase string) string {
+			return rvlStateJSON(t, map[string]string{app: rvlGit(t, app, "merge-base", "HEAD", "origin/main"), admin: adminBase})
+		}
+		first, _ := rvlFlowStub(t, bases(rvlGit(t, admin, "merge-base", "HEAD", "origin/main")), 0)
+		if rc, out := rvlRunIn(t, app, first, app, "visual", "chg", app); rc != 0 || !rvlRan(out, "CANON") {
+			t.Fatalf("canonical: exit %d:\n%s", rc, out)
+		}
+		other, _ := rvlFlowStub(t, bases(rvlGit(t, admin, "rev-parse", "HEAD~1")), 0)
+		if _, out := rvlRunIn(t, admin, other, admin, "visual", "chg", app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("a record at another base was taken as covered:\n%s", out)
+		}
+	})
+	t.Run("same HEAD and base in another worktree", func(t *testing.T) {
+		app, web, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		base := rvlGit(t, admin, "merge-base", "HEAD", "origin/main")
+		rvlGit(t, web, "fetch", "-q", admin, "HEAD")
+		rvlGit(t, web, "reset", "-q", "--hard", "FETCH_HEAD")
+		stub, _ := rvlFlowStub(t, rvlStateJSON(t, map[string]string{app: rvlGit(t, app, "merge-base", "HEAD", "origin/main"), admin: base, web: base}), 0)
+		if rc, out := rvlRunIn(t, app, stub, app, "visual", "chg", app); rc != 0 || !rvlRan(out, "CANON") {
+			t.Fatalf("canonical: exit %d:\n%s", rc, out)
+		}
+		if _, out := rvlRunIn(t, web, stub, web, "visual", "chg", app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("a record naming another worktree was taken as covering this one:\n%s", out)
+		}
+	})
+	t.Run("-full never defers", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		rc, out := rvlRunEnv(t, admin, "", rvlOperator, "-full", admin, "visual", "chg", app)
+		if rc != 0 || !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("-full deferred: exit %d\n%s", rc, out)
+		}
+	})
+}
+
+// TestRunVerifyListRecordsTheHeadReadBeforeTheRow pins that a commit landing
+// in the root while the canonical row runs is not recorded as covered.
+func TestRunVerifyListRecordsTheHeadReadBeforeTheRow(t *testing.T) {
+	t.Parallel()
+	app, _, admin, _ := rvlSiblings(t, "git -C ../../admin-worktrees/req-r1 -c user.name=t -c user.email=t@t commit -q --allow-empty -m late; "+rvlCanonRow, rvlCanonSpecs, "")
+	if rc, out := rvlVisual(t, app, app); rc != 0 {
+		t.Fatalf("canonical: exit %d:\n%s", rc, out)
+	}
+	if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+		t.Errorf("a commit made while the row ran was recorded as covered:\n%s", out)
+	}
+}
+
+// TestRunVerifyListFailsWhenThePassCannotBeRecorded pins that a record that
+// cannot be written fails the list, and a record that cannot be read leaves
+// the sibling its own row.
+func TestRunVerifyListFailsWhenThePassCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+	app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+	guardtest.WriteFile(t, filepath.Join(rvlRecordPath(t, app), "blocker"), "x\n")
+	if rc, out := rvlVisual(t, app, app); rc != 1 || !strings.Contains(out, "pass not recorded") {
+		t.Errorf("canonical: exit %d, want 1 naming the unrecorded pass:\n%s", rc, out)
+	}
+	if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+		t.Errorf("the sibling deferred to an unreadable record:\n%s", out)
+	}
+}
+
+// TestRunVerifyListKeepsTheSiblingRowWhenTheRecordCannotBeLocated pins that a
+// canonical worktree whose git path cannot be resolved covers nothing.
+func TestRunVerifyListKeepsTheSiblingRowWhenTheRecordCannotBeLocated(t *testing.T) {
+	t.Parallel()
+	v := newVVRepos(t)
+	canon := filepath.Join(v.root, "canon")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow/project.md"), "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/src/**` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-CANON <specs>` |\n")
+	web := v.repo("web", map[string]string{".flow/project.md": "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `src/**` |\n\n| Command | Runs |\n|---------|------|\n| `verify` | `echo VISUAL-WEB <specs>` |\n"})
+	base := rvlGit(t, web, "rev-parse", "HEAD")
+	v.commit(web, "src/a.tsx")
+	stub, _ := rvlFlowStub(t, rvlStateJSON(t, map[string]string{canon: "", web: base}), 0)
+	if rc, out := rvlRunIn(t, web, stub, web, "visual", "chg", canon); rc != 0 || !rvlRan(out, "WEB") {
+		t.Errorf("exit %d, the sibling did not keep its own row:\n%s", rc, out)
+	}
+}
+
+// TestRunVerifyListTiesThePassToACleanTree pins that a record names files
+// committed at HEAD: a root with uncommitted or untracked changes before or
+// during the row records nothing, and a covered sibling that has since gone
+// dirty runs its own row.
+func TestRunVerifyListTiesThePassToACleanTree(t *testing.T) {
+	t.Parallel()
+	t.Run("dirty before the row", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		guardtest.WriteFile(t, filepath.Join(admin, "wip.txt"), "x\n")
+		rvlVisual(t, app, app)
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a pass over a dirty root was recorded")
+		}
+		_ = os.Remove(filepath.Join(admin, "wip.txt"))
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("the discarded edits were taken as covered:\n%s", out)
+		}
+	})
+	t.Run("dirty before, clean after the row", func(t *testing.T) {
+		app, _, _, _ := rvlSiblings(t, "rm ../../admin-worktrees/req-r1/wip.txt; "+rvlCanonRow, rvlCanonSpecs, "")
+		admin := filepath.Join(filepath.Dir(filepath.Dir(app)), "admin-worktrees", "req-r1")
+		guardtest.WriteFile(t, filepath.Join(admin, "wip.txt"), "x\n")
+		if rc, out := rvlVisual(t, app, app); rc != 0 || !strings.Contains(out, "VISUAL-CANON") {
+			t.Fatalf("canonical: exit %d:\n%s", rc, out)
+		}
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a pass that started on a dirty root was recorded")
+		}
+	})
+	t.Run("dirty during the row", func(t *testing.T) {
+		app, _, _, _ := rvlSiblings(t, "touch ../../admin-worktrees/req-r1/wip.txt; "+rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a pass during which the root went dirty was recorded")
+		}
+	})
+	t.Run("dirty after the record", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		guardtest.WriteFile(t, filepath.Join(admin, "src/a.tsx"), "edited\n")
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("a sibling with uncommitted edits deferred:\n%s", out)
+		}
+	})
+}
+
+// TestRunVerifyListDropsTheRecordOfAnEarlierCanonicalRun pins that a
+// canonical visual tail that records nothing leaves no earlier record to
+// match: here the canonical's own commit makes its `specs` row map nothing.
+func TestRunVerifyListDropsTheRecordOfAnEarlierCanonicalRun(t *testing.T) {
+	t.Parallel()
+	app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+	rvlVisual(t, app, app)
+	if _, err := os.Stat(rvlRecordPath(t, app)); err != nil {
+		t.Fatalf("the first canonical run recorded nothing: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(app, ".flow/project.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(app, ".flow/project.md"), strings.Replace(string(b), "`echo <frontend-root>`", "`true`", 1))
+	rvlGit(t, app, "add", "-A")
+	rvlGit(t, app, "commit", "-q", "-m", "specs map nothing")
+	if rc, out := rvlVisual(t, app, app); rc != 0 || !rvlRan(out, "CANON") {
+		t.Fatalf("canonical re-run: exit %d:\n%s", rc, out)
+	}
+	if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+		t.Errorf("the sibling deferred to a record of an earlier canonical run:\n%s", out)
+	}
+}
+
+// TestRunVerifyListOnlyTheCanonicalRunRecords pins that a sibling's own
+// passing row writes no record, even when its `ui paths` reach another
+// sibling's diff.
+func TestRunVerifyListOnlyTheCanonicalRunRecords(t *testing.T) {
+	t.Parallel()
+	app, web, _, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+	b, err := os.ReadFile(filepath.Join(web, ".flow/project.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(web, ".flow/project.md"), strings.Replace(string(b), "`src/**`", "`src/**,admin/src/**`", 1))
+	rvlGit(t, web, "add", "-A")
+	rvlGit(t, web, "commit", "-q", "-m", "reach admin")
+	if rc, out := rvlVisual(t, web, app); rc != 0 || !rvlRan(out, "WEB") {
+		t.Fatalf("web: exit %d:\n%s", rc, out)
+	}
+	if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+		t.Error("a sibling's own passing row wrote the canonical record")
+	}
+}
+
+// TestRunVerifyListACanonicalReRunNeverDefersToItself pins that a canonical
+// worktree that is its own root runs its row on a re-run at the same HEAD.
+func TestRunVerifyListACanonicalReRunNeverDefersToItself(t *testing.T) {
+	t.Parallel()
+	app, _ := rvlVisualSetup(t, rvlCanonRow, "web/src/a.tsx", "", "echo <frontend-root>", false, false, false)
+	stub, _ := rvlFlowStub(t, rvlStateJSON(t, map[string]string{app: rvlGit(t, app, "merge-base", "HEAD", "origin/main")}), 0)
+	for i := 0; i < 2; i++ {
+		if rc, out := rvlRunIn(t, app, stub, app, "visual", "chg", app); rc != 0 || !rvlRan(out, "CANON") || strings.Contains(out, "not run here") {
+			t.Fatalf("run %d: exit %d, the canonical row did not run:\n%s", i+1, rc, out)
+		}
+	}
+}
+
+// TestRunVerifyListPinsTheDirectoryTheRowRanIn pins that the record also holds
+// the row directory's HEAD and a clean tree: a canonical worktree that moved
+// or went dirty since the pass, or that was dirty while the row ran, covers
+// no sibling.
+func TestRunVerifyListPinsTheDirectoryTheRowRanIn(t *testing.T) {
+	t.Parallel()
+	notDeferred := func(t *testing.T, admin, app, why string) {
+		t.Helper()
+		if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+			t.Errorf("%s:\n%s", why, out)
+		}
+	}
+	t.Run("canonical commits after the record", func(t *testing.T) {
+		app, _, admin, v := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		v.commit(app, "pages/new.ts")
+		notDeferred(t, admin, app, "the sibling deferred to a pass at the canonical worktree's old HEAD")
+	})
+	t.Run("canonical dirty when the sibling checks", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		guardtest.WriteFile(t, filepath.Join(app, "wip.ts"), "x\n")
+		notDeferred(t, admin, app, "the sibling deferred to a dirty canonical worktree")
+	})
+	t.Run("canonical dirty before the row, clean after", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, "rm wip.ts; "+rvlCanonRow, rvlCanonSpecs, "")
+		guardtest.WriteFile(t, filepath.Join(app, "wip.ts"), "x\n")
+		rvlVisual(t, app, app)
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a pass that started on a dirty canonical worktree was recorded")
+		}
+		notDeferred(t, admin, app, "the sibling deferred to a pass that started on a dirty canonical worktree")
+	})
+	t.Run("canonical dirty during the row", func(t *testing.T) {
+		app, _, admin, _ := rvlSiblings(t, "touch wip.ts; "+rvlCanonRow, rvlCanonSpecs, "")
+		rvlVisual(t, app, app)
+		if _, err := os.Stat(rvlRecordPath(t, app)); err == nil {
+			t.Error("a pass during which the canonical worktree went dirty was recorded")
+		}
+		notDeferred(t, admin, app, "the sibling deferred to a pass over a dirty canonical worktree")
+	})
+}
+
+// TestRunVerifyListFailsWhenTheStaleRecordCannotBeRemoved pins that a canonical
+// visual tail that cannot remove the earlier record fails the list rather
+// than leaving a record it never refreshed.
+func TestRunVerifyListFailsWhenTheStaleRecordCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	app, _, _, _ := rvlSiblings(t, rvlCanonRow, rvlCanonSpecs, "")
+	if rc, out := rvlVisual(t, app, app); rc != 0 {
+		t.Fatalf("first run: exit %d:\n%s", rc, out)
+	}
+	record := rvlRecordPath(t, app)
+	b, err := os.ReadFile(filepath.Join(app, ".flow/project.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(app, ".flow/project.md"), strings.Replace(string(b), "`echo <frontend-root>`", "`true`", 1))
+	rvlGit(t, app, "add", "-A")
+	rvlGit(t, app, "commit", "-q", "-m", "smoke only")
+	gitDir := filepath.Dir(record)
+	if err := os.Chmod(gitDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
+	if rc, out := rvlVisual(t, app, app); rc != 1 || !strings.Contains(out, "stale pass record not removed") {
+		t.Errorf("exit %d, want 1 naming the record not removed:\n%s", rc, out)
+	}
+}
+
+// TestRunVerifyListRecordsTheHeadsTheSpecsWereMappedFrom pins that the
+// recorded HEADs are the ones read before the specs were mapped: a commit
+// landing in the root while the `specs` row runs, or in the row directory
+// while the row runs, is not recorded as covered.
+func TestRunVerifyListRecordsTheHeadsTheSpecsWereMappedFrom(t *testing.T) {
+	t.Parallel()
+	commit := "-c user.name=t -c user.email=t@t commit -q --allow-empty -m late"
+	for name, c := range map[string]struct {
+		row, specs string
+		switchBack bool
+	}{
+		"root commit while the specs are mapped":        {rvlCanonRow, "| `specs` | `git -C ../../admin-worktrees/req-r1 " + commit + " >/dev/null; echo <frontend-root>` |\n", false},
+		"row dir commit while the row runs":             {"git " + commit + "; " + rvlCanonRow, rvlCanonSpecs, false},
+		"root HEAD moves during the row and comes back": {"git -C ../../admin-worktrees/req-r1 checkout -q --detach HEAD~1; " + rvlCanonRow, rvlCanonSpecs, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _, admin, _ := rvlSiblings(t, c.row, c.specs, "")
+			if rc, out := rvlVisual(t, app, app); rc != 0 {
+				t.Fatalf("canonical: exit %d:\n%s", rc, out)
+			}
+			if c.switchBack {
+				rvlGit(t, admin, "checkout", "-q", "-")
+			}
+			if _, out := rvlVisual(t, admin, app); !rvlRan(out, "ADMIN") || strings.Contains(out, "not run here") {
+				t.Errorf("a commit made after the HEADs were read was recorded as covered:\n%s", out)
+			}
+		})
+	}
+}
