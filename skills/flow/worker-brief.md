@@ -13,7 +13,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 ## Implement
 
 - **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor; debug unplanned failures at their root cause.
-- **TARGETED TESTS:** Run only the tests covering the task (those you add or change and those exercising the code you touch) via the build tool's selector (RED, GREEN, and after source edits).
+- **TARGETED TESTS:** Run only the tests covering the task (those you add or change and those exercising the code you touch) via the build tool's selector, or the test-selection tool the project's `## test` names (e.g. rts) instead (RED, GREEN, and after source edits).
 - **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break (those `tasks.md` names) before writing all the new tests.
 - **FORMAT ONCE:** If the project's `## lint` has an auto-formatter, run it once before the final test run.
 - **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
