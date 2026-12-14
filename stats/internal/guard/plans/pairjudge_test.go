@@ -178,11 +178,15 @@ func TestPairJudgeTakesThePick(t *testing.T) {
 		"implementer", "Writes the code for one task, tests first.",
 		"- opus/flow-low\n", "- opus/flow-medium\n", "- sonnet/flow-low",
 		"PAIR: <one candidate, verbatim>", "REASON: <one line>",
-		"The <round> in a panel-<round>-<slot> key or path is a session-wide counter, never how many fix rounds this work has had.",
+		"The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.",
+		"a prompt carrying broke: or a redo/recommit", "escalated/multi-round fixes",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "fix-2 or higher") {
+		t.Errorf("system prompt still lists fix-2 or higher as an escalation marker")
 	}
 	if got := stub.stdin(t); got != digest {
 		t.Errorf("stdin = %q, want the digest %q", got, digest)
