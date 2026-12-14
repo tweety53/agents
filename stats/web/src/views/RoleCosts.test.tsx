@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // RoleCosts draws GET /api/v1/stats/role-costs as the approved prototype
 // (.superpowers/sdd/<change>/role-costs-prototype.html): roles grouped under
 // their pipeline stage, one line each with a model · effort mix, the full

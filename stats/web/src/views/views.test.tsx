@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // One test per view asserting it renders the actual numbers a fixture
 // response carries (never merely that the component mounted -- the
 // highest-risk vacuous shape this task's own instructions name), plus the

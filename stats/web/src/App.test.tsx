@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // App.test.tsx covers the hash router's own contract: which view or run
 // route a hash resolves to, and (task 2) the period the URL's query
 // carries or falls back to. `fetchStatsView` and `listStageRuns` are

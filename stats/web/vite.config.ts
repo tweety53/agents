@@ -26,7 +26,10 @@ export default defineConfig({
     // Threads die with the parent; two cap the footprint.
     pool: "threads",
     maxWorkers: 2,
-    environment: "jsdom",
+    // A test of plain functions needs no DOM, and building one per file took
+    // longer than the tests themselves. A file that renders asks for it with
+    // `// @vitest-environment jsdom`; one that forgets fails on `document`.
+    environment: "node",
     setupFiles: ["./src/setupTests.ts"],
   },
 });

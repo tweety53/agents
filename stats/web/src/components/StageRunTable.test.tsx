@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // A stage run's row names what its own dispatches did, each with its model and
 // effort, and leads with its stage only when its session runs more than one;
 // its outcome is the last dispatch's in plain words; its cost splits agents +

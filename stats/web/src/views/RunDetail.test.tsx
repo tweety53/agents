@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // RunDetail opens one change on its own dashboard of stage runs
 // (the stats-views requirement "One change opens on its own
 // dashboard"). These tests cover the route's own non-negotiable rules:

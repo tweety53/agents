@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // The run's latest recorded decision, one line per role: the model and
 // effort it was given, its reason on hover.
 import { render, screen } from "@testing-library/react";

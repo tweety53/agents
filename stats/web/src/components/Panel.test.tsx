@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Panel.test.tsx covers the panel primitive's loading/error/not-recorded/
 // unmeasured branches -- the not-recorded branch carried forward so a
 // view recomposed onto Panel (task 20) cannot lose that distinction, and

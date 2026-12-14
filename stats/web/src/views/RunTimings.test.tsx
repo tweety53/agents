@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // RunTimings is one run's timings and costs page (KAN-1132, the
 // prototype's view B), drawn from GET /api/v1/stats/run/{project}/{change}.
 // getRunTimings is mocked at the module boundary, the way RunDetail.test.tsx
