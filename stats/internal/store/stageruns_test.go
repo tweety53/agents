@@ -1168,9 +1168,9 @@ func TestEndStageRefusesARunAlreadyClosed(t *testing.T) {
 }
 
 // TestSweepAbandonedClosesSilentStages asserts that SweepAbandoned closes
-// only stage runs that are both open (no end mark) and started before the
-// silence cutoff -- never a stage run that already ended, and never one
-// that started after the cutoff.
+// only stage runs that are both open (no end mark) and whose change has had
+// no activity since the silence cutoff -- never a stage run that already
+// ended, and never one of another change that started after the cutoff.
 func TestSweepAbandonedClosesSilentStages(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
@@ -1195,7 +1195,8 @@ func TestSweepAbandonedClosesSilentStages(t *testing.T) {
 		t.Fatalf("EndStage(ended): %v", err)
 	}
 
-	recent := baseBeginInput(projectKey, "kan-1", "/flow", "finish")
+	seedChange(t, st, projectKey, "kan-2")
+	recent := baseBeginInput(projectKey, "kan-2", "/flow", "finish")
 	recent.StartedAt = time.Now().Add(-1 * time.Minute)
 	recentRun, err := st.BeginStage(ctx, recent)
 	if err != nil {

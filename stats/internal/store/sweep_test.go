@@ -155,3 +155,145 @@ func TestSweepRacingLiveEndDoesNotCorruptOutcome(t *testing.T) {
 		t.Fatalf("Outcome = %q, want %q (whichever of sweep/live-end reported winning)", *got.Outcome, want)
 	}
 }
+
+// sweepsOnce runs one sweep with a cutoff one hour before now and reports whether the
+// run was closed.
+func sweepsOnce(t *testing.T, st *store.Store, run store.StageRun, now time.Time) bool {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := st.SweepAbandoned(ctx, now.Add(-time.Hour)); err != nil {
+		t.Fatalf("SweepAbandoned: %v", err)
+	}
+	got, err := st.GetStageRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetStageRun: %v", err)
+	}
+	return got.EndedAt != nil
+}
+
+// TestSweepSparesStageWithRecentDispatch: a stage open past the silence cutoff whose
+// change dispatched a subagent after the cutoff is live, so the sweep leaves it open.
+func TestSweepSparesStageWithRecentDispatch(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	projectKey := fmt.Sprintf("proj-sweep-dispatch-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
+	run := silentStage(t, st, projectKey, "SDD + TDD per task", now)
+
+	d := baseDispatch("implementer", "sonnet")
+	d.StartedAt = now.Add(-30 * time.Minute)
+	if _, err := st.RecordDispatch(context.Background(), projectKey, "kan-1", d); err != nil {
+		t.Fatalf("RecordDispatch: %v", err)
+	}
+	if sweepsOnce(t, st, run, now) {
+		t.Error("stage with a dispatch after the cutoff was swept, want it left open")
+	}
+}
+
+// TestSweepSparesStageWithRecentSiblingStage: a sibling stage run of the same change that
+// began after the cutoff shows the change is active.
+func TestSweepSparesStageWithRecentSiblingStage(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	projectKey := fmt.Sprintf("proj-sweep-sibling-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
+	run := silentStage(t, st, projectKey, "SDD + TDD per task", now)
+
+	in := baseBeginInput(projectKey, "kan-1", "/flow", "review panel")
+	in.StartedAt = now.Add(-30 * time.Minute)
+	if _, err := st.BeginStage(context.Background(), in); err != nil {
+		t.Fatalf("BeginStage sibling: %v", err)
+	}
+	if sweepsOnce(t, st, run, now) {
+		t.Error("stage with a sibling stage after the cutoff was swept, want it left open")
+	}
+}
+
+// TestSweepClosesStageWithOnlyOldActivity: dispatches and sibling stages that all predate
+// the cutoff do not keep a silent stage open.
+func TestSweepClosesStageWithOnlyOldActivity(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	projectKey := fmt.Sprintf("proj-sweep-old-%d", time.Now().UnixNano())
+	seedChange(t, st, projectKey, "kan-1")
+	now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
+	run := silentStage(t, st, projectKey, "SDD + TDD per task", now)
+
+	d := baseDispatch("implementer", "sonnet")
+	d.StartedAt = now.Add(-90 * time.Minute)
+	if _, err := st.RecordDispatch(context.Background(), projectKey, "kan-1", d); err != nil {
+		t.Fatalf("RecordDispatch: %v", err)
+	}
+	if !sweepsOnce(t, st, run, now) {
+		t.Error("stage with only pre-cutoff activity was not swept, want it closed")
+	}
+}
+
+// TestSweepClosesChangelessRunByStartedAt: a plan session with no change has no activity
+// to consult and sweeps by its own started_at.
+func TestSweepClosesChangelessRunByStartedAt(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	projectKey := fmt.Sprintf("proj-sweep-plan-%d", time.Now().UnixNano())
+	now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
+	run, err := st.BeginStage(context.Background(), store.BeginStageInput{
+		ProjectKey: projectKey, MainCheckoutPath: "/tmp/" + projectKey, JiraKey: "KAN-901",
+		Harness: "claude-code", Command: "/flow-plan", Stage: "plan.session",
+		StartedAt: now.Add(-2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("BeginStage plan session: %v", err)
+	}
+	if !sweepsOnce(t, st, run, now) {
+		t.Error("change-less silent run was not swept, want it closed")
+	}
+}
+
+// TestSweepSparesStageWhoseSiblingOrDispatchEndedAfterCutoff: activity that began before
+// the cutoff but ended after it still shows the change is live (the ended_at halves of the
+// activity instant).
+func TestSweepSparesStageWhoseSiblingOrDispatchEndedAfterCutoff(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 8, 13, 15, 0, 0, 0, time.UTC)
+
+	t.Run("sibling stage", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		projectKey := fmt.Sprintf("proj-sweep-sibend-%d", time.Now().UnixNano())
+		seedChange(t, st, projectKey, "kan-1")
+		run := silentStage(t, st, projectKey, "SDD + TDD per task", now)
+		in := baseBeginInput(projectKey, "kan-1", "/flow", "review panel")
+		in.StartedAt = now.Add(-100 * time.Minute)
+		sib, err := st.BeginStage(ctx, in)
+		if err != nil {
+			t.Fatalf("BeginStage sibling: %v", err)
+		}
+		if err := st.EndStage(ctx, sib.ID, now.Add(-30*time.Minute), "completed"); err != nil {
+			t.Fatalf("EndStage sibling: %v", err)
+		}
+		if sweepsOnce(t, st, run, now) {
+			t.Error("stage whose sibling ended after the cutoff was swept, want it left open")
+		}
+	})
+
+	t.Run("dispatch", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		projectKey := fmt.Sprintf("proj-sweep-dispend-%d", time.Now().UnixNano())
+		seedChange(t, st, projectKey, "kan-1")
+		run := silentStage(t, st, projectKey, "SDD + TDD per task", now)
+		d := baseDispatch("implementer", "sonnet")
+		d.StartedAt = now.Add(-100 * time.Minute)
+		end := now.Add(-30 * time.Minute)
+		d.EndedAt = &end
+		if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", d); err != nil {
+			t.Fatalf("RecordDispatch: %v", err)
+		}
+		if sweepsOnce(t, st, run, now) {
+			t.Error("stage whose dispatch ended after the cutoff was swept, want it left open")
+		}
+	})
+}

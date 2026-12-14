@@ -894,12 +894,17 @@ func (s *Store) BindSession(ctx context.Context, sessionToken string, sessionID 
 }
 
 // SweepAbandoned closes every stage run that is still open (no end mark)
-// and whose session has gone silent: started before silentBefore, with no
-// activity to indicate otherwise. It sets outcome to "abandoned" and
-// ended_at to the earliest start of another stage run of the same change
-// that began after this one -- the stage ended no later than that -- or,
-// when none did, to now; it returns how many rows it closed. Ending at now
-// regardless overlapped the change's later stages (kan-1024's self-review).
+// and whose change has gone silent: the latest of the run's own started_at,
+// every other stage run of the same change's started_at and ended_at, and
+// the change's dispatches' started_at and ended_at is before silentBefore.
+// A stage that began long ago but whose change is still dispatching
+// subagents or starting and ending sibling stages is live and is left open.
+// A run with no change has no activity to consult and falls back to its own
+// started_at. It sets outcome to "abandoned" and ended_at to the earliest
+// start of another stage run of the same change that began after this one --
+// the stage ended no later than that -- or, when none did, to now; it
+// returns how many rows it closed. Ending at now regardless overlapped the
+// change's later stages (kan-1024's self-review).
 //
 // An abandoned stage is a statistic worth having, not an error to
 // suppress: the outcome column records it exactly like any other outcome,
@@ -908,7 +913,13 @@ func (s *Store) SweepAbandoned(ctx context.Context, silentBefore time.Time) (int
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE stage_runs
 		SET ended_at = COALESCE(`+nextStageStart+`, now()), outcome = 'abandoned'
-		WHERE ended_at IS NULL AND started_at < $1
+		WHERE ended_at IS NULL AND GREATEST(
+			started_at,
+			(SELECT max(GREATEST(s3.started_at, s3.ended_at)) FROM stage_runs s3
+				WHERE s3.change_id = stage_runs.change_id AND s3.id <> stage_runs.id),
+			(SELECT max(GREATEST(d.started_at, d.ended_at)) FROM dispatches d
+				WHERE d.change_id = stage_runs.change_id)
+		) < $1
 	`, silentBefore)
 	if err != nil {
 		return 0, fmt.Errorf("store: sweep abandoned stages: %w", err)
