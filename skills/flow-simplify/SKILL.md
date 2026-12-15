@@ -1,18 +1,25 @@
 ---
 name: flow-simplify
-description: Read-only audit of a repository for behavior-preserving simplifications — fewer moving parts, faster app performance, builds, and test suites, less code and bloat. Use only when explicitly invoked via /flow-simplify.
+description: Read-only audit of a repository for simplifications — fewer moving parts, faster app performance, builds, and test suites, less code and bloat. Supports conservative (default, behavior-preserving) and radical (behavior changes allowed) modes. Use only when explicitly invoked via /flow-simplify.
+argument-hint: "[conservative|radical]"
 disable-model-invocation: true
 license: MIT
 ---
 
-Read-only audit. Edit nothing; keep behavior identical.
+Read-only audit. Edit nothing.
 
-Measure before judging: inspect the repository's structure, code, dependencies, build, test suites, app performance, and runtime/disk footprint (never search from `/` or `~`). Identify anything unnecessary, redundant, slow, or overcomplicated that can be removed, collapsed, or sped up.
+Subcommand (first argument):
+- `conservative` (default when omitted: `/flow-simplify` or `/flow-simplify conservative`): keep behavior identical; propose only behavior-preserving simplifications.
+- `radical` (`/flow-simplify radical`): behavior changes are allowed — also identify features, options, compatibility shims, fallback paths, abstractions, contracts, or workflows whose complexity outweighs their value and can be cut, merged, or redesigned for disproportionate simplicity, speed, or deletion.
+- Any other first argument: stop and report valid usage (`/flow-simplify [conservative|radical]`); do not guess. Any trailing arguments after the mode narrow scope.
+
+Measure before judging: inspect the repository's structure, code, dependencies, build, test suites, app performance, and runtime/disk footprint (never search from `/` or `~`). Identify anything unnecessary, redundant, slow, or overcomplicated that can be removed, collapsed, or sped up within the chosen mode.
 
 Output:
 - Group concrete findings by category, ranked by impact within each category, numbered sequentially across the whole report (`1.`, `2.`, `3.`, ...) with no artificial cap.
-- Prefix each category heading and each subitem label (`Measured`, `Cost`, `Fix`, `Files`) with an appropriate emoji.
-- Put each subitem on its own line, with nested bullets for individual measurements, costs, fix steps, and exact absolute file paths:
+- Prefix each category heading and each subitem label (`Measured`, `Cost`, `Fix`, `Behavior change`, `Files`) with an appropriate emoji.
+- In `radical` mode, include `Behavior change` on every finding that changes behavior, stating concretely what changes, breaks, or is dropped (omit in `conservative` mode and on behavior-preserving findings).
+- Put each subitem on its own line, with nested bullets for individual measurements, costs, fix steps, behavior changes, and exact absolute file paths:
 
 ```markdown
 ### <emoji> <Category>
@@ -24,8 +31,10 @@ Output:
     - <concrete impact>
   - <emoji> **Fix**
     - <simplest replacement>
+  - <emoji> **Behavior change** *(radical mode only, when behavior changes)*
+    - <what changes, breaks, or is dropped>
   - <emoji> **Files**
     - <exact absolute path(s)>
 ```
 
-- No preamble, no recap, no speculative rewrites.
+- No preamble, no recap, no unmeasured or speculative rewrites.
