@@ -1,19 +1,19 @@
 ---
 name: flow-simplify
 description: Read-only audit of a repository for simplifications — fewer moving parts, faster app performance, builds, and test suites, less code and bloat. Supports conservative (default, behavior-preserving) and radical (behavior changes allowed) modes. Use only when explicitly invoked via /flow-simplify.
-argument-hint: "[conservative|radical]"
+argument-hint: "[conservative|radical] [target]"
 disable-model-invocation: true
 license: MIT
 ---
 
 Read-only audit. Edit nothing.
 
-Subcommand (first argument):
-- `conservative` (default when omitted: `/flow-simplify` or `/flow-simplify conservative`): keep behavior identical; propose only behavior-preserving simplifications.
-- `radical` (`/flow-simplify radical`): behavior changes are allowed — also identify features, options, compatibility shims, fallback paths, abstractions, contracts, or workflows whose complexity outweighs their value and can be cut, merged, or redesigned for disproportionate simplicity, speed, or deletion.
-- Any other first argument: stop and report valid usage (`/flow-simplify [conservative|radical]`); do not guess. Any trailing arguments after the mode narrow scope.
+Arguments: `/flow-simplify [conservative|radical] [target]`
+- `conservative` (default): keep behavior identical; propose only behavior-preserving simplifications.
+- `radical`: behavior changes are allowed — also identify features, options, compatibility shims, fallback paths, abstractions, contracts, or workflows whose complexity outweighs their value and can be cut, merged, or redesigned for disproportionate simplicity, speed, or deletion.
+- If the first word is `conservative` or `radical`, strip it as the mode and use any remaining text as the free-form target; otherwise default to `conservative` and treat all arguments as the free-form target. When no target is given, audit the current repository.
 
-Measure before judging: inspect the repository's structure, code, dependencies, build, test suites, app performance, and runtime/disk footprint (never search from `/` or `~`). Identify anything unnecessary, redundant, slow, or overcomplicated that can be removed, collapsed, or sped up within the chosen mode.
+Measure before judging: inspect the target's structure, code, dependencies, build, test suites, app performance, and runtime/disk footprint (never search from `/` or `~`). Identify anything unnecessary, redundant, slow, or overcomplicated that can be removed, collapsed, or sped up within the chosen mode.
 
 Output:
 - Group concrete findings by category, ranked by impact within each category, numbered sequentially across the whole report (`1.`, `2.`, `3.`, ...) with no artificial cap.
