@@ -20,7 +20,7 @@ With `WORKTREES:`, prefix each location with the repo's main-checkout basename (
 a request path, costly structural defect. **Minor** — real defect on a cold path, naming, docs. Never
 formatter nits, style preferences, or filler: zero findings is valid.
 
-**Report.** Write your full text to `REPORT FILE` before ending, and return only the template below.
+**Report.** Write your full text to `.flow/sdd/panel-report-<Key minus "panel-">.md` under the first path of your brief's `COPIES:` (`mutation`), else `WORKTREES:`, else `Worktree:` before ending (`Key:` is the `Key: panel-<round>-<id>` line of your brief; `panel-rerun` uses the same shape), and return only the template below.
 `<file:line>` is in the worktree (never a diff line). Reproduce target-specific defects on the target
 they manifest on.
 
@@ -31,7 +31,7 @@ Critical: <n>
 Important: <n>
 Minor: <n>
 <file:line> | <severity> | <defect, one sentence> | <runnable reproducer, or none> | <task id, or none>
-report: <REPORT FILE abs path>
+report: <abs path of that file>
 ```
 
 Fix-round re-run output (`Role: panel-rerun` — review `DIFF:` against `FINDINGS:` and `FIX REPORT:`,
@@ -43,7 +43,7 @@ Critical: <n>
 Important: <n>
 Minor: <n>
 <file:line> | <severity> | <new defect, one sentence> | <runnable reproducer, or none> | <task id, or none>
-report: <REPORT FILE abs path>
+report: <abs path of that file>
 ```
 
 ## Lenses
