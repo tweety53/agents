@@ -36,7 +36,7 @@ Before the first task that only adds e2e specs/captures/baselines, start the can
 3. Check the commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`), then tick it (`flow tasks tick -C <canonical-wt> <name> <id>`; failed tick stops) and confirm `grep -n '^- \[ \]' <changeRoot>/tasks.md` no longer prints it.
 4. Remove its worktree: `git -C <wt> worktree remove --force <wt>-t<id>`, `git -C <wt> branch -D <name>-t<id>`, and the `## workspace isolation` `remove` command for its `WORKSPACE_ID` if declared. A failed removal is reported and does not stop the run; landing's cleanup removes leftovers.
 
-Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `plan.md`/`tasks.md` in one pass. On `BLOCKED`: take a recommended option under **Auto-resolution**, else pause and report.
+Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `plan.md`/`tasks.md` in one pass. On `BLOCKED`: resolve under **Auto-resolution** and continue; pause and report only for a guard refusal, production, or anything outside the change.
 
 ## 4. Pre-panel verify, push & close
 

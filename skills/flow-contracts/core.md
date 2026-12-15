@@ -36,7 +36,7 @@ The coordinator writes a `Pair:` line in a digest only for a pair the operator n
 
 ## Auto-resolution
 
-Past planning, take **(recommended)** options unasked: list under `**Decisions:**` with 🤖, record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and note in `plan.md`. Re-ask only if the same question recurs outside a fix/re-review/re-verify round. Rebase (never merge) if a failure is already on base. Never land with an open mockup departure.
+Past the plan gate, resolve every choice by taking the recommended option, or the smallest-scope option that keeps checks green when none is labelled, unasked; a subagent's decision for you and a `BLOCKED` with a workable option resolve the same way: list under `**Decisions:**` with 🤖, record `flow record pass -round <round> -note 'auto-resolved: <question> → <option>'`, and note in `plan.md`. Re-ask only if the same question recurs outside a fix/re-review/re-verify round. Rebase (never merge) if a failure is already on base. Never land with an open mockup departure.
 
 ## Handoff output
 
