@@ -17,9 +17,9 @@ Measure before judging: inspect the target's structure, code, dependencies, buil
 
 Output:
 - Group concrete findings by category, ranked by impact within each category, numbered sequentially across the whole report (`1.`, `2.`, `3.`, ...) with no artificial cap.
-- Prefix each category heading and each subitem label (`Measured`, `Cost`, `Fix`, `Behavior change`, `Files`) with an appropriate emoji.
-- In `radical` mode, include `Behavior change` on every finding that changes behavior, stating concretely what changes, breaks, or is dropped (omit in `conservative` mode and on behavior-preserving findings).
-- Put each subitem on its own line, with nested bullets for individual measurements, costs, fix steps, behavior changes, and exact absolute file paths:
+- Prefix each category heading and each subitem label (`Measured`, `Cost`, `Fix`, `Behavior change`, `Risks / Mitigation`, `Files`) with an appropriate emoji.
+- In `radical` mode, include `Behavior change` on every finding that changes behavior (stating concretely what changes, breaks, or is dropped; omit on behavior-preserving findings) and `Risks / Mitigation` on every finding. Omit both in `conservative` mode.
+- Put each subitem on its own line, with nested bullets for individual measurements, costs, fix steps, behavior changes, risks/mitigations, and exact absolute file paths:
 
 ```markdown
 ### <emoji> <Category>
@@ -33,6 +33,8 @@ Output:
     - <simplest replacement>
   - <emoji> **Behavior change** *(radical mode only, when behavior changes)*
     - <what changes, breaks, or is dropped>
+  - <emoji> **Risks / Mitigation** *(radical mode only)*
+    - <concrete risk and how to mitigate it>
   - <emoji> **Files**
     - <exact absolute path(s)>
 ```
