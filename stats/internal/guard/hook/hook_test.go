@@ -506,17 +506,17 @@ func TestDispatchTrackerEndsAVisualVerifyRowOnStop(t *testing.T) {
 }
 
 // An agent's stop reads its report: a final `status: BLOCKED` line ends the row aborted (blocked
-// takes a -cause the report does not carry), and a `commit:` line's short SHA resolves through git
-// to the full one -- or records no commit when git cannot resolve it.
-func TestDispatchTrackerEndsFromTheReportsStatusAndShortCommit(t *testing.T) {
+// takes a -cause the report does not carry), and a `commit:` line's full SHA is recorded as written
+// and an abbreviated one records no commit.
+func TestDispatchTrackerEndsFromTheReportsStatusAndFullCommit(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
 	full := gitIn(t, linked, "rev-parse", "HEAD")
 	token := caller.For("s1", "")
 	for _, c := range []struct{ name, report, tail string }{
-		{"blocked, short sha", "status: DONE\n- status: BLOCKED\ncommit: 1 " + full[:9], " -outcome aborted -request 2 -agent-id a0123456789abcdef -commit " + full},
-		{"done", "status: DONE\ncommit: 1 " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + full},
-		{"unresolvable short sha", "status: DONE\ncommit: 1 deadbeef1", " -outcome completed -request 2 -agent-id a0123456789abcdef"},
+		{"blocked, full sha", "status: DONE\n- status: BLOCKED\ncommit: 1 " + full, " -outcome aborted -request 2 -agent-id a0123456789abcdef -commit " + full},
+		{"done, full sha of another repo", "status: DONE\ncommit: 1 " + strings.Repeat("ab", 20), " -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + strings.Repeat("ab", 20)},
+		{"short sha", "status: DONE\ncommit: 1 " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef"},
 	} {
 		vars, log := trackerStore(t, main)
 		prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer

@@ -591,27 +591,16 @@ func dtEnd(env core.Env, payload map[string]any) {
 	if m := dtAgentTranscript.FindStringSubmatch(filepath.Base(transcript)); m != nil {
 		end = append(end, "-agent-id", m[1]) // lets a resumed agent's later stop move the row's end
 	}
-	if sha := dtCommit(env, final, strOf(payload["cwd"]), dir); sha != "" {
+	if sha := dtCommit(final); sha != "" {
 		end = append(end, "-commit", sha)
 	}
 	_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...)
 }
 
-// dtCommit is the full sha of report's last commit: line: a full one as written, an abbreviated
-// one resolved by git in the worktree its line names, else cwd, else dir; "" when none resolves.
-func dtCommit(env core.Env, report, cwd, dir string) string {
-	wt, sha := core.LastCommit(report)
-	if len(sha) == 40 || sha == "" {
+// dtCommit is the sha of report's last commit: line when it is a full 40-hex one, else "".
+func dtCommit(report string) string {
+	if sha := core.LastCommit(report); len(sha) == 40 {
 		return sha
-	}
-	for _, d := range []string{wt, cwd, dir} {
-		if d == "" {
-			continue
-		}
-		out, rc, err := hookRun(env, hookBound(env, 5*time.Second), "", "git", "-C", d, "rev-parse", "-q", "--verify", sha+"^{commit}")
-		if full := strings.TrimSpace(string(out)); err == nil && rc == 0 && len(full) == 40 {
-			return full
-		}
 	}
 	return ""
 }
