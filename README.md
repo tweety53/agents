@@ -258,8 +258,7 @@ fails if it drifts from the code, so edit both together.
 
 ## Developing this repository
 
-From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. Tests are
-targeted, always; a full suite runs only when you ask (`rules/global.mdc`). The test rules are
+From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. The test rules are
 `docs/testing-rules.md` and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it. Edits to existing
 skills, commands and agents are live (symlinks); compiled binaries (`flow-guard`, `flow-guard-hook`) and always-on rules need `./setup.sh global`.
