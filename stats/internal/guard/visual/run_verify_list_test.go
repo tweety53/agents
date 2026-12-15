@@ -686,6 +686,46 @@ func TestRunVerifyListCommaRunRunsTheListsInOrder(t *testing.T) {
 	}
 }
 
+// TestRunVerifyListCommaRunReportsAnUndeclaredList: an undeclared list in a
+// comma run is reported `not declared`, never failing the verdict, and an
+// undeclared test list never yields PASS.
+func TestRunVerifyListCommaRunReportsAnUndeclaredList(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, md, want string
+		rc             int
+		verdict        string // "" = no VERDICT line
+	}{
+		{"lint", "## test\n\n```bash\ntrue\n```\n", "- lint — not declared", 0, "VERDICT: PASS"},
+		{"test", "## lint\n\n```bash\ntrue\n```\n", "- test — not declared", 0, ""},
+		{"lint with a failing test", "## test\n\n```bash\nexit 4\n```\n", "- lint — not declared", 1, "VERDICT: FAIL"},
+		{"both", "# project\n", "- test — not declared", 0, ""},
+	} {
+		repo, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		guardtest.WriteFile(t, filepath.Join(repo, ".flow/project.md"), tc.md)
+		guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
+		rc, out := rvlRunIn(t, repo, "", repo, "lint,test")
+		bad := (tc.rc == 0) != (rc == 0) || !strings.Contains(out, tc.want) || strings.Contains(out, "list — exit 3")
+		if tc.verdict == "" {
+			bad = bad || strings.Contains(out, "VERDICT:")
+		} else {
+			bad = bad || strings.Count(out, "VERDICT:") != 1 || !strings.Contains(out, tc.verdict)
+		}
+		if tc.name == "both" {
+			bad = bad || !strings.Contains(out, "- lint — not declared")
+		}
+		if tc.name == "lint with a failing test" {
+			bad = bad || strings.Count(out, "failing:") != 1
+		}
+		if bad {
+			t.Errorf("%s: exit %d, want zero=%v, %q, verdict %q:\n%s", tc.name, rc, tc.rc == 0, tc.want, tc.verdict, out)
+		}
+	}
+}
+
 // rvlScript writes body as an executable script and returns `bash <path>`,
 // a table-safe `verify` or `specs` cell.
 func rvlScript(t *testing.T, body string) string {

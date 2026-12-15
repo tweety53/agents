@@ -98,7 +98,7 @@
 //	0  every command exited 0
 //	1  a command exited non-zero, or the visual row could not run
 //	2  usage, a template line, project-get exit 2, or -full refused
-//	3  the list is not declared (project-get exit 1): the caller auto-detects
+//	3  the list is not declared (project-get exit 1): the caller auto-detects (in a comma list it is reported `not declared`, not failed)
 //	5  no heavy slot freed: no command ran
 
 package visual
@@ -496,6 +496,10 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 			}
 			var listFailing []string
 			listRC := rvlRun(subArgs, env, stdout, stderr, &listFailing)
+			if listRC == 3 {
+				fmt.Fprintf(stdout, "- %s — not declared\n", l)
+				continue
+			}
 			if listRC != 0 && rc == 0 {
 				rc = listRC
 			}
