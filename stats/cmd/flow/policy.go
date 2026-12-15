@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +43,7 @@ func policyCachePath(getenv func(string) string) string {
 	return filepath.Join(fallback.StateRoot(getenv), "policy-cache.json")
 }
 
-func runPolicy(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runPolicy(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, policyUsage)
 		return 2
@@ -63,15 +62,15 @@ func runPolicy(ctx context.Context, args []string, getenv func(string) string, s
 		return 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	return runPolicyGet(ctx, f, stdout, stderr, getenv)
+	return runPolicyGet(ctx, deps, f, stdout, stderr, getenv)
 }
 
 // runPolicyGet prints the store's pairs and caches them; with the store
 // unreachable it prints the cache instead (decision policy-cache), and with
 // neither it exits 1 naming both.
-func runPolicyGet(ctx context.Context, f storeConnFlags, stdout, stderr io.Writer, getenv func(string) string) int {
+func runPolicyGet(ctx context.Context, deps cmdDeps, f storeConnFlags, stdout, stderr io.Writer, getenv func(string) string) int {
 	cache := policyCachePath(getenv)
-	p, err := withFlowdClient(ctx, f, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
+	p, err := withFlowdClient(ctx, deps, f, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
 		return cl.Policy(ctx)
 	})
 	if err == nil {
@@ -115,7 +114,7 @@ func writePolicyCache(path string, p []byte) error {
 // withFlowdClient runs call against a client under f's address and
 // timeout, recovering from any panic in the client path and reporting it as
 // client.ErrUnavailable.
-func withFlowdClient[T any](ctx context.Context, f storeConnFlags, call func(context.Context, *client.Client) (T, error)) (out T, err error) {
+func withFlowdClient[T any](ctx context.Context, deps cmdDeps, f storeConnFlags, call func(context.Context, *client.Client) (T, error)) (out T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			var zero T
@@ -124,5 +123,5 @@ func withFlowdClient[T any](ctx context.Context, f storeConnFlags, call func(con
 	}()
 	reqCtx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	return call(reqCtx, client.New(f.addr, &http.Client{Timeout: f.timeout}))
+	return call(reqCtx, deps.client(f.addr, f.timeout))
 }

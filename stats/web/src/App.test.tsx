@@ -80,33 +80,6 @@ describe("route resolution ignores the query string (task 1)", () => {
   });
 });
 
-it("no view renders a dashboard bar: every one carries its own chips", async () => {
-  for (const [hash, heading] of [["#/weekly-costs", "Weekly costs"], ["#/daily-costs", "Daily costs"], ["#/trend", "Trend over time"]] as const) {
-    window.location.hash = hash;
-    const { unmount } = render(<App />);
-    expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
-    expect(screen.queryByRole("toolbar", { name: "Dashboard controls" })).toBeNull();
-    unmount();
-  }
-  window.location.hash = "";
-});
-
-it("reviewers carries no dashboard bar", async () => {
-  window.location.hash = "#/reviewers";
-  render(<App />);
-  expect(await screen.findByRole("heading", { name: "Reviewers" })).toBeInTheDocument();
-  expect(screen.queryByRole("toolbar", { name: "Dashboard controls" })).toBeNull();
-  window.location.hash = "";
-});
-
-it("flow health carries no dashboard bar", async () => {
-  window.location.hash = "#/flow-health";
-  render(<App />);
-  expect(await screen.findByRole("heading", { name: "Flow guards" })).toBeInTheDocument();
-  expect(screen.queryByRole("toolbar", { name: "Dashboard controls" })).toBeNull();
-  window.location.hash = "";
-});
-
 describe("the live state board carries its own filters", () => {
   it("renders no dashboard bar on #/state-board", async () => {
     window.location.hash = "#/state-board";

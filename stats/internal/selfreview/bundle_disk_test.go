@@ -9,18 +9,15 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// changeWorktree is a /flow change's worktree in miniature: a main checkout
-// with an origin/main base, and a linked worktree on spectre/<name>, its
-// change directory gitignored.
-func changeWorktree(t *testing.T, name string) (main, wt string) {
+// changeWorktree is a /flow change's worktree in miniature: a directory
+// holding the change's directory, with git answers canned by the caller.
+func changeWorktree(t *testing.T) string {
 	t.Helper()
-	main = gitRepo(t)
-	commitAll(t, main, ".gitignore", "spectre/changes/\n", "chore: ignore the change directory")
-	runGit(t, main, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	wt = filepath.Join(t.TempDir(), "wt")
-	runGit(t, main, "worktree", "add", "-q", "-b", "spectre/"+name, wt)
-	return main, wt
+	wt := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return wt
 }
 
 // TestBundleReadsChangeFilesFromTheWorktree pins the disk read: every file
@@ -28,32 +25,20 @@ func changeWorktree(t *testing.T, name string) (main, wt string) {
 // repository-relative label.
 func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 	t.Parallel()
-	_, wt := changeWorktree(t, "demo")
+	wt := changeWorktree(t)
 	files := map[string]string{
 		"tasks.md":               "# demo tasks\n",
 		"narrative.md":           "# demo narrative\n",
 		"visual-verification.md": "# demo visual\n",
 		"live-verification.md":   "# demo live\n",
 	}
-	files["design.md"] = "# demo design\n"
-	for file, body := range files {
-		p := filepath.Join(wt, "spectre/changes/demo", file)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if out, err := (ExecRunner{}).Output(wt, "status", "--porcelain"); err != nil || len(out) != 0 {
-		t.Fatalf("the change directory must be ignored, status = %q, %v", out, err)
-	}
+	writeChangeDir(t, wt, "demo", map[string]string{"design.md": "# demo design\n"})
+	writeChangeDir(t, wt, "demo", files)
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, gitAt(wt, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
-	delete(files, "design.md")
 	if strings.Contains(bundle, "design.md") || strings.Contains(bundle, "# demo design") {
 		t.Errorf("bundle serves or names design.md, which is not a bundle source:\n%s", bundle)
 	}
@@ -72,25 +57,24 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 // every commit of the change branch in.
 func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 	t.Parallel()
-	main, wt := changeWorktree(t, "demo")
-	baseSHA := strings.TrimSpace(string(must(ExecRunner{}.Output(main, "rev-parse", "HEAD"))))
-	first := commitAll(t, wt, "a.go", "package a\n", "feat(demo): first")
-	second := commitAll(t, wt, "b.go", "package a\n", "fix(demo): second")
-	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
+	wt := changeWorktree(t)
+	g := gitAt(wt, map[string]string{
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+		"merge-base HEAD origin/main":                           "base1\n",
+		"log --first-parent --stat base1..HEAD":                 "commit second\n\n    fix(demo): second\n\ncommit first\n\n    feat(demo): first\n",
+	})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 	gitLog := bundle[strings.Index(bundle, "## git log --stat"):]
-	for _, sha := range []string{first, second} {
+	for _, sha := range []string{"first", "second"} {
 		if !strings.Contains(gitLog, "commit "+sha) {
 			t.Errorf("git log missing the change's commit %s:\n%s", sha, gitLog)
 		}
 	}
-	if strings.Contains(gitLog, "commit "+baseSHA) {
-		t.Errorf("git log carries the merge base %s:\n%s", baseSHA, gitLog)
+	if strings.Contains(gitLog, "commit base1") {
+		t.Errorf("git log carries the merge base:\n%s", gitLog)
 	}
 }
 
@@ -98,31 +82,26 @@ func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 // equals the base, so the recorded flowLandBase is the lower bound.
 func TestBundleFinishRangeUsesLandBaseAfterLand(t *testing.T) {
 	t.Parallel()
-	main, wt := changeWorktree(t, "demo")
-	landBase := strings.TrimSpace(string(must(ExecRunner{}.Output(wt, "merge-base", "HEAD", "origin/main"))))
-	first := commitAll(t, wt, "a.go", "package a\n", "fix(demo): first")
-	second := commitAll(t, wt, "b.go", "package a\n", "fix(demo): second")
-	runGit(t, main, "update-ref", "refs/remotes/origin/main", "spectre/demo")
-	runGit(t, wt, "config", "branch.spectre/demo.flowLandBase", landBase)
-	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	wt := changeWorktree(t)
+	g := gitAt(wt, map[string]string{
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+		"config --get branch.spectre/demo.flowLandBase":         "land0\n",
+		"log --first-parent --stat land0..HEAD":                 "commit second\n\ncommit first\n",
+	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 	gitLog := bundle[strings.Index(bundle, "## git log --stat"):]
-	for _, sha := range []string{first, second} {
+	for _, sha := range []string{"first", "second"} {
 		if !strings.Contains(gitLog, "commit "+sha) {
 			t.Errorf("git log missing the change's commit %s:\n%s", sha, gitLog)
 		}
 	}
-}
-
-func must(b []byte, err error) []byte {
-	if err != nil {
-		panic(err)
+	for _, c := range g.calls {
+		if strings.Contains(c, "merge-base") {
+			t.Errorf("a recorded flowLandBase must bound the range, yet git ran %q", c)
+		}
 	}
-	return b
 }

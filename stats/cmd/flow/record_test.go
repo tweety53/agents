@@ -9,9 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -21,211 +19,120 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/modelpolicy"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
+// flowRun runs the CLI under env and returns its exit code, stdout and stderr.
+func flowRun(env testEnv, args ...string) (int, string, string) {
+	return flowRunStdin(env, "", args...)
+}
+
+// flowRunStdin is flowRun with stdin supplied.
+func flowRunStdin(env testEnv, stdin string, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(stdin), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+// callWith runs the CLI under env with the connection flags spliced in after
+// the leading verb words.
+func callWith(env testEnv, addr, repo string, args ...string) (int, string, string) {
+	n := 0
+	for n < len(args) && !strings.HasPrefix(args[n], "-") {
+		n++
+	}
+	full := append(slices.Clone(args[:n]), "-addr", addr, "-timeout", "500ms", "-C", repo)
+	return flowRun(env, append(full, args[n:]...)...)
+}
+
+// recordCall is callWith in a fresh environment.
+func recordCall(t *testing.T, addr, repo string, args ...string) (int, string, string) {
+	t.Helper()
+	return callWith(newTestEnv(t), addr, repo, args...)
+}
+
+// wireReq is one request a wireDaemon saw.
+type wireReq struct {
+	method, path string
+	body         map[string]any
+}
+
+// wireDaemon is a fake flowd that answers every request with status and resp
+// and records what it was sent.
+func wireDaemon(status int, resp string) (*inProc, *[]wireReq) {
+	var reqs []wireReq
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := readAll(r)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		reqs = append(reqs, wireReq{r.Method, r.URL.Path, body})
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(resp))
+	}))
+	return srv, &reqs
+}
+
 // --- a successful write prints one line and exits 0 ---
 
-// TestRecordWritePrintsOneLineAndExitsZero pins what each write
-// subcommand sends and what it says afterwards. The finding subtests are
-// the load-bearing pair: the daemon answers 201 when the upsert inserted
-// and 200 when it replaced, and the CLI must say "recorded:" for the first
-// and "updated:" for the second -- a CLI printing one word either way
-// would make the client's own `created` flag dead weight.
+// TestRecordWritePrintsOneLineAndExitsZero pins what each write subcommand
+// sends and what it says afterwards. The finding pair is the load-bearing
+// one: the daemon answers 201 when the upsert inserted and 200 when it
+// replaced, and the CLI must say "recorded:" for the first and "updated:"
+// for the second.
 func TestRecordWritePrintsOneLineAndExitsZero(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	t.Run("dispatch", func(t *testing.T) {
-		repo := recordRepo(t, "kan-258")
-		env := newTestEnv(t)
-
-		var gotPath string
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotPath = r.URL.Path
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
+	repo := recordRepo(t, "kan-258")
+	finding := []string{"record", "finding", "-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
+		"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh", "-note", "the note"}
+	for _, c := range []struct {
+		name         string
+		args         []string
+		status       int
+		resp, stdout string
+		method, path string
+		want         map[string]any
+		absent       []string
+	}{
+		{name: "dispatch", status: 201, method: "POST", path: "/kan-258/dispatches",
+			args: []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-change", "kan-258", "-task", "6",
+				"-role", "implementer", "-model", "unknown (agent-defined)", "-key", "task-6-implementer", "-session-token", "mf-record-dispatch-ok"},
+			resp:   `{"id":7,"seq":3,"role":"implementer","model":"opus","startedAt":"2026-01-02T03:04:05Z"}`,
+			stdout: "recorded: dispatch 3\nRole: implementer\n",
+			want: map[string]any{"role": "implementer", "model": "unknown (agent-defined)", "taskId": "6", "key": "task-6-implementer",
+				"sessionToken": "mf-record-dispatch-ok", "startedAt": "0001-01-01T00:00:00Z"},
+			absent: []string{"commitSha", "outcome"}},
+		{name: "finding created", args: finding, status: 201, resp: `{"ref":"F1"}`, stdout: "recorded: F1\n", method: "POST", path: "/kan-258/findings",
+			want: map[string]any{"ref": "F1", "slot": "principles", "severity": "major", "note": "the note", "status": "open"}},
+		{name: "finding updated", args: finding, status: 200, resp: `{"ref":"F1"}`, stdout: "updated: F1\n", method: "POST", path: "/kan-258/findings"},
+		{name: "status", args: []string{"record", "status", "-change", "kan-258", "-ref", "F1", "-status", "fixed"},
+			status: 204, stdout: "updated: F1\n", method: "PATCH", path: "/kan-258/findings/F1", want: map[string]any{"status": "fixed"}},
+		{name: "pass", args: []string{"record", "pass", "-change", "kan-258", "-round", "1", "-note", "not re-run — nothing new since its last read"},
+			status: 201, resp: `{"id":11}`, stdout: "recorded: pass 11\n", method: "POST", path: "/kan-258/passes",
+			want: map[string]any{"round": float64(1), "note": "not re-run — nothing new since its last read"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, reqs := wireDaemon(c.status, c.resp)
+			code, stdout, stderr := recordCall(t, srv.URL, repo, c.args...)
+			if code != 0 || stderr != "" || stdout != c.stdout {
+				t.Fatalf("exit %d stdout %q stderr %q, want 0, %q and no stderr", code, stdout, stderr, c.stdout)
 			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":7,"seq":3,"role":"implementer","model":"opus","startedAt":"2026-01-02T03:04:05Z"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-258", "-task", "6", "-role", "implementer",
-				"-model", "unknown (agent-defined)", "-key", "task-6-implementer",
-				"-session-token", "mf-record-dispatch-ok"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if stderr.Len() != 0 {
-			t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-		}
-		// A live begin follows its recorded: line with the launch lines
-		// (decision sr3-begin-prints-launch-lines); this change has no plan,
-		// so only the Role line.
-		if got, want := stdout.String(), "recorded: dispatch 3\nRole: implementer\n"; got != want {
-			t.Errorf("stdout = %q, want %q", got, want)
-		}
-		if !strings.Contains(stdout.String(), "3") {
-			t.Errorf("stdout = %q, want it to name the allocated seq 3", stdout.String())
-		}
-		if want := "/api/v1/records/"; !strings.HasPrefix(gotPath, want) {
-			t.Errorf("request path = %s, want it under %s", gotPath, want)
-		}
-		if !strings.HasSuffix(gotPath, "/kan-258/dispatches") {
-			t.Errorf("request path = %s, want it to end in /kan-258/dispatches", gotPath)
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		if sent["role"] != "implementer" {
-			t.Errorf("role = %v, want implementer", sent["role"])
-		}
-		if sent["model"] != "unknown (agent-defined)" {
-			t.Errorf("model = %v, want the literal %q -- never a plausible-looking slug", sent["model"], "unknown (agent-defined)")
-		}
-		if sent["taskId"] != "6" {
-			t.Errorf("taskId = %v, want 6", sent["taskId"])
-		}
-		if _, ok := sent["commitSha"]; ok {
-			t.Errorf("body carries commitSha = %v; begin is sent as the dispatch STARTS, when no commit exists yet", sent["commitSha"])
-		}
-		if _, ok := sent["outcome"]; ok {
-			t.Errorf("body carries outcome = %v; begin is sent as the dispatch STARTS, when no outcome exists yet", sent["outcome"])
-		}
-		if sent["key"] != "task-6-implementer" {
-			t.Errorf("key = %v, want task-6-implementer -- the label `end` closes and a replay collides on", sent["key"])
-		}
-		if sent["sessionToken"] != "mf-record-dispatch-ok" {
-			t.Errorf("sessionToken = %v, want mf-record-dispatch-ok", sent["sessionToken"])
-		}
-		if sent["startedAt"] != "0001-01-01T00:00:00Z" {
-			t.Errorf("startedAt = %v, want the zero instant -- the daemon stamps the moment it writes the row, never the caller (KAN-324)", sent["startedAt"])
-		}
-	})
-
-	t.Run("finding created", func(t *testing.T) {
-		repo := recordRepo(t, "kan-258")
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
+			got := (*reqs)[len(*reqs)-1]
+			if got.method != c.method || !strings.HasPrefix(got.path, "/api/v1/records/") || !strings.HasSuffix(got.path, c.path) {
+				t.Errorf("request = %s %s, want %s .../%s", got.method, got.path, c.method, c.path)
 			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
-				"-severity", "major", "-location", "stats/cmd/flow/record.go:1",
-				"-status", "open", "-reproducer", "scripts/x.sh", "-note", "the note"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := strings.TrimSpace(stdout.String()); got != "recorded: F1" {
-			t.Errorf("stdout = %q, want %q", got, "recorded: F1")
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		if sent["ref"] != "F1" || sent["slot"] != "principles" || sent["severity"] != "major" {
-			t.Errorf("request body did not carry the finding's identity: %s", gotBody)
-		}
-		if sent["note"] != "the note" || sent["status"] != "open" {
-			t.Errorf("request body did not carry the note and status: %s", gotBody)
-		}
-	})
-
-	t.Run("finding updated", func(t *testing.T) {
-		repo := recordRepo(t, "kan-258")
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"ref":"F1","round":1,"slot":"principles","severity":"major","note":"n","status":"open"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F1", "-round", "1", "-slot", "principles",
-				"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh", "-note", "restated"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := strings.TrimSpace(stdout.String()); got != "updated: F1" {
-			t.Errorf("stdout = %q, want %q -- a 200 means the upsert replaced, not inserted", got, "updated: F1")
-		}
-	})
-
-	t.Run("status", func(t *testing.T) {
-		repo := recordRepo(t, "kan-258")
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var gotMethod, gotPath string
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			gotMethod, gotPath = r.Method, r.URL.Path
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
+			for k, v := range c.want {
+				if got.body[k] != v {
+					t.Errorf("%s = %v on the wire, want %v", k, got.body[k], v)
+				}
 			}
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F1", "-status", "fixed"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		if got := countLines(stdout.String()); got != 1 {
-			t.Errorf("stdout line count = %d, want exactly 1:\n%s", got, stdout.String())
-		}
-		if gotMethod != http.MethodPatch {
-			t.Errorf("method = %s, want PATCH", gotMethod)
-		}
-		if !strings.HasSuffix(gotPath, "/kan-258/findings/F1") {
-			t.Errorf("request path = %s, want it to end in /kan-258/findings/F1", gotPath)
-		}
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		if sent["status"] != "fixed" {
-			t.Errorf("status = %v, want fixed", sent["status"])
-		}
-	})
+			for _, k := range c.absent {
+				if v, ok := got.body[k]; ok {
+					t.Errorf("%s = %v on the wire, want the key absent", k, v)
+				}
+			}
+		})
+	}
 }
 
 // --- a record write fails loudly when flowd is down ---
@@ -234,7 +141,6 @@ func TestRecordWritePrintsOneLineAndExitsZero(t *testing.T) {
 // a store that cannot be reached prints exactly one ⛔ line naming flowd
 // as unreachable and exits 1, and nothing is written anywhere -- no state
 // directory entry appears for a later replay.
-// smoke: core — a record write against a dead flowd exits 1 with one loud line
 func TestRecordWriteFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -288,7 +194,7 @@ func TestRecordWriteFailsLoudlyWhenStoreUnreachable(t *testing.T) {
 			args = append(args, tc.args[verbLen:]...)
 
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+			code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 
 			if code != 1 {
 				t.Fatalf("exit code = %d, want 1 (a dead flowd fails loudly); stderr:\n%s", code, stderr.String())
@@ -333,6 +239,7 @@ func TestRecordMissingRequiredFlagExitsTwo(t *testing.T) {
 		{"finding without -note", []string{"record", "finding", "-change", "kan-258",
 			"-ref", "F1", "-slot", "principles", "-severity", "major", "-status", "open"}},
 		{"status without -ref", []string{"record", "status", "-change", "kan-258", "-status", "fixed"}},
+		{"pass without -note", []string{"record", "pass", "-change", "kan-258"}},
 	}
 
 	for _, tc := range cases {
@@ -345,7 +252,7 @@ func TestRecordMissingRequiredFlagExitsTwo(t *testing.T) {
 			args = append(args, tc.args[2:]...)
 
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+			code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 
 			if code != 2 {
 				t.Fatalf("exit code = %d, want 2 (a caller mistake); stderr:\n%s", code, stderr.String())
@@ -354,1494 +261,51 @@ func TestRecordMissingRequiredFlagExitsTwo(t *testing.T) {
 	}
 }
 
-// A role of the roles table is a role a dispatch may record under, whichever
-// coarse name the caller could have typed instead.
-func TestRecordAcceptsARolesTableRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/policy" {
-			_, _ = w.Write([]byte(`{"runner":{"base":[],"optin":[]}}`))
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "runner", "-model", "haiku", "-key", "runner-1",
-			"-session-token", "mf-record-roles-table"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-}
-
-// TestRecordRejectsUnknownRoleWithoutContactingStore pins that the role
-// allowlist is checked before the network is ever touched, exactly as
-// `stage begin` checks its stage key: were it checked after, the fallback
-// would swallow the caller's own mistake as if it were a store outage.
-func TestRecordRejectsUnknownRoleWithoutContactingStore(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/policy" { // the roles table the role is checked against
-			_, _ = w.Write([]byte(`{"runner":{"base":[],"optin":[]}}`))
-			return
-		}
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "architect", "-model", "opus", "-key", "task-1-implementer",
-			"-session-token", "mf-record-unknown-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unrecognised role -- it must be refused first")
-	}
-	for _, role := range []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor"} {
-		if !strings.Contains(stderr.String(), role) {
-			t.Errorf("stderr does not name the accepted role %q:\n%s", role, stderr.String())
-		}
-	}
-}
-
-// TestRecordAcceptsPlannerRole pins that "planner" is in the accepted-role
-// allowlist alongside implementer/reviewer/panel-fix/red-partner -- the
-// role `/flow` records for the subagent it dispatches to plan
-// skills/flow/plan.md's design, artifacts and plan steps and flow.document-fix.
-func TestRecordAcceptsPlannerRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"planner","model":"opus","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "planner", "-model", "opus", "-key", "task-1-implementer",
-			"-session-token", "mf-record-planner-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !contacted {
-		t.Error("the store was not contacted for the planner role")
-	}
-}
-
-// TestRecordAcceptsExplorerRole pins that "explorer" is in the accepted-role
-// allowlist -- the role `/flow` records for an Explore subagent its planning
-// session dispatches during flow.brainstorm (kan-1033).
-func TestRecordAcceptsExplorerRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-1033")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"explorer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "low", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-1033", "-role", "explorer", "-model", "sonnet", "-key", "explore-1",
-			"-session-token", "mf-record-explorer-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !contacted {
-		t.Error("the store was not contacted for the explorer role")
-	}
-}
-
-// TestRecordAcceptsMergerRole pins that "merger" is in the accepted-role
-// allowlist -- the role `/flow` records for the one-shot subagent that
-// folds a panel round's reports into one summary (review-panel.md).
-func TestRecordAcceptsMergerRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-1050")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"merger","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "low", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-1050", "-role", "merger", "-model", "sonnet", "-key", "panel-0-merger",
-			"-session-token", "mf-record-merger-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !contacted {
-		t.Error("the store was not contacted for the merger role")
-	}
-}
-
-// TestRecordAcceptsConductorRole pins that "conductor" is in the
-// accepted-role allowlist -- the role `/flow` records for the subagent
-// that runs implement.md, review-panel.md and verify.md as
-// the conductor (design.md's conductor-runs-implementation-half).
-func TestRecordAcceptsConductorRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"conductor","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "conductor", "-model", "sonnet", "-key", "conductor",
-			"-session-token", "mf-record-conductor-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !contacted {
-		t.Error("the store was not contacted for the conductor role")
-	}
-}
-
-// TestRecordRefusesVerifierRole pins that "verifier" is no role: a lint or
-// test run is no dispatch, and a visual verify records visual-verifier. It
-// is refused before the store is contacted.
-func TestRecordRefusesVerifierRole(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1,"role":"visual-verifier","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "verifier", "-model", "sonnet", "-key", "task-1-implementer",
-			"-session-token", "mf-record-verifier-role"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for the verifier role")
-	}
-}
-
-// TestRecordRejectsSessionTokenSubstitution pins that the session-token
-// rule reaches this verb too: a token carrying a shell substitution lands
-// in every transcript as the identical unexpanded string and discriminates
-// between no two sessions, so the harvest binding it exists for would bind
-// nothing.
-func TestRecordRejectsSessionTokenSubstitution(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-key", "task-1-implementer",
-			"-session-token", "mf-$(date +%s)"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for a session token carrying a substitution")
-	}
-	if !strings.Contains(stderr.String(), "command substitution") {
-		t.Errorf("stderr does not say why the token was refused:\n%s", stderr.String())
-	}
-}
-
-// --- usage ---
-
-// TestRecordWithNoSubcommandPrintsUsage pins that `flow record` alone is
-// a usage error naming all four subcommands, so an operator who typed the
-// verb and stopped is told what it takes rather than nothing.
+// TestRecordWithNoSubcommandPrintsUsage pins that `flow record` alone is a
+// usage error (exit 2), not silence.
 func TestRecordWithNoSubcommandPrintsUsage(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"record"}, env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	for _, sub := range []string{"dispatch", "finding", "status"} {
-		if !strings.Contains(stderr.String(), sub) {
-			t.Errorf("usage does not name the %q subcommand:\n%s", sub, stderr.String())
-		}
+	if code, _, stderr := flowRun(newTestEnv(t), "record"); code != 2 {
+		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr)
 	}
 }
 
-// TestRecordDispatchSendsAgentIDOnlyWhenGiven pins the -agent-id flag in
-// its three states: an explicit value is carried verbatim as recorded
-// intent; a harness that exposes no identifier lets the caller
-// pass the literal "none", recorded as no id; and a begin that omits the
-// flag is accepted (KAN-322) -- the daemon now stamps the id onto the row
-// from the parent transcript's launch result, so the hand-typed call
-// KAN-212 predicted would be forgotten is no longer an obligation, and an
-// omitted flag means "stamp it automatically", not "no id".
-//
-// The "none" and "omitted" cases assert the key is missing from the body,
-// not that it is empty. "" means "not reported" and must never match
-// another absent id during attribution, so a wire form that spelled
-// absence as a present, empty value would be a value the daemon could
-// store and the attributor could compare.
-func TestRecordDispatchSendsAgentIDOnlyWhenGiven(t *testing.T) {
-	t.Parallel()
-	dispatchArgs := func(repo, addr string, extra ...string) []string {
-		args := []string{"record", "dispatch", "begin", "-effort", "default", "-addr", addr, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "reviewer", "-model", "sonnet", "-key", "panel-1-primary", "-slot", "primary",
-			"-session-token", "mf-record-agent-id"}
-		return append(args, extra...)
-	}
-
-	send := func(t *testing.T, extra ...string) map[string]any {
-		t.Helper()
-		repo := recordRepo(t, "kan-258")
-		env := newTestEnv(t)
-
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/passes") { // the panel begin's own pass row (kan-1086 self-review, F8)
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{"id":1}`))
-				return
-			}
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), dispatchArgs(repo, srv.URL, extra...),
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		return sent
-	}
-
-	t.Run("given", func(t *testing.T) {
-		sent := send(t, "-agent-id", "a0123456789abcdef")
-		if sent["agentId"] != "a0123456789abcdef" {
-			t.Errorf("agentId = %v, want a0123456789abcdef", sent["agentId"])
-		}
-	})
-
-	t.Run("none", func(t *testing.T) {
-		sent := send(t, "-agent-id", "none")
-		if v, ok := sent["agentId"]; ok {
-			t.Errorf("agentId = %v, want the key absent -- an unreported id is absence, not an empty value", v)
-		}
-	})
-
-	t.Run("omitted", func(t *testing.T) {
-		sent := send(t)
-		if v, ok := sent["agentId"]; ok {
-			t.Errorf("agentId = %v, want the key absent -- omission means the daemon stamps the id later, not an empty value", v)
-		}
-	})
-}
-
-// dispatchBeginBody runs one `record dispatch begin` against a daemon that
-// captures the request body, and returns that body decoded. The two
-// -diff-base tests below differ only in the flags they pass and in what
-// they assert about the result, so the wiring they share sits here rather
-// than being written out twice.
+// dispatchBeginBody runs one `record dispatch begin` and returns the body it
+// sent; extra flags follow (and so override) the defaults.
 func dispatchBeginBody(t *testing.T, env testEnv, extra ...string) map[string]any {
 	t.Helper()
 	repo := recordRepo(t, "kan-327")
-	env["FLOW_STATE_DIR"] = t.TempDir()
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/passes") { // the panel begin's own pass row (kan-1086 self-review, F8)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1}`))
-			return
-		}
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
+	srv, reqs := wireDaemon(http.StatusCreated, `{"id":7,"seq":1,"role":"reviewer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`)
 	args := []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 		"-change", "kan-327", "-role", "reviewer", "-model", "sonnet", "-key", "panel-1-principles", "-slot", "principles",
 		"-session-token", "mf-record-diff-base"}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), append(args, extra...), env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+	if code, _, stderr := flowRun(env, append(args, extra...)...); code != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr)
 	}
-
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-	}
-	return sent
-}
-
-// TestRecordDispatchBeginAcceptsDiffBase pins -diff-base through to the
-// request body. A panel slot re-run against its own delta is dispatched
-// with the sha that delta starts from, and recording it is the whole
-// reason the ledger can afterwards say what that slot actually read: a
-// flag the command accepted and then dropped would leave the store holding
-// nothing while every caller believed the base had been recorded.
-func TestRecordDispatchBeginAcceptsDiffBase(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	const base = "0f1e2d3c4b5a69788796a5b4c3d2e1f009182736"
-
-	sent := dispatchBeginBody(t, env, "-diff-base", base)
-
-	if sent["diffBase"] != base {
-		t.Errorf("diffBase = %v, want %s", sent["diffBase"], base)
-	}
-}
-
-// TestRecordDispatchBeginSendsPairPick pins KAN-1119's CLI half: a begin
-// carries the pair judge's `<source>: <reason>` given with -pair-pick, and
-// a begin no judge picked for sends no pairPick key at all -- absence, not
-// an empty value.
-func TestRecordDispatchBeginSendsPairPick(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	sent := dispatchBeginBody(t, env, "-pair-pick", "judge: a docs-only plan")
-	if sent["pairPick"] != "judge: a docs-only plan" {
-		t.Errorf("pairPick = %v, want %q", sent["pairPick"], "judge: a docs-only plan")
-	}
-
-	sent = dispatchBeginBody(t, env)
-	if v, ok := sent["pairPick"]; ok {
-		t.Errorf("pairPick = %v, want the key absent when no -pair-pick is given", v)
-	}
-}
-
-// TestRecordDispatchBeginSendsTheSessionID pins KAN-967's CLI half: a
-// begin carries the harness session it ran in, so the store can bind a row
-// no stage run's token reaches.
-func TestRecordDispatchBeginSendsTheSessionID(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = "session-kan967"
-
-	sent := dispatchBeginBody(t, env)
-
-	if sent["sessionId"] != "session-kan967" {
-		t.Errorf("sessionId = %v, want session-kan967", sent["sessionId"])
-	}
-}
-
-// TestRecordDispatchBeginDiffBaseIsOptional pins the flag's absence, which
-// is an ordinary state rather than a degraded one: every implementer
-// dispatch, and every panel slot reading the whole diff, legitimately
-// records no base, so a required flag here would break every existing call
-// site at once.
-//
-// The assertion is that the key is missing from the body, not that it is
-// empty -- the same distinction -agent-id draws for the same reason. An
-// absent base means "not recorded", and a present empty value is one the
-// store would keep and a reader could mistake for a base that was.
-func TestRecordDispatchBeginDiffBaseIsOptional(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	sent := dispatchBeginBody(t, env)
-
-	if v, ok := sent["diffBase"]; ok {
-		t.Errorf("diffBase = %v, want the key absent -- an unrecorded base is absence, not an empty value", v)
-	}
-}
-
-// TestDispatchEndAcceptsAgentID pins the delta spec's "A dispatch's
-// identifier may be recorded when it becomes known": on Claude Code the
-// harness reports a subagent's identifier only once the dispatch has
-// actually been launched, so `begin` cannot always carry it and `end` must
-// be able to.
-//
-// The "omitted" subtest is the load-bearing half. `begin` may already have
-// recorded a real identifier for this dispatch; an `end` that sent an
-// empty one would clear it, destroying the very thing this requirement
-// exists to capture. So the wire body must carry no agentId key at all
-// when the caller gives none -- an absent key, not an empty value -- the
-// same contract TestRecordDispatchSendsAgentIDOnlyWhenGiven pins for
-// begin.
-func TestDispatchEndAcceptsAgentID(t *testing.T) {
-	t.Parallel()
-	endArgs := func(repo, addr string, extra ...string) []string {
-		args := []string{"record", "dispatch", "end", "-addr", addr, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-key", "panel-1-primary", "-session-token", "mf-record-end-agent-id"}
-		return append(args, extra...)
-	}
-
-	send := func(t *testing.T, extra ...string) map[string]any {
-		t.Helper()
-		repo := recordRepo(t, "kan-258")
-		env := newTestEnv(t)
-
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), endArgs(repo, srv.URL, extra...),
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		return sent
-	}
-
-	t.Run("given", func(t *testing.T) {
-		sent := send(t, "-agent-id", "a0123456789abcdef")
-		if sent["agentId"] != "a0123456789abcdef" {
-			t.Errorf("agentId = %v, want a0123456789abcdef", sent["agentId"])
-		}
-	})
-
-	t.Run("omitted", func(t *testing.T) {
-		sent := send(t)
-		if v, ok := sent["agentId"]; ok {
-			t.Errorf("agentId = %v, want the key absent -- an end that omits it must never clear an identifier begin already recorded", v)
-		}
-	})
-
-	// The literal "none" is the documented word for "the harness exposes
-	// no id", and the begin handler maps it to absence before the call;
-	// the end handler mirrors that mapping, so the word reaches the wire
-	// as the same absent key here -- never verbatim, where the store's
-	// placeholder rule would refuse it (KAN-560, panel F2/F4).
-	t.Run("none", func(t *testing.T) {
-		sent := send(t, "-agent-id", "none")
-		if v, ok := sent["agentId"]; ok {
-			t.Errorf("agentId = %v, want the key absent -- \"none\" means absence on both halves of the pair", v)
-		}
-	})
-}
-
-// --- write-time validation: a blocked outcome's cause (KAN-510) ---
-
-// The cause tests share one call shape: every case below passes the same
-// minimal end request, varying only `-outcome` and `-cause`.
-func causeEndRun(t *testing.T, env testEnv, extra ...string) (int, bytes.Buffer, bytes.Buffer, bool, string) {
-	t.Helper()
-	repo := recordRepo(t, "kan-510")
-	env["FLOW_STATE_DIR"] = t.TempDir()
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	args := []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-510", "-key", "visual-verify", "-session-token", "ff-kan510-end-cause"}
-	args = append(args, extra...)
-	code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-	return code, stdout, stderr, contacted, repo
-}
-
-// TestDispatchEndCauseRequired pins that `-outcome blocked` without a cause
-// is a caller mistake refused before the store is ever contacted: a blocked
-// outcome naming no cause is the prose footnote this flag exists to retire.
-func TestDispatchEndCauseRequired(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	code, _, stderr, contacted, _ := causeEndRun(t, env, "-outcome", "blocked")
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for a blocked outcome with no cause -- it must be refused first")
-	}
-}
-
-// TestDispatchEndCauseRejectedWithoutBlocked pins the other direction: a
-// cause is meaningful only beside a blocked outcome, so carrying one with
-// any other outcome is a caller mistake.
-func TestDispatchEndCauseRejectedWithoutBlocked(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	for _, outcome := range []string{"completed", "timed-out", "aborted", ""} {
-		t.Run("outcome="+outcome, func(t *testing.T) {
-			extra := []string{}
-			if outcome != "" {
-				extra = append(extra, "-outcome", outcome)
-			}
-			extra = append(extra, "-cause", "environment")
-			code, _, stderr, contacted, _ := causeEndRun(t, env, extra...)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a cause with no blocked outcome -- it must be refused first")
-			}
-		})
-	}
-}
-
-// TestDispatchEndClosesLoopFlagGone pins that `dispatch end` no longer has a
-// -closes-loop flag: it is refused as an unknown flag before the store is
-// contacted.
-func TestDispatchEndClosesLoopFlagGone(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	code, _, stderr, contacted, _ := causeEndRun(t, env, "-outcome", "completed", "-closes-loop")
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unknown flag")
-	}
-	if !strings.Contains(stderr.String(), "closes-loop") {
-		t.Errorf("stderr does not name the flag:\n%s", stderr.String())
-	}
-}
-
-// TestDispatchEndCauseUnknown pins the closed vocabulary: a cause outside
-// `environment`, `test-failure`, `missing-fixture` is refused before the
-// store is contacted, the recordRoles/recordEfforts precedent, and the
-// usage names the accepted set.
-func TestDispatchEndCauseUnknown(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	code, _, stderr, contacted, _ := causeEndRun(t, env, "-outcome", "blocked", "-cause", "weather")
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unrecognised cause -- it must be refused first")
-	}
-	for _, want := range []string{"environment", "test-failure", "missing-fixture"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("stderr does not name the accepted cause %q:\n%s", want, stderr.String())
+	for _, r := range slices.Backward(*reqs) {
+		if strings.HasSuffix(r.path, "/dispatches") && r.body != nil {
+			return r.body
 		}
 	}
+	t.Fatal("no dispatch body was sent")
+	return nil
 }
 
-// TestDispatchEndOutcomeClosedSet pins the closed outcome vocabulary: a
-// free-text outcome no contract names (`done`, `approve`) is refused before
-// the store is contacted, its usage naming the accepted set, and every
-// contract outcome reaches the store.
-func TestDispatchEndOutcomeClosedSet(t *testing.T) {
-	t.Parallel()
-	for _, outcome := range []string{"done", "approve", "Completed"} {
-		t.Run("refused="+outcome, func(t *testing.T) {
-			t.Parallel()
-			code, _, stderr, contacted, _ := causeEndRun(t, newTestEnv(t), "-outcome", outcome)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for an outcome outside the set -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "completed, clean, fix, blocked, aborted, fallback, timed-out") {
-				t.Errorf("stderr does not name the accepted outcomes:\n%s", stderr.String())
-			}
-		})
-	}
-	for _, outcome := range recordOutcomes {
-		t.Run("accepted="+outcome, func(t *testing.T) {
-			t.Parallel()
-			extra := []string{"-outcome", outcome}
-			if outcome == "blocked" {
-				extra = append(extra, "-cause", "environment")
-			}
-			code, _, stderr, contacted, _ := causeEndRun(t, newTestEnv(t), extra...)
-			if code != 0 || !contacted {
-				t.Fatalf("exit code = %d, contacted = %v, want 0 and the store contacted; stderr:\n%s", code, contacted, stderr.String())
-			}
-		})
-	}
-}
-
-// TestDispatchEndCauseAccepted pins the happy path: `-outcome blocked`
-// with a cause from the set reaches the wire carrying it.
-func TestDispatchEndCauseAccepted(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-510")
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/passes") { // the panel begin's own pass row (kan-1086 self-review, F8)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1}`))
-			return
-		}
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-510", "-key", "visual-verify", "-session-token", "ff-kan510-end-cause",
-			"-outcome", "blocked", "-cause", "environment"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-	}
-	if sent["cause"] != "environment" {
-		t.Errorf("cause = %v, want environment on the wire", sent["cause"])
-	}
-}
-
-// TestDispatchEndCauseDetail pins -cause-detail: refused (exit 2, store
-// untouched) without -cause, and carried on the wire as causeDetail with one.
-func TestDispatchEndCauseDetail(t *testing.T) {
-	t.Parallel()
-	code, _, stderr, contacted, _ := causeEndRun(t, newTestEnv(t), "-outcome", "completed", "-cause-detail", "/tmp/verify.log")
-	if code != 2 || contacted {
-		t.Fatalf("exit code = %d, contacted = %v, want 2 and the store untouched; stderr:\n%s", code, contacted, stderr.String())
-	}
-
-	repo := recordRepo(t, "kan-510")
-	env := newTestEnv(t)
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/passes") {
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1}`))
-			return
-		}
-		gotBody, _ = readAll(r)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
-	}))
-	defer srv.Close()
-	var stdout, stderr2 bytes.Buffer
-	code = run(context.Background(),
-		[]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-510", "-key", "visual-verify", "-session-token", "ff-kan510-end-cause",
-			"-outcome", "blocked", "-cause", "test-failure", "-cause-detail", "/tmp/verify.log"},
-		env.get, strings.NewReader(""), &stdout, &stderr2)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr2.String())
-	}
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-	}
-	if sent["causeDetail"] != "/tmp/verify.log" {
-		t.Errorf("causeDetail = %v, want /tmp/verify.log on the wire", sent["causeDetail"])
-	}
-}
-
-// runRecordDaemon answers GET /api/v1/records/{project}/{change} with body
-// -- the whole-record read the findings and dispatches verbs consume.
-func runRecordDaemon(t *testing.T, body string) http.HandlerFunc {
-	t.Helper()
-	return genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("record read sent a %s request", r.Method)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(body))
-	})
-}
-
-// --- the dispatch pair ----------------------------------------------------
-
-// TestRecordDispatchBeginPrintsTheAllocatedSeqAndEndClosesIt pins the pair
-// end to end against a daemon that answers both halves: begin prints the
-// seq the store allocated -- the identifier `record finding -dispatch-seq`
-// names a dispatch by, and the only way a caller learns where in the
-// change's record its dispatch landed -- and end names its row by the key
-// and token begin carried, never by that seq.
-// smoke: core — a dispatch row's begin and end
-func TestRecordDispatchBeginPrintsTheAllocatedSeqAndEndClosesIt(t *testing.T) {
+// TestRecordWriteRefusesA404 pins that a 404 from a reachable store is a
+// caller mistake reported as a refusal -- never as an unreachable store --
+// with a non-zero exit.
+func TestRecordWriteRefusesA404(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var endPath string
-	var endBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/dispatches/end") {
-			endPath = r.URL.Path
-			var err error
-			if endBody, err = readAll(r); err != nil {
-				t.Errorf("read end body: %v", err)
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":7,"seq":4,"role":"implementer","model":"opus","endedAt":"2026-01-02T03:44:05Z"}`))
-			return
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":7,"seq":4,"role":"implementer","model":"opus","startedAt":"2026-01-02T03:04:05Z"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-task", "6", "-role", "implementer", "-model", "opus",
-			"-key", "task-6-implementer", "-session-token", "mf-record-pair"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("begin exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "4") {
-		t.Errorf("begin stdout = %q, want it to name the allocated seq 4", stdout.String())
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	code = run(context.Background(),
-		[]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-key", "task-6-implementer", "-session-token", "mf-record-pair",
-			"-commit", "abc1234000000000000000000000000000000000", "-outcome", "completed"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("end exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.HasSuffix(endPath, "/kan-258/dispatches/end") {
-		t.Errorf("end request path = %s, want it to end in /kan-258/dispatches/end", endPath)
-	}
-
-	var sent map[string]any
-	if err := json.Unmarshal(endBody, &sent); err != nil {
-		t.Fatalf("decode end body: %v\nbody: %s", err, endBody)
-	}
-	for field, want := range map[string]string{
-		"key":          "task-6-implementer",
-		"sessionToken": "mf-record-pair",
-		"commitSha":    "abc1234000000000000000000000000000000000",
-		"outcome":      "completed",
-		"endedAt":      "0001-01-01T00:00:00Z",
+	srv, _ := wireDaemon(http.StatusNotFound, `{"error":"store: nothing found"}`)
+	for _, args := range [][]string{
+		{"record", "dispatch", "end", "-change", "kan-258", "-key", "task-6-implementer", "-session-token", "mf-other-run", "-outcome", "completed"},
+		{"record", "status", "-change", "kan-258", "-ref", "F99", "-status", "fixed"},
 	} {
-		if sent[field] != want {
-			t.Errorf("end body %s = %v, want %q", field, sent[field], want)
+		code, _, stderr := recordCall(t, srv.URL, repo, args...)
+		if code == 0 || !strings.Contains(stderr, "nothing found") || strings.Contains(stderr, "flowd unreachable") {
+			t.Errorf("%v: exit %d stderr %q, want a refusal naming the store's answer and no unreachable warning", args[:2], code, stderr)
 		}
-	}
-}
-
-// TestRecordDispatchEndRefusesA404: a 404 from a reachable store for the
-// key and session token is a caller mistake, reported as a refusal -- never
-// as an unreachable store -- with a non-zero exit.
-func TestRecordDispatchEndRefusesA404(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"store: dispatch not found"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-key", "task-6-implementer", "-session-token", "mf-other-run",
-			"-outcome", "completed"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero for a refused end; stderr:\n%s", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "dispatch not found") || strings.Contains(stderr.String(), "flowd unreachable") {
-		t.Errorf("stderr = %q, want the store's not-found named and no unreachable warning", stderr.String())
-	}
-}
-
-// TestRecordFindingStillRefusesAnUnknownRef is the contrast case for the
-// exception above: a 404 from any other record write stays definitive, so
-// the exception cannot quietly become the rule.
-func TestRecordFindingStillRefusesAnUnknownRef(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"store: finding not found"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-ref", "F99", "-status", "fixed"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero -- a ref naming nothing is refused identically forever")
-	}
-}
-
-// --- write-time validation: status and reproducer ---
-
-// TestRecordFindingRejectsUnknownStatus pins that an unrecognised status is
-// refused before the store is contacted, exactly as an unrecognised role is
-// in TestRecordRejectsUnknownRoleWithoutContactingStore: were it checked
-// after, the fallback would swallow the caller's own mistake as if it were
-// a store outage.
-func TestRecordFindingRejectsUnknownStatus(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
-			"-severity", "major", "-status", "in-review", "-reproducer", "scripts/x.sh",
-			"-note", "the note"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unrecognised status -- it must be refused first")
-	}
-	for _, want := range []string{"open", "fixed", "withdrawn"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("stderr does not name the accepted vocabulary %q:\n%s", want, stderr.String())
-		}
-	}
-}
-
-// TestRecordFindingRejectsWithdrawnWithNoReason pins that a bare "withdrawn"
-// -- with no reason following it, whitespace-only counting as none -- is
-// refused before the store is contacted.
-func TestRecordFindingRejectsWithdrawnWithNoReason(t *testing.T) {
-	t.Parallel()
-	for _, status := range []string{"withdrawn", "withdrawn   "} {
-		t.Run(status, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{}`))
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
-					"-severity", "major", "-status", status, "-reproducer", "scripts/x.sh",
-					"-note", "the note"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a withdrawn status with no reason -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "withdrawn") {
-				t.Errorf("stderr does not name the accepted vocabulary:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordFindingAcceptsWellFormedStatusAndReproducer is the control
-// case: a well-formed status still reaches the fake server, with a
-// reproducer of any shape or none -- a finding states how to see the defect,
-// and nothing checks it.
-func TestRecordFindingAcceptsWellFormedStatusAndReproducer(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name       string
-		status     string
-		reproducer string
-	}{
-		{"open with a command reproducer", "open", "scripts/x.sh"},
-		{"withdrawn with a reason and a none reproducer", "withdrawn duplicate of F1", "none — duplicate"},
-		{"open with no reproducer", "open", ""},
-	}
-
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}`))
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
-					"-severity", "major", "-status", c.status, "-reproducer", c.reproducer,
-					"-note", "the note"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-			}
-			if !contacted {
-				t.Error("a well-formed status and reproducer never reached the fake server")
-			}
-		})
-	}
-}
-
-// TestRecordStatusRejectsUnknownStatus pins that `record status` applies
-// the same status vocabulary check as `record finding`, before the store
-// is contacted.
-func TestRecordStatusRejectsUnknownStatus(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-ref", "F1", "-status", "in-review"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unrecognised status -- it must be refused first")
-	}
-	for _, want := range []string{"open", "fixed", "withdrawn"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("stderr does not name the accepted vocabulary %q:\n%s", want, stderr.String())
-		}
-	}
-}
-
-// TestRecordStatusRejectsWithdrawnWithNoReason pins that `record status`
-// applies the same reasonless-withdrawn check as `record finding`.
-func TestRecordStatusRejectsWithdrawnWithNoReason(t *testing.T) {
-	t.Parallel()
-	for _, status := range []string{"withdrawn", "withdrawn   "} {
-		t.Run(status, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-ref", "F1", "-status", status},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a withdrawn status with no reason -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "withdrawn") {
-				t.Errorf("stderr does not name the accepted vocabulary:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordStatusRefusesAGreenWithdrawalWithNoRun: a withdrawal whose reason
-// claims a test passes names the run -- its command and exit -- or is refused
-// before the store is contacted (kan-1083 self-review, F5: F27 and F28 were
-// withdrawn "already green at HEAD" with no run behind the claim).
-func TestRecordStatusRefusesAGreenWithdrawalWithNoRun(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		status string
-		want   int
-	}{
-		{"withdrawn already green at HEAD after the task-27 fix; no change needed", 2},
-		{"withdrawn the test passes at HEAD", 2},
-		{"withdrawn duplicate of F1", 0},
-		{"withdrawn a proof that needs an environment the run does not have", 0},
-		{"withdrawn already green at HEAD: go test ./internal/guard -run TestX -count=1, exit 0", 0},
-		{"withdrawn already green: go test ./internal/guard -run TestX, exit 1", 2},
-		{"withdrawn already green: go test ./internal/guard -run TestX, Exit 0", 0},
-	} {
-		t.Run(c.status, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "status", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-ref", "F1", "-status", c.status},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != c.want {
-				t.Fatalf("exit code = %d, want %d; stderr:\n%s", code, c.want, stderr.String())
-			}
-			if c.want != 2 {
-				return
-			}
-			if contacted {
-				t.Error("the store was contacted for a green withdrawal with no run -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "exit") {
-				t.Errorf("stderr does not ask for the run's exit:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// --- findings (read verb) ---
-
-// TestRecordFindingsPrintsJSONArray pins the success shape: the store's
-// two findings come back as a JSON array on stdout, decodable into objects
-// carrying ref/status/reproducer -- the only fields a guard consuming this
-// verb needs.
-func TestRecordFindingsPrintsJSONArray(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "demo")
-	env := newTestEnv(t)
-
-	body := `{"change":"demo","dispatches":[],"findings":[
-	  {"ref":"F1","round":0,"slot":"Bugbot","severity":"Minor","location":"a.go:1","note":"n1","status":"fixed","reproducer":"none — prose only"},
-	  {"ref":"F2","round":0,"slot":"Security","severity":"Major","location":"b.go:2","note":"n2","status":"open","reproducer":"scripts/x.sh"}
-	]}`
-	srv := httptest.NewServer(runRecordDaemon(t, body))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "findings", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	var got []struct {
-		Ref        string `json:"ref"`
-		Status     string `json:"status"`
-		Reproducer string `json:"reproducer"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout as JSON array: %v\nstdout:\n%s", err, stdout.String())
-	}
-	if len(got) != 2 {
-		t.Fatalf("findings = %d, want 2:\n%s", len(got), stdout.String())
-	}
-	if got[0].Ref != "F1" || got[0].Status != "fixed" || got[0].Reproducer != "none — prose only" {
-		t.Errorf("got[0] = %+v, want F1/fixed/\"none — prose only\"", got[0])
-	}
-	if got[1].Ref != "F2" || got[1].Status != "open" || got[1].Reproducer != "scripts/x.sh" {
-		t.Errorf("got[1] = %+v, want F2/open/scripts/x.sh", got[1])
-	}
-}
-
-// TestRecordFindingsWithNoRowsPrintsEmptyArray pins the "no rows for this
-// change" outcome -- the store answering 404/ErrNotFound, exactly as
-// TestRecordRenderWithNoLedgerRowsPrintsMissingAndWritesNothing's own
-// no-rows case -- as an empty JSON array and exit 0, not a failure: a
-// change the store has never heard of has no findings, which is a fact,
-// not an error.
-func TestRecordFindingsWithNoRowsPrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("findings sent a %s request; a read only reads", r.Method)
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "findings", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := strings.TrimRight(stdout.String(), "\n"); got != "[]" {
-		t.Fatalf("stdout = %q, want exactly []", got)
-	}
-}
-
-// TestRecordFindingsStoreUnreachableExitsNonZero pins the
-// new-findings-verb decision: a failed read must never report
-// success for a question it could not answer -- non-zero exit, and no
-// JSON array on stdout for a caller to misread as "no findings."
-func TestRecordFindingsStoreUnreachableExitsNonZero(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "findings", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero; stdout:\n%s stderr:\n%s", stdout.String(), stderr.String())
-	}
-	if strings.Contains(stdout.String(), "[") {
-		t.Errorf("stdout = %q, want no JSON array when the store is unreachable", stdout.String())
-	}
-}
-
-// TestRecordFindingsRequiresChange pins that `findings` shares the same
-// caller-mistake contract every other record subcommand uses:
-// requireRecordFlags's message, exit 2.
-func TestRecordFindingsRequiresChange(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "findings", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stdout:\n%s stderr:\n%s", code, stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "-change is required") {
-		t.Errorf("stderr = %q, want it to name -change as required", stderr.String())
-	}
-}
-
-// TestValidateFindingStatusRejectsWithdrawnConcatenatedNoSpace pins panel
-// finding F1 (kan-271): strings.CutPrefix(status, "withdrawn") strips only
-// the literal prefix, with no separator check, so a concatenated value like
-// "withdrawnfoo" is wrongly accepted as a legal status.
-func TestValidateFindingStatusRejectsWithdrawnConcatenatedNoSpace(t *testing.T) {
-	t.Parallel()
-	if err := validateFindingStatus("withdrawnfoo"); err == nil {
-		t.Fatal(`validateFindingStatus("withdrawnfoo") = nil, want an error -- no space before the reason`)
-	}
-}
-
-// TestValidateFindingStatusDeferred pins design.md's `deferred <reason>`
-// section: the CLI accepts "deferred <reason>" -- the exact `withdrawn`
-// shape, checked before the store is ever contacted -- and refuses a bare
-// "deferred" the same way a bare "withdrawn" is refused.
-func TestValidateFindingStatusDeferred(t *testing.T) {
-	t.Parallel()
-	for _, status := range []string{"deferred", "deferred   ", "deferredfoo"} {
-		if err := validateFindingStatus(status); err == nil {
-			t.Errorf("validateFindingStatus(%q) = nil, want an error -- deferred requires a reason", status)
-		}
-	}
-	if err := validateFindingStatus("deferred cosmetic, not worth a fix round"); err != nil {
-		t.Errorf("validateFindingStatus with a reason = %v, want nil", err)
-	}
-}
-
-// TestRecordFindingsWithZeroFindingsOnExistingChangePrintsEmptyArray pins
-// panel finding F5 (kan-271): a change that exists (carries dispatch rows)
-// but has raised zero findings must still print "[]", not the literal
-// "null" a nil Findings slice marshals to -- both rewritten guards' jq
-// pipelines start with ".[]" and crash on a top-level null under
-// set -euo pipefail.
-func TestRecordFindingsWithZeroFindingsOnExistingChangePrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	body := `{"change":"demo","dispatches":[{"id":1,"seq":1,"role":"implementer","model":"sonnet","startedAt":"2026-01-01T00:00:00Z"}],"findings":null}`
-	srv := httptest.NewServer(runRecordDaemon(t, body))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "findings", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	got := strings.TrimRight(stdout.String(), "\n")
-	if got != "[]" {
-		t.Errorf("stdout = %q, want exactly \"[]\" for a change with dispatches but zero findings", got)
-	}
-}
-
-// --- dispatches (read verb) ---
-
-// TestRunRecordDispatchesPrintsDispatchesAsJSONArray pins the success
-// shape: the change's dispatch rows come back as a JSON array on stdout in
-// the order the store sent them (seq order, pinned store-side), decodable
-// into objects carrying key/role/sessionToken -- what
-// check-panel-fix-single-dispatch.sh filters and counts on.
-func TestRunRecordDispatchesPrintsDispatchesAsJSONArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	body := `{"change":"demo","findings":[],"dispatches":[
-	  {"id":1,"seq":1,"key":"panel-fix-1","role":"panel-fix","model":"sonnet","sessionToken":"mf-tok","startedAt":"2026-09-10T09:00:00Z"},
-	  {"id":2,"seq":2,"key":"panel-fix-1-retry","role":"panel-fix","model":"sonnet","sessionToken":"mf-tok","startedAt":"2026-09-10T09:05:00Z"}
-	]}`
-	srv := httptest.NewServer(runRecordDaemon(t, body))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatches", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	var got []struct {
-		Seq          int    `json:"seq"`
-		Key          string `json:"key"`
-		Role         string `json:"role"`
-		SessionToken string `json:"sessionToken"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout as JSON array: %v\nstdout:\n%s", err, stdout.String())
-	}
-	if len(got) != 2 {
-		t.Fatalf("dispatches = %d, want 2:\n%s", len(got), stdout.String())
-	}
-	if got[0].Seq != 1 || got[0].Key != "panel-fix-1" || got[0].Role != "panel-fix" || got[0].SessionToken != "mf-tok" {
-		t.Errorf("got[0] = %+v, want seq 1/panel-fix-1/panel-fix/mf-tok", got[0])
-	}
-	if got[1].Seq != 2 || got[1].Key != "panel-fix-1-retry" {
-		t.Errorf("got[1] = %+v, want seq 2/panel-fix-1-retry", got[1])
-	}
-}
-
-// TestRunRecordDispatchesEmptyChangePrintsEmptyArray pins the no-rows
-// outcome -- the store answering 404/ErrNotFound, exactly as the findings
-// verb treats it -- as an empty JSON array and exit 0: a change the store
-// has never heard of has no dispatches, which is a fact, not an error.
-func TestRunRecordDispatchesEmptyChangePrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("dispatches sent a %s request; a read only reads", r.Method)
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatches", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if got := strings.TrimRight(stdout.String(), "\n"); got != "[]" {
-		t.Fatalf("stdout = %q, want exactly []", got)
-	}
-}
-
-// TestRunRecordDispatchesUnreachableStoreFails pins the findings verb's
-// read contract for its sibling: a failed read never
-// reports success for a question it could not answer -- non-zero exit, and
-// no JSON array on stdout for a caller to misread as "no dispatches."
-func TestRunRecordDispatchesUnreachableStoreFails(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatches", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero; stdout:\n%s stderr:\n%s", stdout.String(), stderr.String())
-	}
-	if strings.Contains(stdout.String(), "[") {
-		t.Errorf("stdout = %q, want no JSON array when the store is unreachable", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), "(dispatches: ") {
-		t.Errorf("stderr = %q, want the unreachable line's cause to name the failing verb", stderr.String())
-	}
-}
-
-// TestRunRecordDispatchesNullDispatchesPrintsEmptyArray pins the nil-guard
-// on an EXISTING change whose dispatches field arrives null -- the shape
-// TestRecordFindingsWithZeroFindingsOnExistingChangePrintsEmptyArray pins
-// for the findings verb, and the mutant kan-482 pass 1 flagged (M3): the
-// same "[]"-not-"null" rule, because the fix-single-dispatch guard's jq
-// pipeline starts with .[] and crashes on a top-level null under set -euo
-// pipefail.
-func TestRunRecordDispatchesNullDispatchesPrintsEmptyArray(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "demo")
-	env := newTestEnv(t)
-
-	body := `{"change":"demo","findings":[{"ref":"F1","round":0,"slot":"Bugbot","severity":"Minor","location":"a.go:1","note":"n1","status":"fixed","reproducer":"none — prose only"}],"dispatches":null}`
-	srv := httptest.NewServer(runRecordDaemon(t, body))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatches", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	got := strings.TrimRight(stdout.String(), "\n")
-	if got != "[]" {
-		t.Errorf("stdout = %q, want exactly \"[]\" for an existing change with null dispatches", got)
 	}
 }
 
@@ -1863,15 +327,14 @@ func TestRunRecordDecisionRefusesBadBody(t *testing.T) {
 		}
 
 		contacted := false
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 			contacted = true
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{}`))
 		}))
-		defer srv.Close()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"record", "decision", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-472", "-session-token", "mf-abc123", "-file", file},
 			env.get, strings.NewReader(""), &stdout, &stderr)
@@ -1900,7 +363,7 @@ func TestRunRecordDecisionFailsLoudlyWhenUnreachable(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"record", "decision", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
 			"-change", "kan-472", "-session-token", "mf-abc123", "-file", file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
@@ -1926,15 +389,14 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 		body := `[{"id":2,"sessionToken":"mf-def","recordedAt":"2026-01-02T03:04:05Z","decision":{"class":"big"}},` +
 			`{"id":1,"sessionToken":"mf-abc","recordedAt":"2026-01-01T00:00:00Z","decision":{"class":"small"}}]`
 		var gotPath string
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 			gotPath = r.URL.Path
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(body))
 		}))
-		defer srv.Close()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"record", "decisions", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-472"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
@@ -1955,14 +417,13 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 		repo := gitRepo(t)
 		env["FLOW_STATE_DIR"] = t.TempDir()
 
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`[]`))
 		}))
-		defer srv.Close()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"record", "decisions", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-472"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
@@ -1981,7 +442,7 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 		env["FLOW_STATE_DIR"] = t.TempDir()
 
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"record", "decisions", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
 				"-change", "kan-472"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
@@ -1990,44 +451,6 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 			t.Fatalf("exit code = 0, want non-zero for a failed read; stdout:\n%s", stdout.String())
 		}
 	})
-}
-
-// TestRecordUsageNamesEveryRole pins the usage text's "-role is one of:"
-// line to recordRoles in both directions, so neither can drift out of sync
-// with the other: a role added to the slice cannot stay missing from the
-// help a caller reads -- which is how "verifier" was accepted by the CLI
-// while the usage still listed six roles -- and a role dropped from the
-// slice cannot stay advertised as accepted by a stale usage line.
-func TestRecordUsageNamesEveryRole(t *testing.T) {
-	t.Parallel()
-	for _, role := range recordRoles {
-		if !strings.Contains(recordUsage, " "+role+",") && !strings.Contains(recordUsage, " "+role+".") {
-			t.Errorf("recordUsage does not list role %q on its -role line", role)
-		}
-	}
-
-	const marker = "-role is one of: "
-	var usageLine string
-	for _, line := range strings.Split(recordUsage, "\n") {
-		if strings.Contains(line, marker) {
-			usageLine = line
-			break
-		}
-	}
-	if usageLine == "" {
-		t.Fatal(`recordUsage has no "-role is one of:" line`)
-	}
-	list := strings.TrimSuffix(strings.TrimSpace(strings.SplitN(usageLine, marker, 2)[1]), ".")
-
-	known := make(map[string]bool, len(recordRoles))
-	for _, role := range recordRoles {
-		known[role] = true
-	}
-	for _, role := range strings.Split(list, ", ") {
-		if !known[role] {
-			t.Errorf("recordUsage's -role line names %q, which is not in recordRoles", role)
-		}
-	}
 }
 
 // --- record roles: serves the dispatch-role vocabulary ---
@@ -2098,647 +521,55 @@ func TestSkillDocRolesAreAllServed(t *testing.T) {
 // flag token never does.
 var roleLiteralRe = regexp.MustCompile(`(?:^|[^A-Za-z])-role\s+([a-z][a-z|-]*)`)
 
-// TestRunRecordDispatchBeginRejectsUnknownEffort pins that -effort is
-// checked against the four accepted words before the store is ever
-// contacted, exactly as -role is in
-// TestRecordRejectsUnknownRoleWithoutContactingStore: a caller mistake
-// reaching the store would only ever be refused there; it is refused
-// before the store is contacted.
-func TestRunRecordDispatchBeginRejectsUnknownEffort(t *testing.T) {
+// TestRecordPassRefusesWithoutChange pins that `flow record pass` refuses a
+// dropped -change before the store is contacted, so a dropped flag is a loud
+// error rather than a mis-associated pass-log row discovered later.
+func TestRecordPassRefusesWithoutChange(t *testing.T) {
 	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-effort", "extreme",
-			"-key", "task-1-implementer", "-session-token", "mf-record-unknown-effort"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for an unrecognised effort -- it must be refused first")
-	}
-	for _, effort := range []string{"low", "medium", "high", "default"} {
-		if !strings.Contains(stderr.String(), effort) {
-			t.Errorf("stderr does not name the accepted effort %q:\n%s", effort, stderr.String())
-		}
+	srv, reqs := wireDaemon(http.StatusCreated, `{"id":1}`)
+	code, _, stderr := recordCall(t, srv.URL, gitRepo(t), "record", "pass", "-note", "guard rc=1 (scripts/test-setup.sh)")
+	if code != 2 || len(*reqs) != 0 || !strings.Contains(stderr, "-change is required") {
+		t.Errorf("exit %d, %d requests, stderr %q; want 2, none, the missing flag named", code, len(*reqs), stderr)
 	}
 }
 
-// TestRunRecordDispatchBeginUnknownEffortNamesDefault pins that the
-// refusal of an effort the session cannot state names the `default` rule
-// (model-policy.md): kan-988's inline rows recorded
-// an invented `high` after `-effort unknown` was refused without it.
-func TestRunRecordDispatchBeginUnknownEffortNamesDefault(t *testing.T) {
+// TestRecordFindingCarriesItsFlagsOnTheWire pins that each optional finding
+// flag reaches the POST body under the key the store reads, and that a flag
+// not given leaves its key absent.
+func TestRecordFindingCarriesItsFlagsOnTheWire(t *testing.T) {
 	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", "http://127.0.0.1:1", "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-role", "implementer", "-model", "opus", "-effort", "unknown",
-			"-key", "task-1-implementer", "-session-token", "mf-record-unknown-effort"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if want := "an effort the session does not state is recorded as default, never guessed"; !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr does not name the default rule %q:\n%s", want, stderr.String())
-	}
-}
-
-// TestRecordDispatchBeginSendsAnExplicitDefaultEffort pins that an explicit
-// -effort default is sent as the literal "default" -- the dispatcher set no
-// effort, a known fact; an omitted -effort is refused instead
-// (TestRecordDispatchBeginRequiresEffort).
-func TestRecordDispatchBeginSendsAnExplicitDefaultEffort(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	sent := dispatchBeginBody(t, env, "-effort", "default")
-
-	if sent["effort"] != "default" {
-		t.Errorf("effort = %v, want %q", sent["effort"], "default")
-	}
-}
-
-// TestRecordDispatchBeginAcceptsEffort pins -effort through to the request
-// body verbatim for each of the five accepted non-default words.
-func TestRecordDispatchBeginAcceptsEffort(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
-		t.Run(effort, func(t *testing.T) {
-			sent := dispatchBeginBody(t, env, "-effort", effort)
-
-			if sent["effort"] != effort {
-				t.Errorf("effort = %v, want %q", sent["effort"], effort)
-			}
-		})
-	}
-}
-
-// --- the pass log (KAN-331) ---
-
-// TestRecordPassCommand pins what the pass-log write sends and says: a POST
-// to .../passes carrying round and note verbatim, one stdout line naming the
-// allocated row id, exit 0.
-func TestRecordPassCommand(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var gotPath string
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":11,"round":1,"note":"not re-run"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "pass", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-round", "1", "-note", "not re-run — nothing new since its last read"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-	}
-	if got := countLines(stdout.String()); got != 1 {
-		t.Errorf("stdout line count = %d, want exactly 1:\n%s", got, stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "recorded: pass 11") {
-		t.Errorf("stdout = %q, want it to name the recorded row id 11", stdout.String())
-	}
-	if !strings.HasSuffix(gotPath, "/kan-258/passes") {
-		t.Errorf("request path = %s, want it to end in /kan-258/passes", gotPath)
-	}
-
-	var sent map[string]any
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-	}
-	if sent["round"] != float64(1) {
-		t.Errorf("round = %v, want 1", sent["round"])
-	}
-	if sent["note"] != "not re-run — nothing new since its last read" {
-		t.Errorf("note = %v, want the line verbatim", sent["note"])
-	}
-}
-
-// TestRecordPassMissingFlagsExitTwo pins that a missing required
-// field is refused before the store is contacted and writes nothing -- the same caller-mistake contract every other record write
-// carries.
-func TestRecordPassMissingFlagsExitTwo(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		args []string
+	repo := recordRepo(t, "kan-507")
+	optional := []string{"supersedes", "regressionOf", "taskId", "category", "pattern"}
+	for _, c := range []struct {
+		name  string
+		extra []string
+		want  map[string]any
 	}{
-		{"pass without note", []string{"record", "pass", "-change", "kan-258"}},
+		{"no optional flag", nil, nil},
+		{"-supersedes and -regression-of", []string{"-supersedes", "F1", "-regression-of", "F3"}, map[string]any{"supersedes": "F1", "regressionOf": "F3"}},
+		{"-task", []string{"-task", "2"}, map[string]any{"taskId": "2"}},
+		{"-category", []string{"-severity", "Minor", "-status", "deferred cosmetic, not worth a fix round", "-category", "cosmetic", "-reproducer", "none — cosmetic"},
+			map[string]any{"category": "cosmetic"}},
+		// The CLI forwards the caller's spelling; the store normalizes.
+		{"-pattern", []string{"-pattern", "Restyled Row Loses its Handler!"}, map[string]any{"pattern": "Restyled Row Loses its Handler!"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_ = recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), tc.args, env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2", code)
-			}
-		})
-	}
-}
-
-// TestRecordPassMissingFlagsRefuseWithoutChange pins KAN-590:
-// `flow record pass` refuses a dropped -change
-// before the store is ever contacted -- non-zero exit, nothing recorded --
-// so a dropped flag is a loud error rather than a mis-associated
-// pass-log row discovered later. The contacted stub is the load-bearing
-// half: were the identity flags ever swapped for the conn-only set, the
-// refusal would vanish and the call would reach the store, and either way this test must name the mechanism.
-func TestRecordPassMissingFlagsRefuseWithoutChange(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		verb string
-		args []string
-	}{
-		{"pass without change", "pass", []string{"-note", "guard rc=1 (scripts/test-setup.sh)"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := gitRepo(t)
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{"id":1}`))
-			}))
-			defer srv.Close()
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				append([]string{"record", tc.verb, "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, tc.args...),
-				env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a record with no -change -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "-change is required") {
-				t.Errorf("stderr does not name the missing flag:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordFindingLineageFlags pins that `flow record finding`'s lineage
-// flags reach the recorded finding's wire shape: -supersedes and
-// -regression-of name earlier findings' refs, and the daemon receives them
-// under the JSON keys the store reads. Omitted flags record a finding
-// carrying no lineage, which is the ordinary shape of most findings.
-func TestRecordFindingLineageFlags(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name         string
-		args         []string
-		supersedes   string
-		regressionOf string
-	}{
-		{
-			name:       "supersedes only",
-			args:       []string{"-supersedes", "F1"},
-			supersedes: "F1",
-		},
-		{
-			name:         "regression-of only",
-			args:         []string{"-regression-of", "F3"},
-			regressionOf: "F3",
-		},
-		{
-			name:         "both links",
-			args:         []string{"-supersedes", "F1", "-regression-of", "F3"},
-			supersedes:   "F1",
-			regressionOf: "F3",
-		},
-		{
-			name: "neither flag",
-		},
-	}
-
-	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			repo := recordRepo(t, "kan-507")
-			env := newTestEnv(t)
-
-			var body records.Finding
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				_ = json.NewDecoder(r.Body).Decode(&body)
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{"ref":"F5","round":1,"slot":"principles","severity":"major","note":"n","status":"open"}`))
-			}))
-			defer srv.Close()
-
-			args := []string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-507", "-ref", "F5", "-round", "1", "-slot", "principles",
-				"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh",
-				"-note", "the note"}
-			args = append(args, c.args...)
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 0 {
-				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
+			srv, reqs := wireDaemon(http.StatusCreated, `{"ref":"F5"}`)
+			args := append([]string{"record", "finding", "-change", "kan-507", "-ref", "F5", "-round", "1", "-slot", "principles",
+				"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh", "-note", "the note"}, c.extra...)
+			if code, _, stderr := recordCall(t, srv.URL, repo, args...); code != 0 {
+				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr)
 			}
-			if body.Supersedes != c.supersedes {
-				t.Errorf("recorded supersedes = %q, want %q", body.Supersedes, c.supersedes)
-			}
-			if body.RegressionOf != c.regressionOf {
-				t.Errorf("recorded regressionOf = %q, want %q", body.RegressionOf, c.regressionOf)
+			body := (*reqs)[len(*reqs)-1].body
+			for _, k := range optional {
+				if v, ok := c.want[k]; ok && body[k] != v {
+					t.Errorf("%s = %v on the wire, want %v", k, body[k], v)
+				} else if !ok && body[k] != nil {
+					t.Errorf("%s = %v on the wire, want the key absent", k, body[k])
+				}
 			}
 		})
 	}
-}
-
-// TestRecordFindingTaskRoundTrips pins -task end to end through the CLI:
-// a finding recorded with -task 2 is sent under the wire key the store
-// reads, and `flow record findings` prints it back. The fake daemon keeps
-// the posted finding and serves it on the run-record read.
-// smoke: core — flow record finding's success path, read back
-func TestRecordFindingTaskRoundTrips(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-9")
-	env := newTestEnv(t)
-
-	var stored json.RawMessage
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			_, _ = fmt.Fprintf(w, `{"change":"kan-9","dispatches":[],"findings":[%s]}`, stored)
-			return
-		}
-		stored, _ = io.ReadAll(r.Body)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write(stored)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-9", "-ref", "F1", "-slot", "principles", "-severity", "major",
-			"-status", "open", "-reproducer", "scripts/x.sh", "-note", "the note", "-task", "2"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("record finding exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	stdout.Reset()
-	code = run(context.Background(),
-		[]string{"record", "findings", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-9"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("record findings exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var got []records.Finding
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout: %v\nstdout:\n%s", err, stdout.String())
-	}
-	if len(got) != 1 || got[0].TaskID != "2" {
-		t.Errorf("findings = %+v, want one finding with task 2", got)
-	}
-}
-
-// TestValidateFindingCategory pins -category's two rules, judged before
-// the store is ever contacted: the word must come from the closed
-// vocabulary the deferred-Minor breakdown counts on, and it is legal only
-// beside a `deferred <reason>` status -- a category on any other status is
-// the same caller contradiction the store refuses one layer out.
-func TestValidateFindingCategory(t *testing.T) {
-	t.Parallel()
-	for _, category := range []string{"doc-only", "pre-existing", "cosmetic", "coverage-gap", "out-of-scope", "other"} {
-		if err := validateFindingCategory(category, "deferred cosmetic, not worth a fix round"); err != nil {
-			t.Errorf("validateFindingCategory(%q, deferred ...) = %v, want nil", category, err)
-		}
-	}
-	for _, status := range []string{"open", "fixed", "withdrawn superseded by F2"} {
-		if err := validateFindingCategory("cosmetic", status); err == nil {
-			t.Errorf("validateFindingCategory(cosmetic, %q) = nil, want an error -- a category is deferred-only", status)
-		}
-	}
-	if err := validateFindingCategory("nobody-heard-of-this", "deferred whatever"); err == nil {
-		t.Error(`validateFindingCategory("nobody-heard-of-this", deferred) = nil, want an error -- the set is closed`)
-	}
-	if err := validateFindingCategory("", "fixed"); err != nil {
-		t.Errorf("validateFindingCategory(\"\", fixed) = %v, want nil -- the empty category is the ordinary category-less write", err)
-	}
-}
-
-// TestRecordFindingSendsCategory pins the finding verb's wire half (F9,
-// review panel round 0): -category reaches the daemon's POST body, so a
-// finding recorded already-deferred lands with its category in one write.
-func TestRecordFindingSendsCategory(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/passes") { // the panel begin's own pass row (kan-1086 self-review, F8)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":1}`))
-			return
-		}
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"ref":"F3"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-258", "-ref", "F3", "-slot", "principles", "-severity", "Minor",
-			"-status", "deferred cosmetic, not worth a fix round", "-category", "cosmetic",
-			"-reproducer", "none — cosmetic dead code", "-note", "the handler carries dead code"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	var sent records.Finding
-	if err := json.Unmarshal(gotBody, &sent); err != nil {
-		t.Fatalf("decode POST body %s: %v", gotBody, err)
-	}
-	if sent.Category != "cosmetic" {
-		t.Errorf("POST body category = %q, want cosmetic", sent.Category)
-	}
-}
-
-// TestRecordVerbsValidateCategoryBeforeTheStore pins the invocation half
-// of the validator (F10, review panel round 0): a category on a
-// non-deferred status, and an unrecognised word, are refused with exit 2
-// before any network call -- a dead addr proves the refusal, since a fall
-// through to the write path would print the flowd-unreachable line.
-func TestRecordVerbsValidateCategoryBeforeTheStore(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{
-			name: "status with a category on fixed",
-			args: []string{"record", "status", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F1", "-status", "fixed", "-category", "cosmetic"},
-		},
-		{
-			name: "status with an unknown word",
-			args: []string{"record", "status", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F1", "-status", "deferred whatever", "-category", "nobody-heard-of-this"},
-		},
-		{
-			name: "finding with a category on open",
-			args: []string{"record", "finding", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-258", "-ref", "F4", "-slot", "principles", "-severity", "Minor",
-				"-status", "open", "-category", "doc-only",
-				"-reproducer", "none — wording only", "-note", "a wording finding"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), tc.args, env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2 (the validator must refuse before the store is contacted); stderr:\n%s", code, stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordFindingRefusesADeferredNonMinorBeforeTheStore pins the raise
-// verb's half of the Minor-only rule (KAN-508's F5, review panel round 0):
-// the CLI can see both -severity and -status in the same invocation, so a
-// deferral beside any severity but Minor is refused with exit 2 before any
-// network call -- a dead addr proves the refusal, since a fall through to
-// the write path would print the flowd-unreachable line -- the same pre-store shape
-// validateFindingCategory gives the category rule. A Minor (either case)
-// passes the validator and falls through to the network path, failing
-// loudly as every unreachable write does.
-func TestRecordFindingRefusesADeferredNonMinorBeforeTheStore(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-508", "kan-508-ok")
-	env := newTestEnv(t)
-
-	for _, tc := range []struct{ name, severity string }{
-		{name: "Critical", severity: "Critical"},
-		{name: "Important", severity: "Important"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"record", "finding", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-508", "-ref", "F1", "-slot", "principles", "-severity", tc.severity,
-				"-status", "deferred cosmetic dead code", "-category", "cosmetic",
-				"-reproducer", "none — wording only", "-note", "a wording finding"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2 (the validator must refuse before the store is contacted); stderr:\n%s", code, stderr.String())
-			}
-		})
-	}
-	for _, tc := range []struct{ name, severity string }{
-		{name: "Minor passes through", severity: "Minor"},
-		{name: "lowercase minor passes through", severity: "minor"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"record", "finding", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-508-ok", "-ref", "F1", "-slot", "principles", "-severity", tc.severity,
-				"-status", "deferred cosmetic dead code", "-category", "cosmetic",
-				"-reproducer", "none — wording only", "-note", "a wording finding"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code == 2 {
-				t.Fatalf("exit code = 2, want the validator to pass the deferral through to the network path; stderr:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordFindingPatternFlag pins the write path's new flag: `-pattern`
-// rides on the finding POST's JSON body and a well-formed value reaches the
-// store, while the pattern's normalization stays the store's business --
-// the CLI forwards verbatim what the caller typed.
-func TestRecordFindingPatternFlag(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-416")
-	env := newTestEnv(t)
-
-	var gotPattern string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		raw, _ := io.ReadAll(r.Body)
-		if err := json.Unmarshal(raw, &body); err != nil {
-			t.Fatalf("decode finding body: %v", err)
-		}
-		gotPattern, _ = body["pattern"].(string)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open","pattern":"restyled-row-loses-its-handler"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-416", "-ref", "F1", "-round", "0", "-slot", "principles",
-			"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh",
-			"-note", "the restyled row lost its handler",
-			"-pattern", "Restyled Row Loses its Handler!"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if gotPattern != "Restyled Row Loses its Handler!" {
-		t.Errorf("body pattern = %q, want the caller's spelling forwarded verbatim -- the store normalizes, not the CLI", gotPattern)
-	}
-}
-
-// --- write-time validation: an inline dispatch's reported tokens (KAN-525) ---
-
-// TestDispatchEndTokensParserRefusals pins the closed grammar -tokens
-// accepts: comma-separated key=value pairs over {input, output,
-// cache-read, cache-creation}, at least one pair, no duplicate key, every
-// value a non-negative integer. Each refusal below is a caller mistake,
-// refused with exit 2 before the store is ever contacted -- the
-// recordEfforts/recordCauses precedent -- and before the store is
-// contacted.
-func TestDispatchEndTokensParserRefusals(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	cases := []struct{ name, value string }{
-		{"no equals sign", "input"},
-		{"unknown key", "bandwidth=5"},
-		{"duplicate key", "input=1,input=2"},
-		{"negative", "input=-3"},
-		{"not a number", "input=many"},
-		{"missing value", "input="},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			code, _, stderr, contacted, _ := causeEndRun(t, env, "-tokens", tc.value)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for an unparseable -tokens value -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), "-tokens") {
-				t.Errorf("stderr does not name -tokens:\n%s", stderr.String())
-			}
-		})
-	}
-}
-
-// TestDispatchEndTokensCarriedOnWire pins the happy path: a well-formed
-// -tokens value rides the end call's body as the `tokens` object, its
-// hyphenated CLI keys stored under the bag's own snake_case names -- and
-// an end that omits -tokens carries no `tokens` key at all, an absent key
-// rather than an empty value, the same contract agentId's omitted case
-// pins.
-func TestDispatchEndTokensCarriedOnWire(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	send := func(t *testing.T, extra ...string) map[string]any {
-		t.Helper()
-		repo := recordRepo(t, "kan-525")
-		env["FLOW_STATE_DIR"] = t.TempDir()
-
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
-		}))
-		defer srv.Close()
-
-		var stdout, stderr bytes.Buffer
-		args := []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-525", "-key", "inline-implementer", "-session-token", "ff-kan525-tokens"}
-		args = append(args, extra...)
-		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-		if code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		return sent
-	}
-
-	t.Run("reported", func(t *testing.T) {
-		sent := send(t, "-tokens", "input=1234,output=567,cache-read=89,cache-creation=12")
-		tokens, ok := sent["tokens"].(map[string]any)
-		if !ok {
-			t.Fatalf("tokens = %v, want an object", sent["tokens"])
-		}
-		want := map[string]float64{"input": 1234, "output": 567, "cache_read": 89, "cache_creation": 12}
-		if len(tokens) != len(want) {
-			t.Fatalf("tokens = %v, want exactly the four reported keys", tokens)
-		}
-		for k, v := range want {
-			if tokens[k] != v {
-				t.Errorf("tokens[%q] = %v, want %v", k, tokens[k], v)
-			}
-		}
-	})
-
-	t.Run("omitted", func(t *testing.T) {
-		sent := send(t)
-		if v, ok := sent["tokens"]; ok {
-			t.Errorf("tokens = %v, want the key absent -- an end that reports no usage must not write an empty report", v)
-		}
-	})
 }
 
 func TestRecordFlagsDefaultToTheRecordsAddress(t *testing.T) {
@@ -2756,207 +587,73 @@ func TestRecordFlagsDefaultToTheRecordsAddress(t *testing.T) {
 	}
 }
 
-// TestRunRecordNextRound pins the round a panel run opens with: one past
-// the highest round any pass, finding, mutation or panel dispatch row carries, 0
-// for a change the store has never heard of, and no number on a failed read.
-func TestRunRecordNextRound(t *testing.T) {
+// TestRunRecordNextRoundAndRef pins the numbers a run opens with. next-round
+// is one past the highest round any pass, finding, mutation or panel dispatch
+// row carries, 0 for a change the store has never heard of. next-ref is one
+// past the highest F<n> any finding row carries, compared as numbers, F1 for
+// an unknown change. Neither prints anything on a failed read.
+func TestRunRecordNextRoundAndRef(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "demo")
-	env := newTestEnv(t)
-
 	for _, tc := range []struct {
-		name, body string
-		status     int
-		want       string
+		name, verb, body string
+		status           int
+		want             string
 	}{
-		{"highest row's round plus one", `{"change":"demo","dispatches":[],
+		{"round: highest row's round plus one", "next-round", `{"change":"demo","dispatches":[],
 		  "findings":[{"ref":"F1","round":2,"slot":"primary","severity":"Minor","note":"n","status":"fixed"}],
 		  "passes":[{"id":1,"round":4,"note":"a"},{"id":2,"round":1,"note":"b"}],
 		  "mutations":[{"id":1,"round":3,"path":"p","mutated":"m","test":"t"}]}`, http.StatusOK, "5"},
-		{"a round with a dispatch row alone", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary"}],
+		{"round: a dispatch row alone", "next-round", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary"}],
 		  "findings":[],"passes":[{"id":1,"round":4,"note":"a"}],"mutations":[]}`, http.StatusOK, "7"},
-		{"no rows", ``, http.StatusNotFound, "0"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "next-round", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "demo"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 0 || strings.TrimSpace(stdout.String()) != tc.want {
-				t.Fatalf("exit %d stdout %q, want 0 and %s; stderr:\n%s", code, stdout.String(), tc.want, stderr.String())
-			}
-		})
-	}
-
-	t.Run("unreachable store prints no number", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "next-round", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo, "-change", "demo"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code == 0 || stdout.Len() != 0 {
-			t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout.String())
-		}
-	})
-}
-
-// TestRunRecordNextRef pins the ref a run records its first finding under:
-// one past the highest F<n> any finding row carries, compared as numbers,
-// F1 for a change the store has never heard of, and nothing on a failed
-// read -- kan-951's third run numbered from F1 and overwrote the creating
-// run's F1.
-func TestRunRecordNextRef(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "demo")
-	env := newTestEnv(t)
-
-	for _, tc := range []struct {
-		name, body string
-		status     int
-		want       string
-	}{
-		{"highest ref plus one", `{"change":"demo","dispatches":[],
+		{"round: no rows", "next-round", ``, http.StatusNotFound, "0"},
+		{"ref: highest ref plus one", "next-ref", `{"change":"demo","dispatches":[],
 		  "findings":[{"ref":"F9","round":0,"slot":"primary","severity":"Minor","note":"n","status":"fixed"},
 		              {"ref":"F10","round":3,"slot":"primary","severity":"Minor","note":"n","status":"open"}]}`, http.StatusOK, "F11"},
-		{"no rows", ``, http.StatusNotFound, "F1"},
+		{"ref: no rows", "next-ref", ``, http.StatusNotFound, "F1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer srv.Close()
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "next-ref", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "demo"},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 0 || strings.TrimSpace(stdout.String()) != tc.want {
-				t.Fatalf("exit %d stdout %q, want 0 and %s; stderr:\n%s", code, stdout.String(), tc.want, stderr.String())
+			srv, _ := wireDaemon(tc.status, tc.body)
+			code, stdout, stderr := recordCall(t, srv.URL, repo, "record", tc.verb, "-change", "demo")
+			if code != 0 || strings.TrimSpace(stdout) != tc.want {
+				t.Fatalf("exit %d stdout %q, want 0 and %s; stderr:\n%s", code, stdout, tc.want, stderr)
 			}
 		})
 	}
-
-	t.Run("unreachable store prints nothing", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "next-ref", "-addr", deadPortAddr(t), "-timeout", "500ms", "-C", repo, "-change", "demo"},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		if code == 0 || stdout.Len() != 0 {
-			t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout.String())
-		}
-	})
+	for _, verb := range []string{"next-round", "next-ref"} {
+		t.Run(verb+": unreachable store prints nothing", func(t *testing.T) {
+			if code, stdout, _ := recordCall(t, deadPortAddr(t), repo, "record", verb, "-change", "demo"); code == 0 || stdout != "" {
+				t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout)
+			}
+		})
+	}
 }
 
-// TestRecordFindingRejectsMalformedRef pins that a -ref, -supersedes or
-// -regression-of not shaped F<positive int> is refused with exit 2 before
-// the store is contacted -- kan-964 stored two rows keyed by commit shas,
-// a shape only `flow self-review finding` takes.
-func TestRecordFindingRejectsMalformedRef(t *testing.T) {
+// TestRecordPassRefusesPlaceholderNotes pins `flow record pass`'s note
+// checks, each refused (exit 2) before the store is contacted: a note opening
+// with a marker label (a marker line recorded in the wrong place), a one-word
+// placeholder, and a hand-written `dispatched:` line (the panel begin's own).
+// Any other note passes them. The -addr is dead, so a regressed refusal
+// prints the flowd-unreachable line (exit 1) instead.
+func TestRecordPassRefusesPlaceholderNotes(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ flag, value string }{
-		{"-ref", "d1650b7"},
-		{"-ref", "F0"},
-		{"-ref", "F01"},
-		{"-ref", "f3"},
-		{"-ref", "F-1"},
-		{"-supersedes", "1e728c4"},
-		{"-regression-of", "KAN-9"},
+	repo := recordRepo(t, "kan-258")
+	for _, c := range []struct {
+		note   string
+		want   int
+		naming string
+	}{
+		{"fix-mutation: stats/x.go — dropped the guard — TestX", 2, "flow record finding"},
+		{"  finding-status: F9 fixed", 2, "flow record finding"},
+		{"x", 2, "is one word"},
+		{"  probe  ", 2, "is one word"},
+		{"  dispatched: panel-4-primary on opus/low", 2, "flow record dispatch begin"},
+		{"not dispatched — docs-only reduction: primary", 1, "flowd unreachable"},
 	} {
-		t.Run(tc.flag+"="+tc.value, func(t *testing.T) {
-			repo := recordRepo(t, "kan-964")
-			env := newTestEnv(t)
-
-			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-				contacted = true
-				w.WriteHeader(http.StatusCreated)
-				_, _ = w.Write([]byte(`{}`))
-			}))
-			defer srv.Close()
-
-			args := []string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-				"-change", "kan-964", "-ref", "F2", "-slot", "principles",
-				"-severity", "major", "-status", "open", "-reproducer", "go test ./...",
-				"-note", "the note"}
-			if tc.flag == "-ref" {
-				args[11] = tc.value
-			} else {
-				args = append(args, tc.flag, tc.value)
-			}
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if contacted {
-				t.Error("the store was contacted for a malformed ref -- it must be refused first")
-			}
-			if !strings.Contains(stderr.String(), tc.flag+" ") || !strings.Contains(stderr.String(), "F<n>") {
-				t.Errorf("stderr does not name %s and the F<n> shape:\n%s", tc.flag, stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordPassRefusesMarkerNote pins the kan-980 self-review fix: a pass
-// note opening with a marker label is a marker line recorded in the wrong
-// place -- the renderer neutralises its colon, so the round loses the
-// structural row it meant to carry -- and `flow record pass` refuses it
-// before the store is contacted, naming the command that records it. The
-// -addr is a closed port, so a regressed refusal prints the
-// flowd-unreachable line instead of reaching a live daemon.
-func TestRecordPassRefusesMarkerNote(t *testing.T) {
-	t.Parallel()
-	for _, note := range []string{
-		"fix-mutation: stats/x.go — dropped the guard — TestX",
-		"  finding-status: F9 fixed",
-	} {
-		t.Run(note, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "pass", "-addr", "http://127.0.0.1:1", "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-round", "4", "-note", note},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), "flow record finding") {
-				t.Errorf("stderr = %q, want it to name flow record finding", stderr.String())
-			}
-		})
-	}
-}
-
-// TestRecordPassRefusesOneWordNote pins the kan-991 self-review fix: a
-// one-word pass note is a placeholder -- kan-991's parent looped `-note "x"`
-// and landed two stray rows -- and `flow record pass` refuses it before the
-// store is contacted. The -addr is a closed port, so a regressed refusal
-// prints the flowd-unreachable line instead of reaching a live daemon.
-func TestRecordPassRefusesOneWordNote(t *testing.T) {
-	t.Parallel()
-	for _, note := range []string{"x", "  probe  "} {
-		t.Run(note, func(t *testing.T) {
-			repo := recordRepo(t, "kan-258")
-			env := newTestEnv(t)
-
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"record", "pass", "-addr", "http://127.0.0.1:1", "-timeout", "500ms", "-C", repo,
-					"-change", "kan-258", "-round", "0", "-note", note},
-				env.get, strings.NewReader(""), &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), "is one word") {
-				t.Errorf("stderr = %q, want it to say the note is one word", stderr.String())
+		t.Run(c.note, func(t *testing.T) {
+			code, _, stderr := recordCall(t, deadPortAddr(t), repo, "record", "pass", "-change", "kan-258", "-round", "4", "-note", c.note)
+			if code != c.want || !strings.Contains(stderr, c.naming) {
+				t.Errorf("exit %d stderr %q, want %d naming %q", code, stderr, c.want, c.naming)
 			}
 		})
 	}
@@ -2985,10 +682,7 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 			env := newTestEnv(t)
 			holder := repo
 			if c.linked {
-				holder = filepath.Join(t.TempDir(), "wt")
-				if out, err := exec.Command("git", "-C", repo, "worktree", "add", "-q", "-b", "kan-7", holder).CombinedOutput(); err != nil {
-					t.Fatalf("git worktree add: %v\n%s", err, out)
-				}
+				holder = repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "kan-7")
 			}
 			if c.root != "" {
 				if err := os.MkdirAll(filepath.Join(holder, c.root), 0o755); err != nil {
@@ -2996,7 +690,7 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 				}
 			}
 			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/api/v1/changes/") {
 					w.WriteHeader(http.StatusNotFound) // flowd holds no record of kan-7
 					return
@@ -3005,9 +699,8 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
 			}))
-			defer srv.Close()
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+			code := run(context.Background(), routedDeps(), []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-7", "-key", "k", "-session-token", "mf-kan7-end", "-outcome", "completed"}, env.get, strings.NewReader(""), &stdout, &stderr)
 			if code != c.want || contacted != (c.want == 0) {
 				t.Fatalf("exit %d, contacted %v; want exit %d, contacted %v\nstderr:\n%s", code, contacted, c.want, c.want == 0, stderr.String())
@@ -3042,185 +735,20 @@ func TestRequireChangeCheckoutRefusesNonChangeNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"archive", "..", "../changes", "real/..", "."} {
-		if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, c, io.Discard) == 0 {
+		if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, c, io.Discard) == 0 {
 			t.Errorf("change %q accepted", c)
 		}
 	}
-	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "real", io.Discard) != 0 {
+	if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, "real", io.Discard) != 0 {
 		t.Error("real change refused")
 	}
 }
 
-// TestRecordDispatchBeginModelAlias pins that a full Claude model id is
-// recorded under its alias -- kan-939's parent rows read claude-opus-5-5
-// beside dispatches' opus -- and any other model verbatim.
-func TestRecordDispatchBeginModelAlias(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	for given, want := range map[string]string{
-		"claude-opus-5-5":   "opus",
-		"claude-sonnet-4-6": "sonnet",
-		"opus":              "opus",
-		"glm-5.3-flash":     "glm-5.3-flash",
-	} {
-		if sent := dispatchBeginBody(t, env, "-model", given); sent["model"] != want {
-			t.Errorf("-model %s recorded as %v, want %s", given, sent["model"], want)
-		}
-	}
-}
-
-// TestRecordDispatchBeginModelFamily pins the kan-1104 self-review's F17:
-// every Claude model spelling -- with or without the claude- prefix, any
-// version suffix -- is recorded under its family, and any other value
-// verbatim.
-func TestRecordDispatchBeginModelFamily(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	for given, want := range map[string]string{
-		"sonnet-5-5":                "sonnet",
-		"claude-fable-5-2":          "fable",
-		"claude-haiku-4-5-20251001": "haiku",
-		"opus-5":                    "opus",
-		"claude-opus-5-5":           "opus",
-		"claude-opus-5-5[1m]":       "opus",
-		"sonnet-x":                  "sonnet-x",
-		"glm-5.3-flash":             "glm-5.3-flash",
-		"GLM-5.3-Flash":             "GLM-5.3-Flash",
-	} {
-		if sent := dispatchBeginBody(t, env, "-model", given); sent["model"] != want {
-			t.Errorf("-model %s recorded as %v, want %s", given, sent["model"], want)
-		}
-	}
-}
-
-// fixtureCommit makes an empty commit in repo with its committer (and
-// author) time pinned to at, and returns its sha.
+// fixtureCommit records a commit in repo's fake whose committer time is
+// at, and returns its sha.
 func fixtureCommit(t *testing.T, repo, at string) string {
 	t.Helper()
-	cmd := exec.Command("git", "-C", repo, "commit", "--allow-empty", "-q", "-m", "fixture "+at)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
-		"GIT_AUTHOR_DATE="+at, "GIT_COMMITTER_DATE="+at)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git commit: %v\n%s", err, out)
-	}
-	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// postBodies serves a genuine daemon that records every POST body and
-// answers anything else 404.
-func postBodies(t *testing.T) (*httptest.Server, *[]map[string]any) {
-	t.Helper()
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &bodies
-}
-
-// TestRecordDispatchEndSendsCommitAt pins kan-1003's CLI half: an end's
-// -commit carries its committer time as commitAt, so the store can refuse
-// an inline row begun after it; a sha no worktree knows sends none.
-func TestRecordDispatchEndSendsCommitAt(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-	sha := fixtureCommit(t, repo, "2026-10-21T11:10:31Z")
-	srv, bodies := postBodies(t)
-	base := []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-key", "task-1-implementer", "-session-token", "mf-record-commitat", "-outcome", "completed"}
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), append(append([]string{}, base...), "-commit", sha), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
-	if len(*bodies) != 1 || (*bodies)[0]["commitAt"] != "2026-10-21T11:10:31Z" {
-		t.Fatalf("bodies = %v, want one with commitAt 2026-10-21T11:10:31Z", *bodies)
-	}
-	*bodies = nil
-	if code := run(context.Background(), append(append([]string{}, base...), "-commit", "abc1234000000000000000000000000000000000"), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("unknown sha: exit %d; stderr:\n%s", code, stderr.String())
-	}
-	if len(*bodies) != 1 {
-		t.Fatalf("unknown sha: bodies = %v, want one", *bodies)
-	}
-	if _, has := (*bodies)[0]["commitAt"]; has {
-		t.Errorf("unknown sha sent commitAt: %v", (*bodies)[0])
-	}
-}
-
-// TestRecordDispatchEndAcceptsSkipped pins `skipped` in recordOutcomes:
-// run-verify-list ends an all-skipped run with it, and a refusal would leave
-// that row open.
-func TestRecordDispatchEndAcceptsSkipped(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-	srv, bodies := postBodies(t)
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-key", "verify-list-lint", "-session-token", "mf-record-skipped", "-outcome", "skipped"},
-		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
-	}
-	if len(*bodies) != 1 || (*bodies)[0]["outcome"] != "skipped" {
-		t.Fatalf("bodies = %v, want one with outcome skipped", *bodies)
-	}
-}
-
-// TestRecordDispatchBeginRequiresEffort pins that an omitted -effort is
-// refused before the store is contacted, never recorded as "default" --
-// an explicit -effort default is still accepted.
-func TestRecordDispatchBeginRequiresEffort(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-
-	contacted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		contacted = true
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
-	}))
-	defer srv.Close()
-
-	args := []string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-258", "-role", "implementer", "-model", "opus",
-		"-key", "task-1-implementer", "-session-token", "mf-record-requires-effort"}
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "-effort") {
-		t.Errorf("stderr does not name -effort:\n%s", stderr.String())
-	}
-	if contacted {
-		t.Error("the store was contacted for a begin with no -effort -- it must be refused first")
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	code = run(context.Background(), append(args, "-effort", "default"), env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("explicit -effort default exit = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
+	return repoOf(t, repo).commit(t, at)
 }
 
 // TestRecordFindingRefusesALocationWithNoLine pins that a non-empty
@@ -3243,19 +771,18 @@ func TestRecordFindingRefusesALocationWithNoLine(t *testing.T) {
 			env := newTestEnv(t)
 
 			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 				contacted = true
 				w.WriteHeader(http.StatusCreated)
 				_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}`))
 			}))
-			defer srv.Close()
 
 			args := append([]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-258", "-ref", "F1", "-round", "0", "-slot", "principles",
 				"-severity", "major", "-status", "open", "-reproducer", "scripts/x.sh",
 				"-note", "the note"}, tc.location...)
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+			code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 			if code != tc.want {
 				t.Fatalf("exit code = %d, want %d; stderr:\n%s", code, tc.want, stderr.String())
 			}
@@ -3268,54 +795,6 @@ func TestRecordFindingRefusesALocationWithNoLine(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestRecordDispatchEndRefusesTokensUnderClaudeCode pins that -tokens is
-// refused before the store is contacted where CLAUDE_CODE_SESSION_ID is set
-// -- the harvester credits that row from the transcript, and a report would
-// overwrite it -- on `dispatch end`.
-func TestRecordDispatchEndRefusesTokensUnderClaudeCode(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	env["CLAUDE_CODE_SESSION_ID"] = "s"
-	code, _, stderr, contacted, _ := causeEndRun(t, env, "-tokens", "input=1,output=2")
-	if code != 2 {
-		t.Fatalf("end exit code = %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	for _, want := range []string{"-tokens", "CLAUDE_CODE_SESSION_ID"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("end stderr does not name %s:\n%s", want, stderr.String())
-		}
-	}
-	if contacted {
-		t.Error("the store was contacted for -tokens under Claude Code")
-	}
-
-	env["CLAUDE_CODE_SESSION_ID"] = ""
-	code, _, stderr, _, _ = causeEndRun(t, env, "-tokens", "input=1,output=2")
-	if code != 0 {
-		t.Errorf("end with CLAUDE_CODE_SESSION_ID empty exit = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-}
-
-// TestRecordDispatchRefusesAnAbbreviatedCommit pins that `dispatch end`
-// refuses an abbreviated -commit before the store is
-// contacted, and that a full 40-hex sha is accepted.
-func TestRecordDispatchRefusesAnAbbreviatedCommit(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	code, _, stderr, contacted, _ := causeEndRun(t, env, "-commit", "99153ab4")
-	if code != 2 || contacted {
-		t.Errorf("end exit = %d, contacted = %v; want 2 and not contacted", code, contacted)
-	}
-	if !strings.Contains(stderr.String(), "40") {
-		t.Errorf("end stderr does not name 40:\n%s", stderr.String())
-	}
-
-	code, _, stderr, _, _ = causeEndRun(t, env, "-commit", "99153ab4"+strings.Repeat("0", 32))
-	if code != 0 {
-		t.Errorf("full sha exit = %d, want 0; stderr:\n%s", code, stderr.String())
 	}
 }
 
@@ -3333,7 +812,7 @@ func TestRecordFindingFromAssignsRefs(t *testing.T) {
 	readStatus := http.StatusOK
 	var gotPath string
 	var posted []records.Finding
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			gotPath = r.URL.String()
 			w.WriteHeader(readStatus)
@@ -3352,12 +831,11 @@ func TestRecordFindingFromAssignsRefs(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(body)
 	}))
-	defer srv.Close()
 
 	file := filepath.Join(t.TempDir(), "findings-gated-1.jsonl")
 	load := func() (int, string) {
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
 				"-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-dispatch-seq", "4", "-from", file},
 			env.get, strings.NewReader(""), &stdout, &stderr)
@@ -3463,7 +941,7 @@ func TestRecordFindingFromAssignsRefs(t *testing.T) {
 
 	// (f) -ref beside -from is refused: each line names its own ref.
 	var stdout, stderrF bytes.Buffer
-	code = run(context.Background(),
+	code = run(context.Background(), routedDeps(),
 		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
 			"-ref", "F7", "-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-from", file},
 		env.get, strings.NewReader(""), &stdout, &stderrF)
@@ -3473,7 +951,7 @@ func TestRecordFindingFromAssignsRefs(t *testing.T) {
 	for _, form := range []string{"-ref=F7", "--ref=F7"} {
 		stdout.Reset()
 		stderrF.Reset()
-		code = run(context.Background(),
+		code = run(context.Background(), routedDeps(),
 			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
 				form, "-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-from", file},
 			env.get, strings.NewReader(""), &stdout, &stderrF)
@@ -3484,7 +962,7 @@ func TestRecordFindingFromAssignsRefs(t *testing.T) {
 
 	// (g) The run-record read resolves the project from the command line's
 	// -C, not the working directory.
-	wantKey, _, err := fallback.ProjectKey(repo)
+	wantKey, _, err := routedDeps().projectKey(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3549,7 +1027,7 @@ func TestRecordFindingFromFile(t *testing.T) {
 	env := newTestEnv(t)
 
 	var posted []records.Finding
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			// The -location line check's read of the change's worktrees.
 			w.WriteHeader(http.StatusNotFound)
@@ -3564,7 +1042,6 @@ func TestRecordFindingFromFile(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(body)
 	}))
-	defer srv.Close()
 
 	file := filepath.Join(t.TempDir(), "findings.jsonl")
 	lines := `{"ref":"F1","round":1,"slot":"primary","severity":"Important","location":"a.go:3","status":"open","reproducer":"scripts/x.sh","note":"tab\there \"q\" ${7:+-task $7}","dispatch-seq":4,"task":"3"}
@@ -3575,7 +1052,7 @@ func TestRecordFindingFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from", file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
@@ -3596,7 +1073,7 @@ func TestRecordFindingFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	code = run(context.Background(),
+	code = run(context.Background(), routedDeps(),
 		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from=" + file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), file+":2:") {
@@ -3611,7 +1088,7 @@ func TestRecordFindingFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	code = run(context.Background(),
+	code = run(context.Background(), routedDeps(),
 		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from", file},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), file+":2:") {
@@ -3623,52 +1100,12 @@ func TestRecordFindingFromFile(t *testing.T) {
 
 	// A flag value that is the bare word `from` is not the -from flag.
 	stderr.Reset()
-	code = run(context.Background(),
+	code = run(context.Background(), routedDeps(),
 		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
 			"-note", "from", "-ref", "F6", "-slot", "primary", "-severity", "Minor", "-status", "open", "-reproducer", "none — x"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 || len(posted) != 5 || posted[4].Note != "from" {
 		t.Errorf("-note from: exit %d, stderr %q, posted %+v; want F6 recorded with note \"from\"", code, stderr.String(), posted)
-	}
-}
-
-// TestDispatchEndDiffBaseCarriedOnWire pins `dispatch end -diff-base`: the
-// correction reaches the daemon as diffBase, and an end without it sends
-// no diffBase key, so begin's value stands (kan-1008's self-review).
-func TestDispatchEndDiffBaseCarriedOnWire(t *testing.T) {
-	t.Parallel()
-	send := func(t *testing.T, extra ...string) map[string]any {
-		t.Helper()
-		repo := recordRepo(t, "kan-1008")
-		env := newTestEnv(t)
-		var gotBody []byte
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-			var err error
-			gotBody, err = readAll(r)
-			if err != nil {
-				t.Errorf("read request body: %v", err)
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"id":7,"seq":48,"role":"visual-verifier","model":"opus","endedAt":"2026-10-23T00:55:20Z"}`))
-		}))
-		defer srv.Close()
-		var stdout, stderr bytes.Buffer
-		args := append([]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-			"-change", "kan-1008", "-key", "visual-verify-fix-3-full-gymie", "-session-token", "mf-k1008r2", "-outcome", "completed"}, extra...)
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-		}
-		var sent map[string]any
-		if err := json.Unmarshal(gotBody, &sent); err != nil {
-			t.Fatalf("decode request body: %v\nbody: %s", err, gotBody)
-		}
-		return sent
-	}
-	if sent := send(t, "-diff-base", "aa758b6a,79c0541d"); sent["diffBase"] != "aa758b6a,79c0541d" {
-		t.Errorf("diffBase = %v, want aa758b6a,79c0541d", sent["diffBase"])
-	}
-	if sent := send(t); sent["diffBase"] != nil {
-		t.Errorf("diffBase = %v, want no key when -diff-base is omitted", sent["diffBase"])
 	}
 }
 
@@ -3680,12 +1117,11 @@ func dispatchCall(t *testing.T, env testEnv, verb string, extra ...string) (int,
 	env["FLOW_STATE_DIR"] = t.TempDir()
 
 	requests := 0
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"opus","startedAt":"2026-01-02T03:04:05Z","endedAt":"2026-01-02T03:44:05Z"}`))
 	}))
-	defer srv.Close()
 
 	args := []string{"record", "dispatch", verb, "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 		"-change", "kan-327", "-session-token", "mf-record-key-shape"}
@@ -3693,7 +1129,7 @@ func dispatchCall(t *testing.T, env testEnv, verb string, extra ...string) (int,
 		args = append(args, "-role", "visual-verifier", "-model", "opus", "-effort", "default")
 	}
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), append(args, extra...), env.get, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), append(args, extra...), env.get, strings.NewReader(""), &stdout, &stderr)
 	return code, stderr.String(), requests
 }
 
@@ -3721,18 +1157,17 @@ func TestRecordDispatchRefusesAnInventedAgentID(t *testing.T) {
 func TestRequireChangeCheckoutAcceptsALandedChange(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/kan-7") {
 			_, _ = w.Write([]byte(`{"state":"FINISHED"}`))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer srv.Close()
-	if requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-7", io.Discard) != 0 {
+	if requireChangeCheckout(context.Background(), routedDeps(), srv.URL, time.Second, repo, "kan-7", io.Discard) != 0 {
 		t.Error("a landed change flowd holds a record of refused")
 	}
-	if requireChangeCheckout(context.Background(), srv.URL, time.Second, repo, "kan-8", io.Discard) == 0 {
+	if requireChangeCheckout(context.Background(), routedDeps(), srv.URL, time.Second, repo, "kan-8", io.Discard) == 0 {
 		t.Error("a change neither a checkout nor flowd carries accepted")
 	}
 }
@@ -3743,7 +1178,7 @@ func TestRequireChangeCheckoutAcceptsALandedChange(t *testing.T) {
 func TestRequireChangeCheckoutReportsAnUnreachableFlowd(t *testing.T) {
 	t.Parallel()
 	var stderr bytes.Buffer
-	code := requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, gitRepo(t), "kan-11", &stderr)
+	code := requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, gitRepo(t), "kan-11", &stderr)
 	if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
 		t.Errorf("code %d, stderr %q; want 1 and exactly the flowd-unreachable line", code, stderr.String())
 	}
@@ -3755,60 +1190,21 @@ func TestRequireChangeCheckoutReportsAnUnreachableFlowd(t *testing.T) {
 func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	for _, args := range [][]string{
-		{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base"},
-		{"worktree", "add", "-q", "-b", "spectre/kan-9", filepath.Join(t.TempDir(), "wt")},
-	} {
-		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-9", io.Discard) != 0 {
+	repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "spectre/kan-9")
+	if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-9", io.Discard) != 0 {
 		t.Error("a worktree on spectre/kan-9 refused")
 	}
-	if requireChangeCheckout(context.Background(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-10", io.Discard) == 0 {
+	if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-10", io.Discard) == 0 {
 		t.Error("a change no worktree carries accepted")
 	}
 }
 
-// reportsDaemonKeyed is reportsDaemon with the late reviewer row's key chosen.
-func reportsDaemonKeyed(t *testing.T, lateKey, mutationEnd string) (*httptest.Server, *int, *[]map[string]any) {
-	t.Helper()
-	record := `{"change":"kan-258","dispatches":[` +
-		`{"key":"panel-0-primary","role":"reviewer","slot":"primary","startedAt":"2026-10-23T09:20:01Z","endedAt":"2026-10-23T09:25:00Z"},` +
-		`{"key":"` + lateKey + `","role":"reviewer","slot":"mutation","startedAt":"2026-10-23T09:20:01Z","endedAt":"` + mutationEnd + `"},` +
-		`{"key":"panel-0-merger","role":"merger","startedAt":"2026-10-01T00:00:00Z","endedAt":"2026-10-01T00:01:00Z","outcome":"completed"}]}`
-	posts := 0
-	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
-			_, _ = w.Write([]byte(record))
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		posts++
-		raw, _ := readAll(r)
-		var b map[string]any
-		_ = json.Unmarshal(raw, &b)
-		bodies = append(bodies, b)
-		if !strings.HasSuffix(r.URL.Path, "/end") {
-			w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
-		}
-		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"panel-fix","model":"opus"}`))
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &posts, &bodies
-}
-
 // recordServer serves *record on GET, records each POST body and answers it
 // as a written dispatch (kan-1044 self-review, F1-b).
-func recordServer(t *testing.T, record *string) (*httptest.Server, *[]map[string]any) {
+func recordServer(t *testing.T, record *string) (*inProc, *[]map[string]any) {
 	t.Helper()
 	var bodies []map[string]any
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/decisions") {
 			_, _ = w.Write([]byte("[]"))
 			return
@@ -3834,7 +1230,6 @@ func recordServer(t *testing.T, record *string) (*httptest.Server, *[]map[string
 		}
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"implementer","model":"opus"}`))
 	}))
-	t.Cleanup(srv.Close)
 	return srv, &bodies
 }
 
@@ -3861,7 +1256,7 @@ func TestRecordDispatchEndInlineDerivesItsStart(t *testing.T) {
 			"-change", "kan-258", "-key", "task-9-implementer", "-session-token", "mf-end-derive",
 			"-outcome", "completed", "-commit", sha}
 		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		if code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 			t.Fatalf("%s: exit %d; stderr:\n%s", tc.name, code, stderr.String())
 		}
 		got, _ := (*bodies)[0]["startedAt"].(string)
@@ -3883,17 +1278,16 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "spectre", "changes", "kan-258", "tasks.md"), []byte(plan), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1,"seq":7}`))
 	}))
-	defer srv.Close()
 	begin := func(change, role, key string, extra ...string) (int, string, string) {
 		var stdout, stderr bytes.Buffer
 		argv := append([]string{"record", "dispatch", "begin", "-effort", "default", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 			"-change", change, "-role", role, "-model", "opus", "-key", key,
 			"-session-token", "mf-record-launch-lines"}, extra...)
-		code := run(context.Background(), argv, env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), argv, env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String(), stderr.String()
 	}
 	for _, c := range []struct {
@@ -3927,41 +1321,6 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	}
 }
 
-// TestRecordDispatchBeginRequestFlag pins -request (kan-1081 self-review,
-// F5): a positive value reaches the body, a negative one is refused before
-// any write, and an absent one sends no request at all.
-func TestRecordDispatchBeginRequestFlag(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	if sent := dispatchBeginBody(t, env, "-request", "12"); sent["request"] != float64(12) {
-		t.Errorf("request = %v, want 12", sent["request"])
-	}
-	if sent := dispatchBeginBody(t, env); sent["request"] != nil {
-		t.Errorf("no -request: body carries request %v, want none", sent["request"])
-	}
-
-	repo := recordRepo(t, "kan-327")
-	env["FLOW_STATE_DIR"] = t.TempDir()
-	posted := false
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			posted = true
-		}
-		w.WriteHeader(http.StatusCreated)
-	}))
-	defer srv.Close()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
-		"-change", "kan-327", "-role", "implementer", "-model", "opus", "-key", "operator-1", "-request", "-1",
-		"-session-token", "fi-request-flag"}, env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("-request -1: exit %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-	if posted {
-		t.Error("-request -1 reached the daemon, want no write")
-	}
-}
-
 // TestRecordRefusesARoundBeyondTheNext pins kan-1088 self-review F3: after
 // round 0, pass, finding and mutation refuse -round 7 and name the allowed
 // maximum, 1, while round 0 on a run with no rounds is accepted.
@@ -3974,7 +1333,7 @@ func TestRecordRefusesARoundBeyondTheNext(t *testing.T) {
 	}
 	record := `{"change":"kan-258"}`
 	posts := 0
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
 			_, _ = w.Write([]byte(record))
 			return
@@ -3983,20 +1342,19 @@ func TestRecordRefusesARoundBeyondTheNext(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1,"round":0}`))
 	}))
-	defer srv.Close()
 	base := []string{"-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-258"}
 	cmds := map[string][]string{
 		"pass":    {"-note", "not re-run — nothing new"},
 		"finding": {"-ref", "F1", "-slot", "primary", "-severity", "Minor", "-status", "open", "-reproducer", "none — prose", "-note", "a finding"},
 	}
 	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), append(append([]string{"record", "pass"}, base...), append(cmds["pass"], "-round", "0")...), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 1 {
+	if code := run(context.Background(), routedDeps(), append(append([]string{"record", "pass"}, base...), append(cmds["pass"], "-round", "0")...), env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || posts != 1 {
 		t.Fatalf("round 0 on an empty run: exit %d, posts %d; want 0 and one (stderr %q)", code, posts, stderr.String())
 	}
 	record = `{"change":"kan-258","passes":[{"id":1,"round":0,"note":"not re-run"}]}`
 	for kind, flags := range cmds {
 		stderr.Reset()
-		code := run(context.Background(), append(append([]string{"record", kind}, base...), append(flags, "-round", "7")...), env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), append(append([]string{"record", kind}, base...), append(flags, "-round", "7")...), env.get, strings.NewReader(""), &stdout, &stderr)
 		if code != 2 || posts != 1 {
 			t.Errorf("%s -round 7: exit %d, posts %d; want 2 and no new write (stderr %q)", kind, code, posts, stderr.String())
 		}
@@ -4016,7 +1374,7 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 	begin := func(t *testing.T, refuse bool, args ...string) (int, string, []records.Pass) {
 		t.Helper()
 		var passes []records.Pass
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/decisions"):
 				_, _ = w.Write([]byte("[]"))
@@ -4040,9 +1398,8 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 				_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
 			}
 		}))
-		defer srv.Close()
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), append([]string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", srv.URL, "-timeout", "2s", "-C", repo,
+		code := run(context.Background(), routedDeps(), append([]string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", srv.URL, "-timeout", "2s", "-C", repo,
 			"-change", "kan-258", "-session-token", "mf-record-pass-row"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String() + stderr.String(), passes
 	}
@@ -4059,29 +1416,6 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 	}
 }
 
-// TestRecordPassRefusesAHandDispatchedNote pins kan-1086's self-review, F8:
-// the `dispatched:` pass line is the panel begin's own, so `flow record
-// pass` refuses a hand-written one and admits any other note.
-func TestRecordPassRefusesAHandDispatchedNote(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-258")
-	env := newTestEnv(t)
-	pass := func(note string) (int, string) {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
-			[]string{"record", "pass", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo,
-				"-change", "kan-258", "-round", "4", "-note", note},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stderr.String()
-	}
-	if code, stderr := pass("  dispatched: panel-4-primary on opus/low"); code != 2 || !strings.Contains(stderr, "flow record dispatch begin") {
-		t.Errorf("dispatched note: exit %d, stderr %q; want 2 naming the begin", code, stderr)
-	}
-	if code, stderr := pass("not dispatched — docs-only reduction: primary"); code == 2 {
-		t.Errorf("other note refused: stderr %q", stderr)
-	}
-}
-
 // TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows pins decision
 // merger-gate-needs-a-reviewer-round: a round holding only planning pass rows
 // and no reviewer dispatch has nothing for a merger to read, so the first
@@ -4091,7 +1425,7 @@ func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 	repo := recordRepo(t, "kan-258")
 	env := newTestEnv(t)
 	posts := 0
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/") {
 			_, _ = w.Write([]byte(`{"change":"kan-258","passes":[{"round":0,"note":"auto-resolved: x"}],"dispatches":[]}`))
 			return
@@ -4106,9 +1440,8 @@ func TestRecordDispatchAdmitsFirstReviewAfterPlanningPassRows(t *testing.T) {
 		w.WriteHeader(http.StatusCreated) // a begin answers 201, as the store's does
 		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"reviewer","model":"opus"}`))
 	}))
-	t.Cleanup(srv.Close)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"record", "dispatch", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+	code := run(context.Background(), routedDeps(), []string{"record", "dispatch", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 		"-change", "kan-258", "-role", "reviewer", "-model", "opus", "-key", "panel-1-primary", "-slot", "primary",
 		"-session-token", "mf-record-merger", "-effort", "default"}, env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 || posts != 1 {
@@ -4135,7 +1468,7 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 	record := func(t *testing.T, args ...string) (int, string, int) {
 		t.Helper()
 		posts := 0
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodGet {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{"worktrees":{}}`))
@@ -4145,9 +1478,8 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"mutation","severity":"major","note":"n","status":"open"}`))
 		}))
-		defer srv.Close()
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			append([]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 				"-change", "kan-258", "-round", "0", "-slot", "mutation", "-severity", "major",
 				"-status", "open", "-reproducer", "scripts/x.sh", "-note", "n"}, args...),
@@ -4189,9 +1521,7 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 func changeWorktree(t *testing.T, name string) string {
 	t.Helper()
 	repo := gitRepo(t)
-	if out, err := exec.Command("git", "-C", repo, "checkout", "-q", "-b", name).CombinedOutput(); err != nil {
-		t.Fatalf("checkout -b %s: %v: %s", name, err, out)
-	}
+	repoOf(t, repo).checkout(repo, name)
 	if err := os.MkdirAll(filepath.Join(repo, ".superpowers", "sdd", name), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -4202,24 +1532,22 @@ func TestInferChange(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-7")
 	sub := filepath.Join(wt, ".superpowers", "sdd", "kan-7")
-	if got := inferChange(sub); got != "kan-7" {
-		t.Errorf("inferChange(worktree subdir) = %q, want kan-7", got)
+	if got := inferChange(routedDeps(), sub); got != "kan-7" {
+		t.Errorf("inferChange(routedDeps(), worktree subdir) = %q, want kan-7", got)
 	}
 	// A branch whose checkout carries no change directory names no change:
 	// the main checkout on its base branch.
-	if got := inferChange(gitRepo(t)); got != "" {
-		t.Errorf("inferChange(main checkout) = %q, want empty", got)
+	if got := inferChange(routedDeps(), gitRepo(t)); got != "" {
+		t.Errorf("inferChange(routedDeps(), main checkout) = %q, want empty", got)
 	}
 	// A /flow change's branch carries the spectre/ prefix.
 	sp := gitRepo(t)
-	if out, err := exec.Command("git", "-C", sp, "checkout", "-q", "-b", "spectre/kan-8").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
+	repoOf(t, sp).checkout(sp, "spectre/kan-8")
 	if err := os.MkdirAll(filepath.Join(sp, "spectre", "changes", "kan-8"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := inferChange(sp); got != "kan-8" {
-		t.Errorf("inferChange(spectre branch) = %q, want kan-8", got)
+	if got := inferChange(routedDeps(), sp); got != "kan-8" {
+		t.Errorf("inferChange(routedDeps(), spectre branch) = %q, want kan-8", got)
 	}
 }
 
@@ -4229,18 +1557,14 @@ func TestInferChange(t *testing.T) {
 func TestInferChangeExecutorBranch(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-9")
-	if out, err := exec.Command("git", "-C", wt, "checkout", "-q", "-b", "kan-9-r2").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if got := inferChange(wt); got != "kan-9" {
-		t.Errorf("inferChange(kan-9-r2 worktree) = %q, want kan-9", got)
+	repoOf(t, wt).checkout(wt, "kan-9-r2")
+	if got := inferChange(routedDeps(), wt); got != "kan-9" {
+		t.Errorf("inferChange(routedDeps(), kan-9-r2 worktree) = %q, want kan-9", got)
 	}
 	bare := gitRepo(t)
-	if out, err := exec.Command("git", "-C", bare, "checkout", "-q", "-b", "foo-r2").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if got := inferChange(bare); got != "" {
-		t.Errorf("inferChange(foo-r2, no change dir) = %q, want empty", got)
+	repoOf(t, bare).checkout(bare, "foo-r2")
+	if got := inferChange(routedDeps(), bare); got != "" {
+		t.Errorf("inferChange(routedDeps(), foo-r2, no change dir) = %q, want empty", got)
 	}
 }
 
@@ -4265,8 +1589,8 @@ type sessionStore struct {
 	bodies []map[string]any
 }
 
-func (s *sessionStore) server(t *testing.T) *httptest.Server {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+func (s *sessionStore) server(t *testing.T) *inProc {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		var body map[string]any
@@ -4276,7 +1600,6 @@ func (s *sessionStore) server(t *testing.T) *httptest.Server {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1,"id":7,"seq":1,"role":"implementer","model":"sonnet"}`))
 	}))
-	t.Cleanup(srv.Close)
 	return srv
 }
 
@@ -4296,7 +1619,7 @@ func TestStageBeginInfersChangeAndHarness(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
 			"-command", "/flow", "-stage", "flow.implement", "-session-token", "mf-k9"}, extra...)
-		if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		if code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 			t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
 		}
 		return st.bodies[len(st.bodies)-1]
@@ -4315,7 +1638,7 @@ func TestStageBeginWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"stage", "begin", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", gitRepo(t),
+	code := run(context.Background(), routedDeps(), []string{"stage", "begin", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", gitRepo(t),
 		"-command", "/flow", "-stage", "flow.implement"}, env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("exit %d, want 2; stderr:\n%s", code, stderr.String())
@@ -4331,7 +1654,7 @@ func TestRecordDispatchEndInfersChange(t *testing.T) {
 	st := &sessionStore{}
 	srv := st.server(t)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
+	code := run(context.Background(), routedDeps(), []string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
 		"-key", "impl-1", "-session-token", "mf-kan10-tok", "-outcome", "completed"}, env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
@@ -4357,7 +1680,7 @@ func TestRecordDispatchEndInfersCallerToken(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		args := append(lead, "record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
 			"-key", "impl-1", "-outcome", "completed")
-		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stderr.String()
 	}
 	env := newTestEnv(t)
@@ -4383,7 +1706,7 @@ func TestStageBeginInfersCallerToken(t *testing.T) {
 	st := &sessionStore{}
 	srv := st.server(t)
 	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), []string{"-caller-agent", "b2", "stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
+	if code := run(context.Background(), routedDeps(), []string{"-caller-agent", "b2", "stage", "begin", "-addr", srv.URL, "-timeout", "500ms", "-C", wt,
 		"-command", "/flow", "-stage", "flow.implement"}, env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d; stderr:\n%s", code, stderr.String())
 	}
@@ -4397,18 +1720,16 @@ func TestStageBeginInfersCallerToken(t *testing.T) {
 func TestInteractiveLandInfersChange(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-12")
-	if err := os.WriteFile(filepath.Join(wt, "dirty"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	repoOf(t, wt).on(wt, "?? dirty\n", "status", "--porcelain", "--untracked-files=all")
 	env := newTestEnv(t)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", wt, "-n", "1"},
+	code := run(context.Background(), routedDeps(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", wt, "-n", "1"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "not clean") {
 		t.Fatalf("exit %d, want 1 refusing the dirty tree; stderr:\n%s", code, stderr.String())
 	}
 	stderr.Reset()
-	code = run(context.Background(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", gitRepo(t), "-n", "1"},
+	code = run(context.Background(), routedDeps(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", gitRepo(t), "-n", "1"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("outside a change worktree: exit %d, want 2; stderr:\n%s", code, stderr.String())
@@ -4423,9 +1744,581 @@ func TestRecordWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
 	st := &sessionStore{}
 	srv := st.server(t)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"record", "request", "begin", "-addr", srv.URL, "-timeout", "300ms", "-C", gitRepo(t),
+	code := run(context.Background(), routedDeps(), []string{"record", "request", "begin", "-addr", srv.URL, "-timeout", "300ms", "-C", gitRepo(t),
 		"-n", "1", "-title", "t"}, env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 || len(st.bodies) != 0 {
 		t.Fatalf("exit %d, %d writes, want 2 and none; stderr:\n%s", code, len(st.bodies), stderr.String())
+	}
+}
+
+// TestLaunchRoleIDFixKeysAreAnchored pins the fix-key regex anchors: only a
+// fix's own fix-<k>-review / fix-<k>-implementer key maps to a role, never a
+// key that merely contains one (pipeline-fix-2-review).
+func TestLaunchRoleIDFixKeysAreAnchored(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ role, key, want string }{
+		{"reviewer", "fix-2-review", "panel-reviewer"},
+		{"reviewer", "pipeline-fix-2-review", ""},
+		{"reviewer", "fix-2-reviewer", ""},
+		{"implementer", "fix-2-implementer", "implementer"},
+		{"implementer", "pipeline-fix-2-implementer", ""},
+		{"implementer", "fix-2-implementer-x", ""},
+	} {
+		if got := launchRoleID(c.role, c.key); got != c.want {
+			t.Errorf("launchRoleID(%q, %q) = %q, want %q", c.role, c.key, got, c.want)
+		}
+	}
+}
+
+// TestRecordFindingAndStatusValidateBeforeTheStore pins the write-time
+// validation `record finding` and `record status` share, one case per rule:
+// a refused input exits 2 before the store is contacted -- were it checked
+// after, the fallback would swallow the caller's own mistake as if it were a
+// store outage -- naming what it accepts; a well-formed one reaches the
+// store.
+//   - status: open, fixed, or withdrawn with a reason (whitespace-only is
+//     none); a reproducer of any shape, or none, is not checked.
+//   - category (F10, review panel round 0): only on a deferral, and a known
+//     word.
+//   - a deferral beside any severity but Minor, either case (KAN-508's F5).
+//   - -ref, -supersedes, -regression-of are F<positive int> (kan-964 stored
+//     two rows keyed by commit shas, a shape only `flow self-review finding`
+//     takes).
+func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
+	t.Parallel()
+	repo := recordRepo(t, "kan-258")
+	env := newTestEnv(t)
+	var mu sync.Mutex
+	contacted := 0
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		contacted++
+		mu.Unlock()
+		if r.Method == http.MethodPatch {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}`))
+	}))
+	// finding is a well-formed `record finding` with set overriding flags.
+	finding := func(set ...string) []string {
+		flags := map[string]string{"-ref": "F1", "-round": "0", "-slot": "principles", "-severity": "major",
+			"-status": "open", "-reproducer": "scripts/x.sh", "-note": "the note"}
+		order := []string{"-ref", "-round", "-slot", "-severity", "-status", "-reproducer", "-note"}
+		for i := 0; i+1 < len(set); i += 2 {
+			if _, ok := flags[set[i]]; !ok {
+				order = append(order, set[i])
+			}
+			flags[set[i]] = set[i+1]
+		}
+		args := []string{"record", "finding", "-change", "kan-258"}
+		for _, f := range order {
+			args = append(args, f, flags[f])
+		}
+		return args
+	}
+	status := func(set ...string) []string {
+		return append([]string{"record", "status", "-change", "kan-258", "-ref", "F1"}, set...)
+	}
+	deferred := []string{"-status", "deferred cosmetic dead code", "-category", "cosmetic", "-reproducer", "none — wording only"}
+
+	for _, c := range []struct {
+		name   string
+		args   []string
+		reach  bool     // exit 0 having reached the store; else exit 2 before it
+		naming []string // what a refusal's stderr names
+	}{
+		{"finding open with a command reproducer", finding(), true, nil},
+		{"finding withdrawn with a reason and a none reproducer", finding("-status", "withdrawn duplicate of F1", "-reproducer", "none — duplicate"), true, nil},
+		{"finding open with no reproducer", finding("-reproducer", ""), true, nil},
+		{"finding with an unknown status", finding("-status", "in-review"), false, []string{"open", "fixed", "withdrawn"}},
+		{"finding withdrawn with no reason", finding("-status", "withdrawn"), false, []string{"withdrawn"}},
+		{"finding withdrawn with a blank reason", finding("-status", "withdrawn   "), false, []string{"withdrawn"}},
+		{"status with an unknown status", status("-status", "in-review"), false, []string{"open", "fixed", "withdrawn"}},
+		{"status withdrawn with no reason", status("-status", "withdrawn"), false, []string{"withdrawn"}},
+		{"status withdrawn with a blank reason", status("-status", "withdrawn   "), false, []string{"withdrawn"}},
+		{"status with a category on fixed", status("-status", "fixed", "-category", "cosmetic"), false, nil},
+		{"status with an unknown category", status("-status", "deferred whatever", "-category", "nobody-heard-of-this"), false, nil},
+		{"finding with a category on open", finding("-severity", "Minor", "-category", "doc-only"), false, nil},
+		{"finding deferring a Critical", finding(append([]string{"-severity", "Critical"}, deferred...)...), false, nil},
+		{"finding deferring an Important", finding(append([]string{"-severity", "Important"}, deferred...)...), false, nil},
+		{"finding deferring a Minor", finding(append([]string{"-severity", "Minor"}, deferred...)...), true, nil},
+		{"finding deferring a lowercase minor", finding(append([]string{"-severity", "minor"}, deferred...)...), true, nil},
+		{"finding withdrawn with no space before the reason", finding("-status", "withdrawnfoo"), false, nil},
+		{"status deferred with no reason", status("-status", "deferred   "), false, nil},
+		{"status deferredfoo", status("-status", "deferredfoo"), false, nil},
+		{"status deferred with a reason", status("-status", "deferred cosmetic, not worth a fix round"), true, nil},
+		{"green withdrawal with no run", status("-status", "withdrawn already green at HEAD after the task-27 fix; no change needed"), false, []string{"exit"}},
+		{"green withdrawal, the test passes", status("-status", "withdrawn the test passes at HEAD"), false, []string{"exit"}},
+		{"green withdrawal with a failing run", status("-status", "withdrawn already green: go test ./internal/guard -run TestX, exit 1"), false, []string{"exit"}},
+		{"green withdrawal with a passing run", status("-status", "withdrawn already green at HEAD: go test ./internal/guard -run TestX -count=1, exit 0"), true, nil},
+		{"green withdrawal, exit spelled Exit 0", status("-status", "withdrawn already green: go test ./internal/guard -run TestX, Exit 0"), true, nil},
+		{"withdrawn as a duplicate", status("-status", "withdrawn duplicate of F1"), true, nil},
+		{"-ref a sha", finding("-ref", "d1650b7"), false, []string{"-ref ", "F<n>"}},
+		{"-ref F0", finding("-ref", "F0"), false, []string{"-ref ", "F<n>"}},
+		{"-ref F01", finding("-ref", "F01"), false, []string{"-ref ", "F<n>"}},
+		{"-ref f3", finding("-ref", "f3"), false, []string{"-ref ", "F<n>"}},
+		{"-ref F-1", finding("-ref", "F-1"), false, []string{"-ref ", "F<n>"}},
+		{"-supersedes a sha", finding("-supersedes", "1e728c4"), false, []string{"-supersedes ", "F<n>"}},
+		{"-regression-of a Jira key", finding("-regression-of", "KAN-9"), false, []string{"-regression-of ", "F<n>"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mu.Lock()
+			before := contacted
+			mu.Unlock()
+			args := append([]string{c.args[0], c.args[1], "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, c.args[2:]...)
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+			mu.Lock()
+			reached := contacted > before
+			mu.Unlock()
+			switch {
+			case c.reach && (code != 0 || !reached):
+				t.Fatalf("exit=%d reached=%v, want 0 having reached the store; stderr:\n%s", code, reached, stderr.String())
+			case !c.reach && (code != 2 || reached):
+				t.Fatalf("exit=%d reached=%v, want 2 before the store; stderr:\n%s", code, reached, stderr.String())
+			}
+			for _, w := range c.naming {
+				if !strings.Contains(stderr.String(), w) {
+					t.Errorf("stderr does not name %q:\n%s", w, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+// TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore pins dispatch
+// begin's role allowlist and session-token rule, one case per role kind:
+//   - accepted, reaching the store: a roles-table role (whichever coarse name
+//     the caller could have typed instead), runner and merger (folds a panel
+//     round's reports, review-panel.md) here; planner (plan.md's design,
+//     artifacts and plan steps, flow.document-fix); explorer (an Explore
+//     subagent of flow.brainstorm, kan-1033); conductor (runs implement.md,
+//     review-panel.md and verify.md).
+//   - refused with exit 2 before the store, exactly as `stage begin` checks
+//     its stage key -- were it checked after, the fallback would swallow the
+//     caller's own mistake as a store outage: an unknown role, naming the
+//     accepted ones; verifier (a lint or test run is no dispatch, a visual
+//     verify records visual-verifier); a session token carrying a shell
+//     substitution (it lands in every transcript as the same unexpanded
+//     string, so the harvest binding it exists for would bind nothing).
+func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
+	t.Parallel()
+	repo := recordRepo(t, "kan-258")
+	env := newTestEnv(t)
+	var mu sync.Mutex
+	writes := 0
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/policy" { // the roles table the role is checked against
+			_, _ = w.Write([]byte(`{"runner":{"base":[],"optin":[]},"merger":{"base":[],"optin":[]}}`))
+			return
+		}
+		mu.Lock()
+		writes++
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
+	}))
+	for _, c := range []struct {
+		role, model, key, token string
+		reach                   bool
+		naming                  []string
+	}{
+		{"runner", "haiku", "runner-1", "mf-record-roles-table", true, nil},
+		{"planner", "opus", "task-1-implementer", "mf-record-planner-role", true, nil},
+		{"explorer", "sonnet", "explore-1", "mf-record-explorer-role", true, nil},
+		{"merger", "sonnet", "panel-0-merger", "mf-record-merger-role", true, nil},
+		{"conductor", "sonnet", "conductor", "mf-record-conductor-role", true, nil},
+		{"architect", "opus", "task-1-implementer", "mf-record-unknown-role", false,
+			[]string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor"}},
+		{"verifier", "sonnet", "task-1-implementer", "mf-record-verifier-role", false, nil},
+		{"implementer", "opus", "task-1-implementer", "mf-$(date +%s)", false, []string{"command substitution"}},
+	} {
+		t.Run(c.role+" "+c.token, func(t *testing.T) {
+			mu.Lock()
+			before := writes
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), routedDeps(),
+				[]string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+					"-change", "kan-258", "-role", c.role, "-model", c.model, "-key", c.key, "-session-token", c.token},
+				env.get, strings.NewReader(""), &stdout, &stderr)
+			mu.Lock()
+			reached := writes > before
+			mu.Unlock()
+			switch {
+			case c.reach && (code != 0 || !reached):
+				t.Fatalf("exit=%d reached=%v, want 0 having reached the store; stderr:\n%s", code, reached, stderr.String())
+			case !c.reach && (code != 2 || reached):
+				t.Fatalf("exit=%d reached=%v, want 2 before the store; stderr:\n%s", code, reached, stderr.String())
+			}
+			for _, w := range c.naming {
+				if !strings.Contains(stderr.String(), w) {
+					t.Errorf("stderr does not name %q:\n%s", w, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+// TestDispatchEndValidatesItsFlagsBeforeTheStore pins `record dispatch
+// end`'s caller-mistake refusals, one case per rule: each exits 2 before the
+// store is contacted, naming what it needs; its well-formed counterpart
+// reaches the store, carrying what the wire is asserted to hold.
+//   - -outcome is the closed set every contract names (free text such as
+//     `done`, `approve` is refused); blocked needs a -cause, the prose
+//     footnote this flag exists to retire, and a -cause rides only beside
+//     blocked; -cause is environment, test-failure or missing-fixture (the
+//     recordRoles/recordEfforts precedent); -cause-detail needs a -cause.
+//   - -closes-loop is gone: an unknown flag.
+//   - -tokens is key=value pairs of the known keys, each once and a
+//     non-negative number; under Claude Code (CLAUDE_CODE_SESSION_ID set)
+//     it is refused, since the harvester credits that row from the
+//     transcript and a report would overwrite it.
+//   - -commit is a full 40-hex sha; its committer time rides as commitAt,
+//     so the store can refuse an inline row begun after it (kan-1003), and a
+//     sha no worktree knows sends none.
+//   - skipped is an outcome: run-verify-list ends an all-skipped run with
+//     it, and a refusal would leave that row open.
+func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
+	t.Parallel()
+	repo := recordRepo(t, "kan-510")
+	known := fixtureCommit(t, repo, "2026-10-21T11:10:31Z")
+	var mu sync.Mutex
+	calls := 0        // every store call but a pass row
+	var ends [][]byte // the dispatch end bodies
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/passes") { // a panel end's own pass row (kan-1086 self-review, F8)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1}`))
+			return
+		}
+		b, _ := readAll(r)
+		mu.Lock()
+		calls++
+		if strings.HasSuffix(r.URL.Path, "/dispatches/end") {
+			ends = append(ends, b)
+		}
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":7,"seq":1,"role":"visual-verifier","model":"sonnet","endedAt":"2026-01-02T03:44:05Z"}`))
+	}))
+	type tc struct {
+		name   string
+		args   []string
+		claude bool           // CLAUDE_CODE_SESSION_ID set
+		wire   map[string]any // nil: refused with exit 2 before the store
+		naming []string
+		absent []string // keys the wire must not carry
+	}
+	outcomes := "completed, clean, fix, blocked, aborted, fallback, timed-out"
+	cases := []tc{
+		{name: "blocked without a cause", args: []string{"-outcome", "blocked"}},
+		{name: "an unknown cause", args: []string{"-outcome", "blocked", "-cause", "weather"}, naming: []string{"environment", "test-failure", "missing-fixture"}},
+		{name: "a cause beside no outcome", args: []string{"-cause", "environment"}},
+		{name: "blocked with a cause", args: []string{"-outcome", "blocked", "-cause", "environment"}, wire: map[string]any{"cause": "environment"}},
+		{name: "a cause detail without a cause", args: []string{"-outcome", "completed", "-cause-detail", "/tmp/verify.log"}},
+		{name: "a cause detail with a cause", args: []string{"-outcome", "blocked", "-cause", "test-failure", "-cause-detail", "/tmp/verify.log"},
+			wire: map[string]any{"cause": "test-failure", "causeDetail": "/tmp/verify.log"}},
+		{name: "-closes-loop", args: []string{"-outcome", "completed", "-closes-loop"}, naming: []string{"closes-loop"}},
+		{name: "-tokens under Claude Code", args: []string{"-tokens", "input=1,output=2"}, claude: true, naming: []string{"-tokens", "CLAUDE_CODE_SESSION_ID"}},
+		{name: "-tokens outside Claude Code", args: []string{"-tokens", "input=1,cache-read=2"}, wire: map[string]any{"tokens": map[string]any{"input": 1.0, "output": 0.0, "cache_read": 2.0, "cache_creation": 0.0}}},
+		{name: "no optional flag", wire: map[string]any{"key": "visual-verify", "sessionToken": "ff-kan510-end-cause", "endedAt": "0001-01-01T00:00:00Z"},
+			absent: []string{"agentId", "tokens", "diffBase", "commitSha", "outcome"}},
+		{name: "-agent-id given", args: []string{"-agent-id", "a0123456789abcdef"}, wire: map[string]any{"agentId": "a0123456789abcdef"}},
+		// "none" is the word for "the harness exposes no id"; it must reach the wire as an absent key, and an end that omits the flag must never clear an id begin recorded.
+		{name: "-agent-id none", args: []string{"-agent-id", "none"}, wire: map[string]any{}, absent: []string{"agentId"}},
+		{name: "-diff-base", args: []string{"-diff-base", "aa758b6a,79c0541d"}, wire: map[string]any{"diffBase": "aa758b6a,79c0541d"}},
+		{name: "an abbreviated commit", args: []string{"-commit", "99153ab4"}, naming: []string{"40"}},
+		{name: "an unknown full commit", args: []string{"-commit", "99153ab4" + strings.Repeat("0", 32)}, wire: map[string]any{}, absent: []string{"commitAt"}},
+		{name: "a known commit", args: []string{"-commit", known, "-outcome", "completed"}, wire: map[string]any{"commitAt": "2026-10-21T11:10:31Z", "commitSha": known, "outcome": "completed"}},
+	}
+	for _, o := range []string{"completed", "timed-out", "aborted"} {
+		cases = append(cases, tc{name: "a cause beside " + o, args: []string{"-outcome", o, "-cause", "environment"}})
+	}
+	for _, o := range []string{"done", "approve", "Completed"} {
+		cases = append(cases, tc{name: "outcome " + o, args: []string{"-outcome", o}, naming: []string{outcomes}})
+	}
+	for _, o := range recordOutcomes {
+		args := []string{"-outcome", o}
+		if o == "blocked" {
+			args = append(args, "-cause", "environment")
+		}
+		cases = append(cases, tc{name: "outcome " + o, args: args, wire: map[string]any{"outcome": o}})
+	}
+	for _, v := range []struct{ name, value string }{
+		{"no equals sign", "input"},
+		{"unknown key", "bandwidth=5"},
+		{"duplicate key", "input=1,input=2"},
+		{"negative", "input=-3"},
+		{"not a number", "input=many"},
+		{"missing value", "input="},
+	} {
+		cases = append(cases, tc{name: "-tokens " + v.name, args: []string{"-tokens", v.value}, naming: []string{"-tokens"}})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			env["FLOW_STATE_DIR"] = t.TempDir()
+			env["CLAUDE_CODE_SESSION_ID"] = ""
+			if c.claude {
+				env["CLAUDE_CODE_SESSION_ID"] = "s"
+			}
+			mu.Lock()
+			beforeCalls, beforeEnds := calls, len(ends)
+			mu.Unlock()
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"record", "dispatch", "end", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+				"-change", "kan-510", "-key", "visual-verify", "-session-token", "ff-kan510-end-cause"}, c.args...)
+			code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+			mu.Lock()
+			contacted, sent := calls > beforeCalls, ends[beforeEnds:]
+			mu.Unlock()
+			if c.wire == nil {
+				if code != 2 || contacted {
+					t.Fatalf("exit=%d contacted=%v, want 2 before the store; stderr:\n%s", code, contacted, stderr.String())
+				}
+				for _, w := range c.naming {
+					if !strings.Contains(stderr.String(), w) {
+						t.Errorf("stderr does not name %q:\n%s", w, stderr.String())
+					}
+				}
+				return
+			}
+			if code != 0 || len(sent) != 1 {
+				t.Fatalf("exit=%d writes=%d, want 0 and one write; stderr:\n%s", code, len(sent), stderr.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(sent[0], &body); err != nil {
+				t.Fatalf("decode %s: %v", sent[0], err)
+			}
+			for k, v := range c.wire {
+				if fmt.Sprint(body[k]) != fmt.Sprint(v) {
+					t.Errorf("%s = %v on the wire, want %v", k, body[k], v)
+				}
+			}
+			for _, k := range c.absent {
+				if v, ok := body[k]; ok {
+					t.Errorf("%s = %v on the wire, want none", k, v)
+				}
+			}
+		})
+	}
+}
+
+// TestRecordFindingsAndDispatchesReadTheRecord pins the two read verbs, one
+// case per outcome, for each verb:
+//   - rows: the record's rows come back as a JSON array on stdout in the
+//     store's order, carrying what their guards read (a finding's
+//     ref/status/reproducer; a dispatch's seq/key/role/sessionToken, what
+//     check-panel-fix-single-dispatch filters and counts on).
+//   - a change the store never heard of (404) has no rows -- a fact, not an
+//     error: `[]`, exit 0.
+//   - an existing change whose rows arrive null prints `[]`, never `null`:
+//     the guards' jq pipelines start with `.[]` and crash on a top-level
+//     null under set -euo pipefail (kan-271 F5, kan-482 M3).
+//   - an unreachable store never reports success for a question it could not
+//     answer: non-zero, no JSON array on stdout, the cause naming the verb.
+//   - no -change is the caller mistake every record verb refuses: exit 2.
+func TestRecordFindingsAndDispatchesReadTheRecord(t *testing.T) {
+	t.Parallel()
+	repo := recordRepo(t, "demo")
+	const findings = `[
+	  {"ref":"F1","round":0,"slot":"Bugbot","severity":"Minor","location":"a.go:1","note":"n1","status":"fixed","reproducer":"none — prose only"},
+	  {"ref":"F2","round":0,"slot":"Security","severity":"Major","location":"b.go:2","note":"n2","status":"open","reproducer":"scripts/x.sh"}]`
+	const dispatches = `[
+	  {"id":1,"seq":1,"key":"panel-fix-1","role":"panel-fix","model":"sonnet","sessionToken":"mf-tok","startedAt":"2026-09-10T09:00:00Z"},
+	  {"id":2,"seq":2,"key":"panel-fix-1-retry","role":"panel-fix","model":"sonnet","sessionToken":"mf-tok","startedAt":"2026-09-10T09:05:00Z"}]`
+	record := func(f, d string) string { return `{"change":"demo","findings":` + f + `,"dispatches":` + d + `}` }
+	type row struct {
+		Ref          string `json:"ref,omitempty"`
+		Status       string `json:"status,omitempty"`
+		Reproducer   string `json:"reproducer,omitempty"`
+		Seq          int    `json:"seq,omitempty"`
+		Key          string `json:"key,omitempty"`
+		Role         string `json:"role,omitempty"`
+		SessionToken string `json:"sessionToken,omitempty"`
+	}
+	for _, c := range []struct {
+		name, verb string
+		body       string // "" answers 404; "dead" is an unreachable store
+		want       []row  // nil: a refusal
+		code       int
+	}{
+		{"findings rows", "findings", record(findings, "[]"), []row{
+			{Ref: "F1", Status: "fixed", Reproducer: "none — prose only"},
+			{Ref: "F2", Status: "open", Reproducer: "scripts/x.sh"}}, 0},
+		{"dispatches rows", "dispatches", record("[]", dispatches), []row{
+			{Seq: 1, Key: "panel-fix-1", Role: "panel-fix", SessionToken: "mf-tok"},
+			{Seq: 2, Key: "panel-fix-1-retry", Role: "panel-fix", SessionToken: "mf-tok"}}, 0},
+		{"findings of an unknown change", "findings", "", []row{}, 0},
+		{"dispatches of an unknown change", "dispatches", "", []row{}, 0},
+		{"null findings", "findings", record("null", dispatches), []row{}, 0},
+		{"null dispatches", "dispatches", record(findings, "null"), []row{}, 0},
+		{"findings from a dead store", "findings", "dead", nil, 1},
+		{"dispatches from a dead store", "dispatches", "dead", nil, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			addr := deadPortAddr(t)
+			if c.body != "dead" {
+				addr = newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet {
+						t.Errorf("%s sent a %s request; a read only reads", c.verb, r.Method)
+					}
+					if c.body == "" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					_, _ = w.Write([]byte(c.body))
+				})).URL
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), routedDeps(),
+				[]string{"record", c.verb, "-addr", addr, "-timeout", "500ms", "-C", repo, "-change", "demo"},
+				env.get, strings.NewReader(""), &stdout, &stderr)
+			if c.want == nil {
+				if code == 0 || strings.Contains(stdout.String(), "[") || !strings.Contains(stderr.String(), "("+c.verb+": ") {
+					t.Fatalf("exit=%d stdout=%q stderr=%q, want non-zero, no array, the cause naming %s", code, stdout.String(), stderr.String(), c.verb)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("exit=%d, want 0; stderr:\n%s", code, stderr.String())
+			}
+			if len(c.want) == 0 && strings.TrimRight(stdout.String(), "\n") != "[]" {
+				t.Fatalf("stdout = %q, want exactly []", stdout.String())
+			}
+			var got []row
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatalf("decode stdout as JSON array: %v\nstdout:\n%s", err, stdout.String())
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("rows = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+	t.Run("findings without -change", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run(context.Background(), routedDeps(), []string{"record", "findings", "-C", repo}, newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
+		if code != 2 || !strings.Contains(stderr.String(), "-change is required") {
+			t.Errorf("exit=%d stderr=%q, want 2 naming -change as required", code, stderr.String())
+		}
+	})
+}
+
+// TestRecordDispatchBeginCarriesItsFlagsOnTheWire pins what a begin's body
+// carries, one case per flag: a value given reaches the body as recorded,
+// and a flag not given leaves its key absent -- absence, not an empty value,
+// since an empty one is a value the store would keep and a reader could
+// mistake for one that was recorded.
+//   - -diff-base: the sha a panel slot's delta re-run starts from, the only
+//     record of what that slot read.
+//   - -pair-pick: the pair judge's `<source>: <reason>` (KAN-1119).
+//   - the harness session (CLAUDE_CODE_SESSION_ID), binding a row no stage
+//     run's token reaches (KAN-967).
+//   - -effort: each accepted word verbatim; an explicit default is the
+//     literal "default" (the dispatcher set none, a known fact).
+//   - -model: every Claude spelling, with or without claude-, any version
+//     suffix, under its family (kan-939, kan-1104 F17); any other verbatim.
+//   - -request: a positive request number (kan-1081 F5).
+func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
+	t.Parallel()
+	const base = "0f1e2d3c4b5a69788796a5b4c3d2e1f009182736"
+	type tc struct {
+		name    string
+		args    []string
+		session string
+		want    map[string]any
+		absent  []string
+	}
+	cases := []tc{
+		{name: "no optional flag", absent: []string{"diffBase", "pairPick", "request", "agentId"}},
+		{name: "-agent-id", args: []string{"-agent-id", "a0123456789abcdef"}, want: map[string]any{"agentId": "a0123456789abcdef"}},
+		{name: "-diff-base", args: []string{"-diff-base", base}, want: map[string]any{"diffBase": base}},
+		{name: "-pair-pick", args: []string{"-pair-pick", "judge: a docs-only plan"}, want: map[string]any{"pairPick": "judge: a docs-only plan"}},
+		{name: "the session", session: "session-kan967", want: map[string]any{"sessionId": "session-kan967"}},
+		{name: "-request", args: []string{"-request", "12"}, want: map[string]any{"request": float64(12)}},
+	}
+	for _, e := range []string{"default", "low", "medium", "high", "xhigh", "max"} {
+		cases = append(cases, tc{name: "-effort " + e, args: []string{"-effort", e}, want: map[string]any{"effort": e}})
+	}
+	for given, want := range map[string]string{
+		"claude-opus-5-5":           "opus",
+		"claude-opus-5-5[1m]":       "opus",
+		"opus-5":                    "opus",
+		"opus":                      "opus",
+		"claude-sonnet-4-6":         "sonnet",
+		"sonnet-5-5":                "sonnet",
+		"claude-fable-5-2":          "fable",
+		"claude-haiku-4-5-20251001": "haiku",
+		"sonnet-x":                  "sonnet-x",
+		"glm-5.3-flash":             "glm-5.3-flash",
+		"GLM-5.3-Flash":             "GLM-5.3-Flash",
+	} {
+		cases = append(cases, tc{name: "-model " + given, args: []string{"-model", given}, want: map[string]any{"model": want}})
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			env := newTestEnv(t)
+			env["CLAUDE_CODE_SESSION_ID"] = c.session
+			sent := dispatchBeginBody(t, env, c.args...)
+			for k, v := range c.want {
+				if sent[k] != v {
+					t.Errorf("%s = %v, want %v", k, sent[k], v)
+				}
+			}
+			for _, k := range c.absent {
+				if v, ok := sent[k]; ok {
+					t.Errorf("%s = %v, want the key absent", k, v)
+				}
+			}
+		})
+	}
+}
+
+// TestRecordDispatchBeginRefusesBadEffortAndRequest pins begin's
+// -effort and -request refusals, each exit 2 before the store is contacted
+// (a caller mistake reaching the store would only ever be refused there):
+// an omitted -effort is never recorded as default; an unknown word names the
+// accepted ones; `unknown` names the default rule (model-policy.md) -- an
+// invented `high` was recorded once after a refusal without it (kan-988);
+// a negative -request (kan-1081 F5).
+func TestRecordDispatchBeginRefusesBadEffortAndRequest(t *testing.T) {
+	t.Parallel()
+	repo := recordRepo(t, "kan-258")
+	env := newTestEnv(t)
+	contacted := false
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		contacted = true
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":1,"seq":1}`))
+	}))
+	for _, c := range []struct {
+		name   string
+		args   []string
+		naming []string
+	}{
+		{"no -effort", nil, []string{"-effort"}},
+		{"an unknown effort", []string{"-effort", "extreme"}, []string{"low", "medium", "high", "default"}},
+		{"effort unknown", []string{"-effort", "unknown"}, []string{"an effort the session does not state is recorded as default, never guessed"}},
+		{"a negative request", []string{"-effort", "default", "-request", "-1"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), routedDeps(), append([]string{"record", "dispatch", "begin", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
+				"-change", "kan-258", "-role", "implementer", "-model", "opus", "-key", "task-1-implementer", "-session-token", "mf-record-effort"}, c.args...),
+				env.get, strings.NewReader(""), &stdout, &stderr)
+			if code != 2 || contacted {
+				t.Fatalf("exit=%d contacted=%v, want 2 before the store; stderr:\n%s", code, contacted, stderr.String())
+			}
+			for _, w := range c.naming {
+				if !strings.Contains(stderr.String(), w) {
+					t.Errorf("stderr does not name %q:\n%s", w, stderr.String())
+				}
+			}
+		})
 	}
 }

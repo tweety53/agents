@@ -295,26 +295,48 @@ func icPhys(dir, p string) (string, bool) {
 	return r, true
 }
 
-// cmd is a child process: run in dir with the child environment, found
-// over env's PATH, its stderr passed straight through.
-func (c *ic) cmd(dir, name string, args ...string) *exec.Cmd {
+// run is a run-to-completion child process through env.Exec: name found
+// over env's PATH (127, bash's "command not found", when it is not), run
+// in dir with the child environment, stdin nil for none. Its stderr is
+// returned, not passed through; see out and pass.
+func (c *ic) run(dir string, stdin []byte, name string, args ...string) core.Result {
 	path := name
-	found := true
 	if !strings.Contains(name, "/") {
-		path, found = core.LookPath(c.env, name)
+		p, ok := core.LookPath(c.env, name)
+		if !ok {
+			return core.Result{Code: 127}
+		}
+		path = p
 	}
-	cmd := exec.Command(path, args...)
-	if !found {
-		cmd.Path = name
-		cmd.Err = &exec.Error{Name: name, Err: exec.ErrNotFound}
+	call := core.Call{Name: path, Args: args, Dir: dir, Env: c.childEnv}
+	if stdin != nil {
+		call.Stdin = bytes.NewReader(stdin)
 	}
-	cmd.Dir = dir
-	cmd.Env = c.childEnv
-	cmd.Stderr = c.stderr
-	return cmd
+	r := core.Runner(c.env)(call)
+	if errors.Is(r.Err, fs.ErrNotExist) {
+		r.Code = 127
+	}
+	return r
 }
 
-// rcOf is `$?`: 127 for a command never found, as bash gives it.
+// out is `"$(cmd)"` in dir: stdout, trailing newlines stripped, and `$?`;
+// its stderr goes to c.stderr.
+func (c *ic) out(dir, name string, args ...string) (string, int) {
+	r := c.run(dir, nil, name, args...)
+	c.stderr.Write(r.Stderr)
+	return strings.TrimRight(string(r.Stdout), "\n"), r.Code
+}
+
+// pass is a bare call in dir: stdout to c.stdout, stderr to c.stderr, `$?`.
+func (c *ic) pass(dir string, stdin []byte, name string, args ...string) int {
+	r := c.run(dir, stdin, name, args...)
+	c.stdout.Write(r.Stdout)
+	c.stderr.Write(r.Stderr)
+	return r.Code
+}
+
+// rcOf is `$?` of a sibling child: 127 for a command never found, as bash
+// gives it.
 func rcOf(err error) int {
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 		return 127
@@ -322,7 +344,8 @@ func rcOf(err error) int {
 	return core.ExitCode(err)
 }
 
-// capture is `"$(cmd)"`: stdout, trailing newlines stripped, and `$?`.
+// capture is `"$(cmd)"` of a sibling child: stdout, trailing newlines
+// stripped, and `$?`.
 func (c *ic) capture(cmd *exec.Cmd) (string, int) {
 	var b bytes.Buffer
 	cmd.Stdout = &b
@@ -330,28 +353,37 @@ func (c *ic) capture(cmd *exec.Cmd) (string, int) {
 	return strings.TrimRight(b.String(), "\n"), rc
 }
 
+// gitRun is git in `/` as core.GitCall builds it (env from core.ChildEnv),
+// run through the guard's runner.
+func (c *ic) gitRun(args ...string) core.Result {
+	env := c.env
+	env.Dir = "/"
+	return core.Runner(c.env)(core.GitCall(env, nil, args...))
+}
+
 // git runs git in `/`, its stdout captured and its stderr passed through.
 func (c *ic) git(args ...string) (string, bool) {
-	out, rc := c.capture(c.cmd("/", "git", args...))
-	return out, rc == 0
+	r := c.gitRun(args...)
+	c.stderr.Write(r.Stderr)
+	return core.Trimmed(r)
 }
 
 // gitQuiet is c.git with `2>/dev/null`.
 func (c *ic) gitQuiet(args ...string) (string, bool) {
-	cmd := c.cmd("/", "git", args...)
-	cmd.Stderr = nil
-	out, rc := c.capture(cmd)
-	return out, rc == 0
+	return core.Trimmed(c.gitRun(args...))
 }
 
 // gitPass runs git with both streams passed through, as a bare call did.
 func (c *ic) gitPass(args ...string) bool {
-	cmd := c.cmd("/", "git", args...)
-	cmd.Stdout = c.stdout
-	return cmd.Run() == nil
+	r := c.gitRun(args...)
+	c.stdout.Write(r.Stdout)
+	c.stderr.Write(r.Stderr)
+	return r.Code == 0
 }
 
-// sibling is sibling guard name's child process, run like c.cmd's.
+// sibling is sibling guard name's child process (a long-lived flow-guard
+// re-exec, so it stays on exec.Command), run in `/` with the child
+// environment, its stderr passed straight through.
 func (c *ic) sibling(name string, args ...string) *exec.Cmd {
 	cmd := core.RunSibling(c.env, name, args...)
 	cmd.Dir = "/"
@@ -398,9 +430,10 @@ func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
 	if !ok {
 		return "", 2
 	}
-	rebase := c.cmd("/", "git", "-C", w, "rebase", onto)
-	rebase.Stdout = c.stderr
-	if rebase.Run() == nil {
+	r := c.run("/", nil, "git", "-C", w, "rebase", onto)
+	c.stderr.Write(r.Stdout)
+	c.stderr.Write(r.Stderr)
+	if r.Code == 0 {
 		c.say("REBASED: " + w + " — onto " + onto)
 		return onto, 0
 	}
@@ -431,9 +464,8 @@ func (c *ic) relay(out string) {
 
 func (c *ic) markBegin(stage string) {
 	c.openStage = stage
-	cmd := c.cmd("/", "flow", "stage", "begin", "-C", c.main, "-command", "/flow", "-stage", stage,
-		"-harness", c.harness, "-session-token", c.token, c.name)
-	if cmd.Run() != nil {
+	if _, rc := c.out("/", "flow", "stage", "begin", "-C", c.main, "-command", "/flow", "-stage", stage,
+		"-harness", c.harness, "-session-token", c.token, c.name); rc != 0 {
 		fmt.Fprintf(c.stderr, "%s: warning: flow stage begin %s failed\n", c.prog, stage)
 	}
 }
@@ -445,8 +477,7 @@ func (c *ic) markEnd(stage, outcome string, reason ...string) {
 	for _, r := range reason {
 		args = append(args, "-reason", r)
 	}
-	cmd := c.cmd("/", "flow", append(args, c.name)...)
-	if cmd.Run() != nil {
+	if _, rc := c.out("/", "flow", append(args, c.name)...); rc != 0 {
 		fmt.Fprintf(c.stderr, "%s: warning: flow stage end %s failed\n", c.prog, stage)
 	}
 	c.openStage = ""
@@ -531,7 +562,7 @@ func (c *ic) mainOfGone(w string) (string, bool) {
 // gone, empty when that cannot be derived), mains the distinct main
 // checkouts, <main-checkout> always among them.
 func (c *ic) loadSet() error {
-	state, rc := c.capture(c.cmd("/", "flow", "state", "get", "-C", c.main, c.name))
+	state, rc := c.out("/", "flow", "state", "get", "-C", c.main, c.name)
 	if rc != 0 {
 		return c.die("flow-state-get-failed", "flow state get %s failed", c.name)
 	}
@@ -659,8 +690,8 @@ func (c *ic) reshapeFile(w string) string {
 // worktree needs no implementation subject.
 func (c *ic) implPaths(w, rev string) []string {
 	p := core.SpecRootLeaf(w, c.stderr) + "/changes/"
-	diff, _ := c.capture(c.cmd("/", "git", "-C", w, "diff", "--no-renames", "--name-only", rev))
-	others, _ := c.capture(c.cmd("/", "git", "-C", w, "ls-files", "--others", "--exclude-standard"))
+	diff, _ := c.out("/", "git", "-C", w, "diff", "--no-renames", "--name-only", rev)
+	others, _ := c.out("/", "git", "-C", w, "ls-files", "--others", "--exclude-standard")
 	var out []string
 	for _, l := range append(core.ReadLines(diff), core.ReadLines(others)...) {
 		dir, _, _ := strings.Cut(strings.TrimPrefix(l, p), "/")
@@ -697,7 +728,7 @@ func (c *ic) linkOnly(i int, rev string) bool {
 // writeState: the record with its state set, updatedBy /flow, prUrl when
 // pr is given, and its worktrees narrowed to keep when keep is non-nil.
 func (c *ic) writeState(state string, keep []string, pr string) bool {
-	j, rc := c.capture(c.cmd("/", "flow", "state", "get", "-C", c.main, c.name))
+	j, rc := c.out("/", "flow", "state", "get", "-C", c.main, c.name)
 	if rc != 0 {
 		return false
 	}
@@ -727,10 +758,7 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 		set("worktrees", wts)
 	}
 	b, _ := json.Marshal(rec)
-	cmd := c.cmd("/", "flow", "state", "set", "-C", c.main, c.name)
-	cmd.Stdin = bytes.NewReader(b)
-	cmd.Stdout = c.stdout
-	return cmd.Run() == nil
+	return c.pass("/", b, "flow", "state", "set", "-C", c.main, c.name) == 0
 }
 
 // rebaseLint: a textually clean rebase can still break the build — one

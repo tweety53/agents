@@ -5,10 +5,8 @@ package core
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 )
 
@@ -20,24 +18,11 @@ func Flow(env Env, combined bool, args ...string) ([]byte, []byte, int) {
 	if !ok {
 		return []byte(pcNotFound), []byte(pcNotFound + "\n"), pcNotFoundC
 	}
-	cmd := exec.Command(flow, args...)
-	cmd.Dir = env.Dir
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	if combined {
-		cmd.Stderr = &out
+	r := Runner(env)(Call{Name: flow, Args: args, Dir: env.Dir, Combined: combined})
+	if r.Err != nil {
+		return r.Stdout, []byte(r.Err.Error() + "\n"), 126
 	}
-	err := cmd.Run()
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return out.Bytes(), errb.Bytes(), 0
-	case errors.As(err, &ee):
-		return out.Bytes(), errb.Bytes(), WaitExitCode(ee.ProcessState)
-	default:
-		return out.Bytes(), []byte(err.Error() + "\n"), 126
-	}
+	return r.Stdout, r.Stderr, r.Code
 }
 
 // JQRaw is `jq -r` of one value: a string's text, null (or absent) as

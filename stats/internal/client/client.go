@@ -29,7 +29,10 @@ import (
 // above the daemon's request-body cap (internal/api.maxRequestBodyBytes)
 // because the self-review bundle of a large change is read whole and runs
 // past 2 MiB.
-const maxResponseBytes = 128 << 20
+//
+// It is a var only so a test can lower it (export_test.go); nothing else
+// assigns it.
+var maxResponseBytes int64 = 128 << 20
 
 // daemonHeaderName and daemonHeaderValue must match internal/api's
 // DaemonHeader and DaemonHeaderValue exactly. They are kept as literal
@@ -720,7 +723,7 @@ func (c *Client) doHeader(req *http.Request) (body []byte, status int, fromDaemo
 	// loudly is strictly safer than every caller inventing its own
 	// detection -- the decoders mostly catch it by accident, and the one
 	// raw-markdown read (the self-review bundle) would not catch it at all.
-	if len(body) > maxResponseBytes {
+	if int64(len(body)) > maxResponseBytes {
 		return nil, 0, false, nil, fmt.Errorf("%w: response body overflows the %d-byte cap -- truncated, not served whole", ErrUnavailable, maxResponseBytes)
 	}
 	return body, resp.StatusCode, fromDaemon, resp.Header, nil

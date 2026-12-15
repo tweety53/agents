@@ -2,107 +2,79 @@ package integrate
 
 import (
 	"bytes"
-	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// cwlFx is a main checkout on `main` with linked worktrees on spectre/demo,
-// spectre/other and a detached HEAD.
-func cwlFx(t *testing.T) (sandbox, main string) {
-	t.Helper()
-	sandbox = t.TempDir()
-	main = sandbox + "/repo"
-	var g guardtest.FxGit
-	g.CopyShape(main, guardtest.RepoShape{Branch: "main"})
-	g.Write(main+"/README.md", "seed")
-	g.Git(main, "add", "-A")
-	g.Git(main, "commit", "-q", "-m", "seed")
-	g.Git(main, "worktree", "add", "-q", "-b", "spectre/demo", main+"/.worktrees/demo")
-	g.Git(main, "worktree", "add", "-q", "-b", "spectre/other", main+"/.worktrees/other")
-	g.Git(main, "worktree", "add", "-q", "--detach", main+"/.worktrees/detached")
-	if g.Err != nil {
-		t.Fatal(g.Err)
-	}
-	guardtest.Mkdir(t, sandbox+"/plain")
-	guardtest.Mkdir(t, main+"/.worktrees/demo/sub")
-	return sandbox, main
-}
-
-// cwlRun calls checkChangeWorktreeLocation directly and pins its exit code
-// and its whole stdout; a cannot-answer exit must say why on stderr.
-func cwlRun(t *testing.T, env core.Env, rc int, want string, args ...string) {
-	t.Helper()
-	var out, errb bytes.Buffer
-	got := checkChangeWorktreeLocation(args, env, &out, &errb)
-	if got != rc || out.String() != want {
-		t.Fatalf("rc=%d stdout=%q stderr=%q; want %d and %q", got, out.String(), errb.String(), rc, want)
-	}
-	if rc == 2 && errb.Len() == 0 {
-		t.Fatal("cannot answer with nothing on stderr")
-	}
-}
-
-func TestChangeWorktreeLocationRefusesAMainCheckout(t *testing.T) {
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-	sandbox, main := cwlFx(t)
-	t.Run("main checkout on its default branch is refused and is also the wrong branch", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-MAIN-CHECKOUT: "+main+"\nWORKTREE-LOCATION-WRONG-BRANCH: "+main+" on main — expected flow/demo\n", main, "demo")
-	})
-	t.Run("main checkout on spectre/<name> is still refused, with only the main-checkout line", func(t *testing.T) {
-		t.Parallel()
-		_, main := cwlFx(t)
-		var g guardtest.FxGit
-		g.Git(main+"/.worktrees/demo", "checkout", "-q", "--detach")
-		g.Git(main, "checkout", "-q", "spectre/demo")
-		if g.Err != nil {
-			t.Fatal(g.Err)
-		}
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-MAIN-CHECKOUT: "+main+"\n", main, "demo")
-	})
-	t.Run("linked worktree of another change is refused", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/other on spectre/other — expected flow/demo\n", main+"/.worktrees/other", "demo")
-	})
-	t.Run("detached worktree is refused", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, env, 1, "WORKTREE-LOCATION-WRONG-BRANCH: "+main+"/.worktrees/detached on detached — expected flow/demo\n", main+"/.worktrees/detached", "demo")
-	})
-	for _, c := range []struct {
-		name string
-		args []string
+// TestChangeWorktreeLocation: a linked worktree on flow/<name> (or the
+// legacy spectre/<name>) passes; a main checkout, another change's branch or
+// a detached HEAD is refused at exit 1; a path git cannot answer for is exit 2.
+func TestChangeWorktreeLocation(t *testing.T) {
+	wt := t.TempDir()
+	ok := func(s string) core.Result { return core.Result{Stdout: []byte(s + "\n")} }
+	const linked, common = "/repo/.git/worktrees/demo", "/repo/.git"
+	cases := []struct {
+		name        string
+		args        []string
+		inside      core.Result
+		gitDir      core.Result
+		branch      core.Result
+		wantRc      int
+		wantOut     string
+		wantReasons []string
 	}{
-		{"no arguments cannot answer", nil},
-		{"one argument cannot answer", []string{main}},
-		{"empty name cannot answer", []string{main, ""}},
-		{"missing directory cannot answer", []string{sandbox + "/nope", "demo"}},
-		{"non-git directory cannot answer", []string{sandbox + "/plain", "demo"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			cwlRun(t, env, 2, "", c.args...)
+		{name: "linked worktree on flow/<name>", gitDir: ok(linked), branch: ok("flow/demo"),
+			wantOut: "WORKTREE-LOCATION-OK: " + wt + " on flow/demo"},
+		{name: "linked worktree on the legacy spectre/<name>", gitDir: ok(linked), branch: ok("spectre/demo"),
+			wantOut: "WORKTREE-LOCATION-OK: " + wt + " on spectre/demo"},
+		{name: "main checkout on its change branch", gitDir: ok(common), branch: ok("flow/demo"), wantRc: 1,
+			wantOut: "WORKTREE-LOCATION-MAIN-CHECKOUT: " + wt + "\n", wantReasons: []string{"worktree-location-wrong"}},
+		{name: "another change's branch", gitDir: ok(linked), branch: ok("flow/other"), wantRc: 1,
+			wantOut: "WORKTREE-LOCATION-WRONG-BRANCH: " + wt + " on flow/other — expected flow/demo", wantReasons: []string{"worktree-location-wrong"}},
+		{name: "detached HEAD", gitDir: ok(linked), branch: core.Result{Code: 1}, wantRc: 1,
+			wantOut: "on detached — expected flow/demo", wantReasons: []string{"worktree-location-wrong"}},
+		{name: "not a work tree", inside: core.Result{Code: 128}, wantRc: 2, wantReasons: []string{"not-a-git-work-tree"}},
+		{name: "git dir unreadable", gitDir: core.Result{Code: 128}, wantRc: 2, wantReasons: []string{"cannot-resolve-the-git-dir"}},
+		{name: "usage", args: []string{wt}, wantRc: 2, wantReasons: []string{"usage"}},
+		{name: "missing directory", args: []string{wt + "/gone", "demo"}, wantRc: 2, wantReasons: []string{"not-a-readable-directory"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.args == nil {
+				tc.args = []string{wt, "demo"}
+			}
+			if tc.inside.Stdout == nil && tc.inside.Code == 0 {
+				tc.inside = ok("true")
+			}
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				"git -C " + wt + " rev-parse --is-inside-work-tree":                   tc.inside,
+				"git -C " + wt + " rev-parse --path-format=absolute --git-dir":        tc.gitDir,
+				"git -C " + wt + " rev-parse --path-format=absolute --git-common-dir": ok(common),
+				"git -C " + wt + " symbolic-ref --short -q HEAD":                      tc.branch,
+			}}
+			reasons := &core.Reasons{}
+			child := []string{"FLOW_CHILD=1"}
+			env := core.Env{Getenv: func(string) string { return "" }, Exec: fx.Run, Reasons: reasons, Environ: func() []string { return child }}
+			var out, errb bytes.Buffer
+			rc := checkChangeWorktreeLocation(tc.args, env, &out, &errb)
+			if rc != tc.wantRc || !strings.Contains(out.String(), tc.wantOut) {
+				t.Fatalf("rc %d, out %q, err %q; want rc %d carrying %q", rc, out.String(), errb.String(), tc.wantRc, tc.wantOut)
+			}
+			if tc.wantRc == 2 && out.Len() != 0 {
+				t.Errorf("exit 2 printed %q on stdout, want nothing", out.String())
+			}
+			if !slices.Equal(reasons.IDs(), tc.wantReasons) {
+				t.Errorf("reasons %q, want %q", reasons.IDs(), tc.wantReasons)
+			}
+			for _, c := range fx.Calls {
+				if !slices.Equal(c.Env, child) {
+					t.Errorf("git %q ran under %q, want the child environment %q", c.Args, c.Env, child)
+				}
+			}
 		})
 	}
-}
-
-func TestChangeWorktreeLocationAdmitsAChangeWorktree(t *testing.T) {
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-	_, main := cwlFx(t)
-	t.Run("linked worktree on spectre/<name> passes", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, env, 0, "WORKTREE-LOCATION-OK: "+main+"/.worktrees/demo on spectre/demo\n", main+"/.worktrees/demo", "demo")
-	})
-	t.Run("a subdirectory of the change worktree passes", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, env, 0, "WORKTREE-LOCATION-OK: "+main+"/.worktrees/demo/sub on spectre/demo\n", main+"/.worktrees/demo/sub", "demo")
-	})
-	t.Run("a relative worktree resolves against the caller's cwd and is printed as given", func(t *testing.T) {
-		t.Parallel()
-		cwlRun(t, core.Env{Getenv: os.Getenv, Dir: main}, 0, "WORKTREE-LOCATION-OK: .worktrees/demo on spectre/demo\n", ".worktrees/demo", "demo")
-	})
 }

@@ -1,9 +1,7 @@
 package gitops
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,112 +11,122 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// setFetchHead writes path as a full fetch of origin of the repository it
-// sits in leaves it (empty when !ok, as a failed fetch leaves it) with a
-// modification time age ago.
-func setFetchHead(t *testing.T, path string, ok bool, age time.Duration) {
-	t.Helper()
-	body := ""
-	if ok {
-		repo, _, _ := strings.Cut(path, "/.git/")
-		url, _ := core.Capture(exec.Command("git", "-C", repo, "remote", "get-url", "origin"))
-		refs, _ := core.Capture(exec.Command("git", "-C", repo, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"))
-		for _, b := range strings.Fields(refs) {
-			body += "0000000000000000000000000000000000000000\tnot-for-merge\tbranch '" + b + "' of " + fetchURL(strings.TrimSpace(url)) + "\n"
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, path, body)
-	at := time.Now().Add(-age)
-	if err := os.Chtimes(path, at, at); err != nil {
-		t.Fatal(err)
+// TestFetchedRecently: a fresh, non-empty FETCH_HEAD (the repository's or a
+// linked worktree's) counts only when a fetch of origin's every branch wrote
+// it; a stale or empty one, a single-ref fetch or another remote's fetch
+// leaves origin's other refs as old as they were.
+func TestFetchedRecently(t *testing.T) {
+	const url = "git@example.com:team/x.git"
+	full := "0000\tnot-for-merge\tbranch 'main' of example.com:team/x\n0000\tnot-for-merge\tbranch 'b2' of example.com:team/x\n"
+	for _, tc := range []struct {
+		name    string
+		body    string
+		age     time.Duration
+		linked  bool // the file sits in a linked worktree's git dir
+		refs    string
+		answers map[string]core.Result
+		want    bool
+	}{
+		{name: "full fetch of origin counts", body: full, age: 10 * time.Second, want: true},
+		{name: "a linked worktree's fetch counts", body: full, age: 10 * time.Second, linked: true, want: true},
+		{name: "stale fetch does not", body: full, age: 2 * time.Minute},
+		{name: "failed (empty) fetch does not", body: "", age: 10 * time.Second},
+		{name: "single-ref fetch does not", body: "0000\t\tbranch 'main' of example.com:team/x\n", age: 10 * time.Second},
+		{name: "another remote's fetch does not", body: strings.ReplaceAll(full, "team/x", "other/y"), age: 10 * time.Second},
+		{name: "a malformed line does not", body: "garbage\n", age: 10 * time.Second},
+		{name: "a stale remote-tracking branch does not", body: full, age: 10 * time.Second, refs: "main\nb2\ngone\n"},
+		{name: "unreadable common dir", body: full, age: 10 * time.Second,
+			answers: map[string]core.Result{"rev-parse --path-format=absolute --git-common-dir": code(128)}},
+		{name: "unreadable remote url", body: full, age: 10 * time.Second,
+			answers: map[string]core.Result{"remote get-url origin": code(2)}},
+		{name: "unreadable origin refs", body: full, age: 10 * time.Second,
+			answers: map[string]core.Result{"for-each-ref --format=%(refname:lstrip=3) refs/remotes/origin": code(1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common := t.TempDir()
+			path := filepath.Join(common, "FETCH_HEAD")
+			if tc.linked {
+				path = filepath.Join(common, "worktrees", "other", "FETCH_HEAD")
+			}
+			guardtest.WriteFile(t, path, tc.body)
+			at := time.Now().Add(-tc.age)
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+			refs := tc.refs
+			if refs == "" {
+				refs = "HEAD\nmain\nb2\n"
+			}
+			answers := map[string]core.Result{
+				"rev-parse --path-format=absolute --git-common-dir":             ok(common + "\n"),
+				"remote get-url origin":                                         ok(url + "\n"),
+				"for-each-ref --format=%(refname:lstrip=3) refs/remotes/origin": ok(refs),
+			}
+			for k, v := range tc.answers {
+				answers[k] = v
+			}
+			keyed := map[string]core.Result{}
+			for k, v := range answers {
+				keyed["git -C /repo "+k] = v
+			}
+			f := newFx("", keyed, nil)
+			if got := fetchedRecently(core.Git(f.env, 0), "/repo"); got != tc.want {
+				t.Fatalf("fetchedRecently = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
-// fetchedSince reports whether path was rewritten -- a fetch ran -- after
-// before.
-func fetchedSince(t *testing.T, path string, before time.Time) bool {
-	t.Helper()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return !fi.ModTime().Before(before)
-}
-
-// TestResolveBaseBranchSkipsAFetchUnder60s: a non-empty FETCH_HEAD younger
-// than originFreshFor, the repository's or a linked worktree's, stands in for
-// the guard's fetch; an older or empty one (a failed fetch) fetches, and
-// --fetch always does.
-func TestResolveBaseBranchSkipsAFetchUnder60s(t *testing.T) {
-	t.Parallel()
-	fx, err := rbbMasters()
-	if err != nil {
-		t.Fatal(err)
-	}
-	wt := rbbCopy(t, fx.wt)
-	head := wt + "/.git/FETCH_HEAD"
-	for _, c := range []struct {
+// TestResolveBaseBranchFetchPolicy: a recent full fetch stands in for the
+// guard's own; an older one fetches, and --fetch always does.
+func TestResolveBaseBranchFetchPolicy(t *testing.T) {
+	for _, tc := range []struct {
 		name      string
-		args      []string
-		ok        bool
+		args      func(dir string) []string
 		age       time.Duration
-		linked    bool
 		wantFetch bool
 	}{
-		{"fresh skips", []string{wt}, true, 10 * time.Second, false, false},
-		{"fresh linked worktree skips", []string{wt}, true, 10 * time.Second, true, false},
-		{"stale fetches", []string{wt}, true, 2 * time.Minute, false, true},
-		{"failed fetch fetches", []string{wt}, false, 10 * time.Second, false, true},
-		{"forced fetches", []string{"--fetch", wt}, true, 10 * time.Second, false, true},
+		{"fresh skips", func(d string) []string { return []string{d} }, 10 * time.Second, false},
+		{"stale fetches", func(d string) []string { return []string{d} }, 2 * time.Minute, true},
+		{"forced fetches", func(d string) []string { return []string{"--fetch", d} }, 10 * time.Second, true},
 	} {
-		setFetchHead(t, head, c.ok, c.age)
-		if c.linked {
-			setFetchHead(t, head, true, 2*time.Minute)
-			setFetchHead(t, wt+"/.git/worktrees/other/FETCH_HEAD", true, c.age)
-		}
-		before := time.Now().Add(-time.Second)
-		var out, errb bytes.Buffer
-		if code := core.Registry["resolve-base-branch"](c.args, core.Env{Dir: t.TempDir(), Getenv: os.Getenv}, &out, &errb); code != 0 || out.String() != "main\n" {
-			t.Fatalf("%s: exit %d stdout %q stderr %q", c.name, code, out.String(), errb.String())
-		}
-		if got := fetchedSince(t, head, before); got != c.wantFetch {
-			t.Fatalf("%s: fetched %v, want %v", c.name, got, c.wantFetch)
-		}
-		if err := os.RemoveAll(wt + "/.git/worktrees"); err != nil {
-			t.Fatal(err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			dir, common := t.TempDir(), t.TempDir()
+			path := filepath.Join(common, "FETCH_HEAD")
+			guardtest.WriteFile(t, path, "0000\t\tbranch 'main' of example.com:team/x\n")
+			at := time.Now().Add(-tc.age)
+			if err := os.Chtimes(path, at, at); err != nil {
+				t.Fatal(err)
+			}
+			k := func(a ...string) string { return "git -C " + dir + " " + strings.Join(a, " ") }
+			f := newFx(t.TempDir(), map[string]core.Result{
+				k("rev-parse", "--git-dir"):                                              ok(".git\n"),
+				k("remote", "get-url", "origin"):                                         ok("git@example.com:team/x.git\n"),
+				k("rev-parse", "--path-format=absolute", "--git-common-dir"):             ok(common + "\n"),
+				k("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"): ok("main\n"),
+				k("-c", "core.askpass=true", "fetch", "--quiet", "origin"):               ok(""),
+				k("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"):      ok("origin/main\n"),
+				k("branch", "--show-current"):                                            ok("feat\n"),
+			}, nil)
+			if rc, out, e := f.run(ResolveBaseBranch, tc.args(dir)...); rc != 0 || out != "main\n" {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, e)
+			}
+			if got := f.called(k("-c", "core.askpass=true", "fetch", "--quiet", "origin")); got != tc.wantFetch {
+				t.Fatalf("fetched %v, want %v", got, tc.wantFetch)
+			}
+		})
 	}
 }
 
-// TestFetchedRecentlyNeedsAFullOriginFetch: a fresh FETCH_HEAD counts only
-// when a fetch of origin's every branch wrote it -- a single-ref fetch or
-// another remote's fetch leaves origin's other refs as old as they were.
-func TestFetchedRecentlyNeedsAFullOriginFetch(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	up, down := dir+"/up.git", dir+"/down"
-	rbbGit(t, dir, "init", "-q", "-b", "main", dir+"/seed")
-	rbbGit(t, dir+"/seed", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a")
-	rbbGit(t, dir+"/seed", "branch", "b2")
-	rbbGit(t, dir, "clone", "-q", "--bare", dir+"/seed", up)
-	rbbGit(t, dir, "clone", "-q", up, down)
-	rbbGit(t, down, "remote", "add", "other", dir+"/seed")
-	git := core.EnvGit(core.Env{Getenv: os.Getenv})
-	for _, c := range []struct {
-		name  string
-		fetch []string
-		want  bool
-	}{
-		{"full fetch of origin counts", []string{"origin"}, true},
-		{"single-ref fetch does not", []string{"origin", "main"}, false},
-		{"another remote's fetch does not", []string{"other"}, false},
+func TestFetchURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@host:x.git":            "host:x",
+		"https://user@host/x.git/":  "https://host/x",
+		"ssh://git@host/team/x.git": "ssh://host/team/x",
+		"/srv/origin.git":           "/srv/origin",
 	} {
-		rbbGit(t, down, append([]string{"fetch", "-q"}, c.fetch...)...)
-		if got := fetchedRecently(git, down); got != c.want {
-			t.Fatalf("%s: fetchedRecently %v, want %v", c.name, got, c.want)
+		if got := fetchURL(in); got != want {
+			t.Errorf("fetchURL(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

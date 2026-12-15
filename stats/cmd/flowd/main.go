@@ -236,7 +236,7 @@ func run(logger *slog.Logger) error {
 	// the pidfile check, the listener, then the pidfile write. Everything
 	// below this point runs only once this daemon holds the port it is
 	// about to serve.
-	lock, ln, err := acquireStartup(cfg, logger)
+	lock, ln, err := acquireStartup(cfg, logger, nil)
 	if err != nil {
 		return err
 	}
@@ -343,7 +343,7 @@ func run(logger *slog.Logger) error {
 			return ingestHookRuns(ctx, path, st.RecordHookRuns)
 		}, harvestInterval, logger)
 		go runIngest(watchCtx, "guard-runs", records.GuardRunsPath(os.Getenv), func(ctx context.Context, path string) error {
-			return ingestGuardRuns(ctx, path, st.RecordGuardRuns)
+			return ingestGuardRuns(ctx, path, nil, st.RecordGuardRuns)
 		}, harvestInterval, logger)
 	}
 
@@ -449,13 +449,16 @@ func run(logger *slog.Logger) error {
 // too, because api.New now runs after the listener is open: without this
 // call the loopback-only rule would be enforced only once a non-loopback
 // listener already existed.
-func acquireStartup(cfg config.Config, logger *slog.Logger) (*pidfile.Lock, net.Listener, error) {
+//
+// probe is the pidfile's process-name lookup; nil is the real one. Tests
+// inject one so the refusal path spawns no ps.
+func acquireStartup(cfg config.Config, logger *slog.Logger, probe func(pid int) (string, error)) (*pidfile.Lock, net.Listener, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, err
 	}
 
 	path := pidfile.Path(cfg.Port)
-	if err := pidfile.Check(path, logger); err != nil {
+	if err := pidfile.CheckWith(path, logger, probe); err != nil {
 		return nil, nil, err
 	}
 
@@ -549,7 +552,13 @@ func newTranscriptWatcher(transcriptsRoot string, st *store.Store, attributor *h
 // harvest.Window shape attribution actually needs. Each window's
 // ChangeFinishedAt comes from one FinishedAtByChange lookup per session
 // (decision finish-instant-store-lookup).
-type storeWindowSource struct{ st *store.Store }
+type storeWindowSource struct{ st windowStore }
+
+// windowStore is the slice of *store.Store storeWindowSource reads.
+type windowStore interface {
+	QueryStageRuns(ctx context.Context, q store.Query) ([]store.StageRun, int, error)
+	FinishedAtByChange(ctx context.Context, changeIDs []int64) (map[int64]time.Time, error)
+}
 
 func (s storeWindowSource) WindowsForSession(ctx context.Context, sessionID string) ([]harvest.Window, error) {
 	runs, _, err := s.st.QueryStageRuns(ctx, store.Query{
@@ -1131,7 +1140,7 @@ const startupRestampWindow = 7 * 24 * time.Hour
 // (kan-1048 self-review, 1-F: a daemon older than kan-1044's fix stamped
 // round-0 panel ends at its own close time). An error is logged and never
 // stops startup. It returns the number of rows moved.
-func restampRecentEnds(ctx context.Context, st *store.Store, now time.Time, agentEnd func(string) (time.Time, bool), logger *slog.Logger) int {
+func restampRecentEnds(ctx context.Context, st endRestamper, now time.Time, agentEnd func(string) (time.Time, bool), logger *slog.Logger) int {
 	since := now.Add(-startupRestampWindow)
 	n, err := st.RestampStampedEnds(ctx, since, agentEnd)
 	if err != nil {
@@ -1139,6 +1148,11 @@ func restampRecentEnds(ctx context.Context, st *store.Store, now time.Time, agen
 	}
 	logger.Info("flowd restamped stamped dispatch ends", "count", n, "since", since)
 	return n
+}
+
+// endRestamper is the slice of *store.Store restampRecentEnds calls.
+type endRestamper interface {
+	RestampStampedEnds(ctx context.Context, since time.Time, agentEnd func(agentID string) (time.Time, bool)) (int, error)
 }
 
 // restampEnds implements `flowd restamp-ends <since>`

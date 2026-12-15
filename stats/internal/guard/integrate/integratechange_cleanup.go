@@ -49,9 +49,7 @@ func icWithID(command, id string) string {
 // flow.self-review stage run -- the self-review pass's land marker, in
 // place of a committed report (KAN-1073). ok false when flowd cannot answer.
 func (c *ic) selfReviewCompleted() (done, ok bool) {
-	cmd := c.cmd("/", "flow", "stage", "completed", "-C", c.main, "-stage", "flow.self-review", c.name)
-	cmd.Stdout = c.stdout
-	switch rcOf(cmd.Run()) {
+	switch c.pass("/", nil, "flow", "stage", "completed", "-C", c.main, "-stage", "flow.self-review", c.name) {
 	case 0:
 		return true, true
 	case 1:
@@ -64,7 +62,7 @@ func (c *ic) selfReviewCompleted() (done, ok bool) {
 // selfReviewPassRow: the change holds a completed self-review-<name>-pass
 // dispatch row, the pass the flow.self-review stage mark stands for.
 func (c *ic) selfReviewPassRow() (bool, error) {
-	out, rc := c.capture(c.cmd("/", "flow", "record", "dispatches", "-change", c.name, "-C", c.main))
+	out, rc := c.out("/", "flow", "record", "dispatches", "-change", c.name, "-C", c.main)
 	if rc != 0 {
 		return false, c.die("self-review-state-unknown", "flowd cannot list the dispatches of %s — nothing was removed", c.name)
 	}
@@ -111,7 +109,7 @@ func (c *ic) cleanup() error {
 	// optional); a re-run past a removed canonical worktree already saved,
 	// since remove-change-worktrees refuses one holding an unsaved file.
 	if c.findCanonical() {
-		out, rc := c.capture(c.cmd("/", "flow", "change", "save", "-C", c.canon, c.name))
+		out, rc := c.out("/", "flow", "change", "save", "-C", c.canon, c.name)
 		if out != "" {
 			fmt.Fprintln(c.stdout, out)
 		}
@@ -132,7 +130,7 @@ func (c *ic) cleanup() error {
 	// before remove-change-worktrees deletes them, and their workspaces dropped after.
 	tasks := map[string][]string{}
 	for _, m := range c.mains {
-		refs, _ := c.capture(c.cmd(m, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"))
+		refs, _ := c.out(m, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 		tasks[m] = gitops.TaskBranches(refs, c.name)
 	}
 	for _, m := range c.mains {
@@ -156,7 +154,7 @@ func (c *ic) cleanup() error {
 		if orow == "" {
 			continue
 		}
-		out, rc := c.capture(c.cmd(m, "bash", "-c", orow))
+		out, rc := c.out(m, "bash", "-c", orow)
 		if rc != 0 {
 			c.say(fmt.Sprintf("WORKSPACE-ORPHANS-FAILED: %s — exit %d", m, rc))
 			continue
@@ -176,7 +174,7 @@ func (c *ic) cleanup() error {
 			}
 		}
 	}
-	sd, _ := c.capture(c.cmd("/", "flow", "state", "dir", "-C", c.main))
+	sd, _ := c.out("/", "flow", "state", "dir", "-C", c.main)
 	if art := sd + "/" + c.name + "-proposal-artifact.html"; core.IsFile(art) {
 		os.Remove(art)
 		c.say("PROPOSAL-ARTIFACT: removed")
@@ -242,7 +240,5 @@ func (c *ic) removeWorkspace(m, id string) (row string, failed bool) {
 }
 
 func (c *ic) bashIn(dir, command string) int {
-	cmd := c.cmd(dir, "bash", "-c", command)
-	cmd.Stdout = c.stdout
-	return rcOf(cmd.Run())
+	return c.pass(dir, nil, "bash", "-c", command)
 }

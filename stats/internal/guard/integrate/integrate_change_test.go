@@ -1,405 +1,382 @@
 package integrate
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// The integrate-change cases are its former bash harness's cases, each run
-// as its own bash session over that harness's own fixture, `g`, `to_land`
-// and `peer_fix_case`, kept verbatim so every case's setup
-// and every `check` expression is the harness's own. Only `sut` changes: it
-// hands its argv and environment back to this test, which runs
-// core.Registry["integrate-change"] in process and returns OUT, RC and the
-// stderr file — so the cases exercise the Go under `go test -cover`, and
-// each `check` label is a subtest of its case.
+func ok(s string) core.Result { return core.Result{Stdout: []byte(s + "\n")} }
 
-// icDriver is the session's own protocol: a marker line on stdout per
-// `sut` call, `check` verdict and `halt`.
-const icDriver = `set -u
-SUT="$IC_GUARD"
-OUT=""; RC=0
-check() { if eval "$2"; then printf '\n__IC_PASS__ %s\n' "$1"; else printf '\n__IC_FAIL__ %s\n' "$1"; fi; }
-halt() { printf '%s\n%s\n' "$OUT" "$(cat "$WORK/stderr")" >&2; printf '\n__IC_HALT__ %s\n' "$1"; exit 1; }
-sut() {
-  PATH="$WORK/bin:$PATH" GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid \
-    GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid \
-    FLOW_GUARD_REPO_ROOT="$IC_REPO" env -0 >"$IC_TMP/sut.env"
-  printf '%s\0' "$@" --harness test --session-token mf-test >"$IC_TMP/sut.args"
-  printf '\n__IC_SUT__\n'
-  read -r _ <"$IC_TMP/sut.ack"
-  OUT="$(cat "$IC_TMP/sut.out")"; RC="$(cat "$IC_TMP/sut.rc")"
-  cp "$IC_TMP/sut.err" "$WORK/stderr"
+// icBin is a PATH directory holding the commands integrate-change resolves
+// (git, flow, gh, bash) as empty executables: found, never run.
+func icBin(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	for _, n := range []string{"git", "flow", "gh", "bash"} {
+		if err := os.WriteFile(filepath.Join(bin, n), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bin
 }
-`
 
-// icHelpers is the harness's fixture and shared case helpers, fixture's
-// temp directory under the test's own.
-const icHelpers = `g() { GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
-fixture() {
-  WORK="$(cd "$(mktemp -d "$IC_TMP/work.XXXXXX")" && pwd -P)"
-  printf '\n__IC_FIXTURE__ %s\n' "$WORK"
-  read -r _ <"$IC_TMP/sut.ack"
-  ln "$IC_STUBS/flow" "$WORK/bin/flow"
+// icUnit is an ic on fx, its commands resolved over bin, its output in out
+// and errb.
+func icUnit(t *testing.T, bin string, fx *guardtest.FakeExec) (*ic, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	env := core.Env{Getenv: func(k string) string {
+		if k == "PATH" {
+			return bin
+		}
+		return ""
+	}, Environ: func() []string { return []string{"K=V"} }, Exec: fx.Run}
+	return &ic{env: env, stdout: &out, stderr: &errb, prog: "integrate-change", main: "/m", name: "demo",
+		harness: "test", token: "tok", base: "main", childEnv: []string{"K=V"}}, &out, &errb
 }
-fixture_build() {
-  WORK="$(cd "$(mktemp -d "$IC_TMP/work.XXXXXX")" && pwd -P)"
-  local r
-  for r in a b; do
-    g init -q --bare -b main "$WORK/$r-origin.git"
-    g init -q -b main "$WORK/$r"
-    printf 'base\n' >"$WORK/$r/base.txt"
-    printf '.flow/sdd/\n.flow/changes/\n.superpowers/\nspectre/changes/\n' >"$WORK/$r/.gitignore"
-    if [ "$r" = a ]; then
-      mkdir -p "$WORK/a/.flow" "$WORK/a/spectre/changes"
-      printf '# project\n\n## default landing route\n\nmerge and push\n' >"$WORK/a/.flow/project.md"
-      printf 'b ../b\n' >"$WORK/a/spectre/peers"
-    fi
-    g -C "$WORK/$r" add -A && g -C "$WORK/$r" commit -qm base
-    g -C "$WORK/$r" remote add origin "$WORK/$r-origin.git"
-    g -C "$WORK/$r" push -q -u origin main
-    g -C "$WORK/$r" remote set-head origin main
-    g -C "$WORK/$r" worktree add -q -b spectre/demo "$WORK/$r-worktrees/demo" main
-    printf 'work in %s\n' "$r" >"$WORK/$r-worktrees/demo/work-$r.txt"
-    g -C "$WORK/$r-worktrees/demo" add -A
-    g -C "$WORK/$r-worktrees/demo" commit -qm "feat($r): task 1" -m "Task-Id: 1"
-  done
-  local c="$WORK/a-worktrees/demo/spectre/changes/demo"
-  mkdir -p "$c"
-  printf '# Tasks\n\n- [x] 1. Do the work\n' >"$c/tasks.md"
-  printf '# demo\n\n## Parts\n\n` + "`" + `b:demo` + "`" + `\n\n## Branch\n\nmain\n\n## Merge order\n\n1. ` + "`" + `b` + "`" + `\n2. ` + "`" + `.` + "`" + `\n' >"$c/link.md"
 
-  mkdir -p "$WORK/bin" "$WORK/statedir"
-  # Run 1 no longer calls spectre: any call fails the run.
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$WORK/bin/spectre"
-  chmod +x "$WORK/bin/spectre"
-  printf '{"state":"IN_PROGRESS","branch":"spectre/demo","worktrees":{"%s":"%s","%s":"%s"},"jiraIssue":"KAN-1","prUrl":null,"updatedBy":"/flow"}\n' \
-    "$WORK/a-worktrees/demo" "$(git -C "$WORK/a" rev-parse main)" \
-    "$WORK/b-worktrees/demo" "$(git -C "$WORK/b" rev-parse main)" >"$WORK/state.json"
-}
-to_land() {
-  sut prepare "$WORK/a" demo
-  check "${1}prepare exits 0" '[ "$RC" -eq 0 ]'
-  [ "$RC" -eq 0 ] || halt prepare
-  printf '\n## integrate run\n\nnarrative\n' >>"$WORK/a-worktrees/demo/spectre/changes/demo/narrative.md"
-  sut commit "$WORK/a" demo "$WORK/a-worktrees/demo=feat(a): do the work" "$WORK/b=feat(b): do the work"
-  check "${1}commit exits 0" '[ "$RC" -eq 0 ]'
-  [ "$RC" -eq 0 ] || halt commit
-  [ "${2:-}" = no-report ] && return 0
-  touch "$WORK/sr-completed"
-}`
-
-// icFlowStub is the fixture's fake flow CLI; it finds its fixture from its
-// own path, so one body serves every case and WriteExec links each copy to
-// one assessed inode. A verb it does not list is logged to unknown-verbs.log,
-// which icRun fails on: a caller may swallow the exit status.
-const icFlowStub = `#!/usr/bin/env bash
-W="${0%/bin/*}"
-case "$1 $2" in
-  "state get") cat "$W/state.json" ;;
-  "state set") cat >"$W/state.json" ;;
-  "state dir") echo "$W/statedir" ;;
-  "state list") echo '{"source":"store","complete":true,"records":[{"name":"demo"}]}' ;;
-  "stage begin"|"stage end") echo "$*" >>"$W/stages.log" ;;
-  "stage completed") [ -f "$W/sr-unreachable" ] && exit 2; [ -f "$W/sr-completed" ] ;;
-  "record findings") [ -f "$W/fail-findings" ] && exit 1; echo '[]' ;;
-  "self-review findings") cat "$W/sr-findings.json" 2>/dev/null || echo '[]' ;;
-  "self-review bundle") printf 'found: 1 of 1 sources; skipped: 0 of 1 sources\n' ;;
-  "self-review finding") echo "$*" >>"$W/fixed.log" ;;
-  "record dispatch") echo "$*" >>"$W/dispatch.log" ;;
-  "record dispatches") cat "$W/dispatches.json" 2>/dev/null || echo '[{"key":"task-1-implementer","outcome":"completed"},{"key":"self-review-demo-pass","outcome":"completed"}]' ;;
-  "record decisions") echo '[]' ;;
-  "record passes") echo '[{"id":1,"round":0,"note":"roster: full"}]' ;;
-  "state add-worktree"|"change file") : ;;
-  "change save") echo "$*" >>"$W/saves.log"; [ -f "$W/fail-save" ] && { echo "missing: tasks.md"; exit 1; }; : ;;
-  *) echo "$*" >>"$W/unknown-verbs.log"; exit 2 ;;
-esac
-`
-
-type icCaseDef struct{ name, script string }
-
-// icRunCases runs each case on its own fixture, in parallel.
-func icRunCases(t *testing.T, cases []icCaseDef) {
-	t.Parallel()
+// TestIntegrateChangeParse: every argument refusal exits 2 with its reason.
+func TestIntegrateChangeParse(t *testing.T) {
+	m := t.TempDir()
+	cases := []struct {
+		name   string
+		args   []string
+		reason string
+	}{
+		{"usage", []string{"prepare", m}, "usage"},
+		{"not a directory", []string{"prepare", m + "/gone", "demo"}, "not-a-directory"},
+		{"change name not plain", []string{"prepare", m, "Demo"}, "change-name-not-plain"},
+		{"empty pr url", []string{"land", m, "demo", "--pr-url", "/w="}, "bad-pr-url"},
+		{"unknown argument", []string{"land", m, "demo", "--bogus"}, "unknown-argument"},
+		{"no harness", []string{"prepare", m, "demo"}, "harness-or-token-missing"},
+		{"unknown subcommand", []string{"bogus", m, "demo", "--harness", "h", "--session-token", "t"}, "unknown-subcommand"},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			icRun(t, tc.script)
+			reasons := &core.Reasons{}
+			env := core.Env{Getenv: func(string) string { return "" }, LookupEnv: func(string) (string, bool) { return "", false },
+				Reasons: reasons, Dir: "/"}
+			var out, errb bytes.Buffer
+			if rc := integrateChange(tc.args, env, &out, &errb); rc != 2 {
+				t.Fatalf("rc %d, want 2; stderr %q", rc, errb.String())
+			}
+			if !slices.Equal(reasons.IDs(), []string{tc.reason}) {
+				t.Errorf("reasons %q, want %q", reasons.IDs(), tc.reason)
+			}
 		})
 	}
 }
 
-func icRun(t *testing.T, script string) {
-	tmp := t.TempDir()
-	repo, err := filepath.Abs("../../../..")
-	if err != nil {
-		t.Fatal(err)
+// TestICRunsThroughExec: every child runs through env.Exec with the child
+// environment, its stderr passed through; a command not on env's PATH is
+// 127 without running.
+func TestICRunsThroughExec(t *testing.T) {
+	bin := icBin(t)
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		bin + "/git -C /w rev-parse HEAD": {Stdout: []byte("abc\n\n"), Stderr: []byte("warn\n")},
+	}}
+	c, _, errb := icUnit(t, bin, fx)
+	if out, ok := c.git("-C", "/w", "rev-parse", "HEAD"); !ok || out != "abc" {
+		t.Errorf("git = %q, %v; want abc, true", out, ok)
 	}
-	guardtest.WriteExec(t, tmp+"/stubs/flow", icFlowStub)
-	if err := syscall.Mkfifo(tmp+"/sut.ack", 0o600); err != nil {
-		t.Fatal(err)
+	if errb.String() != "warn\n" {
+		t.Errorf("stderr %q, want git's warn passed through", errb.String())
 	}
-	cmd := exec.Command("bash", "-c", icDriver+icHelpers+"\n"+script)
-	cmd.Dir = tmp
-	// HOME is the test's own, so no guard's commit reads the operator's
-	// git config; the Go caches stay where the toolchain keeps them.
-	cmd.Env = append(os.Environ(), "IC_TMP="+tmp, "IC_STUBS="+tmp+"/stubs", "IC_GUARD="+guardtest.GuardBinary(t), "IC_REPO="+repo, "FLOW_GUARD_TELEMETRY=off",
-		"HOME="+tmp+"/home", "GIT_CONFIG_NOSYSTEM=1")
-	cmd.Env = append(cmd.Env, icGoEnv(t)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
+	if got := fx.Calls[0]; got.Dir != "/" || !slices.Equal(got.Env, []string{"K=V"}) {
+		t.Errorf("call dir %q env %q, want / and the child environment", got.Dir, got.Env)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	if _, ok := c.gitQuiet("-C", "/w", "rev-parse", "HEAD"); !ok || errb.String() != "warn\n" {
+		t.Errorf("gitQuiet passed stderr through: %q", errb.String())
 	}
-	last := func() string {
-		out, _ := os.ReadFile(tmp + "/sut.out")
-		errOut, _ := os.ReadFile(tmp + "/sut.err")
-		return fmt.Sprintf("last sut stdout:\n%s\nlast sut stderr:\n%s", out, errOut)
-	}
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 1<<20), 1<<24)
-	for sc.Scan() {
-		l := sc.Text()
-		switch {
-		case l == "__IC_SUT__":
-			icServe(t, tmp)
-		case strings.HasPrefix(l, "__IC_FIXTURE__ "):
-			icFixture(t, tmp, strings.TrimPrefix(l, "__IC_FIXTURE__ "))
-		case strings.HasPrefix(l, "__IC_PASS__ "):
-			t.Run(strings.TrimPrefix(l, "__IC_PASS__ "), func(t *testing.T) {})
-		case strings.HasPrefix(l, "__IC_FAIL__ "):
-			t.Run(strings.TrimPrefix(l, "__IC_FAIL__ "), func(t *testing.T) { t.Error(last()) })
-		case strings.HasPrefix(l, "__IC_HALT__ "):
-			t.Errorf("%s did not complete; the case stops here\n%s\n%s", strings.TrimPrefix(l, "__IC_HALT__ "), last(), stderr.String())
-		}
-	}
-	if err := cmd.Wait(); err != nil && !t.Failed() {
-		t.Errorf("the case's session failed: %v\n%s", err, stderr.String())
-	}
-	logs, err := filepath.Glob(tmp + "/work.*/unknown-verbs.log")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, log := range logs {
-		calls, err := os.ReadFile(log)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Errorf("the flow stub was called with verbs it does not list:\n%s", calls)
+	c.env.Getenv = func(string) string { return t.TempDir() }
+	if _, rc := c.out("/", "flow", "state", "dir"); rc != 127 || len(fx.Calls) != 2 {
+		t.Errorf("missing command: rc %d after %d calls, want 127 and no call", rc, len(fx.Calls))
 	}
 }
 
-// icGoEnv pins the Go caches a moved HOME would otherwise relocate.
-func icGoEnv(t *testing.T) []string {
-	v, err := icGoEnvOnce()
-	if err != nil {
-		t.Fatal(err)
+// TestICFlowCalls pins the flow verbs' answers: the stage marks warn on a
+// failure, flow state set gets the record on stdin, and flow stage completed
+// maps 0/1/other to done/not done/unknown.
+func TestICFlowCalls(t *testing.T) {
+	bin := icBin(t)
+	completed := bin + "/flow stage completed -C /m -stage flow.self-review demo"
+	for _, tc := range []struct {
+		code     int
+		done, ok bool
+	}{{0, true, true}, {1, false, true}, {2, false, false}} {
+		fx := &guardtest.FakeExec{Answers: map[string]core.Result{completed: {Code: tc.code}}}
+		c, _, _ := icUnit(t, bin, fx)
+		if done, ok := c.selfReviewCompleted(); done != tc.done || ok != tc.ok {
+			t.Errorf("exit %d: done %v ok %v, want %v %v", tc.code, done, ok, tc.done, tc.ok)
+		}
 	}
-	return v
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{}}
+	c, _, errb := icUnit(t, bin, fx)
+	c.markBegin("flow.land")
+	c.markEnd("flow.land", "stopped", "STOP: x")
+	for _, want := range []string{"integrate-change: warning: flow stage begin flow.land failed\n", "integrate-change: warning: flow stage end flow.land failed\n"} {
+		if !strings.Contains(errb.String(), want) {
+			t.Errorf("stderr %q, want %q", errb.String(), want)
+		}
+	}
+	if got := strings.Join(fx.Calls[1].Args, " "); got != "stage end -C /m -command /flow -stage flow.land -outcome stopped -reason STOP: x demo" {
+		t.Errorf("stage end args %q", got)
+	}
+	fx.Answers[bin+"/flow state get -C /m demo"] = ok(`{"state":"IN_PROGRESS","prUrl":null}`)
+	fx.Answers[bin+"/flow state set -C /m demo"] = core.Result{}
+	if !c.writeState("FINISHED", nil, "") {
+		t.Fatalf("writeState failed: %s", errb.String())
+	}
+	last := fx.Calls[len(fx.Calls)-1]
+	b := new(bytes.Buffer)
+	b.ReadFrom(last.Stdin)
+	if !strings.Contains(b.String(), `"state":"FINISHED"`) {
+		t.Errorf("state set stdin %q, want the FINISHED record", b.String())
+	}
 }
 
-var icGoEnvOnce = sync.OnceValues(func() ([]string, error) {
-	out, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
-	if err != nil {
-		return nil, err
+// TestICGitHub: gh pr create answers its last output line, stderr folded
+// in; a missing gh reads as bash's "command not found"; gh pr view answers
+// the URL.
+func TestICGitHub(t *testing.T) {
+	bin := icBin(t)
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		bin + "/git -C /w branch --show-current":                  ok("flow/demo"),
+		bin + "/gh pr create --fill --base main --head flow/demo": {Stdout: []byte("https://forge.invalid/1\n"), Stderr: []byte("warn\n"), Code: 0},
+		bin + "/gh pr view flow/demo --json url -q .url":          ok(" https://forge.invalid/1 "),
+	}}
+	c, _, _ := icUnit(t, bin, fx)
+	if last, ok := c.ghPRCreate("/w"); !ok || last != "warn" {
+		t.Errorf("ghPRCreate = %q, %v; want the folded last line warn, true", last, ok)
 	}
-	v := strings.Split(strings.TrimSpace(string(out)), "\n")
-	return []string{"GOCACHE=" + v[0], "GOMODCACHE=" + v[1], "GOPATH=" + v[2]}, nil
-})
+	if call := fx.Calls[len(fx.Calls)-1]; call.Name != bin+"/gh" || call.Dir != "/w" {
+		t.Errorf("gh pr create ran %q in %q, want gh in the worktree /w", call.Name, call.Dir)
+	}
+	if url, ok := c.ghPRView("/w"); !ok || url != "https://forge.invalid/1" {
+		t.Errorf("ghPRView = %q, %v", url, ok)
+	}
+	if err := os.Remove(bin + "/gh"); err != nil {
+		t.Fatal(err)
+	}
+	if last, ok := c.ghPRCreate("/w"); ok || last != "gh: command not found" {
+		t.Errorf("no gh: %q, %v", last, ok)
+	}
+}
 
-// icTemplate is the harness's fixture, built once per package run by its own
-// fixture_build under ExecFixtures.dir and the environment a case runs under;
-// every case's fixture is a copy of it (icFixture). It returns the template's
-// WORK.
-var icTemplate = sync.OnceValues(func() (string, error) {
-	dir, err := os.MkdirTemp(guardtest.ExecFixtures.Dir, "ic-template")
-	if err != nil {
-		return "", err
-	}
-	cmd := exec.Command("bash", "-c", icHelpers+"\nfixture_build && printf %s \"$WORK\"")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "IC_TMP="+dir, "HOME="+dir+"/home", "GIT_CONFIG_NOSYSTEM=1")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("fixture_build: %v\n%s", err, stderr.String())
-	}
-	return string(out), nil
-})
-
-// icFixture is one `fixture` call: the template copied to work, every
-// absolute path to the template's WORK in it -- the origin URLs, the
-// worktrees' gitdir links, state.json -- rewritten to work, then the
-// session acknowledged. Objects are compressed and name no path.
-func icFixture(t *testing.T, tmp, work string) {
-	t.Helper()
-	tpl, err := icTemplate()
-	if err == nil {
-		err = guardtest.CopyTree(tpl, work)
-	}
-	if err == nil {
-		from, to := []byte(tpl), []byte(work)
-		err = filepath.WalkDir(work, func(p string, d fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-				return err
-			case d.IsDir() && d.Name() == "objects":
-				return filepath.SkipDir
-			case !d.Type().IsRegular():
-				return nil
+// TestRecordLandBase: the pre-push merge base is recorded once; a re-land
+// keeps the first base.
+func TestRecordLandBase(t *testing.T) {
+	bin := icBin(t)
+	get := bin + "/git -C /w config --get branch.flow/demo.flowLandBase"
+	set := bin + "/git -C /w config branch.flow/demo.flowLandBase mb1"
+	for _, tc := range []struct {
+		name    string
+		have    core.Result
+		wantSet bool
+	}{{"first land records", core.Result{Code: 1}, true}, {"re-land keeps", ok("first"), false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				bin + "/git -C /w branch --show-current": ok("flow/demo"),
+				get:                                      tc.have,
+				bin + "/git -C /w merge-base HEAD origin/main": ok("mb1"),
+				set: {},
+			}}
+			c, _, _ := icUnit(t, bin, fx)
+			c.recordLandBase("/w")
+			did := slices.ContainsFunc(fx.Calls, func(k core.Call) bool { return strings.HasSuffix(strings.Join(k.Args, " "), "flowLandBase mb1") })
+			if did != tc.wantSet {
+				t.Errorf("set %v, want %v", did, tc.wantSet)
 			}
-			b, err := os.ReadFile(p)
-			if err != nil || !bytes.Contains(b, from) {
-				return err
-			}
-			return os.WriteFile(p, bytes.ReplaceAll(b, from, to), 0)
 		})
 	}
+}
+
+// TestRebaseOntoBase: a rebase or merge in progress is a conflict (rc 1),
+// even on a re-run; an ancestor base is CLEAN; a clean rebase answers the
+// onto commit; a conflicting one leaves a rebase in progress (rc 1); one
+// git refuses to start is rc 2.
+func TestRebaseOntoBase(t *testing.T) {
+	bin := icBin(t)
+	cases := []struct {
+		name      string
+		midBefore bool
+		ancestor  int
+		rebase    int
+		midAfter  bool
+		wantRc    int
+		wantOnto  string
+	}{
+		{name: "in progress", midBefore: true, wantRc: 1},
+		{name: "already on base", ancestor: 0, wantRc: 0},
+		{name: "rebased", ancestor: 1, rebase: 0, wantRc: 0, wantOnto: "abc"},
+		{name: "conflict", ancestor: 1, rebase: 1, midAfter: true, wantRc: 1},
+		{name: "refused", ancestor: 1, rebase: 1, wantRc: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gd := t.TempDir()
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				bin + "/git -C /w merge-base --is-ancestor origin/main HEAD": {Code: tc.ancestor},
+				bin + "/git -C /w rev-parse --verify origin/main^{commit}":   ok("abc"),
+				bin + "/git -C /w rebase abc":                                {Code: tc.rebase},
+			}}
+			for _, n := range []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"} {
+				fx.Answers[bin+"/git -C /w rev-parse --path-format=absolute --git-path "+n] = ok(gd + "/" + n)
+			}
+			if tc.midBefore {
+				guardtest.Mkdir(t, gd+"/rebase-merge")
+			}
+			c, _, _ := icUnit(t, bin, fx)
+			c.env.Exec = func(k core.Call) core.Result {
+				r := fx.Run(k)
+				if tc.midAfter && slices.Contains(k.Args, "rebase") {
+					guardtest.Mkdir(t, gd+"/rebase-apply")
+				}
+				return r
+			}
+			if onto, rc := c.rebaseOntoBase("/w", "main"); rc != tc.wantRc || onto != tc.wantOnto {
+				t.Errorf("onto %q rc %d, want %q %d", onto, rc, tc.wantOnto, tc.wantRc)
+			}
+		})
+	}
+}
+
+// TestFindCanonical: integrate-change reads the change's plan from a
+// worktree's disk only.
+func TestFindCanonical(t *testing.T) {
+	wt := t.TempDir()
+	c := &ic{wt: []string{wt + "/gone", wt}, name: "demo"}
+	if c.findCanonical() {
+		t.Fatalf("found %q with no plan on disk", c.canon)
+	}
+	guardtest.WriteFile(t, wt+"/spectre/changes/demo/tasks.md", "# Tasks\n")
+	if !c.findCanonical() || c.canon != wt || c.spec != "spectre" {
+		t.Fatalf("canon %q spec %q, want %q spectre", c.canon, c.spec, wt)
+	}
+}
+
+// TestMainCheckoutDrift: the findings a status and branch read name, and
+// every inability as an error rather than a verdict.
+func TestMainCheckoutDrift(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	icAck(t, tmp)
-}
-
-// icAck releases the session's `read` on sut.ack.
-func icAck(t *testing.T, tmp string) {
-	t.Helper()
-	ack, err := os.OpenFile(tmp+"/sut.ack", os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
+	git := "git -C " + root + " "
+	cases := []struct {
+		name    string
+		path    string
+		over    map[string]core.Result
+		want    string
+		wantErr string
+	}{
+		{name: "clean", want: "DRIFT-CLEAN: " + root + " — main\n"},
+		{name: "off branch and dirty", over: map[string]core.Result{git + "branch --show-current": ok("feat"), git + "status --porcelain --untracked-files=normal": ok(" M a\n?? b")},
+			want: "DRIFT-BRANCH: " + root + " — on feat, not main\nDRIFT-DIRTY: " + root + " — 2 entries\n"},
+		{name: "detached", over: map[string]core.Result{git + "branch --show-current": ok("")}, want: "on (detached HEAD), not main"},
+		{name: "not a directory", path: root + "/gone", wantErr: "is not a directory"},
+		{name: "not a repository", over: map[string]core.Result{git + "rev-parse --git-dir": {Code: 128}}, wantErr: "is not a git repository"},
+		{name: "no origin/HEAD", over: map[string]core.Result{git + "symbolic-ref --quiet refs/remotes/origin/HEAD": {Code: 1}}, wantErr: "no resolvable refs/remotes/origin/HEAD"},
+		{name: "dangling origin/HEAD", over: map[string]core.Result{git + "rev-parse --verify --quiet refs/remotes/origin/main^{commit}": {Code: 1}}, wantErr: "dangles"},
+		{name: "status fails", over: map[string]core.Result{git + "status --porcelain --untracked-files=normal": {Code: 128}}, wantErr: "cannot read the status"},
 	}
-	ack.WriteString("\n")
-	ack.Close()
-}
-
-// icServe is one `sut` call: the session's argv and environment, run in
-// process, its stdout, stderr and exit code handed back.
-func icServe(t *testing.T, tmp string) {
-	t.Helper()
-	vars := map[string]string{}
-	var environ []string
-	raw, _ := os.ReadFile(tmp + "/sut.env")
-	for _, kv := range strings.Split(string(raw), "\x00") {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			vars[k] = v
-			environ = append(environ, kv)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				git + "rev-parse --git-dir":                                          ok(".git"),
+				git + "symbolic-ref --quiet refs/remotes/origin/HEAD":                ok("refs/remotes/origin/main"),
+				git + "rev-parse --verify --quiet refs/remotes/origin/main^{commit}": ok("abc"),
+				git + "branch --show-current":                                        ok("main"),
+				git + "status --porcelain --untracked-files=normal":                  ok(""),
+			}}
+			for k, v := range tc.over {
+				fx.Answers[k] = v
+			}
+			if tc.path == "" {
+				tc.path = root
+			}
+			d, err := MainCheckoutDrift(core.Env{Getenv: func(string) string { return "" }, Exec: fx.Run}, tc.path)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			var b bytes.Buffer
+			d.Print(&b)
+			if err != nil || !strings.Contains(b.String(), tc.want) {
+				t.Fatalf("err %v, printed %q, want %q", err, b.String(), tc.want)
+			}
+		})
 	}
-	argv, _ := os.ReadFile(tmp + "/sut.args")
-	args := strings.Split(strings.TrimSuffix(string(argv), "\x00"), "\x00")
-	env := core.Env{
-		Getenv:    func(k string) string { return vars[k] },
-		LookupEnv: func(k string) (string, bool) { v, ok := vars[k]; return v, ok },
-		Environ:   func() []string { return environ },
-		Dir:       "/",
+}
+
+// TestWorkspaceRemoveRefuses: every check runs before anything is removed —
+// a dirty or unlanded worktree is REFUSED at exit 1, an unreadable repository
+// is exit 2, and no removing git command runs.
+func TestWorkspaceRemoveRefuses(t *testing.T) {
+	repo, wt := t.TempDir(), t.TempDir()
+	git := "git -C " + repo + " "
+	list := "worktree " + repo + "\nHEAD abc\nbranch refs/heads/main\n\nworktree " + wt + "\nHEAD def\nbranch refs/heads/demo"
+	cases := []struct {
+		name       string
+		args       []string
+		over       map[string]core.Result
+		wantRc     int
+		wantOut    string
+		wantReason string
+	}{
+		{name: "dirty", over: map[string]core.Result{"git -C " + wt + " status --porcelain --untracked-files=all": ok("?? x")},
+			wantRc: 1, wantOut: "REFUSED: " + wt + " — uncommitted or untracked changes: ?? x", wantReason: "dirty-worktree"},
+		{name: "status unreadable", over: map[string]core.Result{"git -C " + wt + " status --porcelain --untracked-files=all": {Code: 128}},
+			wantRc: 1, wantOut: "git status failed", wantReason: "status-unreadable"},
+		{name: "not landed", over: map[string]core.Result{"git -C " + wt + " merge-base --is-ancestor HEAD origin/main": {Code: 1}},
+			wantRc: 1, wantOut: "REFUSED: demo — not an ancestor of origin/main", wantReason: "not-landed"},
+		{name: "no base", over: map[string]core.Result{git + "config --get branch.demo.flowBase": {Code: 1}, git + "symbolic-ref --quiet --short refs/remotes/origin/HEAD": {Code: 1}},
+			wantRc: 1, wantOut: "not an ancestor of origin/", wantReason: "not-landed"},
+		{name: "not a repository", over: map[string]core.Result{git + "rev-parse --git-dir": {Code: 128}}, wantRc: 2, wantReason: "not-a-git-repository"},
+		{name: "worktrees unlisted", over: map[string]core.Result{git + "worktree list --porcelain": {Code: 128}}, wantRc: 2, wantReason: "cannot-list-the-worktrees"},
+		{name: "bad change name", args: []string{repo, "../x"}, wantRc: 2, wantReason: "bad-change-name"},
+		{name: "usage", args: []string{repo}, wantRc: 2, wantReason: "usage"},
 	}
-	var out, errOut bytes.Buffer
-	rc := core.Registry["integrate-change"](args, env, &out, &errOut)
-	for name, b := range map[string][]byte{"sut.out": out.Bytes(), "sut.err": errOut.Bytes(), "sut.rc": []byte(strconv.Itoa(rc))} {
-		if err := os.WriteFile(tmp+"/"+name, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				git + "rev-parse --git-dir":                                   ok(".git"),
+				git + "worktree list --porcelain":                             ok(list),
+				git + "show-ref --verify --quiet refs/heads/demo":             {},
+				git + "config --get branch.demo.flowBase":                     ok("main"),
+				"git -C " + wt + " status --porcelain --untracked-files=all":  ok(""),
+				"git -C " + wt + " merge-base --is-ancestor HEAD origin/main": {},
+			}}
+			for k, v := range tc.over {
+				fx.Answers[k] = v
+			}
+			if tc.args == nil {
+				tc.args = []string{repo, "demo"}
+			}
+			reasons := &core.Reasons{}
+			env := core.Env{Getenv: func(string) string { return "" }, Exec: fx.Run, Reasons: reasons}
+			var out, errb bytes.Buffer
+			rc := workspaceRemove(tc.args, env, &out, &errb)
+			if rc != tc.wantRc || !strings.Contains(out.String(), tc.wantOut) {
+				t.Fatalf("rc %d, out %q, err %q; want rc %d carrying %q", rc, out.String(), errb.String(), tc.wantRc, tc.wantOut)
+			}
+			if !slices.Equal(reasons.IDs(), []string{tc.wantReason}) {
+				t.Errorf("reasons %q, want %q", reasons.IDs(), tc.wantReason)
+			}
+			for _, k := range fx.Calls {
+				if a := strings.Join(k.Args, " "); strings.Contains(a, "worktree remove") || strings.Contains(a, "branch -D") || strings.Contains(a, "--delete") {
+					t.Errorf("a refusal ran %q", a)
+				}
+			}
+		})
 	}
-	icAck(t, tmp)
-}
-
-// The fixture's flow stub is a link to the one inode WriteExec assessed, never
-// a file written afresh: macOS assesses each new executable on its first exec,
-// serialised machine-wide, and every case would pay it.
-func TestIntegrateChangeFixtureLinksTheFlowStub(t *testing.T) {
-	t.Parallel()
-	icRun(t, `fixture
-check "the fixture's flow stub is the assessed inode" '[ "$WORK/bin/flow" -ef "$IC_STUBS/flow" ]'`)
-}
-
-// Cost: 5.88 s — the two-repository prepare, commit and land the test proves, one chain no split can shorten.
-// smoke: core — prepare, commit, land and cleanup over two repositories
-func TestIntegrateChangeMarksLandAndCleanupOnly(t *testing.T) {
-	icRunCases(t, []icCaseDef{
-		{"happy_path", `# --- happy_path ---
-fixture
-sut prepare "$WORK/a" demo
-check "prepare exits 0" '[ "$RC" -eq 0 ]'
-check "prepare names the configured route" 'printf "%s" "$OUT" | grep -q "^ROUTE: merge and push — from this project"'
-check "prepare prints each worktree's reshape base" '[ "$(printf "%s\n" "$OUT" | grep -c "^WORKTREE: ")" -eq 2 ]'
-check "prepare ends on NEXT: commit" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: flow-guard integrate-change commit "'
-[ "$RC" -eq 0 ] || halt prepare
-
-printf '\n## integrate run\n\nnarrative\n' >>"$WORK/a-worktrees/demo/spectre/changes/demo/narrative.md"
-sut commit "$WORK/a" demo "$WORK/a-worktrees/demo=feat(a): do the work" "$WORK/b=feat(b): do the work"
-check "commit exits 0" '[ "$RC" -eq 0 ]'
-check "commit ends on NEXT: land" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: flow-guard integrate-change land"'
-[ "$RC" -eq 0 ] || halt commit
-touch "$WORK/sr-completed"
-
-sut land "$WORK/a" demo
-check "land exits 0" '[ "$RC" -eq 0 ]'
-[ "$RC" -eq 0 ] || halt land
-check "land stops at the self-review NEXT" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: run the self-review pass .*then flow-guard integrate-change cleanup"'
-check "prepare, commit and land begin one flow.land and end it completed, then land begins flow.self-review" \
-  '[ "$(grep -c "stage begin" "$WORK/stages.log")" = 2 ] && grep -q "stage begin .*-stage flow.self-review" "$WORK/stages.log" && grep -q "stage begin .*-stage flow.land" "$WORK/stages.log" && grep -q "stage end .*-stage flow.land -outcome completed" "$WORK/stages.log"'
-sut cleanup "$WORK/a" demo
-check "cleanup exits 0" '[ "$RC" -eq 0 ]'
-check "cleanup saved the change from its canonical worktree" 'grep -qx "change save -C $WORK/a-worktrees/demo demo" "$WORK/saves.log"'
-check "a's origin main carries the implementation commit alone" \
-  '[ "$(git --git-dir="$WORK/a-origin.git" log --format=%s main -2 | tr "\n" "|")" = "feat(a): do the work|base|" ]'
-check "a's origin main holds no change directory" \
-  '[ -z "$(git --git-dir="$WORK/a-origin.git" ls-tree -d main spectre/changes)" ]'
-check "b's origin main carries its implementation commit" \
-  '[ "$(git --git-dir="$WORK/b-origin.git" log --format=%s main -1)" = "feat(b): do the work" ]'
-check "merge and push landed each repository under its landing lock" '[ -f "$WORK/a/.git/flow-landing.lock" ] && [ -f "$WORK/b/.git/flow-landing.lock" ]'
-check "both worktrees are removed" '[ ! -d "$WORK/a-worktrees/demo" ] && [ ! -d "$WORK/b-worktrees/demo" ]'
-check "the record is FINISHED with an empty worktrees map" \
-  '[ "$(jq -c "[.state, .worktrees]" "$WORK/state.json")" = "[\"FINISHED\",{}]" ]'
-check "Jira Done is handed to the parent" \
-  '[ "$(printf "%s\n" "$OUT" | grep "^JIRA: " | tr "\n" "|")" = "JIRA: transition KAN-1 to Done|" ]'
-check "cleanup begins one flow.cleanup after land's flow.land and ends it completed" \
-  '[ "$(grep -c "stage begin" "$WORK/stages.log")" = 3 ] && grep -q "stage begin .*-stage flow.cleanup" "$WORK/stages.log" && tail -1 "$WORK/stages.log" | grep -q "stage end .*-stage flow.cleanup -outcome completed"'
-check "cleanup ends on NEXT: Finished handoff" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: print the Finished handoff"'
-check "the NEXT line names the template and no line the template lacks" 'printf "%s" "$OUT" | tail -1 | grep -qxF "NEXT: print the Finished handoff (skills/flow/land.md)"'`},
-		{"run2_preflight", `# --- run2_preflight ---
-fixture
-for r in a b; do g -C "$WORK/$r-worktrees/demo" push -q origin HEAD:main; done
-sut prepare "$WORK/a" demo
-check "run2_preflight: a merged branch sends prepare to run 2" 'printf "%s" "$OUT" | tail -1 | grep -q "^NEXT: run 2"'
-check "run2_preflight: run 2's prepare begins no mark" '! grep -q "stage begin" "$WORK/stages.log" 2>/dev/null'`},
-	})
-}
-
-// The flow-guard binary run outside sut, from inside the canonical
-// worktree, with a relative main checkout.
-func TestIntegrateChangeShim(t *testing.T) {
-	smoke.Heavy(t)
-	icRunCases(t, []icCaseDef{
-		{"shim_caller_cwd", `# --- shim_caller_cwd ---
-fixture
-for r in a b; do
-  g -C "$WORK/$r-worktrees/demo" push -q origin HEAD:main
-  g -C "$WORK/$r" fetch -q origin
-done
-touch "$WORK/sr-completed"
-OUT="$(cd "$WORK/a-worktrees/demo" && PATH="$WORK/bin:$PATH" exec "$SUT" integrate-change cleanup ../../a demo --harness test --session-token mf-test 2>"$WORK/stderr")"; RC=$?
-check "shim_caller_cwd: cleanup run from inside a worktree is not HELD by its own cwd" '! printf "%s\n" "$OUT" | grep -q "^HELD:"'
-check "shim_caller_cwd: a relative main checkout resolves against the caller's directory" \
-  '[ "$RC" -eq 0 ] && [ ! -d "$WORK/a-worktrees/demo" ] && [ "$(jq -r .state "$WORK/state.json")" = FINISHED ]'`},
-	})
 }

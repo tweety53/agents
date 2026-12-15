@@ -69,21 +69,34 @@ func JournalFilePath(root, projectKey, name string) string {
 // rather than failing the whole call -- callers need a key even when this
 // best-effort canonicalisation cannot run.
 func ProjectKey(dir string) (key, mainCheckout string, err error) {
+	return ProjectKeyFrom(dir, gitCommonDir)
+}
+
+// gitCommonDir is `git -C absDir rev-parse --git-common-dir`'s stdout.
+func gitCommonDir(absDir string) (string, error) {
+	out, err := exec.Command("git", "-C", absDir, "rev-parse", "--git-common-dir").Output()
+	return string(out), err
+}
+
+// ProjectKeyFrom is ProjectKey with commonDir answering `git -C <absDir>
+// rev-parse --git-common-dir` (its stdout), so a caller routing git
+// through its own runner keys the project the same way.
+func ProjectKeyFrom(dir string, commonDir func(absDir string) (string, error)) (key, mainCheckout string, err error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", "", fmt.Errorf("fallback: resolve %q: %w", dir, err)
 	}
 
-	out, err := exec.Command("git", "-C", absDir, "rev-parse", "--git-common-dir").Output()
+	out, err := commonDir(absDir)
 	if err != nil {
 		return "", "", fmt.Errorf("fallback: git rev-parse --git-common-dir in %s: %w", absDir, err)
 	}
 
-	commonDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(absDir, commonDir)
+	common := strings.TrimSpace(out)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(absDir, common)
 	}
-	mainCheckout = filepath.Clean(filepath.Dir(commonDir))
+	mainCheckout = filepath.Clean(filepath.Dir(common))
 	if resolved, evalErr := filepath.EvalSymlinks(mainCheckout); evalErr == nil {
 		mainCheckout = resolved
 	}

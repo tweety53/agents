@@ -5,6 +5,7 @@ package core
 
 import (
 	"io"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -46,6 +47,13 @@ type Env struct {
 	// Nest runs a registered guard in process for a driving guard and
 	// records it as its own run; flow-guard's main sets it (see Nested).
 	Nest func(name string, fn Func, args []string, env Env, stdout, stderr io.Writer) int
+	// Exec runs one command to completion (see Call); nil means DefaultExec,
+	// the real os/exec path. Long-lived or streaming spawns (RunSibling,
+	// kwrun children, watched processes) stay on exec.Command.
+	Exec func(Call) Result
+	// HTTP carries the guards' flowd requests (GetJSON); nil means a fresh
+	// http.Transport.
+	HTTP http.RoundTripper
 }
 
 // Reasons collects the reason ids one guard run records: distinct ids in

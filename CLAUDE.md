@@ -2,6 +2,16 @@
 
 Lint and tests: `.flow/project.md`, `## lint` and `## test`.
 
+## Test rules (HARD)
+
+Full rules and enforcement table: `docs/testing-rules.md`.
+
+- Pure unit by default; Postgres, subprocess, real git and `httptest.NewServer` only in allow-listed `//go:build integration` files (the list grows only with operator approval).
+- One test per behaviour or branch; no per-ticket or retired-migration test files; no copy, label, CSS or config-echo tests.
+- No `time.Sleep`; a bug fix adds at most one regression test at the lowest layer.
+- A new or changed store query adds a case to its family's test in `store_integration_test.go`.
+- Fixtures at most 50 KB; a unit test runs in under 0.5 s.
+
 ## Repo Rules
 
 - **No incident history in instruction files.** Rules, skills, and prompts state the rule and reason, never the incident behind it.

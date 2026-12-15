@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -16,7 +14,7 @@ import (
 
 func TestRunSteps_TextAndJSON(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(api.DaemonHeader, api.DaemonHeaderValue)
 		if strings.HasSuffix(r.URL.Path, "/kan-1/steps") {
 			_ = json.NewEncoder(w).Encode(client.StepsResponse{
@@ -32,16 +30,12 @@ func TestRunSteps_TextAndJSON(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer srv.Close()
 
-	dir := t.TempDir()
-	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
-	}
+	dir := gitRepo(t)
 	getenv := func(string) string { return "" }
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir, "kan-1"}, getenv, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir, "kan-1"}, getenv, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("text exit = %d, stderr = %s", code, stderr.String())
 	}
@@ -52,7 +46,7 @@ func TestRunSteps_TextAndJSON(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	code = run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir, "-json", "kan-1"}, getenv, strings.NewReader(""), &stdout, &stderr)
+	code = run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir, "-json", "kan-1"}, getenv, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("json exit = %d, stderr = %s", code, stderr.String())
 	}
@@ -67,7 +61,7 @@ func TestRunSteps_TextAndJSON(t *testing.T) {
 
 func TestRunSteps_OmittedNamePrefixAndErrors(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(api.DaemonHeader, api.DaemonHeaderValue)
 		switch {
 		case r.URL.Path == "/api/v1/changes/heads":
@@ -102,17 +96,13 @@ func TestRunSteps_OmittedNamePrefixAndErrors(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer srv.Close()
 
-	dir := t.TempDir()
-	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
-	}
+	dir := gitRepo(t)
 	getenv := func(string) string { return "" }
 
 	// Omitted name resolves sole open change.
 	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir}, getenv, strings.NewReader(""), &stdout, &stderr); code != 0 {
+	if code := run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir}, getenv, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("omitted name exit = %d, stderr = %s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "[in_progress] Plan & plan-check") {
@@ -122,21 +112,21 @@ func TestRunSteps_OmittedNamePrefixAndErrors(t *testing.T) {
 	// Prefix resolves uniquely.
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir, "kan-10"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 0 {
+	if code := run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir, "kan-10"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("prefix exit = %d, stderr = %s", code, stderr.String())
 	}
 
 	// Ambiguous prefix exits 2.
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir, "amb"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 2 {
+	if code := run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir, "amb"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 2 {
 		t.Fatalf("ambiguous exit = %d, want 2 (stderr: %s)", code, stderr.String())
 	}
 
 	// Missing change exits 1.
 	stdout.Reset()
 	stderr.Reset()
-	if code := run(context.Background(), []string{"steps", "-addr", srv.URL, "-C", dir, "missing"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 1 {
+	if code := run(context.Background(), routedDeps(), []string{"steps", "-addr", srv.URL, "-C", dir, "missing"}, getenv, strings.NewReader(""), &stdout, &stderr); code != 1 {
 		t.Fatalf("missing exit = %d, want 1", code)
 	}
 }

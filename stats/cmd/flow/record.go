@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -24,7 +22,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -385,7 +382,7 @@ recorded after the fact.
 `
 
 // runRecord implements `flow record`.
-func runRecord(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runRecord(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, recordUsage)
 		return 2
@@ -393,29 +390,29 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 
 	switch args[0] {
 	case "dispatch":
-		return runRecordDispatchVerb(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordDispatchVerb(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding":
-		return runRecordFinding(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordFinding(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "findings":
-		return runRecordFindings(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordFindings(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "dispatches":
-		return runRecordDispatches(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordDispatches(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "next-round":
-		return runRecordNextRound(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordNextRound(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "next-ref":
-		return runRecordNextRef(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordNextRef(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "status":
-		return runRecordStatus(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordStatus(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "decision":
-		return runRecordDecision(ctx, args[1:], getenv, stdin, stdout, stderr)
+		return runRecordDecision(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "decisions":
-		return runRecordDecisions(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordDecisions(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "pass":
-		return runRecordPass(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordPass(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "request":
-		return runRecordRequest(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordRequest(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "older":
-		return runRecordOlder(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordOlder(ctx, deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)
@@ -428,14 +425,14 @@ func runRecord(ctx context.Context, args []string, getenv func(string) string, s
 // roles table unread, and a well-formed role name then passes (the write
 // reports the outage itself). "verifier" is never a role: lint and test runs
 // are guard runs, not dispatches, so it is refused even with flowd down.
-func roleAccepted(ctx context.Context, f recordIdentityFlags, role string) bool {
+func roleAccepted(ctx context.Context, deps cmdDeps, f recordIdentityFlags, role string) bool {
 	if slices.Contains(recordRoles, role) {
 		return true
 	}
 	if role == "verifier" {
 		return false
 	}
-	raw, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
+	raw, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
 		return cl.Policy(ctx)
 	})
 	if err != nil {
@@ -512,12 +509,12 @@ func finishRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags) error {
 	return nil
 }
 
-func finishRecordIdentityFlags(fset *flag.FlagSet, f *recordIdentityFlags) error {
+func finishRecordIdentityFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags) error {
 	if err := finishRecordConnFlags(fset, f); err != nil {
 		return err
 	}
 	if f.change == "" {
-		f.change = inferChange(f.dir)
+		f.change = inferChange(deps, f.dir)
 	}
 	if f.change == "" {
 		return fmt.Errorf("-change is required outside a checkout carrying the change")
@@ -530,7 +527,7 @@ func finishRecordIdentityFlags(fset *flag.FlagSet, f *recordIdentityFlags) error
 // caller mistake: the message, the usage block, exit 2. It returns whether
 // parsing succeeded alongside the exit code, since flag.ErrHelp is a
 // successful non-continuation rather than a mistake.
-func parseRecordFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (ok bool, code int) {
+func parseRecordFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (ok bool, code int) {
 	if err := fset.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return false, 0
@@ -540,7 +537,7 @@ func parseRecordFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []string,
 		return false, 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if err := finishRecordIdentityFlags(fset, f); err != nil {
+	if err := finishRecordIdentityFlags(deps, fset, f); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		fmt.Fprint(stderr, recordUsage)
 		return false, 2
@@ -580,7 +577,7 @@ func requireRecordFlags(stderr io.Writer, pairs ...[2]string) bool {
 // rather than one copy each. beginStage and endStage predate it and are
 // left alone: rewriting a shipped, tested path to share this would be a
 // refactor this task was not asked for.
-func callRecord[T any](ctx context.Context, addr string, timeout time.Duration, fn func(context.Context, *client.Client) (T, error)) (out T, err error) {
+func callRecord[T any](ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, fn func(context.Context, *client.Client) (T, error)) (out T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			var zero T
@@ -591,7 +588,7 @@ func callRecord[T any](ctx context.Context, addr string, timeout time.Duration, 
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return fn(reqCtx, cl)
 }
 
@@ -619,16 +616,16 @@ func classifyRecordWrite(err error, kind string, stderr io.Writer) int {
 // the row and `end` closes it, and a run that performs one without the
 // other produces a dispatch whose cost is wrong in a specific, silent way
 // (runRecordDispatchBegin and runRecordDispatchEnd each say how).
-func runRecordDispatchVerb(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordDispatchVerb(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, recordUsage)
 		return 2
 	}
 	switch args[0] {
 	case "begin":
-		return runRecordDispatchBegin(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordDispatchBegin(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "end":
-		return runRecordDispatchEnd(ctx, args[1:], getenv, stdout, stderr)
+		return runRecordDispatchEnd(ctx, deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record dispatch command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)
@@ -703,7 +700,7 @@ func validAgentIDFlag(id string) bool {
 // names this dispatch within its run, so that `end` can close a row whose
 // seq the caller never saw, and so that a repeated begin collides with the
 // row it already wrote rather than inserting a second one.
-func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch begin", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -724,7 +721,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 	startedAt := fset.String("started-at", "", "a back-filled row's real start instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it writes the row")
 	supersedes := fset.String("supersedes", "", "the agent id of a stopped attempt under -key, its row already ended aborted with that id -- optional: the row moves to <key>-stopped-<seq> and this begin records the restart as its own row")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 	callerToken(sessionToken, getenv)
@@ -732,7 +729,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		fmt.Fprintf(stderr, "flow: -request %d is not a request number: pass the positive /flow-interactive request id, or omit it\n", *request)
 		return 2
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 	started, ok := parseBackfillInstant("-started-at", *startedAt, stderr)
@@ -756,7 +753,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		*agentID = ""
 	}
 	*model = recordModelAlias(*model)
-	if !roleAccepted(ctx, f, *role) {
+	if !roleAccepted(ctx, deps, f, *role) {
 		fmt.Fprintf(stderr, "flow: -role %q is not a role of the roles table (flow policy get) or one of the coarse names: %s\n", *role, strings.Join(recordRoles, ", "))
 		return 2
 	}
@@ -769,7 +766,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -801,7 +798,7 @@ func runRecordDispatchBegin(ctx context.Context, args []string, getenv func(stri
 	if *request > 0 {
 		in.Request = request
 	}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
 		return cl.RecordDispatch(ctx, projectKey, f.change, in)
 	})
 	if callErr == nil {
@@ -851,11 +848,11 @@ func launchRoleID(role, key string) string { return records.LaunchRoleID(role, k
 // highestRecordedRound+1: a mistyped -round 7 after round 0 would make
 // next-round print 8 (kan-1088 self-review, F3). Rounds 0 and 1 are always within it, so
 // they read nothing; a failed read refuses nothing.
-func roundBeyondNext(ctx context.Context, f recordIdentityFlags, projectKey, kind string, round int, stderr io.Writer) bool {
+func roundBeyondNext(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, kind string, round int, stderr io.Writer) bool {
 	if round <= 1 {
 		return false
 	}
-	run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+	run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
 		return cl.GetRunRecord(ctx, projectKey, f.change)
 	})
 	if err != nil {
@@ -903,11 +900,11 @@ func implementerTask(key string) string {
 // inlineDerivedWindow is an inline row's window derived from its commit:
 // the end is the commit's committer time, the start the newest commit
 // before it in any of the change's worktrees (kan-1003).
-func inlineDerivedWindow(ctx context.Context, f recordIdentityFlags, projectKey, commit string) (start, end time.Time, ok bool) {
-	roots := mutationRoots(ctx, f, projectKey)
-	end, ok = commitTime(commit, roots)
+func inlineDerivedWindow(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, commit string) (start, end time.Time, ok bool) {
+	roots := mutationRoots(ctx, deps, f, projectKey)
+	end, ok = commitTime(deps, commit, roots)
 	if ok {
-		start, ok = commitBefore(end, roots)
+		start, ok = commitBefore(deps, end, roots)
 	}
 	return start, end, ok
 }
@@ -927,7 +924,7 @@ func inlineDerivedWindow(ctx context.Context, f recordIdentityFlags, projectKey,
 //
 // It names its row by -key and -session-token rather than by seq for the
 // reason `begin` gives.
-func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record dispatch end", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -944,7 +941,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	diffBase := fset.String("diff-base", "", "corrects the sha (or comma-joined shas) begin recorded as the HEAD this dispatch verified -- optional: omitted, begin's value stands")
 	request := fset.Int("request", 0, "the /flow-interactive request whose row under -key ends, a positive integer -- optional: omitted, the row of -agent-id, else the open one, else the latest")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 	callerToken(sessionToken, getenv)
@@ -952,7 +949,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		fmt.Fprintf(stderr, "flow: -request %d is not a request number: pass the positive /flow-interactive request id, or omit it\n", *request)
 		return 2
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 	ended, ok := parseBackfillInstant("-ended-at", *endedAt, stderr)
@@ -995,7 +992,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 		*agentID = ""
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -1005,9 +1002,9 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	// stamps it at the moment it closes the row.
 	var commitAt *time.Time
 	if *commit != "" {
-		t, ok := commitTime(*commit, []string{f.dir})
+		t, ok := commitTime(deps, *commit, []string{f.dir})
 		if !ok {
-			t, ok = commitTime(*commit, mutationRoots(ctx, f, projectKey))
+			t, ok = commitTime(deps, *commit, mutationRoots(ctx, deps, f, projectKey))
 		}
 		if ok {
 			commitAt = &t
@@ -1018,13 +1015,13 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	// moves the start earlier only (kan-1044 self-review, F1-b).
 	var derivedStart *time.Time
 	if *outcome == "completed" && *commit != "" && ended.IsZero() && implementerTask(*key) != "" {
-		run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+		run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
 			return cl.GetRunRecord(ctx, projectKey, f.change)
 		})
 		if err == nil && (*agentID == "inline" || slices.ContainsFunc(run.Dispatches, func(d records.Dispatch) bool {
 			return d.Key == *key && d.SessionToken == *sessionToken && d.AgentID == "inline"
 		})) {
-			if start, end, ok := inlineDerivedWindow(ctx, f, projectKey, *commit); ok {
+			if start, end, ok := inlineDerivedWindow(ctx, deps, f, projectKey, *commit); ok {
 				// Work any other row ended by the commit was not this row's.
 				for _, d := range run.Dispatches {
 					if d.Key != *key && d.EndedAt != nil && !d.EndedAt.After(end) && d.EndedAt.After(start) {
@@ -1052,7 +1049,7 @@ func runRecordDispatchEnd(ctx context.Context, args []string, getenv func(string
 	if *request > 0 {
 		in.Request = request
 	}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Dispatch, error) {
 		return cl.EndDispatch(ctx, projectKey, f.change, in)
 	})
 	if callErr == nil {
@@ -1176,7 +1173,7 @@ func splitFromFlag(args []string) (path string, rest []string, ok bool) {
 // exits 1 naming the file, before anything is posted or written. A -ref on
 // the command line is refused (exit 2), since every line names or takes its
 // own, and a line that is not a JSON object (`null`) is exit 2.
-func runRecordFindingFrom(ctx context.Context, path string, rest []string, stdout, stderr io.Writer, getenv func(string) string) int {
+func runRecordFindingFrom(ctx context.Context, deps cmdDeps, path string, rest []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	for _, arg := range rest {
 		if arg == "-ref" || arg == "--ref" || strings.HasPrefix(arg, "-ref=") || strings.HasPrefix(arg, "--ref=") {
 			fmt.Fprintln(stderr, "flow: -ref and -from cannot be combined: each -from line names its own ref, or takes the next free one")
@@ -1188,7 +1185,7 @@ func runRecordFindingFrom(ctx context.Context, path string, rest []string, stdou
 		fmt.Fprintf(stderr, "flow: -from: %v\n", err)
 		return 2
 	}
-	data, code := numberRefLessFindings(ctx, path, data, rest, stderr, getenv)
+	data, code := numberRefLessFindings(ctx, deps, path, data, rest, stderr, getenv)
 	if code != 0 {
 		return code
 	}
@@ -1223,7 +1220,7 @@ func runRecordFindingFrom(ctx context.Context, path string, rest []string, stdou
 				return 2
 			}
 		}
-		if code := runRecordFinding(ctx, args, getenv, stdout, stderr); code != 0 {
+		if code := runRecordFinding(ctx, deps, args, getenv, stdout, stderr); code != 0 {
 			fmt.Fprintf(stderr, "flow: -from %s:%d: not recorded; the lines after it were not tried\n", path, i+1)
 			return code
 		}
@@ -1238,7 +1235,7 @@ func runRecordFindingFrom(ctx context.Context, path string, rest []string, stdou
 // and any other malformed line is left for runRecordFindingFrom to report.
 // It assumes a single writer per change: the parent runs -from once per
 // round, so two concurrent runs could read the same next free ref.
-func numberRefLessFindings(ctx context.Context, path string, data []byte, rest []string, stderr io.Writer, getenv func(string) string) ([]byte, int) {
+func numberRefLessFindings(ctx context.Context, deps cmdDeps, path string, data []byte, rest []string, stderr io.Writer, getenv func(string) string) ([]byte, int) {
 	lines := strings.Split(string(data), "\n")
 	var refLess []int
 	rows := map[int]map[string]any{}
@@ -1270,7 +1267,7 @@ func numberRefLessFindings(ctx context.Context, path string, data []byte, rest [
 	if len(refLess) == 0 {
 		return data, 0
 	}
-	run, code, ok := readNextRecord(ctx, "finding -from "+path, recordIdentityArgs(rest), getenv, stderr)
+	run, code, ok := readNextRecord(ctx, deps, "finding -from "+path, recordIdentityArgs(rest), getenv, stderr)
 	if !ok {
 		return nil, code
 	}
@@ -1350,9 +1347,9 @@ func recordIdentityArgs(args []string) []string {
 // "recorded:" when the write inserted, "updated:" when it replaced. A
 // panel run can then tell a finding it has just raised from one a fix
 // round restated, which is a fact no caller can work out for itself.
-func runRecordFinding(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordFinding(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if path, rest, ok := splitFromFlag(args); ok {
-		return runRecordFindingFrom(ctx, path, rest, stdout, stderr, getenv)
+		return runRecordFindingFrom(ctx, deps, path, rest, stdout, stderr, getenv)
 	}
 	fset := flag.NewFlagSet("flow record finding", flag.ContinueOnError)
 	fset.SetOutput(stderr)
@@ -1392,10 +1389,10 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 	pattern := fset.String("pattern", "", "the recurring defect pattern this finding is an instance of (optional)")
 	task := fset.String("task", "", "the task id from the tasks.md heading whose commit the finding falls in -- omitted where it spans tasks or falls in none (optional)")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 	if !requireRecordFlags(stderr,
@@ -1433,17 +1430,17 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	if roundBeyondNext(ctx, f, projectKey, "finding", *round, stderr) {
+	if roundBeyondNext(ctx, deps, f, projectKey, "finding", *round, stderr) {
 		return 2
 	}
 	if *location != "" {
-		if path, line, lines, beyond := findingLineBeyondFile(*location, mutationRoots(ctx, f, projectKey)); beyond {
+		if path, line, lines, beyond := findingLineBeyondFile(*location, mutationRoots(ctx, deps, f, projectKey)); beyond {
 			fmt.Fprintf(stderr, "flow: -location %q: line %d is past the last line (%d) of %s in every worktree of the change -- cite a line of the file under review, never of final-review.diff or another diff\n", *location, line, lines, path)
 			return 2
 		}
@@ -1468,7 +1465,7 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 		in.DispatchSeq = dispatchSeq
 	}
 
-	created, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
+	created, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
 		_, created, err := cl.RecordFinding(ctx, projectKey, f.change, in)
 		return created, err
 	})
@@ -1484,7 +1481,7 @@ func runRecordFinding(ctx context.Context, args []string, getenv func(string) st
 
 // runRecordStatus implements `flow record status`: the one column a fix
 // round rewrites about a finding it has resolved, and nothing else.
-func runRecordStatus(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record status", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -1493,10 +1490,10 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 	status := fset.String("status", "", "one of: open, fixed, withdrawn <reason> (required)")
 	category := fset.String("category", "", "the deferral category, deferred statuses only")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 	if !requireRecordFlags(stderr, [2]string{"-ref", *ref}, [2]string{"-status", *status}) {
@@ -1511,13 +1508,13 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	_, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
+	_, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
 		return struct{}{}, cl.SetFindingStatus(ctx, projectKey, f.change, *ref, *status, *category)
 	})
 	if callErr == nil {
@@ -1538,23 +1535,23 @@ func runRecordStatus(ctx context.Context, args []string, getenv func(string) str
 // A store the call could not reach is reported to stderr and this exits
 // non-zero: a caller must never be told "no findings" for a question this
 // command could not actually answer.
-func runRecordFindings(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordFindings(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record findings", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordIdentityFlags(fset, &f, getenv)
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	findings, callErr := readFindings(ctx, f, projectKey)
+	findings, callErr := readFindings(ctx, deps, f, projectKey)
 	if callErr != nil {
 		return storeFailed(stderr, "findings", callErr)
 	}
@@ -1573,8 +1570,8 @@ func runRecordFindings(ctx context.Context, args []string, getenv func(string) s
 // of (404) is no findings -- "no rows" is a fact, not a failure, exactly as
 // runRecordRender treats it as MISSING rather than an error. The result is
 // never nil, so it marshals as "[]".
-func readFindings(ctx context.Context, f recordIdentityFlags, projectKey string) ([]records.Finding, error) {
-	run, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+func readFindings(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string) ([]records.Finding, error) {
+	run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
 		return cl.GetRunRecord(ctx, projectKey, f.change)
 	})
 	if err != nil && !errors.Is(err, client.ErrNotFound) {
@@ -1593,8 +1590,8 @@ func readFindings(ctx context.Context, f recordIdentityFlags, projectKey string)
 // key/role/sessionToken, not findings it has no use for -- and a store the
 // call could not reach exits non-zero, never rendered as an empty array a
 // caller could mistake for "no dispatches."
-func runRecordDispatches(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	return runRecordRunRows(ctx, "dispatches", args, getenv, stdout, stderr, func(r records.Run) any {
+func runRecordDispatches(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	return runRecordRunRows(ctx, deps, "dispatches", args, getenv, stdout, stderr, func(r records.Run) any {
 		if r.Dispatches == nil {
 			return []records.Dispatch{}
 		}
@@ -1605,23 +1602,23 @@ func runRecordDispatches(ctx context.Context, args []string, getenv func(string)
 // runRecordRunRows is a read verb printing one kind of the change's run
 // record rows as a JSON array: a change the store has never heard of is
 // `[]`, any other failed read exits 1 with nothing on stdout.
-func runRecordRunRows(ctx context.Context, verb string, args []string, getenv func(string) string, stdout, stderr io.Writer, rows func(records.Run) any) int {
+func runRecordRunRows(ctx context.Context, deps cmdDeps, verb string, args []string, getenv func(string) string, stdout, stderr io.Writer, rows func(records.Run) any) int {
 	fset := flag.NewFlagSet("flow record "+verb, flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordIdentityFlags(fset, &f, getenv)
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	run, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+	run, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
 		return cl.GetRunRecord(ctx, projectKey, f.change)
 	})
 	switch {
@@ -1648,8 +1645,8 @@ func runRecordRunRows(ctx context.Context, verb string, args []string, getenv fu
 // highest round any pass, finding, mutation or panel dispatch row of the change
 // carries, or 0 for a change with none -- the round a panel run opens with, read from the
 // store so a later run cannot reuse an earlier run's round.
-func runRecordNextRound(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	run, code, ok := readNextRecord(ctx, "next-round", args, getenv, stderr)
+func runRecordNextRound(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	run, code, ok := readNextRecord(ctx, deps, "next-round", args, getenv, stderr)
 	if !ok {
 		return code
 	}
@@ -1679,8 +1676,8 @@ func runRecordNextRound(ctx context.Context, args []string, getenv func(string) 
 // with none -- the ref a run records its first finding under, read from the
 // store because the store upserts on (change, ref): kan-951's third run
 // numbered from F1 again and its F1 rewrote the creating run's F1.
-func runRecordNextRef(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	run, code, ok := readNextRecord(ctx, "next-ref", args, getenv, stderr)
+func runRecordNextRef(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	run, code, ok := readNextRecord(ctx, deps, "next-ref", args, getenv, stderr)
 	if !ok {
 		return code
 	}
@@ -1704,23 +1701,23 @@ func nextFindingRef(run records.Run) int {
 // readNextRecord reads the change's run record for next-round and next-ref:
 // a change the store has never heard of is an empty record, any other
 // failed read exits 1 with nothing on stdout.
-func readNextRecord(ctx context.Context, name string, args []string, getenv func(string) string, stderr io.Writer) (records.Run, int, bool) {
+func readNextRecord(ctx context.Context, deps cmdDeps, name string, args []string, getenv func(string) string, stderr io.Writer) (records.Run, int, bool) {
 	fset := flag.NewFlagSet("flow record "+name, flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordIdentityFlags(fset, &f, getenv)
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return records.Run{}, code, false
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return records.Run{}, 1, false
 	}
 
-	run, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+	run, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
 		return cl.GetRunRecord(ctx, projectKey, f.change)
 	})
 	if callErr != nil && !errors.Is(callErr, client.ErrNotFound) {
@@ -1742,7 +1739,7 @@ func readNextRecord(ctx context.Context, name string, args []string, getenv func
 // requireRecordFlags, a shell-substitution token by validateSessionToken,
 // a body that is not valid JSON by json.Valid, and one parseDecision
 // refuses, all before callRecord ever dials out.
-func runRecordDecision(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runRecordDecision(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record decision", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -1750,7 +1747,7 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 	sessionToken := fset.String("session-token", "", "the run's own literal session token, unchanged from the mark that opened the run -- never a shell substitution (default: the calling agent's, as flow stage begin infers it; required where none is inferred)")
 	file := fset.String("file", "", "path to the decision JSON body, or \"-\" to read it from stdin (required)")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 	callerToken(sessionToken, getenv)
@@ -1781,7 +1778,7 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -1792,7 +1789,7 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 		return 2
 	}
 	in := records.Decision{SessionToken: *sessionToken, Decision: json.RawMessage(body)}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Decision, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Decision, error) {
 		d, _, err := cl.RecordDecision(ctx, projectKey, f.change, in)
 		return d, err
 	})
@@ -1810,23 +1807,23 @@ func runRecordDecision(ctx context.Context, args []string, getenv func(string) s
 // change the store has never heard of, so no ErrNotFound special case is
 // needed the way runRecordFindings and runRecordRender need one -- there is
 // no row to be missing, only zero of them.
-func runRecordDecisions(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordDecisions(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record decisions", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordIdentityFlags(fset, &f, getenv)
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Decision, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Decision, error) {
 		return cl.ListDecisions(ctx, projectKey, f.change)
 	})
 	if callErr != nil {
@@ -1850,7 +1847,7 @@ func runRecordDecisions(ctx context.Context, args []string, getenv func(string) 
 // writes' shape -- so there is no key, no created/updated split and no
 // dedup: a pass entry is a line spoken once, and a replayed write can at
 // worst duplicate a line.
-func runRecordPass(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record pass", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -1860,10 +1857,10 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 	round := fset.Int("round", 0, "the round the entry belongs to: 0 for the initial panel, 1..n for a fix round")
 	note := fset.String("note", "", "the pass-log line itself, verbatim (required)")
 
-	if ok, code := parseRecordFlags(fset, &f, args, getenv, stderr); !ok {
+	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 	if !requireRecordFlags(stderr, [2]string{"-note", *note}) {
@@ -1893,18 +1890,18 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 		}
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	if roundBeyondNext(ctx, f, projectKey, "pass", *round, stderr) {
+	if roundBeyondNext(ctx, deps, f, projectKey, "pass", *round, stderr) {
 		return 2
 	}
 
 	in := records.Pass{Round: *round, Note: *note}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Pass, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Pass, error) {
 		return cl.RecordPass(ctx, projectKey, f.change, in)
 	})
 	if callErr == nil {
@@ -1929,12 +1926,12 @@ func runRecordPass(ctx context.Context, args []string, getenv func(string) strin
 // landed change, its worktree removed by cleanup, leaves only that record.
 // It returns the exit code: 0 accepted, 2 refused, 1 flowd unreachable for
 // that record lookup.
-func requireChangeCheckout(ctx context.Context, addr string, timeout time.Duration, dir, change string, stderr io.Writer) int {
+func requireChangeCheckout(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, dir, change string, stderr io.Writer) int {
 	if change == "" || change == "archive" || change == "." || strings.Contains(change, "..") || strings.ContainsAny(change, `/\\`) {
 		fmt.Fprintf(stderr, "flow: %q is not a change name -- refused\n", change)
 		return 2
 	}
-	_, carrying, err := changeCheckouts(dir, change)
+	_, carrying, err := changeCheckouts(deps, dir, change)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: list the checkouts of %s: %v\n", dir, err)
 		return 2
@@ -1942,8 +1939,8 @@ func requireChangeCheckout(ctx context.Context, addr string, timeout time.Durati
 	if len(carrying) > 0 {
 		return 0
 	}
-	if projectKey, _, err := fallback.ProjectKey(dir); err == nil {
-		_, err := callRecord(ctx, addr, timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
+	if projectKey, _, err := deps.projectKey(dir); err == nil {
+		_, err := callRecord(ctx, deps, addr, timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
 			return cl.GetChange(ctx, projectKey, change)
 		})
 		if err == nil {
@@ -1961,13 +1958,13 @@ func requireChangeCheckout(ctx context.Context, addr string, timeout time.Durati
 // `worktree` entry of `git worktree list --porcelain`, carrying every entry
 // holding change under spectre/changes/ or .superpowers/sdd/ or checked out on branch refs/heads/spectre/<change>, in
 // list order, each once.
-func changeCheckouts(dir, change string) (main string, carrying []string, err error) {
-	out, err := exec.Command("git", "-C", dir, "worktree", "list", "--porcelain").Output()
+func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []string, err error) {
+	out, err := deps.git(dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", nil, err
 	}
 	var wt string
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\n")
 		if (line == "branch refs/heads/flow/"+change || line == "branch refs/heads/spectre/"+change) && wt != "" && !slices.Contains(carrying, wt) {
 			carrying = append(carrying, wt)
@@ -1992,13 +1989,13 @@ func changeCheckouts(dir, change string) (main string, carrying []string, err er
 }
 
 // commitTime is sha's committer time in the first of roots that knows it.
-func commitTime(sha string, roots []string) (time.Time, bool) {
+func commitTime(deps cmdDeps, sha string, roots []string) (time.Time, bool) {
 	for _, r := range roots {
-		out, err := exec.Command("git", "-C", r, "show", "-s", "--format=%cI", sha).Output()
+		out, err := deps.git(r, "show", "-s", "--format=%cI", sha)
 		if err != nil {
 			continue
 		}
-		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(out)); err == nil {
 			return t, true
 		}
 	}
@@ -2007,15 +2004,15 @@ func commitTime(sha string, roots []string) (time.Time, bool) {
 
 // commitBefore is the newest committer time strictly before t on any of
 // roots' HEAD.
-func commitBefore(t time.Time, roots []string) (time.Time, bool) {
+func commitBefore(deps cmdDeps, t time.Time, roots []string) (time.Time, bool) {
 	var best time.Time
 	found := false
 	for _, r := range roots {
-		out, err := exec.Command("git", "-C", r, "log", "-1", "--format=%cI", "--before="+t.Add(-time.Second).Format(time.RFC3339), "HEAD").Output()
+		out, err := deps.git(r, "log", "-1", "--format=%cI", "--before="+t.Add(-time.Second).Format(time.RFC3339), "HEAD")
 		if err != nil {
 			continue
 		}
-		c, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out)))
+		c, err := time.Parse(time.RFC3339, strings.TrimSpace(out))
 		if err == nil && (!found || c.After(best)) {
 			best, found = c, true
 		}
@@ -2067,12 +2064,12 @@ func findingLineBeyondFile(location string, roots []string) (path string, line, 
 
 // mutationRoots is the -C repository's top level plus every key of the
 // worktrees map in the change's state record.
-func mutationRoots(ctx context.Context, f recordIdentityFlags, projectKey string) []string {
+func mutationRoots(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string) []string {
 	var roots []string
-	if top, err := exec.Command("git", "-C", f.dir, "rev-parse", "--show-toplevel").Output(); err == nil {
-		roots = append(roots, strings.TrimSpace(string(top)))
+	if top, err := deps.gitRoot(f.dir); err == nil {
+		roots = append(roots, top)
 	}
-	body, err := getChange(ctx, f.addr, f.timeout, projectKey, f.change)
+	body, err := getChange(ctx, deps, f.addr, f.timeout, projectKey, f.change)
 	if err != nil {
 		return roots
 	}
@@ -2147,13 +2144,13 @@ func parseDecision(body []byte) error {
 // checkout on its base branch included.
 var executorBranch = regexp.MustCompile(`^(.+)-r[0-9]+$`)
 
-func inferChange(dir string) string {
+func inferChange(deps cmdDeps, dir string) string {
 	git := func(a ...string) string {
-		out, err := exec.Command("git", append([]string{"-C", dir}, a...)...).Output()
+		out, err := deps.git(dir, a...)
 		if err != nil {
 			return ""
 		}
-		return strings.TrimSpace(string(out))
+		return strings.TrimSpace(out)
 	}
 	top, branch := git("rev-parse", "--show-toplevel"), git("symbolic-ref", "--short", "-q", "HEAD")
 	name := strings.TrimPrefix(strings.TrimPrefix(branch, "flow/"), "spectre/")

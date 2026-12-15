@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
 	"github.com/tweety53/agents/stats/internal/records"
@@ -22,13 +20,12 @@ import (
 // resolved repository root rides as the repo query parameter.
 func TestGetSelfReviewBundleReturnsTheBodyVerbatim(t *testing.T) {
 	var gotPath, gotQuery string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("# Self-review context bundle for demo\n\nfound: 1 of 6 sources\n"))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	body, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "/tmp/repo")
@@ -51,10 +48,9 @@ func TestGetSelfReviewBundleReturnsTheBodyVerbatim(t *testing.T) {
 // endpoint, which a caller may want to tell apart from a store that could
 // not be reached at all.
 func TestGetSelfReviewBundleReportsNotFoundDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	_, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")
@@ -69,11 +65,10 @@ func TestGetSelfReviewBundleReportsNotFoundDistinctly(t *testing.T) {
 // TestGetSelfReviewBundleLookalikeServerIsUnavailable pins the daemon
 // header: a look-alike server's answer is never trusted as a store read.
 func TestGetSelfReviewBundleLookalikeServerIsUnavailable(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("# Self-review context bundle for demo\n"))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	_, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")
@@ -87,11 +82,12 @@ func TestGetSelfReviewBundleLookalikeServerIsUnavailable(t *testing.T) {
 // mid-read, and a partial bundle is refused outright -- never handed to a
 // reasoning pass as if it were the change's own.
 func TestGetSelfReviewBundleRefusesCapTruncatedBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	const capBytes = 64 << 10
+	client.LowerResponseCap(t, capBytes)
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(bytes.Repeat([]byte("#"), 129<<20))
+		_, _ = w.Write(bytes.Repeat([]byte("#"), capBytes+1))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	_, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")
@@ -109,7 +105,7 @@ func TestGetSelfReviewBundleRefusesCapTruncatedBody(t *testing.T) {
 // TestGetSelfReviewBundleUnreachableStoreIsUnavailable carries the other
 // half: a dead port is ErrUnavailable, the never-a-partial-bundle case.
 func TestGetSelfReviewBundleUnreachableStoreIsUnavailable(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
+	c := deadClient(t)
 	_, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")
 	if !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
@@ -121,21 +117,22 @@ func TestGetSelfReviewBundleUnreachableStoreIsUnavailable(t *testing.T) {
 // it would call a complete answer truncated. The reader takes one byte
 // past the cap precisely so this case stays a success.
 func TestGetSelfReviewBundleAcceptsExactCapBody(t *testing.T) {
+	const capBytes = 64 << 10
+	client.LowerResponseCap(t, capBytes)
 	head := []byte("# Self-review context bundle for demo\n")
-	body := bytes.Repeat([]byte("x"), 128<<20-len(head))
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	body := bytes.Repeat([]byte("x"), capBytes-len(head))
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(append(head, body...))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	got, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")
 	if err != nil {
 		t.Fatalf("GetSelfReviewBundle: %v", err)
 	}
-	if len(got) != 128<<20 {
-		t.Errorf("body = %d bytes, want the whole %d", len(got), 128<<20)
+	if len(got) != capBytes {
+		t.Errorf("body = %d bytes, want the whole %d", len(got), capBytes)
 	}
 }
 
@@ -146,7 +143,7 @@ func TestGetSelfReviewBundleAcceptsExactCapBody(t *testing.T) {
 func TestClientSelfReviewFindings(t *testing.T) {
 	var gotMethod, gotPath string
 	var gotBody records.SelfReviewFinding
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod, gotPath = r.Method, r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
@@ -166,7 +163,6 @@ func TestClientSelfReviewFindings(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"id":7,"change":"demo","angle":"myflow-fix","note":"n","disposition":"declined","recordedAt":"2026-10-04T00:00:00Z"}]`))
 		}
 	}))
-	defer srv.Close()
 	c := client.New(srv.URL, srv.Client())
 	ctx := context.Background()
 
@@ -206,11 +202,10 @@ func TestClientSelfReviewFindings(t *testing.T) {
 // TestGetSelfReviewBundleAcceptsLargeChangeBundle pins that a 2 MiB bundle
 // -- a large change's real size -- is read whole, not refused as truncated.
 func TestGetSelfReviewBundleAcceptsLargeChangeBundle(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 2<<20))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	got, err := c.GetSelfReviewBundle(context.Background(), "proj", "demo", "")

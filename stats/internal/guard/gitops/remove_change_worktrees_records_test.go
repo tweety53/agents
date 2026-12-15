@@ -1,49 +1,42 @@
 package gitops
 
 import (
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// rcwFlowStub puts a `flow` on PATH whose `change file` exits rc, so the save
-// gate reads flowd's answer from it.
-func rcwFlowStub(t *testing.T, fx *rcwFx, rc string) func(*core.Env) {
+// rcwFlowStub puts a `flow` on PATH (found, never run) whose `change file`
+// for each of files answers rcs[i], so the save gate reads flowd's answer
+// from it.
+func rcwFlowStub(t *testing.T, fx *rcwFx, files []string, rcs []int) {
 	t.Helper()
 	bin := fx.dir + "/bin"
-	guardtest.WriteExec(t, bin+"/flow", "#!/usr/bin/env bash\n[ \"$1 $2\" = \"change file\" ] && exit "+rc+"\nexit 0\n")
-	return func(env *core.Env) {
-		inner := env.Getenv
-		env.Getenv = func(k string) string {
-			if k == "PATH" {
-				return bin + ":" + os.Getenv("PATH")
-			}
-			return inner(k)
-		}
+	onPath(t, bin+"/flow")
+	fx.vars = map[string]string{"PATH": bin}
+	for i, f := range files {
+		fx.answers[bin+"/flow change file -C "+fx.wt+" demo "+f] = code(rcs[i])
 	}
 }
 
 // TestRemoveChangeWorktreesRefusesBeforeTheSave: a worktree holding the
 // change's plan, which flowd has not saved, is refused exit 1 with nothing
 // removed — the plan's only copy would go with the worktree.
-// smoke: core — no worktree is removed while it holds the plan's only copy
 func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.repo+"/.git/info/exclude", "spectre/changes/\n.superpowers/\n")
 	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
-	code, out, errb := fx.run(t, rcwFlowStub(t, fx, "1"))
-	if code != 1 || !strings.Contains(errb, "flow change save demo has not run") {
-		t.Fatalf("exit %d, want 1 naming the missing save\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{1})
+	rc, out, errb := fx.run(t)
+	if rc != 1 || !strings.Contains(errb, "flow change save demo has not run") {
+		t.Fatalf("exit %d, want 1 naming the missing save\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
 	if out != "" {
 		t.Errorf("stdout %q, want nothing — the gate precedes every check", out)
 	}
-	fx.assertUntouched(t, fx.wt+"/spectre/changes/demo/tasks.md")
+	fx.assertUntouched(t)
+	fx.f.wantReason(t, "change-not-saved")
 }
 
 // TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer: `flow change file`
@@ -52,13 +45,13 @@ func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 func TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.repo+"/.git/info/exclude", "spectre/changes/\n.superpowers/\n")
 	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
-	code, out, errb := fx.run(t, rcwFlowStub(t, fx, "2"))
-	if code != 2 || !strings.Contains(errb, "cannot tell whether flow change save demo has run") {
-		t.Fatalf("exit %d, want 2 naming the unknown save\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{2})
+	rc, out, errb := fx.run(t)
+	if rc != 2 || !strings.Contains(errb, "cannot tell whether flow change save demo has run") {
+		t.Fatalf("exit %d, want 2 naming the unknown save\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
-	fx.assertUntouched(t, fx.wt+"/spectre/changes/demo/tasks.md")
+	fx.assertUntouched(t)
 }
 
 // TestRemoveChangeWorktreesRefusesAnUnsavedBundle: flowd holding the plan
@@ -67,42 +60,26 @@ func TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer(t *testing.T) {
 func TestRemoveChangeWorktreesRefusesAnUnsavedBundle(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.repo+"/.git/info/exclude", "spectre/changes/\n.superpowers/\n")
 	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
 	guardtest.WriteFile(t, fx.wt+"/.superpowers/sdd/demo/self-review-context.md", "bundle\n")
-	bin := fx.dir + "/bin"
-	guardtest.WriteExec(t, bin+"/flow", "#!/usr/bin/env bash\n[ \"$1 $2 $6\" = \"change file tasks.md\" ] && exit 0\n[ \"$1 $2\" = \"change file\" ] && exit 1\nexit 0\n")
-	code, _, errb := fx.run(t, func(env *core.Env) {
-		inner := env.Getenv
-		env.Getenv = func(k string) string {
-			if k == "PATH" {
-				return bin + ":" + os.Getenv("PATH")
-			}
-			return inner(k)
-		}
-	})
-	if code != 1 || !strings.Contains(errb, "self-review-context.md") {
-		t.Fatalf("exit %d, want 1 naming the unsaved bundle\nstderr:\n%s", code, errb)
+	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 1})
+	rc, _, errb := fx.run(t)
+	if rc != 1 || !strings.Contains(errb, "self-review-context.md") {
+		t.Fatalf("exit %d, want 1 naming the unsaved bundle\nstderr:\n%s", rc, errb)
 	}
-	fx.assertUntouched(t, fx.wt+"/.superpowers/sdd/demo/self-review-context.md")
+	fx.assertUntouched(t)
 }
 
 // TestRemoveChangeWorktreesTreatsTheIgnoredPlanAsExpected: once flowd holds
-// the save, the ignored change directory and .superpowers/ go with the
-// worktree.
+// the save, the worktree holding the plan and the bundle is removed.
 func TestRemoveChangeWorktreesTreatsTheIgnoredPlanAsExpected(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.repo+"/.git/info/exclude", "spectre/changes/\n.superpowers/\n")
 	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
 	guardtest.WriteFile(t, fx.wt+"/.superpowers/sdd/demo/self-review-context.md", "bundle\n")
-	guardtest.WriteFile(t, fx.wt+"/.superpowers/brainstorm/notes.md", "notes\n")
-	code, out, errb := fx.run(t, rcwFlowStub(t, fx, "0"))
-	if code != 0 {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
-	}
-	if guardtest.Exists(fx.wt) {
-		t.Error("the worktree survived")
+	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 0})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || !fx.f.called(g(fx.repo, "worktree", "remove", "--force", fx.wt)) {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
 }

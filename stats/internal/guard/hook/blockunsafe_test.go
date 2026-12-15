@@ -2,6 +2,10 @@ package hook
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,7 +159,7 @@ func TestBlockUnsafeCommandsFullSuites(t *testing.T) {
 				return strings.HasPrefix(out, `{"decision":"deny"`) && strings.Contains(out, c.deny)
 			}},
 		} {
-			out, rc := runHook(t, "block-unsafe-commands", shape.payload(c.cmd), vars)
+			out, rc := runHook(t, "block-unsafe-commands", shape.payload(c.cmd), &hookFake{vars: vars})
 			allowed := out == "" || out == `{"decision":"allow"}`
 			switch {
 			case rc != 0:
@@ -177,12 +181,12 @@ func TestBlockUnsafeCommandsFlowWorktreeHead(t *testing.T) {
 	main, _ := repoFixture(t)
 	root := filepath.Dir(main)
 	flowWT := filepath.Join(root, "repo-worktrees", "flow-x")
-	gitIn(t, main, "worktree", "add", "-q", flowWT, "-b", "flow/x")
+	addWorktree(t, main, flowWT, "flow/x")
 	retry := filepath.Join(root, "repo-worktrees", "x-r3")
-	gitIn(t, main, "worktree", "add", "-q", retry, "-b", "x-r3")
+	addWorktree(t, main, retry, "x-r3")
 	detached := filepath.Join(root, "copy")
-	gitIn(t, main, "worktree", "add", "-q", "--detach", detached, "HEAD")
-	sha := gitIn(t, main, "rev-parse", "HEAD")
+	addWorktree(t, main, detached, "")
+	sha := fixtureSHA
 	bash := func(agent, cmd, cwd string) string {
 		p := map[string]any{"tool_name": "Bash", "cwd": cwd, "tool_input": map[string]any{"command": cmd}}
 		if agent != "" {
@@ -234,4 +238,312 @@ func TestBucHasPathspec(t *testing.T) {
 			t.Errorf("bucHasPathspec(%q) = %v, want %v", in, got, want)
 		}
 	}
+}
+
+// A subagent's Bash call inside a task worktree (a linked worktree on `<change>-t<digits>`) edits
+// with Edit/Write: script edits are denied there; shell reads pass.
+// Pipe filters, git, ls, build tools, read-only scripts, a `# bulk-transform` script, the parent
+// session, other worktrees and unparsable input pass.
+func TestBlockUnsafeCommandsTaskWorktreeShell(t *testing.T) {
+	t.Parallel()
+	main, _ := repoFixture(t)
+	root := filepath.Dir(main)
+	task := filepath.Join(root, "repo-worktrees", "chg-t3")
+	addWorktree(t, main, task, "chg-t3")
+	other := filepath.Join(root, "repo-worktrees", "chg-r3")
+	addWorktree(t, main, other, "chg-r3")
+	bash := func(agent, cmd, cwd string) string {
+		p := map[string]any{"tool_name": "Bash", "cwd": cwd, "tool_input": map[string]any{"command": cmd}}
+		if agent != "" {
+			p["agent_id"] = agent
+		}
+		return payloadJSON(t, p)
+	}
+	const edit = "task-worktree-script-edit"
+	pyWrite := "python3 - <<'EOF'\nfrom pathlib import Path\nPath('a').write_text('x')\nEOF"
+	for _, c := range []struct{ name, payload, deny string }{
+		{"sed -i absolute operand", bash("a1", "sed -i 's/a/b/' "+task+"/a.txt", other), edit},
+		{"sed --in-place=SUFFIX", bash("a1", "sed --in-place=.bak 's/a/b/' f", task), edit},
+		{"perl -wpi", bash("a1", "perl -wpi -e 's/a/b/' f", task), edit},
+		{"sed -i", bash("a1", "sed -i 's/a/b/' f", task), edit},
+		{"sed -i.bak", bash("a1", "sed -i.bak 's/a/b/' f", task), edit},
+		{"sed -ni", bash("a1", "sed -ni 's/a/b/p' f", task), edit},
+		{"sed --in-place", bash("a1", "sed --in-place 's/a/b/' f", task), edit},
+		{"perl -pi", bash("a1", "perl -pi -e 's/a/b/' f", task), edit},
+		{"perl -i", bash("a1", "perl -i -pe 's/a/b/' f", task), edit},
+		{"python heredoc write_text", bash("a1", pyWrite, task), edit},
+		{"python -c write", bash("a1", `python3 -c "open('a','w').write('x')"`, task), edit},
+		{"python open mode", bash("a1", "python3 - <<'EOF'\nf = open('a', 'w')\nEOF", task), edit},
+		{"node -e writeFileSync", bash("a1", `node -e "require('fs').writeFileSync('a','x')"`, task), edit},
+		{"node heredoc fs.write", bash("a1", "node <<'EOF'\nfs.writeSync(1, 'x')\nEOF", task), edit},
+		{"python heredoc replace then write", bash("a1", "python3 <<'EOF'\ns = open('a').read()\ns = s.replace('a','b')\nopen('a','w').write(s)\nEOF", task), edit},
+
+		{"plain cat", bash("a1", "cat a.txt", task), ""},
+		{"plain grep", bash("a1", "grep -rn foo src", task), ""},
+		{"pipe filter grep", bash("a1", "./gradlew test --tests X 2>&1 | grep -E 'FAIL|ok'", task), ""},
+		{"pipe filter head", bash("a1", "./gradlew compileKotlin | head -60", task), ""},
+		{"pipe filter tail", bash("a1", "go test ./... 2>&1 | tail -30", task), ""},
+		{"pipe chain filters", bash("a1", "git log | grep x | head", task), ""},
+		{"cat from stdin", bash("a1", "echo x | cat", task), ""},
+		{"gradle", bash("a1", "./gradlew :shared:smokeTest --tests X", task), ""},
+		{"git", bash("a1", "git -C "+task+" diff --stat", task), ""},
+		{"git grep", bash("a1", "git grep foo", task), ""},
+		{"ls", bash("a1", "ls -la "+task, task), ""},
+		{"wc", bash("a1", "wc -l a.txt", task), ""},
+		{"jq", bash("a1", "jq .a a.json", task), ""},
+		{"python script file", bash("a1", "python3 scripts/x.py a", task), ""},
+		{"python read-only heredoc", bash("a1", "python3 - <<'EOF'\nimport xml.etree.ElementTree as ET\nprint(len(ET.parse('r.xml').getroot()))\nEOF", task), ""},
+		{"python open read", bash("a1", "python3 -c \"print(open('a').read())\"", task), ""},
+		{"python open rb", bash("a1", "python3 -c \"print(open('a','rb').read())\"", task), ""},
+		{"cat absolute operand outside any task wt", bash("a1", "cat "+other+"/a.txt", other), ""},
+		{"sed --in-place=SUFFIX with marker", bash("a1", "sed --in-place=.bak 's/a/b/' f # bulk-transform", task), ""},
+		{"node stdout write", bash("a1", `node -e "process.stdout.write('hi')"`, task), ""},
+		{"python stdout write", bash("a1", "python3 - <<'EOF'\nimport sys\nsys.stdout.write('hi')\nsys.stderr.write('x')\nEOF", task), ""},
+		{"bulk-transform marker", bash("a1", strings.Replace(pyWrite, "from pathlib", "# bulk-transform\nfrom pathlib", 1), task), ""},
+		{"bulk-transform on sed -i", bash("a1", "sed -i 's/a/b/' f # bulk-transform", task), ""},
+		{"sed on stdin", bash("a1", "echo x | sed -n 's/a/b/p'", task), ""},
+		{"sed script from stdin file-less", bash("a1", "sed 's/a/b/'", task), ""},
+		{"cat no operand", bash("a1", "cat", task), ""},
+		{"grep pattern only", bash("a1", "grep foo", task), ""},
+		{"heredoc body text", bash("a1", "git commit -F - <<'EOF'\ncat a.txt\nsed -i x\nEOF", task), ""},
+		{"quoted look-alike", bash("a1", "echo 'cat a.txt'", task), ""},
+		{"parent session", bash("", "cat a.txt", task), ""},
+		{"parent session edit", bash("", pyWrite, task), ""},
+		{"non-task worktree", bash("a1", "cat a.txt", other), ""},
+		{"main checkout", bash("a1", "cat a.txt", main), ""},
+		{"cd out of the task", bash("a1", "cd "+other+" && cat a.txt", task), ""},
+		{"unknown cwd", bash("a1", "cat a.txt", filepath.Join(root, "missing")), ""},
+		{"unclosed quote", bash("a1", "cat 'a.txt", other), ""},
+		{"not a Bash tool", payloadJSON(t, map[string]any{"tool_name": "Read", "agent_id": "a1", "cwd": task, "tool_input": map[string]any{"file_path": "a"}}), ""},
+	} {
+		out, rc := runHook(t, "block-unsafe-commands", c.payload, nil)
+		switch {
+		case rc != 0:
+			t.Errorf("%s: rc %d", c.name, rc)
+		case c.deny == "" && out != "":
+			t.Errorf("%s: denied, want allowed: %s", c.name, out)
+		case c.deny != "" && (!strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, c.deny)):
+			t.Errorf("%s: out %q, want a deny naming %q", c.name, out, c.deny)
+		}
+	}
+}
+
+// The /flow-interactive session-start mark is denied for a new name without a Jira key or -no-jira
+// (interactive-jira-missing) and while the project holds an idle open session without
+// -new-session (interactive-session-idle); resuming a name the store holds always passes, as do
+// other marks and an unreadable store.
+func TestInteractiveStartGatesTheSessionMark(t *testing.T) {
+	t.Parallel()
+	main, linked := repoFixture(t)
+	if err := os.MkdirAll(filepath.Join(main, ".flow"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, ".flow", "project.md"), []byte("# p\n\n## jira\n\nKAN\n\n## handoff\n\nnone\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idle := `{"name":"kan-1-old","state":"STARTED","command":"/flow-interactive","tasks":[{"state":"done"}]}`
+	busy := `{"name":"kan-2-busy","state":"STARTED","command":"/flow-interactive","currentStage":"flow.implement"}`
+	done := `{"name":"kan-3-done","state":"FINISHED","command":"/flow-interactive"}`
+	store := func(held string, rows []string, status int) *hookFake {
+		return &hookFake{store: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case status != 200:
+				w.WriteHeader(status)
+			case strings.HasPrefix(r.URL.Path, "/api/v1/changes/"):
+				if held == "" || !strings.HasSuffix(r.URL.Path, "/"+held) {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				fmt.Fprint(w, `{"name":"`+held+`"}`)
+			case r.URL.Path == "/api/v1/stats/state-board":
+				fmt.Fprintf(w, `{"rows":[%s]}`, strings.Join(rows, ","))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})}
+	}
+	mark := "flow stage mark -command '/flow-interactive' -stages flow.plan "
+	for _, c := range []struct {
+		name, cmd, held string
+		rows            []string
+		status          int
+		want            string
+	}{
+		{"a Jira-keyed new session", mark + "kan-9-thing", "", []string{busy, done}, 200, ""},
+		{"a new session without a key", mark + "interactive-20261209-1600", "", nil, 200, "interactive-jira-missing"},
+		{"another project's key", mark + "abc-9-thing", "", nil, 200, "interactive-jira-missing"},
+		{"an explicit no-Jira choice", "cd /x && flow stage mark -no-jira -command /flow-interactive -stages flow.plan interactive-20261209-1600", "", nil, 200, ""},
+		{"a new session beside an idle one", mark + "kan-9-thing", "", []string{idle}, 200, "interactive-session-idle"},
+		{"an operator-chosen new session", mark + "-new-session 'parallel work' kan-9-thing", "", []string{idle}, 200, ""},
+		{"a resume of a held name", mark + "interactive-20261201-0900", "interactive-20261201-0900", []string{idle}, 200, ""},
+		{"a later request's mark", "flow stage mark -command '/flow-interactive' -stages flow.implement x", "", []string{idle}, 200, ""},
+		{"a /flow mark", "flow stage mark -command /flow -stages flow.plan x", "", []string{idle}, 200, ""},
+		{"flags after the name", mark + "interactive-20261209-1600 -no-jira", "", nil, 200, ""},
+		{"a substituted name", mark + `"$NAME"`, "", []string{idle}, 200, ""},
+		{"an unreadable store", mark + "kan-9-thing", "", nil, 500, ""},
+	} {
+		call := map[string]any{"session_id": "s1", "cwd": linked, "tool_name": "Bash", "tool_input": map[string]any{"command": c.cmd}}
+		out, rc := runHook(t, "block-unsafe-commands", payloadJSON(t, call), store(c.held, c.rows, c.status))
+		if rc != 0 {
+			t.Errorf("%s: rc %d", c.name, rc)
+		}
+		for _, id := range []string{"interactive-jira-missing", "interactive-session-idle"} {
+			if got := strings.Contains(out, id); got != (id == c.want) {
+				t.Errorf("%s: %s denied=%v: %s", c.name, id, got, out)
+			}
+		}
+	}
+}
+
+func TestCheckPlannerPair(t *testing.T) {
+	t.Parallel()
+	const policyJSON = `{"planner":{"base":["opus/flow-planner@medium","opus/flow-planner@high"],"optin":["fable/flow-planner@high"]}}`
+
+	writeTranscript := func(t *testing.T, lines string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "transcript.jsonl")
+		if err := os.WriteFile(p, []byte(lines), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	run := func(t *testing.T, payload map[string]any) string {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, rc := runHook(t, "block-unsafe-commands", string(raw), &hookFake{policy: policyJSON})
+		if rc != 0 {
+			t.Fatalf("rc = %d", rc)
+		}
+		return out
+	}
+
+	planCmd := "flow stage begin -command '/flow' -stage flow.plan demo"
+
+	t.Run("matching base pair passes", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"medium","message":{"model":"claude-opus-4-6"}}`+"\n")
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if out != "" {
+			t.Errorf("got denial %q, want allow", out)
+		}
+	})
+
+	t.Run("matching opt-in pair passes", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"high","message":{"model":"claude-fable-1"}}`+"\n")
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if out != "" {
+			t.Errorf("got denial %q, want allow", out)
+		}
+	})
+
+	t.Run("mismatching model denies with warning", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"medium","message":{"model":"claude-sonnet-4-5"}}`+"\n")
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "Planner pair mismatch") || !strings.Contains(out, "opus/flow-planner@medium") {
+			t.Errorf("got %q, want deny naming Planner pair mismatch and allowed pairs", out)
+		}
+	})
+
+	t.Run("mismatching effort denies with warning", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"low","message":{"model":"claude-opus-4-6"}}`+"\n")
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "effort: low") {
+			t.Errorf("got %q, want deny naming effort: low", out)
+		}
+	})
+
+	t.Run("sidechain turns are ignored in favor of main thread", func(t *testing.T) {
+		tp := writeTranscript(t,
+			`{"type":"assistant","effort":"medium","message":{"model":"claude-opus-4-6"}}`+"\n"+
+				`{"type":"assistant","isSidechain":true,"effort":"low","message":{"model":"claude-haiku-4-5"}}`+"\n",
+		)
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if out != "" {
+			t.Errorf("got denial %q, want allow", out)
+		}
+	})
+
+	t.Run("subagent call skips main-session check", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"low","message":{"model":"claude-sonnet-4-5"}}`+"\n")
+		out := run(t, map[string]any{
+			"agent_id":        "a1234567890abcdef",
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": planCmd},
+			"transcript_path": tp,
+		})
+		if out != "" {
+			t.Errorf("got denial %q, want allow for subagent", out)
+		}
+	})
+
+	t.Run("non-plan stage is untouched", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"low","message":{"model":"claude-sonnet-4-5"}}`+"\n")
+		out := run(t, map[string]any{
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": "flow stage begin -command '/flow' -stage flow.implement demo"},
+			"transcript_path": tp,
+		})
+		if out != "" {
+			t.Errorf("got denial %q, want allow for non-plan stage", out)
+		}
+	})
+
+	t.Run("flow-interactive's flow.plan is no planning", func(t *testing.T) {
+		tp := writeTranscript(t, `{"type":"assistant","effort":"low","message":{"model":"claude-sonnet-4-5"}}`+"\n")
+		check := func(cmd string) string {
+			return run(t, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}, "transcript_path": tp})
+		}
+		for _, cmd := range []string{
+			"flow stage begin -command '/flow-interactive' -stage flow.plan -request 1 demo",
+			"flow stage begin -stage flow.plan -command=/flow-interactive demo",
+		} {
+			if out := check(cmd); out != "" {
+				t.Errorf("%s: got denial %q, want allow", cmd, out)
+			}
+		}
+		// A /flow planning mark in the same call is still checked.
+		cmd := "flow stage begin -command '/flow-interactive' -stage flow.plan a; " + planCmd
+		if check(cmd) == "" {
+			t.Errorf("%s: got allow, want denial", cmd)
+		}
+	})
+
+	t.Run("antigravity payload denies mismatch in antigravity format", func(t *testing.T) {
+		tp := writeTranscript(t, `{"model":"gemini-4-neon-medium"}`+"\n")
+		out := run(t, map[string]any{
+			"conversationId": "c1",
+			"hookEventName":  "PreToolUse",
+			"transcriptPath": tp,
+			"toolCall": map[string]any{
+				"name": "run_command",
+				"args": map[string]any{"CommandLine": planCmd},
+			},
+		})
+		if !strings.Contains(out, `"decision":"deny"`) || !strings.Contains(out, "gemini-4-neon (effort: medium)") {
+			t.Errorf("got %q, want antigravity deny for gemini-4-neon (effort: medium)", out)
+		}
+	})
 }

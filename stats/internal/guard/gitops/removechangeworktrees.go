@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -95,12 +94,13 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	}
 	// LC_ALL=C keeps the remote delete's "remote ref does not exist" in
 	// English, the one git message this guard reads.
-	git := core.EnvGit(env, "LC_ALL=C")
-	if !core.IsDir(repo) || git("-C", repo, "rev-parse", "--git-dir").Run() != nil {
+	git := core.Git(env, 0, "LC_ALL=C")
+	if !core.IsDir(repo) || git("-C", repo, "rev-parse", "--git-dir").Code != 0 {
 		return refuse("not-a-git-repository", "%s is not a git repository", repo)
 	}
-	porcelain, err := git("-C", repo, "worktree", "list", "--porcelain").Output()
-	if err != nil {
+	pr := git("-C", repo, "worktree", "list", "--porcelain")
+	porcelain := pr.Stdout
+	if pr.Code != 0 {
 		return refuse("cannot-list-the-worktrees", "cannot list the worktrees of %s", repo)
 	}
 	listed, copies := ChangeWorktrees(porcelain, name)
@@ -154,13 +154,13 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	upstream := "" // origin/<base>, as check 3 resolved it for the first live worktree
 	for _, wt := range wts {
 		// 1. no uncommitted tracked changes.
-		if s, ok := core.Capture(git("-C", wt, "status", "--porcelain", "--untracked-files=no")); !ok {
+		if s, ok := core.Trimmed(git("-C", wt, "status", "--porcelain", "--untracked-files=no")); !ok {
 			fail(wt, 1, "git status failed")
 		} else if s != "" {
 			fail(wt, 1, "uncommitted tracked changes: %s", s)
 		}
 		// 2. no untracked files git does not already ignore.
-		if s, ok := core.Capture(git("-C", wt, "ls-files", "--others", "--exclude-standard")); !ok {
+		if s, ok := core.Trimmed(git("-C", wt, "ls-files", "--others", "--exclude-standard")); !ok {
 			fail(wt, 2, "git ls-files failed")
 		} else if s != "" {
 			fail(wt, 2, "untracked files: %s", s)
@@ -183,9 +183,9 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	// daemon), then copies before the worktree they were copied from.
 	StopProcesses(env, append(slices.Clone(copies), wts...), stdout)
 	for _, wt := range append(slices.Clone(copies), wts...) {
-		if out, err := git("-C", repo, "worktree", "remove", "--force", wt).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "worktree", "remove", "--force", wt); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REFUSED: %s — git worktree remove: %s\n", wt, Flat(string(out)))
+			fmt.Fprintf(stdout, "REFUSED: %s — git worktree remove: %s\n", wt, Flat(string(combined(r))))
 		} else {
 			fmt.Fprintf(stdout, "REMOVED: %s\n", wt)
 			if err := twDropCopyBranch(env, repo, wt); err != nil {
@@ -199,23 +199,23 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	}
 	// Pruned before the branch delete, so a gone worktree's registration
 	// does not hold the branch as checked out.
-	_ = git("-C", repo, "worktree", "prune").Run()
+	_ = git("-C", repo, "worktree", "prune")
 	// Task branches go whole: their work was merged into the change branch, or was abandoned.
-	refs, _ := git("-C", repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Output()
+	refs := git("-C", repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").Stdout
 	for _, b := range TaskBranches(string(refs), name) {
-		if out, err := git("-C", repo, "branch", "-D", b).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "branch", "-D", b); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REFUSED: %s — git branch -D: %s\n", b, Flat(string(out)))
+			fmt.Fprintf(stdout, "REFUSED: %s — git branch -D: %s\n", b, Flat(string(combined(r))))
 		} else {
 			fmt.Fprintf(stdout, "REMOVED: %s\n", b)
 		}
 	}
 	branch := core.ChangeBranch(name)
-	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() != nil &&
-		git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+core.LegacyChangeBranchPrefix+name).Run() == nil {
+	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code != 0 &&
+		git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+core.LegacyChangeBranchPrefix+name).Code == 0 {
 		branch = core.LegacyChangeBranchPrefix + name
 	}
-	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil {
+	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code == 0 {
 		// -d judges against the branch's upstream, else the main checkout's
 		// HEAD — which run 2 refreshes only after cleanup, and which a forge
 		// merge never moved. Pointing the upstream at origin/<base> first
@@ -225,20 +225,20 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		// for resolve-base-branch to read: the base recorded on the branch,
 		// else origin/HEAD's, stands in.
 		if upstream == "" {
-			upstream, _ = core.Capture(git("-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
-			if base := RecordedBase(git, repo, branch); base != "" {
+			upstream, _ = core.Trimmed(git("-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
+			if base := RecordedBase(func(a ...string) (string, bool) { return core.Trimmed(git(a...)) }, repo, branch); base != "" {
 				upstream = "origin/" + base
 			}
 		}
-		remote, _ := core.Capture(git("-C", repo, "config", "--get", "branch."+branch+".remote"))
-		merge, _ := core.Capture(git("-C", repo, "config", "--get", "branch."+branch+".merge"))
+		remote, _ := core.Trimmed(git("-C", repo, "config", "--get", "branch."+branch+".remote"))
+		merge, _ := core.Trimmed(git("-C", repo, "config", "--get", "branch."+branch+".merge"))
 		if upstream != "" {
-			_ = git("-C", repo, "branch", "-q", "--set-upstream-to="+upstream, branch).Run()
+			_ = git("-C", repo, "branch", "-q", "--set-upstream-to="+upstream, branch)
 		}
 		// -d, never -D: it must be free to refuse an unmerged branch.
-		if out, err := git("-C", repo, "branch", "-d", branch).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "branch", "-d", branch); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REFUSED: %s — git branch -d: %s\n", branch, Flat(string(out)))
+			fmt.Fprintf(stdout, "REFUSED: %s — git branch -d: %s\n", branch, Flat(string(combined(r))))
 			// A surviving branch keeps the upstream it had, never origin/<base>.
 			rcwRestoreUpstream(git, repo, branch, remote, merge)
 		} else {
@@ -247,13 +247,14 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	}
 
 	// The remote delete is not gated on the local one succeeding.
-	out, err := git("-C", repo, "push", "origin", "--delete", branch).CombinedOutput()
+	pushed := git("-C", repo, "push", "origin", "--delete", branch)
+	out := combined(pushed)
 	switch {
-	case err == nil:
+	case pushed.Code == 0:
 		fmt.Fprintf(stdout, "REMOTE-DELETED: origin/%s\n", branch)
 	case bytes.Contains(out, []byte("remote ref does not exist")):
 		// The forge deleted it on merge. Prune the ref it left behind.
-		if git("-C", repo, "fetch", "--prune", "--quiet", "origin").Run() != nil {
+		if git("-C", repo, "fetch", "--prune", "--quiet", "origin").Code != 0 {
 			fmt.Fprintf(stderr, "remove-change-worktrees: fetch --prune failed in %s — the stale refs/remotes/origin/%s may survive\n", repo, branch)
 		}
 		fmt.Fprintf(stdout, "REMOTE-GONE: origin/%s\n", branch)
@@ -270,20 +271,20 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 // rcwOnlyHere is check 3: "" when HEAD is merged into origin/<base> or has
 // nothing its upstream lacks, else why not, with the base it resolved. A
 // failed lookup never passes.
-func rcwOnlyHere(env core.Env, git func(...string) *exec.Cmd, wt string, stderr io.Writer) (string, string) {
+func rcwOnlyHere(env core.Env, git func(...string) core.Result, wt string, stderr io.Writer) (string, string) {
 	var buf bytes.Buffer
 	if rc := ResolveBaseBranch([]string{wt}, env, &buf, stderr); rc != 0 {
 		return "", fmt.Sprintf("cannot resolve the base branch (resolve-base-branch exit %d) — stop and ask", rc)
 	}
 	base := strings.TrimSpace(buf.String())
-	if git("-C", wt, "merge-base", "--is-ancestor", "HEAD", "origin/"+base).Run() == nil {
+	if git("-C", wt, "merge-base", "--is-ancestor", "HEAD", "origin/"+base).Code == 0 {
 		return base, ""
 	}
-	up, ok := core.Capture(git("-C", wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"))
+	up, ok := core.Trimmed(git("-C", wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"))
 	if !ok || up == "" {
 		return base, "not merged, and no upstream — cannot prove these commits exist anywhere else"
 	}
-	log, ok := core.Capture(git("-C", wt, "log", "--oneline", up+"..HEAD"))
+	log, ok := core.Trimmed(git("-C", wt, "log", "--oneline", up+"..HEAD"))
 	if !ok {
 		return base, "cannot read " + up + "..HEAD"
 	}
@@ -296,17 +297,22 @@ func rcwOnlyHere(env core.Env, git func(...string) *exec.Cmd, wt string, stderr 
 // rcwRestoreUpstream puts back the branch.<branch>.remote/.merge pair read
 // before the upstream was pointed at origin/<base>, or unsets the upstream
 // when the branch had none.
-func rcwRestoreUpstream(git func(...string) *exec.Cmd, repo, branch, remote, merge string) {
+func rcwRestoreUpstream(git func(...string) core.Result, repo, branch, remote, merge string) {
 	if remote == "" || merge == "" {
-		_ = git("-C", repo, "branch", "-q", "--unset-upstream", branch).Run()
+		_ = git("-C", repo, "branch", "-q", "--unset-upstream", branch)
 		return
 	}
-	_ = git("-C", repo, "config", "branch."+branch+".remote", remote).Run()
-	_ = git("-C", repo, "config", "branch."+branch+".merge", merge).Run()
+	_ = git("-C", repo, "config", "branch."+branch+".remote", remote)
+	_ = git("-C", repo, "config", "branch."+branch+".merge", merge)
 }
 
 // Flat keeps a multi-line message on its verdict line, its control bytes
 // escaped (Sanitize): git output and paths are not this guard's to trust.
 func Flat(s string) string {
 	return strings.ReplaceAll(strings.TrimRight(core.Sanitize(s), "\n"), "\n", "; ")
+}
+
+// combined is r's stdout then its stderr, as `2>&1` reads them.
+func combined(r core.Result) []byte {
+	return append(append([]byte{}, r.Stdout...), r.Stderr...)
 }

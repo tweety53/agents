@@ -121,7 +121,7 @@ func getRecordsJSON(env core.Env, path string, bound time.Duration) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{Timeout: bound}
+	hc := &http.Client{Timeout: bound, Transport: env.HTTP}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err

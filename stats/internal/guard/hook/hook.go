@@ -2,11 +2,9 @@ package hook
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -181,27 +179,13 @@ func hookRun(env core.Env, bound time.Duration, dir, name string, args ...string
 			return nil, 0, errors.New(name + ": not found")
 		}
 	}
-	ctx := context.Background()
-	if bound > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, bound)
-		defer cancel()
-	}
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Dir = dir
+	c := core.Call{Name: path, Args: args, Dir: dir, Timeout: bound}
 	if env.Environ != nil {
-		cmd.Env = env.Environ()
+		c.Env = env.Environ()
 	}
-	cmd.WaitDelay = time.Second
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		return nil, 0, ctx.Err()
+	r := core.Runner(env)(c)
+	if r.Err != nil {
+		return nil, 0, r.Err
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return out.Bytes(), ee.ExitCode(), nil
-	}
-	return out.Bytes(), 0, err
+	return r.Stdout, r.Code, nil
 }

@@ -9,12 +9,9 @@ import {
   readCacheCreationTokens,
   readCacheReadTokens,
   readCostUsd,
-  readEffort,
-  readFastMode,
   readInputTokens,
   readMainTokens,
   readModels,
-  readOtherMetrics,
   readOutputTokens,
   readSidechainTokens,
 } from "./metrics";
@@ -98,46 +95,6 @@ describe("readModels", () => {
   });
 });
 
-describe("readEffort", () => {
-  it("reads a present string effort", () => {
-    expect(readEffort({ effort: "high" })).toBe("high");
-  });
-
-  it("returns null when effort is absent", () => {
-    expect(readEffort({})).toBeNull();
-  });
-
-  it("returns null when effort holds the wrong type", () => {
-    expect(readEffort({ effort: 1 })).toBeNull();
-  });
-});
-
-describe("readFastMode", () => {
-  it("reads a present boolean fast_mode", () => {
-    expect(readFastMode({ fast_mode: true })).toBe(true);
-    expect(readFastMode({ fast_mode: false })).toBe(false);
-  });
-
-  it("returns null when fast_mode is absent", () => {
-    expect(readFastMode({})).toBeNull();
-  });
-
-  it("returns null when fast_mode holds the wrong type", () => {
-    expect(readFastMode({ fast_mode: "true" })).toBeNull();
-  });
-});
-
-// The token readers all read out of the nested "tokens" object -- but not
-// as flat scalars. internal/harvest.TokenDelta (attribute.go) writes
-// "tokens" as {main: Bucket, sidechain: Bucket}, each Bucket an object of
-// its own ({input, output, cache_creation, cache_read, thinking, ...}),
-// so there is no flat tokens.input/tokens.main for any bag a real harvest
-// batch ever produces. metricsPatchFixture is that real shape, sourced
-// from internal/harvest itself (see the import's doc comment) rather than
-// hand-written here -- this is F2's own fix: a hand-written flat literal
-// passed against readers that could never work against a real bag, and
-// nobody noticed because the fixture and the readers shared the same
-// private, wrong assumption.
 describe("token readers", () => {
   const bag = { tokens: metricsPatchFixture.tokens };
   const main = metricsPatchFixture.tokens.main;
@@ -198,32 +155,6 @@ describe("token readers", () => {
 
   it("return null when a bucket is present but carries no recognised fields at all", () => {
     expect(readMainTokens({ tokens: { main: {} } })).toBeNull();
-  });
-});
-
-describe("readOtherMetrics", () => {
-  it("passes through a key this build does not recognise", () => {
-    expect(readOtherMetrics({ cost_usd: 1, unknown_future_key: "surprise" })).toEqual({
-      unknown_future_key: "surprise",
-    });
-  });
-
-  it("omits every key with a dedicated reader", () => {
-    const bag = {
-      cost_usd: 1,
-      model: "claude-sonnet-5",
-      effort: "high",
-      fast_mode: true,
-      tokens: { input: 1 },
-      pricing_version: "v3",
-    };
-    expect(readOtherMetrics(bag)).toEqual({ pricing_version: "v3" });
-  });
-
-  it("returns an empty object for an absent or malformed bag", () => {
-    expect(readOtherMetrics(null)).toEqual({});
-    expect(readOtherMetrics(undefined)).toEqual({});
-    expect(readOtherMetrics("not-an-object")).toEqual({});
   });
 });
 

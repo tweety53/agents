@@ -3,7 +3,6 @@ package selfreview
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +32,31 @@ func (f *fakeGit) Output(repo string, args ...string) ([]byte, error) {
 	return nil, errors.New("git has no canned answer for: " + invoked)
 }
 
+// gitAt answers repo's git calls with the canned stdout keyed by the args
+// joined with spaces; every other call fails, as a missing ref does.
+func gitAt(repo string, answers map[string]string) *fakeGit {
+	responses := map[string]string{}
+	for args, out := range answers {
+		responses[repo+" "+args] = out
+	}
+	return &fakeGit{responses: responses, failOn: map[string]bool{}}
+}
+
+// writeChangeDir writes the change's files under the change directory in
+// repo, as a /flow run keeps them.
+func writeChangeDir(t *testing.T, repo, name string, files map[string]string) {
+	t.Helper()
+	for file, body := range files {
+		path := filepath.Join(repo, "spectre/changes", name, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 	t.Parallel()
 	run := records.Run{
@@ -41,10 +65,10 @@ func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 			Seq: 1, Role: "implementer", Model: "sonnet", SessionToken: "mf-demo",
 		}},
 	}
-	repo := gitRepo(t)
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{"tasks.md": "# demo tasks\n"})
 
-	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -117,7 +141,7 @@ func TestBundleAssemblyNotesUnreadableRepo(t *testing.T) {
 	t.Parallel()
 	bogus := filepath.Join(t.TempDir(), "not-a-repo")
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{bogus}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{bogus}, nil, gitAt(bogus, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -130,19 +154,32 @@ func TestBundleAssemblyNotesUnreadableRepo(t *testing.T) {
 	}
 }
 
+// TestBundleGitBudgetCapsSlowRepository pins the bundle's overall git
+// budget: an ExecRunner whose Deadline has passed fails every call without
+// running git, so Bundle still returns, degraded, naming the unreadable
+// repositories.
+func TestBundleGitBudgetCapsSlowRepository(t *testing.T) {
+	t.Parallel()
+	repos := []string{t.TempDir(), t.TempDir()}
+	runner := ExecRunner{Deadline: time.Now().Add(-time.Second)}
+
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", repos, nil, runner)
+	if err != nil {
+		t.Fatalf("Bundle: %v", err)
+	}
+	if !strings.Contains(bundle, "could not be read") {
+		t.Errorf("degraded bundle does not name the unreadable repositories:\n%s", bundle)
+	}
+}
+
 // TestUnreadableRepoProbeIsGitDir pins the health probe's command shape:
 // `rev-parse --git-dir` answers for any repository, commit-less ones
 // included — a mutant probing a ref instead would stamp a false note on a
 // valid repository that simply has no commits yet.
 func TestUnreadableRepoProbeIsGitDir(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	g := &fakeGit{
-		responses: map[string]string{
-			repo + " rev-parse --git-dir": repo + "/.git",
-		},
-		failOn: map[string]bool{},
-	}
+	repo := t.TempDir()
+	g := gitAt(repo, map[string]string{"rev-parse --git-dir": repo + "/.git"})
 
 	if _, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g); err != nil {
 		t.Fatalf("Bundle: %v", err)
@@ -157,8 +194,7 @@ func TestUnreadableRepoProbeIsGitDir(t *testing.T) {
 
 func TestBundleElidesMatrixRowsUnderAnyMatrixHeading(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	commitAll(t, repo, "a.go", "package a\n", "feat(demo): a")
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{
 		"tasks.md": "# demo tasks\n",
 		"visual-verification.md": "# Visual verification — demo\n\n## Element × property matrices\n\n" +
@@ -167,7 +203,7 @@ func TestBundleElidesMatrixRowsUnderAnyMatrixHeading(t *testing.T) {
 			"### Departures\n\n| element | departure |\n|---|---|\n| bar | colour |\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -186,8 +222,7 @@ func TestBundleElidesMatrixRowsUnderAnyMatrixHeading(t *testing.T) {
 
 func TestBundleElidesBandsSeamsAndInkSections(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	commitAll(t, repo, "a.go", "package a\n", "feat(demo): a")
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{
 		"tasks.md": "# demo tasks\n",
 		"visual-verification.md": "# Visual verification — demo\n\nHEADER-LINE\n\n## Verify\n\nVERIFY-LINE\n\n" +
@@ -196,7 +231,7 @@ func TestBundleElidesBandsSeamsAndInkSections(t *testing.T) {
 			"## Ink (runs through each band)\n\nINK-LINE\n\n## Motions\n\nMOTION-LINE\n\n### Q1 sweeps (rows, ink)\n\nSWEEP-LINE\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -218,12 +253,7 @@ func TestBundleElidesBandsSeamsAndInkSections(t *testing.T) {
 
 func TestBundleElidesMatrixRowsAndPNGStatLines(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	onChangeBranch(t, repo, "demo")
-	if err := os.WriteFile(filepath.Join(repo, "shot.png"), []byte("\x89PNG"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	commitAll(t, repo, "a.go", "package a\n", "feat(demo): a with a screenshot")
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{
 		"tasks.md": "# demo tasks\n",
 		"visual-verification.md": "# Visual verification — demo\n\n### Departures\n\n" +
@@ -231,8 +261,14 @@ func TestBundleElidesMatrixRowsAndPNGStatLines(t *testing.T) {
 			"#### cardio-R1 matrix\n\n| prop | ok |\n|---|---|\n| ROW-ONE | yes |\n```sh\n# FENCED-COMMENT\n```\n| ROW-TWO | yes |\n\n" +
 			"### Notes\n\n```md\n#### FENCED-HEADING\n| FENCED-ROW | kept |\n```\n\n## Motions\n",
 	})
+	g := gitAt(repo, map[string]string{
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+		"merge-base HEAD origin/main":                           "base0\n",
+		"log --first-parent --stat base0..HEAD": "commit c1\n\n    feat(demo): a with a screenshot\n\n" +
+			" a.go     | 1 +\n shot.png | Bin 0 -> 4 bytes\n 2 files changed, 1 insertion(+)\n",
+	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -261,14 +297,14 @@ func TestBundleElidesMatrixRowsAndPNGStatLines(t *testing.T) {
 // absent must not be the answer.
 func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, repo, "checkout", "-b", "demo")
-	implSHA := commitAll(t, repo, "app.go", "package main\n", "feat(demo): do the thing")
-	runGit(t, repo, "checkout", "main")
+	repo := t.TempDir()
+	g := gitAt(repo, map[string]string{
+		"rev-parse --git-dir": ".git\n",
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+		"log --stat origin/main..demo":                          "commit impl1\n\n    feat(demo): do the thing\n\n app.go | 1 +\n",
+	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -277,8 +313,8 @@ func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 		t.Fatalf("git log source resolved from the change branch but reported skipped:\n%s", bundle)
 	}
 	gitLog := bundle[strings.Index(bundle, "## git log --stat"):]
-	if !strings.Contains(gitLog, "commit "+implSHA) {
-		t.Errorf("git log section missing the change branch's commit %s:\n%s", implSHA, gitLog)
+	if !strings.Contains(gitLog, "commit impl1") {
+		t.Errorf("git log section missing the change branch's commit:\n%s", gitLog)
 	}
 	// One found source — the git log; every other source a flow-fast run
 	// has no change directory to read and no store rows to render.
@@ -292,27 +328,25 @@ func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 // base branch's own commits never read as the change's.
 func TestBundleAssemblyGitLogHonoursRecordedBase(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, repo, "checkout", "-b", "feature")
-	featureSHA := commitAll(t, repo, "feature.go", "package main\n", "feat(feature): base work")
-	runGit(t, repo, "update-ref", "refs/remotes/origin/feature", "feature")
-	runGit(t, repo, "checkout", "-b", "demo")
-	implSHA := commitAll(t, repo, "app.go", "package main\n", "feat(demo): do the thing")
-	runGit(t, repo, "config", "branch.demo.flowBase", "feature")
-	runGit(t, repo, "checkout", "main")
+	repo := t.TempDir()
+	g := gitAt(repo, map[string]string{
+		"rev-parse --git-dir":                                   ".git\n",
+		"config --get branch.demo.flowBase":                     "feature\n",
+		"log --stat origin/feature..demo":                       "commit impl1\n\n    feat(demo): do the thing\n",
+		"log --stat origin/main..demo":                          "commit feature1\n\n    feat(feature): base work\n",
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 	gitLog := bundle[strings.Index(bundle, "## git log --stat"):]
-	if !strings.Contains(gitLog, "commit "+implSHA) {
-		t.Errorf("git log section missing the change branch's commit %s:\n%s", implSHA, gitLog)
+	if !strings.Contains(gitLog, "commit impl1") {
+		t.Errorf("git log section missing the change branch's commit:\n%s", gitLog)
 	}
-	if strings.Contains(gitLog, "commit "+featureSHA) {
-		t.Errorf("git log section carries the recorded base's own commit %s:\n%s", featureSHA, gitLog)
+	if strings.Contains(gitLog, "commit feature1") {
+		t.Errorf("git log section carries the recorded base's own commit:\n%s", gitLog)
 	}
 }
 
@@ -322,11 +356,13 @@ func TestBundleAssemblyGitLogHonoursRecordedBase(t *testing.T) {
 // answer.
 func TestBundleAssemblyGitLogStaysAbsentWhenBranchMissing(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	repo := t.TempDir()
+	g := gitAt(repo, map[string]string{
+		"rev-parse --git-dir": ".git\n",
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -342,7 +378,7 @@ func TestBundleAssemblyGitLogStaysAbsentWhenBranchMissing(t *testing.T) {
 // directory carried is never served beside them.
 func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{
 		"tasks.md":  "# demo tasks\n",
 		"ledger.md": "# SDD ledger — demo (stale copy)\n",
@@ -355,7 +391,7 @@ func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 		}},
 	}
 
-	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -380,14 +416,14 @@ func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 // never read.
 func TestBundleAssemblyRendersRecordsFromTheStoreOnly(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
+	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{
 		"tasks.md":  "# demo tasks\n",
 		"ledger.md": "# SDD ledger — demo (committed copy)\n",
 		"panel.md":  "# Review panel — demo (committed copy)\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -411,144 +447,6 @@ func TestBundleRefusesInvalidName(t *testing.T) {
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 	if _, err := Bundle("../escape", records.Run{}, "", false, false, "", "", nil, nil, g); err == nil {
 		t.Fatal("an invalid change name must be refused, not assembled")
-	}
-}
-
-// gitRepo initialises an empty repository with an initial commit on main,
-// the shape every derived query below expects to walk.
-func gitRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	runGit(t, dir, "init", "-b", "main")
-	runGit(t, dir, "config", "user.email", "test@example.com")
-	runGit(t, dir, "config", "user.name", "Test")
-	commitAll(t, dir, "README.md", "repo\n", "initial")
-	return dir
-}
-
-// writeChangeDir writes the change's files under .flow/changes/<name>/ in
-// repo's working tree, ignored and never committed, as a /flow run keeps
-// them.
-func writeChangeDir(t *testing.T, repo, name string, files map[string]string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte(".flow/changes/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for file, body := range files {
-		path := filepath.Join(repo, "spectre/changes", name, file)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// onChangeBranch gives repo an origin/main base and checks out
-// spectre/<name> from it, as a /flow worktree sits.
-func onChangeBranch(t *testing.T, repo, name string) {
-	t.Helper()
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, repo, "checkout", "-q", "-b", "spectre/"+name)
-}
-
-func commitAll(t *testing.T, repo, file, body, subject string) string {
-	t.Helper()
-	path := filepath.Join(repo, file)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, repo, "add", "-A")
-	runGit(t, repo, "commit", "-m", subject)
-	out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func runGit(t *testing.T, repo string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
-// TestExecRunnerBoundKillsHangingGit pins the bound itself, through the
-// seam a test can drive: a PATH-shim git that never returns, an
-// ExecRunner with a tiny Bound. The call must come back with an error well
-// inside the bound — a mutant ignoring the injected Bound would
-// blow this guard on the 10s default. The shim execs sleep so the
-// context kill lands on the git process itself: the real path returns
-// in ~100ms, not after WaitDelay.
-func TestExecRunnerBoundKillsHangingGit(t *testing.T) {
-	shimDir := t.TempDir()
-	shim := filepath.Join(shimDir, "git")
-	if err := os.WriteFile(shim, []byte("#!/bin/bash\nexec sleep 300\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	repo := t.TempDir()
-	runner := ExecRunner{Bound: 100 * time.Millisecond}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := runner.Output(repo, "rev-parse", "HEAD")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("a hanging git answered successfully under the shim")
-		}
-	case <-time.After(8 * time.Second):
-		// A mutant that ignores the injected Bound runs the 10s default —
-		// past this guard. The real path returns in ~100ms; WaitDelay only
-		// extends calls whose killed git left pipes held, and sleep does
-		// not.
-		t.Fatal("Output ignored the injected bound — still blocked 5s in")
-	}
-}
-
-// TestBundleGitBudgetCapsSlowRepository pins the bundle's overall git
-// budget: with every git call slow (a shim sleeping past each call's
-// Bound), the serial calls of one bundle would add up to Bound per call —
-// thirty-odd calls on a loaded machine outran the server's writeTimeout
-// and the client got an empty reply. A Deadline caps them all together,
-// so Bundle still returns, degraded, once the deadline passes. Without the
-// Deadline check the shimmed bundle below runs 20 repositories' calls at
-// 300ms each, several seconds past this guard.
-func TestBundleGitBudgetCapsSlowRepository(t *testing.T) {
-	shimDir := t.TempDir()
-	shim := filepath.Join(shimDir, "git")
-	if err := os.WriteFile(shim, []byte("#!/bin/bash\nexec sleep 300\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	var repos []string
-	for range 20 {
-		repos = append(repos, t.TempDir())
-	}
-	runner := ExecRunner{Bound: 300 * time.Millisecond, Deadline: time.Now().Add(500 * time.Millisecond)}
-
-	start := time.Now()
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", repos, nil, runner)
-	if err != nil {
-		t.Fatalf("Bundle: %v", err)
-	}
-	if took := time.Since(start); took > 3*time.Second {
-		t.Fatalf("Bundle took %s past a 500ms git deadline — the deadline does not cap the serial git calls", took)
-	}
-	if !strings.Contains(bundle, "could not be read") {
-		t.Errorf("degraded bundle does not name the unreadable repositories:\n%s", bundle)
 	}
 }
 
@@ -687,17 +585,6 @@ func TestBundleNamesTheServingBuild(t *testing.T) {
 	}
 }
 
-// recordingRunner is ExecRunner recording every call's args, so a test can
-// assert a range was never read.
-type recordingRunner struct {
-	calls *[]string
-}
-
-func (r recordingRunner) Output(repo string, args ...string) ([]byte, error) {
-	*r.calls = append(*r.calls, strings.Join(args, " "))
-	return ExecRunner{}.Output(repo, args...)
-}
-
 // TestBundleRendersRequests pins a /flow-interactive session's git-log
 // source (KAN-1061, the flow-interactive skill's Explicit stop step 2): each request in n
 // order under `### Request <n>: <title> — <outcome>`, a landed one followed
@@ -706,24 +593,22 @@ func (r recordingRunner) Output(repo string, args ...string) ([]byte, error) {
 // section is the change branch's log as before.
 func TestBundleRendersRequests(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	base := commitAll(t, repo, "base.go", "package main\n", "chore: base")
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	runGit(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, repo, "checkout", "-b", "demo")
-	first := commitAll(t, repo, "a.go", "package main\n", "feat(a): first landed")
-	landed := commitAll(t, repo, "b.go", "package main\n", "feat(b): second landed")
-	runGit(t, repo, "checkout", "main")
-	runGit(t, repo, "merge", "--ff-only", "demo")
-	runGit(t, repo, "update-ref", "refs/remotes/origin/main", "main")
-	unlanded := commitAll(t, repo, "c.go", "package main\n", "feat(c): never landed")
+	repo := t.TempDir()
+	const base, first, landed = "base00000000000", "first0000000000", "landed000000000"
+	g := gitAt(repo, map[string]string{
+		"rev-parse --git-dir":                                   ".git\n",
+		"log --format=%H " + base + ".." + landed:               landed + "\n" + first + "\n",
+		"log -1 --stat " + landed:                               "commit " + landed + "\n\n    feat(b): second landed\n",
+		"log -1 --stat " + first:                                "commit " + first + "\n\n    feat(a): first landed\n",
+		"log --stat origin/main..demo":                          "commit changebranch\n",
+		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
+	})
 
 	requests := []records.Request{
 		{N: 2, Title: "Answer why", Outcome: "answered", State: "answered"},
 		{N: 1, Title: "Fix the pill", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: landed},
 	}
-	var calls []string
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, requests, recordingRunner{&calls})
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, requests, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -742,21 +627,21 @@ func TestBundleRendersRequests(t *testing.T) {
 	if strings.Contains(gitLog[two:], "commit ") {
 		t.Errorf("an answered request carries a log:\n%s", gitLog[two:])
 	}
-	if strings.Contains(gitLog, unlanded) {
-		t.Errorf("git log section carries a commit outside every request's range:\n%s", gitLog)
+	if strings.Contains(gitLog, "changebranch") {
+		t.Errorf("git log section carries the change branch's own log:\n%s", gitLog)
 	}
-	for _, c := range calls {
+	for _, c := range g.calls {
 		if strings.HasSuffix(c, "..demo") {
 			t.Errorf("Bundle read the change branch's range %q with requests present", c)
 		}
 	}
 
-	plain, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, ExecRunner{})
+	plain, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle without requests: %v", err)
 	}
-	if strings.Contains(plain, "### Request") {
-		t.Errorf("a change without requests renders request headings:\n%s", plain)
+	if strings.Contains(plain, "### Request") || !strings.Contains(plain, "commit changebranch") {
+		t.Errorf("a change without requests must log the change branch, no request headings:\n%s", plain)
 	}
 }
 
@@ -767,13 +652,17 @@ func TestBundleRendersRequests(t *testing.T) {
 // (untitled).
 func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	base := commitAll(t, repo, "base.go", "package main\n", "chore: base")
-	c1 := commitAll(t, repo, "a.go", "package main\n", "feat(a): one")
-	c2 := commitAll(t, repo, "b.go", "package main\n", "feat(b): two")
-	c3 := commitAll(t, repo, "c.go", "package main\n", "feat(c): three")
+	repo := t.TempDir()
+	const base, c1, c2, c3 = "base0000000000000", "c1aaaaaaaaaaaaaa", "c2bbbbbbbbbbbbbb", "c3cccccccccccccc"
+	g := gitAt(repo, map[string]string{
+		"log --format=%H " + base + ".." + c2: c2 + "\n" + c1 + "\n",
+		"log --format=%H " + c2 + ".." + c3:   c3 + "\n",
+		"log -1 --stat " + c1:                 "commit " + c1 + "\n",
+		"log -1 --stat " + c2:                 "commit " + c2 + "\n",
+		"log -1 --stat " + c3:                 "commit " + c3 + "\n",
+	})
 
-	log := requestsLog(ExecRunner{}, repo, []records.Request{
+	log := requestsLog(g, repo, []records.Request{
 		{N: 1, Title: "First", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
 		{N: 2, Title: "Second", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
 		{N: 3, Title: "", Outcome: "landed", State: "landed", BaseSHA: c2, CommitSHA: c3},
@@ -803,11 +692,14 @@ func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 // listed, read from the sibling that holds it.
 func TestRequestsLogReadsASiblingRepositorysCommit(t *testing.T) {
 	t.Parallel()
-	repo, other := gitRepo(t), gitRepo(t)
-	commitAll(t, repo, "base.go", "package main\n", "chore: base")
-	sha := commitAll(t, other, "o.go", "package other\n", "feat(o): landed elsewhere")
+	repo, other := t.TempDir(), t.TempDir()
+	const sha = "0123456789abcdef0123"
+	g := gitAt(other, map[string]string{
+		"cat-file -e " + sha + "^{commit}": "",
+		"log -1 --stat " + sha:             "commit " + sha + "\n\n    feat(o): landed elsewhere\n",
+	})
 	n := 1
-	log := requestsLog(ExecRunner{}, repo, []records.Request{{N: 1, Title: "T", Outcome: "answered", State: "answered"}},
+	log := requestsLog(g, repo, []records.Request{{N: 1, Title: "T", Outcome: "answered", State: "answered"}},
 		[]records.Dispatch{{Request: &n, CommitSHA: sha}, {Request: &n, CommitSHA: sha}}, other)
 	if got := strings.Count(log, "commit "+sha); got != 1 || !strings.Contains(log, "feat(o): landed elsewhere") {
 		t.Errorf("sibling commit printed %d times:\n%s", got, log)

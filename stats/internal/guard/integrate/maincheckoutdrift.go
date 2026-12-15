@@ -102,14 +102,14 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	if err != nil || !core.IsDir(root) || syscall.Access(root, 1) != nil {
 		return die("%s is not a directory", path)
 	}
-	git := core.EnvGit(env)
-	if git("-C", root, "rev-parse", "--git-dir").Run() != nil {
+	git := core.Git(env, 0)
+	if git("-C", root, "rev-parse", "--git-dir").Code != 0 {
 		return die("%s is not a git repository", root)
 	}
 
 	// THE DEFAULT BRANCH is what refs/remotes/origin/HEAD points at; with no
 	// such ref the reading cannot answer rather than guessing `main`.
-	def, ok := core.Capture(git("-C", root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"))
+	def, ok := core.Trimmed(git("-C", root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"))
 	if !ok {
 		return die("%s has no resolvable refs/remotes/origin/HEAD — the default branch cannot be named", root)
 	}
@@ -117,11 +117,11 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 	// A symbolic ref can dangle -- `git update-ref -d` on the branch it
 	// points at leaves the symref behind -- and a name that resolves to
 	// nothing is not an answer. Verify the target before trusting it.
-	if git("-C", root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+def+"^{commit}").Run() != nil {
+	if git("-C", root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+def+"^{commit}").Code != 0 {
 		return die("%s's refs/remotes/origin/HEAD dangles — %s does not resolve", root, def)
 	}
 
-	branch, ok := core.Capture(git("-C", root, "branch", "--show-current"))
+	branch, ok := core.Trimmed(git("-C", root, "branch", "--show-current"))
 	if !ok {
 		return die("cannot read the current branch of %s", root)
 	}
@@ -131,7 +131,7 @@ func MainCheckoutDrift(env core.Env, path string) (Drift, error) {
 
 	// WHY THE STATUS SHAPE IS THE CONTENT MARKER: one cheap read; untracked
 	// files count as drift, so the flag is pinned against status.showUntrackedFiles.
-	status, ok := core.Capture(git("-C", root, "status", "--porcelain", "--untracked-files=normal"))
+	status, ok := core.Trimmed(git("-C", root, "status", "--porcelain", "--untracked-files=normal"))
 	if !ok {
 		return die("cannot read the status of %s", root)
 	}

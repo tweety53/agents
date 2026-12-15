@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -390,5 +391,30 @@ func TestRetiredKeysAreNotInTable(t *testing.T) {
 		if _, ok := stages.Name(old); ok {
 			t.Errorf("retired key %q is still in the Table", old)
 		}
+	}
+}
+
+// TestSyntheticChangeUpdatedByIsPinnedToTheStoredLiteral spells the literal out
+// on purpose: the value is already stored in changes.updated_by, so renaming it
+// without migrating those rows makes existing synthetic rows undetectable.
+func TestSyntheticChangeUpdatedByIsPinnedToTheStoredLiteral(t *testing.T) {
+	const storedLiteral = "flow stage begin (synthetic)"
+	if stages.SyntheticChangeUpdatedBy != storedLiteral {
+		t.Fatalf("SyntheticChangeUpdatedBy = %q, want %q; migrate changes.updated_by before moving it", stages.SyntheticChangeUpdatedBy, storedLiteral)
+	}
+}
+
+// TestForCommandKeepsTableOrder pins that ForCommand lists a command's
+// stages in Table order and leaves out the stages it never runs.
+func TestForCommandKeepsTableOrder(t *testing.T) {
+	keys := stages.ForCommand(stages.Flow)
+	if len(keys) == 0 || keys[0] != "flow.plan" {
+		t.Fatalf("stages.ForCommand(/flow) = %v, want flow.plan first", keys)
+	}
+	if i, j := slices.Index(keys, "flow.implement"), slices.Index(keys, "flow.review"); i < 0 || j < 0 || i > j {
+		t.Errorf("stages.ForCommand(/flow) = %v, want flow.implement before flow.review", keys)
+	}
+	if stages.ForCommand("nope") == nil || len(stages.ForCommand("nope")) != 0 {
+		t.Errorf("stages.ForCommand(unknown) = %v, want empty", stages.ForCommand("nope"))
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,12 +81,12 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 		return 2
 	}
 	repo, base := args[0], args[1]
-	git := core.EnvGit(env)
+	git := core.Git(env, 0)
 	// g is git -C <repo>, its stderr reaching the caller.
 	g := func(a ...string) (string, bool) {
-		cmd := git(append([]string{"-C", repo}, a...)...)
-		cmd.Stderr = stderr
-		return core.Capture(cmd)
+		r := git(append([]string{"-C", repo}, a...)...)
+		stderr.Write(r.Stderr)
+		return core.Trimmed(r)
 	}
 	refuse := func(reason string) int {
 		fmt.Fprintf(stdout, "REFRESH-REFUSED: %s %s — nothing touched\n", repo, reason)
@@ -98,9 +97,9 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 	// The bounded, credential-free fetch resolve-base-branch.sh runs: no
 	// credential prompt, chatter swallowed, and a failed fetch is not this
 	// guard's failure -- a stale origin/<base> only means a smaller step.
-	_ = git("-C", repo, "-c", "core.askpass=true", "fetch", "--quiet", "origin").Run()
+	git("-C", repo, "-c", "core.askpass=true", "fetch", "--quiet", "origin")
 
-	cur, _ := core.Capture(git("-C", repo, "symbolic-ref", "-q", "--short", "HEAD"))
+	cur, _ := core.Trimmed(git("-C", repo, "symbolic-ref", "-q", "--short", "HEAD"))
 	if cur == "" {
 		return refuse("is detached")
 	}
@@ -120,7 +119,7 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 		core.Reason(env, "git-failed")
 		return 2
 	}
-	remote, _ := core.Capture(git("-C", repo, "rev-parse", "-q", "--verify", "--short", "refs/remotes/origin/"+base))
+	remote, _ := core.Trimmed(git("-C", repo, "rev-parse", "-q", "--verify", "--short", "refs/remotes/origin/"+base))
 	if remote == "" {
 		return refuse("has no origin/" + base)
 	}
@@ -131,7 +130,7 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 		fmt.Fprintf(stdout, "REFRESH-CURRENT: %s already at %s\n", repo, tip)
 		return 0
 	}
-	if err := git("-C", repo, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/"+base).Run(); err != nil {
+	if git("-C", repo, "merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/"+base).Code != 0 {
 		return refuse("has " + base + " commits origin/" + base + " lacks")
 	}
 	if status != "" {
@@ -172,13 +171,13 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 // unmerged, or a read fails. An unstaged path's index copy is HEAD's, already
 // committed, so restoring exactly these paths to HEAD loses nothing the
 // fast-forward does not write back.
-func landedCopies(git func(args ...string) *exec.Cmd, repo, ref string) []string {
-	if u, ok := core.Capture(git("-C", repo, "ls-files", "--unmerged")); !ok || u != "" {
+func landedCopies(git func(...string) core.Result, repo, ref string) []string {
+	if u, ok := core.Trimmed(git("-C", repo, "ls-files", "--unmerged")); !ok || u != "" {
 		return nil
 	}
 	names := func(cached ...string) ([]string, bool) {
 		args := append([]string{"-C", repo, "diff", "--name-only", "-z", "--no-renames"}, cached...)
-		out, ok := core.Capture(git(append(args, "HEAD")...))
+		out, ok := core.Trimmed(git(append(args, "HEAD")...))
 		var ps []string
 		for _, p := range strings.Split(out, "\x00") {
 			if p != "" {
@@ -191,7 +190,7 @@ func landedCopies(git func(args ...string) *exec.Cmd, repo, ref string) []string
 	// the index, byte-identical to ref at every path.
 	same := func(paths []string, cached ...string) bool {
 		args := append([]string{"-C", repo, "--literal-pathspecs", "diff", "--quiet"}, cached...)
-		return len(paths) == 0 || git(append(append(args, ref, "--"), paths...)...).Run() == nil
+		return len(paths) == 0 || git(append(append(args, ref, "--"), paths...)...).Code == 0
 	}
 	worktree, ok := names()
 	staged, ok2 := names("--cached")
@@ -210,7 +209,7 @@ func landedCopies(git func(args ...string) *exec.Cmd, repo, ref string) []string
 	// A clean filter compares what it keeps, not the bytes on disk: a lossy
 	// one (output stripping, secret scrubbing) would pass differing content
 	// as identical, so any filtered path refuses.
-	attrs, ok := core.Capture(git(append([]string{"-C", repo, "check-attr", "filter", "-z", "--"}, paths...)...))
+	attrs, ok := core.Trimmed(git(append([]string{"-C", repo, "check-attr", "filter", "-z", "--"}, paths...)...))
 	if !ok {
 		return nil
 	}
@@ -232,7 +231,7 @@ func rmcPresent(p string) bool { _, err := os.Lstat(p); return err == nil }
 // Makefile is never run. 0 nothing to do or restarted, 1 the
 // restart failed, its output relayed.
 func restartFlowdIfStatsMoved(env core.Env, main, old, new string, stdout, stderr io.Writer) int {
-	diff, _ := core.Capture(core.EnvGit(env)("-C", main, "diff", "--no-renames", "--name-only", old, new))
+	diff, _ := core.Trimmed(core.Git(env, 0)("-C", main, "diff", "--no-renames", "--name-only", old, new))
 	moved := false
 	for _, p := range strings.Split(diff, "\n") {
 		moved = moved || strings.HasPrefix(p, "stats/")
@@ -248,7 +247,7 @@ func restartFlowdIfStatsMoved(env core.Env, main, old, new string, stdout, stder
 	if !ok {
 		mk = "make"
 	}
-	if rc, out := core.RunCombined(env, "", mk, "-C", dir, "restart"); rc != 0 {
+	if rc, out := runCombined(env, "", mk, "-C", dir, "restart"); rc != 0 {
 		fmt.Fprint(stderr, out)
 		fmt.Fprintf(stdout, "FLOWD-RESTART-FAILED: make -C %s restart exited %d — run it by hand\n", dir, rc)
 		core.Reason(env, "flowd-restart-failed")

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -70,11 +69,11 @@ func strptr(s string) *string { return &s }
 
 // olderServer is a daemon over fs whose Jira block points at atlassian; a
 // nil atlassian leaves Jira unconfigured.
-func olderServer(t *testing.T, fs *fakeStore, atlassian http.HandlerFunc) *httptest.Server {
+func olderServer(t *testing.T, fs *fakeStore, atlassian http.HandlerFunc) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
 	if atlassian != nil {
-		upstream := httptest.NewServer(atlassian)
+		upstream := newInprocServer(t, atlassian)
 		t.Cleanup(upstream.Close)
 		cfg.Jira = config.JiraConfig{Site: upstream.URL, Email: "ops@example.com", APIToken: "token"}
 	}
@@ -82,7 +81,7 @@ func olderServer(t *testing.T, fs *fakeStore, atlassian http.HandlerFunc) *httpt
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
+	ts := newInprocServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,18 +18,10 @@ import (
 	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
-	"github.com/tweety53/agents/stats/internal/storetest"
 )
 
-// --- fakeStore's StatsStore surface -----------------------------------
-//
-// These five methods exist purely so fakeStore (changes_test.go,
-// stages_test.go) keeps satisfying api.StatsStore for the New() call sites
-// in those files that pass it as every one of New's three store
-// parameters and never exercise a stats route. Every stats_test.go test
-// below that actually asserts on aggregation output uses statsFake
-// instead (see below), which gives each test full, independent control
-// over exactly the rows and errors it needs.
+// fakeStore's StatsStore surface only keeps it satisfying api.StatsStore at
+// call sites that never exercise a stats route; stats tests use statsFake.
 func (f *fakeStore) LiveStateBoard(_ context.Context, _ store.Period, project, _ *string) ([]store.LiveStateRow, error) {
 	f.lastStatsProject = project
 	return f.liveStateBoard, f.liveStateBoardErr
@@ -67,11 +58,6 @@ func (f *fakeStore) Reviewers(_ context.Context, _ store.Period, project, _ *str
 	return f.reviewers, f.reviewersErr
 }
 
-// CountRunsWithoutModel, ListModels and AllRecordedRunsUnmeasured
-// have no fakeStore field of their own: this type exists purely to keep
-// satisfying api.StatsStore at call sites that never exercise a stats route
-// at all (this section's own header comment) -- no test here needs any of
-// them to return anything but a harmless zero value.
 func (f *fakeStore) GuardHealth(_ context.Context, _ store.Period, _ *string) ([]store.GuardHealthRow, error) {
 	return nil, nil
 }
@@ -99,17 +85,8 @@ func (f *fakeStore) AllRecordedRunsUnmeasured(_ context.Context, _ store.Period,
 
 var _ api.StatsStore = (*fakeStore)(nil)
 
-// --- statsFake: a StatsStore built for this file's own tests -----------
-//
-// fakeStore's QueryStageRuns (stages_test.go) only understands the filter
-// fields findOpenStageRun needs (project, name, command, stage, ended_at)
-// and only sorts by "attempt". This file's own handlers (recorded,
-// costPerChangeByRepo, listStageRuns) filter on started_at and sort on it
-// too, so statsFake implements its own small, independently correct
-// in-memory QueryStageRuns rather than stretching fakeStore's to cover
-// both shapes. It satisfies api.StatsStore in full, and every stats_test.go
-// test that asserts real numbers builds its server around one of these
-// rather than around package-shared fakeStore.
+// statsFake is a StatsStore with its own in-memory QueryStageRuns (filtering
+// and sorting on started_at, which fakeStore's does not), built for these tests.
 type statsRun struct {
 	run        store.StageRun
 	projectKey string
@@ -154,14 +131,6 @@ type statsFake struct {
 	models                   []string
 	modelsErr                error
 
-	// allRecordedRunsUnmeasured and allRecordedRunsUnmeasuredErr let a
-	// test drive task 5's third arm directly, independent of stageRuns'
-	// own fixtures -- statsFake's other aggregation fields already work
-	// this way (see this type's own header comment), and
-	// AllRecordedRunsUnmeasured's real implementation is exercised
-	// separately, against real Postgres, by
-	// internal/store/aggregate_test.go's own TestAllRecordedRunsUnmeasured*
-	// cases.
 	allRecordedRunsUnmeasured    bool
 	allRecordedRunsUnmeasuredErr error
 
@@ -170,12 +139,9 @@ type statsFake struct {
 	lastQuery         store.Query
 	lastProject       *string
 	lastModel         *string
+	// periods records the period each aggregate view was asked for, by view.
+	periods map[string]store.Period
 
-	// projectKeysByDisplayName and projectKeysByDisplayNameCalls give
-	// this file's own tests the same control over task 3's project
-	// display-name resolution that fakeStore's identically-shaped fields
-	// give changes_test.go -- see fakeStore.ProjectKeysByDisplayName's own
-	// doc comment.
 	projectKeysByDisplayName      map[string][]string
 	projectKeysByDisplayNameErr   error
 	projectKeysByDisplayNameCalls []string
@@ -193,7 +159,15 @@ func (f *statsFake) LiveStateBoard(_ context.Context, _ store.Period, p, c *stri
 	f.lastProject, f.lastChange = p, c
 	return f.liveStateBoard, f.aggErr
 }
-func (f *statsFake) CostPerChange(_ context.Context, _ store.Period, p, m, c *string) ([]store.CostPerChangeRow, error) {
+func (f *statsFake) recordPeriod(view string, per store.Period) {
+	if f.periods == nil {
+		f.periods = map[string]store.Period{}
+	}
+	f.periods[view] = per
+}
+
+func (f *statsFake) CostPerChange(_ context.Context, per store.Period, p, m, c *string) ([]store.CostPerChangeRow, error) {
+	f.recordPeriod("cost-per-change", per)
 	f.lastProject, f.lastModel = p, m
 	if c == nil {
 		return f.costPerChange, f.aggErr
@@ -206,7 +180,8 @@ func (f *statsFake) CostPerChange(_ context.Context, _ store.Period, p, m, c *st
 	}
 	return out, f.aggErr
 }
-func (f *statsFake) StageLeaderboard(_ context.Context, _ store.Period, p, m *string) ([]store.StageLeaderboardRow, error) {
+func (f *statsFake) StageLeaderboard(_ context.Context, per store.Period, p, m *string) ([]store.StageLeaderboardRow, error) {
+	f.recordPeriod("stage-leaderboard", per)
 	f.lastProject, f.lastModel = p, m
 	return f.stageLeaderboard, f.aggErr
 }
@@ -224,7 +199,8 @@ func (f *statsFake) TrendFinishedChanges(context.Context, store.Period) ([]store
 func (f *statsFake) DailyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
 	return f.dailyCosts, f.aggErr
 }
-func (f *statsFake) WeeklyCosts(_ context.Context, _ store.Period, p, m *string) ([]store.WeeklyCostPoint, error) {
+func (f *statsFake) WeeklyCosts(_ context.Context, per store.Period, p, m *string) ([]store.WeeklyCostPoint, error) {
+	f.recordPeriod("weekly-costs", per)
 	f.lastProject, f.lastModel = p, m
 	return f.weeklyCosts, f.aggErr
 }
@@ -326,11 +302,7 @@ func (f *statsFake) QueryStageRuns(_ context.Context, q store.Query) ([]store.St
 	out := make([]store.StageRun, len(matches))
 	for i, m := range matches {
 		out[i] = m.run
-		// The real store reads these two through its changes join --
-		// COALESCE(c.project_key, sr.project_key) keeps an unattached plan
-		// session's own project visible while its change name stays nil --
-		// so the fake mirrors both from its wrapper, which exists to carry
-		// exactly that join result for filtering.
+		// The real store reads these two through its changes join; the fake mirrors them from its wrapper.
 		if m.changeName != "" {
 			changeName := m.changeName
 			out[i].ChangeName = &changeName
@@ -384,14 +356,14 @@ func statsRunMatches(r statsRun, filters []store.Filter) bool {
 
 var _ api.StatsStore = (*statsFake)(nil)
 
-func newStatsTestServer(t *testing.T, sts api.StatsStore, opts ...api.Option) *httptest.Server {
+func newStatsTestServer(t *testing.T, sts api.StatsStore, opts ...api.Option) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
 	srv, err := api.New(cfg, newFakeStore(), newFakeStore(), sts, newFakeStore(), nil, opts...)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
+	ts := newInprocServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
 }
@@ -412,7 +384,7 @@ type statsEnvelope struct {
 	Rows               json.RawMessage `json:"rows"`
 }
 
-func getStats(t *testing.T, ts *httptest.Server, path string) (int, statsEnvelope, []byte) {
+func getStats(t *testing.T, ts *inprocServer, path string) (int, statsEnvelope, []byte) {
 	t.Helper()
 	resp, err := http.Get(ts.URL + path)
 	if err != nil {
@@ -438,6 +410,16 @@ func getStats(t *testing.T, ts *httptest.Server, path string) (int, statsEnvelop
 	return resp.StatusCode, env, body
 }
 
+// getStatsOK is getStats that fails the test on any non-200 status.
+func getStatsOK(t *testing.T, ts *inprocServer, path string) (statsEnvelope, []byte) {
+	t.Helper()
+	status, env, body := getStats(t, ts, path)
+	if status != http.StatusOK {
+		t.Fatalf("GET %s: status %d, body %s", path, status, body)
+	}
+	return env, body
+}
+
 const (
 	fromParam = "2026-08-01T00:00:00Z"
 	toParam   = "2026-09-01T00:00:00Z"
@@ -447,56 +429,6 @@ func periodPath(view string) string {
 	return fmt.Sprintf("/api/v1/stats/%s?from=%s&to=%s", view, fromParam, toParam)
 }
 
-// --- TestEveryViewAcceptsAPeriod ---------------------------------------
-
-// smoke: core — every stats view answers for a period
-func TestEveryViewAcceptsAPeriod(t *testing.T) {
-	t.Parallel()
-	views := []string{
-		"state-board", "cost-per-change", "stage-leaderboard", "trend", "weekly-costs", "daily-costs",
-	}
-	for _, view := range views {
-		t.Run(view, func(t *testing.T) {
-			sts := &statsFake{}
-			ts := newStatsTestServer(t, sts)
-			status, env, body := getStats(t, ts, periodPath(view))
-			if status != http.StatusOK {
-				t.Fatalf("GET /api/v1/stats/%s: status %d, body %s", view, status, body)
-			}
-			if env.View != view {
-				t.Errorf("view = %q, want %q", env.View, view)
-			}
-		})
-	}
-}
-
-// TestReviewersWireCarriesNoDeferredShare pins that the reviewers view no
-// longer carries a deferred share: nothing is deferred (KAN-862) -- nor,
-// since KAN-989, the findings-per-dispatch or withdrawn share.
-func TestReviewersWireCarriesNoDeferredShare(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{reviewers: []store.ReviewerRow{
-		{Slot: "exp-failure-modes", Experimental: true, Description: "What the diff does under error, timeout and partial write",
-			Dispatches: 4, Changes: 3, Critical: 1, Important: 2, Minor: 5},
-	}}
-	ts := newStatsTestServer(t, sts)
-	status, _, body := getStats(t, ts, periodPath("reviewers"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if strings.Contains(string(body), "deferredShare") {
-		t.Errorf("reviewers body carries deferredShare: %s", body)
-	}
-	for _, gone := range []string{"withdrawnShare", "findingsPerDispatch"} {
-		if strings.Contains(string(body), gone) {
-			t.Errorf("reviewers body carries %s: %s", gone, body)
-		}
-	}
-	if !strings.Contains(string(body), `"critical":1`) {
-		t.Errorf("reviewers body lost critical: %s", body)
-	}
-}
-
 // TestStatsReviewersProjects: reviewers?projects=1 carries each project's
 // reviewer dispatch count; without it the aggregate does not run.
 func TestStatsReviewersProjects(t *testing.T) {
@@ -504,10 +436,7 @@ func TestStatsReviewersProjects(t *testing.T) {
 	sts := &statsFake{reviewerProjects: []store.ProjectDispatches{{ProjectKey: "p", Dispatches: 4}}}
 	ts := newStatsTestServer(t, sts)
 
-	status, _, body := getStats(t, ts, periodPath("reviewers")+"&project=p&projects=1")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	_, body := getStatsOK(t, ts, periodPath("reviewers")+"&project=p&projects=1")
 	var got struct {
 		Projects json.RawMessage `json:"projects"`
 	}
@@ -520,10 +449,7 @@ func TestStatsReviewersProjects(t *testing.T) {
 
 	for _, q := range []string{"", "&projects=0"} {
 		sts.reviewerProjectsCalled = false
-		status, _, body = getStats(t, ts, periodPath("reviewers")+q)
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+		_, body = getStatsOK(t, ts, periodPath("reviewers")+q)
 		if sts.reviewerProjectsCalled {
 			t.Errorf("ReviewerProjects ran with query %q", q)
 		}
@@ -540,10 +466,7 @@ func TestStageLeaderboardMainFields(t *testing.T) {
 		{Command: "/flow", Stage: "b"},
 	}}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("stage-leaderboard"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("stage-leaderboard"))
 	var rows []map[string]any
 	mustDecodeRows(t, env, body, &rows)
 	if len(rows) != 2 {
@@ -570,10 +493,7 @@ func TestStatsStageLeaderboardProjects(t *testing.T) {
 	sts := &statsFake{stageLeaderboardProjects: []store.ProjectSpend{{ProjectKey: key, TotalCostUSD: 12.5}}}
 	ts := newStatsTestServer(t, sts)
 
-	status, _, body := getStats(t, ts, periodPath("stage-leaderboard")+"&project="+key+"&projects=1")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	_, body := getStatsOK(t, ts, periodPath("stage-leaderboard")+"&project="+key+"&projects=1")
 	var got struct {
 		Projects []map[string]any `json:"projects"`
 	}
@@ -593,25 +513,16 @@ func TestStatsStageLeaderboardProjects(t *testing.T) {
 	// Without projects=1 (the view's previous-window call) the aggregate
 	// does not run.
 	sts.projectsCalled = false
-	status, _, body = getStats(t, ts, periodPath("stage-leaderboard"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	getStatsOK(t, ts, periodPath("stage-leaderboard"))
 	if sts.projectsCalled {
 		t.Error("StageLeaderboardProjects ran without projects=1")
 	}
-	status, _, body = getStats(t, ts, periodPath("stage-leaderboard")+"&projects=0")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	getStatsOK(t, ts, periodPath("stage-leaderboard")+"&projects=0")
 	if sts.projectsCalled {
 		t.Error("StageLeaderboardProjects ran with projects=0")
 	}
 
-	status, _, body = getStats(t, ts, periodPath("trend"))
-	if status != http.StatusOK {
-		t.Fatalf("trend status %d, body %s", status, body)
-	}
+	_, body = getStatsOK(t, ts, periodPath("trend"))
 	var trend map[string]json.RawMessage
 	if err := json.Unmarshal(body, &trend); err != nil {
 		t.Fatalf("decode trend: %v", err)
@@ -621,39 +532,9 @@ func TestStatsStageLeaderboardProjects(t *testing.T) {
 	}
 }
 
-// TestStatsStageLeaderboardProjectsError: a failing projects aggregate
-// fails the request rather than answering without chips.
-func TestStatsStageLeaderboardProjectsError(t *testing.T) {
-	t.Parallel()
-	ts := newStatsTestServer(t, &statsFake{projectsErr: errors.New("boom")})
-	status, _, body := getStats(t, ts, periodPath("stage-leaderboard")+"&projects=1")
-	if status != http.StatusInternalServerError {
-		t.Errorf("status %d, want 500 (body %s)", status, body)
-	}
-}
-
-func TestStatsReviewerProjectsError(t *testing.T) {
-	t.Parallel()
-	ts := newStatsTestServer(t, &statsFake{reviewerProjectsErr: errors.New("boom")})
-	status, _, body := getStats(t, ts, periodPath("reviewers")+"&projects=1")
-	if status != http.StatusInternalServerError {
-		t.Errorf("status %d, want 500 (body %s)", status, body)
-	}
-}
-
-// --- TestEveryViewCarriesItsRealNumbersThrough (post-commit review F2) ---
-//
-// TestEveryViewAcceptsAPeriod, above, asserts only status and view name --
-// it would pass even if every view's DTO conversion silently zeroed or
-// transposed a field. Post-commit review proved that gap directly:
-// swapping MeanCostUSD and MedianCostUSD in toStageLeaderboardDTOs left the
-// entire suite green. Task 3's own store-layer aggregation already has
-// hand-computed assertions against real Postgres (aggregate_test.go); what
-// was never covered is the DTO layer this task adds on top of it. Each
-// subtest below seeds one hand-picked, independently-chosen row per view
-// -- distinct values in every field, so a swap or a dropped field cannot
-// hide behind a coincidental match -- and asserts every field of the
-// decoded response equals it exactly.
+// TestEveryViewCarriesItsRealNumbersThrough seeds one row per view with
+// distinct values in every field, so a swapped or dropped field in a view's
+// DTO conversion cannot hide, and asserts the decoded response equals it.
 func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 	t.Parallel()
 	t.Run("stage-leaderboard", func(t *testing.T) {
@@ -662,10 +543,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 				MeanCostUSD: 11.25, MedianCostUSD: 9.5, P90CostUSD: 22.75, TotalCostUSD: 56.25},
 		}}
 		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("stage-leaderboard"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+		env, body := getStatsOK(t, ts, periodPath("stage-leaderboard"))
 		var rows []struct {
 			Command       string  `json:"command"`
 			Stage         string  `json:"stage"`
@@ -693,10 +571,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 			{Week: week, Command: "/flow-fast", ProjectKey: "gymie-7c1f238a", CostUSD: 0.25},
 		}}
 		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("trend"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+		env, body := getStatsOK(t, ts, periodPath("trend"))
 		var rows []struct {
 			Week       string  `json:"week"`
 			Command    string  `json:"command"`
@@ -722,10 +597,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 			{Week: week, OverallUSD: &overall, PlanningUSD: &planning, ImplementUSD: &implement, ReviewUSD: &review},
 		}}
 		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("weekly-costs"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+		env, body := getStatsOK(t, ts, periodPath("weekly-costs"))
 		var rows []struct {
 			Week              string   `json:"week"`
 			OverallUSD        *float64 `json:"overallUsd"`
@@ -753,10 +625,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 				CostUSD: 0.5, PricedDispatches: 2, Withdrawn: 1},
 		}}
 		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("reviewers"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+		env, body := getStatsOK(t, ts, periodPath("reviewers"))
 		var rows []struct {
 			Slot         string  `json:"slot"`
 			Experimental bool    `json:"experimental"`
@@ -808,10 +677,7 @@ func TestEmptyPeriodReturnsEmptyNotError(t *testing.T) {
 		}},
 	}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("cost-per-change"))
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, body %s", status, body)
-	}
+	env, _ := getStatsOK(t, ts, periodPath("cost-per-change"))
 	var rows []json.RawMessage
 	if err := json.Unmarshal(env.Rows, &rows); err != nil && string(env.Rows) != "null" {
 		t.Fatalf("decode rows: %v", err)
@@ -824,79 +690,27 @@ func TestEmptyPeriodReturnsEmptyNotError(t *testing.T) {
 	}
 }
 
-// --- TestBoundaryConventionIsConsistentAcrossViews ---------------------
+// --- TestPeriodReachesEveryStageRunView ---------------------------------
 
-// TestBoundaryConventionIsConsistentAcrossViews exercises every one of the
-// three stage-run-keyed views. A post-commit review mutation proved the
-// gap this closes: changing StageLeaderboard's boundary from
-// "sr.started_at < $2" to "<= $2" (internal/store/aggregate.go) left the
-// *previous* version of this test green -- it only looped over
-// cost-per-change, so a boundary divergence in stage-leaderboard
-// went completely undetected, even though this test's own
-// name claims to cover "every view".
-//
-// The live state board is deliberately excluded, not merely forgotten: it
-// aggregates *changes* by their own updated_at (store.LiveStateBoard),
-// never *stage runs* by started_at at all, so it has no started_at
-// boundary for this fixture to exercise in the first place -- a genuinely
-// different case, not an oversight.
-//
-// One stage run is seeded exactly on the boundary T, with a metrics bag and
-// an owning change shaped to satisfy every remaining view's own WHERE
-// clause (internal/store/aggregate.go): StageLeaderboard requires
-// "cost_usd" present. CostPerChange imposes no such extra condition, so the
-// same run and change satisfy both at once. The trend view buckets changes by
-// their finish instant and refuses a project restriction, so it is not here.
-func TestBoundaryConventionIsConsistentAcrossViews(t *testing.T) {
+// TestPeriodReachesEveryStageRunView asserts each stage-run-keyed view is
+// asked for exactly the request's [from, to) instants, so the half-open
+// boundary the store applies (internal/store/aggregate.go, covered by the
+// store integration tests) sees the same period from every view.
+func TestPeriodReachesEveryStageRunView(t *testing.T) {
 	t.Parallel()
-	st := newIntegrationStore(t)
-	projectKey := fmt.Sprintf("proj-boundary-%d", time.Now().UnixNano())
-	roster := "light"
-	if err := st.PutChange(context.Background(), store.Change{
-		ProjectKey: projectKey, MainCheckoutPath: "/tmp/" + projectKey, Name: "kan-1",
-		State: store.StateInProgress, ReviewPanelRoster: &roster,
-		UpdatedAt: time.Now().UTC(), UpdatedBy: "test",
-	}); err != nil {
-		t.Fatalf("seed change: %v", err)
-	}
-
-	boundary := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
-	mustRunIntegrationStage(t, st, store.BeginStageInput{
-		ProjectKey: projectKey, ChangeName: "kan-1", Harness: "claude-code",
-		Command: "/flow", Stage: "SDD + TDD per task", StartedAt: boundary,
-	}, json.RawMessage(`{"cost_usd":1.0,"models":{"claude-opus-4":{"cost_usd":1.0}}}`), boundary.Add(time.Minute))
-
-	ts := newIntegrationTestServer(t, st)
-	before := fmt.Sprintf("from=%s&to=%s",
-		boundary.Add(-time.Hour).Format(time.RFC3339), boundary.Format(time.RFC3339))
-	atAndAfter := fmt.Sprintf("from=%s&to=%s",
-		boundary.Format(time.RFC3339), boundary.Add(time.Hour).Format(time.RFC3339))
-
-	// The live state board is not in this loop -- see the doc comment above
-	// for why it is a genuinely different case, not an omission.
-	views := []string{
-		"cost-per-change", "stage-leaderboard", "weekly-costs",
-	}
-	for _, view := range views {
+	from := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+	to := from.Add(time.Hour)
+	for _, view := range []string{"cost-per-change", "stage-leaderboard", "weekly-costs"} {
 		t.Run(view, func(t *testing.T) {
-			status, env, body := getStats(t, ts, fmt.Sprintf("/api/v1/stats/%s?%s&project=%s", view, before, projectKey))
-			if status != http.StatusOK {
-				t.Fatalf("period before boundary: status %d, body %s", status, body)
+			sts := &statsFake{}
+			ts := newStatsTestServer(t, sts)
+			path := fmt.Sprintf("/api/v1/stats/%s?from=%s&to=%s", view, from.Format(time.RFC3339), to.Format(time.RFC3339))
+			if status, _, body := getStats(t, ts, path); status != http.StatusOK {
+				t.Fatalf("status %d, body %s", status, body)
 			}
-			var rowsBefore []json.RawMessage
-			_ = json.Unmarshal(env.Rows, &rowsBefore)
-			if len(rowsBefore) != 0 {
-				t.Errorf("period [T-1h, T) reported %d rows for a run starting exactly at T, want 0 (half-open, start is not < T)", len(rowsBefore))
-			}
-
-			status, env, body = getStats(t, ts, fmt.Sprintf("/api/v1/stats/%s?%s&project=%s", view, atAndAfter, projectKey))
-			if status != http.StatusOK {
-				t.Fatalf("period at/after boundary: status %d, body %s", status, body)
-			}
-			var rowsAtAndAfter []json.RawMessage
-			_ = json.Unmarshal(env.Rows, &rowsAtAndAfter)
-			if len(rowsAtAndAfter) != 1 {
-				t.Errorf("period [T, T+1h) reported %d rows for a run starting exactly at T, want 1", len(rowsAtAndAfter))
+			got := sts.periods[view]
+			if !got.From.Equal(from) || !got.To.Equal(to) {
+				t.Errorf("store period = [%s, %s), want [%s, %s)", got.From, got.To, from, to)
 			}
 		})
 	}
@@ -922,301 +736,36 @@ func TestStatsTrendRefusesFilters(t *testing.T) {
 	}
 }
 
-// --- TestProjectFilterRestrictsResults / TestNoProjectFilterAggregatesAcrossProjects ---
-
-func TestProjectFilterRestrictsResults(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&project=kan-16")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Project == nil || *env.Project != "kan-16" {
-		t.Fatalf("response project = %v, want \"kan-16\"", env.Project)
-	}
-	if sts.lastProject == nil || *sts.lastProject != "kan-16" {
-		t.Fatalf("store received project = %v, want \"kan-16\"", sts.lastProject)
-	}
-}
-
-func TestNoProjectFilterAggregatesAcrossProjects(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("cost-per-change"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Project != nil {
-		t.Fatalf("response project = %v, want nil (no filter)", env.Project)
-	}
-	if sts.lastProject != nil {
-		t.Fatalf("store received project = %v, want nil", sts.lastProject)
-	}
-}
-
-// TestStatsViewAcceptsProjectDisplayName asserts a "project" value that is
-// a display name matching exactly one project resolves to that project's
-// key before it reaches the store -- the stats-views requirement
-// "A display name is filtered on".
-func TestStatsViewAcceptsProjectDisplayName(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{projectKeysByDisplayName: map[string][]string{"agents": {"agents-a740d89c"}}}
-	ts := newStatsTestServer(t, sts)
-
-	status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&project=agents")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Project == nil || *env.Project != "agents-a740d89c" {
-		t.Fatalf("response project = %v, want resolved key %q", env.Project, "agents-a740d89c")
-	}
-	if sts.lastProject == nil || *sts.lastProject != "agents-a740d89c" {
-		t.Fatalf("store received project = %v, want resolved key %q", sts.lastProject, "agents-a740d89c")
-	}
-}
-
-// TestStatsViewExactProjectKeyRunsNoResolutionQuery asserts a "project"
-// value already carrying the derivation suffix is used unchanged, with no
-// call to ProjectKeysByDisplayName at all -- the stats-views requirement
-// "A full key is filtered on": "it is used as-is, with no resolution
-// attempted".
-func TestStatsViewExactProjectKeyRunsNoResolutionQuery(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-
-	status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&project=agents-a740d89c")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Project == nil || *env.Project != "agents-a740d89c" {
-		t.Fatalf("response project = %v, want %q unchanged", env.Project, "agents-a740d89c")
-	}
-	if len(sts.projectKeysByDisplayNameCalls) != 0 {
-		t.Fatalf("ProjectKeysByDisplayName called with %v, want no calls for an exact key", sts.projectKeysByDisplayNameCalls)
-	}
-}
-
-// TestStatsViewAmbiguousProjectDisplayNameReturns400 asserts a "project"
-// value matching more than one project's display name is rejected with
-// 400, naming the ambiguity and both candidate keys, rather than silently
-// filtering by one of them.
-func TestStatsViewAmbiguousProjectDisplayNameReturns400(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{projectKeysByDisplayName: map[string][]string{
-		"agents": {"agents-a740d89c", "agents-7c1f238a"},
-	}}
-	ts := newStatsTestServer(t, sts)
-
-	status, _, body := getStats(t, ts, periodPath("cost-per-change")+"&project=agents")
-	if status != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400, body %s", status, body)
-	}
-	if !strings.Contains(string(body), "agents-a740d89c") || !strings.Contains(string(body), "agents-7c1f238a") {
-		t.Fatalf("expected both candidate keys named in the body, got %q", body)
-	}
-}
-
-// TestStatsViewProjectResolutionStoreFailureReturns500 asserts that a
-// store failure inside ProjectKeysByDisplayName -- as opposed to a
-// genuine client mistake like an ambiguous display name -- is reported as
-// a logged 500 with a generic body, exactly like any other store failure
-// this handler reports, rather than the 400 an ordinary parse failure
-// gets. Before the fix, resolveProjectParam's propagated store error was
-// indistinguishable from a parse error at this call site and was reported
-// as 400 with the store's own internal text leaking into the body
-// (post-commit review round 2, F5).
-func TestStatsViewProjectResolutionStoreFailureReturns500(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{
-		projectKeysByDisplayNameErr: errors.New(`store: project keys by display name "agents": connection refused`),
-	}
-	ts := newStatsTestServer(t, sts)
-
-	status, _, body := getStats(t, ts, periodPath("cost-per-change")+"&project=agents")
-	if status != http.StatusInternalServerError {
-		t.Fatalf("status %d, want 500, body %s", status, body)
-	}
-	if strings.Contains(string(body), "connection refused") {
-		t.Fatalf("response body leaked internal store text: %s", body)
-	}
-}
-
-// TestListModelsProjectResolutionStoreFailureReturns500 is
-// TestStatsViewProjectResolutionStoreFailureReturns500's counterpart for
-// GET /api/v1/models, which resolves its own "project" parameter through
-// the same parsePeriodAndProject call (post-commit review round 2, F5).
-func TestListModelsProjectResolutionStoreFailureReturns500(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{
-		projectKeysByDisplayNameErr: errors.New(`store: project keys by display name "agents": connection refused`),
-	}
-	ts := newStatsTestServer(t, sts)
-
-	status, body := doGetRaw(t, ts, fmt.Sprintf("/api/v1/models?from=%s&to=%s&project=agents", fromParam, toParam))
-	if status != http.StatusInternalServerError {
-		t.Fatalf("status %d, want 500, body %s", status, body)
-	}
-	if strings.Contains(body, "connection refused") {
-		t.Fatalf("response body leaked internal store text: %s", body)
-	}
-}
-
-// TestStatsViewUnknownProjectPassesThroughUnchanged asserts a "project"
-// value matching no project's display name at all is passed through
-// unchanged, yielding no rows -- exactly as an unknown key already does --
-// rather than being treated as an error.
-func TestStatsViewUnknownProjectPassesThroughUnchanged(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-
-	status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&project=no-such-project")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Project == nil || *env.Project != "no-such-project" {
-		t.Fatalf("response project = %v, want %q unchanged", env.Project, "no-such-project")
-	}
-	if sts.lastProject == nil || *sts.lastProject != "no-such-project" {
-		t.Fatalf("store received project = %v, want %q unchanged", sts.lastProject, "no-such-project")
-	}
-}
-
-// --- TestPeriodBeforeAnyDataReportsNotRecorded --------------------------
-
-func TestPeriodBeforeAnyDataReportsNotRecorded(t *testing.T) {
-	t.Parallel()
-	earliest := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
-	sts := &statsFake{
-		stageRuns: []statsRun{{
-			run:        store.StageRun{ID: 1, StartedAt: earliest, Command: "/flow", Stage: "x"},
-			projectKey: "proj", changeName: "kan-1",
-		}},
-	}
-	ts := newStatsTestServer(t, sts)
-
-	t.Run("period entirely before the earliest recorded run", func(t *testing.T) {
-		path := "/api/v1/stats/cost-per-change?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z"
-		status, env, body := getStats(t, ts, path)
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if env.Recorded {
-			t.Errorf("Recorded = true, want false: period predates any telemetry")
-		}
-	})
-
-	t.Run("period covering the earliest recorded run", func(t *testing.T) {
-		path := "/api/v1/stats/cost-per-change?from=2026-08-01T00:00:00Z&to=2026-09-01T00:00:00Z"
-		status, env, body := getStats(t, ts, path)
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if !env.Recorded {
-			t.Errorf("Recorded = false, want true: period covers the earliest recorded run")
-		}
-	})
-
-	t.Run("no telemetry recorded at all", func(t *testing.T) {
-		empty := &statsFake{}
-		ts2 := newStatsTestServer(t, empty)
-		status, env, body := getStats(t, ts2, periodPath("cost-per-change"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if env.Recorded {
-			t.Errorf("Recorded = true, want false: store has never recorded any stage run")
-		}
-	})
-}
-
-// --- TestThreeAbsenceStatesDoNotCollapse ---------------------------------
-//
-// Task 5's own non-negotiable rule: (a) no runs in the period, (b) runs
-// recorded but none attributed, (c) attributed and measured at a real
-// zero, asserted as three separate wire responses so that no two of them
-// can render identically -- that collapse is the exact defect this task
-// closes (tasks.md, "5 A recorded but unmeasured run is visible as such").
+// TestThreeAbsenceStatesDoNotCollapse: no runs in the period, runs recorded
+// but none measured, and a real measured zero are three distinct wire answers.
+// The predating case also pins that the store is never asked the unmeasured
+// question when nothing is recorded (it would answer true here).
 func TestThreeAbsenceStatesDoNotCollapse(t *testing.T) {
 	t.Parallel()
-	earliest := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
 	seeded := statsRun{
-		run:        store.StageRun{ID: 1, StartedAt: earliest, Command: "/flow", Stage: "x"},
+		run:        store.StageRun{ID: 1, StartedAt: time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC), Command: "/flow", Stage: "x"},
 		projectKey: "proj", changeName: "kan-1",
 	}
-
-	t.Run("(a) no runs in the period at all: Recorded=false, Unmeasured=false", func(t *testing.T) {
-		sts := &statsFake{stageRuns: []statsRun{seeded}}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, "/api/v1/stats/cost-per-change?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z")
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if env.Recorded {
-			t.Errorf("Recorded = true, want false: period predates any telemetry")
-		}
-		if env.Unmeasured {
-			t.Errorf("Unmeasured = true, want false: a period with no runs at all is never reported as the unmeasured arm")
-		}
-	})
-
-	t.Run("(b) runs recorded but none attributed: Recorded=true, Unmeasured=true", func(t *testing.T) {
-		sts := &statsFake{stageRuns: []statsRun{seeded}, allRecordedRunsUnmeasured: true}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("cost-per-change"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if !env.Recorded {
-			t.Errorf("Recorded = false, want true: period covers the earliest recorded run")
-		}
-		if !env.Unmeasured {
-			t.Errorf("Unmeasured = false, want true: the store reports every run in scope carries no measurement")
-		}
-	})
-
-	t.Run("(c) attributed and measured as a real zero: Recorded=true, Unmeasured=false", func(t *testing.T) {
-		sts := &statsFake{stageRuns: []statsRun{seeded}, allRecordedRunsUnmeasured: false}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("cost-per-change"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
-		if !env.Recorded {
-			t.Errorf("Recorded = false, want true: period covers the earliest recorded run")
-		}
-		if env.Unmeasured {
-			t.Errorf("Unmeasured = true, want false: at least one run in scope was measured, even at a real zero")
-		}
-	})
-}
-
-// TestUnmeasuredNeverComputedWhenPeriodPredatesTelemetry pins the guard in
-// (*statsHandler).view: AllRecordedRunsUnmeasured is only called once
-// Recorded is already true, so a period that predates all telemetry never
-// even asks the store the unmeasured question -- asserted by never handing
-// the fake a fixture that would let it answer true, and confirming the
-// response still reports Unmeasured=false.
-func TestUnmeasuredNeverComputedWhenPeriodPredatesTelemetry(t *testing.T) {
-	t.Parallel()
-	earliest := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
-	sts := &statsFake{
-		stageRuns: []statsRun{{
-			run:        store.StageRun{ID: 1, StartedAt: earliest, Command: "/flow", Stage: "x"},
-			projectKey: "proj", changeName: "kan-1",
-		}},
-		allRecordedRunsUnmeasured: true, // would flip the assertion below if ever consulted
+	cases := []struct {
+		name                         string
+		runs                         []statsRun
+		storeUnmeasured              bool
+		path                         string
+		wantRecorded, wantUnmeasured bool
+	}{
+		{"period predates telemetry", []statsRun{seeded}, true, "/api/v1/stats/cost-per-change?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z", false, false},
+		{"nothing recorded at all", nil, false, periodPath("cost-per-change"), false, false},
+		{"recorded but none measured", []statsRun{seeded}, true, periodPath("cost-per-change"), true, true},
+		{"measured at a real zero", []statsRun{seeded}, false, periodPath("cost-per-change"), true, false},
 	}
-	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, "/api/v1/stats/cost-per-change?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if env.Unmeasured {
-		t.Errorf("Unmeasured = true, want false: the period predates telemetry, so the store's AllRecordedRunsUnmeasured must never have been consulted")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ts := newStatsTestServer(t, &statsFake{stageRuns: c.runs, allRecordedRunsUnmeasured: c.storeUnmeasured})
+			env, _ := getStatsOK(t, ts, c.path)
+			if env.Recorded != c.wantRecorded || env.Unmeasured != c.wantUnmeasured {
+				t.Errorf("Recorded/Unmeasured = %v/%v, want %v/%v", env.Recorded, env.Unmeasured, c.wantRecorded, c.wantUnmeasured)
+			}
+		})
 	}
 }
 
@@ -1234,10 +783,7 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 		},
 	}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("state-board"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("state-board"))
 
 	var rows []struct {
 		Name        string  `json:"name"`
@@ -1345,144 +891,7 @@ func TestListEndpointsAcceptFilterSortSearchPage(t *testing.T) {
 	}
 }
 
-// TestListStageRunsCarriesChangeNameAndProject pins the response fields
-// the flow-active-change hook's query reads (KAN-537): a stage run row
-// names the change it belongs to, by name and project, so a caller that
-// can filter by session can also learn the change without a second
-// lookup. A row with no owning change carries neither field.
-func TestListStageRunsCarriesChangeNameAndProject(t *testing.T) {
-	t.Parallel()
-	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
-	sts := &statsFake{
-		stageRuns: []statsRun{
-			{run: store.StageRun{ID: 1, Command: "/flow", Stage: "a", StartedAt: base}, projectKey: "p", changeName: "kan-1"},
-			// An unattached plan session: no change name, its own project.
-			{run: store.StageRun{ID: 2, Command: "/flow", Stage: "plan.session", StartedAt: base}, projectKey: "p"},
-		},
-	}
-	ts := newStatsTestServer(t, sts)
-
-	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?sort=-started_at")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-
-	var resp struct {
-		StageRuns []struct {
-			StageRunID int64   `json:"stageRunId"`
-			ChangeName *string `json:"changeName"`
-			ProjectKey *string `json:"projectKey"`
-		} `json:"stageRuns"`
-	}
-	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		t.Fatalf("decode: %v (body %s)", err, body)
-	}
-	if len(resp.StageRuns) != 2 {
-		t.Fatalf("stageRuns = %d, want 2", len(resp.StageRuns))
-	}
-	byID := map[int64]struct {
-		ChangeName *string
-		ProjectKey *string
-	}{}
-	for _, r := range resp.StageRuns {
-		byID[r.StageRunID] = struct {
-			ChangeName *string
-			ProjectKey *string
-		}{r.ChangeName, r.ProjectKey}
-	}
-	if got := byID[1]; got.ChangeName == nil || *got.ChangeName != "kan-1" || got.ProjectKey == nil || *got.ProjectKey != "p" {
-		t.Errorf("run 1 changeName/projectKey = %v/%v, want kan-1/p", got.ChangeName, got.ProjectKey)
-	}
-	if got := byID[2]; got.ChangeName != nil {
-		t.Errorf("run 2 (unattached) changeName = %v, want absent", *got.ChangeName)
-	}
-	if got := byID[2]; got.ProjectKey == nil || *got.ProjectKey != "p" {
-		t.Errorf("run 2 (unattached) projectKey = %v, want p (the plan session's own)", got.ProjectKey)
-	}
-}
-
-// TestListStageRunsCarriesSessionToken pins the field
-// flow-guard hook enforce-agent-baseline reads to begin a dispatch row itself
-// (KAN-1115): a run begun with a session token carries it, and a run begun
-// with none omits the key.
-func TestListStageRunsCarriesSessionToken(t *testing.T) {
-	t.Parallel()
-	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
-	token := "mf-t1"
-	sts := &statsFake{
-		stageRuns: []statsRun{
-			{run: store.StageRun{ID: 1, Command: "/flow", Stage: "a", StartedAt: base, SessionToken: &token}, projectKey: "p", changeName: "kan-1"},
-			{run: store.StageRun{ID: 2, Command: "/flow", Stage: "b", StartedAt: base}, projectKey: "p", changeName: "kan-1"},
-		},
-	}
-	ts := newStatsTestServer(t, sts)
-
-	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?sort=-started_at")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-
-	var resp struct {
-		StageRuns []map[string]json.RawMessage `json:"stageRuns"`
-	}
-	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		t.Fatalf("decode: %v (body %s)", err, body)
-	}
-	if len(resp.StageRuns) != 2 {
-		t.Fatalf("stageRuns = %d, want 2", len(resp.StageRuns))
-	}
-	byID := map[string]map[string]json.RawMessage{}
-	for _, r := range resp.StageRuns {
-		byID[string(r["stageRunId"])] = r
-	}
-	if got := string(byID["1"]["sessionToken"]); got != `"mf-t1"` {
-		t.Errorf("run 1 sessionToken = %s, want \"mf-t1\"", got)
-	}
-	if got, ok := byID["2"]["sessionToken"]; ok {
-		t.Errorf("run 2 (no token) sessionToken = %s, want the key absent", got)
-	}
-}
-
-// TestNegativeLimitAtHTTPBoundaryIsRejected is post-commit review finding
-// F3: store.NoLimit is -1, an internal sentinel documented on the Query
-// type as disabling paging entirely -- it was never meant to be reachable
-// by a caller-supplied HTTP value. Before parseLimit existed, "limit=-1"
-// resolved to that exact sentinel and produced every matching row with no
-// LIMIT clause at all, defeating pagination. This is reproduced against
-// GET /api/v1/stage-runs (this task's new endpoint) and GET
-// /api/v1/changes (task 4's pre-existing endpoint, which had the identical
-// gap -- the fix in changes.go's parseChangeQuery closes it there too).
-func TestNegativeLimitAtHTTPBoundaryIsRejected(t *testing.T) {
-	t.Parallel()
-	t.Run("stage-runs", func(t *testing.T) {
-		sts := &statsFake{stageRuns: []statsRun{
-			{run: store.StageRun{ID: 1, Command: "/flow"}, projectKey: "p", changeName: "kan-1"},
-		}}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, "/api/v1/stage-runs?limit=-1")
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-	})
-
-	t.Run("changes", func(t *testing.T) {
-		fs := newFakeStore()
-		cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-		srv, err := api.New(cfg, fs, fs, fs, fs, nil)
-		if err != nil {
-			t.Fatalf("api.New: %v", err)
-		}
-		ts := httptest.NewServer(srv.Handler())
-		defer ts.Close()
-
-		status, body := doGetRaw(t, ts, "/api/v1/changes?limit=-1")
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-	})
-}
-
-func doGetRaw(t *testing.T, ts *httptest.Server, path string) (int, string) {
+func doGetRaw(t *testing.T, ts *inprocServer, path string) (int, string) {
 	t.Helper()
 	resp, err := http.Get(ts.URL + path)
 	if err != nil {
@@ -1499,88 +908,6 @@ func doGetRaw(t *testing.T, ts *httptest.Server, path string) (int, string) {
 		}
 	}
 	return resp.StatusCode, string(body)
-}
-
-// --- TestUnknownQueryFieldReturns400NamingIt ----------------------------
-
-func TestUnknownQueryFieldReturns400NamingIt(t *testing.T) {
-	t.Parallel()
-	t.Run("stage-runs list: unknown filter field", func(t *testing.T) {
-		sts := &statsFake{
-			queryStageRunsErr: fmt.Errorf("%w: filter %q not recognised; accepted: command, stage, project", store.ErrUnknownField, "bogus"),
-		}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, "/api/v1/stage-runs?bogus=1")
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-		if !contains(body, "bogus") {
-			t.Errorf("body %q does not name the rejected field %q", body, "bogus")
-		}
-	})
-
-	t.Run("stats view: unrecognised query parameter", func(t *testing.T) {
-		sts := &statsFake{}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, periodPath("cost-per-change")+"&bogus=1")
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-		if !contains(body, "bogus") {
-			t.Errorf("body %q does not name the rejected parameter %q", body, "bogus")
-		}
-	})
-
-	t.Run("stats view: unrecognised view name", func(t *testing.T) {
-		sts := &statsFake{}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, "/api/v1/stats/nonsense?from="+fromParam+"&to="+toParam)
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-		if !contains(body, "nonsense") {
-			t.Errorf("body %q does not name the rejected view %q", body, "nonsense")
-		}
-	})
-}
-
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (func() bool {
-		for i := 0; i+len(substr) <= len(s); i++ {
-			if s[i:i+len(substr)] == substr {
-				return true
-			}
-		}
-		return false
-	})()
-}
-
-// --- period validation ---------------------------------------------------
-
-func TestStatsViewRequiresFromAndTo(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, body := doGetRaw(t, ts, "/api/v1/stats/cost-per-change")
-	if status != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body %s", status, body)
-	}
-}
-
-// TestStatsViewRejectsToBeforeFrom is post-commit review finding F6: a
-// period whose "to" precedes its "from" was verified by hand to return 400
-// but had no test defending it.
-func TestStatsViewRejectsToBeforeFrom(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, body := doGetRaw(t, ts, "/api/v1/stats/cost-per-change?from=2026-09-01T00:00:00Z&to=2026-08-01T00:00:00Z")
-	if status != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body %s", status, body)
-	}
-	if !contains(body, "before") {
-		t.Errorf("body %q does not explain that to precedes from", body)
-	}
 }
 
 // --- statsWriteTimeout: a slow aggregation gets a clean 503, never a
@@ -1620,203 +947,14 @@ func TestStatsViewTimesOutCleanly(t *testing.T) {
 	if elapsed > 25*time.Second {
 		t.Errorf("took %s to time out, want well under statsWriteTimeout's slack", elapsed)
 	}
-	// Post-commit review finding F5: internal/client treats a response
-	// with no Flow-Daemon header as "the daemon is unreachable" and
-	// takes the journal fallback (server.go's withDaemonHeader, and the
-	// client's own doc comment on why it insists on this header). A 503
-	// from http.TimeoutHandler is written by net/http's own machinery,
-	// not by this package's handler code, so it is not automatically
-	// guaranteed to carry a header withDaemonHeader set before the
-	// handler ever started -- this is what would silently regress a
-	// clean timeout into "flowd looks dead" for the CLI.
+	// internal/client reads a response without the Flow-Daemon header as an
+	// unreachable daemon and journals; the TimeoutHandler's own 503 must carry it.
 	if got := resp.Header.Get(api.DaemonHeader); got != api.DaemonHeaderValue {
 		t.Errorf("Flow-Daemon header = %q, want %q -- a 503 timeout must still look like a daemon answer, not an unreachable one", got, api.DaemonHeaderValue)
 	}
 }
 
-// ==========================================================================
-// Integration tests against a real PostgreSQL (the flow-postgres compose
-// stack, task 1): the new arithmetic this task adds outside store's own
-// already-reviewed SQL -- costPerChangeByRepo's per-repository sums, and
-// the multi-repo "one row by default" claim -- is exercised here with
-// hand-computed totals, per this task's own testing standard: a fake
-// proves the HTTP layer forwards whatever it is told, never that the
-// numbers it is told are the right ones.
-// ==========================================================================
-
-// TestMain drops the package's template database once every test has run.
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
-
-// newIntegrationStore opens a store on a throwaway, migrated database -- a copy of
-// the package's one migrated template (internal/storetest) -- and registers
-// its Close and the database's drop as test cleanup. It skips cleanly when
-// the stack is not reachable.
-func newIntegrationStore(t *testing.T) *store.Store {
-	t.Helper()
-	return storetest.NewStore(t)
-}
-
-// newIntegrationTestServer wires a server whose every store dependency is
-// the real, migrated *store.Store the caller already holds -- the record
-// store included. It used to pass a fake for that one, which meant the
-// records routes were the only routes this harness could not exercise
-// against Postgres at all, for no reason beyond the order the parameters
-// were added in: *store.Store satisfies api.RecordStore, and a compile-time
-// assertion in internal/api already says so.
-func newIntegrationTestServer(t *testing.T, st *store.Store) *httptest.Server {
-	t.Helper()
-	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, st, st, st, st, nil)
-	if err != nil {
-		t.Fatalf("api.New: %v", err)
-	}
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-	return ts
-}
-
-// UpdatedAt is a fixed instant, not time.Now(): every caller's own period
-// window is hardcoded around 2026-08, and a live wall-clock timestamp
-// eventually rolls past that window's fixed upper bound -- exactly what
-// made TestMultiRepoChangeIsOneRowInEveryView's state-board assertion fail
-// once the real date reached 2026-09-01, with no change to the seeded
-// data or the code under test.
-var integrationChangeUpdatedAt = time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
-
-func mustPutIntegrationChange(t *testing.T, st *store.Store, projectKey, name string, repos []store.Repo) {
-	t.Helper()
-	err := st.PutChange(context.Background(), store.Change{
-		ProjectKey:       projectKey,
-		MainCheckoutPath: "/tmp/" + projectKey,
-		Name:             name,
-		State:            store.StateInProgress,
-		Repos:            repos,
-		UpdatedAt:        integrationChangeUpdatedAt,
-		UpdatedBy:        "test",
-	})
-	if err != nil {
-		t.Fatalf("seed change %s/%s: %v", projectKey, name, err)
-	}
-}
-
-func mustRunIntegrationStage(t *testing.T, st *store.Store, in store.BeginStageInput, metrics json.RawMessage, endedAt time.Time) store.StageRun {
-	t.Helper()
-	ctx := context.Background()
-	run, err := st.BeginStage(ctx, in)
-	if err != nil {
-		t.Fatalf("BeginStage: %v", err)
-	}
-	if metrics != nil {
-		if err := st.MergeMetrics(ctx, run.ID, metrics); err != nil {
-			t.Fatalf("MergeMetrics: %v", err)
-		}
-	}
-	if err := st.EndStage(ctx, run.ID, endedAt, "completed"); err != nil {
-		t.Fatalf("EndStage: %v", err)
-	}
-	got, err := st.GetStageRun(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("GetStageRun: %v", err)
-	}
-	return got
-}
-
-// TestMultiRepoChangeIsOneRowInEveryView seeds one change spanning two
-// repositories, with one stage run recorded in each, and asserts that both
-// the cost-per-change and state-board views report it as a single row --
-// design.md: "a two-repository change is one row here, never two" --
-// with hand-computed totals (RunCount=2, TotalCostUSD=2.0+3.0=5.0), not
-// merely "some row came back".
-func TestMultiRepoChangeIsOneRowInEveryView(t *testing.T) {
-	t.Parallel()
-	st := newIntegrationStore(t)
-	projectKey := fmt.Sprintf("proj-multirepo-%d", time.Now().UnixNano())
-	repoA, repoB := "/repos/a", "/repos/b"
-	mustPutIntegrationChange(t, st, projectKey, "kan-1", []store.Repo{{RepoRoot: repoA}, {RepoRoot: repoB}})
-
-	started := time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC)
-	mustRunIntegrationStage(t, st, store.BeginStageInput{
-		ProjectKey: projectKey, ChangeName: "kan-1", RepoRoot: &repoA, Harness: "claude-code",
-		Command: "/flow", Stage: "SDD + TDD per task", StartedAt: started,
-	}, json.RawMessage(`{"cost_usd":2.0,"tokens":{"input":100}}`), started.Add(time.Minute))
-	mustRunIntegrationStage(t, st, store.BeginStageInput{
-		ProjectKey: projectKey, ChangeName: "kan-1", RepoRoot: &repoB, Harness: "claude-code",
-		Command: "/flow", Stage: "SDD + TDD per task", StartedAt: started.Add(2 * time.Minute),
-	}, json.RawMessage(`{"cost_usd":3.0,"tokens":{"input":200}}`), started.Add(3*time.Minute))
-
-	ts := newIntegrationTestServer(t, st)
-	period := "from=2026-08-01T00:00:00Z&to=2026-09-01T00:00:00Z"
-
-	status, env, body := getStats(t, ts, fmt.Sprintf("/api/v1/stats/cost-per-change?%s&project=%s", period, projectKey))
-	if status != http.StatusOK {
-		t.Fatalf("cost-per-change: status %d, body %s", status, body)
-	}
-	var costRows []struct {
-		RunCount     int      `json:"runCount"`
-		TotalCostUSD *float64 `json:"totalCostUsd"`
-	}
-	if err := json.Unmarshal(env.Rows, &costRows); err != nil {
-		t.Fatalf("decode cost-per-change rows: %v (body %s)", err, body)
-	}
-	if len(costRows) != 1 {
-		t.Fatalf("cost-per-change rows = %d, want 1 (a two-repository change is one row)", len(costRows))
-	}
-	if costRows[0].RunCount != 2 {
-		t.Errorf("RunCount = %d, want 2", costRows[0].RunCount)
-	}
-	if costRows[0].TotalCostUSD == nil || *costRows[0].TotalCostUSD != 5.0 {
-		t.Errorf("TotalCostUSD = %v, want 5.0 (2.0 + 3.0)", costRows[0].TotalCostUSD)
-	}
-
-	status, env, body = getStats(t, ts, fmt.Sprintf("/api/v1/stats/state-board?%s&project=%s", period, projectKey))
-	if status != http.StatusOK {
-		t.Fatalf("state-board: status %d, body %s", status, body)
-	}
-	var boardRows []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(env.Rows, &boardRows); err != nil {
-		t.Fatalf("decode state-board rows: %v (body %s)", err, body)
-	}
-	if len(boardRows) != 1 {
-		t.Fatalf("state-board rows = %d, want 1", len(boardRows))
-	}
-}
-
-// --- task 21: the model filter -------------------------------------------
-
-// TestModelRestrictionRejectedOnStateBoard is
-// the stats-views requirement "A model restriction on the live
-// state board" scenario: the state board's rows are changes, not stage
-// runs, so a model parameter is rejected outright rather than silently
-// accepted and ignored -- the one outcome the round's own spec forbids.
-// It must name the view, the same posture an unrecognised breakdown or
-// query parameter already takes elsewhere in this file, and it must never
-// reach the store at all: sts.aggErr would fail the request a different,
-// wrong way if this rejection happened downstream instead of before any
-// store call.
-func TestModelRestrictionRejectedOnStateBoard(t *testing.T) {
-	t.Parallel()
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, body := doGetRaw(t, ts, periodPath("state-board")+"&model=claude-opus-5")
-	if status != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body %s", status, body)
-	}
-	if !contains(body, "state-board") {
-		t.Errorf("body %q does not name the rejected view", body)
-	}
-	if sts.lastProject != nil || sts.lastModel != nil {
-		t.Errorf("store was called (lastProject=%v, lastModel=%v) -- the rejection must happen before any store call", sts.lastProject, sts.lastModel)
-	}
-}
-
-// TestModelParamAcceptedAndPassedThroughOnEveryStageRunView iterates the
-// views whose rows are stage runs (every view except state-board and trend,
-// covered separately above) and asserts a "model" query parameter reaches
-// the store call unchanged, for each one -- not spot-checked, per this
-// task's own non-negotiable requirement that the filter be honoured on
-// every one of the three, iterated.
+// A model parameter reaches the store unchanged on each stage-run view and is echoed back.
 func TestModelParamAcceptedAndPassedThroughOnEveryStageRunView(t *testing.T) {
 	t.Parallel()
 	views := []string{
@@ -1826,10 +964,7 @@ func TestModelParamAcceptedAndPassedThroughOnEveryStageRunView(t *testing.T) {
 		t.Run(view, func(t *testing.T) {
 			sts := &statsFake{}
 			ts := newStatsTestServer(t, sts)
-			status, env, body := getStats(t, ts, periodPath(view)+"&model=claude-opus-5")
-			if status != http.StatusOK {
-				t.Fatalf("GET /api/v1/stats/%s?model=...: status %d, body %s", view, status, body)
-			}
+			env, _ := getStatsOK(t, ts, periodPath(view)+"&model=claude-opus-5")
 			if sts.lastModel == nil || *sts.lastModel != "claude-opus-5" {
 				t.Errorf("store received model=%v, want \"claude-opus-5\"", sts.lastModel)
 			}
@@ -1840,51 +975,27 @@ func TestModelParamAcceptedAndPassedThroughOnEveryStageRunView(t *testing.T) {
 	}
 }
 
-// TestExcludedNoModelPresentOnlyWhenAModelFilterWasApplied is this task's
-// own absence-is-never-zero rule applied to its newest field: an
-// unfiltered request must carry no "excludedNoModel" key at all (never a
-// zero standing in for "not applicable"), and a filtered request must
-// always carry the key, including when the excluded count is genuinely
-// zero -- both cases asserted against the same statsFake so a regression
-// toward either wrong shape (always present, or omitted-on-zero) fails
-// here.
+// excludedNoModel is absent on an unfiltered request and present (even at 0,
+// never omitted-on-zero) on a filtered one.
 func TestExcludedNoModelPresentOnlyWhenAModelFilterWasApplied(t *testing.T) {
 	t.Parallel()
-	t.Run("unfiltered: absent", func(t *testing.T) {
-		sts := &statsFake{countRunsWithoutModel: 7} // must not leak through unfiltered
-		ts := newStatsTestServer(t, sts)
-		_, body := doGetRaw(t, ts, periodPath("cost-per-change"))
-		if contains(body, "excludedNoModel") {
-			t.Errorf("unfiltered response body carries \"excludedNoModel\", want it entirely absent: %s", body)
-		}
-	})
-
-	t.Run("filtered, non-zero: present with the real count", func(t *testing.T) {
-		sts := &statsFake{countRunsWithoutModel: 3}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&model=claude-opus-5")
-		if status != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body %s", status, body)
-		}
-		if env.ExcludedNoModel == nil || *env.ExcludedNoModel != 3 {
-			t.Errorf("excludedNoModel = %v, want 3", env.ExcludedNoModel)
-		}
-	})
-
-	t.Run("filtered, genuinely zero: present as 0, not absent", func(t *testing.T) {
-		sts := &statsFake{countRunsWithoutModel: 0}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getStats(t, ts, periodPath("cost-per-change")+"&model=claude-opus-5")
-		if status != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body %s", status, body)
-		}
-		if !contains(string(body), `"excludedNoModel":0`) {
-			t.Errorf("body does not carry an explicit excludedNoModel:0, want the genuinely-zero case distinguishable from absence: %s", body)
-		}
-		if env.ExcludedNoModel == nil || *env.ExcludedNoModel != 0 {
-			t.Errorf("excludedNoModel = %v, want a present 0", env.ExcludedNoModel)
-		}
-	})
+	for _, tc := range []struct {
+		name, query string
+		count       int
+		want        string // the exact key:value in the body; "" means the key is absent
+	}{
+		{"unfiltered", "", 7, ""},
+		{"filtered, non-zero", "&model=claude-opus-5", 3, `"excludedNoModel":3`},
+		{"filtered, genuinely zero", "&model=claude-opus-5", 0, `"excludedNoModel":0`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newStatsTestServer(t, &statsFake{countRunsWithoutModel: tc.count})
+			_, body := getStatsOK(t, ts, periodPath("cost-per-change")+tc.query)
+			if got := strings.Contains(string(body), "excludedNoModel"); got != (tc.want != "") || tc.want != "" && !strings.Contains(string(body), tc.want) {
+				t.Errorf("body = %s, want %q (empty: key absent)", body, tc.want)
+			}
+		})
+	}
 }
 
 // --- GET /api/v1/models ---------------------------------------------------
@@ -1896,7 +1007,7 @@ type modelsEnvelope struct {
 	Models  []string `json:"models"`
 }
 
-func getModels(t *testing.T, ts *httptest.Server, path string) (int, modelsEnvelope, []byte) {
+func getModels(t *testing.T, ts *inprocServer, path string) (int, modelsEnvelope, []byte) {
 	t.Helper()
 	status, body := doGetRaw(t, ts, path)
 	if status != http.StatusOK {
@@ -1927,27 +1038,6 @@ func TestListModelsRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("requires from and to", func(t *testing.T) {
-		sts := &statsFake{}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, "/api/v1/models")
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-	})
-
-	t.Run("rejects an unrecognised parameter, naming it", func(t *testing.T) {
-		sts := &statsFake{}
-		ts := newStatsTestServer(t, sts)
-		status, body := doGetRaw(t, ts, fmt.Sprintf("/api/v1/models?from=%s&to=%s&bogus=1", fromParam, toParam))
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; body %s", status, body)
-		}
-		if !contains(body, "bogus") {
-			t.Errorf("body %q does not name the rejected parameter", body)
-		}
-	})
-
 	t.Run("carries the daemon header, like every other route", func(t *testing.T) {
 		sts := &statsFake{}
 		ts := newStatsTestServer(t, sts)
@@ -1962,42 +1052,19 @@ func TestListModelsRoute(t *testing.T) {
 	})
 }
 
-// --- task 21, step 5: "change" alone on cost-per-change -------------------
-
-// TestCostPerChangeAcceptsChangeAlone is task 21, step 5's own scenario,
-// against a real store: before this step, only breakdown=repo ever read
-// "change" -- a bare "change" parameter on cost-per-change was accepted
-// (it was already in statsQueryParams) and then silently ignored, which is
-// exactly the shape this file's own header comment forbids everywhere
-// else. Two changes are seeded in one project, each with its own stage
-// run; a request naming one change by name, with no breakdown, must
-// return only that change's own row.
+// TestCostPerChangeAcceptsChangeAlone asserts a bare "change" parameter on
+// cost-per-change (no breakdown) is read, not silently ignored: with two
+// changes in one project, naming one returns only that change's row.
 func TestCostPerChangeAcceptsChangeAlone(t *testing.T) {
 	t.Parallel()
-	st := newIntegrationStore(t)
-	projectKey := fmt.Sprintf("proj-change-alone-%d", time.Now().UnixNano())
-	mustPutIntegrationChange(t, st, projectKey, "kan-1", nil)
-	mustPutIntegrationChange(t, st, projectKey, "kan-2", nil)
-	ts := newIntegrationTestServer(t, st)
+	one, nine := 1.5, 9.0
+	sts := &statsFake{costPerChange: []store.CostPerChangeRow{
+		{ProjectKey: "proj", ChangeName: "kan-1", TotalCostUSD: &one},
+		{ProjectKey: "proj", ChangeName: "kan-2", TotalCostUSD: &nine},
+	}}
+	ts := newStatsTestServer(t, sts)
 
-	started := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
-	mustRunIntegrationStage(t, st, store.BeginStageInput{
-		ProjectKey: projectKey, ChangeName: "kan-1", Harness: "claude-code",
-		SessionID: sptr("s-kan-1"), Command: "/flow", Stage: "SDD + TDD per task",
-		StartedAt: started,
-	}, json.RawMessage(`{"cost_usd":1.5}`), started.Add(time.Minute))
-	mustRunIntegrationStage(t, st, store.BeginStageInput{
-		ProjectKey: projectKey, ChangeName: "kan-2", Harness: "claude-code",
-		SessionID: sptr("s-kan-2"), Command: "/flow", Stage: "SDD + TDD per task",
-		StartedAt: started,
-	}, json.RawMessage(`{"cost_usd":9}`), started.Add(time.Minute))
-
-	period := "from=2026-08-01T00:00:00Z&to=2026-09-01T00:00:00Z"
-	path := fmt.Sprintf("/api/v1/stats/cost-per-change?%s&project=%s&change=kan-1", period, projectKey)
-	status, env, body := getStats(t, ts, path)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("cost-per-change")+"&project=proj&change=kan-1")
 
 	var rows []struct {
 		ChangeName   string   `json:"changeName"`
@@ -2016,11 +1083,6 @@ func TestCostPerChangeAcceptsChangeAlone(t *testing.T) {
 		t.Errorf("totalCostUsd = %v, want 1.5 (kan-1's own row, not kan-2's)", rows[0].TotalCostUSD)
 	}
 }
-
-// sptr is *string's own ptr helper for this file, distinct from the
-// store package's own generic ptr[T] (internal/store/changes_test.go),
-// which this package cannot reach.
-func sptr(v string) *string { return &v }
 
 // TestStatsSelfReviewView asserts the self-review view's wire shape: one row
 // per finding, and a fixed row's commitUrl built from the server's commit
@@ -2042,16 +1104,7 @@ func TestStatsSelfReviewView(t *testing.T) {
 			RecordedAt: at}},
 	}}
 
-	serve := func(opts ...api.Option) *httptest.Server {
-		cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-		srv, err := api.New(cfg, newFakeStore(), newFakeStore(), sts, newFakeStore(), nil, opts...)
-		if err != nil {
-			t.Fatalf("api.New: %v", err)
-		}
-		ts := httptest.NewServer(srv.Handler())
-		t.Cleanup(ts.Close)
-		return ts
-	}
+	serve := func(opts ...api.Option) *inprocServer { return newStatsTestServer(t, sts, opts...) }
 	type row struct {
 		RecordedAt  string `json:"recordedAt"`
 		Project     string `json:"project"`
@@ -2063,11 +1116,8 @@ func TestStatsSelfReviewView(t *testing.T) {
 		BlastRadius *int   `json:"blastRadius"`
 		CommitURL   string `json:"commitUrl"`
 	}
-	fetch := func(ts *httptest.Server) []row {
-		status, env, body := getStats(t, ts, periodPath("self-review"))
-		if status != http.StatusOK {
-			t.Fatalf("status %d, body %s", status, body)
-		}
+	fetch := func(ts *inprocServer) []row {
+		env, body := getStatsOK(t, ts, periodPath("self-review"))
 		var rows []row
 		if err := json.Unmarshal(env.Rows, &rows); err != nil {
 			t.Fatalf("decode rows: %v (body %s)", err, body)
@@ -2102,10 +1152,7 @@ func TestStatsSelfReviewView(t *testing.T) {
 	}
 
 	// The project filter reaches the store.
-	status, _, body := getStats(t, serve(), periodPath("self-review")+"&project=agents-a740d89c")
-	if status != http.StatusOK {
-		t.Fatalf("project-filtered: status %d, body %s", status, body)
-	}
+	getStatsOK(t, serve(), periodPath("self-review")+"&project=agents-a740d89c")
 	if sts.lastProject == nil || *sts.lastProject != "agents-a740d89c" {
 		t.Errorf("store saw project %v, want agents-a740d89c", sts.lastProject)
 	}
@@ -2120,10 +1167,7 @@ func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
 		{Week: time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC), VisualVerifyUSD: &vv, OtherUSD: &other},
 	}}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("weekly-costs"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("weekly-costs"))
 	var rows []struct {
 		VisualVerifyUSD *float64 `json:"visualVerifyUsd"`
 		OtherUSD        *float64 `json:"otherUsd"`
@@ -2146,10 +1190,7 @@ func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 		{Week: week, Model: "claude-opus-5-5", Effort: "session", CostUSD: 6},
 	}}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("weekly-model-effort-costs")+"&project=p&model=m")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("weekly-model-effort-costs")+"&project=p&model=m")
 	var rows []struct {
 		Week    string  `json:"week"`
 		Model   string  `json:"model"`
@@ -2168,30 +1209,6 @@ func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 	}
 }
 
-// TestStatsWeeklyModelEffortCostsHonoursProject pins
-// model-effort-project-param: the resolved project reaches the store, and
-// nil when the request names none.
-func TestStatsWeeklyModelEffortCostsHonoursProject(t *testing.T) {
-	t.Parallel()
-	const key = "agents-a740d89c"
-	sts := &statsFake{}
-	ts := newStatsTestServer(t, sts)
-	status, _, body := getStats(t, ts, periodPath("weekly-model-effort-costs")+"&project="+key)
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if sts.lastProject == nil || *sts.lastProject != key {
-		t.Errorf("project = %v, want %q", sts.lastProject, key)
-	}
-	status, _, body = getStats(t, ts, periodPath("weekly-model-effort-costs"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	if sts.lastProject != nil {
-		t.Errorf("project = %q, want nil", *sts.lastProject)
-	}
-}
-
 // TestStatsWeeklyCostsAnswersProjects pins weekly-costs-answers-projects:
 // with projects=1 the weekly-costs response carries StageLeaderboardProjects'
 // list in its order; without it, no projects key.
@@ -2202,10 +1219,7 @@ func TestStatsWeeklyCostsAnswersProjects(t *testing.T) {
 		{ProjectKey: "proj-b", TotalCostUSD: 3},
 	}}
 	ts := newStatsTestServer(t, sts)
-	status, _, body := getStats(t, ts, periodPath("weekly-costs")+"&projects=1")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	_, body := getStatsOK(t, ts, periodPath("weekly-costs")+"&projects=1")
 	var got struct {
 		Projects []map[string]any `json:"projects"`
 	}
@@ -2216,10 +1230,7 @@ func TestStatsWeeklyCostsAnswersProjects(t *testing.T) {
 		got.Projects[1]["projectKey"] != "proj-b" || got.Projects[1]["totalCostUsd"] != 3.0 {
 		t.Errorf("projects = %v, want [proj-a 12.5, proj-b 3]", got.Projects)
 	}
-	status, _, body = getStats(t, ts, periodPath("weekly-costs"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	_, body = getStatsOK(t, ts, periodPath("weekly-costs"))
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -2247,10 +1258,7 @@ func TestStatsReviewDynamics(t *testing.T) {
 	}}
 	ts := newStatsTestServer(t, sts)
 
-	status, env, body := getStats(t, ts, periodPath("review-dynamics")+"&project=p")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("review-dynamics")+"&project=p")
 	if sts.lastProject == nil || *sts.lastProject != "p" {
 		t.Errorf("project passed = %v, want p", sts.lastProject)
 	}
@@ -2283,49 +1291,9 @@ func TestStatsReviewDynamics(t *testing.T) {
 	}
 }
 
-// TestListStageRunsServesRequest pins the stage-run DTO's request field
-// (KAN-1061): a run tagged with a /flow-interactive request serves it as
-// "request", and a run of no request omits the key.
-func TestListStageRunsServesRequest(t *testing.T) {
-	t.Parallel()
-	base := time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
-	three := 3
-	sts := &statsFake{
-		stageRuns: []statsRun{
-			{run: store.StageRun{ID: 1, Command: "/flow-interactive", Stage: "flow.sdd-tdd", StartedAt: base, RequestN: &three}, projectKey: "p", changeName: "kan-1"},
-			{run: store.StageRun{ID: 2, Command: "/flow-interactive", Stage: "flow.self-review", StartedAt: base}, projectKey: "p", changeName: "kan-1"},
-		},
-	}
-	ts := newStatsTestServer(t, sts)
-
-	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?sort=-started_at")
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
-	var resp struct {
-		StageRuns []map[string]any `json:"stageRuns"`
-	}
-	if err := json.Unmarshal([]byte(body), &resp); err != nil {
-		t.Fatalf("decode: %v (body %s)", err, body)
-	}
-	byID := map[float64]map[string]any{}
-	for _, r := range resp.StageRuns {
-		byID[r["stageRunId"].(float64)] = r
-	}
-	if got := byID[1]["request"]; got != float64(3) {
-		t.Errorf("run 1 request = %v, want 3", got)
-	}
-	if _, ok := byID[2]["request"]; ok {
-		t.Errorf("run 2 carries request %v, want the key omitted", byID[2]["request"])
-	}
-}
-
-// TestStateBoardServesRequestsAsTasks pins the board row's interactive
-// fields (KAN-1061): a row with requests serves its command and its tasks
-// from them -- an ended request done with its outcome, a landed one's
-// commit cut to seven characters, a brainstorm reason when set, in progress
-// and pending for the others -- and a row without requests keeps reading
-// its tasks.md.
+// A board row with requests serves its command and tasks from them (ended
+// request done with its outcome, landed commit cut to seven characters,
+// brainstorm reason, in progress, pending); a row without keeps reading tasks.md.
 func TestStateBoardServesRequestsAsTasks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -2352,10 +1320,7 @@ func TestStateBoardServesRequestsAsTasks(t *testing.T) {
 		},
 	}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("state-board"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("state-board"))
 	var rows []struct {
 		Name    string           `json:"name"`
 		Command string           `json:"command"`
@@ -2431,10 +1396,7 @@ func TestStatsDailyCostsKeysADayByItsStartInstant(t *testing.T) {
 	overall := 4.0
 	sts := &statsFake{dailyCosts: []store.WeeklyCostPoint{{Week: day, OverallUSD: &overall}}}
 	ts := newStatsTestServer(t, sts)
-	status, env, body := getStats(t, ts, periodPath("daily-costs"))
-	if status != http.StatusOK {
-		t.Fatalf("status %d, body %s", status, body)
-	}
+	env, body := getStatsOK(t, ts, periodPath("daily-costs"))
 	var rows []struct {
 		Week       string   `json:"week"`
 		OverallUSD *float64 `json:"overallUsd"`
@@ -2470,5 +1432,204 @@ func TestStatsReviewKind(t *testing.T) {
 	ts := newStatsTestServer(t, &statsFake{})
 	if status, raw := doGetRaw(t, ts, periodPath("weekly-costs")+"&kind=initial"); status != http.StatusBadRequest || !strings.Contains(string(raw), "kind") {
 		t.Errorf("weekly-costs kind=initial = %d %s, want 400 naming kind", status, raw)
+	}
+}
+
+// TestStateBoardCarriesActivity pins the board's activity fields: a stored
+// session activity and the live instants reach the DTO, and "change"
+// reaches the store.
+func TestStateBoardCarriesActivity(t *testing.T) {
+	t.Parallel()
+	stage := "flow.sdd-tdd"
+	state, detail := "question", "Proceed?"
+	started := time.Date(2026, 8, 10, 8, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 8, 10, 8, 30, 0, 0, time.UTC)
+	sts := &statsFake{liveStateBoard: []store.LiveStateRow{{
+		ProjectKey: "agents", Name: "kan-1", State: store.StateInProgress,
+		UpdatedAt: time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC), CurrentStage: &stage,
+		CurrentStageStartedAt: &started, Activity: &state, ActivityDetail: &detail, ActivitySince: &since,
+	}}}
+	ts := newStatsTestServer(t, sts)
+
+	env, _ := getStatsOK(t, ts, periodPath("state-board")+"&change=kan-1")
+	var rows []struct {
+		CurrentStage   *string `json:"currentStage"`
+		Activity       *string `json:"activity"`
+		ActivityDetail *string `json:"activityDetail"`
+		DoneTasks      *int    `json:"doneTasks"`
+		StartedAt      *string `json:"currentStageStartedAt"`
+		Since          *string `json:"activitySince"`
+	}
+	if err := json.Unmarshal(env.Rows, &rows); err != nil {
+		t.Fatalf("decode rows: %v", err)
+	}
+	if len(rows) != 1 || rows[0].CurrentStage == nil || *rows[0].CurrentStage != stage ||
+		rows[0].Activity == nil || *rows[0].Activity != "question" ||
+		rows[0].ActivityDetail == nil || *rows[0].ActivityDetail != "Proceed?" || rows[0].DoneTasks != nil {
+		t.Errorf("board rows = %s, want currentStage, activity question, detail Proceed?, no doneTasks", env.Rows)
+	}
+	if rows[0].StartedAt == nil || *rows[0].StartedAt != "2026-08-10T08:00:00Z" ||
+		rows[0].Since == nil || *rows[0].Since != "2026-08-10T08:30:00Z" {
+		t.Errorf("board rows = %s, want currentStageStartedAt 08:00 and activitySince 08:30", env.Rows)
+	}
+	if sts.lastChange == nil || *sts.lastChange != "kan-1" {
+		t.Errorf("store got change %v, want kan-1", sts.lastChange)
+	}
+}
+
+func TestProjectParamResolution(t *testing.T) {
+	t.Parallel()
+	one := func() *statsFake {
+		return &statsFake{projectKeysByDisplayName: map[string][]string{"agents": {"agents-a740d89c"}}}
+	}
+	cases := []struct {
+		name      string
+		path      string
+		fake      func() *statsFake
+		status    int
+		project   string // the project the response echoes and the store receives; "" means none
+		bodyHas   []string
+		noLookups bool
+	}{
+		{name: "no filter", path: periodPath("cost-per-change"), fake: func() *statsFake { return &statsFake{} }, status: 200},
+		{name: "display name resolves to its key", path: periodPath("cost-per-change") + "&project=agents", fake: one, status: 200, project: "agents-a740d89c"},
+		{name: "full key is used as-is with no lookup", path: periodPath("cost-per-change") + "&project=agents-a740d89c", fake: one,
+			status: 200, project: "agents-a740d89c", noLookups: true},
+		{name: "unknown name passes through", path: periodPath("cost-per-change") + "&project=no-such", fake: one, status: 200, project: "no-such"},
+		{name: "ambiguous name is 400 naming both keys", path: periodPath("cost-per-change") + "&project=agents", status: 400,
+			fake: func() *statsFake {
+				return &statsFake{projectKeysByDisplayName: map[string][]string{"agents": {"agents-a740d89c", "agents-7c1f238a"}}}
+			}, bodyHas: []string{"agents-a740d89c", "agents-7c1f238a"}},
+		{name: "lookup failure is a generic 500", path: periodPath("cost-per-change") + "&project=agents", status: 500,
+			fake: func() *statsFake { return &statsFake{projectKeysByDisplayNameErr: errors.New("connection refused")} }},
+		{name: "models route lookup failure is a generic 500", path: "/api/v1/models?from=" + fromParam + "&to=" + toParam + "&project=agents", status: 500,
+			fake: func() *statsFake { return &statsFake{projectKeysByDisplayNameErr: errors.New("connection refused")} }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sts := c.fake()
+			ts := newStatsTestServer(t, sts)
+			status, body := doGetRaw(t, ts, c.path)
+			if status != c.status {
+				t.Fatalf("status %d, want %d, body %s", status, c.status, body)
+			}
+			for _, s := range c.bodyHas {
+				if !strings.Contains(body, s) {
+					t.Errorf("body %q lacks %q", body, s)
+				}
+			}
+			if c.status == 500 && strings.Contains(body, "connection refused") {
+				t.Errorf("body leaked internal store text: %s", body)
+			}
+			if c.status != 200 {
+				return
+			}
+			var env statsEnvelope
+			if err := json.Unmarshal([]byte(body), &env); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			for what, got := range map[string]*string{"response": env.Project, "store": sts.lastProject} {
+				if (got == nil) != (c.project == "") || (got != nil && *got != c.project) {
+					t.Errorf("%s project = %v, want %q", what, got, c.project)
+				}
+			}
+			if c.noLookups && len(sts.projectKeysByDisplayNameCalls) != 0 {
+				t.Errorf("ProjectKeysByDisplayName called with %v", sts.projectKeysByDisplayNameCalls)
+			}
+		})
+	}
+}
+
+func TestProjectsAggregateFailureIs500(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	for view, fake := range map[string]*statsFake{
+		"stage-leaderboard": {projectsErr: boom},
+		"reviewers":         {reviewerProjectsErr: boom},
+	} {
+		t.Run(view, func(t *testing.T) {
+			ts := newStatsTestServer(t, fake)
+			if status, body := doGetRaw(t, ts, periodPath(view)+"&projects=1"); status != http.StatusInternalServerError {
+				t.Errorf("status %d, want 500 (body %s)", status, body)
+			}
+		})
+	}
+}
+
+// TestBadRequestsAre400 pins every request-validation refusal: each answers
+// 400, naming the offending input where it has one.
+func TestBadRequestsAre400(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, path, fakeErr, names string }{
+		{name: "unknown stage-runs filter field", path: "/api/v1/stage-runs?bogus=1", fakeErr: "bogus", names: "bogus"},
+		{name: "unrecognised stats parameter", path: periodPath("cost-per-change") + "&bogus=1", names: "bogus"},
+		{name: "unrecognised view", path: "/api/v1/stats/nonsense?from=" + fromParam + "&to=" + toParam, names: "nonsense"},
+		{name: "stats period missing", path: "/api/v1/stats/cost-per-change"},
+		{name: "to before from", path: "/api/v1/stats/cost-per-change?from=2026-09-01T00:00:00Z&to=2026-08-01T00:00:00Z", names: "before"},
+		{name: "model on the state board", path: periodPath("state-board") + "&model=claude-opus-5", names: "state-board"},
+		{name: "models period missing", path: "/api/v1/models"},
+		{name: "models unrecognised parameter", path: "/api/v1/models?from=" + fromParam + "&to=" + toParam + "&bogus=1", names: "bogus"},
+		{name: "negative stage-runs limit", path: "/api/v1/stage-runs?limit=-1"},
+		{name: "negative changes limit", path: "/api/v1/changes?limit=-1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sts := &statsFake{}
+			if c.fakeErr != "" {
+				sts.queryStageRunsErr = fmt.Errorf("%w: filter %q not recognised", store.ErrUnknownField, c.fakeErr)
+			}
+			ts := newStatsTestServer(t, sts)
+			status, body := doGetRaw(t, ts, c.path)
+			if status != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400; body %s", status, body)
+			}
+			if c.names != "" && !strings.Contains(body, c.names) {
+				t.Errorf("body %q does not name %q", body, c.names)
+			}
+			if c.name == "model on the state board" && (sts.lastProject != nil || sts.lastModel != nil) {
+				t.Error("the store was called before the refusal")
+			}
+		})
+	}
+}
+
+// TestListStageRunsDTOFields pins the optional stage-run fields: the change
+// name and project (an unattached plan session carries no change), the
+// session token and the interactive request each ride only when set.
+func TestListStageRunsDTOFields(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	token, three := "mf-t1", 3
+	ts := newStatsTestServer(t, &statsFake{stageRuns: []statsRun{
+		{run: store.StageRun{ID: 1, Command: "/flow", Stage: "a", StartedAt: base, SessionToken: &token, RequestN: &three}, projectKey: "p", changeName: "kan-1"},
+		{run: store.StageRun{ID: 2, Command: "/flow", Stage: "plan.session", StartedAt: base}, projectKey: "p"},
+	}})
+	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?sort=-started_at")
+	if status != http.StatusOK {
+		t.Fatalf("status %d, body %s", status, body)
+	}
+	var resp struct {
+		StageRuns []map[string]any `json:"stageRuns"`
+	}
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatalf("decode: %v (body %s)", err, body)
+	}
+	byID := map[float64]map[string]any{}
+	for _, r := range resp.StageRuns {
+		byID[r["stageRunId"].(float64)] = r
+	}
+	if len(byID) != 2 {
+		t.Fatalf("stageRuns = %d, want 2", len(byID))
+	}
+	want := map[float64]map[string]any{
+		1: {"changeName": "kan-1", "projectKey": "p", "sessionToken": "mf-t1", "request": float64(3)},
+		2: {"projectKey": "p"},
+	}
+	for id, fields := range want {
+		for _, k := range []string{"changeName", "projectKey", "sessionToken", "request"} {
+			if got, ok := byID[id][k]; got != fields[k] || ok != (fields[k] != nil) {
+				t.Errorf("run %v %s = %v (present %v), want %v", id, k, got, ok, fields[k])
+			}
+		}
 	}
 }

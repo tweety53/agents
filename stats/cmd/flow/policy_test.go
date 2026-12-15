@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,21 +12,20 @@ import (
 
 func runPolicyArgs(env testEnv, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), append([]string{"policy"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), append([]string{"policy"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 // TestPolicyGetCachesAndFallsBack: get prints the daemon's pairs and caches
 // them; with the daemon gone it prints the cache and warns; with neither it
 // exits 1 naming both.
-// smoke: core — flow policy get, cached and falling back
 func TestPolicyGetCachesAndFallsBack(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	state := t.TempDir()
 	env["FLOW_STATE_DIR"] = state
 	const policy = `{"planner":{"base":["opus/flow-planner@low"],"optin":["fable/flow-planner@xhigh"],"marked":[]}}`
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/policy" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusTeapot)

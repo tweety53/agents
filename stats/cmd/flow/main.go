@@ -59,13 +59,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), handledSignals...)
 	defer stop()
 
-	os.Exit(run(ctx, caller.Export(os.Args[1:]), os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(ctx, cmdDeps{}, caller.Export(os.Args[1:]), os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run is the whole of main's logic, factored out so tests can drive it
 // directly with in-memory streams and a cancellable context -- no
 // subprocess needed, per go-cli's "testable main" pattern.
-func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+func run(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if rest, agent := caller.Strip(args); agent != "" {
 		outer := getenv
 		args, getenv = rest, func(k string) string {
@@ -82,27 +82,27 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 
 	switch args[0] {
 	case "state":
-		return runState(ctx, args[1:], getenv, stdin, stdout, stderr)
+		return runState(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "stage":
-		return runStage(ctx, args[1:], getenv, stdin, stdout, stderr)
+		return runStage(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "record":
-		return runRecord(ctx, args[1:], getenv, stdin, stdout, stderr)
+		return runRecord(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "policy":
-		return runPolicy(ctx, args[1:], getenv, stdout, stderr)
+		return runPolicy(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "tasks":
 		return runTasks(ctx, args[1:], getenv, stdout, stderr)
 	case "steps":
-		return runSteps(ctx, args[1:], getenv, stdout, stderr)
+		return runSteps(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "change":
-		return runChange(ctx, args[1:], getenv, stdout, stderr)
+		return runChange(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "self-review":
-		return runSelfReview(ctx, args[1:], getenv, stdout, stderr)
+		return runSelfReview(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "quota":
-		return runQuota(ctx, args[1:], getenv, stdin, stderr, time.Now)
+		return runQuota(ctx, deps, args[1:], getenv, stdin, stderr, time.Now)
 	case "setup":
-		return runSetup(args[1:], getenv, stdout, stderr)
+		return runSetup(deps, args[1:], getenv, stdout, stderr)
 	case "interactive":
-		return runInteractive(ctx, args[1:], getenv, stdout, stderr)
+		return runInteractive(ctx, deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown command %q\n", args[0])
 		fmt.Fprint(stderr, usage)

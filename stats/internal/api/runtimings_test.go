@@ -174,6 +174,13 @@ func TestGuardRunInsideADispatchAddsNoParentTime(t *testing.T) {
 	if r := rtRow(t, got.Breakdowns["category"], "parent commands"); r.ShareMs != rtMin(10) || r.Rows != 1 {
 		t.Errorf("parent commands row = %+v", r)
 	}
+	if got.Totals.NoTokens != 1 {
+		t.Errorf("no tokens = %d, want 1 (the open task-4 row)", got.Totals.NoTokens)
+	}
+	in := runInput{Stages: []store.StageRun{rtStage("flow.implement", 0, 10, "0")}, Guards: []records.GuardRun{rtGuard(2, 4), rtGuard(2, 4)}}
+	if n := computeRun(in, rtAt(20)).Totals.ParentCommandRuns; n != 1 {
+		t.Errorf("two identical guard runs = %d parent command runs, want 1", n)
+	}
 }
 
 // TestRunTimingsCountsVerifyFixRoundsByNumber: a verify fix round is its
@@ -328,13 +335,9 @@ func TestRunTimingsRouteServesTheResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
+	h := srv.Handler()
 
-	resp, err := http.Get(ts.URL + "/api/v1/stats/run/p/kan-1-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp := serveGet(h, "/api/v1/stats/run/p/kan-1-a")
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -350,23 +353,18 @@ func TestRunTimingsRouteServesTheResult(t *testing.T) {
 		}
 	}
 
-	resp, err = http.Get(ts.URL + "/api/v1/stats/run/p/kan-404")
-	if err != nil {
-		t.Fatal(err)
-	}
+	resp = serveGet(h, "/api/v1/stats/run/p/kan-404")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown change: status %d, want 404", resp.StatusCode)
 	}
 }
 
-// rtDataQualityInput is rtInput carrying every gap data quality names:
-// rows open, aborted (one with tokens) and blocked, verify-fix,
-// visual-verify-fix and panel-fix rounds, a row without tokens with a
-// reason and one without, an unlinked row with an other: key, a retimed
-// row, an open and a superseded stage run, unclaimed guard runs and a
-// tasks.md readable nowhere. openCost prices the open stage run: at 2.5 the
-// stage runs' cost equals the dispatch rows' $12.50.
+// rtDataQualityInput is rtInput carrying every gap data quality names (open,
+// aborted and blocked rows, fix rounds, rows without tokens, an unlinked row,
+// a retimed row, open and superseded stage runs, unclaimed guard runs, no
+// tasks.md). openCost prices the open stage run: at 2.5 the stage runs' cost
+// equals the dispatch rows' $12.50.
 func rtDataQualityInput(openCost string) runInput {
 	in := rtInput()
 	aborted, abortedRan, blocked := rtDispatch("task-6-implementer", "implementer", 142, 143, ""), rtDispatch("task-5-implementer", "implementer", 140, 142, "1"), rtDispatch("task-7-implementer", "implementer", 143, 144, "1")
@@ -491,13 +489,9 @@ func rtJournalAtStateRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
+	h := srv.Handler()
 	for change, want := range map[string]string{"kan-1-a": "2", "kan-2-b": `"unknown"`} {
-		resp, err := http.Get(ts.URL + "/api/v1/stats/run/p/" + change)
-		if err != nil {
-			t.Fatal(err)
-		}
+		resp := serveGet(h, "/api/v1/stats/run/p/"+change)
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		var got struct {
@@ -618,15 +612,6 @@ func TestRunTimingsParentSessionCostFloorsAtZero(t *testing.T) {
 	}
 }
 
-// TestRunTimingsCountsRowsWithoutTokens: rtInput's open task-4 row carries
-// no tokens and is the one row Totals.NoTokens counts.
-func TestRunTimingsCountsRowsWithoutTokens(t *testing.T) {
-	t.Parallel()
-	if got := computeRun(rtInput(), rtAt(170)).Totals.NoTokens; got != 1 {
-		t.Errorf("no tokens = %d, want 1", got)
-	}
-}
-
 // TestRunTimingsWallClockFallsBackToTheDispatchRows: a run with no stage
 // run spans its dispatch rows' extent.
 func TestRunTimingsWallClockFallsBackToTheDispatchRows(t *testing.T) {
@@ -650,19 +635,6 @@ func TestRunTimingsRoundsCostToTheNearestMicroDollar(t *testing.T) {
 	}, rtAt(20))
 	if got := out.Totals.Cost.Value; got != 2 {
 		t.Errorf("cost = %d micro-dollars, want 2", got)
-	}
-}
-
-// TestRunTimingsCountsIdenticalGuardRunsOnce: two guard runs with the same
-// span outside every dispatch are one parent-command run.
-func TestRunTimingsCountsIdenticalGuardRunsOnce(t *testing.T) {
-	t.Parallel()
-	out := computeRun(runInput{
-		Stages: []store.StageRun{rtStage("flow.implement", 0, 10, "0")},
-		Guards: []records.GuardRun{rtGuard(2, 4), rtGuard(2, 4)},
-	}, rtAt(20))
-	if got := out.Totals.ParentCommandRuns; got != 1 {
-		t.Errorf("parent command runs = %d, want 1", got)
 	}
 }
 
@@ -700,12 +672,9 @@ func TestRunTimingsSumsStoredAgentSplits(t *testing.T) {
 	}
 }
 
-// TestRunTimingsSplitsParentIdle: totals.idleSplit is the parent
-// transcript's classified gaps kept only where they lie inside an idle /
-// parent segment -- a gap straddling a dispatch counts only its idle part --
-// and parentGaps reads the session transcript of every distinct session
-// the stage runs were marked in, whichever agent marked them; with no parent
-// transcript the field is absent.
+// totals.idleSplit keeps the parent transcript's classified gaps only inside
+// idle / parent segments; parentGaps reads each distinct session's transcript;
+// with none the field is absent.
 func TestRunTimingsSplitsParentIdle(t *testing.T) {
 	t.Parallel()
 	gap := func(class, tool string, from, to float64) harvest.Gap {
@@ -753,4 +722,11 @@ func TestRunTimingsSplitsParentIdle(t *testing.T) {
 	if gaps := parentGaps("", stages, nil); gaps != nil {
 		t.Errorf("parentGaps with no transcripts root = %+v, want nil", gaps)
 	}
+}
+
+// serveGet answers GET path from h in process.
+func serveGet(h http.Handler, path string) *http.Response {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Result()
 }

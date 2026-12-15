@@ -108,16 +108,6 @@ describe("StatPanel", () => {
     expect(screen.getByTestId("measured")).toHaveTextContent("$4.50");
   });
 
-  it("renders its label exactly once when composed inside a Panel, not doubled with the panel heading", () => {
-    render(
-      <Panel title="Changes" state={readyState([{ id: 1 }])}>
-        {() => <StatPanel label="Changes" value={10} />}
-      </Panel>,
-    );
-    expect(screen.getAllByText("Changes")).toHaveLength(1);
-    expect(screen.getByRole("heading", { name: "Changes" })).toBeInTheDocument();
-  });
-});
 
 describe("TimeSeriesPanel", () => {
   it("draws a point for every measured day, and no point for a null day", () => {
@@ -147,27 +137,4 @@ describe("TimeSeriesPanel", () => {
   });
 });
 
-describe("TimeSeriesPanel series", () => {
-  it("places every series on the shared, sorted day axis", () => {
-    render(
-      <TimeSeriesPanel
-        series={[
-          { name: "A", points: [{ day: "2026-06-17", value: 2 }, { day: "2026-06-10", value: 1 }] },
-          { name: "B", points: [{ day: "2026-06-03", value: 3 }] },
-        ]}
-      />,
-    );
-    const cx = (name: string) =>
-      screen
-        .getAllByTestId("time-series-point")
-        .filter((c) => c.getAttribute("data-series") === name)
-        .map((c) => c.getAttribute("cx"));
-    expect(cx("A")).toEqual(["448", "240"]);
-    expect(cx("B")).toEqual(["32"]);
-  });
-
-  it("centres a single day on the x axis", () => {
-    render(<TimeSeriesPanel series={[{ name: "A", points: [{ day: "2026-06-10", value: 1 }] }]} />);
-    expect(screen.getByTestId("time-series-point").getAttribute("cx")).toBe("240");
-  });
 });

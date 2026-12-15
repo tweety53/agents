@@ -1,3 +1,5 @@
+//go:build integration
+
 package store_test
 
 import (
@@ -26,4 +28,11 @@ func newTestDatabase(t *testing.T) string {
 func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
 	return storetest.NewStore(t)
+}
+
+// newMigratedDatabase is newTestDatabase with the schema applied: the DSN of a
+// copy of the package's migrated template.
+func newMigratedDatabase(t *testing.T) string {
+	t.Helper()
+	return storetest.NewMigratedDatabase(t)
 }

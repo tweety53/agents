@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -31,11 +30,8 @@ type stageRunRecord struct {
 	jiraKey    string
 }
 
-// BeginStage looks the owning change up by its public identity -- exactly
-// as store.Store.BeginStage does via its INSERT ... SELECT -- and reports
-// store.ErrChangeNotFound when no such change is registered in f.changes,
-// so stageHandler.begin's synthetic-change bootstrap has something real to
-// react to.
+// BeginStage looks the owning change up by public identity and reports
+// store.ErrChangeNotFound when it is not registered, as store.Store does.
 func (f *fakeStore) BeginStage(_ context.Context, in store.BeginStageInput) (store.StageRun, error) {
 	if f.beginStageErr != nil {
 		return store.StageRun{}, f.beginStageErr
@@ -206,12 +202,8 @@ func stageRunMatchesFilters(r stageRunRecord, filters []store.Filter) bool {
 	return true
 }
 
-// deepMergeJSON merges patch into base recursively -- a JSON object at a
-// shared key merges key by key at every depth, and any other value type
-// simply replaces what was there -- mirroring jsonb_deep_merge
-// (0003_stage_runs.sql) closely enough for this fake's purposes: this
-// package's tests assert on merge outcomes, not on the SQL function
-// itself, which internal/store's own tests already pin directly.
+// deepMergeJSON merges patch into base recursively (objects merge key by key,
+// any other value replaces), mirroring jsonb_deep_merge for this fake.
 func deepMergeJSON(base, patch json.RawMessage) (json.RawMessage, error) {
 	var baseVal, patchVal any
 	if len(base) == 0 {
@@ -255,14 +247,14 @@ var _ api.StageStore = (*fakeStore)(nil)
 
 // --- test helpers ---
 
-func newStageTestServer(t *testing.T, fs *fakeStore) *httptest.Server {
+func newStageTestServer(t *testing.T, fs *fakeStore) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
 	srv, err := api.New(cfg, fs, fs, fs, fs, nil)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	return httptest.NewServer(srv.Handler())
+	return newInprocServer(t, srv.Handler())
 }
 
 func postJSON(t *testing.T, url string, body any) (*http.Response, []byte) {
@@ -289,871 +281,281 @@ func readBody(t *testing.T, resp *http.Response) []byte {
 	return buf.Bytes()
 }
 
-// --- begin ---
-
-// TestStageBeginRecordsIdentityAndInstant pins that a begin mark, once
-// accepted, is recorded against the store carrying exactly the identity
-// and start instant the request named -- command, stage, harness, session
-// id and started-at -- not merely that the request "succeeded".
-func TestStageBeginRecordsIdentityAndInstant(t *testing.T) {
-	t.Parallel()
+// stageServer is a server over a fake store that already holds change "chg".
+func stageServer(t *testing.T) (*fakeStore, *inprocServer) {
+	t.Helper()
 	fs := newFakeStore()
 	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
 	srv := newStageTestServer(t, fs)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return fs, srv
+}
 
-	session := "sess-1"
+// stagePost POSTs a begin or end mark built from a default body with over
+// applied (a nil value deletes the key), failing unless it answers want.
+func stagePost(t *testing.T, srv *inprocServer, route string, over map[string]any, want int) []byte {
+	t.Helper()
 	req := map[string]any{
-		"projectKey":   "proj",
-		"changeName":   "chg",
-		"harness":      "claude-code",
-		"sessionId":    session,
-		"sessionToken": "mf-session-token-identity",
-		"command":      "/flow",
-		"stage":        "flow.implement",
-		"startedAt":    "2026-08-13T10:00:00Z",
+		"projectKey": "proj", "changeName": "chg", "command": "/flow", "stage": "flow.implement",
 	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", resp.StatusCode, body)
+	if route == "begin" {
+		req["harness"], req["sessionToken"], req["startedAt"] = "claude-code", "mf-session-token", "2026-08-13T10:00:00Z"
+	} else {
+		req["endedAt"], req["outcome"] = "2026-08-13T10:05:00Z", "completed"
 	}
+	for k, v := range over {
+		if v == nil {
+			delete(req, k)
+		} else {
+			req[k] = v
+		}
+	}
+	resp, body := postJSON(t, srv.URL+"/api/v1/stages/"+route, req)
+	if resp.StatusCode != want {
+		t.Fatalf("%s %v: status = %d, want %d; body: %s", route, over, resp.StatusCode, want, body)
+	}
+	return body
+}
 
+// beginThenEnd runs a begin under harness and an end carrying no harness (the
+// only wire shape `stage end` sends), returning the stored run's metrics.
+func beginThenEnd(t *testing.T, harness string) json.RawMessage {
+	t.Helper()
+	fs, srv := stageServer(t)
+	stagePost(t, srv, "begin", map[string]any{"harness": harness}, http.StatusOK)
+	stagePost(t, srv, "end", nil, http.StatusOK)
+	if len(fs.stageRuns) != 1 {
+		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
+	}
+	return fs.stageRuns[0].run.Metrics
+}
+
+func TestStageBeginRecordsIdentityAndInstant(t *testing.T) {
+	t.Parallel()
+	fs, srv := stageServer(t)
+	body := stagePost(t, srv, "begin", map[string]any{"sessionId": "sess-1", "sessionToken": "mf-session-token-identity"}, http.StatusOK)
 	if len(fs.stageRuns) != 1 {
 		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
 	}
 	run := fs.stageRuns[0].run
-	if run.Command != "/flow" {
-		t.Errorf("Command = %q, want /flow", run.Command)
+	if run.Command != "/flow" || run.Stage != "flow.implement" || run.Harness != "claude-code" ||
+		run.SessionID == nil || *run.SessionID != "sess-1" || run.SessionToken == nil || *run.SessionToken != "mf-session-token-identity" ||
+		!run.StartedAt.Equal(time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC)) || run.Attempt != 1 {
+		t.Errorf("recorded run = %+v, want the request's identity, instant and attempt 1", run)
 	}
-	if run.Stage != "flow.implement" {
-		t.Errorf("Stage = %q, want %q", run.Stage, "flow.implement")
-	}
-	if run.Harness != "claude-code" {
-		t.Errorf("Harness = %q, want claude-code", run.Harness)
-	}
-	if run.SessionID == nil || *run.SessionID != session {
-		t.Errorf("SessionID = %v, want %q", run.SessionID, session)
-	}
-	if run.SessionToken == nil || *run.SessionToken != "mf-session-token-identity" {
-		t.Errorf("SessionToken = %v, want %q", run.SessionToken, "mf-session-token-identity")
-	}
-	wantStart, _ := time.Parse(time.RFC3339, "2026-08-13T10:00:00Z")
-	if !run.StartedAt.Equal(wantStart) {
-		t.Errorf("StartedAt = %v, want %v", run.StartedAt, wantStart)
-	}
-	if run.Attempt != 1 {
-		t.Errorf("Attempt = %d, want 1", run.Attempt)
-	}
-
 	var decoded struct {
 		StageRunID int64 `json:"stageRunId"`
 		Attempt    int   `json:"attempt"`
 	}
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if decoded.StageRunID != run.ID || decoded.Attempt != 1 {
-		t.Errorf("response = %+v, want StageRunID=%d Attempt=1", decoded, run.ID)
+	if err := json.Unmarshal(body, &decoded); err != nil || decoded.StageRunID != run.ID || decoded.Attempt != 1 {
+		t.Errorf("response = %s (%v), want StageRunID=%d Attempt=1", body, err, run.ID)
 	}
 }
 
-// TestStageBeginRejectsUndocumentedStage is the server-side half of
-// task 8's rejection requirement: even though the CLI validates first
-// (cmd/flow/stage_test.go), the daemon itself must never persist a
-// stage name absent from internal/stages' documented table.
-func TestStageBeginRejectsUndocumentedStage(t *testing.T) {
+// The daemon never persists an undocumented stage, an invalid session token,
+// or a jiraKey outside a plan session: each is a 400 before anything is stored.
+func TestStageMarksRefuseInvalidRequests(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	req := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"harness":    "claude-code",
-		"command":    "/flow",
-		"stage":      "a stage nobody documented",
-		"startedAt":  "2026-08-13T10:00:00Z",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400; body: %s", resp.StatusCode, body)
-	}
-	if len(fs.stageRuns) != 0 {
-		t.Errorf("len(stageRuns) = %d, want 0 -- an undocumented stage must never be recorded", len(fs.stageRuns))
-	}
-}
-
-// TestStageBeginRejectsInvalidSessionToken is the server-side half of KAN-172,
-// task 1's sessionToken rejection: even though the CLI validates first
-// (cmd/flow/stage_test.go's own identical cases), the daemon itself
-// must never persist a sessionToken that cannot identify anything, and must
-// answer 400 carrying the reason -- not mapStoreError's generic 500,
-// which would swallow it (api.ErrInvalidSessionToken's own doc comment). Each
-// case is the shape design.md names: a missing sessionToken, and the three
-// shell-substitution shapes that would be recorded identically by every
-// caller (`$(...)`, a backtick, and `$VAR`).
-func TestStageBeginRejectsInvalidSessionToken(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name         string
-		sessionToken any // nil omits the field entirely, pinning the "missing" case
+	for _, tc := range []struct {
+		name, route string
+		over        map[string]any
 	}{
-		{"missing", nil},
-		{"command substitution", "mf-$(date +%s)-$$"},
-		{"backtick", "mf-`date +%s`"},
-		{"shell variable", "mf-$SESSION_ID"},
-	}
-	for _, tc := range cases {
+		{"undocumented stage", "begin", map[string]any{"stage": "a stage nobody documented"}},
+		{"missing session token", "begin", map[string]any{"sessionToken": nil}},
+		{"command substitution token", "begin", map[string]any{"sessionToken": "mf-$(date +%s)-$$"}},
+		{"backtick token", "begin", map[string]any{"sessionToken": "mf-`date +%s`"}},
+		{"shell variable token", "begin", map[string]any{"sessionToken": "mf-$SESSION_ID"}},
+		{"begin jiraKey outside a plan session", "begin", map[string]any{"changeName": nil, "jiraKey": "KAN-900", "stage": "flow.plan"}},
+		{"end jiraKey outside a plan session", "end", map[string]any{"changeName": nil, "jiraKey": "KAN-900", "stage": "flow.plan"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fs := newFakeStore()
-			fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-			srv := newStageTestServer(t, fs)
-			defer srv.Close()
-
-			req := map[string]any{
-				"projectKey": "proj",
-				"changeName": "chg",
-				"harness":    "claude-code",
-				"command":    "/flow",
-				"stage":      "flow.implement",
-				"startedAt":  "2026-08-13T10:00:00Z",
-			}
-			if tc.sessionToken != nil {
-				req["sessionToken"] = tc.sessionToken
-			}
-
-			resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400; body: %s", resp.StatusCode, body)
-			}
+			fs, srv := stageServer(t)
+			stagePost(t, srv, tc.route, tc.over, http.StatusBadRequest)
 			if len(fs.stageRuns) != 0 {
-				t.Errorf("len(stageRuns) = %d, want 0 -- an invalid sessionToken must never be recorded", len(fs.stageRuns))
+				t.Errorf("len(stageRuns) = %d, want 0", len(fs.stageRuns))
 			}
 		})
 	}
 }
 
-// TestMarkForUnknownChangeIsStored pins design.md's "a mark for an unknown
-// change is stored, not dropped": a begin mark naming a change the store
-// has never heard of is recorded against a synthetic change row for the
-// project, rather than refused.
+// A begin for a change the store has never heard of is stored against a
+// synthetic change row, not refused.
 func TestMarkForUnknownChangeIsStored(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	// Deliberately no pre-registered change for "proj"/"chg-nobody-made".
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	req := map[string]any{
-		"projectKey":       "proj",
-		"mainCheckoutPath": "/repo/proj",
-		"changeName":       "chg-nobody-made",
-		"harness":          "claude-code",
-		"sessionToken":     "mf-session-token-unknown-change",
-		"command":          "/flow",
-		"stage":            "flow.implement",
-		"startedAt":        "2026-08-13T10:00:00Z",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (a mark for an unknown change must be stored, not refused); body: %s", resp.StatusCode, body)
-	}
-
+	fs, srv := stageServer(t)
+	stagePost(t, srv, "begin", map[string]any{"changeName": "chg-nobody-made", "mainCheckoutPath": "/repo/proj"}, http.StatusOK)
 	change, ok := fs.changes[changeKey("proj", "chg-nobody-made")]
-	if !ok {
-		t.Fatal("no synthetic change row was created for the unknown change")
+	if !ok || change.State != store.StateStarted || change.UpdatedBy == "" || change.UpdatedBy == "tester" {
+		t.Errorf("synthetic change = %+v (present %v), want a STARTED row marked as synthetic", change, ok)
 	}
-	if change.State != store.StateStarted {
-		t.Errorf("synthetic change state = %q, want STARTED", change.State)
-	}
-	if change.UpdatedBy == "" || change.UpdatedBy == "tester" {
-		t.Errorf("synthetic change UpdatedBy = %q, want a value marking it as synthetic", change.UpdatedBy)
-	}
-
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1 -- the mark itself must still be recorded", len(fs.stageRuns))
-	}
-	if fs.stageRuns[0].changeName != "chg-nobody-made" {
-		t.Errorf("recorded stage run's change = %q, want chg-nobody-made", fs.stageRuns[0].changeName)
+	if len(fs.stageRuns) != 1 || fs.stageRuns[0].changeName != "chg-nobody-made" {
+		t.Fatalf("stage runs = %+v, want the mark recorded against chg-nobody-made", fs.stageRuns)
 	}
 }
 
-// --- end ---
-
-// TestStageEndRecordsOutcomeAndMetrics pins that ending a stage records
-// the end instant and outcome on the run `begin` opened, and that metrics
-// passed alongside are merged into its metrics bag rather than replacing
-// it -- a second end call's metrics must not erase what a first call (or
-// a concurrent harvester merge) already wrote.
+// An end records the instant and outcome on the run begin opened and merges
+// its metrics into the bag recursively, never replacing what a harvester wrote.
 func TestStageEndRecordsOutcomeAndMetrics(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	beginReq := map[string]any{
-		"projectKey":   "proj",
-		"changeName":   "chg",
-		"harness":      "claude-code",
-		"sessionToken": "mf-session-token-end-metrics",
-		"command":      "/flow",
-		"stage":        "flow.implement",
-		"startedAt":    "2026-08-13T10:00:00Z",
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", beginReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("begin: status = %d; body: %s", resp.StatusCode, body)
-	}
-
-	// Seed a sibling metrics key the way a harvester merge would, before
-	// `end` runs -- MergeMetrics' deep-merge guarantee is what this test
-	// actually exercises: `end`'s own outcome-adjacent metrics must not
-	// erase it.
+	fs, srv := stageServer(t)
+	stagePost(t, srv, "begin", nil, http.StatusOK)
 	if err := fs.MergeMetrics(context.Background(), fs.stageRuns[0].run.ID, json.RawMessage(`{"tokens":{"input":100}}`)); err != nil {
 		t.Fatalf("seed metrics: %v", err)
 	}
-
-	endReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-		"endedAt":    "2026-08-13T10:05:00Z",
-		"outcome":    "completed",
-		"metrics":    json.RawMessage(`{"fix_rounds":2,"tokens":{"output":50}}`),
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", endReq)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("end: status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
-
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
-	}
+	stagePost(t, srv, "end", map[string]any{"metrics": json.RawMessage(`{"fix_rounds":2,"tokens":{"output":50}}`)}, http.StatusOK)
 	run := fs.stageRuns[0].run
-	if run.EndedAt == nil {
-		t.Fatal("EndedAt is nil, want the end instant recorded")
+	if run.EndedAt == nil || !run.EndedAt.Equal(time.Date(2026, 8, 13, 10, 5, 0, 0, time.UTC)) || run.Outcome == nil || *run.Outcome != "completed" {
+		t.Fatalf("EndedAt/Outcome = %v/%v, want 10:05 completed", run.EndedAt, run.Outcome)
 	}
-	wantEnd, _ := time.Parse(time.RFC3339, "2026-08-13T10:05:00Z")
-	if !run.EndedAt.Equal(wantEnd) {
-		t.Errorf("EndedAt = %v, want %v", *run.EndedAt, wantEnd)
+	var metrics struct {
+		FixRounds int            `json:"fix_rounds"`
+		Tokens    map[string]int `json:"tokens"`
 	}
-	if run.Outcome == nil || *run.Outcome != "completed" {
-		t.Errorf("Outcome = %v, want completed", run.Outcome)
-	}
-
-	var metrics map[string]any
 	if err := json.Unmarshal(run.Metrics, &metrics); err != nil {
 		t.Fatalf("decode metrics: %v", err)
 	}
-	if metrics["fix_rounds"] != float64(2) {
-		t.Errorf(`metrics["fix_rounds"] = %v, want 2`, metrics["fix_rounds"])
-	}
-	tokens, ok := metrics["tokens"].(map[string]any)
-	if !ok {
-		t.Fatalf("metrics[tokens] = %v, want an object", metrics["tokens"])
-	}
-	if tokens["input"] != float64(100) {
-		t.Errorf(`the harvester-seeded tokens.input key was destroyed by end's merge: got %v, want 100 -- MergeMetrics must merge recursively, never replace the "tokens" object wholesale`, tokens["input"])
-	}
-	if tokens["output"] != float64(50) {
-		t.Errorf(`metrics.tokens.output = %v, want 50`, tokens["output"])
+	if metrics.FixRounds != 2 || metrics.Tokens["input"] != 100 || metrics.Tokens["output"] != 50 {
+		t.Errorf("metrics = %s, want fix_rounds 2 with tokens input 100 (seeded) and output 50 merged", run.Metrics)
 	}
 }
 
-// TestStageEndClosesHighestOpenAttempt pins findOpenStageRun's tie-break
-// (stages.go: `ORDER BY attempt DESC LIMIT 1`) directly: when two attempts
-// for the same (project, change, command, stage) triple are open at once
-// -- design.md's "A replayed begin mark can open a second attempt" records
-// exactly this path, a `stage begin` that times out client-side after
-// committing, is journalled, and replayed, opening a genuine second
-// attempt -- `stage end` must close the higher-numbered attempt. This test
-// deliberately gives the two begins distinct session tokens: a real replay
-// carries the *same* token as the attempt it replays, and
-// store.insertStageRunAndSupersede would then close the earlier attempt
-// itself, at begin time, before `stage end` is ever called (see
-// stageruns_test.go's TestBeginStageSupersedesAnOpenRunStartedAtTheSameInstant
-// for that path). Distinct tokens keep both attempts open against this
-// test's fakeStore -- which implements no supersede logic at all -- so
-// this test can pin findOpenStageRun's own tie-break in isolation. Closing
-// the wrong one would attribute that end's outcome and metrics to an
-// attempt no live session is actually writing to.
-func TestStageEndClosesHighestOpenAttempt(t *testing.T) {
+// An end closes the run it names: the highest open attempt by default, the
+// run carrying its session token (falling back to the highest when no open run
+// carries it), and the run of its request.
+func TestStageEndClosesTheRunItNames(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
+	t.Run("highest open attempt", func(t *testing.T) {
+		fs, srv := stageServer(t)
+		stagePost(t, srv, "begin", map[string]any{"sessionToken": "mf-attempt-1"}, http.StatusOK)
+		stagePost(t, srv, "begin", map[string]any{"sessionToken": "mf-attempt-2", "startedAt": "2026-08-13T10:01:00Z"}, http.StatusOK)
+		if fs.stageRuns[0].run.Attempt != 1 || fs.stageRuns[1].run.Attempt != 2 {
+			t.Fatalf("attempts = %d, %d; want 1, 2", fs.stageRuns[0].run.Attempt, fs.stageRuns[1].run.Attempt)
+		}
+		stagePost(t, srv, "end", nil, http.StatusOK)
+		if fs.stageRuns[0].run.EndedAt != nil || fs.stageRuns[1].run.EndedAt == nil {
+			t.Errorf("attempt 1 ended %v, attempt 2 ended %v; want only attempt 2 closed", fs.stageRuns[0].run.EndedAt, fs.stageRuns[1].run.EndedAt)
+		}
+	})
 
-	beginReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"harness":    "claude-code",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-	}
+	t.Run("its session token, else the highest", func(t *testing.T) {
+		fs, srv := stageServer(t)
+		for i, token := range []string{"cc-s-a", "cc-s-b"} {
+			stagePost(t, srv, "begin", map[string]any{"sessionToken": token, "startedAt": fmt.Sprintf("2026-08-13T10:0%d:00Z", i)}, http.StatusOK)
+		}
+		runA, runB := &fs.stageRuns[0].run, &fs.stageRuns[1].run
+		stagePost(t, srv, "end", map[string]any{"sessionToken": "cc-s-a"}, http.StatusOK)
+		if runA.EndedAt == nil || runB.EndedAt != nil {
+			t.Fatalf("end under token A: A ended %v, B ended %v; want A closed, B open", runA.EndedAt, runB.EndedAt)
+		}
+		stagePost(t, srv, "end", map[string]any{"sessionToken": "cc-s-unknown", "outcome": "failed"}, http.StatusOK)
+		if runB.EndedAt == nil || *runB.Outcome != "failed" || *runA.Outcome != "completed" {
+			t.Fatalf("unmatched token: A %v, B %v; want B closed failed by the fallback, A still completed", runA.Outcome, runB.Outcome)
+		}
+	})
 
-	// A normal begin -- attempt 1.
-	beginReq["startedAt"] = "2026-08-13T10:00:00Z"
-	beginReq["sessionToken"] = "mf-session-token-highest-attempt-1"
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", beginReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("first begin: status = %d; body: %s", resp.StatusCode, body)
-	}
-
-	// A second begin for the identical triple, simulating a replayed begin
-	// mark -- BeginStage has no idempotency key, so this genuinely opens a
-	// second attempt exactly as design.md describes.
-	beginReq["startedAt"] = "2026-08-13T10:01:00Z"
-	beginReq["sessionToken"] = "mf-session-token-highest-attempt-2"
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", beginReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("second (replayed) begin: status = %d; body: %s", resp.StatusCode, body)
-	}
-
-	if len(fs.stageRuns) != 2 {
-		t.Fatalf("len(stageRuns) = %d, want 2 open attempts", len(fs.stageRuns))
-	}
-	if fs.stageRuns[0].run.Attempt != 1 || fs.stageRuns[1].run.Attempt != 2 {
-		t.Fatalf("attempts = %d, %d; want 1, 2", fs.stageRuns[0].run.Attempt, fs.stageRuns[1].run.Attempt)
-	}
-
-	endReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-		"endedAt":    "2026-08-13T10:05:00Z",
-		"outcome":    "completed",
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", endReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("end: status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
-
-	attempt1 := fs.stageRuns[0].run
-	attempt2 := fs.stageRuns[1].run
-	if attempt1.EndedAt != nil {
-		t.Errorf("attempt 1 (the orphan) was closed by end; findOpenStageRun must resolve to the higher attempt only -- EndedAt = %v", *attempt1.EndedAt)
-	}
-	if attempt2.EndedAt == nil {
-		t.Fatal("attempt 2 (the live one) was not closed by end -- EndedAt is nil")
-	}
-	if attempt2.Outcome == nil || *attempt2.Outcome != "completed" {
-		t.Errorf("attempt 2's Outcome = %v, want completed", attempt2.Outcome)
-	}
+	t.Run("its request", func(t *testing.T) {
+		fs, srv := stageServer(t)
+		for i, n := range []int{137, 138} {
+			stagePost(t, srv, "begin", map[string]any{"command": "/flow-interactive", "sessionToken": "cc-s-main", "request": n,
+				"startedAt": fmt.Sprintf("2026-11-28T12:0%d:00Z", i)}, http.StatusOK)
+		}
+		stagePost(t, srv, "end", map[string]any{"command": "/flow-interactive", "sessionToken": "cc-s-main", "request": 137}, http.StatusOK)
+		if fs.stageRuns[0].run.EndedAt == nil || fs.stageRuns[1].run.EndedAt != nil {
+			t.Errorf("137 ended %v, 138 ended %v; want 137 closed, 138 open", fs.stageRuns[0].run.EndedAt, fs.stageRuns[1].run.EndedAt)
+		}
+	})
 }
 
-// TestStageEndClosesTheRunCarryingItsToken pins that two sessions inside the
-// same (change, command, stage) close their own runs: an end carrying a
-// session token closes the open run begun under that token, never the other
-// session's higher attempt, and a token no open run carries falls back to the
-// highest open attempt.
-func TestStageEndClosesTheRunCarryingItsToken(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	for i, token := range []string{"cc-s-a", "cc-s-b"} {
-		begin := map[string]any{
-			"projectKey": "proj", "changeName": "chg", "harness": "claude-code",
-			"command": "/flow-interactive", "stage": "flow.verify",
-			"startedAt": fmt.Sprintf("2026-08-13T10:0%d:00Z", i), "sessionToken": token,
-		}
-		if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", begin); resp.StatusCode != http.StatusOK {
-			t.Fatalf("begin %s: status = %d; body: %s", token, resp.StatusCode, body)
-		}
-	}
-	end := func(token, outcome string) {
-		t.Helper()
-		req := map[string]any{
-			"projectKey": "proj", "changeName": "chg", "command": "/flow-interactive", "stage": "flow.verify",
-			"endedAt": "2026-08-13T10:05:00Z", "outcome": outcome, "sessionToken": token,
-		}
-		if resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", req); resp.StatusCode != http.StatusOK {
-			t.Fatalf("end %s: status = %d; body: %s", token, resp.StatusCode, body)
-		}
-	}
-	runA, runB := &fs.stageRuns[0].run, &fs.stageRuns[1].run
-
-	end("cc-s-a", "completed")
-	if runA.EndedAt == nil || runB.EndedAt != nil {
-		t.Fatalf("end under token A: A ended %v, B ended %v; want A closed, B open", runA.EndedAt, runB.EndedAt)
-	}
-	end("cc-s-unknown", "failed")
-	if runB.EndedAt == nil || *runB.Outcome != "failed" || *runA.Outcome != "completed" {
-		t.Fatalf("unmatched token: A %v, B %v; want B closed failed by the fallback, A still completed", runA.Outcome, runB.Outcome)
-	}
-}
-
-// TestStageEndWithARequestClosesThatRequestsRun pins that an end carrying a
-// request closes the open run of that request even when another request's
-// run, begun later under the same token, is open in the same stage.
-func TestStageEndWithARequestClosesThatRequestsRun(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	for i, n := range []int{137, 138} {
-		begin := map[string]any{
-			"projectKey": "proj", "changeName": "chg", "harness": "claude-code",
-			"command": "/flow-interactive", "stage": "flow.implement",
-			"startedAt": fmt.Sprintf("2026-11-28T12:0%d:00Z", i), "sessionToken": "cc-s-main", "request": n,
-		}
-		if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", begin); resp.StatusCode != http.StatusOK {
-			t.Fatalf("begin %d: status = %d; body: %s", n, resp.StatusCode, body)
-		}
-	}
-	req := map[string]any{
-		"projectKey": "proj", "changeName": "chg", "command": "/flow-interactive", "stage": "flow.implement",
-		"endedAt": "2026-11-28T12:05:00Z", "outcome": "completed", "sessionToken": "cc-s-main", "request": 137,
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", req); resp.StatusCode != http.StatusOK {
-		t.Fatalf("end: status = %d; body: %s", resp.StatusCode, body)
-	}
-	run137, run138 := &fs.stageRuns[0].run, &fs.stageRuns[1].run
-	if run137.EndedAt == nil || run138.EndedAt != nil {
-		t.Fatalf("end -request 137: 137 ended %v, 138 ended %v; want 137 closed, 138 open", run137.EndedAt, run138.EndedAt)
-	}
-}
-
-// TestStageEndWithNoOpenRunIsNotFound pins that `end` reports a clear
-// not-found rather than silently succeeding, or panicking, when no
-// matching stage run is currently open.
+// An end with no open run, or whose run a concurrent supersede closed between
+// lookup and write (store.ErrStageRunAlreadyClosed), is 404, never success.
 func TestStageEndWithNoOpenRunIsNotFound(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	endReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-		"outcome":    "completed",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", endReq)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404; body: %s", resp.StatusCode, body)
-	}
+	t.Run("nothing open", func(t *testing.T) {
+		_, srv := stageServer(t)
+		stagePost(t, srv, "end", nil, http.StatusNotFound)
+	})
+	t.Run("race with a supersede", func(t *testing.T) {
+		fs, srv := stageServer(t)
+		stagePost(t, srv, "begin", nil, http.StatusOK)
+		fs.endStageErr = store.ErrStageRunAlreadyClosed
+		stagePost(t, srv, "end", nil, http.StatusNotFound)
+	})
 }
 
-// TestStageEndRaceWithASupersedeIsReportedAsNoOpenRun is fix round 4's F9,
-// pinned at ApplyEndStageMark's own translation: an end mark whose target
-// run was closed by a concurrent supersede in the gap between
-// findOpenStageRun's lookup and this call's own EndStage write must be
-// reported as the definitive refusal ErrNoOpenStageRun (404), never as
-// success -- design.md's end-mark-cannot-resurrect. This fakeStore has no
-// real transaction to race, so the gap is simulated directly: EndStage is
-// made to answer exactly as store.EndStage itself now does when it finds
-// the row already closed, store.ErrStageRunAlreadyClosed, and what this
-// test actually pins is ApplyEndStageMark's translation of that into
-// ErrNoOpenStageRun rather than a raw, unmapped failure.
-func TestStageEndRaceWithASupersedeIsReportedAsNoOpenRun(t *testing.T) {
+// tokens_available:false is stamped only for harnesses whose transcripts are
+// not harvested (and as the literal JSON false with no "tokens" key, never a
+// zero); a claude-code run ended without a harness on the wire gets no stamp.
+func TestTokensAvailableFollowsTheBeginsHarness(t *testing.T) {
 	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	beginReq := map[string]any{
-		"projectKey":   "proj",
-		"changeName":   "chg",
-		"harness":      "claude-code",
-		"command":      "/flow",
-		"stage":        "flow.implement",
-		"startedAt":    "2026-08-13T10:00:00Z",
-		"sessionToken": "mf-session-token-race-with-supersede",
+	if raw := beginThenEnd(t, "no-transcript-harness"); !bytes.Contains(raw, []byte(`"tokens_available":false`)) || bytes.Contains(raw, []byte(`"tokens"`)) {
+		t.Errorf("non-claude metrics = %s, want the literal tokens_available:false and no tokens key", raw)
 	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", beginReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("begin: status = %d; body: %s", resp.StatusCode, body)
-	}
-
-	// A concurrent supersede lands between findOpenStageRun's lookup and
-	// this end mark's own EndStage write.
-	fs.endStageErr = store.ErrStageRunAlreadyClosed
-
-	endReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-		"endedAt":    "2026-08-13T10:05:00Z",
-		"outcome":    "completed",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", endReq)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 (ErrNoOpenStageRun, not success or a raw store error); body: %s", resp.StatusCode, body)
+	if raw := beginThenEnd(t, "claude-code"); bytes.Contains(raw, []byte("tokens_available")) {
+		t.Errorf("claude-code metrics = %s, want no tokens_available stamp", raw)
 	}
 }
 
-// --- stage end: token unavailability, derived from the recorded harness ---
-
-// beginThenEnd runs a full begin/end round trip against srv: a begin mark
-// carrying harness, followed by an end mark carrying no harness at all --
-// the wire shape design.md's own canonical example
-// (`flow stage end --change ... --outcome completed`) uses, and the only
-// shape `stage end` has sent since task 10's post-commit review (finding
-// F1; cmd/flow/stage.go no longer has a -harness flag on `stage end`).
-func beginThenEnd(t *testing.T, srv *httptest.Server, harness string) {
-	t.Helper()
-
-	beginReq := map[string]any{
-		"projectKey":   "proj",
-		"changeName":   "chg",
-		"harness":      harness,
-		"sessionToken": "mf-session-token-" + harness,
-		"command":      "/flow",
-		"stage":        "flow.implement",
-		"startedAt":    "2026-08-13T10:00:00Z",
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", beginReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("begin: status = %d; body: %s", resp.StatusCode, body)
-	}
-
-	endReq := map[string]any{
-		"projectKey": "proj",
-		"changeName": "chg",
-		"command":    "/flow",
-		"stage":      "flow.implement",
-		"endedAt":    "2026-08-13T10:05:00Z",
-		"outcome":    "completed",
-	}
-	if resp, body := postJSON(t, srv.URL+"/api/v1/stages/end", endReq); resp.StatusCode != http.StatusOK {
-		t.Fatalf("end: status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
-}
-
-// TestNonClaudeHarnessMarksTokensUnavailable pins that a stage run begun
-// under any harness but "claude-code" has its metrics.tokens_available
-// set to the JSON boolean false once it ends -- design.md's "An
-// unavailable metric is recorded as unavailable": a harness with no
-// machine-readable transcript can never have its token metrics harvested,
-// so `stage end` says so explicitly rather than leaving the field
-// silently absent and indistinguishable from "not harvested yet".
-//
-// The end mark here carries no harness of its own (see beginThenEnd's own
-// doc comment) -- the flag is derived entirely from what `stage begin`
-// already recorded, which is the fix for finding F1.
-func TestNonClaudeHarnessMarksTokensUnavailable(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	beginThenEnd(t, srv, "no-transcript-harness")
-
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
-	}
-	var metrics map[string]any
-	if err := json.Unmarshal(fs.stageRuns[0].run.Metrics, &metrics); err != nil {
-		t.Fatalf("decode metrics: %v", err)
-	}
-	available, present := metrics["tokens_available"]
-	if !present {
-		t.Fatalf("metrics did not carry tokens_available for a non-claude-code harness: %s", fs.stageRuns[0].run.Metrics)
-	}
-	if b, ok := available.(bool); !ok || b != false {
-		t.Errorf("metrics.tokens_available = %#v (%T), want the JSON boolean false", available, available)
-	}
-}
-
-// TestClaudeCodeHarnessEndedWithoutHarnessIsNotMarkedUnavailable is
-// finding F1's own regression test: a genuine claude-code stage run ended
-// exactly the way design.md's canonical example ends one -- no -harness
-// flag, no harness field on the wire at all -- must not be marked
-// tokens_available: false. The flag must come from what `stage begin`
-// recorded (harness: "claude-code"), never from anything the end mark
-// itself does or does not carry.
-//
-// Mutation check: reverting ApplyEndStageMark to resolve tokens_available
-// from a freshly-resolved value instead of openRun.Harness makes this
-// test fail while TestNonClaudeHarnessMarksTokensUnavailable stays green
-// -- confirmed locally -- which is exactly the false-negative finding F1
-// reported: a measured run marked unavailable.
-func TestClaudeCodeHarnessEndedWithoutHarnessIsNotMarkedUnavailable(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	beginThenEnd(t, srv, "claude-code")
-
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
-	}
-	var metrics map[string]any
-	if len(fs.stageRuns[0].run.Metrics) > 0 {
-		if err := json.Unmarshal(fs.stageRuns[0].run.Metrics, &metrics); err != nil {
-			t.Fatalf("decode metrics: %v", err)
-		}
-	}
-	if _, present := metrics["tokens_available"]; present {
-		t.Errorf("metrics carried tokens_available for a claude-code harness ended without one: %v", metrics["tokens_available"])
-	}
-}
-
-// TestUnavailableIsNeverWrittenAsZero pins the shape design.md's
-// absence-is-not-a-value rule requires: a non-claude-code harness's ended
-// stage run carries tokens_available: false and nothing else that could
-// be misread as a measured value -- in particular, no "tokens" key at all
-// (which would invite a reader to see {"tokens":{"input":0}} rather than
-// "not measured"), and tokens_available itself is the JSON boolean false,
-// never the number 0 (which a looser round-trip could otherwise hide).
-func TestUnavailableIsNeverWrittenAsZero(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	beginThenEnd(t, srv, "no-transcript-harness")
-
-	if len(fs.stageRuns) != 1 {
-		t.Fatalf("len(stageRuns) = %d, want 1", len(fs.stageRuns))
-	}
-	raw := fs.stageRuns[0].run.Metrics
-
-	// The exact bytes matter here, not just the decoded shape: this
-	// asserts the stored encoding is the literal token `false`, not `0`
-	// or `"false"`, which a looser round-trip through map[string]any
-	// could otherwise hide.
-	if !bytes.Contains(raw, []byte(`"tokens_available":false`)) {
-		t.Fatalf("stored metrics do not carry the literal `\"tokens_available\":false`: %s", raw)
-	}
-
-	var metrics map[string]any
-	if err := json.Unmarshal(raw, &metrics); err != nil {
-		t.Fatalf("decode metrics: %v", err)
-	}
-	if _, present := metrics["tokens"]; present {
-		t.Errorf("metrics carried a \"tokens\" key for an unavailable harness: %v", metrics["tokens"])
-	}
-}
-
-// TestApplyEndStageMarkSurvivesLiteralNullMetrics is the regression test
-// for a startup panic reconciling an on-disk journal entry whose recorded
-// metrics were the literal JSON `null`: json.Unmarshal into a map
-// pointer sets the map itself to nil for that input, so the unguarded
-// `patch["tokens_available"] = ...` assignment that followed panicked
-// with "assignment to entry in nil map" the moment flowd's journal
-// replay (internal/reconcile) reached such an entry -- reproduced here
-// against ApplyEndStageMark directly, the same call reconcile makes, for
-// every metrics shape that must not panic.
+// Replaying a journalled end whose metrics are nil, JSON null or {} must not
+// panic on the stamp's map write.
 func TestApplyEndStageMarkSurvivesLiteralNullMetrics(t *testing.T) {
 	t.Parallel()
 	for _, metrics := range [][]byte{nil, []byte("null"), []byte("{}")} {
 		fs := newFakeStore()
 		fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
 		ctx := context.Background()
-
-		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-		if _, err := api.ApplyBeginStageMark(ctx, fs, logger, api.BeginStageMark{
-			ProjectKey:   "proj",
-			ChangeName:   "chg",
-			Harness:      "no-transcript-harness",
-			SessionToken: "mf-session-token-null-metrics",
-			Command:      "/flow",
-			Stage:        "flow.implement",
-			StartedAt:    time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC),
+		if _, err := api.ApplyBeginStageMark(ctx, fs, slog.New(slog.NewTextHandler(io.Discard, nil)), api.BeginStageMark{
+			ProjectKey: "proj", ChangeName: "chg", Harness: "no-transcript-harness", SessionToken: "mf-session-token-null-metrics",
+			Command: "/flow", Stage: "flow.implement", StartedAt: time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC),
 		}); err != nil {
 			t.Fatalf("ApplyBeginStageMark: %v", err)
 		}
-
 		if _, err := api.ApplyEndStageMark(ctx, fs, api.EndStageMark{
-			ProjectKey: "proj",
-			ChangeName: "chg",
-			Command:    "/flow",
-			Stage:      "flow.implement",
-			EndedAt:    time.Date(2026, 8, 13, 10, 5, 0, 0, time.UTC),
-			Outcome:    "completed",
-			Metrics:    json.RawMessage(metrics),
+			ProjectKey: "proj", ChangeName: "chg", Command: "/flow", Stage: "flow.implement",
+			EndedAt: time.Date(2026, 8, 13, 10, 5, 0, 0, time.UTC), Outcome: "completed", Metrics: json.RawMessage(metrics),
 		}); err != nil {
 			t.Fatalf("ApplyEndStageMark(metrics=%s): %v", metrics, err)
 		}
-
-		if len(fs.stageRuns) != 1 {
-			t.Fatalf("metrics=%s: len(stageRuns) = %d, want 1", metrics, len(fs.stageRuns))
-		}
-		if !bytes.Contains(fs.stageRuns[0].run.Metrics, []byte(`"tokens_available":false`)) {
-			t.Errorf("metrics=%s: stored metrics = %s, want it to carry \"tokens_available\":false", metrics, fs.stageRuns[0].run.Metrics)
+		if len(fs.stageRuns) != 1 || !bytes.Contains(fs.stageRuns[0].run.Metrics, []byte(`"tokens_available":false`)) {
+			t.Errorf("metrics=%s: stored runs %+v, want one carrying tokens_available:false", metrics, fs.stageRuns)
 		}
 	}
 }
 
-// TestApplyEndStageMarkTokensAvailableFollowsHarvestedHarnesses pins the
-// kan-479 set semantics: tokens_available: false is stamped only for
-// harnesses whose transcripts internal/harvest does NOT read: claude-code
-// is harvested, while a harness with no transcript at all
-// (no-transcript-harness) keeps the honest stamp.
-func TestApplyEndStageMarkTokensAvailableFollowsHarvestedHarnesses(t *testing.T) {
+// A begin that closed still-open runs of its session reports them: the apply
+// result carries them, the daemon logs a WARN naming them (a nil logger, the
+// replay path's shape, must not panic) and the wire answer lists them.
+func TestBeginStageReportsSupersededRuns(t *testing.T) {
 	t.Parallel()
-	t.Run("claude-code gets no stamp", func(t *testing.T) {
-		fs := newFakeStore()
-		fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-		srv := newStageTestServer(t, fs)
-		defer srv.Close()
-
-		beginThenEnd(t, srv, "claude-code")
-
-		var metrics map[string]any
-		if len(fs.stageRuns[0].run.Metrics) > 0 {
-			if err := json.Unmarshal(fs.stageRuns[0].run.Metrics, &metrics); err != nil {
-				t.Fatalf("decode metrics: %v", err)
-			}
-		}
-		if _, present := metrics["tokens_available"]; present {
-			t.Errorf("metrics carried tokens_available for a claude-code run: %v", metrics["tokens_available"])
-		}
-	})
-
-	t.Run("no-transcript harness still gets the stamp", func(t *testing.T) {
-		fs := newFakeStore()
-		fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-		srv := newStageTestServer(t, fs)
-		defer srv.Close()
-
-		beginThenEnd(t, srv, "no-transcript-harness")
-
-		var metrics map[string]any
-		if err := json.Unmarshal(fs.stageRuns[0].run.Metrics, &metrics); err != nil {
-			t.Fatalf("decode metrics: %v", err)
-		}
-		available, present := metrics["tokens_available"]
-		if !present {
-			t.Fatalf("metrics carried no tokens_available for a no-transcript-harness run: %s", fs.stageRuns[0].run.Metrics)
-		}
-		if b, isBool := available.(bool); !isBool || b != false {
-			t.Errorf("metrics.tokens_available = %#v, want the JSON boolean false", available)
-		}
-	})
-}
-
-func TestStageBeginRejectsJiraKeyOutsidePlanSession(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-	req := map[string]any{
-		"projectKey": "proj", "jiraKey": "KAN-900", "harness": "claude-code",
-		"sessionToken": "mf-x", "command": "/flow", "stage": "flow.plan", "startedAt": "2026-09-01T10:00:00Z",
-	}
-	resp, _ := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", resp.StatusCode)
-	}
-}
-
-func TestStageEndRejectsJiraKeyOutsidePlanSession(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-	req := map[string]any{
-		"projectKey": "proj", "jiraKey": "KAN-900", "command": "/flow", "stage": "flow.plan",
-		"endedAt": "2026-09-01T10:30:00Z", "outcome": "completed",
-	}
-	resp, _ := postJSON(t, srv.URL+"/api/v1/stages/end", req)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", resp.StatusCode)
-	}
-}
-
-// TestApplyBeginStageMarkCarriesSupersededRuns pins KAN-618's daemon-side
-// warning: when the store reports that a begin closed still-open runs of
-// the same session, the apply result carries them and the daemon logs a
-// warning naming what was closed -- the marking slip surfaced at write
-// time, not left for a deferred pass to explain. A nil logger (the
-// reconcile replay path's legitimate shape) must not panic.
-func TestApplyBeginStageMarkCarriesSupersededRuns(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	fs.beginStageSuperseded = []store.SupersededRun{
-		{ID: 41, Command: "/flow", Stage: "flow.review", Attempt: 1},
-	}
+	superseded := store.SupersededRun{ID: 41, Command: "/flow", Stage: "flow.review", Attempt: 1}
+	fs, srv := stageServer(t)
+	fs.beginStageSuperseded = []store.SupersededRun{superseded}
 
 	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-
-	result, err := api.ApplyBeginStageMark(context.Background(), fs, logger, api.BeginStageMark{
-		ProjectKey:   "proj",
-		ChangeName:   "chg",
-		Harness:      "claude-code",
-		SessionToken: "ff-session-token-superseded",
-		Command:      "/flow",
-		Stage:        "flow.verify",
-		StartedAt:    time.Date(2026, 9, 18, 11, 0, 0, 0, time.UTC),
-	})
+	mark := api.BeginStageMark{
+		ProjectKey: "proj", ChangeName: "chg", Harness: "claude-code", SessionToken: "ff-session-token-superseded",
+		Command: "/flow", Stage: "flow.verify", StartedAt: time.Date(2026, 9, 18, 11, 0, 0, 0, time.UTC),
+	}
+	result, err := api.ApplyBeginStageMark(context.Background(), fs, slog.New(slog.NewTextHandler(&logBuf, nil)), mark)
 	if err != nil {
 		t.Fatalf("ApplyBeginStageMark: %v", err)
 	}
-	want := store.SupersededRun{ID: 41, Command: "/flow", Stage: "flow.review", Attempt: 1}
-	if len(result.Superseded) != 1 || result.Superseded[0] != want {
-		t.Errorf("result.Superseded = %+v, want [%+v]", result.Superseded, want)
+	if len(result.Superseded) != 1 || result.Superseded[0] != superseded {
+		t.Errorf("result.Superseded = %+v, want [%+v]", result.Superseded, superseded)
 	}
 	if logLine := logBuf.String(); !strings.Contains(logLine, "flow.review") || !strings.Contains(logLine, "level=WARN") {
 		t.Errorf("daemon log = %q, want a WARN line naming flow.review", logLine)
 	}
-
-	if _, err := api.ApplyBeginStageMark(context.Background(), fs, nil, api.BeginStageMark{
-		ProjectKey: "proj", ChangeName: "chg", Harness: "claude-code",
-		SessionToken: "ff-session-token-superseded-2", Command: "/flow", Stage: "flow.plan",
-		StartedAt: time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC),
-	}); err != nil {
+	mark.SessionToken = "ff-session-token-superseded-2"
+	if _, err := api.ApplyBeginStageMark(context.Background(), fs, nil, mark); err != nil {
 		t.Fatalf("ApplyBeginStageMark (nil logger): %v", err)
 	}
-}
 
-// TestStageBeginResponseCarriesSupersededRuns pins the wire side: a begin
-// whose store answer names superseded runs returns them under
-// "superseded" in the response body, so the CLI can print the warning.
-func TestStageBeginResponseCarriesSupersededRuns(t *testing.T) {
-	t.Parallel()
-	fs := newFakeStore()
-	fs.changes[changeKey("proj", "chg")] = store.Change{ProjectKey: "proj", Name: "chg", State: store.StateStarted}
-	fs.beginStageSuperseded = []store.SupersededRun{
-		{ID: 41, Command: "/flow", Stage: "flow.review", Attempt: 1},
-	}
-	srv := newStageTestServer(t, fs)
-	defer srv.Close()
-
-	req := map[string]any{
-		"projectKey": "proj", "changeName": "chg", "harness": "claude-code",
-		"sessionToken": "ff-session-token-wire", "command": "/flow",
-		"stage": "flow.verify", "startedAt": "2026-08-13T10:00:00Z",
-	}
-	resp, body := postJSON(t, srv.URL+"/api/v1/stages/begin", req)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200; body: %s", resp.StatusCode, body)
-	}
 	var wire struct {
-		StageRunID int64 `json:"stageRunId"`
-		Attempt    int   `json:"attempt"`
-		Superseded []struct {
-			ID      int64  `json:"id"`
-			Command string `json:"command"`
-			Stage   string `json:"stage"`
-			Attempt int    `json:"attempt"`
-		} `json:"superseded"`
+		Superseded []store.SupersededRun `json:"superseded"`
 	}
-	if err := json.Unmarshal(body, &wire); err != nil {
-		t.Fatalf("unmarshal response %s: %v", body, err)
-	}
-	if len(wire.Superseded) != 1 {
-		t.Fatalf("superseded = %+v (%s), want one entry", wire.Superseded, body)
-	}
-	got := wire.Superseded[0]
-	if got.ID != 41 || got.Command != "/flow" || got.Stage != "flow.review" || got.Attempt != 1 {
-		t.Errorf("superseded entry = %+v, want id 41 /flow flow.review attempt 1", got)
+	body := stagePost(t, srv, "begin", map[string]any{"sessionToken": "ff-session-token-wire", "stage": "flow.verify"}, http.StatusOK)
+	if err := json.Unmarshal(body, &wire); err != nil || len(wire.Superseded) != 1 || wire.Superseded[0] != superseded {
+		t.Errorf("response %s (%v), want the superseded run listed", body, err)
 	}
 }
 
@@ -1236,11 +638,8 @@ func TestApplyBeginStageMarkRefusesRequestOffInteractive(t *testing.T) {
 	}
 }
 
-// TestApplyBeginStageMarkRefusesRequestOnUnknownChange: a -request begin
-// naming a change the store does not know -- a request branch
-// "<name>-r<n>" in place of the session's change -- is refused, naming the
-// right form, and never bootstraps a synthetic change; the same begin with
-// no request (session start's mark) still bootstraps one.
+// A -request begin naming a change the store does not know is refused, naming
+// the session's change name, and never bootstraps one; without a request it does.
 func TestApplyBeginStageMarkRefusesRequestOnUnknownChange(t *testing.T) {
 	t.Parallel()
 	request := 130
@@ -1293,5 +692,45 @@ func TestFinishedWriteFailureLeavesCleanupOpen(t *testing.T) {
 	}
 	if got := fs.changes[changeKey("proj", "chg")].State; got != store.StateFinished {
 		t.Errorf("state = %q, want FINISHED", got)
+	}
+}
+
+// stageCompletedAnswer GETs the stage-completed route and decodes it.
+func stageCompletedAnswer(t *testing.T, base, project, change, stage string) bool {
+	t.Helper()
+	status, _, body := doRequest(t, http.MethodGet,
+		base+"/api/v1/stages/"+project+"/"+change+"/"+stage+"/completed", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET completed status %d, body %s", status, body)
+	}
+	var out struct{ Completed bool }
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	return out.Completed
+}
+
+// TestStageCompletedRoute pins the route's answers: false when the store
+// reports no completed run of the stage, true when it does, scoped to the
+// stage named in the path, and a store failure is a 5xx, never a false.
+func TestStageCompletedRoute(t *testing.T) {
+	t.Parallel()
+	fs := newFakeStore()
+	fs.stageCompletedKeys = map[string]bool{"flow.self-review": true}
+	ts := newTestServer(t, fs)
+
+	if !stageCompletedAnswer(t, ts.URL, "proj", "kan-1073", "flow.self-review") {
+		t.Error("completed = false for a stage the store reports completed")
+	}
+	if stageCompletedAnswer(t, ts.URL, "proj", "kan-1073", "flow.verify") {
+		t.Error("completed = true for a stage the store does not report completed")
+	}
+
+	failing := newFakeStore()
+	failing.stageCompletedErr = errors.New("store exploded")
+	status, _, body := doRequest(t, http.MethodGet,
+		newTestServer(t, failing).URL+"/api/v1/stages/proj/kan-1073/flow.self-review/completed", nil)
+	if status < 500 {
+		t.Errorf("store failure status %d, body %s; want 5xx", status, body)
 	}
 }

@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
@@ -27,16 +28,15 @@ func TestRunSelfReviewBundlePrintsBundle(t *testing.T) {
 	env := newTestEnv(t)
 
 	var gotPath, gotQuery string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("# Self-review context bundle for demo\n\nfound: 1 of 6 sources\n"))
 	}))
-	defer srv.Close()
 
 	var stdout, stderr strings.Builder
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"self-review", "bundle", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
@@ -66,33 +66,33 @@ func TestRunSelfReviewBundlePrintsBundle(t *testing.T) {
 // TestRunSelfReviewBundleWaitsPastTheStoreDeadline pins the bundle's own
 // default deadline: the daemon assembles it from the worktree and it has no
 // fallback, so a bare call waits past the store-write deadline
-// (kan-1072 self-review, F3). The store deadline is shortened
-// (shortDefaultTimeout), so the test is sequential.
+// (kan-1072 self-review, F3). The daemon's delay runs on synctest's fake
+// clock, so the test waits for nothing.
 func TestRunSelfReviewBundleWaitsPastTheStoreDeadline(t *testing.T) {
-	shortDefaultTimeout(t)
-	slowFor := defaultTimeout + 500*time.Millisecond
+	t.Parallel()
 	repo := linkedWorktree(t, gitRepo(t), "demo")
 	env := newTestEnv(t)
+	synctest.Test(t, func(t *testing.T) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/bundle") {
+				<-time.After(defaultTimeout + 500*time.Millisecond) // synctest fake clock
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("# Self-review context bundle for demo\n"))
+		}))
+		defer srv.Close()
 
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/bundle") {
-			time.Sleep(slowFor)
+		var stdout, stderr strings.Builder
+		code := run(context.Background(), routedDeps(),
+			[]string{"self-review", "bundle", "-addr", srv.URL, "-C", repo, "-change", "demo"},
+			env.get, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("# Self-review context bundle for demo\n"))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr strings.Builder
-	code := run(context.Background(),
-		[]string{"self-review", "bundle", "-addr", srv.URL, "-C", repo, "-change", "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "# Self-review context bundle for demo") {
-		t.Errorf("stdout = %q", stdout.String())
-	}
+		if !strings.Contains(stdout.String(), "# Self-review context bundle for demo") {
+			t.Errorf("stdout = %q", stdout.String())
+		}
+	})
 }
 
 // TestRunSelfReviewBundleRequiresChange pins the caller mistake: no
@@ -103,7 +103,7 @@ func TestRunSelfReviewBundleRequiresChange(t *testing.T) {
 	env := newTestEnv(t)
 
 	var stdout, stderr strings.Builder
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"self-review", "bundle", "-addr", "http://127.0.0.1:1", "-C", repo},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
@@ -126,13 +126,12 @@ func TestRunSelfReviewBundleUnreachableStoreExitsNonZero(t *testing.T) {
 	repo := linkedWorktree(t, gitRepo(t), "demo")
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	defer srv.Close()
 
 	var stdout, stderr strings.Builder
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"self-review", "bundle", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code == 0 {
@@ -157,7 +156,7 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 
 	var gotPath string
 	var got records.SelfReviewFinding
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		got = records.SelfReviewFinding{}
 		_ = json.NewDecoder(r.Body).Decode(&got)
@@ -169,12 +168,11 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	defer srv.Close()
 
 	finding := func(addr string, extra ...string) (int, string, string) {
 		var stdout, stderr strings.Builder
 		args := append([]string{"self-review", "finding", "-addr", addr, "-timeout", "500ms", "-C", repo}, extra...)
-		code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String(), stderr.String()
 	}
 	full := []string{"-change", "demo", "-kind", "cut", "-title", "verify re-ran the UI suite", "-severity", "important",
@@ -242,18 +240,17 @@ func TestSelfReviewFindingsCLI(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/demo/findings") {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[{"id":1,"change":"demo","angle":"myflow-fix","note":"n","disposition":"declined","recordedAt":"2026-10-04T00:00:00Z"}]`))
 	}))
-	defer srv.Close()
 
 	read := func(addr string) (int, string) {
 		var stdout, stderr strings.Builder
-		code := run(context.Background(),
+		code := run(context.Background(), routedDeps(),
 			[]string{"self-review", "findings", "-addr", addr, "-timeout", "500ms", "-C", repo, "-change", "demo"},
 			env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String()
@@ -280,15 +277,14 @@ func TestSelfReviewDeclinedCLI(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	var gotPath, gotChange, gotFiles string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotChange, gotFiles = r.URL.Path, r.URL.Query().Get("change"), r.URL.Query().Get("files")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[{"id":4,"change":"old","angle":"flow-cut","note":"n","disposition":"suggested","reviewStatus":"declined","recordedAt":"2026-10-04T00:00:00Z"}]`))
 	}))
-	defer srv.Close()
 	declined := func(args ...string) (int, string, string) {
 		var stdout, stderr strings.Builder
-		code := run(context.Background(), append([]string{"self-review", "declined", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), append([]string{"self-review", "declined", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String(), stderr.String()
 	}
 	code, stdout, stderr := declined("-change", "demo", "-files", "a.go, b.md")
@@ -312,7 +308,7 @@ func TestSelfReviewFindingGetCLI(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/7"):
@@ -322,11 +318,10 @@ func TestSelfReviewFindingGetCLI(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"no such self-review finding"}`))
 		}
 	}))
-	defer srv.Close()
 
 	get := func(args ...string) (int, string) {
 		var stdout, stderr strings.Builder
-		code := run(context.Background(), append([]string{"self-review", "finding-get"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), append([]string{"self-review", "finding-get"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String()
 	}
 
@@ -363,7 +358,7 @@ func TestSelfReviewFindingImplementCLI(t *testing.T) {
 	const sha = "1444d5f772a17d12c479ff47f2d6523514e345d8"
 
 	var bodies []string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/findings/7/review") {
 			b, _ := io.ReadAll(r.Body)
@@ -374,11 +369,10 @@ func TestSelfReviewFindingImplementCLI(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"no such suggested self-review finding"}`))
 	}))
-	defer srv.Close()
 
 	impl := func(args ...string) (int, string) {
 		var stdout, stderr strings.Builder
-		code := run(context.Background(), append([]string{"self-review", "finding-implement", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), append([]string{"self-review", "finding-implement", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stderr.String()
 	}
 	for i := 0; i < 2; i++ {
@@ -397,5 +391,97 @@ func TestSelfReviewFindingImplementCLI(t *testing.T) {
 		if code, _ := impl(args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
+	}
+}
+
+// linkedWorktree adds a worktree of repo on spectre/<name> and returns its
+// path: a /flow change's canonical worktree.
+func linkedWorktree(t *testing.T, repo, name string) string {
+	t.Helper()
+	return repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "spectre/"+name)
+}
+
+// TestSelfReviewBundleWritesTheContextFile drives the bundle end to end
+// from inside the change's worktree: the CLI asks the daemon to assemble
+// it (the assembly itself is internal/api's), prints the bundle and writes the same bytes to
+// .superpowers/sdd/<change>/self-review-context.md.
+func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	env := newTestEnv(t)
+	wt := linkedWorktree(t, repo, "demo")
+
+	var paths []string
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte("# Self-review context bundle for demo (assembled)\n"))
+	}))
+
+	var stdout, stderr strings.Builder
+	if code := run(context.Background(), routedDeps(), []string{"self-review", "bundle", "-addr", srv.URL, "-C", wt, "-change", "demo"},
+		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
+	}
+	if stdout.String() != "# Self-review context bundle for demo (assembled)\n" {
+		t.Errorf("stdout = %q, want the assembled bundle", stdout.String())
+	}
+	if len(paths) != 1 || strings.HasSuffix(paths[0], "/files/self-review-context.md") {
+		t.Errorf("requests = %v, want the assembly route only", paths)
+	}
+	written, err := os.ReadFile(filepath.Join(wt, ".flow/sdd/demo/self-review-context.md"))
+	if err != nil {
+		t.Fatalf("context file not written: %v", err)
+	}
+	if string(written) != stdout.String() {
+		t.Errorf("context file differs from the printed bundle:\n%s", written)
+	}
+}
+
+// TestSelfReviewBundleWithoutWorktreeReadsTheSavedBundle pins the deferred
+// path: run from the main checkout, the CLI asks for the saved bundle --
+// never the assembly route -- and prints it; flowd holding none is exit 1.
+func TestSelfReviewBundleWithoutWorktreeReadsTheSavedBundle(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	env := newTestEnv(t)
+	saved := true
+	var paths []string
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if !saved {
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("# Self-review context bundle for demo (saved)\n"))
+	}))
+
+	var stdout, stderr strings.Builder
+	if code := run(context.Background(), routedDeps(), []string{"self-review", "bundle", "-addr", srv.URL, "-C", repo, "-change", "demo"},
+		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
+	}
+	if stdout.String() != "# Self-review context bundle for demo (saved)\n" {
+		t.Errorf("stdout = %q", stdout.String())
+	}
+	if len(paths) != 1 || !strings.HasSuffix(paths[0], "/demo/files/self-review-context.md") {
+		t.Errorf("requests = %v, want only the saved bundle's file", paths)
+	}
+
+	other := linkedWorktree(t, repo, "other")
+	stdout.Reset()
+	paths = nil
+	if code := run(context.Background(), routedDeps(), []string{"self-review", "bundle", "-addr", srv.URL, "-C", other, "-change", "demo"},
+		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || len(paths) != 1 || !strings.HasSuffix(paths[0], "/demo/files/self-review-context.md") {
+		t.Errorf("another change's worktree: exit = %d requests = %v, want the saved bundle only", code, paths)
+	}
+	if _, err := os.Stat(filepath.Join(other, ".superpowers/sdd/demo/self-review-context.md")); err == nil {
+		t.Errorf("another change's worktree gained a context file")
+	}
+
+	saved = false
+	stdout.Reset()
+	if code := run(context.Background(), routedDeps(), []string{"self-review", "bundle", "-addr", srv.URL, "-C", repo, "-change", "demo"},
+		env.get, strings.NewReader(""), &stdout, &stderr); code != 1 || stdout.Len() != 0 {
+		t.Errorf("no saved bundle: exit = %d stdout = %q, want 1 and nothing", code, stdout.String())
 	}
 }

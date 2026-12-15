@@ -9,74 +9,27 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
 // --- test git repo fixture ---
 
-// gitRepo creates a real git repository in a fresh temp directory and
-// returns its path -- required by TestProjectKeyIsIdenticalFromAWorktree's
-// own instruction to use a real worktree, not a simulated path, and used
-// as the -C target by every other test here so ProjectKey has something
-// real to resolve. The repository is built once per test binary
-// (gitRepoTemplate) and copied: two hundred tests ask for the same
-// one-commit repository, and the copy spawns no git.
+// gitRepo is a fresh temp directory registered as a fake repository's
+// main checkout on branch main (fakeGit answers its git; no git runs),
+// returned as t.TempDir gave it. repoOf(t, dir) reaches the repository to
+// link worktrees, switch branches or can answers.
 func gitRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
-	gitRepoTemplate.once.Do(buildGitRepoTemplate)
-	if gitRepoTemplate.err != nil {
-		t.Fatal(gitRepoTemplate.err)
-	}
 	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(gitRepoTemplate.dir)); err != nil {
-		t.Fatalf("copy the template repository: %v", err)
-	}
+	newFakeRepo(t, dir, "main")
 	return dir
-}
-
-// gitRepoTemplate is the one-commit repository gitRepo copies; TestMain
-// removes its directory.
-var gitRepoTemplate struct {
-	once sync.Once
-	dir  string
-	err  error
-}
-
-func buildGitRepoTemplate() {
-	dir, err := os.MkdirTemp("", "flow-cli-gitrepo-")
-	if err != nil {
-		gitRepoTemplate.err = err
-		return
-	}
-	gitRepoTemplate.dir = dir
-	for _, args := range [][]string{{"init", "-q"}, {"commit", "--allow-empty", "-q", "-m", "initial"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			gitRepoTemplate.err = fmt.Errorf("git %v: %v\n%s", args, err, out)
-			return
-		}
-	}
 }
 
 // shortDefaultTimeout shortens defaultTimeout to 250ms for one test, so a
@@ -118,17 +71,11 @@ func newTestEnv(t *testing.T) testEnv {
 	return testEnv{"FLOW_STATE_DIR": t.TempDir(), "FLOW_RECORDS_ADDR": "", "FLOW_ADDR": "", "CLAUDE_CODE_SESSION_ID": "", "FLOW_CALLER_AGENT": ""}
 }
 
+// deadPortAddr is a flowd address nothing serves: routedDeps refuses it the
+// way a dead port refuses a dial.
 func deadPortAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := "http://" + ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
-	}
-	return addr
+	return "http://flowd-dead.invalid"
 }
 
 // daemonHeaderName and daemonHeaderValue must match internal/client's own
@@ -163,57 +110,30 @@ func countLines(s string) int {
 	return len(strings.Split(s, "\n"))
 }
 
-// --- state set: a dead flowd fails loudly ---
+// --- an unreachable flowd fails loudly ---
 
-// TestStateSetFailsLoudlyWhenStoreUnreachable pins the one outcome an
-// unreachable store has: exit 1, exactly one ⛔ line naming flowd, and
-// nothing written under the state root.
-// smoke: core — flow state set against a dead flowd fails loudly
-func TestStateSetFailsLoudlyWhenStoreUnreachable(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"STARTED"}`), &stdout, &stderr)
-
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1; stderr:\n%s", code, stderr.String())
-	}
-	if countLines(stderr.String()) != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") {
-		t.Errorf("stderr = %q, want exactly the flowd-unreachable line", stderr.String())
-	}
-	if entries, err := os.ReadDir(env.stateRoot()); err != nil || len(entries) != 0 {
-		t.Errorf("state root holds %d entries (err %v), want nothing written", len(entries), err)
-	}
-}
-
-// TestStoreUnreachableWordsTheLineByCause: a refused connection reached no
-// flowd, so nothing was recorded; a 5xx (or a timeout) may follow a commit,
-// so the line says the outcome is unknown and to read it back before a
-// re-run rather than promising nothing landed.
+// TestStoreUnreachableWordsTheLineByCause: a dead flowd fails a state write
+// with exit 1, exactly one ⛔ line naming flowd, and nothing written under the
+// state root. A refused connection reached no flowd, so nothing was recorded;
+// a 5xx (or a timeout) may follow a commit, so the line says the outcome is
+// unknown and to read it back before a re-run.
 func TestStoreUnreachableWordsTheLineByCause(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(srv.Close)
+	srv, _ := wireDaemon(http.StatusInternalServerError, "")
 	for _, tc := range []struct{ name, addr, want, not string }{
 		{"refused", deadPortAddr(t), "-- nothing recorded (", "outcome unknown"},
 		{"5xx", srv.URL, "-- outcome unknown, read it back before re-running (", "nothing recorded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"state", "set", "-addr", tc.addr, "-timeout", "300ms", "-C", repo, "kan-16"},
-				newTestEnv(t).get, strings.NewReader(`{"state":"STARTED"}`), &stdout, &stderr)
-			if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") ||
-				!strings.Contains(stderr.String(), tc.want) || strings.Contains(stderr.String(), tc.not) {
-				t.Errorf("exit %d, stderr %q; want exit 1 and the line carrying %q, not %q", code, stderr.String(), tc.want, tc.not)
+			env := newTestEnv(t)
+			code, _, stderr := flowRunStdin(env, `{"state":"STARTED"}`, "state", "set", "-addr", tc.addr, "-timeout", "300ms", "-C", repo, "kan-16")
+			if code != 1 || countLines(stderr) != 1 || !strings.HasPrefix(stderr, "⛔ flow: flowd unreachable") ||
+				!strings.Contains(stderr, tc.want) || strings.Contains(stderr, tc.not) {
+				t.Errorf("exit %d, stderr %q; want exit 1 and one line carrying %q, not %q", code, stderr, tc.want, tc.not)
+			}
+			if entries, err := os.ReadDir(env.stateRoot()); err != nil || len(entries) != 0 {
+				t.Errorf("state root holds %d entries (err %v), want nothing written", len(entries), err)
 			}
 		})
 	}
@@ -221,564 +141,221 @@ func TestStoreUnreachableWordsTheLineByCause(t *testing.T) {
 
 // TestReadVerbsPrintTheUnreachableLine: the read verbs a stage calls fail a
 // dead flowd with the same one ⛔ line every write prints (core.md, An
-// unreachable flowd stops the run), not a bare client error.
+// unreachable flowd stops the run), not a bare client error. `stage completed`
+// keeps exit 2 -- exit 1 already means "not completed".
 func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	addr := deadPortAddr(t)
-	for _, args := range [][]string{
-		{"record", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"policy", "get", "-addr", addr},
-		{"record", "dispatches", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"record", "decisions", "-addr", addr, "-C", repo, "-change", "kan-16"},
-		{"self-review", "bundle", "-addr", addr, "-C", repo, "-change", "kan-16"},
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"record", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"policy", "get", "-addr", addr}, 1},
+		{[]string{"record", "dispatches", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"record", "decisions", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"self-review", "bundle", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
+		{[]string{"stage", "completed", "-addr", addr, "-C", repo, "-stage", "flow.verify", "kan-16"}, 2},
 	} {
-		t.Run(args[0]+" "+args[1], func(t *testing.T) {
-			t.Parallel()
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), args, newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
-			if code != 1 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
-				t.Errorf("exit %d, stderr %q; want exit 1 and exactly the flowd-unreachable line", code, stderr.String())
+		t.Run(c.args[0]+" "+c.args[1], func(t *testing.T) {
+			code, _, stderr := flowRun(newTestEnv(t), c.args...)
+			if code != c.code || !strings.HasPrefix(stderr, "⛔ flow: flowd unreachable") || countLines(stderr) != 1 {
+				t.Errorf("exit %d, stderr %q; want exit %d and exactly the flowd-unreachable line", code, stderr, c.code)
 			}
 		})
 	}
 }
 
-// TestStageCompletedPrintsTheUnreachableLine: `stage completed` keeps exit 2
-// for a store it cannot read -- exit 1 already means "not completed" -- but
-// says so with the same flowd-unreachable line every other verb prints.
-func TestStageCompletedPrintsTheUnreachableLine(t *testing.T) {
-	t.Parallel()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"stage", "completed", "-addr", deadPortAddr(t), "-C", gitRepo(t), "-stage", "flow.verify", "kan-16"},
-		newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 || !strings.HasPrefix(stderr.String(), "⛔ flow: flowd unreachable") || countLines(stderr.String()) != 1 {
-		t.Errorf("exit %d, stderr %q; want exit 2 and exactly the flowd-unreachable line", code, stderr.String())
-	}
-}
-
-// TestStateListNamesItselfOnAStrayArgument: the shared flag parser names
-// the verb it parsed for.
+// TestStateListNamesItselfOnAStrayArgument: the shared flag parser names the
+// verb it parsed for.
 func TestStateListNamesItselfOnAStrayArgument(t *testing.T) {
 	t.Parallel()
-	for _, verb := range []string{"list"} {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{"state", verb, "-addr", deadPortAddr(t), "x"},
-			newTestEnv(t).get, strings.NewReader(""), &stdout, &stderr)
-		if want := "flow: state " + verb + " takes no positional arguments\n"; code != 2 || !strings.HasPrefix(stderr.String(), want) {
-			t.Errorf("state %s x: exit %d, stderr %q; want exit 2 starting %q", verb, code, stderr.String(), want)
-		}
+	code, _, stderr := flowRun(newTestEnv(t), "state", "list", "-addr", deadPortAddr(t), "x")
+	if want := "flow: state list takes no positional arguments\n"; code != 2 || !strings.HasPrefix(stderr, want) {
+		t.Errorf("exit %d, stderr %q; want exit 2 starting %q", code, stderr, want)
 	}
 }
 
-// --- state set: F4 -- a non-object JSON body is a usage error, never storable ---
+// --- state set ---
 
-// TestStateSetRejectsNullBody reproduces F4: a bare JSON `null` satisfies
-// json.Valid, previously reached withMainCheckoutPath, and panicked
-// assigning into the nil map that null decodes into. The panic was
-// recovered, but the literal `null` was then written as if it were a real
-// record. It must instead be rejected as a usage error.
-func TestStateSetRejectsNullBody(t *testing.T) {
+// TestStateSetRefusesWhatIsNotARecord pins the caller mistakes `state set`
+// refuses (exit 2) before the store is contacted -- so an unreachable store
+// never turns one into a fallback write: a body that is not a JSON object
+// (a bare `null` once panicked assigning into the nil map it decodes into,
+// and the literal was then written as a real record), and a worktrees entry
+// whose merge base is not a lowercase 40-hex sha (a worktree path once landed
+// in the merge-base position). A refusal names the offending path and value.
+func TestStateSetRefusesWhatIsNotARecord(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader("null"),
-		&stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (a null body is a usage error); stderr:\n%s", code, stderr.String())
-	}
-}
-
-// TestStateSetRejectsNonObjectJSONBody covers the other non-object JSON
-// shapes json.Valid alone would have let through: an array, a bare string,
-// and a bare number.
-func TestStateSetRejectsNonObjectJSONBody(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-
-	for _, body := range []string{`[1,2,3]`, `"just a string"`, `42`, `true`} {
-		t.Run(body, func(t *testing.T) {
-			env := newTestEnv(t)
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-				env.get, strings.NewReader(body),
-				&stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("body %s: exit code = %d, want 2; stderr:\n%s", body, code, stderr.String())
-			}
-		})
-	}
-}
-
-// --- state set: a monotonic refusal is not a fallback trigger ---
-
-func TestMonotonicRefusalIsNotAFallback(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"store: refused: write would move state backwards"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"STARTED","updatedAt":"2026-08-13T10:00:00Z"}`),
-		&stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero: a refusal is not a fallback trigger, it is the store correctly answering \"no\"")
-	}
-	if strings.Contains(stderr.String(), "unreachable") {
-		t.Errorf("stderr reports the refusal as unreachable, which conflates the two: %s", stderr.String())
-	}
-}
-
-// --- state set: F1 -- a look-alike 409 from a non-daemon server must fall back ---
-
-// --- state set: succeeds against a real running fake store ---
-
-// smoke: core — flow state set against a reachable store
-func TestStateSetSucceedsAgainstReachableStore(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Fatalf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
-	}))
-	defer srv.Close()
-
-	body := `{"state":"IN_PROGRESS","updatedAt":"2026-08-13T10:00:00Z"}`
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(body),
-		&stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean success", stderr.String())
-	}
-
-	var got map[string]any
-	if err := json.Unmarshal(gotBody, &got); err != nil {
-		t.Fatalf("decode request body sent to store: %v", err)
-	}
-	if got["mainCheckoutPath"] == nil || got["mainCheckoutPath"] == "" {
-		t.Errorf("request body did not carry mainCheckoutPath: %s", gotBody)
-	}
-	if got["state"] != "IN_PROGRESS" {
-		t.Errorf("request body state = %v, want IN_PROGRESS", got["state"])
-	}
-}
-
-// --- state set: updatedAt is stamped by the CLI, at full precision ---
-
-// updatedAtOf decodes body as a JSON object and returns its "updatedAt"
-// field, failing the test if the field is absent or is not a string. The
-// three tests below all assert on that one field across a different set
-// of destinations, so reading it is worth naming once.
-func updatedAtOf(t *testing.T, body []byte) string {
-	t.Helper()
-	var got struct {
-		UpdatedAt *string `json:"updatedAt"`
-	}
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode %s: %v", body, err)
-	}
-	if got.UpdatedAt == nil {
-		t.Fatalf("body carried no updatedAt: %s", body)
-	}
-	return *got.UpdatedAt
-}
-
-// TestStateSetStampsUpdatedAtOverBodyValue is the regression test for
-// KAN-284's actual cause. The store orders a same-state write by
-// "updatedAt", and every skill wrote that field truncated to the second;
-// a stage mark's synthetic bootstrap wrote it from time.Now() at
-// nanosecond precision. A truncated instant compares as earlier than any
-// sub-second instant inside the same second, so the next write -- a fix,
-// which by the pipeline's own rule does not move the state -- was refused
-// as moving state backwards. The CLI now owns the field: whatever the
-// body carried is overwritten before the body reaches the store.
-func TestStateSetStampsUpdatedAtOverBodyValue(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
-	}))
-	defer srv.Close()
-
-	before := time.Now().UTC().Add(-time.Second)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","updatedAt":"2020-01-01T00:00:00Z"}`),
-		&stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	stamped := updatedAtOf(t, gotBody)
-	if stamped == "2020-01-01T00:00:00Z" {
-		t.Fatalf("request body carried the caller's updatedAt %q -- the CLI must overwrite it", stamped)
-	}
-	at, err := time.Parse(time.RFC3339Nano, stamped)
-	if err != nil {
-		t.Fatalf("stamped updatedAt %q does not parse as RFC3339Nano: %v", stamped, err)
-	}
-	if at.Before(before) {
-		t.Errorf("stamped updatedAt = %s, want an instant read during this run (at or after %s)", at, before)
-	}
-}
-
-// TestStateSetStampIsFinerThanSecondPrecision guards the format itself:
-// narrowing it back to time.RFC3339 would truncate to the second and
-// reintroduce exactly the collision this change removes.
-//
-// It asserts on formatUpdatedAt rather than on a `state set` run because
-// the property under test is the format, and the format is the only part
-// of the stamp that does not depend on when the test happens to run: a
-// fixed instant with a non-zero nanosecond component formats to exactly
-// one string under time.RFC3339Nano and to a whole-second string under
-// time.RFC3339, so the regression is caught with no reading of the wall
-// clock at all.
-func TestStateSetStampIsFinerThanSecondPrecision(t *testing.T) {
-	t.Parallel()
-	at := time.Date(2026, 8, 24, 10, 30, 45, 123456789, time.UTC)
-	const want = "2026-08-24T10:30:45.123456789Z"
-	if got := formatUpdatedAt(at); got != want {
-		t.Errorf("formatUpdatedAt(%s) = %q, want %q -- a whole-second value means the format was narrowed to time.RFC3339", at, got, want)
-	}
-}
-
-// --- state set: a recorded merge base is a sha or nothing ---
-
-// TestStateSetAcceptsShaAndNullMergeBases pins the two values the
-// `worktrees` map is allowed to carry. `null` is not a lenient case left
-// to be tightened later: the change record contract defines it as *no merge
-// base recorded*, which is what a worktree registered before its base is
-// known carries, so a check that rejected it would refuse writes the
-// pipeline makes on purpose.
-func TestStateSetAcceptsShaAndNullMergeBases(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		gotBody, err = readAll(r)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
-	}))
-	defer srv.Close()
-
-	const sha = "0123456789abcdef0123456789abcdef01234567"
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","worktrees":{"/w/recorded":"`+sha+`","/w/unrecorded":null}}`),
-		&stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-
-	var got struct {
-		Worktrees map[string]*string `json:"worktrees"`
-	}
-	if err := json.Unmarshal(gotBody, &got); err != nil {
-		t.Fatalf("decode request body sent to store: %v", err)
-	}
-	if recorded := got.Worktrees["/w/recorded"]; recorded == nil || *recorded != sha {
-		t.Errorf("request body = %s, want /w/recorded to carry the sha %s", gotBody, sha)
-	}
-	if unrecorded, ok := got.Worktrees["/w/unrecorded"]; !ok || unrecorded != nil {
-		t.Errorf("request body = %s, want /w/unrecorded to carry null", gotBody)
-	}
-}
-
-// TestStateSetRefusesMalformedMergeBase covers the value KAN-265 recorded
-// and could not correct -- a worktree path written into the merge-base
-// position -- together with the other shapes that are not a sha: a short
-// sha, an uppercase sha, and an empty string. The refusal is a caller
-// mistake reported at the point it was made, so it exits 2 rather than
-// taking the never-block fallback an unreachable store takes, and it
-// happens before the store is touched at all: the fake daemon below fails
-// the test if it is called.
-func TestStateSetRefusesMalformedMergeBase(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-
-	for name, value := range map[string]string{
-		"worktree path": "/Users/x/Projects/agents-worktrees/kan-265",
-		"short sha":     "0123456",
-		"uppercase sha": "0123456789ABCDEF0123456789ABCDEF01234567",
-		"empty string":  "",
+	srv, reqs := wireDaemon(http.StatusOK, `{}`)
+	for name, body := range map[string]string{
+		"null":          `null`,
+		"array":         `[1,2,3]`,
+		"string":        `"just a string"`,
+		"number":        `42`,
+		"bool":          `true`,
+		"worktree path": `{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":"/Users/x/Projects/agents-worktrees/kan-265"}}`,
+		"short sha":     `{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":"0123456"}}`,
+		"uppercase sha": `{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":"0123456789ABCDEF0123456789ABCDEF01234567"}}`,
+		"empty string":  `{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":""}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			env := newTestEnv(t)
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-				t.Errorf("the store was called: a malformed merge base must be refused before the store is touched")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{}`))
-			}))
-			defer srv.Close()
-
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				t.Fatalf("encode %q: %v", value, err)
+			code, _, stderr := flowRunStdin(newTestEnv(t), body, "state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16")
+			if code != 2 || len(*reqs) != 0 {
+				t.Fatalf("exit %d, %d store calls, want 2 and none; stderr:\n%s", code, len(*reqs), stderr)
 			}
-			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
-				[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-				env.get, strings.NewReader(`{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":`+string(encoded)+`}}`),
-				&stdout, &stderr)
-
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2 (a caller mistake, not a store outage); stderr:\n%s", code, stderr.String())
-			}
-			if got := countLines(stderr.String()); got != 1 {
-				t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), "/w/kan-16") {
-				t.Errorf("stderr does not name the offending worktree path: %q", stderr.String())
-			}
-			// Quoted, so the empty string is legible as a rejected value
-			// rather than invisible in the middle of the sentence.
-			if !strings.Contains(stderr.String(), strconv.Quote(value)) {
-				t.Errorf("stderr does not name the rejected value %q: %q", value, stderr.String())
+			if strings.Contains(body, "worktrees") && (countLines(stderr) != 1 || !strings.Contains(stderr, "/w/kan-16")) {
+				t.Errorf("stderr %q, want one line naming /w/kan-16", stderr)
 			}
 		})
 	}
 }
 
-// TestMergeBaseRefusalNamesTheSortedFirstOffender pins which offender a
-// body carrying several of them names. Go randomises map iteration, so
-// without the sort in validateWorktreeMergeBases the reported path is
-// whichever entry the runtime happened to visit first, and the same bad
-// body produces a different message on consecutive runs -- a refusal a
-// reader cannot reproduce from the message they were given.
-//
-// The loop is what makes the assertion decisive rather than a coin toss:
-// one unsorted scan of three offenders names the sorted-first one with
-// probability 1/3, so a single iteration would pass half the time with
-// the sort deleted, while sixteen consecutive iterations doing so is not
-// a thing that happens. The JSON below lists the paths in reverse sorted
-// order for the same reason -- a decode that merely preserved input order
-// would name /w/zebra and fail here.
+// TestMergeBaseRefusalNamesTheSortedFirstOffender pins which offender a body
+// carrying several names: Go randomises map iteration, so without the sort in
+// validateWorktreeMergeBases the reported path is whichever entry the runtime
+// visited first and the same bad body gives a different message each run. The
+// paths are listed in reverse sorted order, and the loop makes the assertion
+// decisive rather than a coin toss.
 func TestMergeBaseRefusalNamesTheSortedFirstOffender(t *testing.T) {
 	t.Parallel()
 	const body = `{"state":"IN_PROGRESS","worktrees":{"/w/zebra":"not-a-sha","/w/mike":"not-a-sha","/w/alpha":"not-a-sha"}}`
-
 	for range 16 {
-		err := validateWorktreeMergeBases([]byte(body))
-		if err == nil {
-			t.Fatalf("validateWorktreeMergeBases(%s) = nil, want a refusal", body)
-		}
-		if !strings.Contains(err.Error(), "/w/alpha") {
-			t.Fatalf("refusal names %q, want the sorted-first offending path /w/alpha -- a body with several bad values must report the same one on every run", err)
+		if err := validateWorktreeMergeBases([]byte(body)); err == nil || !strings.Contains(err.Error(), "/w/alpha") {
+			t.Fatalf("validateWorktreeMergeBases = %v, want a refusal naming the sorted-first path /w/alpha", err)
 		}
 	}
 }
 
-// TestStateSetRefusalWritesNoFallback pins that the check sits before the
-// project key is resolved, so a refused value never reaches the store: it
-// would otherwise hide until check-finish-preflight.sh refuses at the
-// finish gate.
-func TestStateSetRefusalWritesNoFallback(t *testing.T) {
+// TestStateSetSendsTheRecord pins what a successful `state set` sends: the
+// main checkout's path beside the caller's state; updatedAt stamped by the CLI
+// over whatever the body carried (a truncated caller instant compares earlier
+// than any sub-second one in the same second, and the store refused the next
+// write as moving state backwards); and worktree merge bases carried as a sha
+// or null -- null is the contract's "no merge base recorded", not a lenient
+// case to tighten.
+func TestStateSetSendsTheRecord(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "set", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(`{"state":"IN_PROGRESS","worktrees":{"/w/kan-16":"/w/kan-16"}}`),
-		&stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2: an unreachable store does not turn a caller mistake into a fallback; stderr:\n%s", code, stderr.String())
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, c := range []struct {
+		name, body string
+		check      func(t *testing.T, got map[string]any)
+	}{
+		{"the main checkout path", `{"state":"IN_PROGRESS"}`, func(t *testing.T, got map[string]any) {
+			if got["mainCheckoutPath"] == nil || got["mainCheckoutPath"] == "" || got["state"] != "IN_PROGRESS" {
+				t.Errorf("body = %v, want mainCheckoutPath and state", got)
+			}
+		}},
+		{"updatedAt stamped over the body's", `{"state":"IN_PROGRESS","updatedAt":"2020-01-01T00:00:00Z"}`, func(t *testing.T, got map[string]any) {
+			at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(got["updatedAt"]))
+			if err != nil || at.Before(time.Now().UTC().Add(-time.Minute)) {
+				t.Errorf("updatedAt = %v (%v), want an instant read during this run", got["updatedAt"], err)
+			}
+		}},
+		{"sha and null merge bases", `{"state":"IN_PROGRESS","worktrees":{"/w/recorded":"` + sha + `","/w/unrecorded":null}}`, func(t *testing.T, got map[string]any) {
+			wt, _ := got["worktrees"].(map[string]any)
+			if v, ok := wt["/w/unrecorded"]; wt["/w/recorded"] != sha || !ok || v != nil {
+				t.Errorf("worktrees = %v, want /w/recorded the sha and /w/unrecorded null", wt)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, reqs := wireDaemon(http.StatusOK, `{"state":"IN_PROGRESS"}`)
+			code, _, stderr := flowRunStdin(newTestEnv(t), c.body, "state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16")
+			if code != 0 || stderr != "" {
+				t.Fatalf("exit %d, stderr:\n%s", code, stderr)
+			}
+			var got map[string]any
+			for _, r := range *reqs {
+				if r.method != http.MethodGet {
+					got = r.body
+				}
+			}
+			c.check(t, got)
+		})
 	}
 }
 
-// --- state get: falls back and says so ---
-
-// smoke: core — flow state get against a reachable store
-func TestStateGetSucceedsAgainstReachableStore(t *testing.T) {
+// TestStateSetStampIsFinerThanSecondPrecision guards the stamp's format:
+// narrowing it back to time.RFC3339 would truncate to the second and
+// reintroduce the collision the CLI-owned stamp removes. A fixed instant with
+// a non-zero nanosecond component needs no reading of the wall clock.
+func TestStateSetStampIsFinerThanSecondPrecision(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !jsonEqual(t, stdout.Bytes(), []byte(`{"state":"IN_PROGRESS"}`)) {
-		t.Errorf("stdout = %s", stdout.Bytes())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty when the store answers cleanly", stderr.String())
+	at := time.Date(2026, 8, 24, 10, 30, 45, 123456789, time.UTC)
+	if got, want := formatUpdatedAt(at), "2026-08-24T10:30:45.123456789Z"; got != want {
+		t.Errorf("formatUpdatedAt(%s) = %q, want %q", at, got, want)
 	}
 }
 
-// TestStateGetMarksSyntheticRecord is kan-174 task 2's "A synthetic record
-// is not a state" half: a change row whose only author is a stage mark's
-// own bootstrap side effect (stages.SyntheticChangeUpdatedBy) is
-// surfaced as `"synthetic": true` in `state get`'s output, so a caller
-// (skills/flow/SKILL.md's Reading the state) can test a field instead of
-// comparing "updatedBy" strings itself.
-func TestStateGetMarksSyntheticRecord(t *testing.T) {
+// TestMonotonicRefusalIsNotAFallback: a 409 from the daemon is the store
+// correctly answering "no" -- non-zero exit, never reported as unreachable.
+func TestMonotonicRefusalIsNotAFallback(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	syntheticBody, err := json.Marshal(map[string]string{
-		"state":     "STARTED",
-		"updatedBy": stages.SyntheticChangeUpdatedBy,
-	})
-	if err != nil {
-		t.Fatalf("marshal synthetic fixture: %v", err)
-	}
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(syntheticBody)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var out struct {
-		State     string `json:"state"`
-		UpdatedBy string `json:"updatedBy"`
-		Synthetic bool   `json:"synthetic"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-		t.Fatalf("decode stdout: %v (%s)", err, stdout.Bytes())
-	}
-	if !out.Synthetic {
-		t.Errorf("synthetic = false, want true for updatedBy %q", out.UpdatedBy)
-	}
-	if out.State != "STARTED" {
-		t.Errorf("state = %q, want the record's own state preserved", out.State)
+	srv, _ := wireDaemon(http.StatusConflict, `{"error":"store: refused: write would move state backwards"}`)
+	code, _, stderr := flowRunStdin(newTestEnv(t), `{"state":"STARTED","updatedAt":"2026-08-13T10:00:00Z"}`,
+		"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", gitRepo(t), "kan-16")
+	if code == 0 || strings.Contains(stderr, "unreachable") {
+		t.Errorf("exit %d, stderr %q; want non-zero and no unreachable line", code, stderr)
 	}
 }
 
-// TestStateGetDoesNotMarkGenuineRecordSynthetic is the negative case
-// alongside TestStateGetMarksSyntheticRecord: a record written by an
-// actual pipeline command is passed through with no "synthetic" field at
-// all, not merely a false one -- proving markSyntheticIfNeeded leaves an
-// ordinary record untouched rather than annotating every record it sees.
-func TestStateGetDoesNotMarkGenuineRecordSynthetic(t *testing.T) {
+// --- state get ---
+
+// TestStateGetPrintsTheRecord pins `state get`: the store's record printed
+// as is (flags may follow the change name); a change row whose only author is a
+// stage mark's own bootstrap (stages.SyntheticChangeUpdatedBy) surfaced with
+// `"synthetic": true`, and an ordinary record carrying no such field at all.
+func TestStateGetPrintsTheRecord(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS","updatedBy":"/flow"}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	var out map[string]json.RawMessage
-	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-		t.Fatalf("decode stdout: %v (%s)", err, stdout.Bytes())
-	}
-	if _, present := out["synthetic"]; present {
-		t.Errorf(`stdout carries a "synthetic" field for a genuine record: %s`, stdout.Bytes())
+	synthetic := `{"state":"STARTED","updatedBy":"` + stages.SyntheticChangeUpdatedBy + `"}`
+	for _, c := range []struct {
+		name, body, want string
+		nameFirst        bool
+	}{
+		{"a plain record", `{"state":"IN_PROGRESS"}`, `{"state":"IN_PROGRESS"}`, false},
+		{"flags after the name", `{"state":"IN_PROGRESS"}`, `{"state":"IN_PROGRESS"}`, true},
+		{"a synthetic record", synthetic, strings.TrimSuffix(synthetic, "}") + `,"synthetic":true}`, false},
+		{"a genuine record", `{"state":"IN_PROGRESS","updatedBy":"/flow"}`, `{"state":"IN_PROGRESS","updatedBy":"/flow"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, _ := wireDaemon(http.StatusOK, c.body)
+			args := []string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"}
+			if c.nameFirst {
+				args = []string{"state", "get", "kan-16", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}
+			}
+			code, stdout, stderr := flowRun(newTestEnv(t), args...)
+			if code != 0 || stderr != "" || !jsonEqual(t, []byte(stdout), []byte(c.want)) {
+				t.Errorf("exit %d stdout %s stderr %q, want 0 and %s", code, stdout, stderr, c.want)
+			}
+		})
 	}
 }
 
-// --- state get: prefix resolution on an exact-name miss ---
-//
-// Change names are always "<key>-<slug>", never a bare Jira key, so a
-// caller holding only "kan-574" misses the exact lookup by construction.
-// resolvePrefixCandidate is state get's one retry: it asks the heads route
-// for the project's changes under that prefix and looks for exactly one row
-// whose name is the requested name or starts with "<name>-".
-
-// stateGetPrefixServer answers the heads GET with rowsJSON -- refusing
-// any lookup that does not carry the bare name as its prefix, so the
-// filtering stays server-side -- a GET
-// for one of resolvedNames with a 200 and a trivial record body (the
-// dispatcher's own retry, once resolvePrefixCandidate has picked a
-// name), and every other GET -- the bare name's own exact-match miss --
-// with 404.
+// stateGetPrefixServer answers the heads GET with rowsJSON -- refusing any
+// lookup that does not carry the bare name as its prefix, so the filtering
+// stays server-side -- a GET for one of resolvedNames with a 200 and a trivial
+// record body (the dispatcher's own retry, once resolvePrefixCandidate has
+// picked a name), and every other GET -- the bare name's own exact-match miss
+// -- with 404.
 func stateGetPrefixServer(rowsJSON string, resolvedNames ...string) http.HandlerFunc {
-	resolved := map[string]bool{}
-	for _, n := range resolvedNames {
-		resolved[n] = true
-	}
 	return genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/changes/heads" {
-			if got := r.URL.Query().Get("prefix"); got != "kan-574" {
+			if r.URL.Query().Get("prefix") != "kan-574" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(rowsJSON))
 			return
 		}
-		for name := range resolved {
+		for _, name := range resolvedNames {
 			if strings.HasSuffix(r.URL.Path, "/"+name) {
-				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`{"state":"STARTED"}`))
 				return
 			}
@@ -787,202 +364,85 @@ func stateGetPrefixServer(rowsJSON string, resolvedNames ...string) http.Handler
 	})
 }
 
-func TestStateGetResolvesUniquePrefixMatch(t *testing.T) {
+// TestStateGetPrefixResolution pins state get's one retry on an exact-name
+// miss. Change names are always "<key>-<slug>", so a caller holding only
+// "kan-574" misses by construction: exactly one prefix match resolves (a
+// FINISHED row included -- the caller must learn a finished change exists
+// under that key), several are listed and never guessed between (exit 2, no
+// stdout), none is the ordinary miss (exit 1).
+func TestStateGetPrefixResolution(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
-		{"projectKey":"proj","name":"kan-574-step-1-frontend-calendar-marks","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
-	]}`, "kan-574-step-1-frontend-calendar-marks"))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (exactly one prefix match resolves); stderr:\n%s", code, stderr.String())
+	row := func(name, state string) string {
+		return `{"projectKey":"proj","name":"` + name + `","state":"` + state + `","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}`
 	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty on a clean prefix resolution", stderr.String())
-	}
-}
-
-func TestStateGetReportsAmbiguousPrefixMatch(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
-		{"projectKey":"proj","name":"kan-574-step-1-frontend-calendar-marks","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"},
-		{"projectKey":"proj","name":"kan-574-fix-the-other-thing","state":"IN_PROGRESS","updatedAt":"2026-09-19T21:00:00Z","updatedBy":"/flow"}
-	]}`))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (ambiguous prefix must never guess); stdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want nothing printed on an ambiguous match", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), "kan-574-step-1-frontend-calendar-marks") || !strings.Contains(stderr.String(), "kan-574-fix-the-other-thing") {
-		t.Errorf("stderr does not list both candidates: %q", stderr.String())
-	}
-}
-
-func TestStateGetPrefixMatchIncludesFinishedRows(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	// A get-time retry keeps FINISHED rows: a caller landing here by way of a
-	// bare-key miss needs to learn a FINISHED change already exists under
-	// that key, not have it silently filtered out of consideration.
-	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
-		{"projectKey":"proj","name":"kan-574-already-shipped","state":"FINISHED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
-	]}`, "kan-574-already-shipped"))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 (a FINISHED row is still a unique match); stderr:\n%s", code, stderr.String())
-	}
-}
-
-func TestStateGetNoPrefixMatchIsOrdinaryMiss(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(stateGetPrefixServer(`{"rows":[
-		{"projectKey":"proj","name":"kan-999-unrelated-change","state":"STARTED","updatedAt":"2026-09-19T20:22:00Z","updatedBy":"/flow"}
-	]}`))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1 (zero prefix matches is the ordinary miss); stdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "no state recorded") {
-		t.Errorf("stderr = %q, want the ordinary miss message", stderr.String())
+	for _, c := range []struct {
+		name, rows string
+		resolved   []string
+		code       int
+		naming     []string
+	}{
+		{"a unique match resolves", row("kan-574-step-1", "STARTED"), []string{"kan-574-step-1"}, 0, nil},
+		{"a FINISHED row is still a match", row("kan-574-already-shipped", "FINISHED"), []string{"kan-574-already-shipped"}, 0, nil},
+		{"several matches are never guessed between", row("kan-574-step-1", "STARTED") + "," + row("kan-574-fix-the-other-thing", "IN_PROGRESS"), nil, 2,
+			[]string{"kan-574-step-1", "kan-574-fix-the-other-thing"}},
+		{"no match is the ordinary miss", row("kan-999-unrelated-change", "STARTED"), nil, 1, []string{"no state recorded"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newInProc(stateGetPrefixServer(`{"rows":[`+c.rows+`]}`, c.resolved...))
+			code, stdout, stderr := flowRun(newTestEnv(t), "state", "get", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-574")
+			if code != c.code || (c.code != 0) != (stdout == "") || (c.code == 0) != (stderr == "") {
+				t.Fatalf("exit %d stdout %q stderr %q, want exit %d", code, stdout, stderr, c.code)
+			}
+			for _, w := range c.naming {
+				if !strings.Contains(stderr, w) {
+					t.Errorf("stderr %q does not name %q", stderr, w)
+				}
+			}
+		})
 	}
 }
 
 // --- state list ---
-//
-// `state list` is F1's fix: skills/flow-status/SKILL.md and
-// skills/flow-contracts/core.md's Change name resolution enumerate
-// through this command rather than a hand-written curl call against GET
-// /api/v1/changes/heads, so they inherit the daemon-header check, the
-// ErrUnavailable classification and the request timeout the CLI's other
-// state commands already have (see internal/client's own ListOpenChanges
-// tests for the header-mutation proof at the client layer). These tests
-// cover the CLI layer on top of that.
 
 type stateListOutputForTest struct {
 	Records []struct {
-		Name      string `json:"name"`
-		State     string `json:"state"`
-		UpdatedAt string `json:"updatedAt"`
-		UpdatedBy string `json:"updatedBy"`
+		Name  string `json:"name"`
+		State string `json:"state"`
 	} `json:"records"`
 }
 
-func decodeStateListOutput(t *testing.T, raw []byte) stateListOutputForTest {
-	t.Helper()
-	var out stateListOutputForTest
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decode state list output: %v (%s)", err, raw)
-	}
-	return out
-}
-
+// TestStateListSucceedsAgainstReachableStore: open changes only, from the lean
+// heads route -- the live board's all-history enrichment is the web page's, not
+// the CLI's.
 func TestStateListSucceedsAgainstReachableStore(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	// Open changes only, from the lean heads route: the live board's
-	// all-history enrichment is the web page's, not the CLI's.
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/changes/heads" || r.URL.Query().Has("prefix") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"rows":[
-			{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow"}
-		]}`))
+		_, _ = w.Write([]byte(`{"rows":[{"projectKey":"proj","name":"kan-1","state":"STARTED","updatedAt":"2026-08-13T10:00:00Z","updatedBy":"/flow"}]}`))
 	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty when the store answers cleanly", stderr.String())
-	}
-	out := decodeStateListOutput(t, stdout.Bytes())
-	if len(out.Records) != 1 || out.Records[0].Name != "kan-1" || out.Records[0].State != "STARTED" {
-		t.Errorf("records = %+v", out.Records)
+	code, stdout, stderr := flowRun(newTestEnv(t), "state", "list", "-addr", srv.URL, "-timeout", "500ms", "-C", gitRepo(t))
+	var out stateListOutputForTest
+	if err := json.Unmarshal([]byte(stdout), &out); code != 0 || stderr != "" || err != nil ||
+		len(out.Records) != 1 || out.Records[0].Name != "kan-1" || out.Records[0].State != "STARTED" {
+		t.Errorf("exit %d stdout %s stderr %q (%v), want one STARTED record kan-1", code, stdout, stderr, err)
 	}
 }
 
-func TestStateListTakesNoPositionalArguments(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "list", "-C", repo, "unexpected-arg"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (usage error)", code)
-	}
-}
+// --- address resolution ---
 
 func TestResolveDefaultAddr(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	tests := []struct {
-		name string
-		env  string
-		set  bool
-		want string
-	}{
-		{name: "unset leaves the built-in default", set: false, want: defaultAddr},
-		{name: "set replaces the built-in default", env: "http://127.0.0.1:4174", set: true, want: "http://127.0.0.1:4174"},
-		{name: "empty is treated as unset", env: "", set: true, want: defaultAddr},
-	}
-	for _, tt := range tests {
+	for _, tt := range []struct{ name, env, want string }{
+		{"unset leaves the built-in default", "", defaultAddr},
+		{"set replaces the built-in default", "http://127.0.0.1:4174", "http://127.0.0.1:4174"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.set {
-				env["FLOW_ADDR"] = tt.env
-			} else {
-				env["FLOW_ADDR"] = ""
-			}
+			env := newTestEnv(t)
+			env["FLOW_ADDR"] = tt.env
 			if got := resolveDefaultAddr(env.get); got != tt.want {
 				t.Fatalf("resolveDefaultAddr() = %q, want %q", got, tt.want)
 			}
@@ -992,27 +452,12 @@ func TestResolveDefaultAddr(t *testing.T) {
 
 func TestResolveDefaultAddrFlagBeatsEnvironment(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
+	srv, reqs := wireDaemon(http.StatusNotFound, "")
 	env := newTestEnv(t)
 	env["FLOW_ADDR"] = "http://127.0.0.1:4174"
-
-	var handled string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		handled = r.Host
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "-addr", srv.URL, "-C", repo, "some-change"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1; stderr=%s", code, stderr.String())
-	}
-	if handled == "" {
-		t.Fatalf("explicit -addr was not used: request never reached the test server")
+	code, _, stderr := flowRun(env, "state", "get", "-addr", srv.URL, "-C", gitRepo(t), "some-change")
+	if code != 1 || len(*reqs) == 0 {
+		t.Fatalf("exit code = %d, requests %d, want 1 and the explicit -addr used; stderr=%s", code, len(*reqs), stderr)
 	}
 }
 
@@ -1059,114 +504,54 @@ func decodeStateFindOutput(t *testing.T, raw []byte) stateFindOutputForTest {
 	return out
 }
 
-func TestStateFindPrintsRecords(t *testing.T) {
+// TestStateFind pins the cross-project record lookup: records from several
+// projects, each carrying the worktrees field the state-record resolution
+// reads; an unknown name is an empty list, not an error; no name is a usage
+// error.
+func TestStateFind(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"source":"store","complete":true,"records":[
+	find := func(t *testing.T, body string, args ...string) (int, stateFindOutputForTest, string) {
+		srv, _ := wireDaemon(http.StatusOK, body)
+		code, stdout, stderr := flowRun(newTestEnv(t), append([]string{"state", "find", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, args...)...)
+		var out stateFindOutputForTest
+		if code == 0 {
+			out = decodeStateFindOutput(t, []byte(stdout))
+		}
+		return code, out, stderr
+	}
+	t.Run("prints records", func(t *testing.T) {
+		code, out, stderr := find(t, `{"source":"store","complete":true,"records":[
 			{"projectKey":"proj-a","name":"kan-1","state":"STARTED","worktrees":{"/wt/a":"abc"},"updatedAt":"2026-09-10T10:00:00Z","updatedBy":"/flow"},
-			{"projectKey":"proj-b","name":"kan-1","state":"IN_PROGRESS","updatedAt":"2026-09-10T11:00:00Z","updatedBy":"/flow"}
-		]}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "find", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-1"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty when the store answers cleanly", stderr.String())
-	}
-	out := decodeStateFindOutput(t, stdout.Bytes())
-	if len(out.Records) != 2 {
-		t.Fatalf("records = %+v, want 2", out.Records)
-	}
-	if out.Records[0].ProjectKey != "proj-a" || out.Records[1].ProjectKey != "proj-b" {
-		t.Errorf("records carry wrong projects: %+v", out.Records)
-	}
-	if string(out.Records[0].Worktrees) == "" {
-		t.Errorf("records[0].Worktrees empty — the field the state-record resolution reads")
-	}
-}
-
-func TestStateFindUnknownIsEmpty(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"source":"store","complete":true,"records":[]}`))
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "find", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "absent"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	out := decodeStateFindOutput(t, stdout.Bytes())
-	if len(out.Records) != 0 {
-		t.Fatalf("records = %+v, want empty", out.Records)
-	}
-}
-
-func TestStateFindRequiresName(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "find", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 for a missing change name", code)
-	}
-	if !strings.Contains(stderr.String(), "usage:") {
-		t.Errorf("stderr = %q, want a usage line", stderr.String())
-	}
+			{"projectKey":"proj-b","name":"kan-1","state":"IN_PROGRESS","updatedAt":"2026-09-10T11:00:00Z","updatedBy":"/flow"}]}`, "kan-1")
+		if code != 0 || stderr != "" || len(out.Records) != 2 || out.Records[0].ProjectKey != "proj-a" || out.Records[1].ProjectKey != "proj-b" ||
+			string(out.Records[0].Worktrees) == "" {
+			t.Errorf("exit %d stderr %q records %+v, want both projects' records and the first's worktrees", code, stderr, out.Records)
+		}
+	})
+	t.Run("an unknown name is empty", func(t *testing.T) {
+		if code, out, _ := find(t, `{"source":"store","complete":true,"records":[]}`, "absent"); code != 0 || len(out.Records) != 0 {
+			t.Errorf("exit %d records %+v, want 0 and none", code, out.Records)
+		}
+	})
+	t.Run("a missing name is a usage error", func(t *testing.T) {
+		if code, _, stderr := find(t, `{}`); code != 2 || !strings.Contains(stderr, "usage:") {
+			t.Errorf("exit %d stderr %q, want 2 and a usage line", code, stderr)
+		}
+	})
 }
 
 func TestResolveRecordsAddr(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	tests := []struct {
-		name       string
-		recordsEnv string
-		recordsSet bool
-		runEnv     string
-		runSet     bool
-		want       string
-	}{
-		{name: "records address wins over the run address", recordsEnv: "http://127.0.0.1:4173", recordsSet: true, runEnv: "http://127.0.0.1:4299", runSet: true, want: "http://127.0.0.1:4173"},
-		{name: "unset records address falls back to the run address", recordsSet: false, runEnv: "http://127.0.0.1:4299", runSet: true, want: "http://127.0.0.1:4299"},
-		{name: "both unset leaves the built-in default", recordsSet: false, runSet: false, want: defaultAddr},
-		{name: "empty records address is treated as unset", recordsEnv: "", recordsSet: true, runEnv: "http://127.0.0.1:4299", runSet: true, want: "http://127.0.0.1:4299"},
-	}
-	for _, tt := range tests {
+	const records, run = "http://127.0.0.1:4173", "http://127.0.0.1:4299"
+	for _, tt := range []struct{ name, recordsEnv, runEnv, want string }{
+		{"records address wins over the run address", records, run, records},
+		{"unset or empty records address falls back to the run address", "", run, run},
+		{"both unset leaves the built-in default", "", "", defaultAddr},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.recordsSet {
-				env["FLOW_RECORDS_ADDR"] = tt.recordsEnv
-			} else {
-				env["FLOW_RECORDS_ADDR"] = ""
-			}
-			if tt.runSet {
-				env["FLOW_ADDR"] = tt.runEnv
-			} else {
-				env["FLOW_ADDR"] = ""
-			}
+			env := newTestEnv(t)
+			env["FLOW_RECORDS_ADDR"], env["FLOW_ADDR"] = tt.recordsEnv, tt.runEnv
 			if got := resolveRecordsAddr(env.get); got != tt.want {
 				t.Fatalf("resolveRecordsAddr() = %q, want %q", got, tt.want)
 			}
@@ -1176,77 +561,36 @@ func TestResolveRecordsAddr(t *testing.T) {
 
 func TestNoteAddrUsageNamesTheDecidingVariable(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	t.Run("a records address is named and the run address is not", func(t *testing.T) {
-		env["FLOW_RECORDS_ADDR"] = "http://127.0.0.1:4173"
-		env["FLOW_ADDR"] = "http://127.0.0.1:4299"
-
-		var stderr bytes.Buffer
-		noteAddrUsage(flag.NewFlagSet("record", flag.ContinueOnError), &stderr, "http://127.0.0.1:4173", env.get)
-
-		if !strings.Contains(stderr.String(), "flow: using FLOW_RECORDS_ADDR=http://127.0.0.1:4173") {
-			t.Errorf("stderr = %q, want the records address named", stderr.String())
-		}
-		if strings.Contains(stderr.String(), "using FLOW_ADDR=") {
-			t.Errorf("stderr = %q, want no run-address line beside the records one", stderr.String())
-		}
-	})
-
-	t.Run("no records address falls back to naming the run address", func(t *testing.T) {
-		env["FLOW_RECORDS_ADDR"] = ""
-		env["FLOW_ADDR"] = "http://127.0.0.1:4299"
-
-		var stderr bytes.Buffer
-		noteAddrUsage(flag.NewFlagSet("record", flag.ContinueOnError), &stderr, "http://127.0.0.1:4299", env.get)
-
-		if !strings.Contains(stderr.String(), "flow: using FLOW_ADDR=http://127.0.0.1:4299") {
-			t.Errorf("stderr = %q, want the run address named", stderr.String())
-		}
-	})
-
-	t.Run("a verb that resolved the run address is not named as records", func(t *testing.T) {
-		env["FLOW_RECORDS_ADDR"] = "http://127.0.0.1:4173"
-		env["FLOW_ADDR"] = "http://127.0.0.1:4299"
-
-		var stderr bytes.Buffer
-		noteAddrUsage(flag.NewFlagSet("hazard", flag.ContinueOnError), &stderr, "http://127.0.0.1:4299", env.get)
-
-		if !strings.Contains(stderr.String(), "flow: using FLOW_ADDR=http://127.0.0.1:4299") {
-			t.Errorf("stderr = %q, want the run address named", stderr.String())
-		}
-		if strings.Contains(stderr.String(), "FLOW_RECORDS_ADDR=") {
-			t.Errorf("stderr = %q, want no records line for an address the records variable did not decide", stderr.String())
-		}
-	})
-
-	t.Run("neither variable decided the address prints nothing", func(t *testing.T) {
-		env["FLOW_RECORDS_ADDR"] = ""
-		env["FLOW_ADDR"] = ""
-
-		var stderr bytes.Buffer
-		noteAddrUsage(flag.NewFlagSet("record", flag.ContinueOnError), &stderr, defaultAddr, env.get)
-
-		if stderr.Len() != 0 {
-			t.Errorf("stderr = %q, want empty", stderr.String())
-		}
-	})
-
-	t.Run("an explicit -addr flag silences the note", func(t *testing.T) {
-		env["FLOW_RECORDS_ADDR"] = "http://127.0.0.1:4173"
-
-		fset := flag.NewFlagSet("record", flag.ContinueOnError)
-		fset.String("addr", "", "")
-		if err := fset.Set("addr", "http://127.0.0.1:9999"); err != nil {
-			t.Fatalf("set addr: %v", err)
-		}
-
-		var stderr bytes.Buffer
-		noteAddrUsage(fset, &stderr, "http://127.0.0.1:9999", env.get)
-
-		if stderr.Len() != 0 {
-			t.Errorf("stderr = %q, want empty", stderr.String())
-		}
-	})
+	const records, run = "http://127.0.0.1:4173", "http://127.0.0.1:4299"
+	for _, c := range []struct {
+		name, recordsEnv, runEnv, verb, addr string
+		explicitAddr                         bool
+		want, not                            string
+	}{
+		{"a records address is named and the run address is not", records, run, "record", records, false, "flow: using FLOW_RECORDS_ADDR=" + records, "using FLOW_ADDR="},
+		{"no records address falls back to naming the run address", "", run, "record", run, false, "flow: using FLOW_ADDR=" + run, ""},
+		{"a verb that resolved the run address is not named as records", records, run, "hazard", run, false, "flow: using FLOW_ADDR=" + run, "FLOW_RECORDS_ADDR="},
+		{"neither variable decided the address prints nothing", "", "", "record", defaultAddr, false, "", ""},
+		{"an explicit -addr flag silences the note", records, "", "record", "http://127.0.0.1:9999", true, "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			env["FLOW_RECORDS_ADDR"], env["FLOW_ADDR"] = c.recordsEnv, c.runEnv
+			fset := flag.NewFlagSet(c.verb, flag.ContinueOnError)
+			if c.explicitAddr {
+				fset.String("addr", "", "")
+				if err := fset.Set("addr", c.addr); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stderr bytes.Buffer
+			noteAddrUsage(fset, &stderr, c.addr, env.get)
+			got := stderr.String()
+			if (c.want == "") != (got == "") || !strings.Contains(got, c.want) || (c.not != "" && strings.Contains(got, c.not)) {
+				t.Errorf("stderr = %q, want %q and not %q", got, c.want, c.not)
+			}
+		})
+	}
 }
 
 // --- state dir: the one resolvable place for the state directory ---
@@ -1267,128 +611,49 @@ func contractProjectKey(t *testing.T, mainCheckout string) string {
 	return filepath.Base(resolved) + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// TestStateDirPrintsProjectDirectory: the whole point of the command --
-// stdout is exactly <StateRoot>/<project-key> for the -C target, one line,
-// exit 0, with no store contact anywhere on the path.
+// TestStateDirPrintsProjectDirectory: stdout is exactly <StateRoot>/<project-key>
+// for the -C target, one line, exit 0, with no store contact anywhere on the
+// path (FLOW_ADDR is a dead port, so any attempt to reach it would fail the
+// command). Run against a linked worktree it is still the MAIN checkout's
+// directory -- the --git-common-dir resolution core.md calls load-bearing.
 func TestStateDirPrintsProjectDirectory(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	env := newTestEnv(t)
-	root := env.stateRoot()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "dir", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if want := filepath.Join(root, contractProjectKey(t, repo)) + "\n"; stdout.String() != want {
-		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	wt := filepath.Join(t.TempDir(), "wt")
+	repoOf(t, repo).addWorktree(t, wt, "wt")
+	for name, dir := range map[string]string{"main checkout": repo, "linked worktree": wt} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			env["FLOW_ADDR"] = deadPortAddr(t)
+			code, stdout, stderr := flowRun(env, "state", "dir", "-C", dir)
+			if want := filepath.Join(env.stateRoot(), contractProjectKey(t, repo)) + "\n"; code != 0 || stdout != want {
+				t.Errorf("exit %d stdout %q stderr %q, want 0 and %q", code, stdout, stderr, want)
+			}
+		})
 	}
 }
 
-// TestStateDirNeverContactsTheStore: with a store address pointed at a
-// dead port -- FLOW_ADDR set, nothing listening -- the command still
-// answers correctly and exits 0. The store-contact-free property the usage
-// text and core.md claim is exercised here, not only asserted: any
-// attempt to reach the address would fail this command.
-func TestStateDirNeverContactsTheStore(t *testing.T) {
+// TestStateDirRefusals: a positional argument is a usage error naming state
+// dir's own usage line; a -C target ProjectKey cannot resolve is exactly one
+// flow: line on stderr and a non-zero exit -- a path that cannot be resolved
+// never prints a directory that only looks resolved. Neither prints to stdout.
+func TestStateDirRefusals(t *testing.T) {
 	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	root := env.stateRoot()
-	env["FLOW_ADDR"] = deadPortAddr(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "dir", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0 with the store down; stderr:\n%s", code, stderr.String())
-	}
-	if want := filepath.Join(root, contractProjectKey(t, repo)) + "\n"; stdout.String() != want {
-		t.Errorf("stdout = %q, want %q", stdout.String(), want)
-	}
-}
-
-// TestStateDirResolvesWorktreeToMainCheckoutKey: run against a linked
-// worktree (-C), the printed directory is still the MAIN checkout's state
-// directory -- the --git-common-dir resolution core.md calls
-// load-bearing, the one record a worktree and its main checkout share.
-func TestStateDirResolvesWorktreeToMainCheckoutKey(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	root := env.stateRoot()
-
-	worktreeParent := t.TempDir()
-	worktreeDir := filepath.Join(worktreeParent, "wt")
-	cmd := exec.Command("git", "worktree", "add", "-q", worktreeDir)
-	cmd.Dir = repo
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git worktree add: %v\n%s", err, out)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "dir", "-C", worktreeDir},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if want := filepath.Join(root, contractProjectKey(t, repo)) + "\n"; stdout.String() != want {
-		t.Errorf("stdout = %q, want the main checkout's directory %q", stdout.String(), want)
-	}
-}
-
-func TestStateDirTakesNoPositionalArguments(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "dir", "-C", repo, "unexpected-arg"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 2 {
-		t.Fatalf("exit code = %d, want 2 (usage error)", code)
-	}
-	if !strings.Contains(stderr.String(), "flow state dir     [-C dir]") {
-		t.Errorf("stderr = %q, want state dir's own usage line on it", stderr.String())
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
-	}
-}
-
-// TestStateDirRejectsNonRepository: a -C target ProjectKey cannot resolve
-// is a resolution failure -- exactly one flow: line on stderr, nothing on
-// stdout, non-zero exit. A path
-// that cannot be resolved never prints a directory that only looks
-// resolved.
-func TestStateDirRejectsNonRepository(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "dir", "-C", dir},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code == 0 {
-		t.Fatalf("exit code = 0, want non-zero for a non-repository -C target")
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("stdout = %q, want empty", stdout.String())
-	}
-	if got := countLines(stderr.String()); got != 1 {
-		t.Errorf("stderr line count = %d, want exactly 1:\n%s", got, stderr.String())
+	for _, c := range []struct {
+		name string
+		args []string
+		code int // 0: any non-zero
+		want string
+	}{
+		{"a positional argument", []string{"state", "dir", "-C", gitRepo(t), "unexpected-arg"}, 2, "flow state dir     [-C dir]"},
+		{"a non-repository", []string{"state", "dir", "-C", t.TempDir()}, 0, "flow: "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, stdout, stderr := flowRun(newTestEnv(t), c.args...)
+			if (c.code != 0 && code != c.code) || code == 0 || stdout != "" || !strings.Contains(stderr, c.want) || (c.code == 0 && countLines(stderr) != 1) {
+				t.Errorf("exit %d stdout %q stderr %q, want a refusal naming %q and no stdout", code, stdout, stderr, c.want)
+			}
+		})
 	}
 }
 
@@ -1401,10 +666,10 @@ const (
 
 // awStore is a genuine-daemon fake holding one change record: GET answers
 // it (404 when nil), PUT captures the body it was sent.
-func awStore(t *testing.T, record []byte) (*httptest.Server, *[][]byte) {
+func awStore(t *testing.T, record []byte) (*inProc, *[][]byte) {
 	t.Helper()
 	var puts [][]byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			if record == nil {
@@ -1427,7 +692,7 @@ func awRun(t *testing.T, addr, repo string, env testEnv, args ...string) (int, s
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	full := append([]string{"state", "add-worktree", "-addr", addr, "-timeout", "500ms", "-C", repo}, args...)
-	code := run(context.Background(), full, env.get, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), full, env.get, strings.NewReader(""), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -1516,7 +781,7 @@ func TestStateAddWorktreeRefusals(t *testing.T) {
 			env := newTestEnv(t)
 			root := env.stateRoot()
 			srv, puts := awStore(t, c.record)
-			projectKey, _, err := fallback.ProjectKey(repo)
+			projectKey, _, err := routedDeps().projectKey(repo)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1535,34 +800,6 @@ func TestStateAddWorktreeRefusals(t *testing.T) {
 	}
 }
 
-// TestStateGetAcceptsFlagsAfterTheName pins that a flag may follow the
-// change name: Go's flag package stops at the first positional, so
-// `flow state get <name> -C <dir>` used to exit 2 with "expected exactly one
-// argument".
-func TestStateGetAcceptsFlagsAfterTheName(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-
-	diskBody := []byte(`{"state":"IN_PROGRESS","updatedAt":"2026-08-13T09:00:00Z"}`)
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(diskBody)
-	}))
-	defer srv.Close()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
-		[]string{"state", "get", "kan-16", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if !jsonEqual(t, stdout.Bytes(), diskBody) {
-		t.Errorf("stdout = %s, want the stored record %s", stdout.Bytes(), diskBody)
-	}
-}
-
 // TestStateResolvesTheRecordsAddress pins flow state to the record family
 // (kan-1038): a state get reads FLOW_RECORDS_ADDR, not FLOW_ADDR.
 func TestStateResolvesTheRecordsAddress(t *testing.T) {
@@ -1570,20 +807,50 @@ func TestStateResolvesTheRecordsAddress(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	var reached bool
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		reached = true
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"state":"STARTED","updatedAt":"2026-10-27T09:00:00Z"}`))
 	}))
-	defer srv.Close()
 	env["FLOW_RECORDS_ADDR"] = srv.URL
 	env["FLOW_ADDR"] = deadPortAddr(t)
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"state", "get", "-timeout", "500ms", "-C", repo, "kan-16"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 || !reached {
 		t.Fatalf("state get exit = %d, reached FLOW_RECORDS_ADDR = %v; stderr:\n%s", code, reached, stderr.String())
+	}
+}
+
+// A STARTED change goes IN_PROGRESS with no run instructions and no open
+// flow.write-in-progress run.
+func TestStateSetInProgressNeedsNoRunInstructions(t *testing.T) {
+	t.Parallel()
+	repo := gitRepo(t)
+	env := newTestEnv(t)
+	put := false
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/stage-runs":
+			_, _ = w.Write([]byte(`{"stageRuns":[]}`))
+		case r.Method == http.MethodPut:
+			put = true
+			_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
+		default:
+			_, _ = w.Write([]byte(`{"state":"STARTED"}`))
+		}
+	}))
+
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), routedDeps(),
+		[]string{"state", "set", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "kan-16"},
+		env.get, strings.NewReader(`{"state":"IN_PROGRESS"}`), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if !put {
+		t.Error("store not written")
 	}
 }

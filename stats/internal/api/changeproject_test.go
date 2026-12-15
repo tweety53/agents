@@ -32,11 +32,8 @@ func stageEndBody(project, change string) map[string]any {
 	}
 }
 
-// TestStageMarkFromAnotherProjectLandsOnTheChangesRow pins that a mark
-// made from a checkout of another repository -- a /flow-interactive
-// executor working in a second repo -- records on the one unfinished row of
-// that name under its own project, begin and end alike, and never
-// bootstraps a synthetic change under the cwd's project.
+// A mark from another repository's checkout records, begin and end alike, on
+// the one unfinished row of that name under its own project; no synthetic change.
 func TestStageMarkFromAnotherProjectLandsOnTheChangesRow(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()
@@ -61,11 +58,8 @@ func TestStageMarkFromAnotherProjectLandsOnTheChangesRow(t *testing.T) {
 	}
 }
 
-// TestStageMarkKeepsTheCwdProjectWhenItsRowExistsOrTheMatchIsAmbiguous
-// pins the two cases the rule leaves on the cwd's project: a row of the
-// name under the cwd's project wins over any other project's, and two
-// unfinished rows elsewhere are never guessed between (the begin
-// bootstraps under the cwd's project, as before).
+// A row under the cwd's project wins over another project's, and two
+// unfinished rows elsewhere are never guessed between.
 func TestStageMarkKeepsTheCwdProjectWhenItsRowExistsOrTheMatchIsAmbiguous(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()

@@ -28,7 +28,7 @@ func TestTasksTickWritesFile(t *testing.T) {
 	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %s", code, stderr.String())
 	}
@@ -51,7 +51,7 @@ func TestTasksTickAlreadyTickedExitsNonZero(t *testing.T) {
 	writePlan(t, dir, "spectre", "c", "- [x] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
 	}
@@ -67,7 +67,7 @@ func TestTasksTickTaskNotFoundExitsNonZero(t *testing.T) {
 	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "9"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "9"}, env.get, nil, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
 	}
@@ -80,7 +80,7 @@ func TestTasksTickInvalidIDExitsTwo(t *testing.T) {
 	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "1.1"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1.1"}, env.get, nil, &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
 	}
@@ -92,7 +92,7 @@ func TestTasksTickMissingPlanExitsNonZero(t *testing.T) {
 	dir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
 	}
@@ -103,7 +103,7 @@ func TestTasksTickBadArgCountExitsTwo(t *testing.T) {
 	env := newTestEnv(t)
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c"}, env.get, nil, &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
 	}
@@ -138,7 +138,7 @@ func TestTasksTickRejectsContainmentEscapesEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	for _, change := range []string{"../escape", ".hidden", "-flag", "_underscore"} {
 		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), []string{"tasks", "tick", "-C", dir, change, "1"}, env.get, nil, &stdout, &stderr)
+		code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, change, "1"}, env.get, nil, &stdout, &stderr)
 		if code != 2 {
 			t.Errorf("change %q: code = %d, want 2; stderr = %s", change, code, stderr.String())
 		}
@@ -149,7 +149,7 @@ func TestTasksTickHelpExitsZero(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-h"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-h"}, env.get, nil, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("code = %d, want 0; stderr = %s", code, stderr.String())
 	}
@@ -162,7 +162,7 @@ func TestTasksTickExtraPositionalArgExitsTwo(t *testing.T) {
 	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"tasks", "tick", "-C", dir, "c", "1", "bogus-extra-arg"}, env.get, nil, &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1", "bogus-extra-arg"}, env.get, nil, &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
 	}

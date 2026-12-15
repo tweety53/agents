@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +14,7 @@ import (
 )
 
 func TestRecordOlderAndListOlder(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /api/v1/records/proj/kan-1/older":
 			var in records.Older
@@ -29,7 +28,6 @@ func TestRecordOlderAndListOlder(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer srv.Close()
 	c := client.New(srv.URL, srv.Client())
 
 	got, err := c.RecordOlder(context.Background(), "proj", "kan-1", records.Older{Text: "a"})
@@ -61,7 +59,7 @@ func TestFileOlder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				var in map[string]string
 				_ = json.NewDecoder(r.Body).Decode(&in)
 				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/jira/older" || in["project"] != "proj" || in["change"] != "kan-1" {
@@ -70,7 +68,6 @@ func TestFileOlder(t *testing.T) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
-			defer srv.Close()
 			c := client.New(srv.URL, srv.Client())
 
 			got, err := c.FileOlder(context.Background(), "proj", "kan-1")

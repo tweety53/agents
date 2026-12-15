@@ -2,10 +2,11 @@ package gitops
 
 // The retired scripts/test-prepare-workspace.sh, ported case for case: each
 // subtest is named after that harness's `ok:` label, followed by the refusal
-// paths the harness never exercised. Every fixture is a git repository under
-// t.TempDir() checked out on `spectre/<name>` — the branch every apply
+// paths the harness never exercised. Every fixture is a directory under
+// t.TempDir() checked out on `flow/<name>` — the branch every apply
 // worktree is created on, and the one place prepare-workspace reads the
-// change name from. The isolation validation runs in-process, so the
+// change name from; the branch is FakeExec's answer to the guard's one git
+// call. The isolation validation runs in-process, so the
 // violation text relayed in case 3 is the validator's own.
 //
 // Case 2's change name is kan-15-parallel-flow-task-lanes, the worked example
@@ -14,7 +15,6 @@ package gitops
 // values are the contract's, not this guard's own arithmetic.
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +23,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
 type pwResult struct {
@@ -31,27 +30,50 @@ type pwResult struct {
 	out, err string
 }
 
+// pwProject is a worktree holding cfg as its .flow/project.md ("" for none).
+func pwProject(t *testing.T, cfg string) string {
+	t.Helper()
+	// Not t.TempDir(): a subtest label holding `=` would put one in the
+	// path the guard relays.
+	dir, err := os.MkdirTemp("", "prepare-workspace-test.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if cfg != "" {
+		guardtest.WriteFile(t, filepath.Join(dir, ".flow", "project.md"), cfg+"\n")
+	}
+	return dir
+}
+
+// pwRun runs prepare-workspace with args, its worktree (the last argument)
+// checked out on branch ("" for a detached HEAD).
+func pwRun(t *testing.T, branch string, args ...string) pwResult {
+	t.Helper()
+	answers := map[string]core.Result{}
+	if len(args) > 0 {
+		key := "git -C " + args[len(args)-1] + " symbolic-ref --quiet --short HEAD"
+		answers[key] = code(1)
+		if branch != "" {
+			answers[key] = ok(branch + "\n")
+		}
+	}
+	f := newFx(t.TempDir(), answers, nil)
+	rc, out, errb := f.run(prepareWorkspace, args...)
+	return pwResult{rc, out, errb}
+}
+
 // pwLoopRun runs prepare-workspace on a worktree checked out on the loop branch
-// [branch], and answers rc 99 when its output differs from a spectre/<branch>
+// [branch], and answers rc 99 when its output differs from a flow/<branch>
 // worktree's — the whole branch is the change name.
 func pwLoopRun(t *testing.T, branch string) pwResult {
 	t.Helper()
-	reference := pwRun(t, guardtest.ProjectRepo(t, branch, pwPortSection("8080")))
-	repo := guardtest.ProjectRepo(t, branch, pwPortSection("8080"))
-	guardtest.GitRun(t, repo, "checkout", "-q", "-b", branch)
-	r := pwRun(t, repo)
+	reference := pwRun(t, "flow/"+branch, pwProject(t, pwPortSection("8080")))
+	r := pwRun(t, branch, pwProject(t, pwPortSection("8080")))
 	if r.out != reference.out {
 		r.rc = 99
 	}
 	return r
-}
-
-func pwRun(t *testing.T, args ...string) pwResult {
-	t.Helper()
-	var out, errb bytes.Buffer
-	env := core.Env{Dir: t.TempDir(), Getenv: os.Getenv}
-	rc := prepareWorkspace(args, env, &out, &errb)
-	return pwResult{rc, out.String(), errb.String()}
 }
 
 func pwPortSection(def string) string {
@@ -70,7 +92,6 @@ const pwDeclared = "## workspace isolation\n\n" +
 	"| `cache index` | `CACHE_INDEX` | `0` | `probed` |\n" + guardtest.ProjectCommands
 
 func TestPrepareWorkspace(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 
 	type check struct {
@@ -83,19 +104,19 @@ func TestPrepareWorkspace(t *testing.T) {
 		checks []check
 	}{
 		{"1a", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-1-no-isolation", "# fixture\n\n## test\n\n```bash\nscripts/test-setup.sh\n```\n"))
+			return pwRun(t, "flow/kan-1-no-isolation", pwProject(t, "# fixture\n\n## test\n\n```bash\nscripts/test-setup.sh\n```\n"))
 		}, []check{
 			{"1a: no isolation section exits 0", func(r pwResult) bool { return r.rc == 0 }},
 			{"1a: no isolation section prints nothing", func(r pwResult) bool { return r.out == "" }},
 		}},
 		{"1b", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-2-no-config", ""))
+			return pwRun(t, "flow/kan-2-no-config", pwProject(t, ""))
 		}, []check{
 			{"1b: no .flow/project.md exits 0", func(r pwResult) bool { return r.rc == 0 }},
 			{"1b: no .flow/project.md prints nothing", func(r pwResult) bool { return r.out == "" }},
 		}},
 		{"2", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-15-parallel-flow-task-lanes", pwDeclared))
+			return pwRun(t, "flow/kan-15-parallel-flow-task-lanes", pwProject(t, pwDeclared))
 		}, []check{
 			{"2: a declared section exits 0", func(r pwResult) bool { return r.rc == 0 }},
 			{"2: database row substitutes <id_underscored>", func(r pwResult) bool {
@@ -121,7 +142,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			}},
 		}},
 		{"3", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-3-malformed", pwPortSection("notanumber")))
+			return pwRun(t, "flow/kan-3-malformed", pwProject(t, pwPortSection("notanumber")))
 		}, []check{
 			{"3: a malformed row is a non-zero exit", func(r pwResult) bool { return r.rc == 1 }},
 			{"3: the guard's own violation is relayed", func(r pwResult) bool {
@@ -131,40 +152,38 @@ func TestPrepareWorkspace(t *testing.T) {
 			{"3: no KEY=value line reached stdout", func(r pwResult) bool { return !strings.Contains(r.out, "=") }},
 		}},
 		{"4a", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-4-leading-zero-port", pwPortSection("0070")))
+			return pwRun(t, "flow/kan-4-leading-zero-port", pwProject(t, pwPortSection("0070")))
 		}, []check{
 			{"4a: a leading-zero port default exits 0", func(r pwResult) bool { return r.rc == 0 }},
 			{"4a: API_PORT is exported", func(r pwResult) bool { return strings.Contains(r.out, "API_PORT=") }},
 			{"4a: 0070 is not read as octal", func(r pwResult) bool { return !strings.Contains(r.out, "API_PORT=76") }},
 		}},
 		{"4b", func(t *testing.T) pwResult {
-			return pwRun(t, guardtest.ProjectRepo(t, "kan-5-invalid-octal-port", pwPortSection("0080")))
+			return pwRun(t, "flow/kan-5-invalid-octal-port", pwProject(t, pwPortSection("0080")))
 		}, []check{
 			{"4b: an invalid-octal port default does not crash", func(r pwResult) bool { return r.rc == 0 }},
 		}},
 		// The refusals the harness never reached, one case each.
-		{"usage", func(t *testing.T) pwResult { return pwRun(t) }, []check{
+		{"usage", func(t *testing.T) pwResult { return pwRun(t, "") }, []check{
 			{"no worktree argument is exit 2 with the usage line", func(r pwResult) bool {
 				return r.rc == 2 && r.err == "Usage: flow-guard prepare-workspace [--create] <worktree>\n" && r.out == ""
 			}},
 		}},
 		{"notdir", func(t *testing.T) pwResult {
-			return pwRun(t, filepath.Join(t.TempDir(), "absent"))
+			return pwRun(t, "", filepath.Join(t.TempDir(), "absent"))
 		}, []check{
 			{"a worktree that is not a directory is exit 2", func(r pwResult) bool {
 				return r.rc == 2 && strings.HasSuffix(r.err, "/absent is not a directory\n") && strings.HasPrefix(r.err, "prepare-workspace: ")
 			}},
 		}},
-		{"emptyarg", func(t *testing.T) pwResult { return pwRun(t, "") }, []check{
+		{"emptyarg", func(t *testing.T) pwResult { return pwRun(t, "", "") }, []check{
 			{"an empty worktree argument is not a directory, exit 2", func(r pwResult) bool {
 				return r.rc == 2 && r.err == "prepare-workspace:  is not a directory\n" && r.out == ""
 			}},
 		}},
 		// The retired fix loops' branches name no change any more.
 		{"self-review", func(t *testing.T) pwResult {
-			repo := guardtest.ProjectRepo(t, "kan-1-x", pwPortSection("8080"))
-			guardtest.GitRun(t, repo, "checkout", "-q", "-b", "self-review-kan-1-x")
-			return pwRun(t, repo)
+			return pwRun(t, "self-review-kan-1-x", pwProject(t, pwPortSection("8080")))
 		}, []check{
 			{"a self-review-<name> branch is refused", func(r pwResult) bool {
 				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "(got 'self-review-kan-1-x')")
@@ -180,19 +199,15 @@ func TestPrepareWorkspace(t *testing.T) {
 			}},
 		}},
 		{"other", func(t *testing.T) pwResult {
-			repo := guardtest.ProjectRepo(t, "kan-12-other", pwPortSection("8080"))
 			// A loop prefix anywhere but the branch's start is no loop branch.
-			guardtest.GitRun(t, repo, "checkout", "-q", "-b", "feature/self-review-kan-12")
-			return pwRun(t, repo)
+			return pwRun(t, "feature/self-review-kan-12", pwProject(t, pwPortSection("8080")))
 		}, []check{
 			{"other branch still refused", func(r pwResult) bool {
 				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "(got 'feature/self-review-kan-12')")
 			}},
 		}},
 		{"detached", func(t *testing.T) pwResult {
-			repo := guardtest.ProjectRepo(t, "kan-10-detached", pwPortSection("8080"))
-			guardtest.GitRun(t, repo, "checkout", "-q", "--detach")
-			return pwRun(t, repo)
+			return pwRun(t, "", pwProject(t, pwPortSection("8080")))
 		}, []check{
 			{"a detached worktree is exit 2 naming detached HEAD", func(r pwResult) bool {
 				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name>, <name>-r<n> or <name>-t<id> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")

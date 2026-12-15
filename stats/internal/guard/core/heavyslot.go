@@ -56,7 +56,7 @@ func HeavySlot(env Env, name, owner string, stderr io.Writer) (release func(), o
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	id := hex.EncodeToString(b)
-	hc := &http.Client{Timeout: 5 * time.Second}
+	hc := &http.Client{Timeout: 5 * time.Second, Transport: env.HTTP}
 	post := func(path string, body any) (*http.Response, error) {
 		j, _ := json.Marshal(body)
 		return hc.Post(addr+path, "application/json", strings.NewReader(string(j)))

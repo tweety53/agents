@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -95,19 +95,12 @@ func assertFileUnchanged(t *testing.T, path string, want []byte) {
 	}
 }
 
-// deadPid returns a process id that has certainly exited and been reaped,
-// for the case where a daemon was killed without removing its file.
+// deadPid returns a process id no process can hold: above every platform's
+// pid limit, so the liveness probe finds nothing, as for a daemon killed
+// without removing its file.
 func deadPid(t *testing.T) int {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", "exit 0")
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting the short-lived process: %v", err)
-	}
-	pid := cmd.Process.Pid
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("waiting for the short-lived process: %v", err)
-	}
-	return pid
+	return math.MaxInt32
 }
 
 func TestPathIsDerivedFromPort(t *testing.T) {

@@ -30,3 +30,13 @@ var (
 	RunVerifyListBeginFromInvocationForTest = runVerifyListBeginFromInvocation
 )
 var BestDispatchWindow = bestDispatchWindow
+
+// The unattributed reason constants, exposed so harvest_test pins
+// internal/records' copy of them against the constants themselves.
+const (
+	ReasonSessionNeverBoundForTest   = reasonSessionNeverBound
+	ReasonSessionAmbiguousForTest    = reasonSessionAmbiguous
+	ReasonSettleDroppedForTest       = reasonSettleDropped
+	ReasonStampPairingDroppedForTest = reasonStampPairingDropped
+	ReasonDispatchMetaGaveUpForTest  = reasonDispatchMetaGaveUp
+)

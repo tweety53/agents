@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -182,7 +181,7 @@ Every verb but dir is one HTTP request to flowd: a flowd that cannot be
 reached exits 1 with one loud line, and nothing is written anywhere else.
 `
 
-func runState(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runState(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, stateUsage)
 		return 2
@@ -190,17 +189,17 @@ func runState(ctx context.Context, args []string, getenv func(string) string, st
 
 	switch args[0] {
 	case "get":
-		return runStateGet(ctx, args[1:], getenv, stdout, stderr)
+		return runStateGet(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "set":
-		return runStateSet(ctx, args[1:], getenv, stdin, stdout, stderr)
+		return runStateSet(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "add-worktree":
-		return runStateAddWorktree(ctx, args[1:], getenv, stderr)
+		return runStateAddWorktree(ctx, deps, args[1:], getenv, stderr)
 	case "list":
-		return runStateList(ctx, args[1:], getenv, stdout, stderr)
+		return runStateList(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "find":
-		return runStateFind(ctx, args[1:], getenv, stdout, stderr)
+		return runStateFind(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "dir":
-		return runStateDir(args[1:], getenv, stdout, stderr)
+		return runStateDir(deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown state command %q\n", args[0])
 		fmt.Fprint(stderr, stateUsage)
@@ -337,7 +336,7 @@ func markSyntheticIfNeeded(body []byte) []byte {
 // An exact-name miss (client.ErrNotFound) is not immediately reported: see
 // resolvePrefixCandidate for the one retry this command makes before
 // falling back to the plain "no state recorded" miss.
-func runStateGet(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runStateGet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state get", flag.ContinueOnError)
 	f, err := parseStateFlags(fset, args, getenv, stderr)
 	if err != nil {
@@ -349,21 +348,21 @@ func runStateGet(ctx context.Context, args []string, getenv func(string) string,
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	body, getErr := getChange(ctx, f.addr, f.timeout, projectKey, f.name)
+	body, getErr := getChange(ctx, deps, f.addr, f.timeout, projectKey, f.name)
 	switch {
 	case getErr == nil:
 		_, _ = stdout.Write(markSyntheticIfNeeded(body))
 		return 0
 	case errors.Is(getErr, client.ErrNotFound):
-		resolved, ambiguous, candidates := resolvePrefixCandidate(ctx, f.addr, f.timeout, projectKey, f.name)
+		resolved, ambiguous, candidates := resolvePrefixCandidate(ctx, deps, f.addr, f.timeout, projectKey, f.name)
 		if len(resolved) > 0 {
-			if retryBody, retryErr := getChange(ctx, f.addr, f.timeout, projectKey, resolved); retryErr == nil {
+			if retryBody, retryErr := getChange(ctx, deps, f.addr, f.timeout, projectKey, resolved); retryErr == nil {
 				_, _ = stdout.Write(markSyntheticIfNeeded(retryBody))
 				return 0
 			}
@@ -389,7 +388,7 @@ func runStateGet(ctx context.Context, args []string, getenv func(string) string,
 // record as JSON from stdin. A successful write to the store exits 0
 // silently. A monotonic refusal (the store was reached and correctly said
 // no) is reported and exits non-zero, and so is a flowd that cannot answer.
-func runStateSet(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, _, stderr io.Writer) int {
+func runStateSet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, _, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state set", flag.ContinueOnError)
 	f, err := parseStateFlags(fset, args, getenv, stderr)
 	if err != nil {
@@ -414,12 +413,12 @@ func runStateSet(ctx context.Context, args []string, getenv func(string) string,
 		fmt.Fprintln(stderr, "flow: state on stdin must be a JSON object")
 		return 2
 	}
-	return writeState(ctx, f, body, stderr, getenv)
+	return writeState(ctx, deps, f, body, stderr, getenv)
 }
 
 // writeState is state set's write tail, shared with state add-worktree:
 // stamp, validate, put.
-func writeState(ctx context.Context, f stateFlags, body []byte, stderr io.Writer, getenv func(string) string) int {
+func writeState(ctx context.Context, deps cmdDeps, f stateFlags, body []byte, stderr io.Writer, getenv func(string) string) int {
 	// Stamp before anything reads body, so the one clock read is what
 	// reaches the store.
 	body, err := stampUpdatedAt(body)
@@ -434,13 +433,13 @@ func writeState(ctx context.Context, f stateFlags, body []byte, stderr io.Writer
 		return 2
 	}
 
-	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
+	projectKey, mainCheckout, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	putErr := putChange(ctx, f.addr, f.timeout, projectKey, f.name, mainCheckout, body)
+	putErr := putChange(ctx, deps, f.addr, f.timeout, projectKey, f.name, mainCheckout, body)
 	switch {
 	case putErr == nil:
 		return 0
@@ -460,7 +459,7 @@ func writeState(ctx context.Context, f stateFlags, body []byte, stderr io.Writer
 // anything is read, and a missing or synthetic-only record is refused
 // before anything is written: a worktree is recorded only onto a change
 // whose STARTED write has happened.
-func runStateAddWorktree(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runStateAddWorktree(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state add-worktree", flag.ContinueOnError)
 	f, err := parseStateFlagsN(fset, args, getenv, stderr, 3,
 		"expected three arguments: the change name, the worktree's absolute path and its merge base")
@@ -482,12 +481,12 @@ func runStateAddWorktree(ctx context.Context, args []string, getenv func(string)
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
-	body, getErr := getChange(ctx, f.addr, f.timeout, projectKey, f.name)
+	body, getErr := getChange(ctx, deps, f.addr, f.timeout, projectKey, f.name)
 	switch {
 	case getErr == nil:
 	case errors.Is(getErr, client.ErrNotFound):
@@ -518,7 +517,7 @@ func runStateAddWorktree(ctx context.Context, args []string, getenv func(string)
 		fmt.Fprintf(stderr, "flow: encode merged state: %v\n", err)
 		return 1
 	}
-	return writeState(ctx, f, merged, stderr, getenv)
+	return writeState(ctx, deps, f, merged, stderr, getenv)
 }
 
 // stateListFlags is parseStateFlags' sibling for `state list`, which takes
@@ -570,7 +569,7 @@ type stateListOutput struct {
 // (non-FINISHED) changes -- no caller enumerates finished history, and
 // `state get` resolves a FINISHED one by name. A flowd that cannot answer exits 1
 // (storeUnreachable).
-func runStateList(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runStateList(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state list", flag.ContinueOnError)
 	f, err := parseStateListFlags(fset, args, getenv, stderr)
 	if err != nil {
@@ -582,13 +581,13 @@ func runStateList(ctx context.Context, args []string, getenv func(string) string
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	rows, listErr := listChangeHeads(ctx, f.addr, f.timeout, projectKey, "")
+	rows, listErr := listChangeHeads(ctx, deps, f.addr, f.timeout, projectKey, "")
 	if listErr == nil {
 		return writeStateListOutput(stdout, stderr, stateListOutput{Records: toStateListRecords(rows)})
 	}
@@ -657,7 +656,7 @@ func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 // for one change name, the cross-project lookup the guards' last-resort
 // plan resolution reads. Records are keyed by project and name together,
 // so the answer is an array, never one row.
-func runStateFind(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runStateFind(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state find", flag.ContinueOnError)
 	f, name, err := parseStateFindFlags(fset, args, getenv, stderr)
 	if err != nil {
@@ -669,7 +668,7 @@ func runStateFind(ctx context.Context, args []string, getenv func(string) string
 		return 2
 	}
 
-	records, findErr := findState(ctx, f.addr, f.timeout, name)
+	records, findErr := findState(ctx, deps, f.addr, f.timeout, name)
 	if findErr == nil {
 		return writeStateFindOutput(stdout, stderr, stateFindOutput{Records: toStateFindRecords(records)})
 	}
@@ -712,7 +711,7 @@ func writeStateFindOutput(stdout, stderr io.Writer, out stateFindOutput) int {
 // findState calls the store's GET /api/v1/changes/find endpoint under
 // addr/timeout, recovering from any panic in the client path and reporting
 // it as client.ErrUnavailable -- the same guarantee listChangeHeads provides.
-func findState(ctx context.Context, addr string, timeout time.Duration, name string) (records []client.StateChange, err error) {
+func findState(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, name string) (records []client.StateChange, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			records, err = nil, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -722,7 +721,7 @@ func findState(ctx context.Context, addr string, timeout time.Duration, name str
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return cl.FindState(reqCtx, name)
 }
 
@@ -742,7 +741,7 @@ func toStateListRecords(rows []client.ChangeHead) []stateListRecord {
 // change named prefix or "<prefix>-..." -- recovering from any panic in the
 // client path and reporting it as client.ErrUnavailable -- the same
 // guarantee getChange/putChange's own recover provides.
-func listChangeHeads(ctx context.Context, addr string, timeout time.Duration, projectKey, prefix string) (rows []client.ChangeHead, err error) {
+func listChangeHeads(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, prefix string) (rows []client.ChangeHead, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			rows, err = nil, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -752,7 +751,7 @@ func listChangeHeads(ctx context.Context, addr string, timeout time.Duration, pr
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	if prefix == "" {
 		return cl.ListOpenChanges(reqCtx, projectKey)
 	}
@@ -807,8 +806,8 @@ func isJSONObject(body []byte) bool {
 // either is worse than the plain "no state" miss this retry would
 // otherwise replace, so a listChangeHeads failure here is silent and the
 // caller falls back to that miss.
-func resolvePrefixCandidate(ctx context.Context, addr string, timeout time.Duration, projectKey, name string) (resolved string, ambiguous bool, candidates []client.ChangeHead) {
-	rows, err := listChangeHeads(ctx, addr, timeout, projectKey, name)
+func resolvePrefixCandidate(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, name string) (resolved string, ambiguous bool, candidates []client.ChangeHead) {
+	rows, err := listChangeHeads(ctx, deps, addr, timeout, projectKey, name)
 	if err != nil {
 		return "", false, nil
 	}
@@ -834,7 +833,7 @@ func resolvePrefixCandidate(ctx context.Context, addr string, timeout time.Durat
 // getChange calls the store's GET endpoint under addr/timeout, recovering
 // from any panic in the client path and reporting it as
 // client.ErrUnavailable.
-func getChange(ctx context.Context, addr string, timeout time.Duration, projectKey, name string) (body []byte, err error) {
+func getChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, name string) (body []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			body, err = nil, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -844,7 +843,7 @@ func getChange(ctx context.Context, addr string, timeout time.Duration, projectK
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return cl.GetChange(reqCtx, projectKey, name)
 }
 
@@ -858,7 +857,7 @@ func getChange(ctx context.Context, addr string, timeout time.Duration, projectK
 // isJSONObject check now rejects that case before putChange is ever
 // called, so this recover is a second, cheaper line of defence for that
 // specific bug rather than the only one.
-func putChange(ctx context.Context, addr string, timeout time.Duration, projectKey, name, mainCheckout string, body []byte) (err error) {
+func putChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, projectKey, name, mainCheckout string, body []byte) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -873,7 +872,7 @@ func putChange(ctx context.Context, addr string, timeout time.Duration, projectK
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return cl.PutChange(reqCtx, projectKey, name, reqBody)
 }
 
@@ -1029,7 +1028,7 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 // itself (not a git repository, git missing) is one `flow:` line on
 // stderr and exit 1 -- an unresolvable directory never prints a path that
 // only looks resolved.
-func runStateDir(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runStateDir(deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state dir", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var dir string
@@ -1053,7 +1052,7 @@ func runStateDir(args []string, getenv func(string) string, stdout, stderr io.Wr
 		fmt.Fprint(stderr, stateUsage)
 		return 2
 	}
-	projectKey, _, err := fallback.ProjectKey(where)
+	projectKey, _, err := deps.projectKey(where)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1

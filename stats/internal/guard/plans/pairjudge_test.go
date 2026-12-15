@@ -1,14 +1,13 @@
 package plans
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +18,7 @@ import (
 var pjCandidateLine = regexp.MustCompile(`(?m)^- (\S+)$`)
 
 // candidates are the pairs the stub's system prompt lists, in order.
-func (s pjStub) candidates(t *testing.T) []string {
+func (s *pjStub) candidates(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	for _, m := range pjCandidateLine.FindAllStringSubmatch(s.systemPrompt(t), -1) {
@@ -154,7 +153,6 @@ func TestPairJudgeRefusalSavesNoPick(t *testing.T) {
 // runs on the pair-judge row's pair with the measured flags, its system
 // prompt carries the role, its Does line, every candidate and the answer
 // format, and its stdin is the digest.
-// smoke: core — the judge's pick reaches the printed line
 func TestPairJudgeTakesThePick(t *testing.T) {
 	t.Parallel()
 	stub := newPJStub(t, pjAnswer)
@@ -193,39 +191,18 @@ func TestPairJudgeTakesThePick(t *testing.T) {
 	}
 }
 
-// TestPairJudgeRunsInEnvDir: the judge runs in the guard's working directory.
+// TestPairJudgeRunsInEnvDir: the judge runs in the guard's working
+// directory, under the judge's deadline.
 func TestPairJudgeRunsInEnvDir(t *testing.T) {
 	t.Parallel()
-	stub := newPJStub(t, "pwd -P > '"+"DIR/pwd'\n"+pjAnswer)
-	guardtest.WriteExec(t, stub.cmd(), strings.ReplaceAll(mustRead(t, stub.cmd()), "DIR", stub.dir))
+	stub := newPJStub(t, pjAnswer)
 	env := pjEnv(t, pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`), stub)
 	env.Dir = t.TempDir()
 	if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "a plan")}, env); r.Rc != 0 {
 		t.Fatalf("rc=%d stdout=%q", r.Rc, r.Stdout)
 	}
-	want, _ := filepath.EvalSymlinks(env.Dir)
-	if got := strings.TrimSpace(mustRead(t, stub.dir+"/pwd")); got != want {
-		t.Errorf("judge ran in %q, want %q", got, want)
-	}
-}
-
-// TestPairJudgeOrphanHoldingPipes: a judge that exits leaving a child holding
-// its stdout returns promptly instead of waiting on the child.
-func TestPairJudgeOrphanHoldingPipes(t *testing.T) {
-	t.Parallel()
-	stub := newPJStub(t, "/bin/sleep 15 & echo $! > 'DIR/orphan.pid'\n"+pjAnswer)
-	guardtest.WriteExec(t, stub.cmd(), strings.ReplaceAll(mustRead(t, stub.cmd()), "DIR", stub.dir))
-	env := pjEnv(t, pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`), stub)
-	if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "a plan")}, env); r.Rc != 0 {
-		t.Fatalf("rc=%d stdout=%q", r.Rc, r.Stdout)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(mustRead(t, stub.dir+"/orphan.pid")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-	if err := syscall.Kill(pid, 0); err != nil {
-		t.Errorf("the guard waited for the orphan %d to exit: %v", pid, err)
+	if c, _ := stub.last(t); c.Dir != env.Dir || c.Timeout != 60*time.Second {
+		t.Errorf("judge ran in %q with timeout %v, want %q and 60s", c.Dir, c.Timeout, env.Dir)
 	}
 }
 
@@ -245,15 +222,15 @@ func TestPairJudgeFallsBack(t *testing.T) {
 	const row = `"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`
 	cases := []struct {
 		name    string
-		answer  string
+		answer  core.Result
 		policy  string
 		missing bool
 		timeout time.Duration
 		cause   string
 	}{
 		{name: "missing command", missing: true, policy: pjPolicy(row), cause: "not runnable"},
-		{name: "non-zero exit", answer: "exit 1\n", policy: pjPolicy(row), cause: "exit 1"},
-		{name: "timeout", answer: "exec sleep 86400\n", policy: pjPolicy(row), timeout: 200 * time.Millisecond, cause: "timed out after 200ms (judge "},
+		{name: "non-zero exit", answer: core.Result{Code: 1}, policy: pjPolicy(row), cause: "exit 1"},
+		{name: "timeout", answer: core.Result{Code: -1, Err: context.DeadlineExceeded}, policy: pjPolicy(row), timeout: 200 * time.Millisecond, cause: "timed out after 200ms (judge "},
 		{name: "no PAIR line", answer: pjJSON("REASON: r", ""), policy: pjPolicy(row), cause: "no PAIR"},
 		{name: "pick outside the candidates", answer: pjJSON("PAIR: opus/flow-high\nREASON: r", ""), policy: pjPolicy(row), cause: "outside the candidates"},
 		{name: "no pair-judge row", answer: pjAnswer, policy: "{" + row + "}", cause: "no pair-judge pair"},
@@ -264,11 +241,9 @@ func TestPairJudgeFallsBack(t *testing.T) {
 			stub := newPJStub(t, c.answer)
 			env := pjEnv(t, c.policy, stub)
 			if c.missing {
-				env = guardtest.PolicyFlowEnv(t, c.policy, "FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.dir+"/absent")
+				env = pjEnv(t, c.policy, stub, "FLOW_PAIR_JUDGE_CMD=/fake/absent")
 			}
 			env.PairJudgeTimeout = c.timeout
-			// The timeout stub never exits on its own: only the deadline's kill ends the run,
-			// and a missing kill fails the package's -timeout rather than a wall-clock bound.
 			r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "a plan")}, env)
 			if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "opus low fallback ") || !strings.Contains(r.Stdout, c.cause) || strings.Count(r.Stdout, "\n") != 1 {
 				t.Fatalf("rc=%d stdout=%q, want 0 and one `opus low fallback …%s…` line", r.Rc, r.Stdout, c.cause)
@@ -337,7 +312,7 @@ func TestPairJudgeRefuses(t *testing.T) {
 		"one argument":      {[]string{"implementer"}, env},
 		"a third argument":  {[]string{"implementer", digest, "-opus-only"}, env},
 		"unreadable digest": {[]string{"implementer", digest + ".absent"}, env},
-		"no policy":         {[]string{"implementer", digest}, guardtest.FakeFlowEnvBare(t, "exit 1\n", "FLOW_PAIR_JUDGE_CMD="+stub.cmd())},
+		"no policy":         {[]string{"implementer", digest}, pjEnvWith(t, pjFlow("", ""), stub)},
 		"no candidates": {[]string{"implementer", digest}, pjEnv(t,
 			pjPolicy(`"implementer":{"base":[],"optin":["opus/flow-high"],"marked":[]}`), stub)},
 	}
@@ -366,14 +341,16 @@ func TestPairJudgeRecordsItsSpend(t *testing.T) {
 	t.Parallel()
 	policy := pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`)
 	cases := []struct {
-		name, answer, prefix, suffix string
-		has, lacks                   []string
+		name           string
+		answer         core.Result
+		prefix, suffix string
+		has, lacks     []string
 	}{
 		{"cost", pjJSON("PAIR: sonnet/flow-low\nREASON: renames only", `,"total_cost_usd":0.0123`),
 			"sonnet low judge renames only (judge ", "s, $0.0123)\n", nil, nil},
 		{"no cost", pjJSON("PAIR: sonnet/flow-low\nREASON: renames only", ""),
 			"sonnet low judge renames only (judge ", "s)\n", nil, []string{"$"}},
-		{"not JSON", "printf 'PAIR: sonnet/flow-low\\nREASON: r\\n'\n",
+		{"not JSON", core.Result{Stdout: []byte("PAIR: sonnet/flow-low\nREASON: r\n")},
 			"opus low fallback ", "\n", []string{"not JSON", "(judge "}, nil},
 	}
 	for _, c := range cases {
@@ -403,12 +380,12 @@ func TestPairJudgeRecordsItsSpend(t *testing.T) {
 // reaches it.
 func TestPairJudgeRunsWithoutAutoMemory(t *testing.T) {
 	t.Parallel()
-	stub := newPJStub(t, `printf '%s' "$CLAUDE_CODE_DISABLE_AUTO_MEMORY" > "$(dirname "$0")/memory"`+"\n"+pjAnswer)
+	stub := newPJStub(t, pjAnswer)
 	policy := pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[],"marked":[]}`)
 	if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "Task 1.\n")}, pjEnv(t, policy, stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	if got := mustRead(t, stub.dir+"/memory"); got != "1" {
+	if got := stub.envVal(t, "CLAUDE_CODE_DISABLE_AUTO_MEMORY"); got != "1" {
 		t.Errorf("CLAUDE_CODE_DISABLE_AUTO_MEMORY = %q in the judge's environment, want 1", got)
 	}
 }
@@ -448,17 +425,15 @@ func TestPairJudgeRecordsItsHeadlessCall(t *testing.T) {
 func TestJudgeGetsTheAPIKeyFromItsFile(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, content string }{{"key", "sk-test\n"}, {"empty", ""}} {
-		stub := newPJStub(t, "printf '%s' \"$ANTHROPIC_API_KEY\" > '"+t.TempDir()+"/unused'\nprintf '%s' \"$ANTHROPIC_API_KEY\" > $(dirname $0)/key\n"+pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+		stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
 		keyFile := filepath.Join(t.TempDir(), "key")
 		guardtest.WriteFile(t, keyFile, c.content)
-		env := guardtest.PolicyFlowEnv(t, pjPolicy(`"planner":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]},"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`),
-			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd(), "FLOW_HEADLESS_API_KEY_FILE="+keyFile)
+		env := pjEnv(t, pjPlannerPolicy, stub, "FLOW_HEADLESS_API_KEY_FILE="+keyFile)
 		env.Environ = pjChildEnviron("")
 		r := runGuard("pair-judge", []string{"planner", pjDigest(t, "d")}, env)
-		got, _ := os.ReadFile(stub.dir + "/key")
 		switch c.name {
 		case "key":
-			if r.Rc != 0 || string(got) != "sk-test" {
+			if got := stub.envVal(t, "ANTHROPIC_API_KEY"); r.Rc != 0 || got != "sk-test" {
 				t.Errorf("rc=%d key=%q err=%q", r.Rc, got, r.Err)
 			}
 		default:
@@ -474,7 +449,7 @@ func TestJudgeGetsTheAPIKeyFromItsFile(t *testing.T) {
 func TestJudgeKeyFileOffAndDefault(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"off", "default"} {
-		stub := newPJStub(t, "printf '%s' \"$ANTHROPIC_API_KEY\" > $(dirname $0)/key\n"+pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+		stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
 		home := t.TempDir()
 		guardtest.WriteFile(t, home+"/.config/flow/headless-api-key", "sk-home\n")
 		extra := "HOME=" + home
@@ -482,11 +457,10 @@ func TestJudgeKeyFileOffAndDefault(t *testing.T) {
 		if mode == "off" {
 			extra, want = "FLOW_HEADLESS_API_KEY_FILE=off", ""
 		}
-		env := guardtest.PolicyFlowEnv(t, pjPolicy(`"planner":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]},"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`),
-			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd(), extra, "HOME="+home)
+		env := pjEnv(t, pjPlannerPolicy, stub, "HOME="+home, extra)
 		env.Environ = pjChildEnviron("")
 		runGuard("pair-judge", []string{"planner", pjDigest(t, "d")}, env)
-		if got, _ := os.ReadFile(stub.dir + "/key"); string(got) != want {
+		if got := stub.envVal(t, "ANTHROPIC_API_KEY"); got != want {
 			t.Errorf("%s: key %q, want %q", mode, got, want)
 		}
 	}
@@ -498,7 +472,7 @@ func TestImplementerOpusLowStandsAsJudged(t *testing.T) {
 	t.Parallel()
 	pol := pjPolicy(`"implementer":{"base":["opus/flow-low","sonnet/flow-low","opus/flow-high"],"optin":[],"marked":[]},"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`)
 	stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
-	env := guardtest.PolicyFlowEnv(t, pol, "FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+	env := pjEnv(t, pol, stub)
 	if r := runGuard("pair-judge", []string{"implementer", pjDigest(t, "d")}, env); !strings.HasPrefix(r.Stdout, "opus low judge") {
 		t.Fatalf("stdout %q, want the judged opus low", r.Stdout)
 	}
@@ -519,30 +493,26 @@ func TestJudgeKeyOnlyForAnthropicBaseURL(t *testing.T) {
 		{"https://evil.example/api.anthropic.com", ""},
 		{"not a url", ""},
 	} {
-		stub := newPJStub(t, "printf '%s' \"$ANTHROPIC_API_KEY\" > $(dirname $0)/key\n"+pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+		stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
 		keyFile := filepath.Join(t.TempDir(), "key")
 		guardtest.WriteFile(t, keyFile, "sk-dummy\n")
-		env := guardtest.PolicyFlowEnv(t, pjPolicy(`"planner":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]},"pair-judge":{"base":["sonnet/flow-low"],"optin":[],"marked":[]}`),
-			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd(), "FLOW_HEADLESS_API_KEY_FILE="+keyFile)
+		env := pjEnv(t, pjPlannerPolicy, stub, "FLOW_HEADLESS_API_KEY_FILE="+keyFile)
 		env.Environ = pjChildEnviron(c.base)
 		runGuard("pair-judge", []string{"planner", pjDigest(t, "d")}, env)
-		if got, _ := os.ReadFile(stub.dir + "/key"); string(got) != c.want {
+		if got := stub.envVal(t, "ANTHROPIC_API_KEY"); got != c.want {
 			t.Errorf("base %q: key %q, want %q", c.base, got, c.want)
 		}
 	}
 }
 
-// pjChildEnviron is the process environment without any ANTHROPIC_* entry,
-// plus ANTHROPIC_BASE_URL=base when base is set: a judge child's environment
-// independent of the session running the tests.
+// pjPlannerPolicy gives the planner two base pairs and the judge its row.
+var pjPlannerPolicy = pjPolicy(`"planner":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
+
+// pjChildEnviron is a judge child's environment with no ANTHROPIC_* entry,
+// plus ANTHROPIC_BASE_URL=base when base is set.
 func pjChildEnviron(base string) func() []string {
 	return func() []string {
-		var out []string
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "ANTHROPIC_") {
-				out = append(out, kv)
-			}
-		}
+		out := []string{"PATH=/usr/bin"}
 		if base != "" {
 			out = append(out, "ANTHROPIC_BASE_URL="+base)
 		}
@@ -570,7 +540,7 @@ func TestJudgeArgvGolden(t *testing.T) {
 func TestPairJudgeCrossHarnessFiltering(t *testing.T) {
 	t.Parallel()
 	policy := pjPolicy(`"implementer":{"base":["opus/flow-medium","sonnet/flow-low","agy/flash","agy/pro"],"optin":[],"marked":[]}`)
-	sysOf := func(stub pjStub) string {
+	sysOf := func(stub *pjStub) string {
 		a := stub.argv(t)
 		if i := slices.Index(a, "--system-prompt"); i >= 0 && i+1 < len(a) {
 			return a[i+1]

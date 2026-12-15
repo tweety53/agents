@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -207,12 +206,11 @@ func changePlanStoreDir(env core.Env, stderr io.Writer, key string) (string, int
 	if !ok {
 		return "", 1
 	}
-	cmd := exec.Command(flow, "state", "find", key)
-	cmd.Dir = env.Dir
-	out, err := cmd.Output()
-	if err != nil {
+	r := core.Runner(env)(core.Call{Name: flow, Args: []string{"state", "find", key}, Dir: env.Dir})
+	if r.Code != 0 || r.Err != nil {
 		return "", 1
 	}
+	out := r.Stdout
 	var found struct {
 		Records []struct {
 			ProjectKey json.RawMessage            `json:"projectKey"`

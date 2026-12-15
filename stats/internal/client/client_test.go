@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,26 +47,11 @@ func genuineDaemon(handler http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func deadPortURL(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("close listener: %v", err)
-	}
-	// Nothing listens on addr any more: connections to it refuse.
-	return "http://" + addr
-}
-
 func TestGetChangeSucceedsOn200(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	body, err := c.GetChange(context.Background(), "proj", "name")
@@ -80,208 +63,56 @@ func TestGetChangeSucceedsOn200(t *testing.T) {
 	}
 }
 
-func TestGetChangeReportsNotFoundDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"not found"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-	if errors.Is(err, client.ErrUnavailable) {
-		t.Errorf("a legitimate 404 must not also read as ErrUnavailable")
-	}
-}
-
-func TestGetChangeFallsBackOnDeadPort(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestGetChangeFallsBackOnMalformedBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{not valid json`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestGetChangeFallsBackOnServerError(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-// TestGetChangeFallsBackWhenNotFoundLacksDaemonHeader is F1's
-// reproduction: a bare foreign server -- no flowd behind it at all --
-// answering 404 on this path (a generic API gateway's default, a stale
-// service, a test fixture like Python's http.server) must fall back, not
-// be trusted as "the store correctly reports no such record". Only a
-// response carrying the daemon header may be treated as a store answer.
-func TestGetChangeFallsBackWhenNotFoundLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`Not Found`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 404 must fall back)", err)
-	}
-	if errors.Is(err, client.ErrNotFound) {
-		t.Errorf("a 404 lacking the daemon header must not be trusted as ErrNotFound")
-	}
-}
-
-// TestGetChangeFallsBackWhenSuccessLacksDaemonHeader closes the same gap
-// on the success path: a foreign 200 must not be trusted as a store
-// answer either, since a client that trusted it would report a change as
-// found (or, on PutChange, as written) when the real store was never
-// reached at all.
-func TestGetChangeFallsBackWhenSuccessLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.GetChange(context.Background(), "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 200 must fall back)", err)
+// TestGetChangeMapsEveryResponseToItsError covers what GetChange does with
+// each answer. A response lacking the daemon header is a look-alike (a
+// stale service, a gateway default): never trusted, whatever its status,
+// so it falls back instead of reading as "no such record".
+func TestGetChangeMapsEveryResponseToItsError(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body       string
+		fromDaemon bool
+		wantErr    error
+	}{
+		{"404 from the daemon is not found", http.StatusNotFound, `{"error":"not found"}`, true, client.ErrNotFound},
+		{"malformed body", http.StatusOK, `{not valid json`, true, client.ErrUnavailable},
+		{"server error", http.StatusInternalServerError, ``, true, client.ErrUnavailable},
+		{"look-alike 404", http.StatusNotFound, `Not Found`, false, client.ErrUnavailable},
+		{"look-alike 200", http.StatusOK, `{"state":"IN_PROGRESS"}`, false, client.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			if tc.fromDaemon {
+				h = genuineDaemon(h)
+			}
+			srv := newInProc(h)
+			_, err := client.New(srv.URL, srv.Client()).GetChange(context.Background(), "proj", "name")
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			for _, other := range []error{client.ErrNotFound, client.ErrUnavailable} {
+				if other != tc.wantErr && errors.Is(err, other) {
+					t.Errorf("err = %v must not also read as %v", err, other)
+				}
+			}
+		})
 	}
 }
 
 func TestPutChangeSucceedsOn200(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"state":"IN_PROGRESS"}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	err := c.PutChange(context.Background(), "proj", "name", []byte(`{"state":"IN_PROGRESS"}`))
 	if err != nil {
 		t.Fatalf("PutChange: %v", err)
-	}
-}
-
-func TestPutChangeReportsRefusalDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"refused"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	err := c.PutChange(context.Background(), "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrRefused) {
-		t.Fatalf("err = %v, want ErrRefused", err)
-	}
-	if errors.Is(err, client.ErrUnavailable) {
-		t.Errorf("a 409 refusal must not also read as ErrUnavailable -- it is not a fallback trigger")
-	}
-}
-
-// TestPutChangeFallsBackWhenRefusalLacksDaemonHeader is F1's core
-// reproduction: pointing PutChange at a bare foreign server answering 409
-// on PUT must fall back, not be reported as a genuine monotonic refusal --
-// this exact confusion previously made the CLI exit 1 (blocking) against
-// any process squatting the configured port, with no database, no
-// flowd, and no store involved at all.
-func TestPutChangeFallsBackWhenRefusalLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`Conflict`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	err := c.PutChange(context.Background(), "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 409 must fall back)", err)
-	}
-	if errors.Is(err, client.ErrRefused) {
-		t.Errorf("a 409 lacking the daemon header must not be trusted as ErrRefused")
-	}
-}
-
-func TestPutChangeFallsBackOnDeadPort(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	err := c.PutChange(context.Background(), "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestPutChangeFallsBackOnTimeout(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-
-	err := c.PutChange(ctx, "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestPutChangeFallsBackOnNon2xxThatIsNotRefusal(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"malformed"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	err := c.PutChange(context.Background(), "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-	if errors.Is(err, client.ErrRefused) {
-		t.Errorf("a 400 is not the monotonic refusal and must not read as ErrRefused")
-	}
-}
-
-func TestPutChangeFallsBackOnMalformedResponseBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`not json at all`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	err := c.PutChange(context.Background(), "proj", "name", []byte(`{}`))
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
 
@@ -297,7 +128,7 @@ func TestPutChangeFallsBackOnMalformedResponseBody(t *testing.T) {
 // every historic change with tasks, dispatches and costs, which no CLI
 // caller reads and which made `state list` outlast its 2 s timeout.
 func TestListOpenChangesAsksTheHeadsRoute(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/changes/heads" {
 			t.Errorf("path = %q, want /api/v1/changes/heads", r.URL.Path)
 		}
@@ -313,7 +144,6 @@ func TestListOpenChangesAsksTheHeadsRoute(t *testing.T) {
 			{"projectKey":"proj","name":"kan-2","state":"IN_PROGRESS","updatedAt":"2026-08-13T11:00:00Z","updatedBy":"/flow"}
 		]}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	rows, err := c.ListOpenChanges(context.Background(), "proj")
@@ -334,7 +164,7 @@ func TestListOpenChangesAsksTheHeadsRoute(t *testing.T) {
 // TestListChangesByPrefixSendsThePrefix asserts the prefix resolver's
 // lookup is filtered server-side, on the same lean route.
 func TestListChangesByPrefixSendsThePrefix(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/changes/heads" {
 			t.Errorf("path = %q, want /api/v1/changes/heads", r.URL.Path)
 		}
@@ -344,7 +174,6 @@ func TestListChangesByPrefixSendsThePrefix(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"rows":[{"projectKey":"proj","name":"kan-1-a","state":"FINISHED"}]}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	rows, err := c.ListChangesByPrefix(context.Background(), "proj", "kan-1")
@@ -357,11 +186,10 @@ func TestListChangesByPrefixSendsThePrefix(t *testing.T) {
 }
 
 func TestListOpenChangesEmptyReturnsEmptyNotError(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"rows":[]}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	rows, err := c.ListOpenChanges(context.Background(), "proj")
@@ -370,64 +198,6 @@ func TestListOpenChangesEmptyReturnsEmptyNotError(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Errorf("rows = %+v, want empty", rows)
-	}
-}
-
-func TestListOpenChangesFallsBackOnDeadPort(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	_, err := c.ListOpenChanges(context.Background(), "proj")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestListOpenChangesFallsBackOnServerError(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListOpenChanges(context.Background(), "proj")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestListOpenChangesFallsBackOnMalformedBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`not json at all`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListOpenChanges(context.Background(), "proj")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-// TestListOpenChangesFallsBackWhenSuccessLacksDaemonHeader is F1's own
-// mutation check on this method: a bare look-alike server answering 200
-// with a well-formed heads body, but never setting Flow-Daemon, must
-// still be treated as unreachable. Mutating the header check in
-// listChangeHeads (deleting the `if !fromDaemon` branch, or comparing
-// against the wrong constant) is exactly what this test would catch --
-// the response body alone is indistinguishable from a genuine one, so the
-// header is the only thing standing between a caller and reporting a
-// forged, always-empty-or-stale "complete" list as the real one.
-func TestListOpenChangesFallsBackWhenSuccessLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"rows":[{"name":"kan-1","state":"STARTED"}]}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.ListOpenChanges(context.Background(), "proj")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 200 must fall back)", err)
 	}
 }
 
@@ -461,11 +231,10 @@ func minimalEndReq() client.EndStageRequest {
 }
 
 func TestBeginStageSucceedsOn200(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"stageRunId":42,"attempt":1}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	result, err := c.BeginStage(context.Background(), minimalBeginReq())
@@ -481,11 +250,10 @@ func TestBeginStageSucceedsOn200(t *testing.T) {
 // warning: a begin response that names superseded runs carries them into
 // the result, so the CLI can warn at write time.
 func TestBeginStageParsesSupersededRuns(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"stageRunId":42,"attempt":2,"superseded":[{"id":41,"command":"/flow","stage":"flow.review-panel","attempt":1}]}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	result, err := c.BeginStage(context.Background(), minimalBeginReq())
@@ -498,145 +266,11 @@ func TestBeginStageParsesSupersededRuns(t *testing.T) {
 	}
 }
 
-func TestBeginStageFallsBackOnDeadPort(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestBeginStageFallsBackOnTimeout(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-
-	_, err := c.BeginStage(ctx, minimalBeginReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestBeginStageFallsBackOnNon2xxThatIsNotAKnownRefusal(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"internal error"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestBeginStageFallsBackWhenResponseLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 200 must fall back)", err)
-	}
-}
-
-func TestBeginStageFallsBackOnMalformedResponseBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`not json at all`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-// TestBeginStageReportsUndocumentedStageDistinctly pins the 400 case a
-// daemon actually raises for internal/stages.Validate's own refusal: the
-// response body's Code field is "undocumented_stage", which must map to
-// ErrUndocumentedStage and *not* the generic ErrStageMarkRejected.
-func TestBeginStageReportsUndocumentedStageDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"flow: \"bogus\" is not a documented stage","code":"undocumented_stage"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrUndocumentedStage) {
-		t.Fatalf("err = %v, want ErrUndocumentedStage", err)
-	}
-	if errors.Is(err, client.ErrStageMarkRejected) {
-		t.Errorf("an undocumented-stage 400 must not also read as the generic ErrStageMarkRejected")
-	}
-	if errors.Is(err, client.ErrUnavailable) {
-		t.Errorf("a 400 carrying the daemon header is not a fallback trigger")
-	}
-}
-
-// TestBeginStageReportsGenericRejectionDistinctly is F1's core
-// reproduction: a 400 raised for a reason *other* than an undocumented
-// stage name (here, a missing required field -- no "code" at all in the
-// body) must map to ErrStageMarkRejected, not be misreported as
-// ErrUndocumentedStage. Before this task's fix, every 400 mapped to
-// ErrUndocumentedStage unconditionally, which would have made this test
-// fail.
-func TestBeginStageReportsGenericRejectionDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"projectKey, changeName, command, stage and harness are all required"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrStageMarkRejected) {
-		t.Fatalf("err = %v, want ErrStageMarkRejected", err)
-	}
-	if errors.Is(err, client.ErrUndocumentedStage) {
-		t.Errorf("a non-stage-name 400 must not be misreported as ErrUndocumentedStage -- this is exactly F1's defect")
-	}
-	if errors.Is(err, client.ErrUnavailable) {
-		t.Errorf("a 400 carrying the daemon header is not a fallback trigger")
-	}
-}
-
-func TestBeginStageReportsRefusalDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"refused"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.BeginStage(context.Background(), minimalBeginReq())
-	if !errors.Is(err, client.ErrRefused) {
-		t.Fatalf("err = %v, want ErrRefused", err)
-	}
-}
-
 func TestEndStageSucceedsOn200(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"stageRunId":42,"attempt":2}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	result, err := c.EndStage(context.Background(), minimalEndReq())
@@ -648,136 +282,111 @@ func TestEndStageSucceedsOn200(t *testing.T) {
 	}
 }
 
-func TestEndStageFallsBackOnDeadPort(t *testing.T) {
-	c := client.New(deadPortURL(t), &http.Client{Timeout: time.Second})
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
+// TestClientMapsEveryFailureToItsError covers how each write/list method
+// classifies a failed answer. A response lacking the daemon header is a
+// look-alike (a stale service, a gateway default, a process squatting the
+// port): never trusted, whatever its status, so it falls back instead of
+// reading as a refusal. A 400 maps to ErrUndocumentedStage only when the
+// body's code says so; any other 400 is the generic ErrStageMarkRejected.
+func TestClientMapsEveryFailureToItsError(t *testing.T) {
+	calls := map[string]func(context.Context, *client.Client) error{
+		"GetChange": func(ctx context.Context, c *client.Client) error {
+			_, err := c.GetChange(ctx, "proj", "name")
+			return err
+		},
+		"PutChange": func(ctx context.Context, c *client.Client) error {
+			return c.PutChange(ctx, "proj", "name", []byte(`{}`))
+		},
+		"ListOpenChanges": func(ctx context.Context, c *client.Client) error {
+			_, err := c.ListOpenChanges(ctx, "proj")
+			return err
+		},
+		"BeginStage": func(ctx context.Context, c *client.Client) error {
+			_, err := c.BeginStage(ctx, minimalBeginReq())
+			return err
+		},
+		"EndStage": func(ctx context.Context, c *client.Client) error {
+			_, err := c.EndStage(ctx, minimalEndReq())
+			return err
+		},
+	}
+	const (
+		dead    = -1
+		timeout = -2
+	)
+	undocumented := `{"error":"flow: \"bogus\" is not a documented stage","code":"undocumented_stage"}`
+	missingField := `{"error":"projectKey, changeName, command and stage are all required"}`
+	stageCases := func(call string) []clientFailure {
+		return []clientFailure{
+			{call, dead, "", true, client.ErrUnavailable},
+			{call, timeout, `{"stageRunId":1,"attempt":1}`, true, client.ErrUnavailable},
+			{call, http.StatusInternalServerError, `{"error":"internal error"}`, true, client.ErrUnavailable},
+			{call, http.StatusOK, `{"stageRunId":1,"attempt":1}`, false, client.ErrUnavailable},
+			{call, http.StatusOK, `not json at all`, true, client.ErrUnavailable},
+			{call, http.StatusBadRequest, undocumented, true, client.ErrUndocumentedStage},
+			{call, http.StatusBadRequest, missingField, true, client.ErrStageMarkRejected},
+			{call, http.StatusConflict, `{"error":"refused"}`, true, client.ErrRefused},
+		}
+	}
+	cases := []clientFailure{
+		{"GetChange", dead, "", true, client.ErrUnavailable},
+		{"PutChange", dead, "", true, client.ErrUnavailable},
+		{"PutChange", timeout, `{}`, true, client.ErrUnavailable},
+		{"PutChange", http.StatusConflict, `{"error":"refused"}`, true, client.ErrRefused},
+		{"PutChange", http.StatusConflict, `Conflict`, false, client.ErrUnavailable},
+		{"PutChange", http.StatusBadRequest, `{"error":"malformed"}`, true, client.ErrUnavailable},
+		{"PutChange", http.StatusOK, `not json at all`, true, client.ErrUnavailable},
+		{"ListOpenChanges", dead, "", true, client.ErrUnavailable},
+		{"ListOpenChanges", http.StatusInternalServerError, ``, true, client.ErrUnavailable},
+		{"ListOpenChanges", http.StatusOK, `not json at all`, true, client.ErrUnavailable},
+		{"ListOpenChanges", http.StatusOK, `{"rows":[{"name":"kan-1","state":"STARTED"}]}`, false, client.ErrUnavailable},
+		{"EndStage", http.StatusNotFound, `{"error":"no open stage run"}`, true, client.ErrNotFound},
+	}
+	cases = append(cases, stageCases("BeginStage")...)
+	cases = append(cases, stageCases("EndStage")...)
+	sentinels := []error{client.ErrNotFound, client.ErrUnavailable, client.ErrRefused, client.ErrUndocumentedStage, client.ErrStageMarkRejected}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s/%d/daemon=%v/%s", tc.call, tc.status, tc.fromDaemon, tc.body), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := deadClient(t)
+			if tc.status != dead {
+				h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					status := tc.status
+					if status == timeout {
+						// The caller gives up while the daemon is still working.
+						cancel()
+						<-r.Context().Done()
+						status = http.StatusOK
+					}
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(tc.body))
+				})
+				if tc.fromDaemon {
+					h = genuineDaemon(h)
+				}
+				srv := newInProc(h)
+				c = client.New(srv.URL, srv.Client())
+			}
+			err := calls[tc.call](ctx, c)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			for _, other := range sentinels {
+				if other != tc.wantErr && errors.Is(err, other) {
+					t.Errorf("err = %v must not also read as %v", err, other)
+				}
+			}
+		})
 	}
 }
 
-func TestEndStageFallsBackOnTimeout(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-
-	_, err := c.EndStage(ctx, minimalEndReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestEndStageFallsBackOnNon2xxThatIsNotAKnownRefusal(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error":"internal error"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestEndStageFallsBackWhenResponseLacksDaemonHeader(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"stageRunId":1,"attempt":1}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable (a look-alike 200 must fall back)", err)
-	}
-}
-
-func TestEndStageFallsBackOnMalformedResponseBody(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`not json at all`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
-}
-
-func TestEndStageReportsUndocumentedStageDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"flow: \"bogus\" is not a documented stage","code":"undocumented_stage"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrUndocumentedStage) {
-		t.Fatalf("err = %v, want ErrUndocumentedStage", err)
-	}
-	if errors.Is(err, client.ErrStageMarkRejected) {
-		t.Errorf("an undocumented-stage 400 must not also read as the generic ErrStageMarkRejected")
-	}
-}
-
-// TestEndStageReportsGenericRejectionDistinctly is EndStage's half of F1's
-// reproduction -- see TestBeginStageReportsGenericRejectionDistinctly.
-func TestEndStageReportsGenericRejectionDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"projectKey, changeName, command, stage and outcome are all required"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrStageMarkRejected) {
-		t.Fatalf("err = %v, want ErrStageMarkRejected", err)
-	}
-	if errors.Is(err, client.ErrUndocumentedStage) {
-		t.Errorf("a non-stage-name 400 must not be misreported as ErrUndocumentedStage -- this is exactly F1's defect")
-	}
-}
-
-func TestEndStageReportsNotFoundDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"error":"no open stage run"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-}
-
-func TestEndStageReportsRefusalDistinctly(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"error":"refused"}`))
-	}))
-	defer srv.Close()
-
-	c := client.New(srv.URL, srv.Client())
-	_, err := c.EndStage(context.Background(), minimalEndReq())
-	if !errors.Is(err, client.ErrRefused) {
-		t.Fatalf("err = %v, want ErrRefused", err)
-	}
+type clientFailure struct {
+	call       string
+	status     int
+	body       string
+	fromDaemon bool
+	wantErr    error
 }
 
 // --- F6: a real api.Server wired to a real client.Client ---
@@ -1107,8 +716,7 @@ func TestClientAgreesWithRealDaemonOverDaemonHeader(t *testing.T) {
 		t.Fatalf("api.New: %v", err)
 	}
 
-	srv := httptest.NewServer(apiServer.Handler())
-	defer srv.Close()
+	srv := newInProc(apiServer.Handler())
 
 	c := client.New(srv.URL, srv.Client())
 
@@ -1152,7 +760,7 @@ func TestClientAgreesWithRealDaemonOverDaemonHeader(t *testing.T) {
 // key at all rather than an empty word.
 func TestClientSetFindingStatusSendsCategory(t *testing.T) {
 	var bodies []map[string]json.RawMessage
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Fatalf("read PATCH body: %v", err)
@@ -1164,7 +772,6 @@ func TestClientSetFindingStatusSendsCategory(t *testing.T) {
 		bodies = append(bodies, wire)
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	if err := c.SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "deferred doc wording only", "doc-only"); err != nil {
@@ -1191,7 +798,7 @@ func TestClientSetFindingStatusSendsCategory(t *testing.T) {
 // look-alike server missing the daemon header reads as ErrUnavailable,
 // exactly as listChangeHeads requires.
 func TestFindStateDecodesRecords(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/changes/find" || r.URL.Query().Get("name") != "kan-1" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -1201,7 +808,6 @@ func TestFindStateDecodesRecords(t *testing.T) {
 			{"projectKey":"proj-b","name":"kan-1","state":"IN_PROGRESS","updatedAt":"2026-09-10T11:00:00Z","updatedBy":"/flow"}
 		]}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	got, err := c.FindState(context.Background(), "kan-1")
@@ -1221,10 +827,9 @@ func TestFindStateDecodesRecords(t *testing.T) {
 		t.Errorf("records[1] = %+v", got[1])
 	}
 
-	lookalike := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	lookalike := newInProc(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"source":"store","complete":true,"records":[]}`))
 	}))
-	defer lookalike.Close()
 	c2 := client.New(lookalike.URL, lookalike.Client())
 	if _, err := c2.FindState(context.Background(), "kan-1"); !errors.Is(err, client.ErrUnavailable) {
 		t.Fatalf("err = %v, want ErrUnavailable for a response missing the daemon header", err)
@@ -1248,62 +853,40 @@ func restartMarker(t *testing.T, rawURL string) string {
 
 func TestGetChangeRetriesRefusedDialWhileFlowdRestarts(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	base := deadPortURL(t)
-	restartMarker(t, base)
-	addr := strings.TrimPrefix(base, "http://")
-	// Closed by the test itself, so a Serve that starts after a failed test
-	// returns at once instead of outliving it.
-	srv := &http.Server{Handler: genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	restartMarker(t, deadAddr)
+	tr := &refusedTransport{refuse: 1, next: handlerTransport{genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "{}")
-	})}
-	t.Cleanup(func() { _ = srv.Close() })
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			return
-		}
-		_ = srv.Serve(ln)
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if _, err := client.New(base, http.DefaultClient).GetChange(ctx, "proj", "name"); err != nil {
+	})}}
+	if _, err := client.New(deadAddr, &http.Client{Transport: tr}).GetChange(context.Background(), "proj", "name"); err != nil {
 		t.Fatalf("GetChange while restarting: %v", err)
 	}
-}
-
-func TestGetChangeFailsFastOnRefusedDialWithoutRestartMarker(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	base := deadPortURL(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	start := time.Now()
-	_, err := client.New(base, http.DefaultClient).GetChange(ctx, "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("want ErrUnavailable, got %v", err)
-	}
-	if d := time.Since(start); d >= 500*time.Millisecond {
-		t.Fatalf("took %v, want a fast failure", d)
+	if tr.dials != 2 {
+		t.Errorf("dials = %d, want 2 (one refused, one answered)", tr.dials)
 	}
 }
 
-func TestGetChangeIgnoresStaleRestartMarker(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	base := deadPortURL(t)
-	marker := restartMarker(t, base)
-	old := time.Now().Add(-3 * time.Minute)
-	if err := os.Chtimes(marker, old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	start := time.Now()
-	_, err := client.New(base, http.DefaultClient).GetChange(ctx, "proj", "name")
-	if !errors.Is(err, client.ErrUnavailable) {
-		t.Fatalf("want ErrUnavailable, got %v", err)
-	}
-	if d := time.Since(start); d >= 500*time.Millisecond {
-		t.Fatalf("took %v, want a fast failure", d)
+func TestGetChangeFailsFastOnRefusedDialWithoutFreshRestartMarker(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T){
+		"no marker": func(*testing.T) {},
+		"stale marker": func(t *testing.T) {
+			old := time.Now().Add(-3 * time.Minute)
+			if err := os.Chtimes(restartMarker(t, deadAddr), old, old); err != nil {
+				t.Fatalf("chtimes: %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", t.TempDir())
+			setup(t)
+			tr := &refusedTransport{refuse: -1}
+			_, err := client.New(deadAddr, &http.Client{Transport: tr}).GetChange(context.Background(), "proj", "name")
+			if !errors.Is(err, client.ErrUnavailable) {
+				t.Fatalf("want ErrUnavailable, got %v", err)
+			}
+			if tr.dials != 1 {
+				t.Errorf("dials = %d, want 1 (no retry)", tr.dials)
+			}
+		})
 	}
 }
 

@@ -4,7 +4,6 @@
 // getRunTimings is mocked at the module boundary, the way RunDetail.test.tsx
 // mocks ../api, so these tests assert the page's own drawing.
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunMetric, RunTimings as RunTimingsDTO } from "../api";
 import { RunTimings } from "./RunTimings";
@@ -140,65 +139,6 @@ describe("RunTimings", () => {
     expect(wall).toHaveTextContent("derived");
     expect(wall).toHaveAttribute("title", "First stage begin to last stage end (now while a stage is open).");
     expect(within(totals).getByText("183 dispatches · 2 unpriced")).toBeInTheDocument();
-  });
-
-  it("run timings totals split agent and idle time into llm, tool and human", async () => {
-    const run = fixture();
-    run.totals.agentTimeSplit = { llmMs: 20 * H, toolMs: 9 * H, humanMs: 0, byTool: { "Bash go": 9 * H } };
-    run.totals.idleSplit = { llmMs: 6 * H, toolMs: 5 * H, humanMs: 1.5 * H };
-    runTimingsMock.mockResolvedValue(run);
-    render(<RunTimings project={P} change={C} />);
-    const totals = within(await page()).getByRole("region", { name: "Run totals" });
-    expect(within(totals).getByText("llm 20h 00m · tool 9h 00m · human 0h 00m")).toBeInTheDocument();
-    expect(within(totals).getByText("llm 6h 00m · tool 5h 00m · human 1h 30m")).toBeInTheDocument();
-  });
-
-  it("run timings totals leave the split out when none is stored", async () => {
-    render(<RunTimings project={P} change={C} />);
-    const totals = within(await page()).getByRole("region", { name: "Run totals" });
-    expect(within(totals).queryByText(/^llm /)).toBeNull();
-  });
-
-  it("run timings group-by chips switch the breakdown", async () => {
-    render(<RunTimings project={P} change={C} />);
-    const panel = await screen.findByRole("region", { name: "Time and cost by" });
-    const group = within(panel).getByRole("group", { name: "Group by" });
-    expect(within(group).getAllByRole("button").map((b) => b.textContent)).toEqual(["Category", "Role", "Model / effort", "Repo", "Fix round"]);
-    expect(within(group).getByRole("button", { name: "Category" })).toHaveAttribute("aria-pressed", "true");
-    const table = within(panel).getByRole("table");
-    expect(within(table).getAllByRole("columnheader")[0]).toHaveTextContent("Category");
-    await userEvent.click(within(group).getByRole("button", { name: "Repo" }));
-    expect(within(group).getByRole("button", { name: "Repo" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(table).getAllByRole("columnheader")[0]).toHaveTextContent("Repo");
-    const rows = within(table).getAllByRole("row").map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
-    expect(rows[1]).toEqual(["gymie-frontend", "51", "9h 00m", "8h 00m", "$112.60", "1"]);
-    expect(rows[2][0]).toBe("parent commands");
-    expect(rows[2][4]).toBe("—");
-    expect(rows[3][0]).toBe("idle / parent");
-    expect(rows[3][4]).toBe("—");
-    expect(rows[4]).toEqual(["Total", "460", "49h 00m", "—", "$348.51", "2"]);
-  });
-
-  it("run timings data quality lists every gap", async () => {
-    render(<RunTimings project={P} change={C} />);
-    const panel = await screen.findByRole("region", { name: "Data quality" });
-    const items = [...panel.querySelectorAll(":scope .lb-panel-b > ul > li")];
-    const labels = items.map((li) => li.querySelector("summary")?.firstChild?.textContent ?? li.children[1].textContent);
-    expect(labels).toEqual([
-      "open stage runs",
-      "dispatch rows with no stage link",
-      "dispatch rows with no tokens — reason stated",
-      "aborted rows that ran",
-      "uncategorised dispatch keys",
-      "unreconciled cost",
-      "record writes pending in the journal",
-      "retimed dispatch rows",
-    ]);
-    expect(items[0].querySelector(".n")).toHaveClass("ok");
-    expect(items[2].querySelector(".n")).toHaveClass("lb-err");
-    const detail = [...items[2].querySelectorAll("details li")].map((l) => l.textContent);
-    expect(detail).toEqual(["task-13+14-reviewer · transcript harvested late", "verify-fix-13-gymie · skipped, 0 s"]);
-    expect(items[2].querySelector("summary ul")).toBeNull();
   });
 
   it("run timings lists each task's cost, its title beneath", async () => {

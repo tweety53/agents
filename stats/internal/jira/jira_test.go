@@ -96,9 +96,7 @@ func (r *recordingServer) handler() http.HandlerFunc {
 
 func newTestClient(t *testing.T, h http.HandlerFunc) (*Client, *[]time.Duration) {
 	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	c := New(Config{Site: srv.URL, Email: "ops@example.com", APIToken: "token"}, srv.Client())
+	c := New(Config{Site: "http://jira.test", Email: "ops@example.com", APIToken: "token"}, handlerClient(h))
 	var pauses []time.Duration
 	c.pause = func(ctx context.Context, d time.Duration) error {
 		pauses = append(pauses, d)
@@ -363,9 +361,7 @@ func TestTransitionStopsAtBudget(t *testing.T) {
 	h := func(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(h))
-	defer srv.Close()
-	c := New(Config{Site: srv.URL, Email: "e@example.com", APIToken: "t"}, srv.Client())
+	c := New(Config{Site: "http://jira.test", Email: "e@example.com", APIToken: "t"}, handlerClient(http.HandlerFunc(h)))
 	c.budget = 300 * time.Millisecond
 
 	start := time.Now()
@@ -377,4 +373,25 @@ func TestTransitionStopsAtBudget(t *testing.T) {
 	if elapsed >= transitionBudget {
 		t.Errorf("ladder ran %s, at or past its own %v budget", elapsed, transitionBudget)
 	}
+}
+
+// handlerClient returns a client that serves every request from h in
+// process, with no socket.
+func handlerClient(h http.Handler) *http.Client {
+	return &http.Client{Transport: handlerTransport{h}}
+}
+
+type handlerTransport struct{ h http.Handler }
+
+func (tr handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	srvReq := req.Clone(req.Context())
+	srvReq.RequestURI = req.URL.RequestURI()
+	if srvReq.Body == nil {
+		srvReq.Body = http.NoBody
+	}
+	rec := httptest.NewRecorder()
+	tr.h.ServeHTTP(rec, srvReq)
+	resp := rec.Result()
+	resp.Request = req
+	return resp, nil
 }

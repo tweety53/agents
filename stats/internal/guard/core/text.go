@@ -4,7 +4,6 @@ package core
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -98,17 +97,19 @@ func crSortSep(env Env, lines []string, sep string, args ...string) ([]string, e
 	if !ok {
 		return nil, fmt.Errorf("no sort on PATH")
 	}
-	cmd := exec.Command(bin, args...)
-	cmd.Env = []string{}
+	c := Call{Name: bin, Args: args, Env: []string{}}
 	for _, k := range []string{"LANG", "LC_ALL", "LC_COLLATE", "LC_CTYPE"} {
 		if v, set := env.LookupEnv(k); set {
-			cmd.Env = append(cmd.Env, k+"="+v)
+			c.Env = append(c.Env, k+"="+v)
 		}
 	}
-	cmd.Stdin = strings.NewReader(strings.Join(lines, sep) + sep)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("sort: %v", err)
+	c.Stdin = strings.NewReader(strings.Join(lines, sep) + sep)
+	r := Runner(env)(c)
+	switch {
+	case r.Err != nil:
+		return nil, fmt.Errorf("sort: %v", r.Err)
+	case r.Code != 0:
+		return nil, fmt.Errorf("sort: exit status %d", r.Code)
 	}
-	return strings.Split(strings.TrimSuffix(string(out), sep), sep), nil
+	return strings.Split(strings.TrimSuffix(string(r.Stdout), sep), sep), nil
 }

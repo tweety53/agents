@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -150,7 +149,7 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if checkout == "" {
 		return refuse("regression-checkout-row-missing", "%s/.flow/project.md declares no `regression checkout` row — there is no Playwright to render with", args[0])
 	}
-	if vvGitClean(env, "-C", clone, "rev-parse", "--git-dir").Run() != nil {
+	if vvRun(env, vvGitClean(env, "-C", clone, "rev-parse", "--git-dir")).Code != 0 {
 		return refuse("design-repo-clone-missing", "the `design repo` clone %s is missing or not a git checkout", clone)
 	}
 
@@ -202,7 +201,7 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 			// frames' only source (an epic that committed them before tags
 			// existed): its committed frames stand, and a cited frame missing
 			// from it is the refusal.
-			if vvGitClean(env, "-C", clone, "rev-parse", "-q", "--verify", "refs/tags/"+tag).Run() == nil {
+			if vvRun(env, vvGitClean(env, "-C", clone, "rev-parse", "-q", "--verify", "refs/tags/"+tag)).Code == 0 {
 				return refuse("tag-names-committed-dir", "tag `%s` names a committed sub-directory %s — its frames would be the committed ones, not the tag's", tag, rel)
 			}
 			for _, id := range byTag[tag] {
@@ -252,11 +251,11 @@ func rfTracked(env core.Env, mroot, tag string) (string, bool) {
 		return "", true
 	}
 	probe := vvGitClean(env, "-C", mroot, "rev-parse", "--show-toplevel")
-	probe.Env = append(probe.Env, "LC_ALL=C")
-	if b, err := probe.CombinedOutput(); err != nil {
-		return "", strings.Contains(string(b), "not a git repository")
+	probe.Env, probe.Combined = append(probe.Env, "LC_ALL=C"), true
+	if r := vvRun(env, probe); r.Code != 0 {
+		return "", strings.Contains(string(r.Stdout), "not a git repository")
 	}
-	return core.Capture(vvGitClean(env, "-C", mroot, "ls-files", "--", tag))
+	return core.Trimmed(vvRun(env, vvGitClean(env, "-C", mroot, "ls-files", "--", tag)))
 }
 
 // rfRenderTag renders tag's pending ids into out: the tag fetched once when
@@ -270,9 +269,11 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 		return 0, nil, 2
 	}
 	ref := "refs/tags/" + tag
-	if vvGitClean(env, "-C", clone, "rev-parse", "-q", "--verify", ref).Run() != nil {
-		if b, err := vvGitClean(env, "-C", clone, "fetch", "-q", remote, ref+":"+ref).CombinedOutput(); err != nil {
-			return refuse("tag-unfetchable", "tag `%s` is not in %s and cannot be fetched from %s: %s", tag, clone, remote, strings.TrimSpace(string(b)))
+	if vvRun(env, vvGitClean(env, "-C", clone, "rev-parse", "-q", "--verify", ref)).Code != 0 {
+		fetch := vvGitClean(env, "-C", clone, "fetch", "-q", remote, ref+":"+ref)
+		fetch.Combined = true
+		if r := vvRun(env, fetch); r.Code != 0 {
+			return refuse("tag-unfetchable", "tag `%s` is not in %s and cannot be fetched from %s: %s", tag, clone, remote, strings.TrimSpace(string(r.Stdout)))
 		}
 	}
 	tree, err := os.MkdirTemp("", "render-frames-")
@@ -401,19 +402,16 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 		return refuse("cannot-write-gitignore", "cannot write %s/.gitignore: %v", out, err)
 	}
 	spec, _ := json.Marshal(jobs)
-	cmd := exec.Command(node, "-e", rfProgram, checkout, tree, out, string(spec))
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	stdout, err := cmd.Output()
-	switch rc := core.ExitCode(err); rc {
+	r := vvRun(env, core.Call{Name: node, Args: []string{"-e", rfProgram, checkout, tree, out, string(spec)}})
+	switch r.Code {
 	case 0:
 	case 3:
-		return refuse("playwright-test-does-not-resolve", "@playwright/test does not resolve from the regression checkout %s: %s", checkout, strings.TrimSpace(errb.String()))
+		return refuse("playwright-test-does-not-resolve", "@playwright/test does not resolve from the regression checkout %s: %s", checkout, strings.TrimSpace(string(r.Stderr)))
 	default:
-		return refuse("renderer-exited", "the renderer exited %d: %s", rc, strings.TrimSpace(errb.String()))
+		return refuse("renderer-exited", "the renderer exited %d: %s", r.Code, strings.TrimSpace(string(r.Stderr)))
 	}
 	phones, badCrop := map[string]int{}, map[string]string{}
-	sc := bufio.NewScanner(bytes.NewReader(stdout))
+	sc := bufio.NewScanner(bytes.NewReader(r.Stdout))
 	for sc.Scan() {
 		if f := strings.Fields(sc.Text()); len(f) == 3 && f[0] == "PHONES" {
 			phones[f[1]], _ = strconv.Atoi(f[2])
@@ -452,24 +450,17 @@ func rfRenderTag(env core.Env, stderr io.Writer, clone, remote, checkout, tag, o
 // rfExport writes `git archive <ref>`'s regular files and directories under
 // dir; any other entry, and any name leaving dir, is skipped.
 func rfExport(env core.Env, clone, ref, dir string) error {
-	cmd := vvGitClean(env, "-C", clone, "archive", "--format=tar", ref)
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
+	r := vvRun(env, vvGitClean(env, "-C", clone, "archive", "--format=tar", ref))
+	if err := core.ResultErr(r); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(r.Stderr)))
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	tr := tar.NewReader(pipe)
+	tr := tar.NewReader(bytes.NewReader(r.Stdout))
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			cmd.Wait()
 			return err
 		}
 		if !filepath.IsLocal(h.Name) {
@@ -491,12 +482,8 @@ func rfExport(env core.Env, clone, ref, dir string) error {
 			}
 		}
 		if err != nil {
-			cmd.Wait()
 			return err
 		}
-	}
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(errb.String()))
 	}
 	return nil
 }
@@ -683,16 +670,4 @@ func cellPath(w, cell string) string {
 		return cell
 	}
 	return filepath.Join(w, cell)
-}
-
-// vvGitClean runs git without any inherited GIT_* variables.
-func vvGitClean(env core.Env, args ...string) *exec.Cmd {
-	cmd := core.EnvGit(env)(args...)
-	cmd.Env = []string{}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	return cmd
 }

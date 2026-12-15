@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -31,7 +29,7 @@ import (
 // carries (`ls-remote --exit-code` status 2) is refused by name; an unreachable remote never
 // refuses.
 //
-// Every call to origin is bounded at rbbRemoteTimeout, its process group killed, and runs with
+// Every call to origin is bounded at rbbRemoteTimeout (killed once it elapses) and runs with
 // `core.askpass=true`: a stalled host counts as unreachable, and a failed fetch still resolves
 // the possibly stale origin/HEAD. A full fetch of origin younger than originFreshFor in any of
 // the repository's worktrees stands in for this call's own; `--fetch` always fetches, for a
@@ -45,7 +43,9 @@ var rbbRemoteTimeout = 20 * time.Second
 
 func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) int {
 	// LC_ALL=C: the `HEAD branch:` line `remote show` prints is never translated.
-	git := core.EnvGit(env, "LC_ALL=C")
+	git := core.Git(env, 0, "LC_ALL=C")
+	fetch := core.Git(env, rbbRemoteTimeout, "LC_ALL=C")
+	remote := core.Git(env, rbbRemoteTimeout, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
 
 	force := len(args) > 0 && args[0] == "--fetch"
 	if force {
@@ -65,12 +65,12 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 		core.Reason(env, "not-a-directory")
 		return 2
 	}
-	if git("-C", dir, "rev-parse", "--git-dir").Run() != nil {
+	if git("-C", dir, "rev-parse", "--git-dir").Code != 0 {
 		fmt.Fprintf(stderr, "resolve-base-branch: %s is not a git worktree\n", dir)
 		core.Reason(env, "not-a-worktree")
 		return 2
 	}
-	if git("-C", dir, "remote", "get-url", "origin").Run() != nil {
+	if git("-C", dir, "remote", "get-url", "origin").Code != 0 {
 		fmt.Fprintf(stderr, "resolve-base-branch: no 'origin' remote configured in %s\n", dir)
 		core.Reason(env, "no-origin-remote")
 		return 3
@@ -78,16 +78,16 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 
 	fetched := true
 	if force || !fetchedRecently(git, dir) {
-		_, fetched, _ = rbbRemote(git("-C", dir, "-c", "core.askpass=true", "fetch", "--quiet", "origin"))
+		_, fetched, _ = rbbRemote(fetch("-C", dir, "-c", "core.askpass=true", "fetch", "--quiet", "origin"))
 	}
 
 	// A missing origin/HEAD or an unreachable remote is ordinary: only the output is read.
-	symref, _ := core.Capture(git("-C", dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
+	symref, _ := core.Trimmed(git("-C", dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
 	base := rbbSed(symref, func(l string) (string, bool) {
 		return strings.TrimPrefix(l, "origin/"), true
 	})
 	if base == "" {
-		show, _, _ := rbbRemote(core.EnvGit(env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")("-C", dir, "remote", "show", "origin"))
+		show, _, _ := rbbRemote(remote("-C", dir, "remote", "show", "origin"))
 		base = rbbSed(show, func(l string) (string, bool) {
 			return strings.CutPrefix(strings.TrimLeft(l, " "), "HEAD branch: ")
 		})
@@ -95,7 +95,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 
 	// A failing `branch --show-current` is an unreadable HEAD ref (exit 2), never detached HEAD,
 	// where the command succeeds and prints nothing (exit 1).
-	cur, ok := core.Capture(git("-C", dir, "branch", "--show-current"))
+	cur, ok := core.Trimmed(git("-C", dir, "branch", "--show-current"))
 	if !ok {
 		fmt.Fprintf(stderr, "resolve-base-branch: could not read the current branch in %s\n", dir)
 		core.Reason(env, "cannot-read-current-branch")
@@ -107,7 +107,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 		core.Reason(env, "head-detached")
 		return 1
 	}
-	rec := RecordedBase(git, dir, cur)
+	rec := RecordedBase(func(a ...string) (string, bool) { return core.Trimmed(git(a...)) }, dir, cur)
 	if rec != "" {
 		base = rec
 	}
@@ -133,7 +133,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 
 	// A fetch that just failed already answered "unreachable": no second blocking call.
 	if rec != "" && fetched {
-		if _, _, rc := rbbRemote(core.EnvGit(env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")("-C", dir, "-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+base)); rc == 2 {
+		if _, _, rc := rbbRemote(remote("-C", dir, "-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+base)); rc == 2 {
 			fmt.Fprintf(stderr, "resolve-base-branch: recorded base '%s' is not on origin — re-point the change (skills/flow/SKILL.md)\n", base)
 			core.Reason(env, "recorded-base-gone")
 			return 1
@@ -154,8 +154,8 @@ var originFreshFor = 60 * time.Second
 // Only a full fetch of origin counts (fullOriginFetch): a single-ref
 // `git fetch origin <ref>` or another remote's fetch leaves origin's other
 // refs as old as they were.
-func fetchedRecently(git func(...string) *exec.Cmd, dir string) bool {
-	common, ok := core.Capture(git("-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+func fetchedRecently(git func(...string) core.Result, dir string) bool {
+	common, ok := core.Trimmed(git("-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"))
 	if !ok {
 		return false
 	}
@@ -175,8 +175,8 @@ func fetchedRecently(git func(...string) *exec.Cmd, dir string) bool {
 			continue
 		}
 		if url == "" {
-			u, ok := core.Capture(git("-C", dir, "remote", "get-url", "origin"))
-			refs, ok2 := core.Capture(git("-C", dir, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"))
+			u, ok := core.Trimmed(git("-C", dir, "remote", "get-url", "origin"))
+			refs, ok2 := core.Trimmed(git("-C", dir, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"))
 			if !ok || !ok2 {
 				return false
 			}
@@ -236,11 +236,12 @@ func fetchURL(url string) string {
 	return strings.TrimSuffix(url, ".git")
 }
 
-// recordedBase is the base kickoff-worktree.sh recorded on branch, or ""
-// when none was: `git config branch.<branch>.flowBase`.
-func RecordedBase(git func(...string) *exec.Cmd, dir, branch string) string {
+// RecordedBase is the base kickoff-worktree.sh recorded on branch, or ""
+// when none was: `git config branch.<branch>.flowBase`, read through capture
+// (`"$(git <args>)"` and whether it exited 0).
+func RecordedBase(capture func(args ...string) (string, bool), dir, branch string) string {
 	get := func(br string) string {
-		rec, _ := core.Capture(git("-C", dir, "config", "--get", "branch."+br+".flowBase"))
+		rec, _ := capture("-C", dir, "config", "--get", "branch."+br+".flowBase")
 		return strings.TrimRight(strings.ReplaceAll(rec, "\x00", ""), "\n")
 	}
 	if rec := get(branch); rec != "" {
@@ -266,18 +267,17 @@ func rbbDigits(s string) bool {
 	return true
 }
 
-// rbbRemote runs a git call that reaches origin, its process group killed
-// once rbbRemoteTimeout elapses (rbbRunBounded), and returns its stdout as
-// capture does, whether it succeeded, and its exit code. A call that timed
-// out or never started reports failure and exit -1, as an unreachable
-// remote does (kan-1132 self-review, F2).
-func rbbRemote(cmd *exec.Cmd) (string, bool, int) {
-	var out strings.Builder
-	cmd.Stdout = &out
-	if rbbRunBounded(cmd, rbbRemoteTimeout, nil) || cmd.ProcessState == nil {
+// rbbRemote reads a git call that reaches origin, bounded at
+// rbbRemoteTimeout: its stdout as core.Trimmed gives it, whether it succeeded, and
+// its exit code. A call that timed out or never started reports failure and
+// exit -1, as an unreachable remote does (kan-1132 self-review, F2): its
+// partial stdout is never parsed.
+func rbbRemote(r core.Result) (string, bool, int) {
+	if r.Err != nil {
 		return "", false, -1
 	}
-	return strings.TrimRight(out.String(), "\n"), cmd.ProcessState.Success(), cmd.ProcessState.ExitCode()
+	o, ok := core.Trimmed(r)
+	return o, ok, r.Code
 }
 
 // rbbNameByte is the C locale's [A-Za-z0-9._], plus `/` and `-` when rest.
@@ -305,42 +305,4 @@ func rbbSed(out string, edit func(string) (string, bool)) string {
 		}
 	}
 	return strings.TrimRight(strings.ReplaceAll(strings.Join(kept, "\n"), "\x00", ""), "\n")
-}
-
-// rbbRunBounded runs cmd, killing its whole process group (SIGTERM, then
-// SIGKILL after 2s) once timeout elapses. The group kill is what reaches
-// a test executor the harness forked; WaitDelay keeps an escaped
-// descendant holding the capture pipe from hanging the wait.
-func rbbRunBounded(cmd *exec.Cmd, timeout time.Duration, expire <-chan time.Time) (timedOut bool) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
-		return false
-	}
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
-	if expire == nil {
-		bound := time.NewTimer(timeout)
-		defer bound.Stop()
-		expire = bound.C
-	}
-	select {
-	case <-done:
-		return false
-	case <-expire:
-	}
-	pid := cmd.Process.Pid
-	if syscall.Kill(-pid, syscall.SIGTERM) != nil {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-	}
-	select {
-	case <-done:
-		return true
-	case <-time.After(2 * time.Second):
-	}
-	if syscall.Kill(-pid, syscall.SIGKILL) != nil {
-		_ = cmd.Process.Kill()
-	}
-	<-done
-	return true
 }

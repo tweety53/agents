@@ -15,6 +15,7 @@ import { Chip } from "../components/Chip";
 import { useStatsView } from "../hooks/useStatsView";
 import { DAY_MS, formatInt, formatRelative, formatSpan, formatUsd } from "../format";
 import { phase } from "../lib/phase";
+import { NO_FILTERS, PERIOD_COST, PERIOD_MINUTES, STATES, filterRows, isDirty, isPipelineFix, projectsOf, rowKey, type Filters, type PeriodChip } from "../lib/stateBoardFilter";
 import { taskCount } from "../lib/taskCount";
 import { projectLabel } from "../lib/projectLabel";
 import { agentsDone, lastAction, mainAction, runningTask } from "../lib/runningTask";
@@ -25,7 +26,6 @@ import { currentRequest, interactiveWaiting, isInteractive, lastEndedRequest } f
 const REFRESH_MS = 5000;
 const EPOCH = new Date(0);
 
-const STATES = ["IN_PROGRESS", "STARTED", "FINISHED"] as const;
 const STATE_LABEL: Record<string, string> = { IN_PROGRESS: "Integrating & review", STARTED: "Planning & implementing", FINISHED: "Finished" };
 
 export const ACTIVITY_LABEL: Record<string, string> = {
@@ -35,26 +35,6 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   idle: "Turn ended",
   ended: "Session closed",
 };
-
-const PERIOD_MINUTES = { "24h": 1440, "7d": 10080, "30d": 43200, All: Infinity } as const;
-type PeriodChip = keyof typeof PERIOD_MINUTES;
-// The cost tile counts only stage runs started within the chosen window,
-// whatever change they belong to.
-const PERIOD_COST: Record<PeriodChip, (r: StateBoardRow) => number> = {
-  "24h": (r) => r.cost24h,
-  "7d": (r) => r.cost7d,
-  "30d": (r) => r.cost30d,
-  All: (r) => r.costUsd,
-};
-
-interface Filters {
-  project: string | null;
-  states: Set<string>;
-  period: PeriodChip;
-  query: string;
-}
-
-const NO_FILTERS: Filters = { project: null, states: new Set(), period: "7d", query: "" };
 
 /**
  * The board's only navigation path into a single change's own dashboard.
@@ -68,13 +48,6 @@ function runDetailHref(row: StateBoardRow): string {
 
 function openRun(row: StateBoardRow) {
   window.location.hash = runDetailHref(row);
-}
-
-// Pipeline-fix and self-review sub-runs are not changes of their own: they are
-// hidden here, and a self-review-<name> run shows inside <name>'s run view, in
-// its Self-review phase, which links to it.
-function isPipelineFix(row: StateBoardRow): boolean {
-  return row.name.startsWith("pipeline-fix-") || row.name.startsWith("self-review-");
 }
 
 /** A /flow change whose planning run ended (flow.plan its last stage, none open): it waits for the operator to /clear and run /flow again. */
@@ -312,8 +285,6 @@ function ChangeRow({ row, now, maxCost }: { row: StateBoardRow; now: number; max
   );
 }
 
-const rowKey = (r: StateBoardRow) => `${r.projectKey}/${r.name}`;
-
 export function StateBoard() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -392,21 +363,14 @@ export function StateBoard() {
     set({ states });
   };
 
-  const query = filters.query.trim().toLowerCase();
-  const inPeriod = rows.filter((r) => (now - Date.parse(r.updatedAt)) / 60000 <= PERIOD_MINUTES[filters.period]);
-  const base = inPeriod.filter(
-    (r) =>
-      (!filters.project || r.projectKey === filters.project) &&
-      (!query || r.name.toLowerCase().includes(query)),
-  );
-  const shown = base.filter((r) => filters.states.size === 0 || filters.states.has(r.state));
+  const { inPeriod, base, shown } = filterRows(rows, filters, now);
   // A FINISHED change is closed: a stage run it left open (a land that never ended) is stale, never active.
   const running = rows
     .filter((r) => r.state !== "FINISHED")
     .sort((a, b) => Number(!needsOperator(a)) - Number(!needsOperator(b)));
   const maxCost = Math.max(0, ...rows.map((r) => r.costUsd));
-  const projects = [...new Set(inPeriod.map((r) => r.projectKey).concat(filters.project ?? []))];
-  const dirty = filters.project || filters.states.size > 0 || filters.period !== "7d" || filters.query;
+  const projects = projectsOf(inPeriod, filters.project);
+  const dirty = isDirty(filters);
 
   return (
     <section aria-label="Live state board" className="dashboard lb">
@@ -473,7 +437,7 @@ export function StateBoard() {
         </div>
         <div className="lb-panel-b lb-cards">
           {running.map((r) => (
-            <RunningCard key={`${r.projectKey}/${r.name}`} row={r} now={now} />
+            <RunningCard key={rowKey(r)} row={r} now={now} />
           ))}
         </div>
       </section>
@@ -526,7 +490,7 @@ export function StateBoard() {
                         <span className="lb-cnt">{pending ? "—" : group.length}</span>
                       </td>
                     </tr>
-                    {!isCollapsed && group.map((r) => <ChangeRow key={`${r.projectKey}/${r.name}`} row={r} now={now} maxCost={maxCost} />)}
+                    {!isCollapsed && group.map((r) => <ChangeRow key={rowKey(r)} row={r} now={now} maxCost={maxCost} />)}
                   </Fragment>
                 );
               })}

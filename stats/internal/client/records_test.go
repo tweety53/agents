@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -40,14 +39,13 @@ func minimalFinding() records.Finding {
 // neither of which the caller could know -- comes back to the caller
 // rather than being discarded with the response body.
 func TestRecordDispatchReturnsTheRecordedRow(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/records/proj/kan-1/dispatches" {
 			t.Errorf("request = %s %s, want POST /api/v1/records/proj/kan-1/dispatches", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":7,"seq":3,"role":"implementer","model":"opus","startedAt":"2026-08-22T09:00:00Z"}`))
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	got, err := c.RecordDispatch(context.Background(), "proj", "kan-1", minimalDispatch())
@@ -79,7 +77,7 @@ func TestRecordFindingAcceptsBothCreatedAndUpdated(t *testing.T) {
 		{http.StatusCreated, true},
 		{http.StatusOK, false},
 	} {
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(tc.status)
 			_, _ = w.Write([]byte(`{"ref":"F1","round":1,"slot":"principles","severity":"major","note":"n","status":"open"}`))
 		}))
@@ -95,7 +93,6 @@ func TestRecordFindingAcceptsBothCreatedAndUpdated(t *testing.T) {
 		if created != tc.wantCreated {
 			t.Errorf("RecordFinding against a %d reported created = %t, want %t", tc.status, created, tc.wantCreated)
 		}
-		srv.Close()
 	}
 }
 
@@ -105,32 +102,29 @@ func TestRecordFindingAcceptsBothCreatedAndUpdated(t *testing.T) {
 // that is not the daemon answering is ErrUnavailable and belongs in the
 // journal.
 func TestSetFindingStatusDistinguishesAnUnknownRefFromAnUnreachableStore(t *testing.T) {
-	ok := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	ok := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch || r.URL.Path != "/api/v1/records/proj/kan-1/findings/F1" {
 			t.Errorf("request = %s %s, want PATCH /api/v1/records/proj/kan-1/findings/F1", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer ok.Close()
 	if err := client.New(ok.URL, ok.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed", ""); err != nil {
 		t.Fatalf("SetFindingStatus against a 204: %v", err)
 	}
 
-	missing := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+	missing := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"store: finding not found: F9 in proj/kan-1"}`))
 	}))
-	defer missing.Close()
 	err := client.New(missing.URL, missing.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F9", "fixed", "")
 	if !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("SetFindingStatus for an unknown ref = %v, want ErrNotFound", err)
 	}
 
-	rejected := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+	rejected := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"status is required"}`))
 	}))
-	defer rejected.Close()
 	err = client.New(rejected.URL, rejected.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "", "")
 	if !errors.Is(err, client.ErrRecordRejected) {
 		t.Errorf("SetFindingStatus refused by the daemon = %v, want ErrRecordRejected -- a caller mistake, never a journalled write", err)
@@ -142,14 +136,13 @@ func TestSetFindingStatusDistinguishesAnUnknownRefFromAnUnreachableStore(t *test
 // rather than an empty record -- the distinction a render reports as "no
 // rows of this kind" versus "no such change".
 func TestGetRunRecordReadsTheWholeRecord(t *testing.T) {
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/records/proj/kan-1" {
 			t.Errorf("request = %s %s, want GET /api/v1/records/proj/kan-1", r.Method, r.URL.Path)
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"change":"kan-1","dispatches":[{"id":1,"seq":1,"role":"implementer","model":"opus","startedAt":"2026-08-22T09:00:00Z"}],"findings":[{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open"}]}`))
 	}))
-	defer srv.Close()
 
 	got, err := client.New(srv.URL, srv.Client()).GetRunRecord(context.Background(), "proj", "kan-1")
 	if err != nil {
@@ -159,11 +152,10 @@ func TestGetRunRecordReadsTheWholeRecord(t *testing.T) {
 		t.Errorf("record = %+v, want one dispatch and one finding for kan-1", got)
 	}
 
-	missing := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+	missing := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"store: change not found: proj/kan-9"}`))
 	}))
-	defer missing.Close()
 	if _, err := client.New(missing.URL, missing.Client()).GetRunRecord(context.Background(), "proj", "kan-9"); !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("GetRunRecord for an unknown change = %v, want ErrNotFound", err)
 	}
@@ -176,11 +168,10 @@ func TestGetRunRecordReadsTheWholeRecord(t *testing.T) {
 // the CLI journals on. A route that classified either of them as anything
 // else would either block the pipeline or silently drop the record.
 func TestRecordCallsFallBackWhenNothingTrustworthyAnswers(t *testing.T) {
-	lookAlike := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	lookAlike := newInProc(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"id":1,"seq":1,"change":"kan-1"}`))
 	}))
-	defer lookAlike.Close()
 
 	calls := map[string]func(*client.Client) error{
 		"RecordDispatch": func(c *client.Client) error {
@@ -202,7 +193,7 @@ func TestRecordCallsFallBackWhenNothingTrustworthyAnswers(t *testing.T) {
 
 	for name, call := range calls {
 		t.Run(name+" on a dead port", func(t *testing.T) {
-			err := call(client.New(deadPortURL(t), &http.Client{Timeout: time.Second}))
+			err := call(deadClient(t))
 			if !errors.Is(err, client.ErrUnavailable) {
 				t.Errorf("err = %v, want ErrUnavailable", err)
 			}
@@ -235,14 +226,13 @@ func TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey(t *testing.T) 
 	}
 
 	t.Run("closed", func(t *testing.T) {
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost || r.URL.Path != "/api/v1/records/proj/kan-1/dispatches/end" {
 				t.Errorf("request = %s %s, want POST /api/v1/records/proj/kan-1/dispatches/end", r.Method, r.URL.Path)
 			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"id":7,"seq":3,"role":"implementer","model":"opus","key":"task-6-implementer","commitSha":"abc1234","outcome":"completed","startedAt":"2026-08-22T09:00:00Z","endedAt":"2026-08-22T09:30:00Z"}`))
 		}))
-		defer srv.Close()
 
 		got, err := client.New(srv.URL, srv.Client()).EndDispatch(context.Background(), "proj", "kan-1", end)
 		if err != nil {
@@ -254,11 +244,10 @@ func TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey(t *testing.T) 
 	})
 
 	t.Run("unknown key", func(t *testing.T) {
-		srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
+		srv := newInProc(genuineDaemon(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"no dispatch under that key"}`))
 		}))
-		defer srv.Close()
 
 		_, err := client.New(srv.URL, srv.Client()).EndDispatch(context.Background(), "proj", "kan-1", end)
 		if !errors.Is(err, client.ErrNotFound) {
@@ -277,7 +266,7 @@ func TestEndDispatchReadsTheClosedRowAndDistinguishesAnUnknownKey(t *testing.T) 
 // here rather than only in the daemon's own route test.
 func TestClientRecordDecisionRoundTrip(t *testing.T) {
 	var stored []records.Decision
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/records/proj/kan-1/decisions":
 			var in records.Decision
@@ -298,7 +287,6 @@ func TestClientRecordDecisionRoundTrip(t *testing.T) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 	}))
-	defer srv.Close()
 
 	c := client.New(srv.URL, srv.Client())
 	in := records.Decision{SessionToken: "mf-decide-1", Decision: json.RawMessage(`{"class":"regular"}`)}

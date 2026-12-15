@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -170,8 +169,7 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	// parallel executor's on `<name>-r<n>` and a task worktree's on `<name>-t<id>`, its name whole. The id is derived from the change name
 	// and nothing else, per **The workspace id**
 	// (skills/flow-contracts/workspace.md).
-	branch, _ := Exec(env.Dir, nil, io.Discard, "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
-	branch = strings.TrimRight(branch, "\n")
+	branch, _ := core.Trimmed(core.Git(env, 0)("-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"))
 	name, ok := ChangeName(branch)
 	if !ok {
 		got := branch
@@ -278,13 +276,10 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	}
 	if runCreate && createCmd != "" {
 		expanded := substituteID(createCmd)
-		cmd := exec.Command("bash", "-c", expanded)
-		cmd.Dir = abs
-		cmd.Env = append(core.ChildEnv(env), exported...)
-		cmd.Stdout = stderr
-		cmd.Stderr = stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(stderr, "prepare-workspace: create command failed (%s): %v\n", expanded, err)
+		r := core.Stream(env, core.Call{Name: "bash", Args: []string{"-c", expanded}, Dir: abs,
+			Env: append(core.ChildEnv(env), exported...)}, stderr, stderr)
+		if r.Code != 0 || r.Err != nil {
+			fmt.Fprintf(stderr, "prepare-workspace: create command failed (%s): %s\n", expanded, lastErr(r))
 			core.Reason(env, "create-failed")
 			return 1
 		}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -202,12 +201,11 @@ func pcRecordedRepos(env core.Env, wt, change string) []string {
 	if !ok {
 		return nil
 	}
-	get := exec.Command(flow, "state", "get", "-C", wt, change)
-	get.Dir, get.Env = env.Dir, core.ChildEnv(env)
-	out, err := get.Output()
-	if err != nil {
+	r := core.Runner(env)(core.Call{Name: flow, Args: []string{"state", "get", "-C", wt, change}, Dir: env.Dir, Env: core.ChildEnv(env)})
+	if r.Code != 0 || r.Err != nil {
 		return nil
 	}
+	out := r.Stdout
 	var repos []string
 	for _, tree := range core.ParseState(string(out)).Keys {
 		dir := filepath.Base(filepath.Dir(filepath.Clean(tree)))

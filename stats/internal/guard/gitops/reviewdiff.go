@@ -67,14 +67,12 @@ func reviewDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 }
 
 func reviewDiffExcludes(env core.Env, wt string) []string {
-	cmd := core.RunSibling(env, "project-get", wt, "panel diff exclude")
-	cmd.Env = core.ChildEnv(env)
-	raw, err := cmd.Output()
-	if err != nil {
+	var raw bytes.Buffer
+	if core.Nested("project-get", []string{wt, "panel diff exclude"}, env, &raw, io.Discard) != 0 {
 		return nil
 	}
 	var out []string
-	for _, line := range Fenced(string(raw)) {
+	for _, line := range Fenced(raw.String()) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

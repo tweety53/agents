@@ -34,7 +34,10 @@ import { SR_STEPS, selfReviewNow, srStep, type SrStep } from "../lib/selfReviewN
 import { canonicalStage, stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
 import { currentRequest, focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
-import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type RoleEntry, type SelfReviewFinding, type StageRunDTO } from "../api";
+import { roleGroups, groupByStage, type RoleGroups } from "../lib/runGroups";
+import { STEP_CLASS, STEP_MARK, TASK_MARK, doneOf, requestLook, uniqueKeys, workStatus, type PhaseStatus } from "../lib/taskStates";
+import { barWidth, requestCosts, topCosts } from "../lib/histogram";
+import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type SelfReviewFinding, type StageRunDTO } from "../api";
 
 export interface RunDetailProps {
   project: string;
@@ -62,8 +65,6 @@ function Cim({ c, i, m }: { c: number; i: number; m: number }) {
 }
 
 /** The Jira key a change name leads with (`kan-1048-…` → `KAN-1048`), if any. */
-const TASK_MARK: Record<PlanTask["state"], string> = { done: "✔", "in progress": "◼", pending: "◻" };
-
 /** " (title)" of plan task id, or empty when the plan does not list it. */
 function taskTitle(tasks: PlanTask[] | undefined, id: string): string {
   const t = tasks?.find((t) => String(t.n) === id);
@@ -151,7 +152,6 @@ function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
   return out;
 }
 
-type PhaseStatus = "running" | "done" | "idle";
 const PHASE_STATUS_LABEL: Record<PhaseStatus, string> = { running: "running", done: "done", idle: "not started" };
 
 /** Each priced dispatch's own cost, keyed by agent id: the sum of its stage runs' `dispatches.<agentId>.cost_usd` (KAN-212). */
@@ -292,40 +292,17 @@ export function unrecordedRole(desc: string, agentType?: string): string {
   return "other";
 }
 
-/** Each role's pipeline-stage group and the groups in the roles table's order (GET /api/v1/roles), null until it loads. */
-type RoleGroups = { groupOf: Map<string, string>; order: string[] };
 const RoleGroupsContext = createContext<RoleGroups | null>(null);
-
-function roleGroups(entries: RoleEntry[]): RoleGroups {
-  const groupOf = new Map<string, string>();
-  const order: string[] = [];
-  for (const e of entries) {
-    if (e.role === "main") continue;
-    groupOf.set(e.role, e.group);
-    if (!order.includes(e.group)) order.push(e.group);
-  }
-  // An unrecorded pipeline-fix agent names its loop, not a table row: it groups with the loop's roles.
-  const fixGroup = groupOf.get("loop-fix");
-  if (fixGroup) groupOf.set("pipeline-fix", fixGroup);
-  return { groupOf, order };
-}
 
 /** `rows` under one heading per stage group, the way the Agent roles page groups its roles; flat while the table loads. A role the table lacks goes under "Other". */
 export function groupedRows(rows: { role: string; node: ReactNode }[], groups: RoleGroups | null): ReactNode[] {
   if (!groups) return rows.map((r) => r.node);
-  const names = [...groups.order, "Other"];
-  const out: ReactNode[] = [];
-  for (const name of names) {
-    const inGroup = rows.filter((r) => (groups.groupOf.get(r.role) ?? "Other") === name);
-    if (inGroup.length === 0) continue;
-    out.push(
-      <li key={`grp-${name}`} data-testid="phase-group" className="lb-grp">
-        {name}
-      </li>,
-      ...inGroup.map((r) => r.node),
-    );
-  }
-  return out;
+  return groupByStage(rows, groups).flatMap((g) => [
+    <li key={`grp-${g.name}`} data-testid="phase-group" className="lb-grp">
+      {g.name}
+    </li>,
+    ...g.rows.map((r) => r.node),
+  ]);
 }
 
 let policyOnce: Promise<Record<string, { base: string[] }> | null> | undefined;
@@ -564,7 +541,7 @@ function WorkPanel({
     ...roles.map((r) => ({
       role: r.group,
       node: (
-        <Fragment key={r.role}>
+        <Fragment key={`role-${r.role}`}>
           <li data-testid="phase-role">
             <span className="lb-role">
               {r.role} <span className="lb-muted">×{r.count}</span>
@@ -596,7 +573,7 @@ function WorkPanel({
     ...rest.unrecorded.map((u) => ({
       role: u.role,
       node: (
-        <li key={u.role} data-testid="phase-role" title="Agents that ran with no recorded dispatch row">
+        <li key={`unrecorded-${u.role}`} data-testid="phase-role" title="Agents that ran with no recorded dispatch row">
           <span className="lb-role">
             {u.role} <span className="lb-muted">×{u.count}</span>
           </span>
@@ -695,25 +672,10 @@ function WorkPanel({
   );
 }
 
-const STEP_MARK: Record<ChangeStep["status"], string> = {
-  done: "✔",
-  in_progress: "●",
-  pending: "◻",
-  skipped: "–",
-  failed: "✕",
-};
-
-const STEP_CLASS: Record<ChangeStep["status"], string> = {
-  done: "done",
-  in_progress: "current",
-  pending: "pending",
-  skipped: "skipped",
-  failed: "failed",
-};
-
 /** Derived abstract step list from flowd, rendered above the Tasks/Requests panel. */
 function StepsPanel({ steps, order }: { steps: ChangeStep[]; order: number }) {
   const done = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
+  const stepKeys = uniqueKeys(steps.map((s) => String(s.id)));
   return (
     <section className="lb-panel lb-tasks-panel lb-steps-panel" aria-label="Steps" style={{ order }}>
       <div className="lb-panel-h">
@@ -723,8 +685,8 @@ function StepsPanel({ steps, order }: { steps: ChangeStep[]; order: number }) {
         </span>
       </div>
       <ul className="lb-tasks">
-        {steps.map((s) => (
-          <li key={s.id} className={STEP_CLASS[s.status]} aria-current={s.status === "in_progress" ? "step" : undefined}>
+        {steps.map((s, i) => (
+          <li key={stepKeys[i]} className={STEP_CLASS[s.status]} aria-current={s.status === "in_progress" ? "step" : undefined}>
             <span className="lb-task-mark">{STEP_MARK[s.status]}</span> {s.title}
             {s.detail && <span className="lb-step-detail">({s.detail})</span>}
           </li>
@@ -747,22 +709,18 @@ function TasksPanel({ title, tasks, current, open = true, order }: { title: stri
   );
 }
 
-/** A panel's status from its stage runs: idle with none, running while one is open, done after. */
-function workStatus(runs: StageRunDTO[]): PhaseStatus {
-  return runs.length === 0 ? "idle" : runs.some((r) => !r.endedAt) ? "running" : "done";
-}
-
 /** A plan's tasks, each marked done, in progress or pending. */
 function TaskList({ tasks, current }: { tasks: PlanTask[]; current: number[] }) {
+  const keys = uniqueKeys(tasks.map((t) => String(t.n)));
   return (
     <ul className="lb-tasks">
-      {tasks.map((t) =>
+      {tasks.map((t, i) =>
         current.includes(t.n) ? (
-          <li key={t.n} className="current" aria-current="step">
+          <li key={keys[i]} className="current" aria-current="step">
             <span className="lb-task-mark">●</span> {t.n}. {t.title}
           </li>
         ) : (
-          <li key={t.n} className={t.state.replace(" ", "-")}>
+          <li key={keys[i]} className={t.state.replace(" ", "-")}>
             <span className="lb-task-mark">{TASK_MARK[t.state]}</span> {t.n}. {t.title}
           </li>
         ),
@@ -771,15 +729,9 @@ function TaskList({ tasks, current }: { tasks: PlanTask[]; current: number[] }) 
   );
 }
 
-/** A request's mark and the class its line takes, by its state and outcome. */
-function requestLook(t: PlanTask): { cls: string; mark: string } {
-  if (t.state === "in progress") return { cls: "current", mark: "●" };
-  if (t.state === "pending") return { cls: "queued", mark: "○" };
-  return t.outcome === "dropped" ? { cls: "dropped", mark: "–" } : { cls: t.outcome ?? "landed", mark: "✓" };
-}
-
 /** An interactive session's requests in the Tasks slot (KAN-1061): each with its mark, its short commit or outcome, and its brainstorm reason under it. */
 function RequestsPanel({ tasks, order }: { tasks: PlanTask[]; order: number }) {
+  const keys = uniqueKeys(tasks.map((t) => String(t.n)));
   return (
     <section className="lb-panel lb-tasks-panel" aria-label="Requests" style={{ order }}>
       <div className="lb-panel-h">
@@ -787,10 +739,10 @@ function RequestsPanel({ tasks, order }: { tasks: PlanTask[]; order: number }) {
         <span className="lb-panel-note">{doneOf(tasks)}</span>
       </div>
       <ul className="lb-reqs">
-        {tasks.map((t) => {
+        {tasks.map((t, i) => {
           const { cls, mark } = requestLook(t);
           return (
-            <li key={t.n} className={cls} aria-current={cls === "current" ? "step" : undefined}>
+            <li key={keys[i]} className={cls} aria-current={cls === "current" ? "step" : undefined}>
               <span className="m">{mark}</span>
               <span className="t">
                 {t.n}. {t.title}
@@ -811,8 +763,6 @@ function RequestsPanel({ tasks, order }: { tasks: PlanTask[]; order: number }) {
     </section>
   );
 }
-
-const doneOf = (tasks: PlanTask[]) => `${tasks.filter((t) => t.state === "done").length}/${tasks.length}`;
 
 /** A self-review's Now line, progress over its steps, summary and current task, from its dispatches, plan and findings. */
 function selfReviewView(steps: Step[], tasks: PlanTask[] | undefined, findings: number, stageOpen: boolean, started: boolean, now: number) {
@@ -1138,10 +1088,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
           if ((sub?.runs ?? []).some((r) => readCostUsd(r.metrics) === null && hasUsage(r))) unpricedTotal.push("Self-review sub-run");
           const totalCost = unpricedTotal.length ? null : measuredSum([summary.totalCostUsd, subCost, headlessCost]);
           // A stage that cost nothing, or was never measured, is neither listed nor counted in "N more".
-          const allStageCost = [...byStage].filter(([s, v]) => v > 0 && !unpricedStages.has(s)).sort((a, b) => b[1] - a[1]);
-          const stageCost = allStageCost.slice(0, TOP_STAGES);
-          const restStages = allStageCost.slice(TOP_STAGES);
-          const maxStage = Math.max(0, ...stageCost.map(([, v]) => v));
+          const { shown: stageCost, rest: restStages, max: maxStage } = topCosts(byStage, unpricedStages, TOP_STAGES);
           const sessionOf = (run: StageRunDTO) => sessions.find((s) => s.runs.includes(run))?.label ?? "";
           const timelinePanel = (
           <section className="lb-panel" aria-label="Timeline" style={interactive ? { order: 5 } : undefined}>
@@ -1198,10 +1145,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
           </section>
           );
           // An interactive session's every request by its stage runs' cost, costliest first -- never folded.
-          const byRequest = new Map<number, number>();
-          for (const r of runs) if (r.request !== undefined) byRequest.set(r.request, (byRequest.get(r.request) ?? 0) + (readCostUsd(r.metrics) ?? 0));
-          const requestCost = [...byRequest].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-          const maxRequest = Math.max(0, ...requestCost.map(([, v]) => v));
+          const { bars: requestCost, max: maxRequest } = requestCosts(runs.map((r) => ({ request: r.request, cost: readCostUsd(r.metrics) })));
           const requestCostPanel = (
           <section className="lb-panel" aria-label="Cost by request" style={{ order: 7 }}>
             <div className="lb-panel-h">
@@ -1214,7 +1158,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                     Request {n}
                   </span>
                   <span className="lb-t">
-                    <span style={{ width: `${maxRequest ? (cost / maxRequest) * 100 : 0}%` }} />
+                    <span style={{ width: `${barWidth(cost, maxRequest)}%` }} />
                   </span>
                   <span className="r lb-num">{formatUsd(cost)}</span>
                 </div>
@@ -1229,18 +1173,18 @@ export function RunDetail({ project, change }: RunDetailProps) {
             </div>
             <div className="lb-panel-b">
               {stageCost.map(([stage, cost]) => (
-                <div key={stage} className="lb-hbar">
+                <div key={`stage-${stage}`} className="lb-hbar">
                   <span className="lb-n" title={stage}>
                     <span title={stage}>{stageLabel(stage)}</span>
                   </span>
                   <span className="lb-t">
-                    <span style={{ width: `${maxStage ? (cost / maxStage) * 100 : 0}%` }} />
+                    <span style={{ width: `${barWidth(cost, maxStage)}%` }} />
                   </span>
                   <span className="r lb-num">{formatUsd(cost)}</span>
                 </div>
               ))}
               {[...unpricedStages].map((stage) => (
-                <div key={stage} className="lb-hbar">
+                <div key={`unpriced-${stage}`} className="lb-hbar">
                   <span className="lb-n" title={stage}>
                     <span title={stage}>{stageLabel(stage)}</span>
                   </span>

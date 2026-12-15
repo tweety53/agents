@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -349,11 +348,8 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 	if env.PairJudgeTimeout != 0 {
 		limit = env.PairJudgeTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, pjClaudeArgv(judge.model, judge.effort, tools, system)...)
-	cmd.Dir = env.Dir
-	cmd.Env = append(core.ChildEnv(env), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	cmd := core.Call{Name: bin, Args: pjClaudeArgv(judge.model, judge.effort, tools, system), Dir: env.Dir,
+		Env: append(core.ChildEnv(env), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), Stdin: bytes.NewReader(digest), Timeout: limit}
 	f := env.Getenv("FLOW_HEADLESS_API_KEY_FILE")
 	if !pjAnthropicBase(cmd.Env) {
 		f = "off"
@@ -371,17 +367,13 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 			cmd.Env = append(cmd.Env, "ANTHROPIC_API_KEY="+k)
 		}
 	}
-	cmd.Stdin = bytes.NewReader(digest)
-	cmd.WaitDelay = time.Second // an orphaned child holding the pipes cannot outlast the deadline by more
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
 	start := time.Now()
-	err := cmd.Run()
+	r := core.Runner(env)(cmd)
 	var ans struct {
 		Result string   `json:"result"`
 		Cost   *float64 `json:"total_cost_usd"`
 	}
-	jerr := json.Unmarshal(out.Bytes(), &ans)
+	jerr := json.Unmarshal(r.Stdout, &ans)
 	elapsed := time.Since(start)
 	h := core.Headless{Role: judgeRole, Model: judge.model, Effort: judge.effort, DurationMS: int(elapsed.Milliseconds())}
 	if jerr == nil {
@@ -393,16 +385,15 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 		spend += fmt.Sprintf(", $%.4f", *ans.Cost)
 	}
 	spend += ")"
-	var ee *exec.ExitError
 	switch {
-	case ctx.Err() != nil:
+	case errors.Is(r.Err, context.DeadlineExceeded):
 		return "", spend, fmt.Sprintf("judge timed out after %v", limit) + spend
-	case errors.As(err, &ee):
-		return "", spend, fmt.Sprintf("judge %s exit %d: %s", filepath.Base(bin), ee.ExitCode(), strings.TrimSpace(errb.String())) + spend
-	case err != nil:
-		return "", spend, fmt.Sprintf("judge command %s not runnable: %v", bin, err) + spend
+	case r.Err != nil:
+		return "", spend, fmt.Sprintf("judge command %s not runnable: %v", bin, r.Err) + spend
+	case r.Code != 0:
+		return "", spend, fmt.Sprintf("judge %s exit %d: %s", filepath.Base(bin), r.Code, strings.TrimSpace(string(r.Stderr))) + spend
 	case jerr != nil:
-		return "", spend, "judge answer is not JSON: " + strings.TrimSpace(out.String()) + spend
+		return "", spend, "judge answer is not JSON: " + strings.TrimSpace(string(r.Stdout)) + spend
 	}
 	return ans.Result, spend, ""
 }

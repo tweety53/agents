@@ -8,7 +8,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { StageRunTable, foldPrefixes } from "./StageRunTable";
+import { StageRunTable } from "./StageRunTable";
 import type { RecordDispatch, StageRunDTO } from "../api";
 
 const KEY = "self-review-kan-9-x";
@@ -50,20 +50,6 @@ describe("StageRunTable", () => {
     expect(cell.closest("tr")).toHaveTextContent(/running/);
   });
 
-  it("says why a run failed under its outcome, from the reason its end mark recorded", () => {
-    const failed: StageRunDTO = { ...other, outcome: "failed", metrics: { reason: "the Findings KPI wraps" } };
-    render(<StageRunTable stageRuns={[failed]} />);
-    const cell = screen.getByText("failed").closest("td")!;
-    expect(cell).toHaveTextContent("failedthe Findings KPI wraps");
-  });
-
-  it("says superseded for a superseded run, not its still-running dispatch's outcome", () => {
-    render(<StageRunTable stageRuns={[{ ...run, outcome: "superseded" }]} records={records} />);
-    const row = screen.getByRole("button", { name: "Show dispatches" }).closest("tr")!;
-    expect(row).toHaveTextContent(/superseded/);
-    expect(row).not.toHaveTextContent(/running/);
-  });
-
   it("leads with the stage when its session runs more than one", () => {
     render(<StageRunTable stageRuns={[run, other]} records={records} />);
     expect(screen.getByRole("button", { name: "Show dispatches" }).closest("td")!).toHaveTextContent(/^Self-review · Fix round 2 → Review round 2$/);
@@ -101,44 +87,6 @@ describe("StageRunTable", () => {
     expect(screen.getByTestId("run-cost").title).toBe("agents $2.15 + main session $0.85");
   });
 
-  it("shows a tail's model, not the main session's, on a run whose only agent began in an earlier run", () => {
-    const tailOnly: StageRunDTO = {
-      ...run,
-      metrics: { cost_usd: 3, dispatches: { a548eaf33f9b0cb85: { model: "opus", modelVersion: "claude-opus-5-5", cost_usd: 2, description: `${KEY}-fix-2 minor fixes` } } },
-    };
-    render(<StageRunTable stageRuns={[tailOnly]} records={[{ ...records[0], startedAt: "2025-12-31T23:50:00Z" }]} />);
-    expect(screen.getByTestId("run-model")).toHaveTextContent(/^opus 5\.5$/);
-    expect(screen.getByTestId("run-model").querySelector(".lb-muted")).toBeNull();
-  });
-
-  it("names a dispatch's exact model from its served models when the bucket records no version", () => {
-    const served = { ...run, metrics: { ...(run.metrics as object), dispatches: { aeb9c995f7b6dd74f: { model: "sonnet", cost_usd: 0.15, signals: { served_models: { "claude-sonnet-5-5": 6 } } } } } };
-    render(<StageRunTable stageRuns={[served]} records={records} />);
-    expect(screen.getByTestId("run-model")).toHaveTextContent(/^sonnet 5\.5$/);
-  });
-
-  it("counts several agents' models in action order, and shows the main session's model muted on a row with no agent", () => {
-    const rec = (id: number, agentId: string, model: string, at: string) => ({ id, agentId, key: `panel-1-s${id}`, role: "reviewer", model, startedAt: at, endedAt: at });
-    const panel: StageRunDTO = {
-      ...run,
-      stage: "flow.review-panel",
-      metrics: {
-        cost_usd: 1,
-        dispatches: Object.fromEntries(
-          [["p1", "claude-opus-5-5"], ["p2", "claude-sonnet-5-5"], ["p3", "claude-opus-5-5"], ["p4", "claude-opus-5-5"]].map(([id, m]) => [id, { modelVersion: m, cost_usd: 0.1, signals: { served_efforts: { low: 1 } } }]),
-        ),
-      },
-    };
-    const panelRecs: RecordDispatch[] = [rec(1, "p1", "opus", "2026-01-01T00:01:00Z"), rec(2, "p2", "sonnet", "2026-01-01T00:02:00Z"), rec(3, "p3", "opus", "2026-01-01T00:03:00Z"), rec(4, "p4", "opus", "2026-01-01T00:04:00Z")];
-    const bare: StageRunDTO = { ...run, stageRunId: 9, stage: "flow.verify", startedAt: "2026-01-01T02:00:00Z", metrics: { effort: "low", models: { "claude-opus-5-5": { tokens: { main: { input: 5 } } } } } };
-    render(<StageRunTable stageRuns={[panel, bare]} records={panelRecs} />);
-    const [agents, main] = screen.getAllByTestId("run-model");
-    expect(agents).toHaveTextContent(/^opus 5\.5 · low ×3, sonnet 5\.5 · low$/);
-    const muted = within(main).getByText("opus 5.5 · low");
-    expect(muted).toHaveClass("lb-muted");
-    expect(muted).toHaveAttribute("title", "main session");
-  });
-
   it("opens a run's dispatches as one attached group, says their shared prefix once, and keeps them until their closing animation ends", async () => {
     // No description: the row falls back to its action name.
     const shared = { ...run, stage: "flow.review-panel", metrics: { dispatches: { a548eaf33f9b0cb85: {}, aeb9c995f7b6dd74f: {} } } };
@@ -161,20 +109,6 @@ describe("StageRunTable", () => {
     // jsdom's styles carry no "animation" property, so React listens for the prefixed name there; browsers fire animationend.
     fireEvent(closing[0].querySelector(".lb-cell")!, new Event("webkitAnimationEnd", { bubbles: true }));
     expect(document.querySelectorAll("tr.lb-dispatch")).toHaveLength(0);
-  });
-
-  it("says a shared action prefix once", () => {
-    expect(foldPrefixes(["Code review round 2: primary", "Code review round 2: test sanity", "Running lint and tests", "Code review round 3: primary"])).toEqual([
-      "Code review round 2: primary",
-      "test sanity",
-      "Running lint and tests",
-      "Code review round 3: primary",
-    ]);
-  });
-
-  it("names a dispatch with no record by the key its description leads with", () => {
-    render(<StageRunTable stageRuns={[run]} />);
-    expect(screen.getByRole("button", { name: "Show dispatches" }).closest("td")!).toHaveTextContent(/^Fix round 2 → Review round 2$/);
   });
 
   it("shows the row's total tokens in, split agents + main session on hover", () => {

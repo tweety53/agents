@@ -1,547 +1,385 @@
 package gitops
 
 import (
-	"bytes"
-	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
-
-// kwFlowBuilt is the real flow CLI, built once from this checkout: step 3's
-// `flow state add-worktree` runs against it, never a stand-in, pointed at
-// kwStore so it never reaches the dev store.
-var kwFlowBuilt = sync.OnceValues(func() (string, error) {
-	dir := filepath.Join(guardtest.ExecFixtures.Dir, "flow-cli")
-	cmd := exec.Command("go", "build", "-o", dir+"/flow", "./cmd/flow")
-	cmd.Dir = "../../.."
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("go build ./cmd/flow: %v\n%s", err, out)
-	}
-	return dir, nil
-})
-
-// kwFx is one kickoff fixture: a bare origin whose main carries
-// .flow/project.md, the project cloned from it, and the environment the shim
-// runs under.
-type kwFx struct {
-	origin, project string
-	env             []string
-}
 
 const kwName = "kan-1-demo"
 
-// kwNew builds the fixture; projectMD is .flow/project.md on origin's main
-// ("" for none). withFlow puts the real flow CLI on PATH.
-func kwNew(t *testing.T, projectMD string, withFlow bool) kwFx {
-	t.Helper()
-	fx := kwNoRepo(t, withFlow)
-	guardtest.FixtureRepoWithOrigin(t, fx.project, fx.origin, guardtest.RepoShape{Branch: "main", Commit: "init"})
-	var g guardtest.FxGit
-	g.Git(fx.project, "config", "user.name", "test")
-	g.Git(fx.project, "config", "user.email", "test@example.com")
-	// Every project ignores .superpowers/, so kickoff adds no commit; one
-	// that does not is TestKickoffWorktreeIgnoresScratch's.
-	guardtest.WriteFile(t, fx.project+"/.gitignore", ".flow/sdd/\n.flow/changes/\n")
-	if projectMD != "" {
-		guardtest.WriteFile(t, fx.project+"/.flow/project.md", projectMD)
-	} else {
-		guardtest.WriteFile(t, fx.project+"/README.md", "readme\n")
-	}
-	g.Git(fx.project, "add", "-A")
-	g.Git(fx.project, "commit", "-q", "-m", "project")
-	g.Git(fx.project, "push", "-q", "origin", "HEAD:main")
-	if g.Err != nil {
-		t.Fatal(g.Err)
-	}
-	return fx
+// kwSetupMD is what project-get answers for `## worktree setup`.
+const kwSetupMD = "```bash\ntouch setup-ran\necho second >> setup-ran\n```\n\nTrailing prose, never run.\n"
+
+// kw is one kickoff case: the paths, the fake git and flow binaries on PATH,
+// and project-get's answer.
+type kw struct {
+	project, wt, bin, git, flow string
+	setup                       string // project-get's stdout
+	setupRc                     int
+	setupErr                    string
 }
 
-// kwNoRepo is kwNew's paths and environment with no repository built: the
-// fixture of a refusal kickoff makes before it reads any repository.
-func kwNoRepo(t *testing.T, withFlow bool) kwFx {
+func newKw(t *testing.T, withFlow bool) kw {
 	t.Helper()
-	// Physical, as git records a worktree's path.
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	fx := kwFx{origin: tmp + "/origin.git", project: tmp + "/project"}
-	// PATH without any directory holding a flow binary, so "flow absent"
-	// means absent; the real CLI is prepended when asked for.
-	var path []string
-	if withFlow {
-		dir, err := kwFlowBuilt()
-		if err != nil {
-			t.Fatalf("build flow: %v", err)
+	k := kw{project: tmp + "/project", bin: tmp + "/bin", setupRc: 1}
+	k.wt = k.project + "-worktrees/" + kwName
+	k.git, k.flow = k.bin+"/git", k.bin+"/flow"
+	guardtest.Mkdir(t, k.project)
+	guardtest.Mkdir(t, k.wt)
+	// Present-and-executable only: LookPath resolves them, FakeExec answers.
+	for _, p := range []string{k.git, k.flow} {
+		if p == k.flow && !withFlow {
+			continue
 		}
-		path = append(path, dir)
-	}
-	// The shim and its guards run git over this PATH (FixtureGitPath).
-	gitDir, err := guardtest.FixtureGitDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path = append(path, gitDir)
-	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if _, err := os.Stat(filepath.Join(d, "flow")); err != nil {
-			path = append(path, d)
-		}
-	}
-	store := kwStore(t)
-	fx.env = append(os.Environ(),
-		"PATH="+strings.Join(path, string(filepath.ListSeparator)),
-		"FLOW_ADDR="+store, "FLOW_RECORDS_ADDR="+store,
-		"FLOW_STATE_DIR="+tmp+"/state",
-		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
-	return fx
-}
-
-// kwStore is a stand-in flowd holding change records in memory: a PUT keeps
-// the body under its path, a GET returns it or 404s.
-func kwStore(t *testing.T) string {
-	t.Helper()
-	var mu sync.Mutex
-	recs := map[string][]byte{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Flow-Daemon", "flowd/1")
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.Method {
-		case http.MethodPut:
-			b, _ := io.ReadAll(r.Body)
-			recs[r.URL.Path] = b
-			_, _ = w.Write(b)
-		case http.MethodGet:
-			if b, ok := recs[r.URL.Path]; ok {
-				_, _ = w.Write(b)
-				return
-			}
-			http.NotFound(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-// flow runs the real CLI under the fixture's environment.
-func (fx kwFx) flow(t *testing.T, stdin string, args ...string) string {
-	t.Helper()
-	dir, err := kwFlowBuilt()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(dir+"/flow", args...)
-	cmd.Env, cmd.Stdin = fx.env, strings.NewReader(stdin)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("flow %v: %v", args, err)
-	}
-	return string(out)
-}
-
-// started writes the STARTED record kickoff runs after.
-func (fx kwFx) started(t *testing.T) {
-	t.Helper()
-	fx.flow(t, `{"state":"STARTED","updatedBy":"/flow","worktrees":{}}`, "state", "set", "-C", fx.project, kwName)
-}
-
-// run execs the real shim, so its siblings and the flow-guard build are the
-// ones production runs.
-func (fx kwFx) run(t *testing.T, args ...string) guardtest.GuardResult {
-	t.Helper()
-	cmd := exec.Command("bash", append([]string{guardtest.GuardShim(t, "kickoff-worktree")}, args...)...)
-	cmd.Env = fx.env
-	var o, e bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &e
-	rc := 0
-	if err := cmd.Run(); err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
+		guardtest.WriteFile(t, p, "")
+		if err := os.Chmod(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		rc = ee.ExitCode()
 	}
-	return guardtest.GuardResult{Rc: rc, Stdout: o.String(), Err: e.String(), Out: o.String() + e.String()}
+	return k
 }
 
-func (fx kwFx) git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	var g guardtest.FxGit
-	out := g.Git(dir, args...)
-	if g.Err != nil {
-		t.Fatal(g.Err)
+// g and f are the keys of a git and a flow call.
+func (k kw) g(args ...string) string { return k.git + " " + strings.Join(args, " ") }
+func (k kw) f(args ...string) string { return k.flow + " " + strings.Join(args, " ") }
+
+// answers is a fresh-branch run that succeeds: no remote branch of the
+// change, origin/HEAD is origin/main, flow and push answer.
+func (k kw) answers(base string) map[string]core.Result {
+	branch := "flow/" + kwName
+	start := "origin/" + base
+	if base == "" {
+		start = "origin/main"
 	}
-	return out
+	m := map[string]core.Result{
+		k.g("-C", k.project, "fetch", "origin"):                                          ok(""),
+		k.g("-C", k.project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"):      ok("origin/main\n"),
+		k.g("-C", k.project, "rev-parse", "-q", "--verify", "origin/"+branch):            code(1),
+		k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, start): ok(""),
+		k.g("-C", k.wt, "rev-parse", "HEAD"):                                             ok("mb123\n"),
+		k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):             ok(""),
+		k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/sdd/"):                ok(""),
+		k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/changes/"):            ok(""),
+		k.g("-C", k.wt, "push", "-u", "origin", branch):                                  ok(""),
+	}
+	if base != "" {
+		m[k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+base)] = ok("sha\n")
+		m[k.g("-C", k.wt, "config", "branch."+branch+".flowBase", base)] = ok("")
+	}
+	return m
 }
 
-const kwSetupMD = "# project\n\n## worktree setup\n\n```bash\ntouch setup-ran\necho second >> setup-ran\n```\n\nTrailing prose, never run.\n"
+func (k kw) env(f *fx) core.Env {
+	env := f.env
+	env.Getenv = func(name string) string {
+		if name == "PATH" {
+			return k.bin
+		}
+		return ""
+	}
+	env.Nest = func(name string, _ core.Func, args []string, _ core.Env, stdout, stderr io.Writer) int {
+		if name != "project-get" || len(args) != 2 || args[0] != k.wt || args[1] != "worktree setup" {
+			return 99
+		}
+		io.WriteString(stdout, k.setup)
+		io.WriteString(stderr, k.setupErr)
+		return k.setupRc
+	}
+	return env
+}
 
-// Cost: 4.89 s — twelve runs of the real shim, each adding a worktree from a
-// real origin, running setup, pushing and recording through the real flow
-// CLI; the two refusals made before any repository is read build none.
-// smoke: core — kickoff: worktree, branch, setup, push, the STARTED record
 func TestKickoffWorktree(t *testing.T) {
-	t.Parallel()
-	if core.Registry["kickoff-worktree"] == nil {
-		t.Fatal("kickoff-worktree is not registered")
-	}
-	// Built once before the fan-out, so no subtest waits on the build.
-	if _, err := kwFlowBuilt(); err != nil {
-		t.Fatalf("build flow: %v", err)
-	}
+	branch := "flow/" + kwName
+	okOut := func(k kw) string { return "worktree: " + k.wt + "\nmerge-base: mb123\n" }
 
-	t.Run("fresh branch: add from origin/main, setup, push, persisted", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, kwSetupMD, true)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName)
-		wt := fx.project + "-worktrees/" + kwName
-		mb := fx.git(t, fx.origin, "rev-parse", "main")
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+mb+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if b := fx.git(t, wt, "branch", "--show-current"); b != "flow/"+kwName {
-			t.Errorf("branch = %q", b)
-		}
-		if got, err := os.ReadFile(wt + "/setup-ran"); err != nil || string(got) != "second\n" {
-			t.Errorf("setup-ran = %q, %v", got, err)
-		}
-		if tip := fx.git(t, fx.origin, "rev-parse", "flow/"+kwName); tip != mb {
-			t.Errorf("remote spectre/%s = %q, want %s", kwName, tip, mb)
-		}
-		if up := fx.git(t, wt, "rev-parse", "--abbrev-ref", "@{upstream}"); up != "origin/flow/"+kwName {
-			t.Errorf("upstream = %q", up)
-		}
-		if rec := fx.flow(t, "", "state", "get", "-C", fx.project, kwName); !strings.Contains(rec, `"`+wt+`":"`+mb+`"`) ||
-			!strings.Contains(rec, `"state":"STARTED"`) {
-			t.Errorf("record = %s", rec)
-		}
-	})
-
-	t.Run("existing remote branch: tracks it, merge base is its tip", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "config", "user.name", "test")
-		fx.git(t, other, "config", "user.email", "test@example.com")
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "captured plan")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/flow/"+kwName)
-		tip := fx.git(t, other, "rev-parse", "HEAD")
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName)
-		wt := fx.project + "-worktrees/" + kwName
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if !strings.Contains(r.Err, "no ## worktree setup") {
-			t.Errorf("stderr does not say setup was skipped: %s", r.Err)
-		}
-	})
-
-	t.Run("a failing setup command stops with exit 1, worktree already persisted", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "## worktree setup\n\n```bash\ntouch first-ran\nsh -c 'echo boom; exit 3'\ntouch never-ran\n```\n", true)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName)
-		wt := fx.project + "-worktrees/" + kwName
-		if r.Rc != 1 || !strings.Contains(r.Err, "sh -c 'echo boom; exit 3'") || !strings.Contains(r.Err, "boom") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(wt + "/first-ran"); err != nil {
-			t.Errorf("first command did not run: %v", err)
-		}
-		if _, err := os.Stat(wt + "/never-ran"); err == nil {
-			t.Errorf("a command after the failing one ran")
-		}
-		if rec := fx.flow(t, "", "state", "get", "-C", fx.project, kwName); !strings.Contains(rec, `"`+wt+`":`) {
-			t.Errorf("worktree not persisted: %s", rec)
-		}
-		var g guardtest.FxGit
-		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "flow/"+kwName); g.Err == nil {
-			t.Errorf("branch was pushed after a failed setup")
-		}
-	})
-
-	t.Run("flow absent from PATH: exit 2 before any add", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNoRepo(t, false)
-		r := fx.run(t, fx.project, kwName)
-		if r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, "kickoff-worktree: no flow binary on PATH") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(fx.project + "-worktrees"); err == nil {
-			t.Errorf("<project>-worktrees exists: a worktree was added")
-		}
-	})
-
-	t.Run("no STARTED record: exit 1, worktree and branch rolled back, nothing pushed", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		r := fx.run(t, fx.project, kwName)
-		if r.Rc != 1 || !strings.Contains(r.Err, "write STARTED before adding a worktree") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		var g guardtest.FxGit
-		if g.Git(fx.origin, "rev-parse", "-q", "--verify", "flow/"+kwName); g.Err == nil {
-			t.Errorf("branch was pushed with nothing persisted")
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("the worktree was left behind")
-		}
-		if out := g.Git(fx.project, "branch", "--list", "flow/"+kwName); out != "" {
-			t.Errorf("branch flow/%s was left behind", kwName)
-		}
-		// A re-run once STARTED is written succeeds.
-		fx.started(t)
-		if r := fx.run(t, fx.project, kwName); r.Rc != 0 {
-			t.Fatalf("re-run: rc=%d out=%s", r.Rc, r.Out)
-		}
-	})
-
-	t.Run("named base: add from origin/<base>, base recorded on the branch", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "feature work")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feature/offline-mode")
-		tip := fx.git(t, other, "rev-parse", "HEAD")
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/offline-mode")
-		wt := fx.project + "-worktrees/" + kwName
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/offline-mode" {
-			t.Errorf("flowBase = %q", got)
-		}
-	})
-
-	// kwPushFeature pushes an empty commit to feature/x on fx's origin and
-	// returns its tip.
-	kwPushFeature := func(t *testing.T, fx kwFx) string {
-		t.Helper()
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "feature work")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feature/x")
-		return fx.git(t, other, "rev-parse", "HEAD")
-	}
-
-	t.Run("named base missing on origin: exit 2, nothing created or pushed", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/nope")
-		if r.Rc != 2 || !strings.Contains(r.Err, "kickoff-worktree: origin/feature/nope does not exist") || !strings.Contains(r.Err, "--create-base") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		var g guardtest.FxGit
-		if g.Git("", "--git-dir", fx.origin, "rev-parse", "-q", "--verify", "refs/heads/feature/nope"); g.Err == nil {
-			t.Errorf("feature/nope was created on origin")
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("a worktree was added off a missing base")
-		}
-	})
-
-	t.Run("--create-base: missing base created from the default branch and recorded", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.started(t)
-		def := fx.git(t, fx.project, "rev-parse", "origin/HEAD")
-		r := fx.run(t, "--create-base", fx.project, kwName, "feature/nope")
-		if r.Rc != 0 || !strings.Contains(r.Err, "kickoff-worktree: origin/feature/nope did not exist") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if got := fx.git(t, "", "--git-dir", fx.origin, "rev-parse", "refs/heads/feature/nope"); got != def {
-			t.Errorf("origin feature/nope = %q, want %q", got, def)
-		}
-		wt := fx.project + "-worktrees/" + kwName
-		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/nope" {
-			t.Errorf("flowBase = %q", got)
-		}
-	})
-
-	t.Run("base carrying a remote prefix: exit 2 naming the bare branch, nothing pushed", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.git(t, fx.project, "remote", "add", "upstream", fx.origin)
-		fx.started(t)
-		for _, c := range []struct{ base, bare string }{{"origin/feature/templates", "feature/templates"}, {"upstream/main", "main"}} {
-			r := fx.run(t, "--create-base", fx.project, kwName, c.base)
-			if r.Rc != 2 || !strings.Contains(r.Err, "pass the bare branch name "+c.bare) {
-				t.Fatalf("%s: rc=%d out=%s", c.base, r.Rc, r.Out)
+	for _, tc := range []struct {
+		name     string
+		args     func(k kw) []string // {project, name} when nil
+		noFlow   bool
+		noGit    bool
+		over     func(k kw) map[string]core.Result
+		setup    string
+		setupRc  int // project-get's exit; 1 (not declared) when 0 and setup is empty
+		setupErr string
+		wantRc   int
+		wantOut  func(k kw) string // okOut when nil and wantRc 0
+		wantErr  string
+		reason   string
+		called   func(k kw) []string // keys that must have run
+		never    func(k kw) []string // keys that must not have run
+	}{
+		{name: "fresh branch: add from origin/HEAD's branch, push", wantOut: okOut,
+			called: func(k kw) []string {
+				return []string{k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/main"), k.g("-C", k.wt, "push", "-u", "origin", branch)}
+			}},
+		{name: "existing remote branch: tracks it", wantOut: okOut,
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "origin/"+branch): ok("tip\n"),
+					k.g("-C", k.project, "worktree", "add", k.wt, branch):                 ok(""),
+				}
+			},
+			called: func(k kw) []string { return []string{k.g("-C", k.project, "worktree", "add", k.wt, branch)} },
+			never: func(k kw) []string {
+				return []string{k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/main")}
+			}},
+		{name: "setup runs the fenced lines in order, from the worktree", setup: kwSetupMD, setupRc: 0, wantOut: okOut,
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{"bash -c touch setup-ran": ok(""), "bash -c echo second >> setup-ran": ok("")}
+			},
+			called: func(k kw) []string { return []string{"bash -c touch setup-ran", "bash -c echo second >> setup-ran"} }},
+		{name: "no ## worktree setup declared is skipped", wantOut: okOut, wantErr: "no ## worktree setup declared — skipped"},
+		{name: "a failing setup command stops with exit 1", setup: "```bash\ntouch first\nsh -c 'exit 3'\ntouch never\n```\n", setupRc: 0,
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{"bash -c touch first": ok(""), "bash -c sh -c 'exit 3'": {Stdout: []byte("boom\n"), Code: 3}}
+			},
+			wantRc: 1, wantErr: "worktree setup command failed (exit 3): sh -c 'exit 3'", reason: "worktree-setup-command-failed",
+			never: func(k kw) []string {
+				return []string{"bash -c touch never", k.g("-C", k.wt, "push", "-u", "origin", branch)}
+			}},
+		{name: "project-get failing is exit 2", setupRc: 2, setupErr: "project-get: boom\n",
+			wantRc: 2, wantErr: "project-get: boom", reason: "project-get-failed",
+			never: func(k kw) []string { return []string{k.g("-C", k.wt, "push", "-u", "origin", branch)} }},
+		{name: "named base: add from origin/<base>, base recorded", wantOut: okOut,
+			args: func(k kw) []string { return []string{k.project, kwName, "feature/offline-mode"} },
+			over: func(k kw) map[string]core.Result {
+				return merge(k.answers("feature/offline-mode"), nil)
+			},
+			called: func(k kw) []string {
+				return []string{k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/feature/offline-mode"),
+					k.g("-C", k.wt, "config", "branch."+branch+".flowBase", "feature/offline-mode")}
+			}},
+		{name: "named base missing on origin: exit 2, nothing created", wantRc: 2, reason: "base-missing-on-origin",
+			args: func(k kw) []string { return []string{k.project, kwName, "feature/nope"} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/feature/nope"): code(1),
+					k.g("-C", k.project, "remote"): ok("origin\n"),
+				}
+			},
+			wantErr: "origin/feature/nope does not exist", never: func(k kw) []string {
+				return []string{k.g("-C", k.project, "push", "origin", "refs/remotes/origin/main:refs/heads/feature/nope")}
+			}},
+		{name: "--create-base: missing base pushed from the default branch and recorded", wantOut: okOut, wantErr: "origin/feature/nope did not exist",
+			args: func(k kw) []string { return []string{"--create-base", k.project, kwName, "feature/nope"} },
+			over: func(k kw) map[string]core.Result {
+				m := k.answers("feature/nope")
+				m[k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/feature/nope")] = code(1)
+				m[k.g("-C", k.project, "remote")] = ok("origin\n")
+				m[k.g("-C", k.project, "push", "origin", "refs/remotes/origin/main:refs/heads/feature/nope")] = ok("")
+				m[k.g("-C", k.project, "fetch", "origin", "feature/nope")] = ok("")
+				return m
+			},
+			called: func(k kw) []string {
+				return []string{k.g("-C", k.project, "push", "origin", "refs/remotes/origin/main:refs/heads/feature/nope"), k.g("-C", k.wt, "config", "branch."+branch+".flowBase", "feature/nope")}
+			}},
+		{name: "--create-base push failing is exit 1", wantRc: 1, reason: "base-push-failed", wantErr: "denied",
+			args: func(k kw) []string { return []string{"--create-base", k.project, kwName, "feature/nope"} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/feature/nope"): code(1),
+					k.g("-C", k.project, "remote"): ok("origin\n"),
+					k.g("-C", k.project, "push", "origin", "refs/remotes/origin/main:refs/heads/feature/nope"): failMsg(1, "denied\n"),
+				}
+			}},
+		{name: "--create-base with an unresolvable default branch is exit 2", wantRc: 2, reason: "default-branch-unresolved", wantErr: "refs/remotes/origin/HEAD is unset",
+			args: func(k kw) []string { return []string{"--create-base", k.project, kwName, "feature/nope"} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/feature/nope"): code(1),
+					k.g("-C", k.project, "remote"):                                              ok("origin\n"),
+					k.g("-C", k.project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"): code(128),
+				}
+			}},
+		{name: "a fresh branch with an unresolvable default branch is exit 2", wantRc: 2, reason: "default-branch-unresolved", wantErr: "cannot resolve the default branch",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{k.g("-C", k.project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"): code(128)}
+			}},
+		{name: "base carrying a remote prefix: exit 2 naming the bare branch", wantRc: 2, reason: "base-has-remote-prefix", wantErr: "pass the bare branch name feature/templates",
+			args: func(k kw) []string { return []string{"--create-base", k.project, kwName, "origin/feature/templates"} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/origin/feature/templates"): code(1),
+					k.g("-C", k.project, "remote"): ok("origin\nupstream\n"),
+				}
+			}},
+		{name: "remote list failing is exit 1", wantRc: 1, reason: "remote-list-failed", wantErr: "no remotes",
+			args: func(k kw) []string { return []string{k.project, kwName, "feature/x"} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/feature/x"): code(1),
+					k.g("-C", k.project, "remote"): failMsg(1, "no remotes\n"),
+				}
+			}},
+		{name: "base whose first segment names a remote but exists on origin: accepted", wantOut: okOut,
+			args: func(k kw) []string { return []string{k.project, kwName, "feature/templates"} },
+			over: func(k kw) map[string]core.Result { return k.answers("feature/templates") }},
+		{name: "pushed branch not on the named base: exit 1, nothing added", wantRc: 1, reason: "branch-not-cut-from-base",
+			wantErr: "does not descend from origin/feature/x",
+			args:    func(k kw) []string { return []string{k.project, kwName, "feature/x"} },
+			over: func(k kw) map[string]core.Result {
+				m := k.answers("feature/x")
+				m[k.g("-C", k.project, "rev-parse", "-q", "--verify", "origin/"+branch)] = ok("tip\n")
+				m[k.g("-C", k.project, "merge-base", "--is-ancestor", "origin/feature/x", "origin/"+branch)] = code(1)
+				return m
+			},
+			never: func(k kw) []string { return []string{k.g("-C", k.project, "worktree", "add", k.wt, branch)} }},
+		{name: "-C names the state project", wantOut: okOut,
+			args: func(k kw) []string { return []string{"-C", k.project + "/state", k.project, kwName} },
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):          code(1),
+					k.f("state", "add-worktree", "-C", k.project+"/state", kwName, k.wt, "mb123"): ok(""),
+				}
+			}},
+		{name: "invalid base name: exit 2", wantRc: 2, reason: "base-branch-name-is-invalid", wantErr: "the base branch name is invalid",
+			args: func(k kw) []string { return []string{k.project, kwName, "-x"} }},
+		{name: "flow absent from PATH: exit 2 before any add", noFlow: true, wantRc: 2, reason: "no-flow-binary-on-path",
+			wantErr: "kickoff-worktree: no flow binary on PATH", never: func(k kw) []string { return []string{k.g("-C", k.project, "fetch", "origin")} }},
+		{name: "git absent from PATH: exit 2", noGit: true, wantRc: 2, reason: "git-unresolved", wantErr: "no git binary found on PATH"},
+		{name: "fetch failing is exit 1", wantRc: 1, reason: "fetch-failed", wantErr: "could not read from remote",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{k.g("-C", k.project, "fetch", "origin"): failMsg(128, "could not read from remote\n")}
+			}},
+		{name: "worktree add failing is exit 1", wantRc: 1, reason: "worktree-add-failed", wantErr: "already exists",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/main"): failMsg(128, "already exists\n")}
+			}},
+		{name: "an unreadable new HEAD is exit 1", wantRc: 1, reason: "head-unresolved",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{k.g("-C", k.wt, "rev-parse", "HEAD"): code(128)}
+			}},
+		{name: "no STARTED record: worktree and branch rolled back", wantRc: 1, reason: "state-add-worktree-failed", wantErr: "write STARTED before adding a worktree",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"): failMsg(1, "write STARTED before adding a worktree\n"),
+					k.g("-C", k.project, "worktree", "remove", "--force", k.wt):          ok(""),
+					k.g("-C", k.project, "branch", "-D", branch):                         ok(""),
+				}
+			},
+			called: func(k kw) []string {
+				return []string{k.g("-C", k.project, "worktree", "remove", "--force", k.wt), k.g("-C", k.project, "branch", "-D", branch)}
+			},
+			never: func(k kw) []string { return []string{k.g("-C", k.wt, "push", "-u", "origin", branch)} }},
+		{name: "a failed record on a resumed branch keeps the branch", wantRc: 1, reason: "state-add-worktree-failed",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.project, "rev-parse", "-q", "--verify", "origin/"+branch): ok("tip\n"),
+					k.g("-C", k.project, "worktree", "add", k.wt, branch):                 ok(""),
+					k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):  code(1),
+				}
+			},
+			called: func(k kw) []string { return []string{k.g("-C", k.project, "worktree", "remove", "--force", k.wt)} },
+			never:  func(k kw) []string { return []string{k.g("-C", k.project, "branch", "-D", branch)} }},
+		{name: "a failed flowBase write rolls back", wantRc: 1, reason: "config-write-failed",
+			args: func(k kw) []string { return []string{k.project, kwName, "feature/x"} },
+			over: func(k kw) map[string]core.Result {
+				m := k.answers("feature/x")
+				m[k.g("-C", k.wt, "config", "branch."+branch+".flowBase", "feature/x")] = code(1)
+				return m
+			},
+			called: func(k kw) []string { return []string{k.g("-C", k.project, "worktree", "remove", "--force", k.wt)} }},
+		{name: "ignore-scratch failing stops the run", wantRc: 1, reason: "staged-index-not-empty,ignore-scratch-failed",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{
+					k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/sdd/"): code(1),
+					k.g("-C", k.wt, "diff", "--cached", "--quiet"):                    code(1),
+				}
+			},
+			never: func(k kw) []string { return []string{k.g("-C", k.wt, "push", "-u", "origin", branch)} }},
+		{name: "push failing is exit 1", wantRc: 1, reason: "push-failed", wantErr: "rejected",
+			over: func(k kw) map[string]core.Result {
+				return map[string]core.Result{k.g("-C", k.wt, "push", "-u", "origin", branch): failMsg(1, "rejected\n")}
+			}},
+		{name: "usage: exit 2", wantRc: 2, reason: "usage", wantErr: "usage: flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]\n",
+			args: func(k kw) []string { return []string{k.project} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKw(t, !tc.noFlow)
+			if tc.noGit {
+				if err := os.Remove(k.git); err != nil {
+					t.Fatal(err)
+				}
 			}
-			var g guardtest.FxGit
-			if g.Git("", "--git-dir", fx.origin, "rev-parse", "-q", "--verify", "refs/heads/"+c.base); g.Err == nil {
-				t.Errorf("%s was created on origin", c.base)
+			k.setup, k.setupRc, k.setupErr = tc.setup, 1, tc.setupErr
+			if tc.setup != "" || tc.setupRc != 0 {
+				k.setupRc = tc.setupRc
 			}
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("a worktree was added")
-		}
-	})
-
-	t.Run("base whose first segment names a remote but exists on origin: accepted", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		other := t.TempDir() + "/other"
-		fx.git(t, "", "clone", "-q", fx.origin, other)
-		fx.git(t, other, "commit", "-q", "--allow-empty", "-m", "templates")
-		fx.git(t, other, "push", "-q", "origin", "HEAD:refs/heads/feature/templates")
-		tip := fx.git(t, other, "rev-parse", "HEAD")
-		fx.git(t, fx.project, "remote", "add", "feature", fx.origin)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/templates")
-		wt := fx.project + "-worktrees/" + kwName
-		if r.Rc != 0 || r.Stdout != "worktree: "+wt+"\nmerge-base: "+tip+"\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-	})
-
-	t.Run("-C: another repo's worktree joins the existing change record, untracked base", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		fx.started(t)
-		// A second repository with its own origin and no record of its own; its
-		// setup fails, so the branch is never pushed and its upstream is the
-		// one the add left.
-		fx2 := kwNew(t, "## worktree setup\n\n```bash\nexit 3\n```\n", true)
-		fx2.env = fx.env
-		tip := kwPushFeature(t, fx2)
-		r := fx.run(t, "-C", fx.project, fx2.project, kwName, "feature/x")
-		wt := fx2.project + "-worktrees/" + kwName
-		if r.Rc != 1 || !strings.Contains(r.Err, "worktree setup command failed") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if rec := fx.flow(t, "", "state", "get", "-C", fx.project, kwName); !strings.Contains(rec, `"`+wt+`":"`+tip+`"`) {
-			t.Errorf("record = %s", rec)
-		}
-		if b := fx.git(t, wt, "branch", "--show-current"); b != "flow/"+kwName {
-			t.Errorf("branch = %q", b)
-		}
-		if got := fx.git(t, wt, "config", "--get", "branch.flow/"+kwName+".flowBase"); got != "feature/x" {
-			t.Errorf("flowBase = %q", got)
-		}
-		var g guardtest.FxGit
-		if up := g.Git(wt, "config", "--get", "branch.flow/"+kwName+".merge"); g.Err == nil {
-			t.Errorf("flow/%s tracks %q", kwName, up)
-		}
-	})
-
-	t.Run("pushed branch not on the named base: exit 1, rebase named, nothing added", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNew(t, "", true)
-		kwPushFeature(t, fx)
-		fx.git(t, fx.project, "push", "-q", "origin", "main:refs/heads/flow/"+kwName)
-		fx.started(t)
-		r := fx.run(t, fx.project, kwName, "feature/x")
-		if r.Rc != 1 || !strings.Contains(r.Err, "does not descend from origin/feature/x") || !strings.Contains(r.Err, "git rebase --onto origin/feature/x") {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-		if _, err := os.Stat(fx.project + "-worktrees/" + kwName); err == nil {
-			t.Errorf("a worktree was added off the wrong base")
-		}
-	})
-
-	t.Run("usage: exit 2", func(t *testing.T) {
-		t.Parallel()
-		fx := kwNoRepo(t, true)
-		r := fx.run(t, fx.project)
-		if r.Rc != 2 || r.Err != "usage: flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]\n" {
-			t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-		}
-	})
-}
-
-// TestKickoffWorktreeSiblingLayout pins kickoff on the sibling layout
-// (design.md: sibling-worktrees-layout): the worktree is created at
-// <parent>/<repo>-worktrees/<name>, outside the repository, nothing is
-// written to info/exclude, and the `worktree:` line names that path.
-func TestKickoffWorktreeSiblingLayout(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	fx := kwNew(t, "", true)
-	fx.started(t)
-	exclude := fx.git(t, fx.project, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
-	before, _ := os.ReadFile(exclude)
-	r := fx.run(t, fx.project, kwName)
-	wt := filepath.Dir(fx.project) + "/project-worktrees/" + kwName
-	if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "worktree: "+wt+"\n") {
-		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
-	}
-	if b := fx.git(t, wt, "branch", "--show-current"); b != "flow/"+kwName {
-		t.Errorf("branch = %q", b)
-	}
-	if after, _ := os.ReadFile(exclude); string(after) != string(before) {
-		t.Errorf("info/exclude changed: %q -> %q", before, after)
-	}
-	if st := fx.git(t, fx.project, "status", "--porcelain", "--ignored"); st != "" {
-		t.Errorf("project status = %q, want clean (the worktree is outside the repository)", st)
+			answers := k.answers("")
+			if tc.over != nil {
+				answers = merge(answers, tc.over(k))
+			}
+			f := newFx(k.project, answers, nil)
+			args := []string{k.project, kwName}
+			if tc.args != nil {
+				args = tc.args(k)
+			}
+			var o, e strings.Builder
+			rc := kickoffWorktree(args, k.env(f), &o, &e)
+			wantOut := ""
+			if tc.wantOut != nil {
+				wantOut = tc.wantOut(k)
+			}
+			if rc != tc.wantRc || o.String() != wantOut || !strings.Contains(e.String(), tc.wantErr) {
+				t.Fatalf("rc=%d stdout=%q stderr=%q; want rc %d stdout %q stderr containing %q", rc, o.String(), e.String(), tc.wantRc, wantOut, tc.wantErr)
+			}
+			if tc.called != nil {
+				for _, key := range tc.called(k) {
+					if !f.called(key) {
+						t.Errorf("did not run %q", key)
+					}
+				}
+			}
+			if tc.never != nil {
+				for _, key := range tc.never(k) {
+					if f.called(key) {
+						t.Errorf("ran %q", key)
+					}
+				}
+			}
+			for _, c := range f.fe.Calls {
+				if c.Name == "bash" && c.Dir != k.wt {
+					t.Errorf("setup %q ran in %q, want the worktree %q", c.Args, c.Dir, k.wt)
+				}
+			}
+			f.wantReason(t, tc.reason)
+		})
 	}
 }
 
-// A project reached through a symlink gets its worktree beside the physical
-// checkout.
-func TestKickoffWorktreeSymlinkedProject(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	fx := kwNew(t, "", true)
-	fx.started(t)
-	link := filepath.Dir(fx.project) + "/link/via"
+// TestKickoffWorktreeProjectPaths: the worktree sits beside the project's
+// physical path, so a project reached through a symlink gets it there.
+func TestKickoffWorktreeProjectPaths(t *testing.T) {
+	k := newKw(t, true)
+	link := filepath.Dir(k.project) + "/link/via"
 	guardtest.Mkdir(t, filepath.Dir(link))
-	if err := os.Symlink(fx.project, link); err != nil {
+	if err := os.Symlink(k.project, link); err != nil {
 		t.Fatal(err)
 	}
-	r := fx.run(t, link, kwName)
-	wt := fx.project + "-worktrees/" + kwName
-	if r.Rc != 0 || !strings.HasPrefix(r.Stdout, "worktree: "+wt+"\n") {
-		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
+	// The record and git calls name the link; the worktree is the physical sibling.
+	answers := map[string]core.Result{}
+	for key, v := range k.answers("") {
+		answers[strings.ReplaceAll(key, k.project+" ", link+" ")] = v
 	}
-}
-
-// TestKickoffWorktreeIgnoresScratch pins kickoff's ignore-scratch call
-// (kan-1081 self-review, F2): in a project that does not ignore
-// .superpowers/, the new branch's first commit ignores it, pushed with the
-// branch, while the merge base stays the commit the add checked out.
-func TestKickoffWorktreeIgnoresScratch(t *testing.T) {
-	t.Parallel()
-	fx := kwNew(t, "", true)
-	other := t.TempDir() + "/other"
-	fx.git(t, "", "clone", "-q", fx.origin, other)
-	fx.git(t, other, "rm", "-q", ".gitignore")
-	fx.git(t, other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "drop ignore")
-	fx.git(t, other, "push", "-q", "origin", "HEAD:main")
-	fx.started(t)
-	r := fx.run(t, fx.project, kwName)
-	wt := fx.project + "-worktrees/" + kwName
-	if r.Rc != 0 {
-		t.Fatalf("rc=%d out=%s", r.Rc, r.Out)
+	answers[k.g("-C", link, "worktree", "add", "--no-track", k.wt, "-b", "flow/"+kwName, "origin/main")] = ok("")
+	answers[k.f("state", "add-worktree", "-C", link, kwName, k.wt, "mb123")] = ok("")
+	f := newFx(link, answers, nil)
+	var o, e strings.Builder
+	if rc := kickoffWorktree([]string{link, kwName}, k.env(f), &o, &e); rc != 0 || !strings.HasPrefix(o.String(), "worktree: "+k.wt+"\n") {
+		t.Fatalf("rc=%d stdout=%q stderr=%q", rc, o.String(), e.String())
 	}
-	if s := fx.git(t, wt, "log", "-1", "--format=%s"); s != "chore: ignore .flow/ scratch" {
-		t.Errorf("HEAD subject = %q", s)
+	if rc := kickoffWorktree([]string{k.project + "/missing", kwName}, k.env(f), &o, &e); rc != 2 || !strings.Contains(e.String(), "cannot resolve") {
+		t.Fatalf("an unresolvable path: rc=%d stderr=%q", rc, e.String())
 	}
-	head := fx.git(t, wt, "rev-parse", "HEAD")
-	if tip := fx.git(t, wt, "rev-parse", "origin/flow/"+kwName); tip != head {
-		t.Errorf("origin/flow/%s = %s, want HEAD %s", kwName, tip, head)
-	}
-	if want := "worktree: " + wt + "\nmerge-base: " + fx.git(t, wt, "rev-parse", "HEAD^") + "\n"; r.Stdout != want {
-		t.Errorf("stdout = %q, want %q", r.Stdout, want)
-	}
+	f.wantReason(t, "cannot-resolve")
 }

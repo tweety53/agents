@@ -37,7 +37,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,23 +52,23 @@ const interactiveUsage = `usage: flow interactive land [-addr url] [-timeout dur
 `
 
 // runInteractive routes `flow interactive`.
-func runInteractive(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runInteractive(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, interactiveUsage)
 		return 2
 	}
 	switch args[0] {
 	case "land":
-		return runInteractiveLand(ctx, args[1:], getenv, stdout, stderr)
+		return runInteractiveLand(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "close":
-		return runInteractiveClose(ctx, args[1:], getenv, stdout, stderr)
+		return runInteractiveClose(ctx, deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprint(stderr, interactiveUsage)
 		return 2
 	}
 }
 
-func runInteractiveLand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow interactive land", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var addr string
@@ -96,7 +95,7 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 		*wt = d
 	}
 	if *change == "" {
-		*change = inferChange(*wt)
+		*change = inferChange(deps, *wt)
 	}
 	if fset.NArg() != 0 || *change == "" || *n <= 0 {
 		fmt.Fprintln(stderr, "flow: a positive -n is required, -change too outside a worktree carrying the change, and no argument")
@@ -109,8 +108,8 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 		return 1
 	}
 	git := func(a ...string) (string, error) {
-		out, err := exec.Command("git", append([]string{"-C", *wt}, a...)...).CombinedOutput()
-		s := strings.TrimSpace(string(out))
+		out, err := deps.gitCombined(*wt, a...)
+		s := strings.TrimSpace(out)
 		if err != nil {
 			return s, fmt.Errorf("git %s: %v: %s", strings.Join(a, " "), err, s)
 		}
@@ -125,7 +124,7 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 		return refuse("%s is not clean — commit or remove: %s", *wt, strings.SplitN(st, "\n", 2)[0])
 	}
 	var out, errBuf strings.Builder
-	if code := guard.Registry["resolve-base-branch"]([]string{*wt}, core.Env{Getenv: getenv, Dir: *wt}, &out, &errBuf); code != 0 {
+	if code := guard.Registry["resolve-base-branch"]([]string{*wt}, deps.guardEnv(getenv, *wt), &out, &errBuf); code != 0 {
 		return refuse("resolve-base-branch exited %d on %s: %s", code, *wt, strings.TrimSpace(errBuf.String()))
 	}
 	baseBranch := strings.TrimSpace(out.String())
@@ -140,31 +139,31 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 	}
 	begin = append(begin, *change)
 	end := func(outcome string, extra ...string) int {
-		return runStageEnd(ctx, append(append(append([]string{}, conn...), "-outcome", outcome), append(extra, *change)...), getenv, stderr)
+		return runStageEnd(ctx, deps, append(append(append([]string{}, conn...), "-outcome", outcome), append(extra, *change)...), getenv, stderr)
 	}
 	errBegin := errors.New("flow stage begin flow.land failed")
 	begun := false
-	l := land.Landing{Wt: *wt, Base: baseBranch, Stderr: stderr,
+	l := land.Landing{Wt: *wt, Base: baseBranch, Stderr: stderr, Exec: deps.Exec,
 		Sync: func(bool) error {
-			err := land.Rebase(nil, *wt, baseBranch)
+			err := land.Rebase(deps.Exec, nil, *wt, baseBranch)
 			if errors.Is(err, land.ErrConflict) {
 				return fmt.Errorf("%v — resolve it per Conflict (skills/flow/land.md), then land again", err)
 			}
 			return err
 		},
 		Check: func(head string) error {
-			first, err := scratchTracked(*wt, head)
+			first, err := scratchTracked(deps, *wt, head)
 			if err == nil && first != "" {
 				err = fmt.Errorf("HEAD %s tracks %s — untrack .flow/sdd/ and .flow/changes/ (git rm -r --cached .flow/sdd .flow/changes), commit, and land again", head, first)
 			}
 			return err
 		},
-		NeedLint: func() bool { return lintDeclared(*wt, getenv) },
+		NeedLint: func() bool { return lintDeclared(deps, *wt, getenv) },
 		BeforePush: func(bool) error {
 			if begun {
 				return nil
 			}
-			if code := runStageBegin(ctx, begin, getenv, stderr); code != 0 {
+			if code := runStageBegin(ctx, deps, begin, getenv, stderr); code != 0 {
 				return fmt.Errorf("%w: exit %d", errBegin, code)
 			}
 			begun = true
@@ -192,7 +191,7 @@ func runInteractiveLand(ctx context.Context, args []string, getenv func(string) 
 // runInteractiveClose saves the session's change files, stops worktree
 // processes, removes the session worktree and local/remote branch, and marks
 // the change FINISHED.
-func runInteractiveClose(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runInteractiveClose(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow interactive close", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var addr string
@@ -225,21 +224,21 @@ func runInteractiveClose(ctx context.Context, args []string, getenv func(string)
 	}
 	wt := filepath.Join(core.SiblingRoot(physical), name)
 	if fi, err := os.Stat(wt); err == nil && fi.IsDir() {
-		if code := runChange(ctx, []string{"save", "-addr", addr, "-timeout", timeout.String(), "-C", wt, name}, getenv, io.Discard, stderr); code != 0 {
+		if code := runChange(ctx, deps, []string{"save", "-addr", addr, "-timeout", timeout.String(), "-C", wt, name}, getenv, io.Discard, stderr); code != 0 {
 			return code
 		}
 		var stopErr strings.Builder
-		_ = guard.Registry["stop-worktree-processes"]([]string{wt}, core.Env{Getenv: getenv, Dir: *mainDir}, io.Discard, &stopErr)
-		if out, err := exec.Command("git", "-C", *mainDir, "worktree", "remove", wt).CombinedOutput(); err != nil {
-			fmt.Fprintf(stderr, "flow: interactive close: git worktree remove %s: %v: %s\n", wt, err, strings.TrimSpace(string(out)))
+		_ = guard.Registry["stop-worktree-processes"]([]string{wt}, deps.guardEnv(getenv, *mainDir), io.Discard, &stopErr)
+		if out, err := deps.gitCombined(*mainDir, "worktree", "remove", wt); err != nil {
+			fmt.Fprintf(stderr, "flow: interactive close: git worktree remove %s: %v: %s\n", wt, err, strings.TrimSpace(out))
 			return 1
 		}
 	}
-	_, _ = exec.Command("git", "-C", *mainDir, "branch", "-D", name).CombinedOutput()
-	_, _ = exec.Command("git", "-C", *mainDir, "push", "origin", "--delete", name).CombinedOutput()
+	_, _ = deps.gitCombined(*mainDir, "branch", "-D", name)
+	_, _ = deps.gitCombined(*mainDir, "push", "origin", "--delete", name)
 
 	var getBuf strings.Builder
-	if code := runStateGet(ctx, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, &getBuf, stderr); code != 0 {
+	if code := runStateGet(ctx, deps, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, &getBuf, stderr); code != 0 {
 		return code
 	}
 	var rec map[string]any
@@ -255,7 +254,7 @@ func runInteractiveClose(ctx context.Context, args []string, getenv func(string)
 		fmt.Fprintf(stderr, "flow: interactive close: marshal state: %v\n", err)
 		return 1
 	}
-	if code := runStateSet(ctx, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, strings.NewReader(string(body)), stdout, stderr); code != 0 {
+	if code := runStateSet(ctx, deps, []string{"-addr", addr, "-timeout", timeout.String(), "-C", *mainDir, name}, getenv, strings.NewReader(string(body)), stdout, stderr); code != 0 {
 		return code
 	}
 	fmt.Fprintln(stdout, string(body))

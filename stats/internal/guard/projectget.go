@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -63,8 +62,7 @@ import (
 // The logic lives in stats/internal/guard/projectget.go, a byte-for-byte port
 // of this script's bash (ae805186);
 
-// projectGet is `flow-guard project-get`: the comment above is the contract, and TestProjectGetParity pins this port against the bash it
-// replaced (ae805186) on stdout, stderr and exit code.
+// projectGet is `flow-guard project-get`: the comment above is the contract.
 func init() {
 	Registry["project-get"] = projectGet
 }
@@ -93,9 +91,9 @@ func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
 	// ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would hijack which
 	// repository git reads, so none reaches it.
 	git := pgGit(env)
-	if rel, ok := core.Capture(git("-C", root, "rev-parse", "--show-prefix")); ok {
-		obj := "HEAD:" + rel + ".flow/project.md"
-		if git("-C", root, "cat-file", "-e", obj).Run() == nil {
+	if r := git("-C", root, "rev-parse", "--show-prefix"); r.Code == 0 {
+		obj := "HEAD:" + strings.TrimRight(string(r.Stdout), "\n") + ".flow/project.md"
+		if git("-C", root, "cat-file", "-e", obj).Code == 0 {
 			tmp, err := pgHead(git("-C", root, "show", obj))
 			if err != nil {
 				fmt.Fprintf(stderr, "project-get: cannot read %s in %s: %v\n", obj, root, err)
@@ -176,34 +174,35 @@ func pgWordByte(b byte) bool {
 	return b == '_' || ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
 }
 
-// pgGit is EnvGit with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE removed
-// from the environment, as the bash `unset` them.
-func pgGit(env core.Env) func(args ...string) *exec.Cmd {
+// pgGit runs `git <args>` through env.Exec in env.Dir with GIT_DIR,
+// GIT_WORK_TREE and GIT_INDEX_FILE removed from the environment, as the
+// bash `unset` them.
+func pgGit(env core.Env) func(args ...string) core.Result {
 	var keep []string
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") && !strings.HasPrefix(kv, "GIT_INDEX_FILE=") {
 			keep = append(keep, kv)
 		}
 	}
-	base := core.EnvGit(env)
-	return func(args ...string) *exec.Cmd {
-		cmd := base(args...)
-		cmd.Env = keep
-		return cmd
+	return func(args ...string) core.Result {
+		return core.Runner(env)(core.Call{Name: "git", Args: args, Dir: env.Dir, Env: keep})
 	}
 }
 
-// pgHead writes cmd's stdout to a new temporary file and returns its path.
-func pgHead(cmd *exec.Cmd) (string, error) {
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
+// pgHead writes a successful git command's stdout to a new temporary file
+// and returns its path.
+func pgHead(r core.Result) (string, error) {
+	if r.Err != nil {
+		return "", r.Err
+	}
+	if r.Code != 0 {
+		return "", fmt.Errorf("git exited %d: %s", r.Code, strings.TrimSpace(string(r.Stderr)))
 	}
 	f, err := os.CreateTemp("", "project-get.")
 	if err != nil {
 		return "", err
 	}
-	_, err = f.Write(out)
+	_, err = f.Write(r.Stdout)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

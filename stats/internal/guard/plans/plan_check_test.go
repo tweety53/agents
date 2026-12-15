@@ -1,6 +1,7 @@
 package plans
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -86,11 +87,10 @@ func TestPlanCheckWritesReportAndDecision(t *testing.T) {
 func TestPlanCheckBlocksOnTimeout(t *testing.T) {
 	t.Parallel()
 	args, wt, out := pcFixture(t)
-	stub := newPJStub(t, "exec sleep 5\n")
+	stub := newPJStub(t, core.Result{Code: -1, Err: context.DeadlineExceeded})
 	env := pjEnv(t, pjPolicy(dgpvPolicy), stub)
-	env.PairJudgeTimeout = 200_000_000
 	r := runGuard("plan-check", args, env)
-	if r.Rc != 1 || r.Stdout != "" || !strings.Contains(r.Err, "the run is blocked") {
+	if r.Rc != 1 || r.Stdout != "" || !strings.Contains(r.Err, "the run is blocked") || stub.calls() != "2" {
 		t.Fatalf("rc=%d stdout=%q err=%q, want 1, nothing on stdout and the block named", r.Rc, r.Stdout, r.Err)
 	}
 	for _, p := range []string{out, filepath.Join(wt, ".flow", "sdd", "plan-check.md")} {
@@ -105,18 +105,18 @@ func TestPlanCheckBlocksOnTimeout(t *testing.T) {
 func TestPlanCheckPartialFallbacks(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		answer                       string
+		answer                       core.Result
 		reportNotRun, decisionFallbk bool
 	}{
-		"bad last line":   {pcAnswer("findings\nmaybe\n", dgpvGood), true, false},
-		"bad decision":    {pcAnswer(pcReport, `{"tasks":[]}`), false, true},
-		"no separator":    {pcReport + dgpvGood, true, true},
-		"clean report ok": {pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), false, false},
+		"bad last line":   {pjJSON(pcAnswer("findings\nmaybe\n", dgpvGood), ""), true, false},
+		"bad decision":    {pjJSON(pcAnswer(pcReport, `{"tasks":[]}`), ""), false, true},
+		"no separator":    {pjJSON(pcReport+dgpvGood, ""), true, true},
+		"clean report ok": {pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""), false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			args, wt, out := pcFixture(t)
-			stub := newPJStub(t, pjJSON(c.answer, ""))
+			stub := newPJStub(t, c.answer)
 			r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 			if c.decisionFallbk { // a bad decision blocks, never falls back
 				if _, err := os.Stat(out); r.Rc != 1 || !os.IsNotExist(err) {
@@ -140,8 +140,7 @@ func TestPlanCheckPartialFallbacks(t *testing.T) {
 func TestPlanCheckRunsToolLess(t *testing.T) {
 	t.Parallel()
 	args, wt, _ := pcFixture(t)
-	cwd := filepath.Join(t.TempDir(), "cwd")
-	stub := newPJStub(t, "pwd -P > '"+cwd+"'\n"+pjJSON(pcAnswer(pcReport, dgpvGood), ""))
+	stub := newPJStub(t, pjJSON(pcAnswer(pcReport, dgpvGood), ""))
 	env := pjEnv(t, pjPolicy(dgpvPolicy), stub)
 	env.Dir = t.TempDir()
 	if r := runGuard("plan-check", args, env); r.Rc != 0 {
@@ -154,9 +153,8 @@ func TestPlanCheckRunsToolLess(t *testing.T) {
 	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.Contains(a[i+1], "1. **Tasks:**") {
 		t.Errorf("plan-check prompt lacks the shared decision rules: %q", a)
 	}
-	want, _ := filepath.EvalSymlinks(wt)
-	if b, _ := os.ReadFile(cwd); strings.TrimSpace(string(b)) != want {
-		t.Errorf("cwd %q, want %q", b, want)
+	if c, _ := stub.last(t); c.Dir != wt {
+		t.Errorf("cwd %q, want %q", c.Dir, wt)
 	}
 }
 
@@ -164,12 +162,16 @@ func TestPlanCheckRunsToolLess(t *testing.T) {
 // a rule blocks: exit 1, nothing written, one stderr line naming why.
 func TestPlanCheckDecisionChecks(t *testing.T) {
 	t.Parallel()
-	swap := func(old, new string) string {
+	swap := func(old, new string) core.Result {
 		return pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", strings.Replace(dgpvGood, old, new, 1)), "")
 	}
-	for name, c := range map[string]struct{ policy, answer, cause string }{
+	for name, c := range map[string]struct {
+		policy string
+		answer core.Result
+		cause  string
+	}{
 		"no pair":             {pjPolicy(`"pair-judge":{"base":["opus/flow-low"],"optin":[],"marked":[]}`), pjJSON("", ""), "no decider pair"},
-		"command fails":       {pjPolicy(dgpvPolicy), "exit 3\n", "exit 3"},
+		"command fails":       {pjPolicy(dgpvPolicy), core.Result{Code: 3}, "exit 3"},
 		"not an object":       {pjPolicy(dgpvPolicy), pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", "no idea"), ""), "not a JSON object"},
 		"task missing":        {pjPolicy(dgpvPolicy), swap(`,{"id":"3","depends":[],"paths":["c.go"]}`, ``), "task 3 is not in tasks"},
 		"no primary":          {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["performance"]`), "the panel lacks primary"},
@@ -242,9 +244,7 @@ func TestPlanCheckRefusesTasksOutsideRepoHeadings(t *testing.T) {
 		guardtest.WriteFile(t, root+"/tasks.md", tasks)
 		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
 		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
-		env := guardtest.FakeFlowEnvBare(t, "[ \"$1 $2\" = \"policy get\" ] && { printf '%s\\n' '{"+dgpvPolicy+"}'; exit 0; }\n"+
-			"[ \"$1 $2\" = \"state get\" ] && { printf '%s\\n' '"+state+"'; exit 0; }\nexit 1\n",
-			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+		env := pjEnvWith(t, pjFlow("{"+dgpvPolicy+"}", state), stub)
 		r := runGuard("plan-check", []string{wt, root, out}, env)
 		if r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, "## <repo>") {
 			t.Errorf("%s: rc=%d stdout=%q stderr=%q, want 2, nothing, and the heading fix", name, r.Rc, r.Stdout, r.Err)
@@ -270,9 +270,7 @@ func TestPlanCheckAcceptsValidRepoLayouts(t *testing.T) {
 		guardtest.WriteFile(t, root+"/tasks.md", c[1])
 		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
 		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
-		env := guardtest.FakeFlowEnvBare(t, "[ \"$1 $2\" = \"policy get\" ] && { printf '%s\\n' '{"+dgpvPolicy+"}'; exit 0; }\n"+
-			"[ \"$1 $2\" = \"state get\" ] && { printf '%s\\n' '"+c[0]+"'; exit 0; }\nexit 1\n",
-			"FLOW_GUARD_REPO_ROOT="+pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD="+stub.cmd())
+		env := pjEnvWith(t, pjFlow("{"+dgpvPolicy+"}", c[0]), stub)
 		if r := runGuard("plan-check", []string{wt, root, out}, env); r.Rc != 0 || !stub.ran() {
 			t.Errorf("%s: rc=%d ran=%v err=%q, want 0 and a judge run", name, r.Rc, stub.ran(), r.Err)
 		}
@@ -347,17 +345,10 @@ const pcSecondReport = "**F1** [finding] tasks.md:3 — closes with: plan — a 
 	"**F2** [finding] tasks.md:9 — closes with: plan — no task checks the flag — the evidence\n" +
 	"**F3** [advisory] design.md:1 — closes with: running it — the migration is untried\n\nPLAN-CHECK-FINDINGS 3\n"
 
-// pcSeq is a judge stub answering its first call with first and every later one with then, counting calls.
-func pcSeq(t *testing.T, first, then string) pjStub {
+// pcSeq is a judge stub answering its first call with first and every later one with then.
+func pcSeq(t *testing.T, first, then core.Result) *pjStub {
 	t.Helper()
-	body := "n=$(cat \"$(dirname \"$0\")/count\" 2>/dev/null || echo 0)\necho $((n+1)) > \"$(dirname \"$0\")/count\"\n" +
-		"if [ \"$n\" = 0 ]; then\n" + first + "else\n" + then + "fi\n"
-	return newPJStub(t, body)
-}
-
-func (s pjStub) calls() string {
-	b, _ := os.ReadFile(s.dir + "/count")
-	return strings.TrimSpace(string(b))
+	return newPJStub(t, first, then)
 }
 
 // TestPlanCheckRetriesAReportWithNoTerminalLine (KAN-1130): the first answer whose report ends in no

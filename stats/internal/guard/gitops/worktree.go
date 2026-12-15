@@ -6,7 +6,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,6 +38,13 @@ func init() { core.Registry["stop-worktree-processes"] = stopWorktreeProcesses }
 // swpGrace is how long a SIGTERMed process has to exit before SIGKILL.
 const swpGrace = 5 * time.Second
 
+// swpKill and swpGetpgid are the signal boundary, swapped by unit tests so
+// no real process is signalled.
+var (
+	swpKill    = syscall.Kill
+	swpGetpgid = syscall.Getpgid
+)
+
 func stopWorktreeProcesses(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		core.Reason(env, "usage")
@@ -68,14 +74,16 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 		}
 		roots = append(roots, filepath.Clean(a))
 	}
-	out, err := exec.Command(lsof, "-nP", "-d", "cwd", "-Fpn").Output()
+	run := core.Runner(env)
+	lr := run(core.Call{Name: lsof, Args: []string{"-nP", "-d", "cwd", "-Fpn"}})
+	out := lr.Stdout
 	if len(bytes.TrimSpace(out)) == 0 {
-		if err != nil {
-			return 0, "lsof failed: " + err.Error()
+		if lr.Code != 0 {
+			return 0, "lsof failed: " + lastErr(lr)
 		}
 		return 0, ""
 	}
-	skip := swpAncestors()
+	skip := swpAncestors(run)
 	group := syscall.Getpgrp()
 	type proc struct {
 		pid  int
@@ -87,7 +95,7 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 		switch {
 		case strings.HasPrefix(l, "p"):
 			pid, _ = strconv.Atoi(l[1:])
-			if g, err := syscall.Getpgid(pid); err != nil || g == group { // gone already (lsof itself), or of this pipeline
+			if g, err := swpGetpgid(pid); err != nil || g == group { // gone already (lsof itself), or of this pipeline
 				skip[pid] = true
 			}
 		case strings.HasPrefix(l, "n") && pid > 0 && !skip[pid]:
@@ -100,34 +108,42 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 		}
 	}
 	for _, p := range found {
-		cmd, _ := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(p.pid)).Output()
-		fmt.Fprintf(stdout, "STOPPED: %d %s — %s\n", p.pid, p.root, cut(strings.TrimSpace(string(cmd)), 100))
-		_ = syscall.Kill(p.pid, syscall.SIGTERM)
+		cmd := run(core.Call{Name: "ps", Args: []string{"-o", "command=", "-p", strconv.Itoa(p.pid)}})
+		fmt.Fprintf(stdout, "STOPPED: %d %s — %s\n", p.pid, p.root, cut(strings.TrimSpace(string(cmd.Stdout)), 100))
+		_ = swpKill(p.pid, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(swpGrace)
 	for _, p := range found {
-		for syscall.Kill(p.pid, 0) == nil && time.Now().Before(deadline) {
+		for swpKill(p.pid, 0) == nil && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
 		}
-		if syscall.Kill(p.pid, 0) == nil {
-			_ = syscall.Kill(p.pid, syscall.SIGKILL)
+		if swpKill(p.pid, 0) == nil {
+			_ = swpKill(p.pid, syscall.SIGKILL)
 		}
 	}
 	return len(found), ""
 }
 
 // swpAncestors is this process and every ancestor of it.
-func swpAncestors() map[int]bool {
+func swpAncestors(run func(core.Call) core.Result) map[int]bool {
 	skip := map[int]bool{}
 	for pid := os.Getpid(); pid > 1 && !skip[pid]; {
 		skip[pid] = true
-		out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
-		if err != nil {
+		r := run(core.Call{Name: "ps", Args: []string{"-o", "ppid=", "-p", strconv.Itoa(pid)}})
+		if r.Code != 0 {
 			break
 		}
-		pid, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(r.Stdout)))
 	}
 	return skip
+}
+
+// lastErr is why r failed: its start error, else its exit status.
+func lastErr(r core.Result) string {
+	if r.Err != nil {
+		return r.Err.Error()
+	}
+	return fmt.Sprintf("exit status %d", r.Code)
 }
 
 func cut(s string, n int) string {
@@ -166,22 +182,28 @@ func init() {
 	core.Registry["kickoff-worktree"] = kickoffWorktree
 }
 
-// Stdout runs name args like RunCombined but returns stdout alone on exit 0, so
+// runCombined runs name args in dir (env.Dir when empty) through env.Exec
+// and returns its exit code and combined output.
+func runCombined(env core.Env, dir, name string, args ...string) (int, string) {
+	if dir == "" {
+		dir = env.Dir
+	}
+	r := core.Runner(env)(core.Call{Name: name, Args: args, Dir: dir, Combined: true})
+	return r.Code, string(r.Stdout)
+}
+
+// Stdout runs name args like runCombined but returns stdout alone on exit 0, so
 // a list a command prints is never mixed with its stderr diagnostics; on a
 // failure the output is both streams, for the message.
 func Stdout(env core.Env, dir, name string, args ...string) (int, string) {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = env.Dir
-	if dir != "" {
-		cmd.Dir = dir
+	if dir == "" {
+		dir = env.Dir
 	}
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	rc := core.ExitCode(cmd.Run())
-	if rc != 0 {
-		return rc, out.String() + errb.String()
+	r := core.Runner(env)(core.Call{Name: name, Args: args, Dir: dir})
+	if r.Code != 0 {
+		return r.Code, string(r.Stdout) + string(r.Stderr)
 	}
-	return rc, out.String()
+	return r.Code, string(r.Stdout)
 }
 
 // Fenced is every line inside a ``` fence of body, in order: the commands
@@ -268,13 +290,13 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 	branch := core.ChangeBranch(name)
 	wt := filepath.Join(core.SiblingRoot(physical), name)
-	if rc, out := core.RunCombined(env, "", git, "-C", project, "fetch", "origin"); rc != 0 {
+	if rc, out := runCombined(env, "", git, "-C", project, "fetch", "origin"); rc != 0 {
 		return relay("fetch-failed", 1, out)
 	}
 	// The default branch by name, never HEAD: the main checkout may be on
 	// any branch and is never moved.
 	defaultBranch := func() (string, bool) {
-		rc, out := core.RunCombined(env, "", git, "-C", project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+		rc, out := runCombined(env, "", git, "-C", project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 		if rc != 0 {
 			fmt.Fprintf(stderr, "%s: cannot resolve the default branch — refs/remotes/origin/HEAD is unset (git remote set-head origin --auto)\n", self)
 			return "", false
@@ -285,7 +307,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	// the operator asked (--create-base), so every repository of the change
 	// records the same base.
 	if base != "" {
-		if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+base); rc != 0 {
+		if rc, _ := runCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+base); rc != 0 {
 			// A missing base carrying a remote prefix was meant as that
 			// remote's branch, never one to create as origin/<remote>/<branch>.
 			rc, out := Stdout(env, "", git, "-C", project, "remote")
@@ -309,10 +331,10 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 				core.Reason(env, "default-branch-unresolved")
 				return 2
 			}
-			if rc, out := core.RunCombined(env, "", git, "-C", project, "push", "origin", "refs/remotes/"+def+":refs/heads/"+base); rc != 0 {
+			if rc, out := runCombined(env, "", git, "-C", project, "push", "origin", "refs/remotes/"+def+":refs/heads/"+base); rc != 0 {
 				return relay("base-push-failed", 1, out)
 			}
-			if rc, out := core.RunCombined(env, "", git, "-C", project, "fetch", "origin", base); rc != 0 {
+			if rc, out := runCombined(env, "", git, "-C", project, "fetch", "origin", base); rc != 0 {
 				return relay("fetch-failed", 1, out)
 			}
 			fmt.Fprintf(stderr, "%s: origin/%s did not exist in %s — created it from %s\n", self, base, project, def)
@@ -320,7 +342,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 	add := []string{"-C", project, "worktree", "add", wt, branch}
 	created := false
-	if rc, _ := core.RunCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "origin/"+branch); rc != 0 {
+	if rc, _ := runCombined(env, "", git, "-C", project, "rev-parse", "-q", "--verify", "origin/"+branch); rc != 0 {
 		start := "origin/" + base
 		if base == "" {
 			def, ok := defaultBranch()
@@ -336,16 +358,16 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	} else if base != "" {
 		// Resuming a pushed branch: it must already sit on <base>, or
 		// flowBase would record a base the branch was never cut from.
-		if rc, _ := core.RunCombined(env, "", git, "-C", project, "merge-base", "--is-ancestor", "origin/"+base, "origin/"+branch); rc != 0 {
+		if rc, _ := runCombined(env, "", git, "-C", project, "merge-base", "--is-ancestor", "origin/"+base, "origin/"+branch); rc != 0 {
 			fmt.Fprintf(stderr, "%s: origin/%s does not descend from origin/%s in %s — stop and ask the operator: rebase it with git rebase --onto origin/%s <its merge base> %s and push, then re-run\n", self, branch, base, project, base, branch)
 			core.Reason(env, "branch-not-cut-from-base")
 			return 1
 		}
 	}
-	if rc, out := core.RunCombined(env, "", git, add...); rc != 0 {
+	if rc, out := runCombined(env, "", git, add...); rc != 0 {
 		return relay("worktree-add-failed", 1, out)
 	}
-	rc, out := core.RunCombined(env, "", git, "-C", wt, "rev-parse", "HEAD")
+	rc, out := runCombined(env, "", git, "-C", wt, "rev-parse", "HEAD")
 	if rc != 0 {
 		return relay("head-unresolved", 1, out)
 	}
@@ -353,19 +375,19 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	// rollback removes the worktree and the branch this run created, so a
 	// failure before the worktree is recorded never blocks a re-run.
 	rollback := func(id string, out string) int {
-		core.RunCombined(env, "", git, "-C", project, "worktree", "remove", "--force", wt)
+		runCombined(env, "", git, "-C", project, "worktree", "remove", "--force", wt)
 		if created {
-			core.RunCombined(env, "", git, "-C", project, "branch", "-D", branch)
+			runCombined(env, "", git, "-C", project, "branch", "-D", branch)
 		}
 		return relay(id, 1, out)
 	}
-	if rc, out := core.RunCombined(env, "", flow, "state", "add-worktree", "-C", stateDir, name, wt, mergeBase); rc != 0 {
+	if rc, out := runCombined(env, "", flow, "state", "add-worktree", "-C", stateDir, name, wt, mergeBase); rc != 0 {
 		return rollback("state-add-worktree-failed", out)
 	}
 	// Recorded on the branch, so resolve-base-branch and every guard it
 	// feeds land the change back on <base> rather than on origin/HEAD.
 	if base != "" {
-		if rc, out := core.RunCombined(env, "", git, "-C", wt, "config", "branch."+branch+".flowBase", base); rc != 0 {
+		if rc, out := runCombined(env, "", git, "-C", wt, "config", "branch."+branch+".flowBase", base); rc != 0 {
 			return rollback("config-write-failed", out)
 		}
 	}
@@ -382,7 +404,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 
 	// 4. The branch exists on the remote from its first minute.
-	if rc, out := core.RunCombined(env, "", git, "-C", wt, "push", "-u", "origin", branch); rc != 0 {
+	if rc, out := runCombined(env, "", git, "-C", wt, "push", "-u", "origin", branch); rc != 0 {
 		return relay("push-failed", 1, out)
 	}
 	fmt.Fprintf(stdout, "worktree: %s\nmerge-base: %s\n", wt, mergeBase)
@@ -394,14 +416,12 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 // 2 project-get cannot answer. stdout alone is the section body; a warning
 // project-get prints on stderr is relayed, never parsed as a command.
 func KickoffSetup(env core.Env, wt, self string, stderr io.Writer) int {
-	get := core.SiblingCmd(env, "FLOW_GUARD_PROJECT_GET", "project-get", wt, "worktree setup")
 	var body, getErr bytes.Buffer
-	get.Stdout, get.Stderr = &body, &getErr
-	switch rc := core.ExitCode(get.Run()); rc {
+	switch rc := core.Nested("project-get", []string{wt, "worktree setup"}, env, &body, &getErr); rc {
 	case 0:
 		fmt.Fprint(stderr, getErr.String())
 		for _, c := range Fenced(body.String()) {
-			if rc, cout := core.RunCombined(env, wt, "bash", "-c", c); rc != 0 {
+			if rc, cout := runCombined(env, wt, "bash", "-c", c); rc != 0 {
 				fmt.Fprintf(stderr, "%s: worktree setup command failed (exit %d): %s\n", self, rc, c)
 				fmt.Fprint(stderr, cout)
 				core.Reason(env, "worktree-setup-command-failed")
@@ -424,16 +444,15 @@ func twRun(env core.Env, stdin []byte, name string, args ...string) ([]byte, err
 	if p, ok := core.LookPath(env, name); ok {
 		name = p
 	}
-	cmd := exec.Command(name, args...)
-	cmd.Dir = env.Dir
-	cmd.Stdin = bytes.NewReader(stdin)
-	var errb bytes.Buffer
-	cmd.Stderr = &errb
-	out, err := cmd.Output()
-	if err != nil {
-		return out, fmt.Errorf("%s %s: %v: %s", filepath.Base(name), strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	r := core.Runner(env)(core.Call{Name: name, Args: args, Dir: env.Dir, Stdin: bytes.NewReader(stdin)})
+	if r.Code != 0 || r.Err != nil {
+		err := r.Err
+		if err == nil {
+			err = fmt.Errorf("exit status %d", r.Code)
+		}
+		return r.Stdout, fmt.Errorf("%s %s: %v: %s", filepath.Base(name), strings.Join(args, " "), err, strings.TrimSpace(string(r.Stderr)))
 	}
-	return out, nil
+	return r.Stdout, nil
 }
 
 // twDropCopyBranch deletes the copy's flow-copy/<basename> branch when it

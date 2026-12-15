@@ -1,28 +1,25 @@
 package gitops
 
 import (
-	"os"
-	"os/exec"
-	"strconv"
+	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// TestWorkspace ports scripts/test-workspace.sh at e111a883: one subtest per
-// ok: label, plus the refusals the harness never named. The refusal cases
-// exit before any docker call and always run; the round-trip cases run
-// against the real flow-postgres container and skip when it is unreachable.
-func TestWorkspace(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-	ws := func(args ...string) guardtest.GuardResult { return runGuard("workspace", args, env) }
+// Every docker call goes to FakeExec, which stands in for flow-postgres: the
+// psql existence check is its database checker.
+const (
+	wsCheck  = "docker exec flow-postgres psql -U flow -d flow -tAc select 1 from pg_database where datname = 'flow_x'"
+	wsCreate = "docker exec flow-postgres createdb -U flow flow_x"
+	wsDrop   = "docker exec flow-postgres dropdb -U flow --if-exists flow_x"
+	wsForce  = "docker exec flow-postgres dropdb -U flow --if-exists --force flow_x_uitest"
+)
 
+// TestWorkspaceRefusals: every refusal exits 2 before any docker call.
+func TestWorkspaceRefusals(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		label string
 		args  []string
@@ -40,94 +37,60 @@ func TestWorkspace(t *testing.T) {
 		{"an unknown command prints usage", []string{"frob", "x"}, "usage: flow-guard workspace"},
 	} {
 		t.Run(c.label, func(t *testing.T) {
-			r := ws(c.args...)
-			if r.Rc != 2 || !strings.HasPrefix(r.Err, c.want) || r.Stdout != "" {
-				t.Fatalf("rc=%d stdout=%q stderr=%q", r.Rc, r.Stdout, r.Err)
+			t.Parallel()
+			f := newFx("", nil, nil)
+			rc, out, errb := f.run(workspace, c.args...)
+			if rc != 2 || !strings.HasPrefix(errb, c.want) || out != "" || len(f.fe.Calls) != 0 {
+				t.Fatalf("rc=%d stdout=%q stderr=%q calls=%d", rc, out, errb, len(f.fe.Calls))
 			}
 		})
 	}
+}
 
-	t.Run("a failing docker exec is its own non-zero exit", func(t *testing.T) {
-		bin := t.TempDir()
-		guardtest.WriteExec(t, bin+"/docker", "#!/bin/sh\necho 'docker: daemon down' >&2\nexit 3\n")
-		fenv := core.Env{Getenv: func(k string) string {
-			if k == "PATH" {
-				return bin
+func TestWorkspace(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		label   string
+		args    []string
+		answers map[string]core.Result
+		rc      int
+		out     string
+		err     string
+		ran     string
+	}{
+		{"create makes a missing database", []string{"create", "x"},
+			map[string]core.Result{wsCheck: ok(""), wsCreate: ok("")}, 0, "created flow_x\n", "", wsCreate},
+		{"create is a no-op on an existing database", []string{"create", "x"},
+			map[string]core.Result{wsCheck: ok("1\n")}, 0, "", "", ""},
+		{"an unreachable container is its own non-zero exit", []string{"create", "x"},
+			map[string]core.Result{wsCheck: failMsg(3, "docker: daemon down\n")}, 3, "",
+			"docker: daemon down\nERROR: could not reach flow-postgres to check for flow_x\n", ""},
+		{"a failed createdb", []string{"create", "x"},
+			map[string]core.Result{wsCheck: ok(""), wsCreate: code(1)}, 1, "", "ERROR: createdb failed for flow_x\n", wsCreate},
+		{"remove drops the database", []string{"remove", "x"},
+			map[string]core.Result{wsDrop: ok("")}, 0, "", "", wsDrop},
+		{"remove fails against a held connection", []string{"remove", "x"},
+			map[string]core.Result{wsDrop: failMsg(1, "is being accessed by other users\n")}, 1, "",
+			"is being accessed by other users\nERROR: dropdb failed for flow_x\n", wsDrop},
+		{"a signal-killed docker is bash's 128+15", []string{"remove", "x"},
+			map[string]core.Result{wsDrop: code(128 + 15)}, 128 + 15, "", "ERROR: dropdb failed for flow_x\n", wsDrop},
+		{"remove --force drops a _uitest database", []string{"remove", "x-uitest", "--force"},
+			map[string]core.Result{wsForce: ok("")}, 0, "", "", wsForce},
+		{"a failed remove --force", []string{"remove", "x-uitest", "--force"},
+			map[string]core.Result{wsForce: code(1)}, 1, "", "ERROR: dropdb --force failed for flow_x_uitest\n", wsForce},
+		{"docker that cannot start is 127", []string{"remove", "x"},
+			map[string]core.Result{wsDrop: {Code: 126, Err: errors.New("no docker")}}, 127, "", "ERROR: dropdb failed for flow_x\n", wsDrop},
+	} {
+		t.Run(c.label, func(t *testing.T) {
+			t.Parallel()
+			f := newFx("", c.answers, nil)
+			rc, out, errb := f.run(workspace, c.args...)
+			if rc != c.rc || out != c.out || errb != c.err {
+				t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, errb)
 			}
-			return os.Getenv(k)
-		}}
-		r := runGuard("workspace", []string{"create", "x"}, fenv)
-		if r.Rc != 3 || r.Err != "docker: daemon down\nERROR: could not reach flow-postgres to check for flow_x\n" {
-			t.Fatalf("create: rc=%d stderr=%q", r.Rc, r.Err)
-		}
-		guardtest.WriteExec(t, bin+"/docker", "#!/bin/sh\nkill -TERM $$\n")
-		if r = runGuard("workspace", []string{"remove", "x"}, fenv); r.Rc != 128+15 {
-			t.Fatalf("signal-killed docker: rc=%d, want bash's 128+15", r.Rc)
-		}
-	})
-
-	t.Run("round trip", func(t *testing.T) {
-		if exec.Command("docker", "exec", "flow-postgres", "true").Run() != nil {
-			t.Skip("SKIP: flow-postgres compose stack not reachable")
-		}
-		pid := strconv.Itoa(os.Getpid())
-		id, id2 := "wstest-"+pid, "wstest-force-"+pid+"-uitest"
-		db, db2 := "flow_wstest_"+pid, "flow_wstest_force_"+pid+"_uitest"
-		psql := func(d, q string) *exec.Cmd {
-			return exec.Command("docker", "exec", "flow-postgres", "psql", "-U", "flow", "-d", d, "-tAc", q)
-		}
-		exists := func(d string) bool {
-			out, _ := psql("flow", "select 1 from pg_database where datname = '"+d+"'").Output()
-			return strings.TrimSpace(string(out)) == "1"
-		}
-		t.Cleanup(func() {
-			_ = exec.Command("docker", "exec", "flow-postgres", "dropdb", "-U", "flow", "--if-exists", db).Run()
-			_ = exec.Command("docker", "exec", "flow-postgres", "dropdb", "-U", "flow", "--if-exists", "--force", db2).Run()
+			if c.ran != "" && !f.called(c.ran) {
+				t.Errorf("%q did not run", c.ran)
+			}
 		})
-		check := func(label string, ok bool, r guardtest.GuardResult) {
-			t.Run(label, func(t *testing.T) {
-				if !ok {
-					t.Fatalf("rc=%d out=%q", r.Rc, r.Out)
-				}
-			})
-		}
-
-		r := ws("create", id)
-		check("create exits 0", r.Rc == 0, r)
-		check("create makes "+db, exists(db), r)
-		r = ws("create", id)
-		check("create is a no-op on an existing database", r.Rc == 0, r)
-		r = ws("remove", id)
-		check("remove exits 0", r.Rc == 0, r)
-		check("remove drops "+db, !exists(db), r)
-		check("the shared flow database is untouched", exists("flow"), r)
-
-		ws("create", id2)
-		hold := psql(db2, "select pg_sleep(30)")
-		if err := hold.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = hold.Process.Kill(); _ = hold.Wait() }()
-		held := false
-		for end := time.Now().Add(10 * time.Second); !held && time.Now().Before(end); {
-			out, _ := psql("flow", "select count(*) from pg_stat_activity where datname = '"+db2+"' and pid <> pg_backend_pid()").Output()
-			n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-			held = n > 0
-			if !held {
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
-		check("a live connection is held open on "+db2, held, r)
-		r = ws("remove", id2)
-		check("remove (no flag) fails against a database with a live connection", r.Rc != 0, r)
-		check(db2+" still exists after the unforced remove failed", exists(db2), r)
-		r = ws("remove", id2, "--force")
-		check("remove --force exits 0 against a database with a live connection", r.Rc == 0, r)
-		check("remove --force drops "+db2, !exists(db2), r)
-
-		ws("create", id)
-		r = ws("remove", id, "--force")
-		check("remove --force refuses a database not ending in _uitest", r.Rc != 0, r)
-		check(db+" survives the refused --force", exists(db), r)
-	})
+	}
 }

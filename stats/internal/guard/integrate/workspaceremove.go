@@ -61,11 +61,11 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 	if !core.PlainChangeName(branch) {
 		return refuse("bad-change-name", "change name %q is not a plain change name", branch)
 	}
-	git := core.EnvGit(env, "LC_ALL=C")
-	if !core.IsDir(repo) || git("-C", repo, "rev-parse", "--git-dir").Run() != nil {
+	git := core.Git(env, 0, "LC_ALL=C")
+	if !core.IsDir(repo) || git("-C", repo, "rev-parse", "--git-dir").Code != 0 {
 		return refuse("not-a-git-repository", "%s is not a git repository", repo)
 	}
-	porcelain, ok := core.Capture(git("-C", repo, "worktree", "list", "--porcelain"))
+	porcelain, ok := core.Trimmed(git("-C", repo, "worktree", "list", "--porcelain"))
 	if !ok {
 		return refuse("cannot-list-the-worktrees", "cannot list the worktrees of %s", repo)
 	}
@@ -75,12 +75,12 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 			wt = strings.TrimPrefix(strings.SplitN(block, "\n", 2)[0], "worktree ")
 		}
 	}
-	hasBranch := git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	hasBranch := git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code == 0
 
 	// The checks, all before anything is removed.
-	base := gitops.RecordedBase(git, repo, branch)
+	base := gitops.RecordedBase(func(a ...string) (string, bool) { return core.Trimmed(git(a...)) }, repo, branch)
 	if base == "" {
-		head, _ := core.Capture(git("-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
+		head, _ := core.Trimmed(git("-C", repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"))
 		base = strings.TrimPrefix(head, "origin/")
 	}
 	refused := func(id, what, format string, a ...any) int {
@@ -90,7 +90,7 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 	live := wt != "" && core.IsDir(wt)
 	if live {
-		if s, ok := core.Capture(git("-C", wt, "status", "--porcelain", "--untracked-files=all")); !ok {
+		if s, ok := core.Trimmed(git("-C", wt, "status", "--porcelain", "--untracked-files=all")); !ok {
 			return refused("status-unreadable", wt, "git status failed")
 		} else if s != "" {
 			return refused("dirty-worktree", wt, "uncommitted or untracked changes: %s", s)
@@ -105,7 +105,7 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 		if live {
 			dir = wt
 		}
-		if base == "" || git("-C", dir, "merge-base", "--is-ancestor", tip, "origin/"+base).Run() != nil {
+		if base == "" || git("-C", dir, "merge-base", "--is-ancestor", tip, "origin/"+base).Code != 0 {
 			return refused("not-landed", branch, "not an ancestor of origin/%s", base)
 		}
 	}
@@ -120,9 +120,9 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 	}
 	switch {
 	case live:
-		if out, err := git("-C", repo, "worktree", "remove", wt).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "worktree", "remove", wt); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REMOVE-FAILED: %s — %s\n", wt, gitops.Flat(string(out)))
+			fmt.Fprintf(stdout, "REMOVE-FAILED: %s — %s\n", wt, gitops.Flat(string(r.Stdout)+string(r.Stderr)))
 		} else {
 			fmt.Fprintf(stdout, "REMOVED: %s\n", wt)
 		}
@@ -131,21 +131,21 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 	default:
 		fmt.Fprintf(stdout, "REMOVED: %s-worktrees/%s — already gone\n", repo, branch)
 	}
-	_ = git("-C", repo, "worktree", "prune").Run()
+	git("-C", repo, "worktree", "prune")
 	if hasBranch {
-		if out, err := git("-C", repo, "branch", "-D", branch).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "branch", "-D", branch); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REMOVE-FAILED: %s — %s\n", branch, gitops.Flat(string(out)))
+			fmt.Fprintf(stdout, "REMOVE-FAILED: %s — %s\n", branch, gitops.Flat(string(r.Stdout)+string(r.Stderr)))
 		} else {
 			fmt.Fprintf(stdout, "REMOVED: %s\n", branch)
 		}
 	}
 	// ls-remote --exit-code exits 2 when origin does not carry the branch.
-	switch err := git("-C", repo, "ls-remote", "--exit-code", "--heads", "origin", branch).Run(); core.ExitCode(err) {
+	switch git("-C", repo, "ls-remote", "--exit-code", "--heads", "origin", branch).Code {
 	case 0:
-		if out, err := git("-C", repo, "push", "origin", "--delete", branch).CombinedOutput(); err != nil {
+		if r := git("-C", repo, "push", "origin", "--delete", branch); r.Code != 0 {
 			failed = true
-			fmt.Fprintf(stdout, "REMOTE-REFUSED: origin/%s — %s\n", branch, gitops.Flat(string(out)))
+			fmt.Fprintf(stdout, "REMOTE-REFUSED: origin/%s — %s\n", branch, gitops.Flat(string(r.Stdout)+string(r.Stderr)))
 		} else {
 			fmt.Fprintf(stdout, "REMOTE-DELETED: origin/%s\n", branch)
 		}

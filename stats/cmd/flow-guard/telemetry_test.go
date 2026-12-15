@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -39,8 +37,8 @@ func TestOutcomeForUsesTheGuardsOwnCannotAnswerCode(t *testing.T) {
 func gitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil { // the .git entry is all the checkout test stats
+		t.Fatal(err)
 	}
 	return dir
 }
@@ -138,11 +136,13 @@ func TestRunAndRecordSpawnsNothingOnExit(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		hits.Add(1)
-		w.WriteHeader(http.StatusCreated)
-	}))
-	defer srv.Close()
+		return nil, errors.New("no network in this test")
+	})
+	defer func() { http.DefaultTransport = origTransport }()
+	const addr = "http://127.0.0.1:1"
 	const name = "check-references"
 	orig := registry[name]
 	registry[name] = func(_ []string, _ core.Env, stdout, _ io.Writer) int {
@@ -150,7 +150,7 @@ func TestRunAndRecordSpawnsNothingOnExit(t *testing.T) {
 		return 1
 	}
 	defer func() { registry[name] = orig }()
-	getenv, path := stateEnv(t, map[string]string{"FLOW_RECORDS_ADDR": srv.URL, "FLOW_ADDR": srv.URL})
+	getenv, path := stateEnv(t, map[string]string{"FLOW_RECORDS_ADDR": addr, "FLOW_ADDR": addr})
 	var stdout bytes.Buffer
 	code := runAndRecord([]string{name}, &stdout, io.Discard, getenv, func() string { return dir })
 	if _, err := os.Stat(spawned); err == nil {
@@ -166,6 +166,11 @@ func TestRunAndRecordSpawnsNothingOnExit(t *testing.T) {
 		t.Errorf("line = %+v", got)
 	}
 }
+
+// roundTripFunc is an http.RoundTripper over a func.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDispatchedOnlyNamesRegisteredGuards(t *testing.T) {
 	t.Parallel()
@@ -260,8 +265,8 @@ func TestGuardWorktreePrefersAWorktreeArgument(t *testing.T) {
 func TestRunAndRecordRecordsTheTargetWorktree(t *testing.T) {
 	main := gitRepo(t)
 	wt := filepath.Join(t.TempDir(), "gymie-worktrees", "kan-1-x")
-	if out, err := exec.Command("git", "init", "-q", wt).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
+	if err := os.MkdirAll(filepath.Join(wt, ".git"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	const name = "check-references"
 	orig := registry[name]

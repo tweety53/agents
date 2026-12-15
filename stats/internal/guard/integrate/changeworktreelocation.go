@@ -27,8 +27,8 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 	if !core.IsDir(core.Abs(env, wt)) {
 		return die("not-a-readable-directory", "not a readable directory: %s", wt)
 	}
-	git := core.EnvGit(env)
-	if inside, _ := core.Capture(git("-C", wt, "rev-parse", "--is-inside-work-tree")); inside != "true" {
+	git := core.Git(env, 0)
+	if inside, _ := core.Trimmed(git("-C", wt, "rev-parse", "--is-inside-work-tree")); inside != "true" {
 		return die("not-a-git-work-tree", "not a git work tree: %s", wt)
 	}
 	// "MAIN CHECKOUT" IS THE WORKTREE WHOSE GIT DIR IS THE COMMON DIR — the
@@ -37,11 +37,11 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 	// `--git-common-dir`; both are asked for with `--path-format=absolute` so
 	// a relative `.git` from a main checkout never compares unequal to its own
 	// absolute form.
-	gitDir, ok := core.Capture(git("-C", wt, "rev-parse", "--path-format=absolute", "--git-dir"))
+	gitDir, ok := core.Trimmed(git("-C", wt, "rev-parse", "--path-format=absolute", "--git-dir"))
 	if !ok {
 		return die("cannot-resolve-the-git-dir", "cannot resolve the git dir of: %s", wt)
 	}
-	common, ok := core.Capture(git("-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+	common, ok := core.Trimmed(git("-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"))
 	if !ok {
 		return die("cannot-resolve-common-git-dir", "cannot resolve the common git dir of: %s", wt)
 	}
@@ -49,8 +49,8 @@ func checkChangeWorktreeLocation(args []string, env core.Env, stdout, stderr io.
 	// symbolic-ref exits 1 on a detached HEAD, which is an answer here, not an
 	// inability. Its stderr is not silenced, as the bash's was not.
 	sym := git("-C", wt, "symbolic-ref", "--short", "-q", "HEAD")
-	sym.Stderr = stderr
-	branch, ok := core.Capture(sym)
+	stderr.Write(sym.Stderr)
+	branch, ok := core.Trimmed(sym)
 	if !ok {
 		branch = "detached"
 	}

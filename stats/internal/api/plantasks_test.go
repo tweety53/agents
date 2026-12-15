@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,5 +119,72 @@ func savedPlans(bodies map[string]string) savedFile {
 	return func(_, change, path string) ([]byte, bool) {
 		b, ok := bodies[change]
 		return []byte(b), ok && path == "tasks.md"
+	}
+}
+
+// savedFiles is an in-memory ChangeFileStore holding tasks.md for one change.
+type savedFiles map[string]string
+
+func (f savedFiles) SaveChangeFile(_ context.Context, project, change, path, body string) error {
+	f[project+"/"+change+"/"+path] = body
+	return nil
+}
+
+func (f savedFiles) GetChangeFile(_ context.Context, project, change, path string) (string, error) {
+	body, ok := f[project+"/"+change+"/"+path]
+	if !ok {
+		return "", store.ErrChangeFileNotFound
+	}
+	return body, nil
+}
+
+func (f savedFiles) HasChangeFiles(context.Context, string, string) (bool, error) {
+	return len(f) > 0, nil
+}
+
+// savedPlanStore is a handler over a store holding change name with tasks.md
+// saved in change_files as flow change save leaves it.
+func savedPlanStore(t *testing.T, name, tasks string) (*statsHandler, string) {
+	t.Helper()
+	const project = "proj-saved-plan"
+	files := savedFiles{}
+	if err := files.SaveChangeFile(context.Background(), project, name, "tasks.md", tasks); err != nil {
+		t.Fatalf("save tasks.md: %v", err)
+	}
+	return &statsHandler{changeFiles: files, logger: slog.New(slog.DiscardHandler)}, project
+}
+
+// TestPlanTasksFinishedReadsTheSavedPlan pins that a finished change whose
+// worktrees are gone reads its plan from change_files, never git history.
+func TestPlanTasksFinishedReadsTheSavedPlan(t *testing.T) {
+	t.Parallel()
+	h, project := savedPlanStore(t, "kan-1", "- [x] 1. One\n- [ ] 2. Two\n")
+	row := store.LiveStateRow{ProjectKey: project, Name: "kan-1", State: store.StateFinished, RepoRoots: []string{filepath.Join(t.TempDir(), "gone")}}
+	got := planTasks(row, h.savedFile(context.Background()))
+	if len(got) != 2 || got[0] != (taskDTO{N: 1, Title: "One", State: "done"}) || got[1] != (taskDTO{N: 2, Title: "Two", State: "pending"}) {
+		t.Fatalf("finished planTasks = %+v", got)
+	}
+	row.Name = "kan-2"
+	if got := planTasks(row, h.savedFile(context.Background())); got != nil {
+		t.Errorf("unsaved change planTasks = %+v, want nil", got)
+	}
+}
+
+// TestPlanTasksPrefersTheWorktreeOverTheSavedPlan pins the read order: a
+// live tasks.md on disk wins over the saved copy.
+func TestPlanTasksPrefersTheWorktreeOverTheSavedPlan(t *testing.T) {
+	t.Parallel()
+	h, project := savedPlanStore(t, "kan-1", "- [x] 1. Saved\n")
+	root := t.TempDir()
+	dir := filepath.Join(root, "spectre", "changes", "kan-1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tasks.md"), []byte("- [ ] 1. Live\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := store.LiveStateRow{ProjectKey: project, Name: "kan-1", State: store.StateFinished, RepoRoots: []string{root}}
+	if got := planTasks(row, h.savedFile(context.Background())); len(got) != 1 || got[0].Title != "Live" {
+		t.Fatalf("planTasks = %+v, want the worktree's Live", got)
 	}
 }

@@ -3,7 +3,6 @@ package hook
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,8 +29,9 @@ func TestSessionGateDeniesWorkBeforeTheSessionStarts(t *testing.T) {
 	}
 	// store answers a stage run at stage (none for ""), the change in state and the requests reqs,
 	// or status on all.
-	store := func(stage string, status int, state, reqs string) map[string]string {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	home := t.TempDir()
+	store := func(stage string, status int, state, reqs string) *hookFake {
+		return &hookFake{vars: map[string]string{"HOME": home}, store: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case status != 200:
 				w.WriteHeader(status)
@@ -48,9 +48,7 @@ func TestSessionGateDeniesWorkBeforeTheSessionStarts(t *testing.T) {
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
-		}))
-		t.Cleanup(srv.Close)
-		return map[string]string{"FLOW_ADDR": srv.URL}
+		})}
 	}
 	call := func(tool string, in map[string]any) map[string]any {
 		return map[string]any{"tool_name": tool, "tool_input": in}
@@ -59,7 +57,6 @@ func TestSessionGateDeniesWorkBeforeTheSessionStarts(t *testing.T) {
 	bash := func(cmd string) map[string]any { return call("Bash", map[string]any{"command": cmd}) }
 	read := call("Read", map[string]any{"file_path": filepath.Join(linked, "a.go")})
 	src := filepath.Join(linked, "a.go")
-	home := os.Getenv("HOME")
 	const (
 		none   = `[]`
 		open   = `[{"n":1,"endedAt":"2026-01-01T00:00:00Z"},{"n":2,"endedAt":null}]`

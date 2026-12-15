@@ -1,10 +1,6 @@
 package caller
 
 import (
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -84,29 +80,5 @@ func TestRecordedFindsTheCallingShellsCommand(t *testing.T) {
 	}
 	if agent, _ := Recorded(dir, "s1", wrap("flow stage end x")); agent != "c3" {
 		t.Errorf("re-recorded command: agent %q, want c3", agent)
-	}
-}
-
-// Token finds the agent through the real process tree: a process whose shell ran a recorded
-// command carries that command's agent, with no flag and no environment naming it.
-func TestTokenReadsTheCallingShell(t *testing.T) {
-	if os.Getenv("CALLER_HELPER") == "1" {
-		fmt.Println(Token(os.Getenv))
-		return
-	}
-	home := t.TempDir()
-	// A newline and a non-ASCII byte, which ps shows escaped, as a heredoc or a dash in a command does.
-	cmd := "CALLER_HELPER=1 " + os.Args[0] + " -test.run='^TestTokenReadsTheCallingShell$' # it's — run\n:"
-	if err := Record(filepath.Join(home, ".cache", "flow", "caller-agent"), "s9", "a7", cmd); err != nil {
-		t.Fatal(err)
-	}
-	sh := exec.Command("/bin/sh", "-c", "eval '"+strings.ReplaceAll(cmd, "'", `'"'"'`)+"' < /dev/null")
-	sh.Env = append(os.Environ(), "HOME="+home, SessionEnv+"=s9", AgentEnv+"=")
-	out, err := sh.Output()
-	if err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if got := strings.SplitN(string(out), "\n", 2)[0]; got != "cc-s9-a7" {
-		t.Errorf("token %q, want cc-s9-a7", got)
 	}
 }

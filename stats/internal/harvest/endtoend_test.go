@@ -1,3 +1,5 @@
+//go:build integration
+
 // KAN-172 task 6: the test that would have caught the whole defect.
 //
 // KAN-16 shipped a measurement system that could not measure: every stage
@@ -25,11 +27,14 @@
 package harvest_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +42,21 @@ import (
 	"github.com/tweety53/agents/stats/internal/store"
 	"github.com/tweety53/agents/stats/internal/storetest"
 )
+
+// TestHarvestEndToEnd is the package's one integration test: each case
+// drives a real Watcher over a transcript into a real *store.Store.
+func TestHarvestEndToEnd(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]func(*testing.T){
+		"MarkedStageBindsToRealSessionEndToEnd":      testMarkedStageBindsToRealSessionEndToEnd,
+		"UnmarkedTokenStaysRecordedAndUnattributed":  testUnmarkedTokenStaysRecordedAndUnattributed,
+		"BurstMarkedSessionCostsItsWholeSpan":        testBurstMarkedSessionCostsItsWholeSpan,
+		"StageGapBackfillAddsOnlyDroppedRecordsOnce": testStageGapBackfillAddsOnlyDroppedRecordsOnce,
+		"BackfillPricingWarningNamesTheCause":        testBackfillPricingWarningNamesTheCause,
+	} {
+		t.Run(name, run)
+	}
+}
 
 // --- real-store test support, mirroring internal/store/testsupport_test.go ---
 
@@ -187,7 +207,7 @@ func writeLines(t *testing.T, path string, lines ...[]byte) {
 	}
 }
 
-// TestMarkedStageBindsToRealSessionEndToEnd is task 6's own test: mark a
+// testMarkedStageBindsToRealSessionEndToEnd is task 6's own test: mark a
 // stage with a session token exactly as `flow stage begin` would (a real
 // BeginStageInput carrying SessionToken, unbound), write a synthetic
 // transcript containing that token in the recorded-command position
@@ -210,8 +230,7 @@ func writeLines(t *testing.T, path string, lines ...[]byte) {
 // assertions below report exactly that -- "session = <nil>, want bound"
 // and zero tokens, zero cost. That is the defect this test exists to
 // catch, seen directly rather than reasoned about.
-// smoke: core — transcript to harvest to attribution to store
-func TestMarkedStageBindsToRealSessionEndToEnd(t *testing.T) {
+func testMarkedStageBindsToRealSessionEndToEnd(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)
 	ctx := context.Background()
@@ -359,7 +378,7 @@ func TestMarkedStageBindsToRealSessionEndToEnd(t *testing.T) {
 	}
 }
 
-// TestUnmarkedTokenStaysRecordedAndUnattributed is the negative half task
+// testUnmarkedTokenStaysRecordedAndUnattributed is the negative half task
 // 6 calls out explicitly: a stage run whose session token never appears in
 // any transcript must end up recorded and unattributed -- not bound to
 // something, not zero-as-if-measured, but honestly absent, exactly the
@@ -367,7 +386,7 @@ func TestMarkedStageBindsToRealSessionEndToEnd(t *testing.T) {
 // absence distinction"). This is the honest-degradation path a harness
 // with no transcript at all takes on every mark, and the
 // half most likely to rot unnoticed since it produces no error anywhere.
-func TestUnmarkedTokenStaysRecordedAndUnattributed(t *testing.T) {
+func testUnmarkedTokenStaysRecordedAndUnattributed(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)
 	ctx := context.Background()
@@ -503,12 +522,12 @@ func mainTokens(t *testing.T, st *store.Store, id int64) (input, output float64)
 	return bag.Tokens.Main.Input, bag.Tokens.Main.Output
 }
 
-// TestBurstMarkedSessionCostsItsWholeSpan is decision
+// testBurstMarkedSessionCostsItsWholeSpan is decision
 // gap-spend-to-last-begun-stage end to end: a /flow-fast run marks its three
 // stages in bursts, each window under a second, while its spend falls between
 // them. One RunOnce over a real store records every line from the first mark
 // on against some run, and nothing for the line before it.
-func TestBurstMarkedSessionCostsItsWholeSpan(t *testing.T) {
+func testBurstMarkedSessionCostsItsWholeSpan(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)
 	ctx := context.Background()
@@ -546,7 +565,7 @@ func TestBurstMarkedSessionCostsItsWholeSpan(t *testing.T) {
 	}
 }
 
-// TestStageGapBackfillAddsOnlyDroppedRecordsOnce is decisions
+// testStageGapBackfillAddsOnlyDroppedRecordsOnce is decisions
 // gap-backfill-once-at-startup and backfill-one-transaction end to end. Two
 // transcripts were harvested to their full length under the old rule, which
 // kept only the line inside window 1. The back-fill adds exactly the lines
@@ -554,7 +573,7 @@ func TestBurstMarkedSessionCostsItsWholeSpan(t *testing.T) {
 // nothing for the in-window or pre-mark line; a second back-fill adds
 // nothing; and the watcher then resumes from the stored offsets, adding an
 // appended line alone.
-func TestStageGapBackfillAddsOnlyDroppedRecordsOnce(t *testing.T) {
+func testStageGapBackfillAddsOnlyDroppedRecordsOnce(t *testing.T) {
 	t.Parallel()
 	st := newEndToEndStore(t)
 	ctx := context.Background()
@@ -630,5 +649,50 @@ func TestStageGapBackfillAddsOnlyDroppedRecordsOnce(t *testing.T) {
 	}
 	if offset, _, err := st.GetHarvestOffset(ctx, mainPath); err != nil || offset != info.Size() {
 		t.Errorf("stored offset = %d, %v, want %d", offset, err, info.Size())
+	}
+}
+
+// testBackfillPricingWarningNamesTheCause pins the back-fill's pricing
+// warning: a run the back-fill could not price is not retried, and the
+// warning carries the error as the cause instead of promising that a
+// reprice prices it -- a reprice does not price a run whose
+// failure is still in place.
+func testBackfillPricingWarningNamesTheCause(t *testing.T) {
+	t.Parallel()
+	st := newEndToEndStore(t)
+	ctx := context.Background()
+	const sessionID = "session-backfill-price-warning"
+	base := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	starts := map[string]time.Time{"fast.plan": base, "fast.land": base.Add(time.Minute)}
+	ids := burstChange(t, st, "kan-backfill-warn", sessionID, starts, "fast.plan", "fast.land")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeLines(t, path, usageLine(t, sessionID, base.Add(10*time.Second), 10)) // between the windows
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if applied, err := st.CommitHarvestBatch(ctx, path, 0, false, info.Size(), map[int64]json.RawMessage{}, time.Time{}); err != nil || !applied {
+		t.Fatalf("CommitHarvestBatch = %v, %v, want applied", applied, err)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	pricer := &fakePricer{failIDs: map[int64]bool{ids[0]: true}}
+	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, st, harvest.NewAttributor(e2eWindowSource{st}), pricingDeps{p: pricer}, logger)
+	if err := w.BackfillStageGaps(ctx, st); err != nil {
+		t.Fatalf("BackfillStageGaps: %v", err)
+	}
+
+	logged := logBuf.String()
+	if !strings.Contains(logged, "harvest: price stage run failed after backfill, not retried") {
+		t.Errorf("log = %q, want the not-retried pricing warning", logged)
+	}
+	if !strings.Contains(logged, "fake pricer: pricing unavailable") {
+		t.Errorf("log = %q, want the pricing error attached", logged)
+	}
+	if strings.Contains(logged, "flow pricing reprice` prices it") {
+		t.Errorf("log = %q, still promises a reprice prices the run", logged)
 	}
 }

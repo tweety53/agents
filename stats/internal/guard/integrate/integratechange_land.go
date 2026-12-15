@@ -1,12 +1,12 @@
 package integrate
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/land"
 )
 
@@ -25,22 +25,21 @@ func (c *ic) prArg(i int) (string, bool) {
 // ghPRCreate is `(cd <w> && gh pr create --fill …) 2>&1 | tail -1`: its
 // last line, and whether the pipeline (pipefail) succeeded.
 func (c *ic) ghPRCreate(w string) (string, bool) {
-	cmd := c.cmd(w, "gh", "pr", "create", "--fill", "--base", c.base, "--head", c.branchOf(w))
-	var b bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &b, &b
-	err := cmd.Run()
-	if rcOf(err) == 127 {
-		b.WriteString("gh: command not found\n")
+	path, found := core.LookPath(c.env, "gh")
+	if !found {
+		return "gh: command not found", false
 	}
-	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
-	return lines[len(lines)-1], err == nil
+	r := core.Runner(c.env)(core.Call{Name: path, Args: []string{"pr", "create", "--fill", "--base", c.base, "--head", c.branchOf(w)},
+		Dir: w, Env: c.childEnv, Combined: true})
+	lines := strings.Split(strings.TrimRight(string(r.Stdout), "\n"), "\n")
+	return lines[len(lines)-1], r.Code == 0
 }
 
 // ghPRView is the URL of spectre/<name>'s open PR as gh in w reports it,
 // and whether gh found one.
 func (c *ic) ghPRView(w string) (string, bool) {
-	out, err := c.cmd(w, "gh", "pr", "view", c.branchOf(w), "--json", "url", "-q", ".url").Output()
-	return strings.TrimSpace(string(out)), err == nil
+	out, rc := c.out(w, "gh", "pr", "view", c.branchOf(w), "--json", "url", "-q", ".url")
+	return strings.TrimSpace(out), rc == 0
 }
 
 // recordLandBase stores the pre-push merge base for the post-land self-review range.

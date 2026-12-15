@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime/debug"
 	"strconv"
@@ -19,9 +20,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/pidfile"
-	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
-	"github.com/tweety53/agents/stats/internal/storetest"
 )
 
 // The four TestAcquireStartup* tests below cover KAN-170 task 3 the same
@@ -64,7 +63,7 @@ func discardLogger() *slog.Logger {
 func TestAcquireStartupOpensListenerAndPidfile(t *testing.T) {
 	cfg := startupConfig(t)
 
-	lock, ln, err := acquireStartup(cfg, discardLogger())
+	lock, ln, err := acquireStartup(cfg, discardLogger(), nil)
 	if err != nil {
 		t.Fatalf("acquireStartup: %v", err)
 	}
@@ -90,9 +89,9 @@ func TestAcquireStartupRefusesWhenAnotherDaemonHoldsThePidfile(t *testing.T) {
 	cfg := startupConfig(t)
 
 	// The holder this test writes is the test process itself: its pid is
-	// alive by construction, and ps reports it running the very
-	// executable os.Executable names, so pidfile's liveness-then-identity
-	// check finds a genuine live holder without spawning anything.
+	// alive by construction, and the injected probe reports it running the
+	// very executable os.Executable names, so pidfile's
+	// liveness-then-identity check finds a live holder without spawning ps.
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatalf("resolve this process's executable: %v", err)
@@ -102,7 +101,9 @@ func TestAcquireStartupRefusesWhenAnotherDaemonHoldsThePidfile(t *testing.T) {
 		t.Fatalf("write the holding pidfile: %v", err)
 	}
 
-	lock, ln, err := acquireStartup(cfg, discardLogger())
+	lock, ln, err := acquireStartup(cfg, discardLogger(), func(int) (string, error) {
+		return filepath.Base(executable), nil
+	})
 
 	if !errors.Is(err, pidfile.ErrAlreadyRunning) {
 		t.Fatalf("acquireStartup error is %v, want one wrapping pidfile.ErrAlreadyRunning", err)
@@ -146,7 +147,7 @@ func TestAcquireStartupWritesNoPidfileWhenListenFails(t *testing.T) {
 	defer func() { _ = occupied.Close() }()
 	cfg.Port = occupied.Addr().(*net.TCPAddr).Port
 
-	lock, ln, err := acquireStartup(cfg, discardLogger())
+	lock, ln, err := acquireStartup(cfg, discardLogger(), nil)
 
 	if err == nil {
 		t.Fatalf("acquireStartup succeeded on an occupied port; want a bind failure")
@@ -164,7 +165,7 @@ func TestAcquireStartupRefusesNonLoopbackHostBeforeListening(t *testing.T) {
 	cfg := startupConfig(t)
 	cfg.Host = "10.0.0.1"
 
-	lock, ln, err := acquireStartup(cfg, discardLogger())
+	lock, ln, err := acquireStartup(cfg, discardLogger(), nil)
 
 	// The assertion is on the *identity* of the error, not merely that
 	// one occurred: binding 10.0.0.1 would fail on most hosts anyway, so
@@ -199,7 +200,6 @@ func TestAcquireStartupRefusesNonLoopbackHostBeforeListening(t *testing.T) {
 //
 // Reverting that edit (back to passing st as deps) made it pass. Both runs
 // used `go test ./cmd/flowd/ -race -count=1 -run TestDaemonWiresTheRealStore -v`.
-// smoke: core — the daemon wired to the real store
 func TestDaemonWiresTheRealStore(t *testing.T) {
 	var st *store.Store // never dereferenced: newTranscriptWatcher only stores it behind Deps and HarvestSink.
 	w := newTranscriptWatcher(t.TempDir(), st, harvest.NewAttributor(nil), nil)
@@ -303,81 +303,65 @@ func TestSweepEnabled(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) { os.Exit(storetest.Main(m)) }
+type restamperFake struct {
+	since time.Time
+	n     int
+	err   error
+}
 
-// TestStartupRestampsRecentStampedEnds pins kan-1048 self-review 1-F: at
-// startup flowd restamps a stamped agent end inside startupRestampWindow of
-// now and leaves one older than the window.
-func TestStartupRestampsRecentStampedEnds(t *testing.T) {
-	st := storetest.NewStore(t)
-	ctx := context.Background()
+func (f *restamperFake) RestampStampedEnds(_ context.Context, since time.Time, _ func(string) (time.Time, bool)) (int, error) {
+	f.since = since
+	return f.n, f.err
+}
+
+// TestRestampRecentEndsLooksBackOneWindow pins the startup restamp's lookback
+// and that a store error is logged, never fatal.
+func TestRestampRecentEndsLooksBackOneWindow(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
-	if err := st.PutChange(ctx, store.Change{
-		ProjectKey: "proj-startup-restamp", MainCheckoutPath: "/tmp/proj-startup-restamp",
-		Name: "kan-1", State: store.StateStarted, UpdatedAt: now, UpdatedBy: "test",
-	}); err != nil {
-		t.Fatalf("PutChange: %v", err)
-	}
-	agentEnds := map[string]time.Time{}
-	for agent, age := range map[string]time.Duration{"recent": time.Hour, "old": 8 * 24 * time.Hour} {
-		start := now.Add(-age - 30*time.Minute)
-		row, err := st.RecordDispatch(ctx, "proj-startup-restamp", "kan-1", records.Dispatch{
-			Key: "panel-0-" + agent, Role: "reviewer", Model: "opus", AgentID: agent, StartedAt: start,
-		})
-		if err != nil {
-			t.Fatalf("RecordDispatch(%s): %v", agent, err)
+	for name, f := range map[string]*restamperFake{
+		"moved": {n: 1},
+		"error": {err: errors.New("db down")},
+	} {
+		if got := restampRecentEnds(context.Background(), f, now, nil, discardLogger()); got != f.n {
+			t.Errorf("%s: restampRecentEnds = %d, want %d", name, got, f.n)
 		}
-		if _, err := st.RetimeDispatch(ctx, "proj-startup-restamp", "kan-1", records.DispatchRetime{ID: row.ID, StartedAt: start, EndedAt: now.Add(-age + 123456*time.Microsecond), Reason: "fixture"}); err != nil {
-			t.Fatalf("RetimeDispatch(%s): %v", agent, err)
+		if want := now.Add(-startupRestampWindow); !f.since.Equal(want) {
+			t.Errorf("%s: since = %v, want %v", name, f.since, want)
 		}
-		agentEnds[agent] = start.Add(10 * time.Minute)
 	}
-	lookup := func(id string) (time.Time, bool) { at, ok := agentEnds[id]; return at, ok }
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if n := restampRecentEnds(ctx, st, now, lookup, logger); n != 1 {
-		t.Errorf("restampRecentEnds moved %d rows, want 1", n)
-	}
-	// The old row is still a stamped candidate: a whole-table restamp moves it.
-	if n, err := st.RestampStampedEnds(ctx, time.Time{}, lookup); err != nil || n != 1 {
-		t.Errorf("whole-table restamp after startup = %d, %v; want 1 (the old row left alone)", n, err)
-	}
+}
+
+type windowStoreFake struct {
+	runs     []store.StageRun
+	finished map[int64]time.Time
+	err      error
+}
+
+func (f windowStoreFake) QueryStageRuns(context.Context, store.Query) ([]store.StageRun, int, error) {
+	return f.runs, len(f.runs), f.err
+}
+
+func (f windowStoreFake) FinishedAtByChange(context.Context, []int64) (map[int64]time.Time, error) {
+	return f.finished, f.err
 }
 
 // TestStoreWindowSourceMarksAbandonedRuns pins the window source's half of
 // the back-fill's abandoned-run skip: a run the sweep closed carries
-// Abandoned, one ended by its own mark does not.
+// Abandoned, one ended by its own mark does not, and a finished change
+// carries its finish instant.
 func TestStoreWindowSourceMarksAbandonedRuns(t *testing.T) {
-	st := storetest.NewStore(t)
-	ctx := context.Background()
-	start := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
-	if err := st.PutChange(ctx, store.Change{
-		ProjectKey: "proj-abandoned-window", MainCheckoutPath: "/tmp/proj-abandoned-window",
-		Name: "kan-1", State: store.StateInProgress, UpdatedAt: start, UpdatedBy: "test",
-	}); err != nil {
-		t.Fatalf("PutChange: %v", err)
-	}
-	session := "session-abandoned-window"
-	begin := func(stage string, at time.Time) int64 {
-		t.Helper()
-		run, err := st.BeginStage(ctx, store.BeginStageInput{
-			ProjectKey: "proj-abandoned-window", ChangeName: "kan-1", Harness: "claude-code",
-			SessionID: &session, Command: "/flow", Stage: stage, StartedAt: at,
-		})
-		if err != nil {
-			t.Fatalf("BeginStage %s: %v", stage, err)
-		}
-		return run.ID
-	}
-	swept := begin("flow.implement", start)
-	ended := begin("flow.verify", start.Add(time.Hour))
-	if err := st.EndStage(ctx, ended, start.Add(time.Hour+time.Minute), "ok"); err != nil {
-		t.Fatalf("EndStage: %v", err)
-	}
-	if _, err := st.SweepAbandoned(ctx, start.Add(2*time.Hour)); err != nil {
-		t.Fatalf("SweepAbandoned: %v", err)
-	}
+	abandoned, ok := "abandoned", "ok"
+	finishedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	src := storeWindowSource{windowStoreFake{
+		runs: []store.StageRun{
+			{ID: 1, ChangeID: 7, Outcome: &abandoned},
+			{ID: 2, Outcome: &ok},
+			{ID: 3},
+		},
+		finished: map[int64]time.Time{7: finishedAt},
+	}}
 
-	windows, err := storeWindowSource{st}.WindowsForSession(ctx, session)
+	windows, err := src.WindowsForSession(context.Background(), "s")
 	if err != nil {
 		t.Fatalf("WindowsForSession: %v", err)
 	}
@@ -385,7 +369,14 @@ func TestStoreWindowSourceMarksAbandonedRuns(t *testing.T) {
 	for _, w := range windows {
 		got[w.StageRunID] = w.Abandoned
 	}
-	if want := map[int64]bool{swept: true, ended: false}; !reflect.DeepEqual(got, want) {
+	if want := map[int64]bool{1: true, 2: false, 3: false}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Abandoned by run = %v, want %v", got, want)
+	}
+	if w := windows[0]; w.ChangeFinishedAt == nil || !w.ChangeFinishedAt.Equal(finishedAt) {
+		t.Errorf("ChangeFinishedAt = %v, want %v", w.ChangeFinishedAt, finishedAt)
+	}
+
+	if _, err := (storeWindowSource{windowStoreFake{err: errors.New("db down")}}).WindowsForSession(context.Background(), "s"); err == nil {
+		t.Error("WindowsForSession swallowed a store error")
 	}
 }

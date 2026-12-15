@@ -83,20 +83,6 @@ const (
 	// with a 503, when a statistics query does not finish inside
 	// statsWriteTimeout.
 	statsTimeoutMessage = "flowd: statistics query timed out"
-
-	// maxRequestBodyBytes caps every JSON request body -- a change record
-	// PUT and a change file save. The largest is the self-review bundle of a
-	// large change (self-review-context.md), which runs past 2 MiB (1,913,933
-	// bytes observed); 16 MiB matches the client's response cap in
-	// stats/internal/client/client.go and still bounds the read.
-	maxRequestBodyBytes = 16 << 20 // 16 MiB
-
-	// maxChangeFileBytes caps one change-file save alone: a saved dispatch
-	// report or measure manifest of a large change (kan-1160) ran past
-	// maxRequestBodyBytes, and `flow change save` was refused with `request
-	// body too large`. It matches the client's response cap, so a saved file
-	// is always readable back.
-	maxChangeFileBytes = 128 << 20 // 128 MiB
 )
 
 // ChangeStore is the store dependency the change endpoints need, defined
@@ -220,10 +206,12 @@ type serverOptions struct {
 	runTimings      RunTimingsStore
 	stateRoot       string
 	transcriptsRoot string
-	rolesTable      []byte
-	commitBase      string
-	build           string
-	agentEnd        func(agentID string) (time.Time, bool)
+	// git runs the self-review bundle's git reads; nil means the real git.
+	git        selfreview.Runner
+	rolesTable []byte
+	commitBase string
+	build      string
+	agentEnd   func(agentID string) (time.Time, bool)
 	// statsTimeout replaces statsWriteTimeout when set -- by tests alone
 	// (export_test.go's WithStatsTimeout), so a timeout test need not wait
 	// the real 20s out.
@@ -263,6 +251,14 @@ func WithCommitBase(base string) Option {
 func WithBuild(build string) Option {
 	return func(o *serverOptions) {
 		o.build = build
+	}
+}
+
+// WithSelfReviewGit serves the self-review bundle's git reads from g instead
+// of the real git. Passing nil keeps the real git.
+func WithSelfReviewGit(g selfreview.Runner) Option {
+	return func(o *serverOptions) {
+		o.git = g
 	}
 }
 
@@ -384,7 +380,11 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	sth := &statsHandler{store: sts, logger: logger, commitBase: so.commitBase, changeFiles: so.changeFiles}
 	rh := &recordHandler{store: rs, logger: logger, agentEnd: so.agentEnd}
 	stph := &stepsHandler{changes: cs, stats: sts, records: rs, changeFiles: so.changeFiles, logger: logger}
-	srb := &selfreviewHandler{store: rs, git: selfreview.ExecRunner{}, build: so.build, transcripts: so.transcriptsRoot, logger: logger}
+	gitRunner := so.git
+	if gitRunner == nil {
+		gitRunner = selfreview.ExecRunner{}
+	}
+	srb := &selfreviewHandler{store: rs, git: gitRunner, build: so.build, transcripts: so.transcriptsRoot, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
 	// The Jira transition endpoint exists whenever the daemon has the
 	// FLOWD_JIRA_* block; without it the handler is built with a nil
@@ -702,3 +702,19 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		return http.StatusInternalServerError, "internal error"
 	}
 }
+
+// The body caps are vars only so a test can lower them (export_test.go);
+// nothing else assigns them.
+var (
+	// maxRequestBodyBytes caps every JSON request body -- a change record
+	// PUT and a change file save. The largest is the self-review bundle of a
+	// large change, which runs past 2 MiB (1,913,933 bytes observed); 16 MiB
+	// matches the client's response cap's order and still bounds the read.
+	maxRequestBodyBytes int64 = 16 << 20 // 16 MiB
+
+	// maxChangeFileBytes caps one change-file save alone: a saved dispatch
+	// report or measure manifest of a large change (kan-1160) ran past
+	// maxRequestBodyBytes. It matches the client's response cap, so a saved
+	// file is always readable back.
+	maxChangeFileBytes int64 = 128 << 20 // 128 MiB
+)

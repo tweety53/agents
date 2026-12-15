@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
 const (
@@ -48,6 +49,8 @@ type setupDie string
 
 type installer struct {
 	repo            string
+	exec            func(core.Call) core.Result // the git and go builds it runs
+	isGuardBuild    func(path string) bool      // path is a flow-guard build; nil reads its buildinfo
 	stdout, stderr  io.Writer
 	skipped         int    // items that could not be linked; a skip is never a complete install
 	rulesDisplayDir string // display path for rules pointers in the managed block (default ~/.claude/rules)
@@ -66,12 +69,19 @@ func (s *installer) say(lines ...string) {
 	}
 }
 
-func runSetup(args []string, getenv func(string) string, stdout, stderr io.Writer) (code int) {
+func runSetup(deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	s := &installer{
 		repo:   getenv("FLOW_SETUP_REPO_ROOT"),
+		exec:   deps.exec(),
 		stdout: stdout,
 		stderr: stderr,
 	}
+	return s.run(args, getenv)
+}
+
+// run is `flow setup args...` with s's repo, streams and seams.
+func (s *installer) run(args []string, getenv func(string) string) (code int) {
+	stdout, stderr := s.stdout, s.stderr
 	defer func() {
 		if r := recover(); r != nil {
 			msg, ok := r.(setupDie)
@@ -186,13 +196,13 @@ func removeBootstrapBuild(getenv func(string) string) {
 // linkedWorktreeCommonDir is the main checkout's git common dir when s.repo is a linked worktree,
 // "" for a main checkout or a directory git cannot read.
 func (s *installer) linkedWorktreeCommonDir() string {
-	common, err := exec.Command("git", "-C", s.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if err != nil {
+	common := s.exec(core.Call{Name: "git", Args: []string{"-C", s.repo, "rev-parse", "--path-format=absolute", "--git-common-dir"}})
+	if common.Err != nil || common.Code != 0 {
 		return ""
 	}
-	gitDir, _ := exec.Command("git", "-C", s.repo, "rev-parse", "--absolute-git-dir").Output()
-	c := strings.TrimSpace(string(common))
-	if strings.TrimSpace(string(gitDir)) == c {
+	gitDir := s.exec(core.Call{Name: "git", Args: []string{"-C", s.repo, "rev-parse", "--absolute-git-dir"}})
+	c := strings.TrimSpace(string(common.Stdout))
+	if strings.TrimSpace(string(gitDir.Stdout)) == c {
 		return ""
 	}
 	return c
@@ -795,13 +805,22 @@ func (s *installer) installGuardBinary(bin string) {
 	}
 	dest := filepath.Join(bin, "flow-guard")
 	if _, err := os.Lstat(dest); err == nil {
-		if info, err := buildinfo.ReadFile(dest); err != nil || info.Path != guardPkg {
+		if !s.guardBuild(dest) {
 			s.warn("%s already exists and is not a flow-guard build — SKIPPED, not rebuilt", dest)
 			s.skipped++
 			return
 		}
 	}
 	s.goBuild(dest, "./cmd/flow-guard", "no `flow-guard <name>` the skills cite runs")
+}
+
+// guardBuild reports whether path is a flow-guard build, through s.isGuardBuild when set.
+func (s *installer) guardBuild(path string) bool {
+	if s.isGuardBuild != nil {
+		return s.isGuardBuild(path)
+	}
+	info, err := buildinfo.ReadFile(path)
+	return err == nil && info.Path == guardPkg
 }
 
 func (s *installer) installGlobal(home string, register bool) {
@@ -1116,11 +1135,15 @@ func (s *installer) goBuild(dest, pkg, lost string) {
 		return
 	}
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
-	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+s.repo+"'", "-o", tmp, pkg)
-	cmd.Dir = filepath.Join(s.repo, "stats")
-	cmd.Env = withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS")
-	cmd.Stdout, cmd.Stderr = s.stdout, s.stderr
-	if cmd.Run() == nil {
+	r := s.exec(core.Call{
+		Name: "go",
+		Args: []string{"build", "-ldflags", "-X 'main.builtRepoRoot=" + s.repo + "'", "-o", tmp, pkg},
+		Dir:  filepath.Join(s.repo, "stats"),
+		Env:  withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS"),
+	})
+	_, _ = s.stdout.Write(r.Stdout)
+	_, _ = s.stderr.Write(r.Stderr)
+	if r.Err == nil && r.Code == 0 {
 		if err := os.Rename(tmp, dest); err == nil {
 			s.info("Built %s", dest)
 			return

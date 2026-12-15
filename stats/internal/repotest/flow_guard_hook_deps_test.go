@@ -8,7 +8,7 @@ package repotest
 // guard/hook.
 
 import (
-	"os/exec"
+	"go/build"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,17 +16,32 @@ import (
 
 const statsModule = "github.com/tweety53/agents/stats"
 
-func TestFlowGuardHookLinksOnlyTheHookFamily(t *testing.T) {
-	cmd := exec.Command(goBinary(t), "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/flow-guard-hook")
-	cmd.Dir = filepath.Join(repoRoot(t), "stats")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list ./cmd/flow-guard-hook: %v\n%s", err, out)
+// linked is the set of statsModule-relative packages the package at rel
+// imports, directly or not, found by reading each package's non-test imports
+// from its directory.
+func linked(t *testing.T, stats, rel string, seen map[string]bool) {
+	t.Helper()
+	if seen[rel] {
+		return
 	}
+	seen[rel] = true
+	pkg, err := build.ImportDir(filepath.Join(stats, filepath.FromSlash(rel)), 0)
+	if err != nil {
+		t.Fatalf("reading %s: %v", rel, err)
+	}
+	for _, imp := range pkg.Imports {
+		if next, ok := strings.CutPrefix(imp, statsModule+"/"); ok {
+			linked(t, stats, next, seen)
+		}
+	}
+}
+
+func TestFlowGuardHookLinksOnlyTheHookFamily(t *testing.T) {
+	seen := map[string]bool{}
+	linked(t, filepath.Join(repoRoot(t), "stats"), "cmd/flow-guard-hook", seen)
 	allowed := map[string]bool{"internal/guard/core": true, "internal/guard/hook": true}
-	for _, pkg := range strings.Fields(string(out)) {
-		rel, ok := strings.CutPrefix(pkg, statsModule+"/")
-		if !ok || !strings.HasPrefix(rel, "internal/guard") || allowed[rel] {
+	for rel := range seen {
+		if !strings.HasPrefix(rel, "internal/guard") || allowed[rel] {
 			continue
 		}
 		t.Errorf("cmd/flow-guard-hook links %s; a hook binary links only guard/core and guard/hook", rel)

@@ -160,7 +160,7 @@ func (c *ic) prepare() error {
 		}
 		if c.mb[i] != "-" {
 			// Exit 1 only: any other failure (an unresolvable ref) is left to the later steps.
-			if _, rc := c.capture(c.cmd("/", "git", "-C", c.wt[i], "merge-base", "--is-ancestor", c.mb[i], "origin/"+c.bases[i])); rc == 1 {
+			if _, rc := c.out("/", "git", "-C", c.wt[i], "merge-base", "--is-ancestor", c.mb[i], "origin/"+c.bases[i]); rc == 1 {
 				return c.stopAs("base-mismatch", "base", fmt.Sprintf("%s was cut from %s, which is not on origin/%s — if its real base is another branch, run git -C %s config branch.<branch>.flowBase <the real base>, then re-run prepare", c.wt[i], c.mb[i], c.bases[i], c.wt[i]))
 			}
 		}

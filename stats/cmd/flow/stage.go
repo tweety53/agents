@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
@@ -86,7 +84,7 @@ There is no fix at this layer: type the literal token itself on the command
 line, not a variable holding it.
 `
 
-func runStage(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runStage(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "flow: stage: a command is required (flow stage -h for usage)")
 		return 2
@@ -94,13 +92,13 @@ func runStage(ctx context.Context, args []string, getenv func(string) string, st
 
 	switch args[0] {
 	case "begin":
-		return runStageBegin(ctx, args[1:], getenv, stderr)
+		return runStageBegin(ctx, deps, args[1:], getenv, stderr)
 	case "end":
-		return runStageEnd(ctx, args[1:], getenv, stderr)
+		return runStageEnd(ctx, deps, args[1:], getenv, stderr)
 	case "mark":
-		return runStageMark(ctx, args[1:], getenv, stderr)
+		return runStageMark(ctx, deps, args[1:], getenv, stderr)
 	case "completed":
-		return runStageCompleted(ctx, args[1:], getenv, stderr)
+		return runStageCompleted(ctx, deps, args[1:], getenv, stderr)
 	case "-h", "-help", "--help":
 		fmt.Fprint(stderr, stageUsage)
 		return 0
@@ -145,7 +143,7 @@ func registerStageIdentityFlags(fset *flag.FlagSet, f *stageIdentityFlags, geten
 	fset.StringVar(&f.jiraKey, "jira-key", "", "record against this Jira key instead of a change name -- /flow-plan's plan.session only")
 }
 
-func finishStageIdentityFlags(fset *flag.FlagSet, pos []string, f *stageIdentityFlags) error {
+func finishStageIdentityFlags(deps cmdDeps, fset *flag.FlagSet, pos []string, f *stageIdentityFlags) error {
 	f.dirGiven = f.dir != ""
 	if f.dir == "" {
 		wd, err := os.Getwd()
@@ -155,7 +153,7 @@ func finishStageIdentityFlags(fset *flag.FlagSet, pos []string, f *stageIdentity
 		f.dir = wd
 	}
 	if f.jiraKey == "" && f.change == "" && len(pos) == 0 {
-		f.change = inferChange(f.dir)
+		f.change = inferChange(deps, f.dir)
 	}
 	switch {
 	case f.jiraKey != "" && f.change == "" && len(pos) == 0:
@@ -303,7 +301,7 @@ func warnNoOpenStageRun(stderr io.Writer, name, stage string) {
 // undocumented stage key is a defect in the caller, not a store failure,
 // so it is reported and exits 2 (a usage error). A refusal exits 1, and so
 // does a flowd that cannot be reached (storeUnreachable).
-func runStageBegin(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runStageBegin(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage begin", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
 	var f stageIdentityFlags
@@ -322,7 +320,7 @@ func runStageBegin(ctx context.Context, args []string, getenv func(string) strin
 		return 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if err := finishStageIdentityFlags(fset, pos, &f); err != nil {
+	if err := finishStageIdentityFlags(deps, fset, pos, &f); err != nil {
 		stageErr(stderr, "begin", err)
 		return 2
 	}
@@ -343,7 +341,7 @@ func runStageBegin(ctx context.Context, args []string, getenv func(string) strin
 		stageErr(stderr, "begin", err)
 		return 2
 	}
-	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
+	projectKey, mainCheckout, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -378,7 +376,7 @@ func runStageBegin(ctx context.Context, args []string, getenv func(string) strin
 		Request:          request,
 	}
 
-	result, beginErr := beginStage(ctx, f.addr, f.timeout, req)
+	result, beginErr := beginStage(ctx, deps, f.addr, f.timeout, req)
 	switch {
 	case beginErr == nil:
 		warnSupersededRuns(stderr, result)
@@ -448,7 +446,7 @@ func warnSupersededRuns(stderr io.Writer, result client.BeginStageResult) {
 // beginStage calls the store's stage-begin endpoint under addr/timeout,
 // recovering from any panic in the client path and reporting it as
 // client.ErrUnavailable.
-func beginStage(ctx context.Context, addr string, timeout time.Duration, req client.BeginStageRequest) (result client.BeginStageResult, err error) {
+func beginStage(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, req client.BeginStageRequest) (result client.BeginStageResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			result, err = client.BeginStageResult{}, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -458,7 +456,7 @@ func beginStage(ctx context.Context, addr string, timeout time.Duration, req cli
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return cl.BeginStage(reqCtx, req)
 }
 
@@ -468,7 +466,7 @@ func beginStage(ctx context.Context, addr string, timeout time.Duration, req cli
 // (`flow stage end --change ... --outcome completed`) never names one
 // either. Its exits mirror runStageBegin's; a definitive "no open stage
 // run" answer exits 1 too.
-func runStageEnd(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage end", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
 	var f stageIdentityFlags
@@ -490,7 +488,7 @@ func runStageEnd(ctx context.Context, args []string, getenv func(string) string,
 		return 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if err := finishStageIdentityFlags(fset, pos, &f); err != nil {
+	if err := finishStageIdentityFlags(deps, fset, pos, &f); err != nil {
 		stageErr(stderr, "end", err)
 		return 2
 	}
@@ -534,7 +532,7 @@ func runStageEnd(ctx context.Context, args []string, getenv func(string) string,
 		return 2
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
@@ -556,7 +554,7 @@ func runStageEnd(ctx context.Context, args []string, getenv func(string) string,
 		Request:      request,
 	}
 
-	_, endErr := endStage(ctx, f.addr, f.timeout, req)
+	_, endErr := endStage(ctx, deps, f.addr, f.timeout, req)
 	switch {
 	case endErr == nil:
 		return 0
@@ -639,7 +637,7 @@ func buildEndMetrics(fixRounds, panelRounds int, findings, reason, screenshot st
 
 // endStage calls the store's stage-end endpoint under addr/timeout,
 // recovering from any panic in the client path exactly as beginStage does.
-func endStage(ctx context.Context, addr string, timeout time.Duration, req client.EndStageRequest) (result client.BeginStageResult, err error) {
+func endStage(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, req client.EndStageRequest) (result client.BeginStageResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			result, err = client.BeginStageResult{}, fmt.Errorf("%w: recovered panic: %v", client.ErrUnavailable, r)
@@ -649,7 +647,7 @@ func endStage(ctx context.Context, addr string, timeout time.Duration, req clien
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cl := client.New(addr, &http.Client{Timeout: timeout})
+	cl := deps.client(addr, timeout)
 	return cl.EndStage(reqCtx, req)
 }
 
@@ -661,7 +659,7 @@ func endStage(ctx context.Context, addr string, timeout time.Duration, req clien
 // Each half runs through runStageBegin/runStageEnd themselves, so the
 // exits and the refusals are theirs; the
 // first nonzero exit stops the run and is returned.
-func runStageMark(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runStageMark(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage mark", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
 	var f stageIdentityFlags
@@ -727,10 +725,10 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 	})
 	for _, key := range keys {
 		stage := []string{"-stage=" + key}
-		if rc := runStageBegin(ctx, append(append(stage, beginArgs...), pos...), getenv, stderr); rc != 0 {
+		if rc := runStageBegin(ctx, deps, append(append(stage, beginArgs...), pos...), getenv, stderr); rc != 0 {
 			return rc
 		}
-		if rc := runStageEnd(ctx, append(append(stage, endArgs...), pos...), getenv, stderr); rc != 0 {
+		if rc := runStageEnd(ctx, deps, append(append(stage, endArgs...), pos...), getenv, stderr); rc != 0 {
 			return rc
 		}
 	}
@@ -739,7 +737,7 @@ func runStageMark(ctx context.Context, args []string, getenv func(string) string
 
 // runStageCompleted is `flow stage completed`: exit 0 when the change holds
 // a completed run of -stage, 1 when it does not, 2 when flowd cannot answer.
-func runStageCompleted(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runStageCompleted(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage completed", flag.ContinueOnError)
 	fset.SetOutput(io.Discard)
 	var addr string
@@ -760,12 +758,12 @@ func runStageCompleted(ctx context.Context, args []string, getenv func(string) s
 		stageErr(stderr, "completed", errors.New("takes -stage and one <change>"))
 		return 2
 	}
-	projectKey, _, err := fallback.ProjectKey(*dir)
+	projectKey, _, err := deps.projectKey(*dir)
 	if err != nil {
 		stageErr(stderr, "completed", fmt.Errorf("resolve project key: %w", err))
 		return 2
 	}
-	done, err := callRecord(ctx, addr, *timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
+	done, err := callRecord(ctx, deps, addr, *timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
 		return cl.StageCompleted(ctx, projectKey, pos[0], *stage)
 	})
 	if errors.Is(err, client.ErrUnavailable) {

@@ -1,203 +1,220 @@
 package land
 
 import (
-	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
-	"time"
+
+	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// repo is a throwaway repository: a bare origin on main, a clone and a
-// linked worktree of that clone on branch feat.
-func repo(t *testing.T) (origin, clone, linked string) {
-	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	origin, clone, linked = filepath.Join(root, "origin.git"), filepath.Join(root, "clone"), filepath.Join(root, "linked")
-	run(t, root, "init", "-q", "--bare", "-b", "main", origin)
-	run(t, root, "clone", "-q", origin, clone)
-	commit(t, clone, "base")
-	run(t, clone, "push", "-q", "origin", "HEAD:main")
-	run(t, clone, "worktree", "add", "-q", "-b", "feat", linked)
-	return origin, clone, linked
+// gitFake answers `git -C <wt> <args>` by "<wt> <args>": each call takes
+// the next of its results, the last one repeating; an unknown call exits 1.
+type gitFake struct {
+	mu    sync.Mutex
+	res   map[string][]core.Result
+	calls []string
 }
 
-func run(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+func ok(out string) core.Result { return core.Result{Stdout: []byte(out + "\n")} }
+
+func fail(out string) core.Result { return core.Result{Stdout: []byte(out + "\n"), Code: 1} }
+
+func (f *gitFake) on(key string, rs ...core.Result) *gitFake {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.res == nil {
+		f.res = map[string][]core.Result{}
 	}
-	return strings.TrimSpace(string(out))
+	f.res[key] = rs
+	return f
 }
 
-func commit(t *testing.T, dir, msg string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, msg), []byte(msg), 0o644); err != nil {
-		t.Fatal(err)
+func (f *gitFake) run(c core.Call) core.Result {
+	if filepath.Base(c.Name) != "git" || len(c.Args) < 2 || c.Args[0] != "-C" || !c.Combined {
+		return core.Result{Code: 127}
 	}
-	run(t, dir, "add", msg)
-	run(t, dir, "commit", "-q", "-m", msg)
+	key := c.Args[1] + " " + strings.Join(c.Args[2:], " ")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, key)
+	rs := f.res[key]
+	if len(rs) == 0 {
+		return fail("unexpected " + key)
+	}
+	r := rs[0]
+	if len(rs) > 1 {
+		f.res[key] = rs[1:]
+	}
+	return r
+}
+
+func (f *gitFake) count(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == key {
+			n++
+		}
+	}
+	return n
+}
+
+const commonDir = "rev-parse --path-format=absolute --git-common-dir"
+
+// signal is a writer that closes its channel on the first write.
+type signal struct {
+	once sync.Once
+	ch   chan struct{}
+	buf  strings.Builder
+}
+
+func (s *signal) Write(p []byte) (int, error) {
+	s.buf.Write(p)
+	s.once.Do(func() { close(s.ch) })
+	return len(p), nil
 }
 
 // TestLockIsExclusiveAcrossWorktrees: a second landing in any worktree of
 // the repository waits until the first releases the lock, and says so on
-// stderr, naming the lock file and its holder's pid.
+// stderr, naming the lock file in the common git dir and its holder's pid.
 func TestLockIsExclusiveAcrossWorktrees(t *testing.T) {
-	_, clone, linked := repo(t)
-	release, err := Lock(nil, clone, nil)
+	common := t.TempDir()
+	f := (&gitFake{}).on("main "+commonDir, ok(common)).on("linked "+commonDir, ok(common))
+	release, err := lock(f.run, nil, "main", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	waiting := &signal{ch: make(chan struct{})}
 	got := make(chan struct{})
-	var waited bytes.Buffer
 	go func() {
-		r, err := Lock(nil, linked, &waited)
+		defer close(got)
+		r, err := lock(f.run, nil, "linked", waiting)
 		if err != nil {
 			t.Error(err)
-		} else {
-			r()
+			return
 		}
-		close(got)
+		r()
 	}()
+	<-waiting.ch // the second landing announced its wait before blocking
 	select {
 	case <-got:
 		t.Fatal("a second worktree took the lock while the first held it")
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	release()
 	<-got
-	lock := filepath.Join(clone, ".git", LockName)
-	if _, err := os.Stat(lock); err != nil {
-		t.Errorf("the lock is not the main checkout's .git/%s: %v", LockName, err)
-	}
-	if want := "waiting for the landing lock " + lock + " (held by pid " + strconv.Itoa(os.Getpid()) + ")"; !strings.Contains(waited.String(), want) {
-		t.Errorf("stderr = %q, want %q", waited.String(), want)
+	lockFile := filepath.Join(common, LockName)
+	if want := "waiting for the landing lock " + lockFile + " (held by pid " + strconv.Itoa(os.Getpid()) + ")"; !strings.Contains(waiting.buf.String(), want) {
+		t.Errorf("stderr = %q, want %q", waiting.buf.String(), want)
 	}
 }
 
 func TestPushToBase(t *testing.T) {
-	origin, clone, linked := repo(t)
-	commit(t, linked, "work")
-	if err := PushToBase(nil, linked, "main"); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := run(t, origin, "rev-parse", "main"), run(t, linked, "rev-parse", "HEAD"); got != want {
-		t.Errorf("origin/main = %s, want %s", got, want)
-	}
-
-	// The base moved under the branch: a non-fast-forward is ErrRejected.
-	run(t, clone, "pull", "-q", "--ff-only")
-	commit(t, clone, "moved")
-	run(t, clone, "push", "-q", "origin", "HEAD:main")
-	commit(t, linked, "more")
-	if err := PushToBase(nil, linked, "main"); !errors.Is(err, ErrRejected) {
-		t.Errorf("err = %v, want ErrRejected", err)
-	}
-
-	// A push that fails for any other reason (here: no such remote
-	// repository) is no moved base, so it is never ErrRejected.
-	run(t, linked, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
-	if err := PushToBase(nil, linked, "main"); err == nil || errors.Is(err, ErrRejected) {
-		t.Errorf("err = %v, want a failure that is not ErrRejected", err)
+	const push, fetch, anc = "wt push origin HEAD:main", "wt fetch origin", "wt merge-base --is-ancestor HEAD origin/main"
+	for _, c := range []struct {
+		name         string
+		push, anc    core.Result
+		ok, rejected bool
+	}{
+		{"landed", ok(""), ok(""), true, false},
+		{"moved base", fail(" ! [rejected]        HEAD -> main (fetch first)"), ok(""), false, true},
+		{"non-fast-forward", fail("error: failed to push (non-fast-forward)"), ok(""), false, true},
+		{"other failure", fail("fatal: 'gone.git' does not appear to be a git repository"), ok(""), false, false},
+		{"not on base after push", ok(""), fail(""), false, false},
+	} {
+		f := (&gitFake{}).on(push, c.push).on(fetch, ok("")).on(anc, c.anc)
+		err := pushToBase(f.run, nil, "wt", "main")
+		if (err == nil) != c.ok || errors.Is(err, ErrRejected) != c.rejected {
+			t.Errorf("%s: err = %v, want ok %v rejected %v", c.name, err, c.ok, c.rejected)
+		}
 	}
 }
 
-// TestLintGreenReadsTheWorktreesOwnStamp: a linked worktree's stamp is its
-// own git dir's, not the main checkout's.
+// TestLintGreenReadsTheWorktreesOwnStamp: the stamp is the file git names
+// as the worktree's own flow-lint-green path.
 func TestLintGreenReadsTheWorktreesOwnStamp(t *testing.T) {
-	_, clone, linked := repo(t)
-	if got := LintGreen(nil, linked); got != "" {
-		t.Fatalf("LintGreen with no stamp = %q, want empty", got)
+	dir := t.TempDir()
+	stamp := filepath.Join(dir, "flow-lint-green")
+	const path = "wt rev-parse --path-format=absolute --git-path flow-lint-green"
+	f := (&gitFake{}).on(path, ok(stamp))
+	if got := lintGreen(f.run, nil, "wt"); got != "" {
+		t.Fatalf("lintGreen with no stamp = %q, want empty", got)
 	}
-	p := run(t, linked, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
-	if err := os.WriteFile(strings.TrimSpace(p), []byte("abc\n"), 0o644); err != nil {
+	if err := os.WriteFile(stamp, []byte("abc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := LintGreen(nil, linked); got != "abc" {
-		t.Fatalf("LintGreen = %q, want abc", got)
+	if got := lintGreen(f.run, nil, "wt"); got != "abc" {
+		t.Fatalf("lintGreen = %q, want abc", got)
 	}
-	if got := LintGreen(nil, clone); got != "" {
-		t.Fatalf("LintGreen of the main checkout = %q, want empty", got)
+	if got := lintGreen((&gitFake{}).run, nil, "wt"); got != "" {
+		t.Fatalf("lintGreen when git fails = %q, want empty", got)
 	}
 }
 
-func stampAt(t *testing.T, wt, sha string) {
+// landingFake is a repository for Landing.Run: the lock in a temp common
+// dir, every sync step green, origin/main at base and HEAD at head, and a
+// stamp file naming stamp ("" for none).
+func landingFake(t *testing.T, stamp string) *gitFake {
 	t.Helper()
-	p := run(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
-	if err := os.WriteFile(p, []byte(sha+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	p := filepath.Join(dir, "flow-lint-green")
+	if stamp != "" {
+		if err := os.WriteFile(p, []byte(stamp+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return (&gitFake{}).
+		on("wt "+commonDir, ok(dir)).
+		on("wt fetch origin", ok("")).
+		on("wt rebase origin/main", ok("")).
+		on("wt rev-parse origin/main", ok("base1"), ok("base2")).
+		on("wt rev-parse HEAD", ok("head1"), ok("head2")).
+		on("wt rev-parse --path-format=absolute --git-path flow-lint-green", ok(p)).
+		on("wt merge-base --is-ancestor HEAD origin/main", ok(""))
 }
 
-// moveBase lands one more commit on origin/main from clone.
-func moveBase(t *testing.T, clone, msg string) {
-	t.Helper()
-	run(t, clone, "pull", "-q", "--rebase", "origin", "main")
-	commit(t, clone, msg)
-	run(t, clone, "push", "-q", "origin", "HEAD:main")
-}
-
-// TestRunRetriesOnceOnRejection: a base that moves between the sync and
-// the push is re-synced, re-linted and pushed once more; a base that moves
-// again is the second rejection, returned as ErrRejected.
+// TestRunRetriesOnceOnRejection: a push the moved base rejects is
+// re-synced, re-linted and pushed once more; a second rejection is
+// returned as ErrRejected.
 func TestRunRetriesOnceOnRejection(t *testing.T) {
-	origin, clone, linked := repo(t)
-	commit(t, linked, "work")
+	const push = "wt push origin HEAD:main"
+	rejected := fail(" ! [rejected] HEAD -> main (fetch first)")
+
+	f := landingFake(t, "").on(push, rejected, ok(""))
 	lints := 0
-	l := Landing{Wt: linked, Base: "main",
-		Lint: func() error { lints++; return nil },
-		BeforePush: func(retry bool) error {
-			if !retry {
-				moveBase(t, clone, "moved")
-			}
-			return nil
-		}}
+	l := Landing{Wt: "wt", Base: "main", Exec: f.run, Lint: func() error { lints++; return nil }}
 	got, err := l.Run()
-	if err != nil || !got.Retried {
-		t.Fatalf("Run = %+v, %v; want a retried landing", got, err)
+	if err != nil || !got.Retried || got.Head != "head2" || got.Base != "base2" || lints != 2 {
+		t.Fatalf("Run = %+v, %v, lints %d; want the re-synced head landed, linted twice", got, err, lints)
 	}
-	if o := run(t, origin, "rev-parse", "main"); o != got.Head || lints != 2 {
-		t.Errorf("origin/main = %s, head %s, lints %d; want the re-synced head, linted twice", o, got.Head, lints)
-	}
-	if got.Base != run(t, origin, "rev-parse", "main~1") {
-		t.Errorf("Base = %s, want the moved base", got.Base)
+	if n := f.count("wt rebase origin/main"); n != 2 {
+		t.Errorf("rebases = %d, want 2", n)
 	}
 
-	commit(t, linked, "again")
-	n := 0
-	l.BeforePush = func(bool) error { n++; moveBase(t, clone, "moved"+strconv.Itoa(n)); return nil }
+	f = landingFake(t, "").on(push, rejected)
+	l.Exec = f.run
 	got, err = l.Run()
-	if !errors.Is(err, ErrRejected) || !got.Retried || n != 2 {
-		t.Errorf("Run = %+v, %v after %d pushes; want the second rejection", got, err, n)
+	if !errors.Is(err, ErrRejected) || !got.Retried || f.count(push) != 2 {
+		t.Errorf("Run = %+v, %v after %d pushes; want the second rejection", got, err, f.count(push))
 	}
 }
 
 // TestRunRefusesAStaleStampWithoutLint: no Lint hook refuses a HEAD the
 // stamp does not name and pushes nothing; a stamp naming HEAD lands.
 func TestRunRefusesAStaleStampWithoutLint(t *testing.T) {
-	origin, _, linked := repo(t)
-	commit(t, linked, "work")
-	before := run(t, origin, "rev-parse", "main")
-	l := Landing{Wt: linked, Base: "main"}
-	if _, err := l.Run(); !errors.Is(err, ErrStaleLint) {
-		t.Fatalf("err = %v, want ErrStaleLint", err)
+	const push = "wt push origin HEAD:main"
+	f := landingFake(t, "other").on(push, ok(""))
+	if _, err := (Landing{Wt: "wt", Base: "main", Exec: f.run}).Run(); !errors.Is(err, ErrStaleLint) || f.count(push) != 0 {
+		t.Fatalf("err = %v after %d pushes, want ErrStaleLint and no push", err, f.count(push))
 	}
-	if got := run(t, origin, "rev-parse", "main"); got != before {
-		t.Fatalf("a refused landing moved origin/main to %s", got)
-	}
-	stampAt(t, linked, run(t, linked, "rev-parse", "HEAD"))
-	if got, err := l.Run(); err != nil || run(t, origin, "rev-parse", "main") != got.Head {
+	f = landingFake(t, "head1").on(push, ok(""))
+	if got, err := (Landing{Wt: "wt", Base: "main", Exec: f.run}).Run(); err != nil || got.Head != "head1" || f.count(push) != 1 {
 		t.Errorf("Run = %+v, %v; want the stamped HEAD landed", got, err)
 	}
 }
@@ -205,12 +222,26 @@ func TestRunRefusesAStaleStampWithoutLint(t *testing.T) {
 // TestRunLockFailureIsErrLock: a lock Run cannot take is ErrLock, its text
 // naming the phrase once.
 func TestRunLockFailureIsErrLock(t *testing.T) {
-	_, clone, linked := repo(t)
-	if err := os.Mkdir(filepath.Join(clone, ".git", LockName), 0o755); err != nil {
+	f := landingFake(t, "")
+	dir := strings.TrimSpace(string(f.res["wt "+commonDir][0].Stdout))
+	if err := os.Mkdir(filepath.Join(dir, LockName), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Landing{Wt: linked, Base: "main"}.Run()
+	_, err := Landing{Wt: "wt", Base: "main", Exec: f.run}.Run()
 	if !errors.Is(err, ErrLock) || strings.Count(err.Error(), "landing lock") != 1 {
 		t.Errorf("err = %v, want ErrLock naming the lock once", err)
+	}
+}
+
+// TestGitErrorNamesTheCommand: a failing git call's error names the
+// command, its exit and its output; a command that never ran names why.
+func TestGitErrorNamesTheCommand(t *testing.T) {
+	f := (&gitFake{}).on("wt status", fail("boom"))
+	if _, err := git(f.run, nil, "wt", "status"); err == nil || err.Error() != "git status: exit status 1: boom" {
+		t.Errorf("err = %v", err)
+	}
+	notRun := func(core.Call) core.Result { return core.Result{Code: 126, Err: errors.New("no git")} }
+	if _, err := git(notRun, nil, "wt", "status"); err == nil || !strings.Contains(err.Error(), "no git") {
+		t.Errorf("err = %v", err)
 	}
 }

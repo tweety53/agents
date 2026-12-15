@@ -8,14 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -101,24 +99,24 @@ missing or non-numeric id, or a -commit that is no 7-40 character hex sha.
 // runSelfReview implements `flow self-review`: `bundle`, the read run 1's
 // bundle step fetches its reasoning input through, and `finding`/`findings`, the
 // write and read of each finding's outcome.
-func runSelfReview(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSelfReview(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, selfReviewUsage)
 		return 2
 	}
 	switch args[0] {
 	case "bundle":
-		return runSelfReviewBundle(ctx, args[1:], getenv, stdout, stderr)
+		return runSelfReviewBundle(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding":
-		return runSelfReviewFinding(ctx, args[1:], getenv, stderr)
+		return runSelfReviewFinding(ctx, deps, args[1:], getenv, stderr)
 	case "findings":
-		return runSelfReviewFindings(ctx, args[1:], getenv, stdout, stderr)
+		return runSelfReviewFindings(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "declined":
-		return runSelfReviewDeclined(ctx, args[1:], getenv, stdout, stderr)
+		return runSelfReviewDeclined(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding-get":
-		return runSelfReviewFindingGet(ctx, args[1:], getenv, stdout, stderr)
+		return runSelfReviewFindingGet(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding-implement":
-		return runSelfReviewFindingImplement(ctx, args[1:], getenv, stderr)
+		return runSelfReviewFindingImplement(ctx, deps, args[1:], getenv, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown self-review command %q\n", args[0])
 		fmt.Fprint(stderr, selfReviewUsage)
@@ -132,7 +130,7 @@ func runSelfReview(ctx context.Context, args []string, getenv func(string) strin
 // self-review, F3).
 const selfReviewBundleTimeout = time.Minute
 
-func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSelfReviewBundle(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review bundle", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -141,7 +139,7 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 	fset.Lookup("timeout").DefValue = selfReviewBundleTimeout.String()
 	fset.StringVar(&f.change, "change", "", "the change whose bundle is served (required)")
 
-	projectKey, mainCheckout, code := parseSelfReviewFlags(fset, &f, args, getenv, stderr)
+	projectKey, mainCheckout, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -151,10 +149,10 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 	// daemon assembles the bundle from that worktree and the bundle is kept
 	// beside it for `flow change save`; anywhere else (a deferred run after
 	// cleanup, or another change's worktree) the saved bundle is the input.
-	wt := worktreeRoot(f.dir)
-	branch, _ := exec.Command("git", "-C", f.dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
-	if b := strings.TrimSpace(string(branch)); wt == "" || wt == realPath(mainCheckout) || (b != "flow/"+f.change && b != "spectre/"+f.change && b != f.change) {
-		saved, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
+	wt := worktreeRoot(deps, f.dir)
+	branch, _ := deps.git(f.dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if b := strings.TrimSpace(branch); wt == "" || wt == realPath(mainCheckout) || (b != "flow/"+f.change && b != "spectre/"+f.change && b != f.change) {
+		saved, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
 			return cl.GetChangeFile(ctx, projectKey, f.change, "self-review-context.md")
 		})
 		if errors.Is(err, client.ErrUnavailable) {
@@ -168,7 +166,7 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 		return 0
 	}
 
-	bundle, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
+	bundle, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]byte, error) {
 		return cl.GetSelfReviewBundle(ctx, projectKey, f.change, wt)
 	})
 	if err != nil {
@@ -188,12 +186,12 @@ func runSelfReviewBundle(ctx context.Context, args []string, getenv func(string)
 
 // worktreeRoot is dir's git worktree root, symlinks resolved; "" outside
 // any worktree.
-func worktreeRoot(dir string) string {
-	top, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+func worktreeRoot(deps cmdDeps, dir string) string {
+	top, err := deps.gitRoot(dir)
 	if err != nil {
 		return ""
 	}
-	return realPath(strings.TrimSpace(string(top)))
+	return realPath(top)
 }
 
 // realPath is p with symlinks resolved, p itself when that fails.
@@ -208,7 +206,7 @@ func realPath(p string) string {
 // stray positional argument and a missing -change, and resolves the project
 // key and main checkout. It returns a non-negative exit code when the
 // caller should stop, and -1 when it should go on.
-func parseSelfReviewFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (projectKey, mainCheckout string, code int) {
+func parseSelfReviewFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (projectKey, mainCheckout string, code int) {
 	if err := fset.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return "", "", 0
@@ -236,7 +234,7 @@ func parseSelfReviewFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []str
 		}
 		f.dir = wd
 	}
-	projectKey, mainCheckout, err := fallback.ProjectKey(f.dir)
+	projectKey, mainCheckout, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return "", "", 1
@@ -244,7 +242,7 @@ func parseSelfReviewFlags(fset *flag.FlagSet, f *recordIdentityFlags, args []str
 	return projectKey, mainCheckout, -1
 }
 
-func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runSelfReviewFinding(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review finding", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -263,7 +261,7 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 	angle := fset.String("angle", "", "a noted row's angle label")
 	note := fset.String("note", "", "a noted row's finding, one line")
 
-	projectKey, _, code := parseSelfReviewFlags(fset, &f, args, getenv, stderr)
+	projectKey, _, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -284,7 +282,7 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 		}
 	}
 
-	_, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SelfReviewFinding, error) {
+	_, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SelfReviewFinding, error) {
 		return cl.RecordSelfReviewFinding(ctx, projectKey, f.change, in)
 	})
 	switch {
@@ -298,18 +296,18 @@ func runSelfReviewFinding(ctx context.Context, args []string, getenv func(string
 	}
 }
 
-func runSelfReviewFindings(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSelfReviewFindings(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review findings", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordConnFlags(fset, &f, getenv)
 	fset.StringVar(&f.change, "change", "", "the change whose findings are listed (required)")
 
-	projectKey, _, code := parseSelfReviewFlags(fset, &f, args, getenv, stderr)
+	projectKey, _, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
-	rows, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.SelfReviewFinding, error) {
+	rows, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.SelfReviewFinding, error) {
 		return cl.ListSelfReviewFindings(ctx, projectKey, f.change)
 	})
 	if err != nil {
@@ -327,7 +325,7 @@ func runSelfReviewFindings(ctx context.Context, args []string, getenv func(strin
 	return 0
 }
 
-func runSelfReviewDeclined(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSelfReviewDeclined(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review declined", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -335,7 +333,7 @@ func runSelfReviewDeclined(ctx context.Context, args []string, getenv func(strin
 	fset.StringVar(&f.change, "change", "", "the change filing, whose own findings are left out (required)")
 	files := fset.String("files", "", "comma-separated paths the finding about to be filed touches (required)")
 
-	projectKey, _, code := parseSelfReviewFlags(fset, &f, args, getenv, stderr)
+	projectKey, _, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -344,7 +342,7 @@ func runSelfReviewDeclined(ctx context.Context, args []string, getenv func(strin
 		fmt.Fprint(stderr, "flow: -files is required\n")
 		return 2
 	}
-	rows, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.SelfReviewFinding, error) {
+	rows, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.SelfReviewFinding, error) {
 		return cl.DeclinedSelfReviewFindings(ctx, projectKey, f.change, paths)
 	})
 	if err != nil {
@@ -362,17 +360,17 @@ func runSelfReviewDeclined(ctx context.Context, args []string, getenv func(strin
 	return 0
 }
 
-func runSelfReviewFindingGet(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSelfReviewFindingGet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review finding-get", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordConnFlags(fset, &f, getenv)
 
-	projectKey, id, code := parseFindingIDArgs(fset, &f, args, getenv, stderr)
+	projectKey, id, code := parseFindingIDArgs(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
-	row, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SelfReviewFinding, error) {
+	row, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.SelfReviewFinding, error) {
 		return cl.GetSelfReviewFinding(ctx, projectKey, id)
 	})
 	if err != nil {
@@ -389,7 +387,7 @@ func runSelfReviewFindingGet(ctx context.Context, args []string, getenv func(str
 
 // parseFindingIDArgs parses fset over args with the finding id as the one positional, accepted
 // before or after the flags, and resolves the project key from -C. code is -1 on success.
-func parseFindingIDArgs(fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (projectKey string, id int64, code int) {
+func parseFindingIDArgs(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags, args []string, getenv func(string) string, stderr io.Writer) (projectKey string, id int64, code int) {
 	var idArg string
 	rest := args
 	for {
@@ -426,7 +424,7 @@ func parseFindingIDArgs(fset *flag.FlagSet, f *recordIdentityFlags, args []strin
 		}
 		f.dir = wd
 	}
-	projectKey, _, err = fallback.ProjectKey(f.dir)
+	projectKey, _, err = deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return "", 0, 1
@@ -436,13 +434,13 @@ func parseFindingIDArgs(fset *flag.FlagSet, f *recordIdentityFlags, args []strin
 
 // runSelfReviewFindingImplement marks a suggested finding implemented: its review status becomes
 // approved and the reason names the landing commit. Repeating it rewrites the same values.
-func runSelfReviewFindingImplement(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) int {
+func runSelfReviewFindingImplement(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow self-review finding-implement", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordConnFlags(fset, &f, getenv)
 	commit := fset.String("commit", "", "the sha the implementation landed as (required)")
-	projectKey, id, code := parseFindingIDArgs(fset, &f, args, getenv, stderr)
+	projectKey, id, code := parseFindingIDArgs(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
@@ -450,7 +448,7 @@ func runSelfReviewFindingImplement(ctx context.Context, args []string, getenv fu
 		fmt.Fprintf(stderr, "flow: -commit must be a 7-40 character lowercase hex sha, got %q\n", *commit)
 		return 2
 	}
-	_, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
+	_, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
 		return struct{}{}, cl.ReviewSelfReviewFinding(ctx, projectKey, id, "approved", "implemented in "+*commit)
 	})
 	if err != nil {

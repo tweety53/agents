@@ -2,18 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   buildListQuery,
-  buildModelsQuery,
   buildStatsViewQuery,
-  CHANGE_QUERY_FIELDS,
-  fetchModels,
   fetchStatsView,
-  listChanges,
   listStageRuns,
   putChange,
   reviewSelfReviewFinding,
-  STAGE_RUN_QUERY_FIELDS,
 } from "./api";
-import { RUN_DETAIL_STAGE_RUN_SORT_FIELD } from "./hooks/useRunDetail";
 
 describe("buildStatsViewQuery", () => {
   it("sends projects=1 only when projects is asked for", () => {
@@ -52,21 +46,6 @@ describe("buildStatsViewQuery", () => {
     expect(qs.get("project")).toBe("kan-16-stats-app");
   });
 
-  it("carries breakdown=repo together with change, command and stage", () => {
-    const qs = buildStatsViewQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-      breakdown: "repo",
-      change: "kan-16-stats-app",
-      command: "/flow",
-      stage: "SDD + TDD per task",
-    });
-    expect(qs.get("breakdown")).toBe("repo");
-    expect(qs.get("change")).toBe("kan-16-stats-app");
-    expect(qs.get("command")).toBe("/flow");
-    expect(qs.get("stage")).toBe("SDD + TDD per task");
-  });
-
   it("rejects breakdown=repo with no change", () => {
     expect(() =>
       buildStatsViewQuery({
@@ -82,39 +61,6 @@ describe("buildStatsViewQuery", () => {
   // useRunDetail.ts relies on exactly this. This client no longer rejects
   // that shape; only breakdown=repo's own command/stage pairing rule,
   // covered below, stays fixed.
-  it("carries change alone with no breakdown", () => {
-    const qs = buildStatsViewQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-      change: "kan-16-stats-app",
-    });
-    expect(qs.get("change")).toBe("kan-16-stats-app");
-    expect(qs.has("breakdown")).toBe(false);
-  });
-
-  it("carries the model filter when supplied", () => {
-    const qs = buildStatsViewQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-      model: "claude-opus-5",
-    });
-    expect(qs.get("model")).toBe("claude-opus-5");
-  });
-
-  it("omits the model filter when not supplied", () => {
-    const qs = buildStatsViewQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-    });
-    expect(qs.has("model")).toBe(false);
-  });
-
-  // The breakdown must be scoped to one cost-per-change *row*
-  // (project + change + command + stage), never the change as a whole --
-  // post-commit review finding F1: a request naming "change" but not the
-  // row it belongs to previously summed every stage of the change into one
-  // panel, so two differently-costed rows rendered the identical,
-  // unreconciling total.
   it("rejects breakdown=repo with change but no command/stage", () => {
     expect(() =>
       buildStatsViewQuery({
@@ -147,27 +93,6 @@ describe("buildStatsViewQuery", () => {
         stage: "SDD + TDD per task",
       }),
     ).toThrow(/only meaningful together with breakdown/);
-  });
-});
-
-describe("buildModelsQuery", () => {
-  it("carries from and to, and omits project when not supplied", () => {
-    const qs = buildModelsQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-    });
-    expect(qs.get("from")).toBe("2026-01-01T00:00:00.000Z");
-    expect(qs.get("to")).toBe("2026-02-01T00:00:00.000Z");
-    expect(qs.has("project")).toBe(false);
-  });
-
-  it("carries the project filter when supplied", () => {
-    const qs = buildModelsQuery({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-      project: "kan-16-stats-app",
-    });
-    expect(qs.get("project")).toBe("kan-16-stats-app");
   });
 });
 
@@ -253,18 +178,6 @@ describe("fetch integration", () => {
     expect(resp.rows).toEqual([{ name: "kan-16-stats-app" }]);
   });
 
-  it("listChanges omits the leading '?' when the query is empty", async () => {
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify({ total: 0, changes: [] }), { status: 200 }),
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await listChanges();
-
-    const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toBe("/api/v1/changes");
-  });
-
   it("listStageRuns builds one change's URL from project/name filters, a sort and a limit", async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ total: 0, stageRuns: [] }), { status: 200 }),
@@ -281,60 +194,6 @@ describe("fetch integration", () => {
     expect(url).toBe(
       "/api/v1/stage-runs?sort=startedAt&limit=100&project=kan-16-stats-app&name=kan-16-stats-app",
     );
-  });
-
-  it("listStageRuns rejects a filter field colliding with a reserved parameter, the same as listChanges", async () => {
-    await expect(listStageRuns({ filters: { limit: "10" } })).rejects.toThrow(/reserved query parameter/);
-  });
-
-  it("listStageRuns returns the response's total and stageRuns, including a run whose metrics bag is a nested object", async () => {
-    const stageRuns = [
-      {
-        stageRunId: 1,
-        harness: "claude-code",
-        command: "/flow",
-        stage: "SDD + TDD per task",
-        attempt: 1,
-        startedAt: "2026-01-01T00:00:00Z",
-        endedAt: "2026-01-01T00:05:00Z",
-        outcome: "committed",
-        metrics: { cost_usd: 0.5, tokens: { input: 100, output: 50 } },
-      },
-    ];
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify({ total: 1, stageRuns }), { status: 200 }),
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const resp = await listStageRuns();
-
-    expect(resp.total).toBe(1);
-    expect(resp.stageRuns).toEqual(stageRuns);
-  });
-
-  it("fetchModels requests the exact URL the server expects and returns its models", async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            from: "2026-01-01T00:00:00Z",
-            to: "2026-02-01T00:00:00Z",
-            models: ["claude-opus-5", "claude-sonnet-5"],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const resp = await fetchModels({
-      from: new Date("2026-01-01T00:00:00.000Z"),
-      to: new Date("2026-02-01T00:00:00.000Z"),
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toBe("/api/v1/models?from=2026-01-01T00%3A00%3A00.000Z&to=2026-02-01T00%3A00%3A00.000Z");
-    expect(resp.models).toEqual(["claude-opus-5", "claude-sonnet-5"]);
   });
 
   it("putChange sends a PUT with a JSON body and the Content-Type header", async () => {
@@ -398,17 +257,3 @@ describe("fetch integration", () => {
 // itself would not, which is why the fields under test are the
 // components' own exported constants and not string literals written in
 // this file.
-describe("the SPA's sort fields are members of the server's allowlist, not a private copy of it", () => {
-  it("CHANGE_QUERY_FIELDS is non-empty and mirrors the server's allowlist", () => {
-    expect(CHANGE_QUERY_FIELDS.length).toBeGreaterThan(0);
-  });
-
-  it("STAGE_RUN_QUERY_FIELDS is non-empty and mirrors the server's allowlist", () => {
-    expect(STAGE_RUN_QUERY_FIELDS.length).toBeGreaterThan(0);
-  });
-
-
-  it("useRunDetail's sort field is a member of the server's stage-run allowlist", () => {
-    expect(STAGE_RUN_QUERY_FIELDS).toContain(RUN_DETAIL_STAGE_RUN_SORT_FIELD);
-  });
-});

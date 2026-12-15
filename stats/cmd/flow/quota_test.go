@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -19,8 +18,8 @@ type quotaDaemon struct {
 	puts   []string
 }
 
-func (d *quotaDaemon) server(t *testing.T) *httptest.Server {
-	return httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+func (d *quotaDaemon) server(t *testing.T) *inProc {
+	return newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		switch {
@@ -44,19 +43,17 @@ var quotaNow = time.Date(2026, 12, 9, 14, 30, 0, 0, time.UTC)
 
 func runQuotaSnapshot(env testEnv, addr, stdin string) (int, string) {
 	var stderr bytes.Buffer
-	code := runQuota(context.Background(), []string{"snapshot", "-addr", addr}, env.get, strings.NewReader(stdin), &stderr, func() time.Time { return quotaNow })
+	code := runQuota(context.Background(), routedDeps(), []string{"snapshot", "-addr", addr}, env.get, strings.NewReader(stdin), &stderr, func() time.Time { return quotaNow })
 	return code, stderr.String()
 }
 
 const quotaStatusLine = `{"rate_limits":{"seven_day":{"used_percentage":42.5}}}`
 
-// smoke: core — flow quota snapshot writes at most one snapshot an hour
 func TestQuotaSnapshotThrottlesToOneAnHour(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	d := &quotaDaemon{}
 	srv := d.server(t)
-	defer srv.Close()
 	if code, errOut := runQuotaSnapshot(env, srv.URL, quotaStatusLine); code != 0 || errOut != "" {
 		t.Fatalf("snapshot = %d %q", code, errOut)
 	}
@@ -81,7 +78,6 @@ func TestQuotaSnapshotIgnoresFutureLatest(t *testing.T) {
 	env := newTestEnv(t)
 	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T15:00:00Z","pct":42}`}
 	srv := d.server(t)
-	defer srv.Close()
 	runQuotaSnapshot(env, srv.URL, quotaStatusLine)
 	if len(d.puts) != 1 {
 		t.Fatalf("puts = %q, want one despite a future-dated latest", d.puts)
@@ -117,7 +113,6 @@ func TestQuotaSnapshotLowerReadingNeedsARealReset(t *testing.T) {
 	env := newTestEnv(t)
 	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
 	srv := d.server(t)
-	defer srv.Close()
 
 	// Window began 12-05: the latest snapshot lies inside it, so 19 is a stale session's reading.
 	runQuotaSnapshot(env, srv.URL, quotaStatusLineResetting(19, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)))
@@ -136,7 +131,6 @@ func TestQuotaSnapshotHigherReadingStoredWithResetsAt(t *testing.T) {
 	env := newTestEnv(t)
 	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
 	srv := d.server(t)
-	defer srv.Close()
 	runQuotaSnapshot(env, srv.URL, quotaStatusLineResetting(50, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)))
 	if len(d.puts) != 1 || d.puts[0] != `{"pct":50}` {
 		t.Fatalf("puts = %q, want the higher reading stored", d.puts)
@@ -148,7 +142,6 @@ func TestQuotaSnapshotLowerReadingWithoutResetsAtUnchanged(t *testing.T) {
 	env := newTestEnv(t)
 	d := &quotaDaemon{latest: `{"takenAt":"2026-12-09T10:00:00Z","pct":42}`}
 	srv := d.server(t)
-	defer srv.Close()
 	runQuotaSnapshot(env, srv.URL, quotaStatusLine)
 	if len(d.puts) != 1 {
 		t.Fatalf("puts = %q, want a lower reading stored when resets_at is absent", d.puts)

@@ -33,7 +33,7 @@ const quotaSnapshotEvery = time.Hour
 // quotaWindow is the length of the weekly quota window.
 const quotaWindow = 7 * 24 * time.Hour
 
-func runQuota(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stderr io.Writer, now func() time.Time) int {
+func runQuota(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, stderr io.Writer, now func() time.Time) int {
 	if len(args) == 0 || args[0] != "snapshot" {
 		fmt.Fprint(stderr, quotaUsage)
 		return 2
@@ -63,7 +63,7 @@ func runQuota(ctx context.Context, args []string, getenv func(string) string, st
 		return 0
 	}
 	resets := in.RateLimits.SevenDay.ResetsAt
-	_, _ = withFlowdClient(ctx, f, func(ctx context.Context, cl *client.Client) (struct{}, error) {
+	_, _ = withFlowdClient(ctx, deps, f, func(ctx context.Context, cl *client.Client) (struct{}, error) {
 		last, ok, err := cl.LatestQuotaSnapshot(ctx)
 		if err != nil {
 			return struct{}{}, err

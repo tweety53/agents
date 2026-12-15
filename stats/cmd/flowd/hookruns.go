@@ -63,8 +63,9 @@ func ingestHookRuns(ctx context.Context, path string, record func(context.Contex
 // that no longer resolves passes "", which the store keys by the change
 // whose worktrees map names it. A torn line, or one with no guard, worktree
 // or time, is skipped; record skips a run it refuses, as the POST it
-// replaces answered 404 or 400.
-func ingestGuardRuns(ctx context.Context, path string, record func(context.Context, []string, []records.GuardRun) error) error {
+// replaces answered 404 or 400. commonDir answers `git rev-parse
+// --git-common-dir` for the key; nil runs git (fallback.ProjectKey).
+func ingestGuardRuns(ctx context.Context, path string, commonDir func(absDir string) (string, error), record func(context.Context, []string, []records.GuardRun) error) error {
 	return ingestLines(ctx, path, func(ctx context.Context, lines [][]byte) error {
 		var keys []string
 		var runs []records.GuardRun
@@ -76,7 +77,11 @@ func ingestGuardRuns(ctx context.Context, path string, record func(context.Conte
 			}
 			key, ok := resolved[r.Worktree]
 			if !ok {
-				key, _, _ = fallback.ProjectKey(r.Worktree)
+				if commonDir == nil {
+					key, _, _ = fallback.ProjectKey(r.Worktree)
+				} else {
+					key, _, _ = fallback.ProjectKeyFrom(r.Worktree, commonDir)
+				}
 				resolved[r.Worktree] = key
 			}
 			keys, runs = append(keys, key), append(runs, r)

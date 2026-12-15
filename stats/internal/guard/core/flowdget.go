@@ -14,7 +14,11 @@ import (
 // GetJSON GETs flowd's path (FlowAddr) and decodes its JSON body; err on a transport failure, a
 // non-2xx status, a body that is no JSON or past bound (0 is none).
 func GetJSON(env Env, path string, bound time.Duration) (any, error) {
-	resp, err := (&http.Client{Timeout: bound, Transport: &http.Transport{}}).Get(FlowAddr(env) + path)
+	var tr http.RoundTripper = &http.Transport{}
+	if env.HTTP != nil {
+		tr = env.HTTP
+	}
+	resp, err := (&http.Client{Timeout: bound, Transport: tr}).Get(FlowAddr(env) + path)
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,6 @@ import (
 	"io"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -17,7 +16,7 @@ import (
 // defect -- an `older:` line, a defect the fix diff did not cause -- recorded
 // against the change, for landing to file into Jira (`flow-guard
 // older-file`). -list prints the project's rows across its changes instead.
-func runRecordOlder(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runRecordOlder(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record older", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -35,9 +34,9 @@ func runRecordOlder(ctx context.Context, args []string, getenv func(string) stri
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
 	if *list {
-		return runRecordOlderList(ctx, fset, f, *text, stdout, stderr)
+		return runRecordOlderList(ctx, deps, fset, f, *text, stdout, stderr)
 	}
-	if err := finishRecordIdentityFlags(fset, &f); err != nil {
+	if err := finishRecordIdentityFlags(deps, fset, &f); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		fmt.Fprint(stderr, recordUsage)
 		return 2
@@ -45,16 +44,16 @@ func runRecordOlder(ctx context.Context, args []string, getenv func(string) stri
 	if !requireRecordFlags(stderr, [2]string{"-text", *text}) {
 		return 2
 	}
-	if code := requireChangeCheckout(ctx, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
+	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
 	}
 
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Older, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Older, error) {
 		return cl.RecordOlder(ctx, projectKey, f.change, records.Older{Text: *text})
 	})
 	if callErr == nil {
@@ -65,7 +64,7 @@ func runRecordOlder(ctx context.Context, args []string, getenv func(string) stri
 
 // runRecordOlderList prints the project's older defects as a JSON array,
 // "[]" for none; -text and -change are refused beside -list.
-func runRecordOlderList(ctx context.Context, fset *flag.FlagSet, f recordIdentityFlags, text string, stdout, stderr io.Writer) int {
+func runRecordOlderList(ctx context.Context, deps cmdDeps, fset *flag.FlagSet, f recordIdentityFlags, text string, stdout, stderr io.Writer) int {
 	if text != "" || f.change != "" {
 		fmt.Fprintln(stderr, "flow: -list takes neither -text nor -change")
 		fmt.Fprint(stderr, recordUsage)
@@ -76,12 +75,12 @@ func runRecordOlderList(ctx context.Context, fset *flag.FlagSet, f recordIdentit
 		fmt.Fprint(stderr, recordUsage)
 		return 2
 	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
-	out, callErr := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Older, error) {
+	out, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.Older, error) {
 		return cl.ListOlder(ctx, projectKey)
 	})
 	if callErr != nil {

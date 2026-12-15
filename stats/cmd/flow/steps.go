@@ -7,12 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 )
 
 const stepsUsage = `usage: flow steps [-C dir] [-addr url] [-timeout dur] [-json] [<name>]
@@ -21,7 +19,7 @@ Print the change's derived abstract step list from flowd. When <name> is
 omitted, the project's sole open change is used.
 `
 
-func runSteps(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runSteps(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow steps", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var addr, dir string
@@ -52,13 +50,13 @@ func runSteps(ctx context.Context, args []string, getenv func(string) string, st
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 1
 	}
-	projectKey, _, err := fallback.ProjectKey(resolvedDir)
+	projectKey, _, err := deps.projectKey(resolvedDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
-	c := client.New(addr, &http.Client{Timeout: timeout})
+	c := deps.client(addr, timeout)
 
 	name := ""
 	if len(pos) == 1 {
@@ -95,7 +93,7 @@ func runSteps(ctx context.Context, args []string, getenv func(string) string, st
 	resp, err := getSteps(name)
 	if err != nil {
 		if errors.Is(err, client.ErrNotFound) {
-			if resolved, ambiguous, candidates := resolvePrefixCandidate(ctx, addr, timeout, projectKey, name); resolved != "" {
+			if resolved, ambiguous, candidates := resolvePrefixCandidate(ctx, deps, addr, timeout, projectKey, name); resolved != "" {
 				resp, err = getSteps(resolved)
 			} else if ambiguous {
 				names := make([]string, len(candidates))

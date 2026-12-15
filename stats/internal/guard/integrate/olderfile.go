@@ -35,6 +35,10 @@ func init() { core.Registry["older-file"] = olderFile }
 // olderFileTimeout outlasts flowd's own Jira retry budget.
 const olderFileTimeout = 30 * time.Second
 
+// olderFileTransport is the records client's transport; nil is
+// http.DefaultTransport. Tests answer in process through it.
+var olderFileTransport http.RoundTripper
+
 func olderFile(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "usage: flow-guard older-file <name>")
@@ -52,13 +56,13 @@ func olderFile(args []string, env core.Env, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "⚠ Jira: skipped — %v\n", reason)
 		return 0
 	}
-	project, _, err := fallback.ProjectKey(core.Abs(env, "."))
+	project, err := olderProjectKey(env)
 	if err != nil {
 		return skip(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), olderFileTimeout)
 	defer cancel()
-	out, err := client.New(core.RecordsAddr(env), &http.Client{Timeout: olderFileTimeout}).FileOlder(ctx, project, name)
+	out, err := client.New(core.RecordsAddr(env), &http.Client{Timeout: olderFileTimeout, Transport: olderFileTransport}).FileOlder(ctx, project, name)
 	if err != nil {
 		return skip(err)
 	}
@@ -68,4 +72,14 @@ func olderFile(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "older: filed %d in %s\n", out.Filed, strings.Join(out.Keys, ", "))
 	return 0
+}
+
+// olderProjectKey is fallback.ProjectKey of env's directory, its git read
+// through env.Exec: the key of the main checkout that owns it.
+func olderProjectKey(env core.Env) (string, error) {
+	key, _, err := fallback.ProjectKeyFrom(core.Abs(env, "."), func(abs string) (string, error) {
+		r := core.Git(env, 0)("-C", abs, "rev-parse", "--git-common-dir")
+		return string(r.Stdout), core.ResultErr(r)
+	})
+	return key, err
 }

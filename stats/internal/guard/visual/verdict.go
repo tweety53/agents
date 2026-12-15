@@ -78,7 +78,6 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 
 	type stamp struct{ wt, head, path string }
 	var stamps []stamp
-	git := core.EnvGit(env)
 	covered := verdictWorktrees(env, change, wt, stdout)
 	if len(covered) == 0 && action == "fail" {
 		covered = []string{wt}
@@ -88,13 +87,13 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, w := range covered {
-		headOut, ok := core.Capture(git("-C", w, "rev-parse", "HEAD"))
+		headOut, ok := core.GitOut(env, "-C", w, "rev-parse", "HEAD")
 		if !ok {
 			core.Reason(env, "git-failed")
 			fmt.Fprintf(stderr, "visual-verdict: cannot resolve HEAD in %s — a change worktree that is gone or not a git worktree; restore it, or drop it from the change's `flow state` worktrees record, then re-run\n", w)
 			return 2
 		}
-		pathOut, ok := core.Capture(git("-C", w, "rev-parse", "--git-path", "flow-visual-verdict"))
+		pathOut, ok := core.GitOut(env, "-C", w, "rev-parse", "--git-path", "flow-visual-verdict")
 		if !ok {
 			core.Reason(env, "git-failed")
 			fmt.Fprintf(stderr, "visual-verdict: cannot resolve git-path in %s\n", w)

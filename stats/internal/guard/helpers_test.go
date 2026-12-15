@@ -2,24 +2,21 @@ package guard
 
 import (
 	"bytes"
-	_ "embed"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
 // The rows below pin the helpers' own outputs: sha256.go (known SHA-256
-// vectors, the outputs the retired scripts/lib/sha256-hex.sh produced), specroot.go (the retired scripts/lib/spec-root.sh's four documented
-// branches) and changeplan.go (every case of its deleted bash twin's harness
-// (KAN-887), named after its ok: label).
+// vectors), specroot.go (the retired scripts/lib/spec-root.sh's documented
+// branches), changeplan.go (every case of its deleted bash twin's harness,
+// named after its ok: label) and the `## visual verification` section reader.
 
 func TestSHA256Hex(t *testing.T) {
 	t.Parallel()
@@ -40,7 +37,7 @@ func TestSHA256Hex(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
 		{empty, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		// A NUL byte survives: the file's bytes are hashed, never a string copy.
-		{nul, guardtest.Shasum(t, nul)},
+		{nul, "59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138"},
 	} {
 		got, err := core.Sha256HexFile(tc.path)
 		if err != nil {
@@ -70,6 +67,10 @@ func TestSpecRoot(t *testing.T) {
 			[]string{".flow/changes", "spectre/changes/open-change"}},
 		{"both .flow and archived spectre: silent", ".flow", "",
 			[]string{".flow/changes", "spectre/changes/archive/old-change"}},
+		// An openspec/changes/ holding archive/ alone is frozen history.
+		{"a frozen openspec tree beside spectre/ is .flow", ".flow", "", []string{"openspec/changes/archive/old", "spectre"}},
+		{"a frozen openspec tree alone is openspec", "openspec", "", []string{"openspec/changes/archive/old"}},
+		{"an open openspec change beside spectre/ is openspec", "openspec", "", []string{"openspec/changes/open-change", "spectre"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -88,15 +89,32 @@ func TestSpecRoot(t *testing.T) {
 	}
 }
 
+// cpEnv is an Env that finds a `flow` on PATH (an empty executable: nothing
+// runs it) and answers every command through fake.
+func cpEnv(t *testing.T, bin string, fake *guardtest.FakeExec) core.Env {
+	t.Helper()
+	guardtest.WriteFile(t, bin+"/flow", "")
+	if err := os.Chmod(bin+"/flow", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return core.Env{Exec: fake.Run, Getenv: func(k string) string {
+		if k == "PATH" {
+			return bin
+		}
+		return ""
+	}}
+}
+
 func TestChangePlan(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
-	work := t.TempDir()
-	// The store step must never reach the real flow CLI: this default stub
-	// fails like an unreachable store, as the bash harness's DEFAULT_BIN does.
-	defaultBin := work + "/default-bin"
-	guardtest.WriteExec(t, defaultBin+"/flow", "#!/usr/bin/env bash\nexit 1\n")
-	env := core.Env{Getenv: guardtest.PathEnv(defaultBin)}
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := work + "/bin"
+	// The default env's store and git answer nothing, as an unreachable store
+	// and a repository whose common dir cannot be read do.
+	env := cpEnv(t, bin, &guardtest.FakeExec{})
 
 	satellite := func(dir, ref string) {
 		guardtest.Mkdir(t, dir+"/spectre/changes/sat-change")
@@ -169,33 +187,53 @@ func TestChangePlan(t *testing.T) {
 	sat10f, canon10f := work+"/case10f-parts-only-link", work+"/case10f-canonical"
 	guardtest.WriteFile(t, sat10f+"/spectre/changes/sat-change/link.md", "## Parts\n\n`peerq:some-part`\n")
 	plan(canon10f, "sat-change")
-	// Case 11-11b: peers resolve beside the MAIN checkout, from a linked worktree.
-	main11, peer11 := work+"/case11-main", work+"/case11-peer"
-	guardtest.GitRun(t, "", "init", "-q", main11)
-	satellite(main11, "peerv:canon-change")
-	peers(main11, "peerv ../case11-peer")
-	plan(peer11, "canon-change")
-	guardtest.GitRun(t, main11, "add", "spectre")
-	guardtest.GitRun(t, main11, "commit", "-qm", "peers")
-	wt11 := work + "/case11-wtroot/kan-11-worktree"
-	guardtest.Mkdir(t, work+"/case11-wtroot")
-	guardtest.GitRun(t, main11, "worktree", "add", "-q", wt11, "-b", "case11-wtb")
-	peer11Resolved, err := filepath.EvalSymlinks(peer11)
-	if err != nil {
-		t.Fatal(err)
+	// Case 11: peers resolve beside the MAIN checkout, from a linked worktree
+	// whose parent holds no peer checkout.
+	main11, wt11, peer11 := work+"/case11-main", work+"/case11-wtroot/kan-11-worktree", work+"/case11-peer"
+	for _, tree := range []string{main11, wt11} {
+		satellite(tree, "peerv:canon-change")
+		peers(tree, "peerv ../case11-peer")
 	}
+	plan(peer11, "canon-change")
 	// Case 11d: a separate-git-dir primary, and a linked worktree of it.
-	sgd11, peer11d := work+"/case11d-sgd", work+"/case11d-peer"
-	guardtest.Mkdir(t, work+"/case11d-elsewhere/gitdirs")
-	guardtest.GitRun(t, "", "init", "-q", "--separate-git-dir="+work+"/case11d-elsewhere/gitdirs/repo.git", sgd11)
-	satellite(sgd11, "peeru:canon-change")
-	peers(sgd11, "peeru ../case11d-peer")
+	sgd11, wt11d, peer11d := work+"/case11d-sgd", work+"/case11d-wtroot/wt", work+"/case11d-peer"
+	gitdir11d := work + "/case11d-elsewhere/gitdirs/repo.git"
+	for _, tree := range []string{sgd11, wt11d} {
+		satellite(tree, "peeru:canon-change")
+		peers(tree, "peeru ../case11d-peer")
+	}
 	peer11dDir := plan(peer11d, "canon-change")
-	guardtest.GitRun(t, sgd11, "add", "spectre")
-	guardtest.GitRun(t, sgd11, "commit", "-qm", "x")
-	guardtest.Mkdir(t, work+"/case11d-wtroot")
-	guardtest.GitRun(t, sgd11, "worktree", "add", "-q", work+"/case11d-wtroot/wt", "-b", "case11d-wtb")
 	plan(work+"/case11d-elsewhere/case11d-peer", "canon-change") // the decoy
+	// Case 11e: core.worktree in the common dir's config names the main checkout.
+	wt11e, main11e, peer11e := work+"/case11e-wt", work+"/case11e-main", work+"/case11e-peer"
+	satellite(wt11e, "peert:canon-change")
+	peers(wt11e, "peert ../case11e-peer")
+	peer11eDir := plan(peer11e, "canon-change")
+	guardtest.Mkdir(t, main11e)
+
+	commonDir := func(wt, common string) map[string]core.Result {
+		return map[string]core.Result{"git -C " + wt + " rev-parse --path-format=absolute --git-common-dir": {Stdout: []byte(common + "\n")}}
+	}
+	gitEnv := func(answers ...map[string]core.Result) core.Env {
+		all := map[string]core.Result{}
+		for _, a := range answers {
+			for k, v := range a {
+				all[k] = v
+			}
+		}
+		return cpEnv(t, bin, &guardtest.FakeExec{Answers: all})
+	}
+	absGitDir := func(wt, dir string) map[string]core.Result {
+		return map[string]core.Result{"git -C " + wt + " rev-parse --absolute-git-dir": {Stdout: []byte(dir + "\n")}}
+	}
+	coreWorktree := func(common, cw string) map[string]core.Result {
+		return map[string]core.Result{"git config --file " + common + "/config core.worktree": {Stdout: []byte(cw + "\n")}}
+	}
+	env11 := gitEnv(commonDir(wt11, main11+"/.git"), commonDir(main11, main11+"/.git"))
+	env11d := gitEnv(commonDir(sgd11, gitdir11d), absGitDir(sgd11, gitdir11d),
+		commonDir(wt11d, gitdir11d), absGitDir(wt11d, gitdir11d+"/worktrees/wt"))
+	env11eAbs := gitEnv(commonDir(wt11e, work+"/case11e-x/.git"), coreWorktree(work+"/case11e-x/.git", main11e))
+	env11eRel := gitEnv(commonDir(wt11e, work+"/case11e-x/gd"), coreWorktree(work+"/case11e-x/gd", "../../case11e-main"))
 
 	// A nil wantErr means stderr is not asserted (the bash case discarded it).
 	type row struct {
@@ -231,11 +269,13 @@ func TestChangePlan(t *testing.T) {
 		{name: "case 10d: empty local change dir with a canonical worktree resolves the same-named plan", fn: "path", worktree: sat10d, change: "x-repo-change", canonical: canon10d, want: canon10dDir + "/tasks.md"},
 		{name: "case 10e: empty local change dir without a canonical worktree stays unresolvable", fn: "path", worktree: sat10e, change: "x-repo-change", rc: 1},
 		{name: "case 10f: local dir with a link.md never takes the empty-dir branch", fn: "path", worktree: sat10f, change: "sat-change", canonical: canon10f, rc: 1},
-		{name: "case 11: peer path resolves from a worktree whose parent holds no peer checkout", fn: "path", worktree: wt11, change: "sat-change", want: peer11Resolved + "/spectre/changes/canon-change/tasks.md"},
-		{name: "case 11b: peer path still resolves from the main checkout itself", fn: "path", worktree: main11, change: "sat-change", want: peer11Resolved + "/spectre/changes/canon-change/tasks.md"},
+		{name: "case 11: peer path resolves from a worktree whose parent holds no peer checkout", fn: "path", worktree: wt11, change: "sat-change", want: peer11 + "/spectre/changes/canon-change/tasks.md", env: env11},
+		{name: "case 11b: peer path still resolves from the main checkout itself", fn: "path", worktree: main11, change: "sat-change", want: peer11 + "/spectre/changes/canon-change/tasks.md", env: env11},
 		{name: "case 11c: unreadable git common dir falls back to worktree-relative resolution", fn: "path", worktree: sat3, change: "sat-change", want: peer3Dir + "/tasks.md"},
-		{name: "case 11d: a linked worktree of a separate-git-dir primary refuses rather than resolving the gitdir-side decoy", fn: "path", worktree: work + "/case11d-wtroot/wt", change: "sat-change", rc: 1},
-		{name: "case 11d: the separate-git-dir primary itself resolves the real peer", fn: "path", worktree: sgd11, change: "sat-change", want: peer11dDir + "/tasks.md"},
+		{name: "case 11d: a linked worktree of a separate-git-dir primary refuses rather than resolving the gitdir-side decoy", fn: "path", worktree: wt11d, change: "sat-change", rc: 1, env: env11d},
+		{name: "case 11d: the separate-git-dir primary itself resolves the real peer", fn: "path", worktree: sgd11, change: "sat-change", want: peer11dDir + "/tasks.md", env: env11d},
+		{name: "case 11e: an absolute core.worktree names the main checkout", fn: "path", worktree: wt11e, change: "sat-change", want: peer11eDir + "/tasks.md", env: env11eAbs},
+		{name: "case 11e: a relative core.worktree is read beside the common dir", fn: "path", worktree: wt11e, change: "sat-change", want: peer11eDir + "/tasks.md", env: env11eRel},
 		{name: "case 6a stderr: the rejected change name is explained", fn: "path", worktree: bad6, change: "../../secret", rc: 1,
 			wantErr: guardtest.Ptr("change-plan: change name '../../secret' is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
 		{name: "case 6b stderr: the rejected peer name is explained", fn: "path", worktree: sat6b, change: "sat-change", rc: 1,
@@ -244,22 +284,15 @@ func TestChangePlan(t *testing.T) {
 			wantErr: guardtest.Ptr("change-plan: canonical change id '../escape' in " + sat6c + "/spectre/changes/sat-change/link.md is not a plain change id — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
 	}
 
-	// The store cases: a stub `flow` answering `state find` from a fixture,
-	// logging every call. Each case gets its own stub directory.
-	store := func(name, fixture string) (core.Env, string) {
-		bin := work + "/store-" + name
-		calls := bin + "/calls"
-		// Paths named from the stub's own, so every store stub shares one of
-		// two bodies (WriteExec).
-		body := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"${0%/*}/calls\"\n"
+	// The store cases: `flow state find <key>` answered from a fixture; an
+	// empty fixture is an unreachable store.
+	store := func(key, fixture string) (core.Env, *guardtest.FakeExec) {
+		r := core.Result{Stdout: []byte(fixture)}
 		if fixture == "" {
-			body += "echo 'flow: store unreachable' >&2\nexit 1\n"
-		} else {
-			guardtest.WriteFile(t, bin+"/fixture.json", fixture)
-			body += "cat \"${0%/*}/fixture.json\"\n"
+			r = core.Result{Stderr: []byte("flow: store unreachable\n"), Code: 1}
 		}
-		guardtest.WriteExec(t, bin+"/flow", body)
-		return core.Env{Getenv: guardtest.PathEnv(bin)}, calls
+		fake := &guardtest.FakeExec{Answers: map[string]core.Result{bin + "/flow state find " + key: r}}
+		return cpEnv(t, bin, fake), fake
 	}
 	record := func(project, tree string) string {
 		return `{"projectKey":"` + project + `","name":"x","worktrees":{"` + tree + `":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}`
@@ -267,38 +300,29 @@ func TestChangePlan(t *testing.T) {
 	case11s, canon11s := work+"/case11s-no-dir", work+"/case11s-canonical"
 	guardtest.Mkdir(t, case11s+"/spectre/changes")
 	canon11sDir := plan(canon11s, "x-repo-plan")
-	env11, calls11 := store("11", `{"source":"store","complete":true,"records":[{"projectKey":"proj-a","name":"x-repo-plan","worktrees":{"`+case11s+`":null,"`+canon11s+`":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`)
-	// The same record with PATH holding the stub alone: no jq on it.
-	_, calls11n := store("11n", `{"source":"store","complete":true,"records":[{"projectKey":"proj-a","name":"x-repo-plan","worktrees":{"`+case11s+`":null,"`+canon11s+`":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`)
-	bin11n := filepath.Dir(calls11n)
-	env11n := core.Env{Getenv: func(k string) string {
-		if k == "PATH" {
-			return bin11n
-		}
-		return os.Getenv(k)
-	}}
+	env11s, fake11s := store("x-repo-plan", `{"source":"store","complete":true,"records":[{"projectKey":"proj-a","name":"x-repo-plan","worktrees":{"`+case11s+`":null,"`+canon11s+`":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`)
 	case12, canon12 := work+"/case12-satellite", work+"/case12-canonical"
 	satellite(case12, "storepeer:canon-plan")
 	canon12Dir := plan(canon12, "canon-plan")
-	env12, calls12 := store("12", `{"records":[`+record("proj-a", canon12)+`]}`)
+	env12, fake12 := store("canon-plan", `{"records":[`+record("proj-a", canon12)+`]}`)
 	case13, tree13a, tree13b := work+"/case13-no-dir", work+"/case13-tree-a", work+"/case13-tree-b"
 	guardtest.Mkdir(t, case13+"/spectre/changes")
 	plan(tree13a, "ambig-plan")
 	plan(tree13b, "ambig-plan")
-	env13, _ := store("13", `{"records":[`+record("proj-a", tree13a)+","+record("proj-b", tree13b)+`]}`)
+	env13, _ := store("ambig-plan", `{"records":[`+record("proj-a", tree13a)+","+record("proj-b", tree13b)+`]}`)
 	case14, canon14, peer14 := work+"/case14-satellite", work+"/case14-canonical-empty", work+"/case14-peer"
 	satellite(case14, "skippeer:canon-change")
 	peers(case14, "skippeer ../case14-peer")
 	guardtest.Mkdir(t, canon14+"/spectre/changes")
 	plan(peer14, "canon-change")
-	env14, calls14 := store("14", `{"records":[`+record("proj-a", peer14)+`]}`)
+	env14, fake14 := store("canon-change", `{"records":[`+record("proj-a", peer14)+`]}`)
 	case14b, canon14b := work+"/case14b-no-dir", work+"/case14b-canonical-empty"
 	guardtest.Mkdir(t, case14b+"/spectre/changes")
 	guardtest.Mkdir(t, canon14b+"/spectre/changes")
-	env14b, calls14b := store("14b", `{"records":[`+record("proj-a", work+"/case14b-elsewhere")+`]}`)
+	env14b, fake14b := store("x-repo-change", `{"records":[`+record("proj-a", work+"/case14b-elsewhere")+`]}`)
 	case15 := work + "/case15-no-dir"
 	guardtest.Mkdir(t, case15+"/spectre/changes")
-	env15, _ := store("15", "")
+	env15, _ := store("lonely-plan", "")
 	// Case 16: only an archived copy of the change, no live directory -- it
 	// does not resolve: integrate drops a change's directory, and no reader
 	// falls back to the archive; 16b: a live directory resolves beside an
@@ -317,8 +341,7 @@ func TestChangePlan(t *testing.T) {
 	plan(canon16d, "archive/canon-change")
 
 	rows = append(rows,
-		row{name: "store-resolves-absent-dir: the record's worktrees map resolves the plan's directory", fn: "dir", worktree: case11s, change: "x-repo-plan", want: canon11sDir, env: env11},
-		row{name: "store-resolves-without-jq: the store resolves with no jq on PATH", fn: "dir", worktree: case11s, change: "x-repo-plan", want: canon11sDir, env: env11n},
+		row{name: "store-resolves-absent-dir: the record's worktrees map resolves the plan's directory", fn: "dir", worktree: case11s, change: "x-repo-plan", want: canon11sDir, env: env11s},
 		row{name: "store-resolves-satellite-without-peers: the record under the link's canonical id resolves", fn: "path", worktree: case12, change: "sat-change", want: canon12Dir + "/tasks.md", env: env12},
 		row{name: "store-ambiguity-refuses: two resolving projects refuse with the ambiguity code 3", fn: "dir", worktree: case13, change: "ambig-plan", rc: 3, env: env13,
 			wantErr: guardtest.Ptr("change-plan: ambiguous state-record resolution for 'ambig-plan': project proj-a resolves to " + tree13a + "/spectre/changes/ambig-plan\n" +
@@ -326,15 +349,13 @@ func TestChangePlan(t *testing.T) {
 		row{name: "store-skipped-when-canonical-arg: a supplied canonical worktree never falls back to the store", fn: "path", worktree: case14, change: "sat-change", canonical: canon14, rc: 1, env: env14},
 		row{name: "store-skipped-when-canonical-arg: the absent-dir site never falls back to the store behind a supplied canonical worktree", fn: "path", worktree: case14b, change: "x-repo-change", canonical: canon14b, rc: 1, env: env14b},
 		row{name: "store-unavailable-stays-unresolvable: an unreachable store cannot resolve", fn: "path", worktree: case15, change: "lonely-plan", rc: 1, env: env15, wantErr: &none},
-		row{name: "case 16: an archived change with no live directory does not resolve", fn: "path", worktree: case16, change: "arch-change", rc: 1, env: env15, wantErr: &none},
-		row{name: "case 16 dir: an archived change's directory does not resolve", fn: "dir", worktree: case16, change: "arch-change", rc: 1, env: env15, wantErr: &none},
-		row{name: "case 16b: a live change directory resolves beside an archived one", fn: "dir", worktree: case16b, change: "arch-change", want: case16bDir, env: env15},
-		row{name: "case 16d: a satellite does not resolve its canonical worktree's archived plan", fn: "dir", worktree: sat16d, change: "sat-change", canonical: canon16d, rc: 1, env: env15, wantErr: &none},
-		row{name: "case 16c: neither a live nor an archived directory cannot resolve", fn: "dir", worktree: case16c, change: "arch-change", rc: 1, env: env15, wantErr: &none},
+		row{name: "case 16: an archived change with no live directory does not resolve", fn: "path", worktree: case16, change: "arch-change", rc: 1, wantErr: &none},
+		row{name: "case 16 dir: an archived change's directory does not resolve", fn: "dir", worktree: case16, change: "arch-change", rc: 1, wantErr: &none},
+		row{name: "case 16b: a live change directory resolves beside an archived one", fn: "dir", worktree: case16b, change: "arch-change", want: case16bDir},
+		row{name: "case 16d: a satellite does not resolve its canonical worktree's archived plan", fn: "dir", worktree: sat16d, change: "sat-change", canonical: canon16d, rc: 1, wantErr: &none},
+		row{name: "case 16c: neither a live nor an archived directory cannot resolve", fn: "dir", worktree: case16c, change: "arch-change", rc: 1, wantErr: &none},
 	)
 
-	// The rows share fixtures read-only; git fixtures above are built before
-	// any row runs, so the subtests run in parallel with nothing to race on.
 	t.Run("rows", func(t *testing.T) {
 		for _, r := range rows {
 			t.Run(r.name, func(t *testing.T) {
@@ -368,23 +389,33 @@ func TestChangePlan(t *testing.T) {
 		}
 	})
 
-	for _, c := range []struct{ name, calls, want string }{
-		{"store-resolves-absent-dir: the store was asked for the change's own name", calls11, "state find x-repo-plan\n"},
-		{"store-resolves-satellite-without-peers: the store was asked under the link's canonical id", calls12, "state find canon-plan\n"},
-		{"store-skipped-when-canonical-arg: the store was never consulted", calls14, ""},
-		{"store-skipped-when-canonical-arg: the absent-dir site never consulted the store", calls14b, ""},
+	flowCalls := func(f *guardtest.FakeExec) []string {
+		var out []string
+		for _, c := range f.Calls {
+			if c.Name == bin+"/flow" {
+				out = append(out, strings.Join(c.Args, " "))
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		fake *guardtest.FakeExec
+		want []string
+	}{
+		{"store-resolves-absent-dir: the store was asked for the change's own name", fake11s, []string{"state find x-repo-plan"}},
+		{"store-resolves-satellite-without-peers: the store was asked under the link's canonical id", fake12, []string{"state find canon-plan"}},
+		{"store-skipped-when-canonical-arg: the store was never consulted", fake14, nil},
+		{"store-skipped-when-canonical-arg: the absent-dir site never consulted the store", fake14b, nil},
 	} {
-		got, _ := os.ReadFile(c.calls)
-		if string(got) != c.want {
+		if got := flowCalls(c.fake); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: calls = %q, want %q", c.name, got, c.want)
 		}
 	}
 }
 
-// TestPlainNameRefusesEmpty pins the empty-name refusal PlainChangeName took over
-// from the bash change-plan library's name check when the package's two copies of
-// the allowlist became one: a satellite ref such as `:change` hands it an
-// empty peer name, which must be refused rather than indexed.
+// PlainChangeName refuses the empty name: a satellite ref such as `:change`
+// hands it an empty peer name, which must be refused rather than indexed.
 func TestPlainNameRefusesEmpty(t *testing.T) {
 	t.Parallel()
 	if core.PlainChangeName("") {
@@ -392,258 +423,74 @@ func TestPlainNameRefusesEmpty(t *testing.T) {
 	}
 }
 
-// TestChildEnvTurnsGuardTelemetryOff pins TestMain's telemetry switch: no
-// guard this package execs posts a guard_runs row to the dev store.
-func TestChildEnvTurnsGuardTelemetryOff(t *testing.T) {
-	if got := os.Getenv("FLOW_GUARD_TELEMETRY"); got != "off" {
-		t.Fatalf("FLOW_GUARD_TELEMETRY = %q, want off", got)
-	}
-	cmd := exec.Command("sh", "-c", "printf %s \"$FLOW_GUARD_TELEMETRY\"")
-	cmd.Env = os.Environ()
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out) != "off" {
-		t.Fatalf("child FLOW_GUARD_TELEMETRY = %q, want off", out)
-	}
-}
-
-// TestChangeDirIsLiveOnly pins that ChangeDir never resolves into
-// changes/archive/: integrate drops the change directory instead of moving it.
+// ChangeDir never resolves into changes/archive/: integrate drops the
+// change directory instead of moving it.
 func TestChangeDirIsLiveOnly(t *testing.T) {
+	t.Parallel()
 	changes := filepath.Join(t.TempDir(), "changes")
-	if err := os.MkdirAll(filepath.Join(changes, "archive", "kan-1"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(changes, "archive", "kan-1", "tasks.md"), []byte("- [ ] 1. One\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	guardtest.WriteFile(t, filepath.Join(changes, "archive", "kan-1", "tasks.md"), "- [ ] 1. One\n")
 	if got, want := plans.ChangeDir(changes, "kan-1"), changes+"/kan-1"; got != want {
 		t.Fatalf("ChangeDir = %s; want %s", got, want)
 	}
 }
 
-func TestTreeLeak(t *testing.T) {
-	t.Parallel()
-	repo := t.TempDir()
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
-	before, ok := guardtest.TreeStatus(repo)
-	if !ok {
-		t.Fatal("cannot read a fresh repository's status")
-	}
-	if leak := guardtest.TreeLeak(repo, before); leak != "" {
-		t.Fatalf("an unchanged tree reported: %s", leak)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "leaked_test.go"), []byte("package x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if leak := guardtest.TreeLeak(repo, before); !strings.Contains(leak, "?? leaked_test.go") {
-		t.Fatalf("a leaked file not reported: %q", leak)
-	}
-}
-
-// TestSpecRootFrozenOpenspecIsSpectre pins kan-1086 self-review, F5: an
-// openspec/changes/ holding archive/ alone is frozen history, so a spectre/
-// tree beside it — even with no changes/ yet — wins; an open openspec change
-// or no spectre/ keeps openspec.
-func TestSpecRootFrozenOpenspecIsSpectre(t *testing.T) {
+// TestVisualSection pins HeadingCount, SectionLines and TrimGlobElement:
+// the `## visual verification` heading count, the section's line set under
+// the visual scripts' shared awk rule, and a glob element's edge trim.
+func TestVisualSection(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, want string
-		trees      []string
+		name  string
+		text  string
+		count int
+		lines []core.Line
 	}{
-		{"a frozen openspec tree beside spectre/ is .flow", ".flow", []string{"openspec/changes/archive/old", "spectre"}},
-		{"a frozen openspec tree alone is openspec", "openspec", []string{"openspec/changes/archive/old"}},
-		{"an open openspec change beside spectre/ is openspec", "openspec", []string{"openspec/changes/open-change", "spectre"}},
+		{"section at file end", "# P\n\n## visual verification\n| a | b |\nlast", 1,
+			[]core.Line{{No: 4, Text: "| a | b |"}, {No: 5, Text: "last"}}},
+		{"closed by ## next", "## visual verification\nin\n## next\nout\n", 1,
+			[]core.Line{{No: 2, Text: "in"}}},
+		{"### sub stays inside", "## visual verification\na\n### sub\nb\n## next\nc\n", 1,
+			[]core.Line{{No: 2, Text: "a"}, {No: 4, Text: "b"}}},
+		{"# top closes it", "## visual verification\na\n# top\nb\n", 1,
+			[]core.Line{{No: 2, Text: "a"}}},
+		{"heading case and trailing spaces", "##   Visual VERIFICATION \t\nx\n", 1,
+			[]core.Line{{No: 2, Text: "x"}}},
+		{"CRLF", "## visual verification\r\n| a | b |\r\n## next\r\nz\r\n", 1,
+			[]core.Line{{No: 2, Text: "| a | b |\r"}}},
+		{"BOM", "\xef\xbb\xbf## visual verification\nx\n", 1,
+			[]core.Line{{No: 2, Text: "x"}}},
+		{"two sections", "## visual verification\na\n## other\nb\n## Visual Verification\nc\n", 2,
+			[]core.Line{{No: 2, Text: "a"}, {No: 6, Text: "c"}}},
+		{"no section", "# P\n## lint\nx\n", 0, nil},
+		{"deeper own heading is not the section", "### visual verification\nx\n", 0, nil},
+		{"no space after ## is not a heading match", "##visual verification\nx\n", 0, nil},
+		{"#-line without a space is a section line", "## visual verification\n#tag\n", 1,
+			[]core.Line{{No: 2, Text: "#tag"}}},
+		{"non-ASCII fold is not ASCII", "## vİsual verification\nx\n", 0, nil},
+		{"NUL ends the heading line", "## visual verification\x00x\n| a | b |\n", 1,
+			[]core.Line{{No: 2, Text: "| a | b |"}}},
+		{"NUL ends a section line", "## visual verification\n| ui paths | `a/**`\x00 |\n", 1,
+			[]core.Line{{No: 2, Text: "| ui paths | `a/**`"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
-			for _, tree := range tc.trees {
-				guardtest.Mkdir(t, dir+"/"+tree)
+			if got := core.HeadingCount(tc.text); got != tc.count {
+				t.Errorf("vvHeadingCount = %d, want %d", got, tc.count)
 			}
-			var stderr bytes.Buffer
-			if got := core.SpecRootLeaf(dir, &stderr); got != tc.want || stderr.Len() != 0 {
-				t.Errorf("specRootLeaf = %q stderr %q, want %q and no stderr", got, stderr.String(), tc.want)
+			if got := core.SectionLines(tc.text); !reflect.DeepEqual(got, tc.lines) {
+				t.Errorf("SectionLines = %#v, want %#v", got, tc.lines)
 			}
 		})
 	}
-}
-
-// TestFixtureRepoCopiesTheShape pins the repository-shape templates: each copy
-// is the shape it names, on its own branch with a clean tree, every copy of a
-// shape is the one template, an origin copy pushes to its own origin, and
-// CopyTree keeps every copied file's mode and mtime.
-func TestFixtureRepoCopiesTheShape(t *testing.T) {
-	t.Parallel()
-	g := &guardtest.FxGit{}
-	check := func(what, got, want string) {
-		t.Helper()
-		if g.Err != nil {
-			t.Fatalf("%s: %v", what, g.Err)
+	for in, want := range map[string]string{
+		" `a/**` ":        "a/**",
+		"\t` my dir/*`\t": "my dir/*",
+		"```":             "",
+		"a`b":             "a`b",
+		"\r`x`":           "\r`x",
+	} {
+		if got := core.TrimGlobElement(in); got != want {
+			t.Errorf("trimGlobElement(%q) = %q, want %q", in, got, want)
 		}
-		if got != want {
-			t.Errorf("%s = %q, want %q", what, got, want)
-		}
-	}
-	root := t.TempDir()
-	shape := guardtest.RepoShape{Branch: "main", Commit: "init"}
-	a, b := root+"/a", root+"/b"
-	guardtest.FixtureRepo(t, a, shape)
-	guardtest.FixtureRepo(t, b, shape)
-	for _, d := range []string{a, b} {
-		check(d+" HEAD", g.Git(d, "symbolic-ref", "HEAD"), "refs/heads/main")
-		check(d+" log", g.Git(d, "log", "--format=%s"), "init")
-		check(d+" status", g.Git(d, "status", "--porcelain"), "")
-	}
-	check("b's HEAD", g.Git(b, "rev-parse", "HEAD"), g.Git(a, "rev-parse", "HEAD"))
-
-	bare := root + "/bare.git"
-	guardtest.FixtureRepo(t, bare, guardtest.RepoShape{Bare: true, Branch: "develop"})
-	check("bare HEAD", g.Git(bare, "symbolic-ref", "HEAD"), "refs/heads/develop")
-	check("bare", g.Git(bare, "rev-parse", "--is-bare-repository"), "true")
-
-	unborn, fresh := root+"/unborn", root+"/fresh"
-	guardtest.FixtureRepo(t, unborn, guardtest.RepoShape{})
-	g.Git("", "init", "-q", fresh)
-	check("unborn HEAD", g.Git(unborn, "symbolic-ref", "HEAD"), g.Git(fresh, "symbolic-ref", "HEAD"))
-	if exec.Command(guardtest.FixtureGit, "-C", unborn, "rev-parse", "-q", "--verify", "HEAD").Run() == nil {
-		t.Error("repoShape{} copied a repository with a commit, want an unborn one")
-	}
-
-	clone, origin := root+"/clone", root+"/origin.git"
-	guardtest.FixtureRepoWithOrigin(t, clone, origin, shape)
-	check("origin URL", g.Git(clone, "remote", "get-url", "origin"), origin)
-	check("origin/main", g.Git(clone, "rev-parse", "origin/main"), g.Git(clone, "rev-parse", "HEAD"))
-	check("origin/HEAD", g.Git(clone, "symbolic-ref", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main")
-	g.Git(clone, "commit", "-q", "--allow-empty", "-m", "next")
-	g.Git(clone, "push", "-q", "origin", "main")
-	check("origin's main after a push", g.Git(origin, "rev-parse", "main"), g.Git(clone, "rev-parse", "HEAD"))
-
-	src, dst := root+"/src", root+"/dst"
-	guardtest.Mkdir(t, src+"/sub")
-	if err := os.WriteFile(src+"/sub/x", []byte("x"), 0o751); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(src+"/sub/x", 0o751); err != nil {
-		t.Fatal(err)
-	}
-	mtime := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
-	if err := os.Chtimes(src+"/sub/x", mtime, mtime); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("sub/x", src+"/link"); err != nil {
-		t.Fatal(err)
-	}
-	if err := guardtest.CopyTree(src, dst); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(dst + "/sub/x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Mode().Perm() != 0o751 || !st.ModTime().Equal(mtime) {
-		t.Errorf("copied file mode %v mtime %v, want -rwxr-x--x and %v", st.Mode().Perm(), st.ModTime(), mtime)
-	}
-	if l, err := os.Readlink(dst + "/link"); err != nil || l != "sub/x" {
-		t.Errorf("copied symlink = %q, %v; want sub/x", l, err)
-	}
-}
-
-var (
-	psScripts, _ = filepath.Abs("../../../scripts")
-	psBoot       = psScripts + "/flow-guard"
-)
-
-func psFixture(t *testing.T, body string) string {
-	t.Helper()
-	p := t.TempDir() + "/tasks.md"
-	guardtest.WriteFile(t, p, body)
-	return p
-}
-
-func psGetenv(vars map[string]string) func(string) string {
-	return func(k string) string {
-		if v, ok := vars[k]; ok {
-			return v
-		}
-		if k == "PATH" {
-			return os.Getenv(k)
-		}
-		return ""
-	}
-}
-
-func psCopy(t *testing.T, src, dst string) {
-	t.Helper()
-	b, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	guardtest.WriteFile(t, dst, string(b))
-	if err := os.Chmod(dst, 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func psLink(t *testing.T, target, link string) {
-	t.Helper()
-	guardtest.Mkdir(t, filepath.Dir(link))
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// psExec runs a script with bash from a directory outside any repository.
-func psExec(t *testing.T, extra []string, args ...string) guardtest.GuardResult {
-	t.Helper()
-	cmd := exec.Command("bash", args...)
-	cmd.Dir = t.TempDir()
-	cmd.Env = append(append(os.Environ(), "CHECK_PLAN_SHAPE_ROOT="), extra...)
-	var o, e bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &e
-	rc := 0
-	if err := cmd.Run(); err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatal(err)
-		}
-		rc = ee.ExitCode()
-	}
-	return guardtest.GuardResult{Rc: rc, Out: strings.TrimRight(o.String()+e.String(), "\n"), Stdout: o.String(), Err: e.String()}
-}
-
-func tcfScriptsDir(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.Abs("../../../scripts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-// crEnv is an Env whose variables are vars alone, plus the process's PATH
-// and locale for the `sort` the guard runs; a name absent from vars is unset.
-func crEnv(dir string, vars map[string]string) core.Env {
-	lookup := func(k string) (string, bool) {
-		if v, ok := vars[k]; ok {
-			return v, true
-		}
-		switch k {
-		case "PATH", "LANG", "LC_ALL", "LC_COLLATE", "LC_CTYPE":
-			return os.LookupEnv(k)
-		}
-		return "", false
-	}
-	return core.Env{Dir: dir, LookupEnv: lookup, Getenv: func(k string) string { v, _ := lookup(k); return v }}
-}
-
-func symlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
 	}
 }

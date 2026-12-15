@@ -3,20 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-	"time"
-
-	"github.com/tweety53/agents/stats/internal/api"
-	"github.com/tweety53/agents/stats/internal/config"
-	"github.com/tweety53/agents/stats/internal/fallback"
-	"github.com/tweety53/agents/stats/internal/store"
-	"github.com/tweety53/agents/stats/internal/storetest"
 )
 
 // writeChangeFile writes rel under root, creating its directories.
@@ -28,55 +23,6 @@ func writeChangeFile(t *testing.T, root, rel, body string) {
 	}
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestChangeSaveUpsertsBothFiles drives `flow change save` against a real
-// flowd and store: both files land, and `flow change file` reads each back
-// byte for byte.
-// smoke: core — the CLI through a real api.New to a real store
-func TestChangeSaveUpsertsBothFiles(t *testing.T) {
-	t.Parallel()
-	repo := gitRepo(t)
-	env := newTestEnv(t)
-	st := storetest.NewStore(t)
-	projectKey, mainCheckout, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.PutChange(context.Background(), store.Change{
-		ProjectKey: projectKey, MainCheckoutPath: mainCheckout, Name: "demo",
-		State: store.StateInProgress, UpdatedAt: time.Now(), UpdatedBy: "test",
-	}); err != nil {
-		t.Fatalf("seed change: %v", err)
-	}
-	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, st, st, st, st, nil, api.WithChangeFiles(st))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	tasks := "# demo\n\n- [ ] 1. one task\n"
-	bundle := "# Self-review context bundle for demo\n"
-	writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", tasks)
-	writeChangeFile(t, repo, ".superpowers/sdd/demo/self-review-context.md", bundle)
-
-	var stdout, stderr strings.Builder
-	if code := run(context.Background(), []string{"change", "save", "-addr", ts.URL, "-C", repo, "demo"},
-		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("save exit = %d, stderr: %s", code, stderr.String())
-	}
-	for path, want := range map[string]string{"tasks.md": tasks, "self-review-context.md": bundle} {
-		stdout.Reset()
-		stderr.Reset()
-		if code := run(context.Background(), []string{"change", "file", "-addr", ts.URL, "-C", repo, "demo", path},
-			env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
-			t.Fatalf("file %s exit = %d, stderr: %s", path, code, stderr.String())
-		}
-		if stdout.String() != want {
-			t.Errorf("file %s = %q, want %q", path, stdout.String(), want)
-		}
 	}
 }
 
@@ -94,18 +40,17 @@ func TestChangeSaveWithoutBundleSavesWhatExists(t *testing.T) {
 			repo := gitRepo(t)
 			env := newTestEnv(t)
 			puts := 0
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPut {
 					puts++
 				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			defer srv.Close()
 			if tc.plan {
 				writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", "# demo\n")
 			}
 			var stdout, stderr strings.Builder
-			code := run(context.Background(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
+			code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 				env.get, strings.NewReader(""), &stdout, &stderr)
 			if code != 0 {
 				t.Fatalf("exit = %d, want 0; stderr: %s", code, stderr.String())
@@ -123,15 +68,14 @@ func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
 	env := newTestEnv(t)
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer srv.Close()
 	if err := os.MkdirAll(filepath.Join(repo, ".flow/sdd/demo/self-review-context.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr strings.Builder
-	code := run(context.Background(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
+	code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
 	if code != 1 {
 		t.Fatalf("exit = %d, want 1; stderr: %s", code, stderr.String())
@@ -155,7 +99,7 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 			repo := gitRepo(t)
 			env := newTestEnv(t)
 			var puts []string
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodPut {
 					b, _ := io.ReadAll(r.Body)
 					var body struct{ Body string }
@@ -164,7 +108,6 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			defer srv.Close()
 			switch tc.plan {
 			case "":
 			case "both":
@@ -175,7 +118,7 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 			}
 			writeChangeFile(t, repo, ".superpowers/sdd/demo/self-review-context.md", "bundle")
 			var stdout, stderr strings.Builder
-			if code := run(context.Background(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
+			if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 				env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 				t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
 			}
@@ -193,7 +136,7 @@ func TestChangeFilePrintsBody(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	var gotPath string
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		if strings.HasSuffix(r.URL.Path, "/missing.md") {
 			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
@@ -202,10 +145,9 @@ func TestChangeFilePrintsBody(t *testing.T) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		_, _ = w.Write([]byte("# plan\n"))
 	}))
-	defer srv.Close()
 
 	var stdout, stderr strings.Builder
-	if code := run(context.Background(), []string{"change", "file", "-addr", srv.URL, "-C", repo, "demo", "tasks.md"},
+	if code := run(context.Background(), routedDeps(), []string{"change", "file", "-addr", srv.URL, "-C", repo, "demo", "tasks.md"},
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr.String())
 	}
@@ -217,11 +159,11 @@ func TestChangeFilePrintsBody(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := run(context.Background(), []string{"change", "file", "-addr", srv.URL, "-C", repo, "demo", "missing.md"},
+	if code := run(context.Background(), routedDeps(), []string{"change", "file", "-addr", srv.URL, "-C", repo, "demo", "missing.md"},
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 1 || stdout.Len() != 0 {
 		t.Errorf("missing file: exit = %d stdout = %q, want 1 and nothing", code, stdout.String())
 	}
-	if code := run(context.Background(), []string{"change", "file", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "demo", "tasks.md"},
+	if code := run(context.Background(), routedDeps(), []string{"change", "file", "-addr", deadPortAddr(t), "-timeout", "300ms", "-C", repo, "demo", "tasks.md"},
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 2 {
 		t.Errorf("unreachable store: exit = %d, want 2", code)
 	}
@@ -235,24 +177,24 @@ func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 	t.Parallel()
 	repo, peer := gitRepo(t), gitRepo(t)
 	env := newTestEnv(t)
-	st := storetest.NewStore(t)
-	projectKey, mainCheckout, err := fallback.ProjectKey(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
 	worktrees, _ := json.Marshal(map[string]string{repo: "a", peer: "b", filepath.Join(t.TempDir(), "gone"): "c"})
-	if err := st.PutChange(context.Background(), store.Change{
-		ProjectKey: projectKey, MainCheckoutPath: mainCheckout, Name: "demo", Worktrees: worktrees,
-		State: store.StateInProgress, UpdatedAt: time.Now(), UpdatedBy: "test",
-	}); err != nil {
-		t.Fatalf("seed change: %v", err)
-	}
-	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, st, st, st, st, nil, api.WithChangeFiles(st))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
+	var mu sync.Mutex
+	saved := map[string]string{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/changes/{project}/{name}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"name":"demo","worktrees":%s}`, worktrees)
+	})
+	mux.HandleFunc("PUT /api/v1/changes/{project}/{name}/files/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Body string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Errorf("decode PUT body: %v", err)
+		}
+		mu.Lock()
+		saved[r.PathValue("path")] = in.Body
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := newInProc(genuineDaemon(mux.ServeHTTP))
 
 	writeChangeFile(t, repo, ".superpowers/sdd/demo/self-review-context.md", "bundle\n")
 	writeChangeFile(t, repo, ".superpowers/sdd/implementer-report-1.md", "implemented\n")
@@ -261,28 +203,19 @@ func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 	writeChangeFile(t, peer, ".superpowers/sdd/visual-manifest-task-4.json", "{\"pairs\":[]}\n")
 
 	var stdout, stderr strings.Builder
-	if code := run(context.Background(), []string{"change", "save", "-addr", ts.URL, "-C", repo, "demo"},
+	if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("save exit = %d, stderr: %s", code, stderr.String())
 	}
-	read := func(path string) (int, string) {
-		stdout.Reset()
-		stderr.Reset()
-		code := run(context.Background(), []string{"change", "file", "-addr", ts.URL, "-C", repo, "demo", path},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stdout.String()
-	}
-	_, peerMain, _ := fallback.ProjectKey(peer)
-	for path, want := range map[string]string{
+	_, mainCheckout, _ := routedDeps().projectKey(repo)
+	_, peerMain, _ := routedDeps().projectKey(peer)
+	want := map[string]string{
+		"self-review-context.md": "bundle\n",
 		"reports." + filepath.Base(mainCheckout) + ".implementer-report-1.md":    "implemented\n",
 		"reports." + filepath.Base(peerMain) + ".verify-report-visual-verify.md": "three departures\n",
 		"reports." + filepath.Base(peerMain) + ".visual-manifest-task-4.json":    "{\"pairs\":[]}\n",
-	} {
-		if code, got := read(path); code != 0 || got != want {
-			t.Errorf("file %s: exit %d body %q, want %q (stderr %s)", path, code, got, want, stderr.String())
-		}
 	}
-	if code, _ := read("reports." + filepath.Base(mainCheckout) + ".dispatch-context-group-1.md"); code != 1 {
-		t.Errorf("a file that is no report was saved: exit %d", code)
+	if !maps.Equal(saved, want) {
+		t.Errorf("saved files = %v, want %v (no dispatch-context, no gone worktree)", saved, want)
 	}
 }

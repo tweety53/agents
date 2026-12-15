@@ -1,328 +1,201 @@
 package gitops
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// behindRepo is a main checkout one commit behind its origin: a bare origin
-// at B, the checkout cloned at A and never pulled. The refresh's own fetch is
-// what brings origin/main to B, so every case exercises the fetch too.
-func behindRepo(t *testing.T) (repo, origin string) {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	origin, repo, other := dir+"/origin.git", dir+"/repo", dir+"/other"
-	guardtest.FixtureRepo(t, origin, guardtest.RepoShape{Branch: "main", Bare: true})
-	guardtest.GitRun(t, "", "clone", "-q", origin, repo)
-	guardtest.WriteFile(t, repo+"/f.txt", "a\n")
-	guardtest.GitRun(t, repo, "add", "f.txt")
-	guardtest.GitRun(t, repo, "commit", "-q", "-m", "A")
-	guardtest.GitRun(t, repo, "push", "-q", "origin", "main")
-	guardtest.GitRun(t, "", "clone", "-q", origin, other)
-	guardtest.WriteFile(t, other+"/f.txt", "b\n")
-	guardtest.WriteFile(t, other+"/g.txt", "new\n")
-	guardtest.GitRun(t, other, "add", "f.txt", "g.txt")
-	guardtest.GitRun(t, other, "commit", "-q", "-m", "B")
-	guardtest.GitRun(t, other, "push", "-q", "origin", "main")
-	return repo, origin
-}
-
-func rmcRev(t *testing.T, repo, rev string) string {
-	t.Helper()
-	var g guardtest.FxGit
-	s := g.Git(repo, "rev-parse", "--short", rev)
-	if g.Err != nil {
-		t.Fatal(g.Err)
-	}
-	return s
-}
-
-func rmcExists(p string) bool { _, err := os.Stat(p); return err == nil }
-
 func TestRefreshMainCheckout(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-	run := func(args ...string) guardtest.GuardResult { return runGuard("refresh-main-checkout", args, env) }
-	refused := func(t *testing.T, r guardtest.GuardResult, repo, reason string) {
-		t.Helper()
-		if want := "REFRESH-REFUSED: " + repo + " " + reason + " — nothing touched\n"; r.Rc != 1 || r.Stdout != want {
-			t.Fatalf("want exit 1, stdout %q; got %+v", want, r)
+	const (
+		tip    = "aaa1111"
+		remote = "bbb2222"
+		usage  = "usage: refresh-main-checkout <main-checkout> <base>\n"
+	)
+	origin := "refs/remotes/origin/main"
+	// landed is the answers of a dirty checkout whose one tracked change,
+	// f.txt, is byte-identical to origin's and unstaged.
+	landed := func(k func(...string) string) map[string]core.Result {
+		return map[string]core.Result{
+			k("status", "--porcelain", "--untracked-files=no"):                                            ok(" M f.txt\n"),
+			k("ls-files", "--unmerged"):                                                                   ok(""),
+			k("diff", "--name-only", "-z", "--no-renames", "HEAD"):                                        ok("f.txt\x00"),
+			k("diff", "--name-only", "-z", "--no-renames", "--cached", "HEAD"):                            ok(""),
+			k("--literal-pathspecs", "diff", "--quiet", origin, "--", "f.txt"):                            ok(""),
+			k("check-attr", "filter", "-z", "--", "f.txt"):                                                ok("f.txt\x00filter\x00unspecified\x00"),
+			k("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", origin):             ok(""),
+			k("--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "f.txt"): ok(""),
 		}
 	}
-	// unmoved asserts a refusal left local main where it was.
-	unmoved := func(t *testing.T, repo, before string) {
-		t.Helper()
-		if got := rmcRev(t, repo, "refs/heads/main"); got != before {
-			t.Fatalf("local main moved: %s -> %s", before, got)
-		}
-	}
 
-	t.Run("behind is fast-forwarded, then current", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		old := rmcRev(t, repo, "HEAD")
-		r := run(repo, "main")
-		tip := rmcRev(t, repo, "origin/main")
-		if want := "REFRESH-DONE: " + repo + " fast-forwarded " + old + " -> " + tip + "\n"; r.Rc != 0 || r.Stdout != want {
-			t.Fatalf("want %q; got %+v", want, r)
-		}
-		if body, _ := os.ReadFile(repo + "/f.txt"); string(body) != "b\n" || !rmcExists(repo+"/g.txt") {
-			t.Fatal("worktree not at B")
-		}
-		r = run(repo, "main")
-		if want := "REFRESH-CURRENT: " + repo + " already at " + tip + "\n"; r.Rc != 0 || r.Stdout != want {
-			t.Fatalf("want %q; got %+v", want, r)
-		}
-	})
-
-	t.Run("untracked survives", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.WriteFile(t, repo+"/untracked.txt", "loose\n")
-		if r := run(repo, "main"); r.Rc != 0 || !rmcExists(repo+"/untracked.txt") {
-			t.Fatalf("untracked file lost; %+v", r)
-		}
-	})
-
-	// B adds g.txt; an untracked g.txt here is what the fast-forward would
-	// overwrite, so git's own merge refuses it: exit 2, no verdict, nothing
-	// moved and the untracked file kept.
-	t.Run("fast-forward over an untracked file cannot answer", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.WriteFile(t, repo+"/g.txt", "mine\n")
-		if r := run(repo, "main"); r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, "g.txt") {
-			t.Fatalf("want exit 2, no verdict, git's message naming g.txt; got %+v", r)
-		}
-		unmoved(t, repo, before)
-		if body, _ := os.ReadFile(repo + "/g.txt"); string(body) != "mine\n" {
-			t.Fatal("untracked file overwritten")
-		}
-	})
-
-	t.Run("detached refused", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.GitRun(t, repo, "checkout", "-q", "--detach")
-		refused(t, run(repo, "main"), repo, "is detached")
-		unmoved(t, repo, before)
-	})
-
-	t.Run("other branch refused", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.GitRun(t, repo, "checkout", "-q", "-b", "other")
-		refused(t, run(repo, "main"), repo, "is on other, not main")
-		unmoved(t, repo, before)
-	})
-
-	t.Run("unstaged edit refused and kept", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.WriteFile(t, repo+"/f.txt", "a\nedited\n")
-		refused(t, run(repo, "main"), repo, "has tracked changes")
-		unmoved(t, repo, before)
-		if body, _ := os.ReadFile(repo + "/f.txt"); !strings.Contains(string(body), "edited") {
-			t.Fatal("edit lost")
-		}
-	})
-
-	t.Run("staged work refused and kept", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.WriteFile(t, repo+"/h.txt", "real\n")
-		guardtest.GitRun(t, repo, "add", "h.txt")
-		refused(t, run(repo, "main"), repo, "has tracked changes")
-		unmoved(t, repo, before)
-		if !rmcExists(repo + "/h.txt") {
-			t.Fatal("staged file lost")
-		}
-	})
-
-	t.Run("local commits not on origin refused", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.WriteFile(t, repo+"/local.txt", "mine\n")
-		guardtest.GitRun(t, repo, "add", "local.txt")
-		guardtest.GitRun(t, repo, "commit", "-q", "-m", "local")
-		before := rmcRev(t, repo, "main")
-		refused(t, run(repo, "main"), repo, "has main commits origin/main lacks")
-		unmoved(t, repo, before)
-	})
-
-	t.Run("no origin base refused", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.GitRun(t, repo, "checkout", "-q", "-b", "trunk")
-		before := rmcRev(t, repo, "trunk")
-		refused(t, run(repo, "trunk"), repo, "has no origin/trunk")
-		unmoved(t, repo, before)
-	})
-
-	t.Run("usage", func(t *testing.T) {
-		t.Parallel()
-		const usage = "usage: refresh-main-checkout <main-checkout> <base>\n"
-		for _, args := range [][]string{{t.TempDir()}, {t.TempDir() + "/absent", "main"}} {
-			if r := run(args...); r.Rc != 2 || r.Stdout != "" || r.Err != usage {
-				t.Fatalf("%v: want exit 2 with usage; got %+v", args, r)
-			}
-		}
-	})
-
-	// An unborn HEAD has no tip to name: git's own message, exit 2, never a
-	// verdict.
-	t.Run("unborn HEAD cannot answer", func(t *testing.T) {
-		t.Parallel()
-		repo := t.TempDir() + "/repo"
-		guardtest.FixtureRepo(t, repo, guardtest.RepoShape{Branch: "main"})
-		if r := run(repo, "main"); r.Rc != 2 || r.Stdout != "" || r.Err == "" {
-			t.Fatalf("want exit 2, git's message on stderr; got %+v", r)
-		}
-	})
-}
-
-func TestRefreshMainCheckoutRestartsFlowdWhenStatsMoved(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
-		name string
-		exit string
-		rc   int
-		line string
+		name    string
+		over    func(k func(...string) string) map[string]core.Result
+		files   map[string]string // written under the repo before the run
+		wantRc  int
+		wantOut string // stdout, with {repo} for the repo path
+		wantErr string // substring of stderr
+		reason  string
+		noMerge bool
 	}{
-		{"a stats/ refresh restarts flowd", "0", 0, "FLOWD-RESTARTED: "},
-		{"a failed restart is exit 2", "1", 2, "FLOWD-RESTART-FAILED: "},
+		{name: "behind is fast-forwarded", wantOut: "REFRESH-DONE: {repo} fast-forwarded " + tip + " -> " + remote + "\n"},
+		{name: "current", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("rev-parse", "-q", "--verify", "--short", origin): ok(tip + "\n")}
+		}, wantOut: "REFRESH-CURRENT: {repo} already at " + tip + "\n", noMerge: true},
+		{name: "current but with tracked changes is refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{
+				k("rev-parse", "-q", "--verify", "--short", origin): ok(tip + "\n"),
+				k("status", "--porcelain", "--untracked-files=no"):  ok(" M f.txt\n"),
+			}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "detached is refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("symbolic-ref", "-q", "--short", "HEAD"): code(1)}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} is detached — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "another branch is refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("symbolic-ref", "-q", "--short", "HEAD"): ok("other\n")}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} is on other, not main — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "no origin base is refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("rev-parse", "-q", "--verify", "--short", origin): code(1)}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has no origin/main — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "local commits origin lacks are refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("merge-base", "--is-ancestor", "HEAD", origin): code(1)}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has main commits origin/main lacks — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "staged work that is not a landed copy is refused", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("status", "--porcelain", "--untracked-files=no"): ok("A  h.txt\n"),
+				k("ls-files", "--unmerged"): code(128)}
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "unborn HEAD cannot answer", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("rev-parse", "--short", "HEAD"): failMsg(128, "fatal: ambiguous argument 'HEAD'\n")}
+		}, wantRc: 2, wantErr: "ambiguous argument", reason: "git-failed", noMerge: true},
+		{name: "unreadable status cannot answer", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("status", "--porcelain", "--untracked-files=no"): failMsg(128, "fatal: index.lock\n")}
+		}, wantRc: 2, wantErr: "index.lock", reason: "git-failed", noMerge: true},
+		{name: "a fast-forward git refuses cannot answer", over: func(k func(...string) string) map[string]core.Result {
+			return map[string]core.Result{k("merge", "--ff-only", "-q", origin): failMsg(128, "error: untracked working tree file g.txt would be overwritten\n")}
+		}, wantRc: 2, wantErr: "g.txt", reason: "fast-forward-failed"},
+		{name: "landed copies are discarded, then fast-forwarded", over: landed,
+			wantOut: "REFRESH-DISCARDED: {repo} 1 tracked paths identical to origin/main\nREFRESH-DONE: {repo} fast-forwarded " + tip + " -> " + remote + "\n"},
+		{name: "a restore that fails cannot answer", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", "f.txt"): failMsg(1, "boom\n")})
+		}, wantRc: 2, wantErr: "boom", reason: "restore-failed", noMerge: true},
+		{name: "an unmerged entry is refused", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("ls-files", "--unmerged"): ok("100644 abc 1\tf.txt\n")})
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "a worktree copy differing from origin refuses the whole set", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("--literal-pathspecs", "diff", "--quiet", origin, "--", "f.txt"): code(1)})
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "an index copy differing from origin refuses", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{
+				k("diff", "--name-only", "-z", "--no-renames", "--cached", "HEAD"):             ok("f.txt\x00"),
+				k("--literal-pathspecs", "diff", "--quiet", "--cached", origin, "--", "f.txt"): code(1),
+			})
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "a filtered path refuses", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("check-attr", "filter", "-z", "--", "f.txt"): ok("f.txt\x00filter\x00strip\x00")})
+		}, wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has tracked changes — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "an untracked path origin adds refuses before discarding", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", origin): ok("g.txt\x00")})
+		}, files: map[string]string{"g.txt": "mine\n"},
+			wantRc: 1, wantOut: "REFRESH-REFUSED: {repo} has untracked g.txt origin/main adds — nothing touched\n", reason: "refresh-refused", noMerge: true},
+		{name: "an added path not present here does not block", over: func(k func(...string) string) map[string]core.Result {
+			return merge(landed(k), map[string]core.Result{k("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", origin): ok("g.txt\x00")})
+		}, wantOut: "REFRESH-DISCARDED: {repo} 1 tracked paths identical to origin/main\nREFRESH-DONE: {repo} fast-forwarded " + tip + " -> " + remote + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo, origin := behindRepo(t)
-			dir := filepath.Dir(repo)
-			other := dir + "/other"
-			guardtest.WriteFile(t, other+"/stats/Makefile", "restart:\n\ttrue\n")
-			guardtest.WriteFile(t, other+"/stats/cmd/flowd/main.go", "package main\n")
-			guardtest.GitRun(t, other, "add", "-A")
-			guardtest.GitRun(t, other, "commit", "-q", "-m", "C")
-			guardtest.GitRun(t, other, "push", "-q", origin, "main")
-			log := dir + "/make.log"
-			guardtest.WriteExec(t, dir+"/bin/make", "#!/usr/bin/env bash\nprintf 'make %s\\n' \"$*\" >>"+log+"\nexit "+tc.exit+"\n")
-			r := runGuard("refresh-main-checkout", []string{repo, "main"}, core.Env{Getenv: guardtest.PathEnv(dir + "/bin")})
-			calls, _ := os.ReadFile(log)
-			if r.Rc != tc.rc || !strings.Contains(r.Stdout, "REFRESH-DONE: ") || !strings.Contains(r.Stdout, tc.line) ||
-				!strings.Contains(string(calls), "make -C "+repo+"/stats restart") {
-				t.Fatalf("%+v\n%s", r, calls)
+			repo := t.TempDir()
+			for p, body := range tc.files {
+				guardtest.WriteFile(t, repo+"/"+p, body)
+			}
+			k := func(a ...string) string { return "git -C " + repo + " " + strings.Join(a, " ") }
+			base := map[string]core.Result{
+				k("-c", "core.askpass=true", "fetch", "--quiet", "origin"): ok(""),
+				k("symbolic-ref", "-q", "--short", "HEAD"):                 ok("main\n"),
+				k("status", "--porcelain", "--untracked-files=no"):         ok(""),
+				k("rev-parse", "--short", "HEAD"):                          ok(tip + "\n"),
+				k("rev-parse", "-q", "--verify", "--short", origin):        ok(remote + "\n"),
+				k("merge-base", "--is-ancestor", "HEAD", origin):           ok(""),
+				k("merge", "--ff-only", "-q", origin):                      ok(""),
+				k("diff", "--no-renames", "--name-only", tip, remote):      ok("README.md\n"),
+			}
+			var over map[string]core.Result
+			if tc.over != nil {
+				over = tc.over(k)
+			}
+			f := newFx(t.TempDir(), merge(base, over), nil)
+			rc, stdout, stderr := f.run(RefreshMainCheckout, repo, "main")
+			wantOut := strings.ReplaceAll(tc.wantOut, "{repo}", repo)
+			if rc != tc.wantRc || stdout != wantOut || !strings.Contains(stderr, tc.wantErr) {
+				t.Fatalf("rc=%d stdout=%q stderr=%q; want rc %d stdout %q stderr containing %q", rc, stdout, stderr, tc.wantRc, wantOut, tc.wantErr)
+			}
+			if tc.noMerge && f.called(k("merge", "--ff-only", "-q", origin)) {
+				t.Fatal("fast-forwarded")
+			}
+			f.wantReason(t, tc.reason)
+		})
+	}
+
+	t.Run("usage", func(t *testing.T) {
+		for _, args := range [][]string{{t.TempDir()}, {t.TempDir() + "/absent", "main"}} {
+			f := newFx("", nil, nil)
+			if rc, out, e := f.run(RefreshMainCheckout, args...); rc != 2 || out != "" || e != usage {
+				t.Fatalf("%v: rc=%d out=%q err=%q", args, rc, out, e)
+			}
+			f.wantReason(t, "usage")
+		}
+	})
+}
+
+// TestRefreshMainCheckoutRestartsFlowd: a refresh that moved a stats/ path
+// restarts the live flowd when this checkout's stats/Makefile and
+// stats/cmd/flowd exist; a failed restart is exit 2 with make's output.
+func TestRefreshMainCheckoutRestartsFlowd(t *testing.T) {
+	const tip, remote = "aaa1111", "bbb2222"
+	for _, tc := range []struct {
+		name     string
+		moved    string
+		files    []string
+		make     core.Result
+		wantRc   int
+		wantLine string
+		wantMake bool
+		wantErr  string
+	}{
+		{"a stats/ refresh restarts flowd", "stats/x.go\n", []string{"stats/Makefile", "stats/cmd/flowd/main.go"}, ok(""), 0, "FLOWD-RESTARTED: ", true, ""},
+		{"a failed restart is exit 2", "stats/x.go\n", []string{"stats/Makefile", "stats/cmd/flowd/main.go"}, failMsg(1, "make: boom\n"), 2, "FLOWD-RESTART-FAILED: ", true, "make: boom"},
+		{"nothing under stats/ moved", "README.md\n", []string{"stats/Makefile", "stats/cmd/flowd/main.go"}, ok(""), 0, "", false, ""},
+		{"another project's stats/ has no flowd", "stats/x.go\n", []string{"stats/Makefile"}, ok(""), 0, "", false, ""},
+		{"no stats/Makefile", "stats/x.go\n", []string{"stats/cmd/flowd/main.go"}, ok(""), 0, "", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			for _, p := range tc.files {
+				guardtest.WriteFile(t, repo+"/"+p, "x\n")
+			}
+			k := func(a ...string) string { return "git -C " + repo + " " + strings.Join(a, " ") }
+			makeKey := "make -C " + repo + "/stats restart"
+			f := newFx(t.TempDir(), map[string]core.Result{
+				k("-c", "core.askpass=true", "fetch", "--quiet", "origin"):              ok(""),
+				k("symbolic-ref", "-q", "--short", "HEAD"):                              ok("main\n"),
+				k("status", "--porcelain", "--untracked-files=no"):                      ok(""),
+				k("rev-parse", "--short", "HEAD"):                                       ok(tip + "\n"),
+				k("rev-parse", "-q", "--verify", "--short", "refs/remotes/origin/main"): ok(remote + "\n"),
+				k("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"):    ok(""),
+				k("merge", "--ff-only", "-q", "refs/remotes/origin/main"):               ok(""),
+				k("diff", "--no-renames", "--name-only", tip, remote):                   ok(tc.moved),
+				makeKey: tc.make,
+			}, nil)
+			rc, stdout, stderr := f.run(RefreshMainCheckout, repo, "main")
+			if rc != tc.wantRc || !strings.Contains(stdout, "REFRESH-DONE: ") || !strings.Contains(stdout, tc.wantLine) || !strings.Contains(stderr, tc.wantErr) {
+				t.Fatalf("rc=%d stdout=%q stderr=%q", rc, stdout, stderr)
+			}
+			if f.called(makeKey) != tc.wantMake {
+				t.Fatalf("make ran = %v, want %v", f.called(makeKey), tc.wantMake)
+			}
+			if tc.wantRc == 2 {
+				f.wantReason(t, "flowd-restart-failed")
 			}
 		})
 	}
-}
-
-// KAN-926: drift landed on origin from another worktree leaves the main
-// checkout holding identical uncommitted copies -- an unstaged edit, a
-// staged addition -- which git's own fast-forward refuses to overwrite.
-func TestRefreshMainCheckoutDiscardsLandedCopies(t *testing.T) {
-	smoke.Heavy(t)
-	t.Parallel()
-	env := core.Env{Getenv: os.Getenv}
-
-	t.Run("copies identical to origin are discarded, then fast-forwarded", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		old := rmcRev(t, repo, "HEAD")
-		guardtest.WriteFile(t, repo+"/f.txt", "b\n")
-		guardtest.WriteFile(t, repo+"/g.txt", "new\n")
-		guardtest.GitRun(t, repo, "add", "g.txt")
-		r := runGuard("refresh-main-checkout", []string{repo, "main"}, env)
-		tip := rmcRev(t, repo, "origin/main")
-		want := "REFRESH-DISCARDED: " + repo + " 2 tracked paths identical to origin/main\n" +
-			"REFRESH-DONE: " + repo + " fast-forwarded " + old + " -> " + tip + "\n"
-		if r.Rc != 0 || r.Stdout != want {
-			t.Fatalf("want %q; got %+v", want, r)
-		}
-		var g guardtest.FxGit
-		if s := g.Git(repo, "status", "--porcelain"); g.Err != nil || s != "" {
-			t.Fatalf("checkout not clean: %q %v", s, g.Err)
-		}
-	})
-
-	// One path matching origin does not carry another that does not: the
-	// whole set is refused and every copy kept.
-	t.Run("a copy differing from origin refuses the whole set", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		before := rmcRev(t, repo, "main")
-		guardtest.WriteFile(t, repo+"/f.txt", "b\n")
-		guardtest.WriteFile(t, repo+"/g.txt", "mine\n")
-		guardtest.GitRun(t, repo, "add", "g.txt")
-		r := runGuard("refresh-main-checkout", []string{repo, "main"}, env)
-		if want := "REFRESH-REFUSED: " + repo + " has tracked changes — nothing touched\n"; r.Rc != 1 || r.Stdout != want {
-			t.Fatalf("want exit 1, stdout %q; got %+v", want, r)
-		}
-		if got := rmcRev(t, repo, "main"); got != before {
-			t.Fatalf("local main moved: %s -> %s", before, got)
-		}
-		if body, _ := os.ReadFile(repo + "/f.txt"); string(body) != "b\n" {
-			t.Fatal("identical copy discarded beside a differing one")
-		}
-	})
-
-	refusedKept := func(t *testing.T, r guardtest.GuardResult, repo, reason string) {
-		t.Helper()
-		if want := "REFRESH-REFUSED: " + repo + " " + reason + " — nothing touched\n"; r.Rc != 1 || r.Stdout != want {
-			t.Fatalf("want exit 1, stdout %q; got %+v", want, r)
-		}
-	}
-
-	// The index differing is enough: a worktree copy matching origin does
-	// not carry a staged copy that does not.
-	t.Run("an index copy differing from origin refuses", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.WriteFile(t, repo+"/f.txt", "mine\n")
-		guardtest.GitRun(t, repo, "add", "f.txt")
-		guardtest.WriteFile(t, repo+"/f.txt", "b\n")
-		refusedKept(t, runGuard("refresh-main-checkout", []string{repo, "main"}, env), repo, "has tracked changes")
-		var g guardtest.FxGit
-		if s := g.Git(repo, "show", ":f.txt"); g.Err != nil || s != "mine" {
-			t.Fatalf("index copy lost: %q %v", s, g.Err)
-		}
-	})
-
-	// A lossy clean filter makes differing bytes compare identical; any
-	// filtered path refuses, so the stripped line survives.
-	t.Run("a filtered path refuses", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.WriteFile(t, repo+"/.git/info/attributes", "f.txt filter=strip\n")
-		guardtest.GitRun(t, repo, "config", "filter.strip.clean", "sed '/^OUT/d'")
-		guardtest.WriteFile(t, repo+"/f.txt", "b\nOUT precious\n")
-		refusedKept(t, runGuard("refresh-main-checkout", []string{repo, "main"}, env), repo, "has tracked changes")
-		if body, _ := os.ReadFile(repo + "/f.txt"); !strings.Contains(string(body), "OUT precious") {
-			t.Fatal("filtered content discarded")
-		}
-	})
-
-	// Discarding is only worth it when the fast-forward then succeeds: an
-	// untracked g.txt origin adds refuses before any copy is touched.
-	t.Run("an untracked path origin adds refuses before discarding", func(t *testing.T) {
-		t.Parallel()
-		repo, _ := behindRepo(t)
-		guardtest.WriteFile(t, repo+"/f.txt", "b\n")
-		guardtest.WriteFile(t, repo+"/g.txt", "mine\n")
-		refusedKept(t, runGuard("refresh-main-checkout", []string{repo, "main"}, env), repo, "has untracked g.txt origin/main adds")
-		if body, _ := os.ReadFile(repo + "/f.txt"); string(body) != "b\n" {
-			t.Fatal("copy discarded ahead of a failing fast-forward")
-		}
-	})
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -15,18 +14,14 @@ import (
 	"github.com/tweety53/agents/stats/internal/jira"
 )
 
-// jiraConfigFor points cfg.Jira at atlassian, a scripted stand-in for the
-// Atlassian REST API, so this file's tests drive POST
-// /api/v1/jira/transition through the real api.New wiring (the real
-// internal/jira client included) with no database -- all but
-// TestJiraTransitionUpstreamTransientExhausted, which fakes the client's
-// exhausted ladder rather than wait it out. jiraClientConfiguredServer builds the daemon around that
-// configuration; a nil atlassian builds an unconfigured daemon.
-func jiraTestServer(t *testing.T, atlassian http.HandlerFunc) *httptest.Server {
+// jiraTestServer builds the daemon over a scripted Atlassian stand-in (the
+// real api.New wiring and jira client, no database); a nil atlassian builds an
+// unconfigured daemon.
+func jiraTestServer(t *testing.T, atlassian http.HandlerFunc) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
 	if atlassian != nil {
-		upstream := httptest.NewServer(atlassian)
+		upstream := newInprocServer(t, atlassian)
 		t.Cleanup(upstream.Close)
 		cfg.Jira = config.JiraConfig{Site: upstream.URL, Email: "ops@example.com", APIToken: "token"}
 	}
@@ -34,12 +29,12 @@ func jiraTestServer(t *testing.T, atlassian http.HandlerFunc) *httptest.Server {
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
+	ts := newInprocServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
 }
 
-func postTransition(t *testing.T, ts *httptest.Server, body string) (int, string) {
+func postTransition(t *testing.T, ts *inprocServer, body string) (int, string) {
 	t.Helper()
 	resp, err := http.Post(ts.URL+"/api/v1/jira/transition", "application/json", strings.NewReader(body))
 	if err != nil {
@@ -169,7 +164,7 @@ func TestJiraTransitionUpstreamTransientExhausted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
-	ts := httptest.NewServer(srv.Handler())
+	ts := newInprocServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 
 	status, body := postTransition(t, ts, `{"key":"KAN-571","target":"In Progress"}`)

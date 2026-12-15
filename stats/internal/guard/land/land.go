@@ -26,12 +26,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
 // ErrRejected is a push origin refused as not a fast-forward: the base moved
@@ -45,14 +46,36 @@ const LockName = "flow-landing.lock"
 // ref is not an ancestor of what was pushed.
 var moved = regexp.MustCompile(`\[rejected\]|non-fast-forward|fetch first`)
 
+// runner runs one command to completion: nil is core.DefaultExec (core.Runner).
+type runner = func(core.Call) core.Result
+
 // Git runs git in wt with env (nil: the process's own), returning its
 // trimmed combined output and an error naming the command on failure.
 func Git(env []string, wt string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", wt}, args...)...)
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	s := strings.TrimSpace(string(out))
-	if err != nil {
+	return git(nil, env, wt, args...)
+}
+
+// git is core.GitCall of `git -C wt <args>` under env (nil: the process's
+// own), git resolved over that environment's PATH, run through run.
+func git(run runner, env []string, wt string, args ...string) (string, error) {
+	e := core.Env{Getenv: os.Getenv, Exec: run}
+	if env != nil {
+		e.Environ = func() []string { return env }
+		e.Getenv = func(k string) string {
+			v := ""
+			for _, kv := range env {
+				if name, val, ok := strings.Cut(kv, "="); ok && name == k {
+					v = val
+				}
+			}
+			return v
+		}
+	}
+	c := core.GitCall(e, nil, append([]string{"-C", wt}, args...)...)
+	c.Combined = true
+	r := core.Runner(e)(c)
+	s := strings.TrimSpace(string(r.Stdout))
+	if err := core.ResultErr(r); err != nil {
 		return s, fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, s)
 	}
 	return s, nil
@@ -61,8 +84,12 @@ func Git(env []string, wt string, args ...string) (string, error) {
 // Lock blocks until it holds wt's repository's landing lock and returns its
 // release. When another landing holds it, one line on stderr (nil: none)
 // names the lock file and the holder's pid before it waits.
-func Lock(env []string, wt string, stderr io.Writer) (func(), error) {
-	dir, err := Git(env, wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+func Lock(run func(core.Call) core.Result, env []string, wt string, stderr io.Writer) (func(), error) {
+	return lock(run, env, wt, stderr)
+}
+
+func lock(run runner, env []string, wt string, stderr io.Writer) (func(), error) {
+	dir, err := git(run, env, wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +118,20 @@ func Lock(env []string, wt string, stderr io.Writer) (func(), error) {
 
 // PushToBase pushes wt's HEAD onto origin/<base> and proves it landed.
 func PushToBase(env []string, wt, base string) error {
-	if out, err := Git(env, wt, "push", "origin", "HEAD:"+base); err != nil {
+	return pushToBase(core.DefaultExec, env, wt, base)
+}
+
+func pushToBase(run runner, env []string, wt, base string) error {
+	if out, err := git(run, env, wt, "push", "origin", "HEAD:"+base); err != nil {
 		if moved.MatchString(out) {
 			return fmt.Errorf("%w: %s", ErrRejected, out)
 		}
 		return err
 	}
-	if _, err := Git(env, wt, "fetch", "origin"); err != nil {
+	if _, err := git(run, env, wt, "fetch", "origin"); err != nil {
 		return err
 	}
-	if _, err := Git(env, wt, "merge-base", "--is-ancestor", "HEAD", "origin/"+base); err != nil {
+	if _, err := git(run, env, wt, "merge-base", "--is-ancestor", "HEAD", "origin/"+base); err != nil {
 		return fmt.Errorf("HEAD is not on origin/%s after the push: %w", base, err)
 	}
 	return nil
@@ -109,8 +140,12 @@ func PushToBase(env []string, wt, base string) error {
 // LintGreen is the sha wt's green `## lint` list last stamped
 // (`git rev-parse --git-path flow-lint-green`), empty when none: both
 // landings refuse, or re-lint, a HEAD it does not name.
-func LintGreen(env []string, wt string) string {
-	p, err := Git(env, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
+func LintGreen(run func(core.Call) core.Result, env []string, wt string) string {
+	return lintGreen(run, env, wt)
+}
+
+func lintGreen(run runner, env []string, wt string) string {
+	p, err := git(run, env, wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green")
 	if err != nil {
 		return ""
 	}
@@ -148,6 +183,8 @@ type Landing struct {
 	NeedLint func() bool
 	// BeforePush runs before each push attempt.
 	BeforePush func(retry bool) error
+	// Exec runs every git command; nil is core.DefaultExec.
+	Exec runner
 }
 
 // Landed is what a successful Run pushed: HEAD, the origin/<Base> it was
@@ -160,20 +197,21 @@ type Landed struct {
 // Run lands l. A second rejection is returned wrapping ErrRejected with
 // Retried set; the other errors are the hooks' own or name the git step.
 func (l Landing) Run() (Landed, error) {
-	release, err := Lock(l.Env, l.Wt, l.Stderr)
+	run := l.Exec
+	release, err := lock(run, l.Env, l.Wt, l.Stderr)
 	if err != nil {
 		return Landed{}, fmt.Errorf("%w: %w", ErrLock, err)
 	}
 	defer release()
 	var got Landed
 	for {
-		if err := l.sync(got.Retried); err != nil {
+		if err := l.sync(run, got.Retried); err != nil {
 			return got, err
 		}
-		if got.Base, err = Git(l.Env, l.Wt, "rev-parse", "origin/"+l.Base); err != nil {
+		if got.Base, err = git(run, l.Env, l.Wt, "rev-parse", "origin/"+l.Base); err != nil {
 			return got, err
 		}
-		if got.Head, err = Git(l.Env, l.Wt, "rev-parse", "HEAD"); err != nil {
+		if got.Head, err = git(run, l.Env, l.Wt, "rev-parse", "HEAD"); err != nil {
 			return got, err
 		}
 		if l.Check != nil {
@@ -181,9 +219,9 @@ func (l Landing) Run() (Landed, error) {
 				return got, err
 			}
 		}
-		if (l.NeedLint == nil || l.NeedLint()) && LintGreen(l.Env, l.Wt) != got.Head {
+		if (l.NeedLint == nil || l.NeedLint()) && lintGreen(run, l.Env, l.Wt) != got.Head {
 			if l.Lint == nil {
-				return got, fmt.Errorf("%w: HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q)", ErrStaleLint, got.Head, LintGreen(l.Env, l.Wt))
+				return got, fmt.Errorf("%w: HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q)", ErrStaleLint, got.Head, lintGreen(run, l.Env, l.Wt))
 			}
 			if err := l.Lint(); err != nil {
 				return got, err
@@ -194,7 +232,7 @@ func (l Landing) Run() (Landed, error) {
 				return got, err
 			}
 		}
-		err = PushToBase(l.Env, l.Wt, l.Base)
+		err = pushToBase(run, l.Env, l.Wt, l.Base)
 		if err == nil || got.Retried || !errors.Is(err, ErrRejected) {
 			return got, err
 		}
@@ -205,20 +243,24 @@ func (l Landing) Run() (Landed, error) {
 	}
 }
 
-func (l Landing) sync(retry bool) error {
+func (l Landing) sync(run runner, retry bool) error {
 	if l.Sync != nil {
 		return l.Sync(retry)
 	}
-	return Rebase(l.Env, l.Wt, l.Base)
+	return rebase(run, l.Env, l.Wt, l.Base)
 }
 
 // Rebase is Landing's default Sync: `git fetch origin`, then `git rebase
 // origin/<base>`, a failing rebase left in place for **Conflict**.
-func Rebase(env []string, wt, base string) error {
-	if _, err := Git(env, wt, "fetch", "origin"); err != nil {
+func Rebase(run func(core.Call) core.Result, env []string, wt, base string) error {
+	return rebase(run, env, wt, base)
+}
+
+func rebase(run runner, env []string, wt, base string) error {
+	if _, err := git(run, env, wt, "fetch", "origin"); err != nil {
 		return err
 	}
-	if _, err := Git(env, wt, "rebase", "origin/"+base); err != nil {
+	if _, err := git(run, env, wt, "rebase", "origin/"+base); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	return nil

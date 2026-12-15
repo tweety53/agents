@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -20,16 +19,15 @@ func TestRecordOlderCommand(t *testing.T) {
 
 	var gotPath string
 	var gotBody []byte
-	srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotBody, _ = readAll(r)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":5,"change":"kan-258","text":"t"}`))
 	}))
-	defer srv.Close()
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(),
+	code := run(context.Background(), routedDeps(),
 		[]string{"record", "older", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 			"-change", "kan-258", "-text", "nil map write — store/x.go:12"},
 		env.get, strings.NewReader(""), &stdout, &stderr)
@@ -65,16 +63,15 @@ func TestRecordOlderList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := gitRepo(t)
 			env := newTestEnv(t)
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v1/older/") {
 					t.Errorf("request = %s %s, want GET /api/v1/older/<project>", r.Method, r.URL.Path)
 				}
 				_, _ = w.Write([]byte(tc.answer))
 			}))
-			defer srv.Close()
 
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(),
+			code := run(context.Background(), routedDeps(),
 				[]string{"record", "older", "-list", "-addr", srv.URL, "-timeout", "500ms", "-C", repo},
 				env.get, strings.NewReader(""), &stdout, &stderr)
 			if code != 0 {
@@ -103,15 +100,14 @@ func TestRecordOlderRefusals(t *testing.T) {
 			repo := recordRepo(t, "kan-258")
 			env := newTestEnv(t)
 			contacted := false
-			srv := httptest.NewServer(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
+			srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 				contacted = true
 				w.WriteHeader(http.StatusCreated)
 			}))
-			defer srv.Close()
 
 			var stdout, stderr bytes.Buffer
 			args := append([]string{"record", "older", "-addr", srv.URL, "-timeout", "500ms", "-C", repo}, tc.args...)
-			if code := run(context.Background(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 2 {
+			if code := run(context.Background(), routedDeps(), args, env.get, strings.NewReader(""), &stdout, &stderr); code != 2 {
 				t.Fatalf("exit code = %d, want 2; stderr:\n%s", code, stderr.String())
 			}
 			if contacted {

@@ -2,9 +2,11 @@ package records
 
 import (
 	"encoding/json"
+	"github.com/tweety53/agents/stats/internal/harvest"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -70,5 +72,32 @@ func TestTaskOpenersReadsEachTasksOpener(t *testing.T) {
 	want := map[string]string{"1": "verify-gymie", "3": "visual-verify-fix-1-rest-gymie"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("TaskOpeners = %v, want %v", got, want)
+	}
+}
+
+// TestApportionedWireKeySurvivesTheWriteReadRoundTrip guards the "apportioned" json key shared by harvest.MetricsPatch (writer) and dispatchMetrics (reader): a tag renamed on either side would otherwise silently stop the figure qualifying.
+func TestApportionedWireKeySurvivesTheWriteReadRoundTrip(t *testing.T) {
+	patch, err := json.Marshal(harvest.MetricsPatch{
+		Tokens: harvest.TokenDelta{
+			Sidechain: harvest.Bucket{Input: 3},
+		},
+		Apportioned: &harvest.ApportionedDelta{Records: 3},
+	})
+	if err != nil {
+		t.Fatalf("marshal MetricsPatch: %v", err)
+	}
+	if want := `"apportioned":{"records":3}`; !strings.Contains(string(patch), want) {
+		t.Fatalf("writer's patch = %s, want it to carry %s verbatim -- the write-side key moved", patch, want)
+	}
+
+	var bag dispatchMetrics
+	if err := json.Unmarshal(patch, &bag); err != nil {
+		t.Fatalf("unmarshal into dispatchMetrics: %v", err)
+	}
+	if bag.Tokens == nil || bag.Tokens.Sidechain.Input != 3 {
+		t.Fatalf("tokens sidechain input = %v, want 3 -- the read side lost the figures", bag.Tokens)
+	}
+	if bag.Apportioned == nil || bag.Apportioned.Records != 3 {
+		t.Fatalf("apportioned = %+v, want records 3 -- the read side lost the concurrency-attribution key", bag.Apportioned)
 	}
 }

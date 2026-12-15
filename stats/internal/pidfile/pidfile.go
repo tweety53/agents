@@ -128,6 +128,16 @@ func Path(port int) string {
 // The order of its steps matters: read, then parse, then liveness, then
 // identity, each step cheaper than the one it guards.
 func Check(path string, logger *slog.Logger) error {
+	return CheckWith(path, logger, nil)
+}
+
+// CheckWith is Check with an injectable process-name probe, so a caller's
+// unit test need not spawn ps. A nil probe is the production lookup; the
+// probe is only ever consulted for a pid already known to be alive.
+func CheckWith(path string, logger *slog.Logger, probe func(pid int) (string, error)) error {
+	if probe == nil {
+		probe = processName
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -155,7 +165,7 @@ func Check(path string, logger *slog.Logger) error {
 			"path", path, "pid", pid, "reason", "the recorded process is no longer alive")
 		return nil
 	}
-	name, err := processName(pid)
+	name, err := probe(pid)
 	if err != nil {
 		logger.Warn("stale pidfile, overwriting",
 			"path", path, "pid", pid, "reason", "the live process's name could not be read", "error", err)

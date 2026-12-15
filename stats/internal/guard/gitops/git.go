@@ -67,8 +67,8 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 		core.Reason(env, "not-a-directory")
 		return Preflight{}, 2
 	}
-	git := core.EnvGit(env)
-	if git("-C", worktree, "rev-parse", "--git-dir").Run() != nil {
+	git := core.Git(env, 0)
+	if git("-C", worktree, "rev-parse", "--git-dir").Code != 0 {
 		fmt.Fprintf(stderr, "check-finish-preflight: %s is not a git worktree — cannot determine anything\n", worktree)
 		core.Reason(env, "not-a-worktree")
 		return Preflight{}, 2
@@ -82,13 +82,13 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	// Every ref this guard did not choose itself arrives from a change record
 	// and is passed after --end-of-options, so a value beginning with `-` is
 	// read as a ref and rejected rather than parsed as a git option.
-	headSHA, ok := core.Capture(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"))
+	headSHA, ok := core.Trimmed(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"))
 	if !ok {
 		fmt.Fprintf(stderr, "check-finish-preflight: cannot resolve HEAD in %s\n", worktree)
 		core.Reason(env, "head-unresolved")
 		return Preflight{}, 2
 	}
-	recordedSHA, ok := core.Capture(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", recorded+"^{commit}"))
+	recordedSHA, ok := core.Trimmed(git("-C", worktree, "rev-parse", "--verify", "--end-of-options", recorded+"^{commit}"))
 	if !ok {
 		return refuse("recorded merge base '%s' does not resolve in %s", recorded, worktree)
 	}
@@ -107,8 +107,8 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	// tested and named. A base ref that does not resolve would make the
 	// ancestor test below fail for an environmental reason and read as "not
 	// merged" — a RUN1 verdict reached by accident — so it is named instead.
-	ref := ResolveRemoteBase(git, worktree, baseRef)
-	if git("-C", worktree, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Run() != nil {
+	ref := resolveRemoteBase(git, worktree, baseRef)
+	if git("-C", worktree, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}").Code != 0 {
 		return refuse("base ref '%s' does not resolve in %s — cannot test whether HEAD reached it", ref, worktree)
 	}
 
@@ -116,7 +116,7 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	//     else is git failing to answer, which must not be read as a RUN1
 	//     verdict. git's stderr is discarded so no chatter can prefix the
 	//     verdict line for a caller that merges the two streams.
-	if rc := core.ExitCode(git("-C", worktree, "merge-base", "--is-ancestor", "--end-of-options", headSHA, ref).Run()); rc == 1 {
+	if rc := git("-C", worktree, "merge-base", "--is-ancestor", "--end-of-options", headSHA, ref).Code; rc == 1 {
 		return Preflight{Kind: "RUN1", Line: fmt.Sprintf("RUN1: HEAD is not an ancestor of %s — not merged", ref)}, 0
 	} else if rc != 0 {
 		fmt.Fprintf(stderr, "check-finish-preflight: merge-base failed in %s (exit %d) — cannot determine anything\n", worktree, rc)
@@ -131,7 +131,7 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 	//     I/O error, a worktree that became unreadable mid-run) is the same
 	//     class of failure as an unreadable worktree — exit 2, named — never a
 	//     silent 0 that falls through to RUN2, the destructive verdict.
-	status, ok := core.Capture(git("-C", worktree, "status", "--porcelain", "--untracked-files=normal"))
+	status, ok := core.Trimmed(git("-C", worktree, "status", "--porcelain", "--untracked-files=normal"))
 	if !ok {
 		fmt.Fprintf(stderr, "check-finish-preflight: cannot read the worktree status in %s — cannot determine anything\n", worktree)
 		core.Reason(env, "cannot-read-the-worktree-status")
@@ -165,9 +165,13 @@ func FinishPreflight(env core.Env, worktree, baseRef, recorded string, stderr io
 // as a ref rather than parsed as a git option, matching every other ref
 // resolution in this repository's guards. The fixed `refs/remotes/origin/`
 // prefix means no input can make the flag observable; a source test pins it.
-func ResolveRemoteBase(git func(...string) *exec.Cmd, worktree, baseRef string) string {
+func ResolveRemoteBase(env core.Env, worktree, baseRef string) string {
+	return resolveRemoteBase(core.Git(env, 0), worktree, baseRef)
+}
+
+func resolveRemoteBase(git func(...string) core.Result, worktree, baseRef string) string {
 	if git("-C", worktree, "rev-parse", "--verify", "--end-of-options",
-		"refs/remotes/origin/"+baseRef+"^{commit}").Run() == nil {
+		"refs/remotes/origin/"+baseRef+"^{commit}").Code == 0 {
 		return "origin/" + baseRef
 	}
 	return baseRef
@@ -239,10 +243,10 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "not-a-directory")
 		return 2
 	}
-	git := core.EnvGit(env)
+	git := core.Git(env, 0)
 	run := func(a ...string) (string, bool) {
-		out, err := git(append([]string{"-C", wt}, a...)...).CombinedOutput()
-		return strings.TrimSpace(string(out)), err == nil
+		r := git(append([]string{"-C", wt}, a...)...)
+		return strings.TrimSpace(string(r.Stdout) + string(r.Stderr)), r.Code == 0
 	}
 	var missing []string
 	for _, entry := range []string{".flow/sdd/", ".flow/changes/"} {

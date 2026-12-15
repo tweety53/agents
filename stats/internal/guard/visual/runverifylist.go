@@ -178,7 +178,6 @@ func rvlNamedSiblings(env core.Env, canon string) (worktrees []string, bases map
 	if !strings.HasSuffix(parent, "-worktrees") {
 		return nil, bases
 	}
-	git := core.EnvGit(env)
 	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(parent), "*-worktrees", filepath.Base(canon)))
 	for _, m := range matches {
 		if filepath.Dir(m) == parent || !core.IsDir(m) {
@@ -189,7 +188,7 @@ func rvlNamedSiblings(env core.Env, canon string) (worktrees []string, bases map
 		mb := ""
 		var base bytes.Buffer
 		if core.Registry["resolve-base-branch"]([]string{m}, core.QuietReasons(env), &base, io.Discard) == 0 {
-			if out, ok := core.Capture(git("-C", m, "merge-base", "HEAD", gitops.ResolveRemoteBase(git, m, strings.TrimSpace(base.String())))); ok {
+			if out, ok := core.GitOut(env, "-C", m, "merge-base", "HEAD", gitops.ResolveRemoteBase(env, m, strings.TrimSpace(base.String()))); ok {
 				mb = strings.TrimSpace(out)
 			}
 		}
@@ -209,13 +208,11 @@ func rvlRecordedBases(env core.Env, change, canon string) (worktrees []string, b
 	if !ok || change == "" {
 		return nil, bases
 	}
-	get := exec.Command(flow, "state", "get", "-C", canon, change)
-	get.Dir, get.Env = env.Dir, core.ChildEnv(env)
-	out, err := get.Output()
-	if err != nil {
+	r := vvRun(env, core.Call{Name: flow, Args: []string{"state", "get", "-C", canon, change}, Dir: env.Dir, Env: core.ChildEnv(env)})
+	if r.Code != 0 {
 		return nil, bases
 	}
-	st := core.ParseState(string(out))
+	st := core.ParseState(string(r.Stdout))
 	for i, k := range st.Keys {
 		// A worktree recorded with no base (`-`) is kept with none: its diff
 		// cannot be answered, which is never read as "no UI change".
@@ -249,7 +246,6 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 	if cells["verify"] == "" {
 		return "", "", "", "", false, "", ""
 	}
-	git := core.EnvGit(env)
 	// checkout is the change's worktree of the `regression checkout` on wt's
 	// branch: the main checkout holds a build that is not the change's.
 	checkout := func() (dir, refuse string) {
@@ -260,12 +256,12 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 		if dir = c; !filepath.IsAbs(c) {
 			dir = filepath.Join(wt, c)
 		}
-		list, err := git("-C", dir, "worktree", "list", "--porcelain").Output()
-		if err != nil {
+		r := vvRun(env, core.GitCall(env, nil, "-C", dir, "worktree", "list", "--porcelain"))
+		if err := core.ResultErr(r); err != nil {
 			return "", fmt.Sprintf("`regression checkout` %s: cannot list its worktrees (%v); fix it, then re-run", dir, err)
 		}
-		branch, _ := core.Capture(git("-C", wt, "branch", "--show-current"))
-		if w := worktreeOn(string(list), branch); branch != "" && w != "" {
+		branch, _ := core.GitOut(env, "-C", wt, "branch", "--show-current")
+		if w := worktreeOn(string(r.Stdout), branch); branch != "" && w != "" {
 			return w, ""
 		}
 		return "", fmt.Sprintf("`regression checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run", dir)
@@ -319,7 +315,6 @@ func rvlDefersVisual(env core.Env, wt, change, canon string) bool {
 	if canon == "" || rvlReal(wt) == rvlReal(canon) {
 		return false
 	}
-	git := core.EnvGit(env)
 	path, ok := rvlRecordFile(env, canon)
 	if !ok {
 		return false
@@ -329,7 +324,7 @@ func rvlDefersVisual(env core.Env, wt, change, canon string) bool {
 		return false
 	}
 	// The row tested files on disk: a dirty tree is no HEAD.
-	head, ok := core.Capture(git("-C", wt, "rev-parse", "HEAD"))
+	head, ok := core.GitOut(env, "-C", wt, "rev-parse", "HEAD")
 	if !ok || !rvlClean(env, wt) {
 		return false
 	}
@@ -347,13 +342,13 @@ func rvlDefersVisual(env core.Env, wt, change, canon string) bool {
 	if i < 0 || !rvlClean(env, rest[:i]) {
 		return false
 	}
-	rowHead, ok := core.Capture(git("-C", rest[:i], "rev-parse", "HEAD"))
+	rowHead, ok := core.GitOut(env, "-C", rest[:i], "rev-parse", "HEAD")
 	return ok && strings.TrimSpace(rowHead) == rest[i+1:]
 }
 
 // rvlClean reports whether w's tree holds no change, untracked files included.
 func rvlClean(env core.Env, w string) bool {
-	st, ok := core.Capture(core.EnvGit(env)("-C", w, "status", "--porcelain", "--untracked-files=all"))
+	st, ok := core.GitOut(env, "-C", w, "status", "--porcelain", "--untracked-files=all")
 	return ok && st == ""
 }
 
@@ -366,7 +361,7 @@ func rvlReal(p string) string {
 
 // rvlRecordFile is canon's `flow-visual-row` git file.
 func rvlRecordFile(env core.Env, canon string) (string, bool) {
-	p, ok := core.Capture(core.EnvGit(env)("-C", canon, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-row"))
+	p, ok := core.GitOut(env, "-C", canon, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-row")
 	return strings.TrimSpace(p), ok
 }
 
@@ -378,16 +373,15 @@ func rvlRecordFile(env core.Env, canon string) (string, bool) {
 // in with its HEAD. Written after a pass (rvlWriteVisualHeads), it names what the
 // row ran at, never a commit that landed while it ran.
 func rvlVisualHeads(env core.Env, canon, root, base, rowDir string) (path string, content []byte, err error) {
-	git := core.EnvGit(env)
 	path, ok := rvlRecordFile(env, canon)
 	if !ok {
 		return "", nil, fmt.Errorf("cannot locate the git path of %s", canon)
 	}
-	head, ok := core.Capture(git("-C", root, "rev-parse", "HEAD"))
+	head, ok := core.GitOut(env, "-C", root, "rev-parse", "HEAD")
 	if !ok {
 		return "", nil, fmt.Errorf("cannot read the HEAD of %s", root)
 	}
-	rowHead, ok := core.Capture(git("-C", rowDir, "rev-parse", "HEAD"))
+	rowHead, ok := core.GitOut(env, "-C", rowDir, "rev-parse", "HEAD")
 	if !ok {
 		return "", nil, fmt.Errorf("cannot read the HEAD of %s", rowDir)
 	}
@@ -561,12 +555,11 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 	}
 	wt, list := args[0], args[1]
 	childEnv := core.ChildEnv(env)
-	branch, _ := core.Capture(core.EnvGit(env)("-C", abs(wt), "symbolic-ref", "--quiet", "--short", "HEAD"))
+	branch, _ := core.GitOut(env, "-C", abs(wt), "symbolic-ref", "--quiet", "--short", "HEAD")
 	if _, change := gitops.ChangeName(strings.TrimSpace(branch)); change || strings.TrimSpace(branch) == "" {
-		prep := core.RunSibling(env, "prepare-workspace", abs(wt))
-		prep.Env, prep.Stderr = childEnv, stderr
-		prepOut, prepErr := prep.Output()
-		if prepErr != nil {
+		prep := vvSibling(env, childEnv, stderr, "prepare-workspace", abs(wt))
+		prepOut := prep.Stdout
+		if prep.Code != 0 {
 			fmt.Fprintf(stderr, "run-verify-list: flow-guard prepare-workspace failed on %s — no command ran:\n%s", wt, prepOut)
 			core.Reason(env, "prepare-workspace-failed")
 			return 2
@@ -585,11 +578,9 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 	// A visual list runs the `verify` row alone: no list to read.
 	var body []byte
 	if list != "visual" {
-		get := core.RunSibling(env, "project-get", wt, list)
-		get.Env, get.Stderr = childEnv, stderr
-		var err error
-		body, err = get.Output()
-		switch core.ExitCode(err) {
+		get := vvSibling(env, childEnv, stderr, "project-get", wt, list)
+		body = get.Stdout
+		switch get.Code {
 		case 0:
 		case 1:
 			core.Reason(env, "no-list")
@@ -609,7 +600,7 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 	}
 
 	gitOut := func(args ...string) (string, bool) {
-		return core.Capture(core.EnvGit(env)(append([]string{"-C", wt}, args...)...))
+		return core.GitOut(env, append([]string{"-C", wt}, args...)...)
 	}
 	clean := func() bool {
 		st, ok := gitOut("status", "--porcelain", "--untracked-files=all")
@@ -903,6 +894,15 @@ func rvlFailingTests(out []byte) []string {
 	return names
 }
 
+// rgtCmd is the list command rgtExec runs; the alias lets tests name the
+// type without importing os/exec.
+type rgtCmd = exec.Cmd
+
+// rgtExec runs one list command to its exit code: the process boundary
+// rgtRun's units replace, since a list command is a process group the guard
+// stops on a signal, not a run-to-completion env.Exec call.
+var rgtExec = func(cmd *rgtCmd) int { return core.ExitCode(cmd.Run()) }
+
 // rgtRun runs each argv in dir, at most jobs at a time, starting them in list
 // order, stdin /dev/null, each in its own process group; results are indexed
 // by list position. stdout and stderr share one capture file, so a background
@@ -946,7 +946,7 @@ func rgtRun(ctx context.Context, argvs [][]string, jobs int, tmpDir, dir string,
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 			cmd.WaitDelay = 10 * time.Second
-			r.rc = core.ExitCode(cmd.Run())
+			r.rc = rgtExec(cmd)
 		}()
 	}
 	wg.Wait()
@@ -978,7 +978,7 @@ func rvlStdoutOnly(specs, outDir string) string {
 // worktree's current HEAD on a clean tree.
 func rvlGreen(env core.Env, wt, list string) bool {
 	git := func(args ...string) (string, bool) {
-		return core.Capture(core.EnvGit(env)(append([]string{"-C", wt}, args...)...))
+		return core.GitOut(env, append([]string{"-C", wt}, args...)...)
 	}
 	h, ok := git("rev-parse", "-q", "--verify", "HEAD")
 	if !ok || h == "" {
@@ -1009,14 +1009,13 @@ func rvlOwnBase(env core.Env, wt string, bases map[string]string, stdout io.Writ
 	if mb := bases[wt]; mb != "" {
 		return mb, nil
 	}
-	git := core.EnvGit(env)
 	var base bytes.Buffer
 	if core.Registry["resolve-base-branch"]([]string{wt}, core.QuietReasons(env), &base, io.Discard) != 0 {
 		return "", fmt.Errorf("no base branch")
 	}
-	ref := gitops.ResolveRemoteBase(git, wt, strings.TrimSpace(base.String()))
+	ref := gitops.ResolveRemoteBase(env, wt, strings.TrimSpace(base.String()))
 	fmt.Fprintf(stdout, "- kickoff base: not recorded for %s — selecting from merge-base HEAD %s\n", wt, ref)
-	m, ok := core.Capture(git("-C", wt, "merge-base", "HEAD", ref))
+	m, ok := core.GitOut(env, "-C", wt, "merge-base", "HEAD", ref)
 	if !ok {
 		return "", fmt.Errorf("no merge base")
 	}
@@ -1031,14 +1030,13 @@ func rvlUIDiff(env core.Env, canon, w, base string) int {
 	if base == "" {
 		return 2
 	}
-	git := core.EnvGit(env)
-	names, ok := core.Capture(git("-c", "core.quotePath=false", "-C", w, "diff", "-z", "--no-renames", "--name-only", base+"..HEAD"))
+	names, ok := core.GitOut(env, "-c", "core.quotePath=false", "-C", w, "diff", "-z", "--no-renames", "--name-only", base+"..HEAD")
 	if !ok {
 		return 2
 	}
 	prefix := ""
 	if w != canon {
-		common, ok := core.Capture(git("-C", w, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+		common, ok := core.GitOut(env, "-C", w, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if !ok {
 			return 2
 		}

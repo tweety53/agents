@@ -3,21 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/tweety53/agents/stats/internal/fallback"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
 // requestDaemon is a fake flowd for the request verb: it records every call
@@ -95,90 +92,137 @@ func (d *requestDaemon) count(prefix string) int {
 }
 
 // requestFixture is a peer checkout on branch <name> carrying
-// .superpowers/sdd/<name>/, with a bare origin whose origin/HEAD is main and
-// a .flow/project.md declaring a `## lint` list and `ui paths` `web/**`.
+// .superpowers/sdd/<name>/ and a .flow/project.md declaring a `## lint` list
+// and `ui paths` `web/**`, its git fakeGit: origin/HEAD is main, and a linear
+// history of commits (commit) answers the gate's ancestry, diff and
+// ls-tree questions in every worktree of the fixture.
 type requestFixture struct {
 	peer, name string
-	git        func(args ...string) string
+	repo       *fakeRepo
+	wts        []string // the worktrees answering, peer first
+	history    []fixtureCommitRow
+	ignored    bool // .superpowers/ is gitignored
 }
 
-func newRequestFixture(t *testing.T) requestFixture {
+type fixtureCommitRow struct {
+	sha, path string
+	pushed    bool
+}
+
+func newRequestFixture(t *testing.T) *requestFixture {
 	t.Helper()
-	root := t.TempDir()
-	peer, origin := filepath.Join(root, "peer"), filepath.Join(root, "origin.git")
-	run := func(dir string, args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
 	const name = "interactive-20261030-1000"
-	run(root, "init", "-q", "--bare", "-b", "main", origin)
-	run(root, "init", "-q", "-b", "main", peer)
-	fx := requestFixture{peer: peer, name: name, git: func(args ...string) string { return run(peer, args...) }}
+	peer := filepath.Join(t.TempDir(), "peer")
+	fx := &requestFixture{peer: peer, name: name, repo: newFakeRepo(t, peer, name), wts: []string{peer}, ignored: true,
+		history: []fixtureCommitRow{{sha: strings.Repeat("0", 39) + "1", pushed: true}}}
 	fx.writeProject(t, fixtureProject)
-	if err := os.WriteFile(filepath.Join(peer, ".gitignore"), []byte(".superpowers/\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fx.git("add", ".flow", ".gitignore")
-	fx.git("commit", "-q", "-m", "base")
-	fx.git("remote", "add", "origin", origin)
-	fx.git("push", "-q", "origin", "main")
-	fx.git("remote", "set-head", "origin", "main")
-	fx.git("checkout", "-q", "-b", name)
+	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".superpowers/\n")
 	if err := os.MkdirAll(filepath.Join(peer, ".superpowers/sdd", name), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	fx.sync()
 	return fx
 }
 
 // fixtureProject is the fixture's .flow/project.md body.
 const fixtureProject = "## lint\n\n```bash\ntrue\n```\n\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/**` |\n"
 
+// head is the session branch's newest commit.
+func (fx *requestFixture) head() string { return fx.history[len(fx.history)-1].sha }
+
 // stamp writes sha as the peer's flow-lint-green, as a green lint list does.
-func (fx requestFixture) stamp(t *testing.T, sha string) {
+func (fx *requestFixture) stamp(t *testing.T, sha string) {
 	t.Helper()
-	if err := os.WriteFile(fx.git("rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green"), []byte(sha+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, filepath.Join(fx.peer, ".git", "flow-lint-green"), sha+"\n")
 }
 
-func (fx requestFixture) writeProject(t *testing.T, body string) {
+func (fx *requestFixture) writeProject(t *testing.T, body string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(fx.peer, ".flow"), 0o755); err != nil {
+	writeTestFile(t, filepath.Join(fx.peer, ".flow/project.md"), "# p\n\n"+body)
+}
+
+// unignore drops .superpowers/ from the ignore list.
+func (fx *requestFixture) unignore(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(fx.peer, ".gitignore")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fx.peer, ".flow/project.md"), []byte("# p\n\n"+body), 0o644); err != nil {
+	fx.ignored = false
+	fx.sync()
+}
+
+// addWorktree links a worktree at dir on branch carrying
+// .superpowers/sdd/<name>/ and the peer's .flow/project.md, answering as
+// the peer does.
+func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
+	t.Helper()
+	fx.repo.addWorktree(t, dir, branch)
+	project, err := os.ReadFile(filepath.Join(fx.peer, ".flow/project.md"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	writeTestFile(t, filepath.Join(dir, ".flow/project.md"), string(project))
+	if err := os.MkdirAll(filepath.Join(dir, ".superpowers/sdd", fx.name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fx.wts = append(fx.wts, dir)
+	fx.sync()
+	return dir
 }
 
 // commit commits path on the session branch and, when push, lands it on
 // origin/main; it returns the full sha.
-func (fx requestFixture) commit(t *testing.T, path string, push bool) string {
+func (fx *requestFixture) commit(t *testing.T, path string, push bool) string {
 	t.Helper()
-	full := filepath.Join(fx.peer, path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatal(err)
+	sum := sha1.Sum([]byte(fmt.Sprintf("%s %d", path, len(fx.history))))
+	fx.history = append(fx.history, fixtureCommitRow{hex.EncodeToString(sum[:]), path, push})
+	fx.sync()
+	return fx.head()
+}
+
+// sync cans every worktree's answers for the current history.
+func (fx *requestFixture) sync() {
+	for _, wt := range fx.wts {
+		r := fx.repo
+		r.on(wt, "/origin.git\n", "remote", "get-url", "origin")
+		r.on(wt, "", "-c", "core.askpass=true", "fetch", "--quiet", "origin")
+		r.on(wt, "origin/main\n", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+		if fx.ignored {
+			r.on(wt, "", "check-ignore", "-q", "--no-index", ".superpowers/")
+		} else {
+			r.fail(wt, 1, "", "check-ignore", "-q", "--no-index", ".superpowers/")
+		}
+		var tracked []string
+		for i, c := range fx.history {
+			if strings.HasPrefix(c.path, ".flow/sdd/") || strings.HasPrefix(c.path, ".flow/changes/") || strings.HasPrefix(c.path, ".superpowers/") {
+				tracked = append(tracked, c.path)
+			}
+			r.on(wt, strings.Join(append(tracked, ""), "\n"), "ls-tree", "-r", "--name-only", c.sha, "--", ".flow/sdd", ".flow/changes", ".superpowers")
+			if c.pushed {
+				r.on(wt, "", "merge-base", "--is-ancestor", c.sha, "origin/main")
+			} else {
+				r.fail(wt, 1, "", "merge-base", "--is-ancestor", c.sha, "origin/main")
+			}
+			for j, d := range fx.history {
+				if i <= j {
+					r.on(wt, "", "merge-base", "--is-ancestor", c.sha, d.sha)
+				} else {
+					r.fail(wt, 1, "", "merge-base", "--is-ancestor", c.sha, d.sha)
+				}
+				var files []string
+				for _, e := range fx.history[min(i+1, len(fx.history)):max(i+1, j+1)] {
+					files = append(files, e.path+"\n")
+				}
+				r.on(wt, strings.Join(files, ""), "diff", "--name-only", c.sha+".."+d.sha)
+			}
+		}
 	}
-	if err := os.WriteFile(full, []byte(path+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fx.git("add", path)
-	fx.git("commit", "-q", "-m", "feat: "+path)
-	if push {
-		fx.git("push", "-q", "origin", fx.name+":main")
-		fx.git("fetch", "-q", "origin")
-	}
-	return fx.git("rev-parse", "HEAD")
 }
 
 func runRequest(addr, dir string, env testEnv, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
 	full := append([]string{"record", "request", args[0], "-addr", addr, "-timeout", "2s", "-C", dir}, args[1:]...)
-	code := run(context.Background(), full, env.get, strings.NewReader(""), &stdout, &stderr)
+	code := run(context.Background(), routedDeps(), full, env.get, strings.NewReader(""), &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
@@ -190,8 +234,7 @@ func TestRecordRequestBeginEnd(t *testing.T) {
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
 	d := &requestDaemon{runs: "[]"}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 
 	code, stdout, stderr := runRequest(srv.URL, fx.peer, env, "begin", "-change", fx.name, "-n", "1", "-title", "Fix the pill")
 	if code != 0 || !strings.Contains(stdout, "recorded: request 1") {
@@ -258,18 +301,16 @@ func TestRecordRequestBeginEnd(t *testing.T) {
 // origin/<base> and, when its range touches `ui paths`, the request's latest
 // flow.verify run ended completed with a screenshot.
 func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	ui := fx.commit(t, "web/x.ts", true)
 	unpushed := fx.commit(t, "docs/b.md", false)
 
 	d := &requestDaemon{runs: "[]"}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 
 	end := func(commit, from string) (int, string) {
 		t.Helper()
@@ -376,7 +417,7 @@ func shotMetrics(p string) string { return `,"metrics":{"screenshot":` + strconv
 
 func mustProjectKey(t *testing.T, dir string) string {
 	t.Helper()
-	key, _, err := fallback.ProjectKey(dir)
+	key, _, err := routedDeps().projectKey(dir)
 	if err != nil {
 		t.Fatalf("project key: %v", err)
 	}
@@ -387,17 +428,15 @@ func mustProjectKey(t *testing.T, dir string) string {
 // Request-end guard: every landed end, whatever its range touches, needs the
 // request's latest flow.verify run ended completed.
 func TestRecordRequestEndLandedNeedsVerify(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	ui := fx.commit(t, "web/x.ts", true)
 
 	d := &requestDaemon{runs: "[]"}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	end := func(commit, from string) (int, string) {
 		t.Helper()
 		d.reset()
@@ -445,7 +484,6 @@ func TestRecordRequestEndLandedNeedsVerify(t *testing.T) {
 // only with a -screenshot naming a file modified inside its run — an 11 s
 // run carrying none, the sleep-padded mark, is refused.
 func TestRecordRequestEndRefusesChainedUICheck(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
@@ -454,8 +492,7 @@ func TestRecordRequestEndRefusesChainedUICheck(t *testing.T) {
 	fx.stamp(t, ui)
 
 	d := &requestDaemon{}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	started := time.Date(2026, 10, 30, 10, 2, 0, 0, time.UTC)
 	ended := started.Add(11 * time.Second)
 	end := func(metrics string) (int, string) {
@@ -495,16 +532,14 @@ func TestRecordRequestEndRefusesChainedUICheck(t *testing.T) {
 // a green lint list stamped in flow-lint-green, unless the project declares
 // no lint list.
 func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 
 	d := &requestDaemon{runs: `[{"stageRunId":99,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	end := func() (int, string) {
 		t.Helper()
 		d.reset()
@@ -533,8 +568,7 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 		// project is committed and landed before the request's commit.
 		fx := newRequestFixture(t)
 		fx.writeProject(t, "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/**` |\n")
-		fx.git("commit", "-q", "-am", "chore: no lint list")
-		base := fx.git("rev-parse", "HEAD")
+		base := fx.head()
 		docs := fx.commit(t, "docs/a.md", true)
 		d.reset()
 		code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
@@ -549,13 +583,11 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 // while the session checkout does not ignore .superpowers/, or while -commit
 // tracks a path under it, before the store is written.
 func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	d := &requestDaemon{runs: `[{"stageRunId":99,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
-	end := func(fx requestFixture, commit, base string) (int, string) {
+	srv := newInProc(d.handler(t))
+	end := func(fx *requestFixture, commit, base string) (int, string) {
 		t.Helper()
 		d.reset()
 		fx.stamp(t, commit)
@@ -568,9 +600,8 @@ func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
 
 	t.Run("not ignored", func(t *testing.T) {
 		fx := newRequestFixture(t)
-		base := fx.git("rev-parse", "HEAD")
-		fx.git("rm", "-q", ".gitignore")
-		fx.git("commit", "-q", "-m", "chore: drop ignore")
+		base := fx.head()
+		fx.unignore(t)
 		commit := fx.commit(t, "docs/a.md", true)
 		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, ".superpowers/ is not gitignored") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the missing ignore", code, stderr)
@@ -578,23 +609,16 @@ func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
 	})
 	t.Run("tracked at commit", func(t *testing.T) {
 		fx := newRequestFixture(t)
-		base := fx.git("rev-parse", "HEAD")
+		base := fx.head()
 		path := ".superpowers/sdd/" + fx.name + "/edit.py"
-		if err := os.WriteFile(filepath.Join(fx.peer, path), []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		fx.git("add", "-f", path)
-		fx.git("commit", "-q", "-m", "feat: edit script")
-		fx.git("push", "-q", "origin", fx.name+":main")
-		fx.git("fetch", "-q", "origin")
-		commit := fx.git("rev-parse", "HEAD")
+		commit := fx.commit(t, path, true)
 		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, "tracks .superpowers/sdd/"+fx.name+"/edit.py") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the tracked path", code, stderr)
 		}
 	})
 	t.Run("ignored and untracked", func(t *testing.T) {
 		fx := newRequestFixture(t)
-		base := fx.git("rev-parse", "HEAD")
+		base := fx.head()
 		commit := fx.commit(t, "docs/a.md", true)
 		if code, stderr := end(fx, commit, base); code != 0 {
 			t.Errorf("exit=%d stderr=%q, want 0", code, stderr)
@@ -608,36 +632,22 @@ func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
 // even though the session worktree <name> is listed first; without one, the
 // first carrying linked worktree is checked as before.
 func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
-	fx.git("checkout", "-q", "main")
+	fx.repo.checkout(fx.peer, "main")
 	root := filepath.Dir(fx.peer)
-	session, parallel := filepath.Join(root, "a"), filepath.Join(root, "b")
-	fx.git("worktree", "add", "-q", session, fx.name)
-	fx.git("worktree", "add", "-q", "-b", fx.name+"-r3", parallel, docs)
-	for _, wt := range []string{session, parallel} {
-		if err := os.MkdirAll(filepath.Join(wt, ".superpowers/sdd", fx.name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	session := fx.addWorktree(t, filepath.Join(root, "a"), fx.name)
+	parallel := fx.addWorktree(t, filepath.Join(root, "b"), fx.name+"-r3")
 	stamp := func(wt, sha string) {
 		t.Helper()
-		out, err := exec.Command("git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "flow-lint-green").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(strings.TrimSpace(string(out)), []byte(sha+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, filepath.Join(fx.peer, ".git", "worktrees", filepath.Base(wt), "flow-lint-green"), sha+"\n")
 	}
 
 	d := &requestDaemon{runs: `[{"stageRunId":99,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"},{"stageRunId":98,"command":"/flow-interactive","stage":"flow.verify","request":4,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	end := func(n string) (int, string) {
 		t.Helper()
 		d.reset()
@@ -664,18 +674,16 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 // differs from the one flowd knows the change under, and the end reads the
 // request's verify runs and writes the end under the change's own project.
 func TestRecordRequestEndReadsTheChangesProject(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	fx.stamp(t, docs)
 
 	const owner = "session-project"
 	d := &requestDaemon{owner: owner, runs: `[{"stageRunId":1,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
 	if code != 0 {
 		t.Fatalf("exit=%d stderr=%q, want 0", code, stderr)
@@ -697,14 +705,13 @@ func TestRecordRequestEndReadsTheChangesProject(t *testing.T) {
 // change's project cannot be resolved, so the end fails loudly with exit 1
 // and nothing is written anywhere.
 func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	base := fx.git("rev-parse", "HEAD")
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	fx.stamp(t, docs)
-	fx.git("branch", "-q", "-m", fx.name, fx.name+"-rec")
+	fx.repo.checkout(fx.peer, fx.name+"-rec")
 
 	code, _, stderr := runRequest(deadPortAddr(t), fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
 	if code != 1 || !strings.Contains(stderr, "flowd unreachable") {
@@ -717,24 +724,20 @@ func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 // -C names that repository's checkout, which the gate checks in place of the
 // session's, without the .superpowers/ checks.
 func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
-	smoke.Heavy(t)
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
 	if err := os.RemoveAll(filepath.Join(fx.peer, ".superpowers")); err != nil {
 		t.Fatal(err)
 	}
-	fx.git("rm", "-q", ".gitignore")
-	fx.git("commit", "-q", "-m", "no scratch ignore")
-	fx.git("push", "-q", "origin", fx.name+":main")
-	base := fx.git("rev-parse", "HEAD")
+	fx.unignore(t)
+	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	fx.stamp(t, docs)
 
 	const owner = "session-project"
 	d := &requestDaemon{owner: owner, runs: `[{"stageRunId":1,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
-	srv := httptest.NewServer(d.handler(t))
-	defer srv.Close()
+	srv := newInProc(d.handler(t))
 	code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
 	if code != 0 {
 		t.Fatalf("exit=%d stderr=%q, want 0", code, stderr)

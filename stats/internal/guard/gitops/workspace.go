@@ -2,12 +2,10 @@ package gitops
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"io"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -116,9 +114,10 @@ func workspace(args []string, env core.Env, stdout, stderr io.Writer) int {
 		docker = p
 	}
 	run := func(out io.Writer, dockerArgs ...string) int {
-		c := exec.Command(docker, append([]string{"exec"}, dockerArgs...)...)
-		c.Stdout, c.Stderr = out, stderr
-		return wsExitCode(c.Run())
+		r := core.Runner(env)(core.Call{Name: docker, Args: append([]string{"exec"}, dockerArgs...)})
+		_, _ = out.Write(r.Stdout)
+		_, _ = stderr.Write(r.Stderr)
+		return wsExitCode(r)
 	}
 	switch cmd {
 	case "create":
@@ -150,19 +149,14 @@ func workspace(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// wsExitCode is the exit status bash would report for a command that ran
-// with err: the child's own code, 128+n when a signal killed it, or 127 when
-// docker could not be started.
-func wsExitCode(err error) int {
-	var exitErr *exec.ExitError
-	switch {
-	case err == nil:
-		return 0
-	case errors.As(err, &exitErr):
-		return core.WaitExitCode(exitErr.ProcessState)
-	default:
+// wsExitCode is the exit status bash would report for r: the child's own
+// code, 128+n when a signal killed it, or 127 when docker could not be
+// started.
+func wsExitCode(r core.Result) int {
+	if r.Err != nil {
 		return 127
 	}
+	return r.Code
 }
 
 // The contract below moved here from the header of the deleted

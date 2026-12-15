@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -19,14 +18,18 @@ import (
 func TestIngestGuardRuns(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v: %s", err, out)
+	gone := filepath.Join(t.TempDir(), "removed-worktree")
+	// commonDir is git's answer: repo is a checkout, gone is not.
+	commonDir := func(absDir string) (string, error) {
+		if absDir != repo {
+			return "", errors.New("fatal: not a git repository")
+		}
+		return ".git\n", nil
 	}
-	key, _, err := fallback.ProjectKey(repo)
+	key, _, err := fallback.ProjectKeyFrom(repo, commonDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gone := filepath.Join(t.TempDir(), "removed-worktree")
 	path := filepath.Join(t.TempDir(), "guard-runs.jsonl")
 	body := `{"guard":"check-references","worktree":"` + repo + `","exitCode":1,"outcome":"fired","durationMs":12,"recordedAt":"2026-01-01T00:00:00Z","reasons":["F2"]}
 {"guard":"","worktree":"` + repo + `","outcome":"clear","recordedAt":"2026-01-01T00:00:00Z"}
@@ -47,15 +50,15 @@ func TestIngestGuardRuns(t *testing.T) {
 		return nil
 	}
 	ctx := context.Background()
-	if err := ingestGuardRuns(ctx, path, record); err != nil || len(got) != 0 {
+	if err := ingestGuardRuns(ctx, path, commonDir, record); err != nil || len(got) != 0 {
 		t.Fatalf("first tick: %v, recorded %v, want nothing yet", err, got)
 	}
 	fail = true
-	if err := ingestGuardRuns(ctx, path, record); err == nil {
+	if err := ingestGuardRuns(ctx, path, commonDir, record); err == nil {
 		t.Fatal("failed write: no error")
 	}
 	fail = false
-	if err := ingestGuardRuns(ctx, path, record); err != nil {
+	if err := ingestGuardRuns(ctx, path, commonDir, record); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].Guard != "check-references" || got[0].ExitCode != 1 || got[0].Reasons[0] != "F2" || got[1].Guard != "close-task" {

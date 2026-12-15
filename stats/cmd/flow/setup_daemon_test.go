@@ -87,7 +87,7 @@ func TestStartDaemonReportsAFailedKickstart(t *testing.T) {
 
 func TestRunSetupStartDaemonNeedsTwoArguments(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := runSetup([]string{"start-daemon", "./bin/flowd"}, func(string) string { return "" }, &out, &errOut); code != 1 {
+	if code := runSetup(cmdDeps{}, []string{"start-daemon", "./bin/flowd"}, func(string) string { return "" }, &out, &errOut); code != 1 {
 		t.Fatalf("code = %d, want 1", code)
 	}
 	if !strings.Contains(errOut.String(), "Usage: flow setup start-daemon") {

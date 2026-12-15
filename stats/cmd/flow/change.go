@@ -10,13 +10,11 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
 )
 
 const changeUsage = `usage: flow change save [-addr url] [-timeout dur] [-C dir] <name>
@@ -54,7 +52,7 @@ func changeSavedFiles(name string) [][2]string {
 }
 
 // runChange implements `flow change save|file`.
-func runChange(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, changeUsage)
 		return 2
@@ -97,14 +95,14 @@ func runChange(ctx context.Context, args []string, getenv func(string) string, s
 		}
 		f.dir = wd
 	}
-	projectKey, _, err := fallback.ProjectKey(f.dir)
+	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
 
 	if args[0] == "file" {
-		body, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
+		body, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
 			return cl.GetChangeFile(ctx, projectKey, name, fset.Arg(1))
 		})
 		if code := changeCallExit(err, "file", stderr); code != 0 {
@@ -114,12 +112,11 @@ func runChange(ctx context.Context, args []string, getenv func(string) string, s
 		return 0
 	}
 
-	top, err := exec.Command("git", "-C", f.dir, "rev-parse", "--show-toplevel").Output()
+	wt, err := deps.gitRoot(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: change save: %s is not inside a git worktree: %v\n", f.dir, err)
 		return 1
 	}
-	wt := strings.TrimSpace(string(top))
 	// The first plan found is saved and so is the bundle (checked under
 	// .flow/sdd/ first, then legacy .superpowers/sdd/); a missing one is
 	// skipped, while one that exists but cannot be read exits 1.
@@ -143,10 +140,10 @@ func runChange(ctx context.Context, args []string, getenv func(string) string, s
 		files = append(files, file)
 		bodies = append(bodies, string(b))
 	}
-	reports, reportBodies := changeReports(ctx, f, projectKey, name, wt)
+	reports, reportBodies := changeReports(ctx, deps, f, projectKey, name, wt)
 	files, bodies = append(files, reports...), append(bodies, reportBodies...)
 	for i, file := range files {
-		_, err := callRecord(ctx, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
+		_, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
 			return struct{}{}, cl.PutChangeFile(ctx, projectKey, name, file[0], bodies[i])
 		})
 		if code := changeCallExit(err, "save", stderr); code != 0 && !strings.HasPrefix(file[0], "reports.") {
@@ -179,17 +176,17 @@ func changeCallExit(err error, verb string, stderr io.Writer) int {
 // never a gate: a record that cannot be read leaves wt alone, a worktree or
 // file that cannot be read is skipped, and a report flowd refuses is named
 // on stderr and leaves the save's exit alone.
-func changeReports(ctx context.Context, f recordIdentityFlags, projectKey, name, wt string) (files [][2]string, bodies []string) {
+func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, name, wt string) (files [][2]string, bodies []string) {
 	dirs := []string{wt}
 	var record struct {
 		Worktrees map[string]json.RawMessage `json:"worktrees"`
 	}
-	if body, err := getChange(ctx, f.addr, f.timeout, projectKey, name); err == nil && json.Unmarshal(body, &record) == nil {
+	if body, err := getChange(ctx, deps, f.addr, f.timeout, projectKey, name); err == nil && json.Unmarshal(body, &record) == nil {
 		others := slices.Sorted(maps.Keys(record.Worktrees))
 		dirs = append(dirs, slices.DeleteFunc(others, func(d string) bool { return d == wt })...)
 	}
 	for _, dir := range dirs {
-		_, main, err := fallback.ProjectKey(dir)
+		_, main, err := deps.projectKey(dir)
 		if err != nil {
 			continue
 		}

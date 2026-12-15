@@ -1,94 +1,107 @@
 package gitops
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	"github.com/tweety53/agents/stats/internal/smoke"
 )
 
-// rcwFx is a main checkout whose change branch spectre/demo is merged into
-// main and pushed to a bare origin, with the change's apply worktree checked
-// out beside it -- the state run 2 reaches its cleanup step in.
+// rcwFx is a main checkout whose change branch flow/demo is merged into
+// origin/main, with the change's apply worktree checked out beside it -- the
+// state run 2 reaches its cleanup step in. Every git call is answered by
+// FakeExec; the worktree directories are real, since the guard stats them.
 type rcwFx struct {
-	dir, repo, wt, mergeBase string
-	g                        guardtest.FxGit
+	dir, repo, wt string
+	answers       map[string]core.Result
+	vars          map[string]string
+	f             *fx
+}
+
+// g is the FakeExec key of `git -C <dir> <args>`.
+func g(dir string, args ...string) string {
+	return strings.Join(append([]string{"git", "-C", dir}, args...), " ")
 }
 
 func rcwNewFx(t *testing.T) *rcwFx {
 	t.Helper()
 	dir := t.TempDir()
 	fx := &rcwFx{dir: dir, repo: dir + "/repo", wt: dir + "/wt/demo"}
-	fx.g.CopyShape(dir+"/origin.git", guardtest.RepoShape{Branch: "main", Bare: true})
-	fx.g.CopyShape(fx.repo, guardtest.RepoShape{Branch: "main"})
-	for _, kv := range [][2]string{{"user.name", "Test"}, {"user.email", "test@example.invalid"}, {"commit.gpgsign", "false"}} {
-		fx.g.Git(fx.repo, "config", kv[0], kv[1])
+	guardtest.Mkdir(t, fx.repo)
+	guardtest.Mkdir(t, fx.wt)
+	fx.answers = map[string]core.Result{
+		g(fx.repo, "rev-parse", "--git-dir"):                                     ok(".git\n"),
+		g(fx.repo, "worktree", "list", "--porcelain"):                            ok(rcwPorcelain(fx.repo, "main", fx.wt, "flow/demo")),
+		g(fx.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/"):   ok("main\nflow/demo\n"),
+		g(fx.repo, "show-ref", "--verify", "--quiet", "refs/heads/flow/demo"):    ok(""),
+		g(fx.repo, "worktree", "remove", "--force", fx.wt):                       ok(""),
+		g(fx.repo, "branch", "-q", "--set-upstream-to=origin/main", "flow/demo"): ok(""),
+		g(fx.repo, "branch", "-d", "flow/demo"):                                  ok("Deleted branch flow/demo\n"),
+		g(fx.repo, "push", "origin", "--delete", "flow/demo"):                    ok(""),
 	}
-	fx.g.Write(fx.repo+"/.gitignore", "*.log\nbuild/\n.env\n__pycache__/\n*.pyc\n*.tsbuildinfo")
-	fx.g.Write(fx.repo+"/base.txt", "base")
-	fx.g.Git(fx.repo, "add", "-A")
-	fx.g.Git(fx.repo, "commit", "-qm", "base")
-	fx.mergeBase = fx.g.Git(fx.repo, "rev-parse", "HEAD")
-	fx.g.Git(fx.repo, "remote", "add", "origin", dir+"/origin.git")
-	fx.g.Git(fx.repo, "push", "-q", "-u", "origin", "main")
-	fx.g.Git(fx.repo, "remote", "set-head", "origin", "main")
-	fx.g.Git(fx.repo, "checkout", "-q", "-b", "spectre/demo")
-	fx.g.Write(fx.repo+"/work.txt", "work")
-	fx.g.Git(fx.repo, "add", "work.txt")
-	fx.g.Git(fx.repo, "commit", "-qm", "work")
-	fx.g.Git(fx.repo, "push", "-q", "origin", "spectre/demo")
-	fx.g.Git(fx.repo, "checkout", "-q", "main")
-	fx.g.Git(fx.repo, "merge", "-q", "--ff-only", "spectre/demo")
-	fx.g.Git(fx.repo, "push", "-q", "origin", "main")
-	fx.g.Git(fx.repo, "worktree", "add", "-q", fx.wt, "spectre/demo")
+	for k, v := range rcwCleanWorktree(fx.wt) {
+		fx.answers[k] = v
+	}
 	return fx
 }
 
-// copy adds a detached mutation copy of the apply worktree, as
-// implement.md makes one.
-func (fx *rcwFx) copy() string {
-	c := fx.wt + "-mutation-2"
-	fx.g.Git(fx.repo, "worktree", "add", "-q", "--detach", c, "HEAD")
-	return c
+// rcwCleanWorktree answers checks 1-3 for a clean worktree on flow/demo
+// whose HEAD is merged into origin/main.
+func rcwCleanWorktree(wt string) map[string]core.Result {
+	return map[string]core.Result{
+		g(wt, "status", "--porcelain", "--untracked-files=no"):                  ok(""),
+		g(wt, "ls-files", "--others", "--exclude-standard"):                     ok(""),
+		g(wt, "rev-parse", "--git-dir"):                                         ok(".git\n"),
+		g(wt, "remote", "get-url", "origin"):                                    ok("git@example.com:x.git\n"),
+		g(wt, "-c", "core.askpass=true", "fetch", "--quiet", "origin"):          ok(""),
+		g(wt, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
+		g(wt, "branch", "--show-current"):                                       ok("flow/demo\n"),
+		g(wt, "merge-base", "--is-ancestor", "HEAD", "origin/main"):             ok(""),
+	}
+}
+
+// rcwPorcelain is `git worktree list --porcelain` for path/branch pairs; a
+// branch of "" is a detached worktree.
+func rcwPorcelain(pairs ...string) string {
+	var b strings.Builder
+	for i := 0; i < len(pairs); i += 2 {
+		b.WriteString("worktree " + pairs[i] + "\nHEAD 0123\n")
+		if pairs[i+1] == "" {
+			b.WriteString("detached\n\n")
+		} else {
+			b.WriteString("branch refs/heads/" + pairs[i+1] + "\n\n")
+		}
+	}
+	return b.String()
+}
+
+// set lays over onto the fixture's answers.
+func (fx *rcwFx) set(over map[string]core.Result) {
+	for k, v := range over {
+		fx.answers[k] = v
+	}
 }
 
 // run runs remove-change-worktrees in-process.
-func (fx *rcwFx) run(t *testing.T, tweak func(*core.Env), args ...string) (int, string, string) {
+func (fx *rcwFx) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	if fx.g.Err != nil {
-		t.Fatal(fx.g.Err)
-	}
-	env := core.Env{Dir: fx.dir, Getenv: os.Getenv}
-	if tweak != nil {
-		tweak(&env)
-	}
-	var out, errb bytes.Buffer
-	code := RemoveChangeWorktrees(append([]string{fx.repo, "demo"}, args...), env, &out, &errb)
-	return code, out.String(), errb.String()
-}
-
-func (fx *rcwFx) hasRef(ref string) bool {
-	return exec.Command(guardtest.FixtureGit, "-C", fx.repo, "show-ref", "--verify", "--quiet", ref).Run() == nil
+	fx.f = newFx(fx.dir, fx.answers, fx.vars)
+	return fx.f.run(RemoveChangeWorktrees, append([]string{fx.repo, "demo"}, args...)...)
 }
 
 // assertUntouched is "any failed check leaves every worktree alone".
-func (fx *rcwFx) assertUntouched(t *testing.T, paths ...string) {
+func (fx *rcwFx) assertUntouched(t *testing.T) {
 	t.Helper()
-	for _, p := range append([]string{fx.wt}, paths...) {
-		if !guardtest.Exists(p) {
-			t.Errorf("%s was removed", p)
+	for _, prefix := range []string{
+		"git -C " + fx.repo + " worktree remove",
+		"git -C " + fx.repo + " branch -",
+		"git -C " + fx.repo + " push",
+	} {
+		if fx.f.calledPrefix(prefix) {
+			t.Errorf("%q ran", prefix)
 		}
-	}
-	if !fx.hasRef("refs/heads/spectre/demo") {
-		t.Error("the local branch was deleted")
-	}
-	if !fx.hasRef("refs/remotes/origin/spectre/demo") {
-		t.Error("the remote branch was deleted")
 	}
 }
 
@@ -102,209 +115,324 @@ func rcwLines(out, prefix string) []string {
 	return got
 }
 
-func TestRemoveChangeWorktrees(t *testing.T) {
-	smoke.Heavy(t)
+// TestRemoveChangeWorktreesCleanRemoval: the worktree, then the branch, then
+// the remote branch; -d judges the branch against origin/<base>, its
+// upstream pointed there first, so a forge merge the main checkout has not
+// pulled still counts.
+func TestRemoveChangeWorktreesCleanRemoval(t *testing.T) {
 	t.Parallel()
-
-	t.Run("clean removal", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		fx.g.Write(fx.wt+"/run.log", "log")
-		guardtest.Mkdir(t, fx.wt+"/build")
-		fx.g.Write(fx.wt+"/build/out.o", "obj")
-		guardtest.Mkdir(t, fx.wt+"/__pycache__")
-		fx.g.Write(fx.wt+"/__pycache__/mod.pyc", "pyc")
-		fx.g.Write(fx.wt+"/loose.pyc", "pyc")
-		fx.g.Write(fx.wt+"/tsconfig.tsbuildinfo", "tsbuildinfo")
-		fx.g.Write(fx.wt+"/build/icon.png", "png")
-		// Ignored files go with --force, never asked about.
-		fx.g.Write(fx.wt+"/.env", "SECRET=1")
-		code, out, errb := fx.run(t, nil)
-		if code != 0 {
-			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
-		}
-		if l := rcwLines(out, "REMOVED: "); len(l) != 2 || !strings.HasSuffix(l[0], "/wt/demo") || l[1] != "REMOVED: spectre/demo" {
-			t.Errorf("REMOVED lines %q, want the worktree then the branch", l)
-		}
-		if l := rcwLines(out, "REMOTE-"); len(l) != 1 || l[0] != "REMOTE-DELETED: origin/spectre/demo" {
-			t.Errorf("REMOTE lines %q, want REMOTE-DELETED", l)
-		}
-		if guardtest.Exists(fx.wt) || fx.hasRef("refs/heads/spectre/demo") || fx.hasRef("refs/remotes/origin/spectre/demo") {
-			t.Error("the worktree, the branch or the remote branch survived")
-		}
-		if exec.Command(guardtest.FixtureGit, "--git-dir", fx.dir+"/origin.git", "show-ref", "--verify", "--quiet", "refs/heads/spectre/demo").Run() == nil {
-			t.Error("origin still carries spectre/demo")
-		}
-	})
-
-	t.Run("remote ref already gone", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		fx.g.Git("", "--git-dir", fx.dir+"/origin.git", "branch", "-D", "spectre/demo")
-		code, out, errb := fx.run(t, nil)
-		if code != 0 {
-			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
-		}
-		if l := rcwLines(out, "REMOTE-"); len(l) != 1 || l[0] != "REMOTE-GONE: origin/spectre/demo" {
-			t.Errorf("REMOTE lines %q, want REMOTE-GONE", l)
-		}
-		if fx.hasRef("refs/remotes/origin/spectre/demo") {
-			t.Error("the stale tracking ref was not pruned")
-		}
-	})
-
-	// A forge merged the PR with a merge commit and deleted the remote
-	// branch; a fetch --prune removed its tracking ref, and the main
-	// checkout has not been refreshed yet — run 2 refreshes it last.
-	t.Run("PR merged, remote branch pruned, main checkout behind", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		fx.g.Git(fx.repo, "reset", "-q", "--hard", fx.mergeBase)
-		fx.g.Git(fx.repo, "checkout", "-q", "--detach")
-		fx.g.Git(fx.repo, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "spectre/demo")
-		fx.g.Git(fx.repo, "push", "-q", "-f", "origin", "HEAD:main")
-		fx.g.Git(fx.repo, "checkout", "-q", "main")
-		fx.g.Git(fx.repo, "branch", "-q", "--set-upstream-to=origin/spectre/demo", "spectre/demo")
-		fx.g.Git("", "--git-dir", fx.dir+"/origin.git", "branch", "-D", "spectre/demo")
-		fx.g.Git(fx.repo, "fetch", "-q", "--prune", "origin")
-		code, out, errb := fx.run(t, nil)
-		if code != 0 {
-			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
-		}
-		if l := rcwLines(out, "REMOVED: "); len(l) != 2 || l[1] != "REMOVED: spectre/demo" {
-			t.Errorf("REMOVED lines %q, want the worktree then the branch", l)
-		}
-		if fx.hasRef("refs/heads/spectre/demo") {
-			t.Error("the merged branch survived")
-		}
-	})
-
-	// -d refuses a branch origin/<base> does not carry; the branch survives
-	// with the upstream it had, or none, never origin/<base>.
-	for _, tc := range []struct {
-		name      string
-		upstream  bool
-		wantMerge string
-	}{
-		{"a refused -d restores the branch's upstream", true, "refs/heads/spectre/demo"},
-		{"a refused -d unsets an upstream the branch never had", false, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			fx := rcwNewFx(t)
-			fx.g.Git(fx.repo, "reset", "-q", "--hard", fx.mergeBase)
-			fx.g.Git(fx.repo, "push", "-q", "-f", "origin", "HEAD:main")
-			if tc.upstream {
-				fx.g.Git(fx.repo, "branch", "-q", "--set-upstream-to=origin/spectre/demo", "spectre/demo")
-			} else {
-				// Check 3 refuses an unmerged worktree with no upstream: only
-				// a re-run whose worktree is already gone reaches -d this way.
-				fx.g.Git(fx.repo, "worktree", "remove", fx.wt)
-			}
-			code, out, errb := fx.run(t, nil)
-			if code != 1 {
-				t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, out, errb)
-			}
-			if l := rcwLines(out, "REFUSED: spectre/demo — git branch -d"); len(l) != 1 {
-				t.Errorf("REFUSED lines %q, want the branch delete refused", l)
-			}
-			merge, _ := core.Capture(exec.Command(guardtest.FixtureGit, "-C", fx.repo, "config", "--get", "branch.spectre/demo.merge"))
-			if merge != tc.wantMerge {
-				t.Errorf("branch.spectre/demo.merge = %q, want %q", merge, tc.wantMerge)
-			}
-		})
+	fx := rcwNewFx(t)
+	rc, out, errb := fx.run(t)
+	if rc != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
+	if out != "REMOVED: "+fx.wt+"\nREMOVED: flow/demo\nREMOTE-DELETED: origin/flow/demo\n" {
+		t.Errorf("stdout %q", out)
+	}
+	if !fx.f.called(g(fx.repo, "branch", "-q", "--set-upstream-to=origin/main", "flow/demo")) {
+		t.Error("the branch's upstream was not pointed at origin/main before -d")
+	}
+	if !fx.f.called(g(fx.repo, "worktree", "prune")) {
+		t.Error("the worktree registrations were not pruned")
+	}
+}
 
-	t.Run("a failed gate removes nothing", func(t *testing.T) {
+// TestRemoveChangeWorktreesRemoteGone: a remote branch the forge already
+// deleted is REMOTE-GONE and its stale tracking ref is pruned; a failing
+// prune is said on stderr and does not fail the run.
+func TestRemoveChangeWorktreesRemoteGone(t *testing.T) {
+	t.Parallel()
+	for _, prune := range []core.Result{ok(""), code(1)} {
+		fx := rcwNewFx(t)
+		fx.set(map[string]core.Result{
+			g(fx.repo, "push", "origin", "--delete", "flow/demo"): failMsg(1, "error: unable to delete 'flow/demo': remote ref does not exist\n"),
+			g(fx.repo, "fetch", "--prune", "--quiet", "origin"):   prune,
+		})
+		rc, out, errb := fx.run(t)
+		if rc != 0 || len(rcwLines(out, "REMOTE-GONE: origin/flow/demo")) != 1 {
+			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
+		}
+		if failed := strings.Contains(errb, "fetch --prune failed"); failed != (prune.Code != 0) {
+			t.Errorf("prune exit %d: stderr %q", prune.Code, errb)
+		}
+	}
+}
+
+// TestRemoveChangeWorktreesRemoteRefused: any other push failure is
+// REMOTE-REFUSED, its message flattened; it is reported, never a failure.
+func TestRemoveChangeWorktreesRemoteRefused(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	fx.set(map[string]core.Result{g(fx.repo, "push", "origin", "--delete", "flow/demo"): failMsg(1, "fatal: denied\nby hook\n")})
+	rc, out, _ := fx.run(t)
+	if rc != 0 || len(rcwLines(out, "REMOTE-REFUSED: origin/flow/demo — fatal: denied; by hook")) != 1 {
+		t.Fatalf("exit %d, stdout %q", rc, out)
+	}
+	fx.f.wantReason(t, "")
+}
+
+// TestRemoveChangeWorktreesRefusedDelete: -d refusing a branch origin/<base>
+// does not carry leaves it with the upstream it had, or none, never
+// origin/<base>.
+func TestRemoveChangeWorktreesRefusedDelete(t *testing.T) {
+	t.Parallel()
+	refused := failMsg(1, "error: the branch 'flow/demo' is not fully merged\n")
+
+	t.Run("restores the branch's upstream", func(t *testing.T) {
 		t.Parallel()
 		fx := rcwNewFx(t)
-		fx.g.AppendLine(fx.wt+"/work.txt", "dirty")
-		code, out, _ := fx.run(t, nil)
-		if code != 1 || len(rcwLines(out, "REFUSED: ")) != 1 || !strings.Contains(out, "check 1") {
-			t.Fatalf("exit %d, stdout %q; want 1 and one check 1 REFUSED line", code, out)
+		fx.set(map[string]core.Result{
+			g(fx.repo, "branch", "-d", "flow/demo"):                  refused,
+			g(fx.repo, "config", "--get", "branch.flow/demo.remote"): ok("origin\n"),
+			g(fx.repo, "config", "--get", "branch.flow/demo.merge"):  ok("refs/heads/flow/demo\n"),
+		})
+		rc, out, _ := fx.run(t)
+		if rc != 1 || len(rcwLines(out, "REFUSED: flow/demo — git branch -d: error: the branch")) != 1 {
+			t.Fatalf("exit %d, stdout %q", rc, out)
 		}
-		if len(rcwLines(out, "REMOVED: "))+len(rcwLines(out, "REMOTE-")) != 0 {
-			t.Errorf("a refusal still removed something:\n%s", out)
+		for _, k := range []string{
+			g(fx.repo, "config", "branch.flow/demo.remote", "origin"),
+			g(fx.repo, "config", "branch.flow/demo.merge", "refs/heads/flow/demo"),
+		} {
+			if !fx.f.called(k) {
+				t.Errorf("%q did not run", k)
+			}
 		}
-		fx.assertUntouched(t)
 	})
 
-	t.Run("check 3 — a commit its upstream lacks", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		fx.g.Git(fx.wt, "branch", "-q", "--set-upstream-to=origin/spectre/demo")
-		fx.g.Write(fx.wt+"/late.txt", "late")
-		fx.g.Git(fx.wt, "add", "late.txt")
-		fx.g.Git(fx.wt, "commit", "-qm", "unpushed")
-		code, out, _ := fx.run(t, nil)
-		if code != 1 || len(rcwLines(out, "REFUSED: ")) != 1 || !strings.Contains(out, "check 3: commits not on origin/spectre/demo") {
-			t.Fatalf("exit %d, stdout %q; want 1 and one check 3 REFUSED line", code, out)
-		}
-		fx.assertUntouched(t)
-	})
-
-	t.Run("a worktree already gone", func(t *testing.T) {
+	// Check 3 refuses an unmerged worktree with no upstream: only a re-run
+	// whose worktree is already gone reaches -d this way, its base read
+	// from origin/HEAD.
+	t.Run("unsets an upstream the branch never had", func(t *testing.T) {
 		t.Parallel()
 		fx := rcwNewFx(t)
 		if err := os.RemoveAll(fx.wt); err != nil {
 			t.Fatal(err)
 		}
-		code, out, errb := fx.run(t, nil)
-		if code != 0 {
-			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+		fx.set(map[string]core.Result{
+			g(fx.repo, "branch", "-d", "flow/demo"):                                      refused,
+			g(fx.repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
+		})
+		rc, out, _ := fx.run(t)
+		if rc != 1 || len(rcwLines(out, "REFUSED: flow/demo — git branch -d")) != 1 {
+			t.Fatalf("exit %d, stdout %q", rc, out)
 		}
-		if l := rcwLines(out, "REMOVED: "); len(l) != 2 || !strings.HasSuffix(l[0], "/wt/demo — already gone") || l[1] != "REMOVED: spectre/demo" {
-			t.Errorf("REMOVED lines %q, want the gone worktree then the branch", l)
+		if !fx.f.called(g(fx.repo, "branch", "-q", "--set-upstream-to=origin/main", "flow/demo")) ||
+			!fx.f.called(g(fx.repo, "branch", "-q", "--unset-upstream", "flow/demo")) {
+			t.Error("the upstream was not pointed at origin/main, then unset")
 		}
-		if fx.hasRef("refs/heads/spectre/demo") {
-			t.Error("the branch survived its gone worktree")
-		}
-	})
-
-	t.Run("cannot answer", func(t *testing.T) {
-		t.Parallel()
-		fx := rcwNewFx(t)
-		for _, args := range [][]string{{fx.repo}, {fx.repo, "../demo"}, {fx.dir, "demo"}, {fx.repo, "demo", "--force"}} {
-			var out, errb bytes.Buffer
-			env := core.Env{Dir: fx.dir, Getenv: os.Getenv}
-			if code := RemoveChangeWorktrees(args, env, &out, &errb); code != 2 || out.String() != "" {
-				t.Errorf("%q: exit %d, stdout %q; want 2 and nothing on stdout", args, code, out.String())
-			}
-		}
-		fx.assertUntouched(t)
 	})
 }
 
+// TestRemoveChangeWorktreesRecordedBase: with every worktree gone, the base
+// recorded on the branch outranks origin/HEAD's.
+func TestRemoveChangeWorktreesRecordedBase(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	if err := os.RemoveAll(fx.wt); err != nil {
+		t.Fatal(err)
+	}
+	fx.set(map[string]core.Result{
+		g(fx.repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
+		g(fx.repo, "config", "--get", "branch.flow/demo.flowBase"):                   ok("release\n"),
+	})
+	fx.run(t)
+	if !fx.f.called(g(fx.repo, "branch", "-q", "--set-upstream-to=origin/release", "flow/demo")) {
+		t.Error("the branch's upstream was not pointed at origin/release")
+	}
+}
+
+// TestRemoveChangeWorktreesLegacyBranch: a change still on spectre/<name> has
+// that branch deleted.
+func TestRemoveChangeWorktreesLegacyBranch(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	fx.set(map[string]core.Result{
+		g(fx.repo, "worktree", "list", "--porcelain"):                               ok(rcwPorcelain(fx.repo, "main", fx.wt, "spectre/demo")),
+		g(fx.repo, "show-ref", "--verify", "--quiet", "refs/heads/flow/demo"):       code(1),
+		g(fx.repo, "show-ref", "--verify", "--quiet", "refs/heads/spectre/demo"):    ok(""),
+		g(fx.repo, "branch", "-q", "--set-upstream-to=origin/main", "spectre/demo"): ok(""),
+		g(fx.repo, "branch", "-d", "spectre/demo"):                                  ok(""),
+		g(fx.repo, "push", "origin", "--delete", "spectre/demo"):                    ok(""),
+	})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || out != "REMOVED: "+fx.wt+"\nREMOVED: spectre/demo\nREMOTE-DELETED: origin/spectre/demo\n" {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
+	}
+}
+
+// TestRemoveChangeWorktreesGates: a failed check removes nothing, and says
+// which check failed.
+func TestRemoveChangeWorktreesGates(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		over func(wt string) map[string]core.Result
+		want string
+	}{
+		{"check 1 — uncommitted tracked changes", func(wt string) map[string]core.Result {
+			return map[string]core.Result{g(wt, "status", "--porcelain", "--untracked-files=no"): ok(" M work.txt\n")}
+		}, "check 1: uncommitted tracked changes:  M work.txt"},
+		{"check 1 — git status failed", func(wt string) map[string]core.Result {
+			return map[string]core.Result{g(wt, "status", "--porcelain", "--untracked-files=no"): code(128)}
+		}, "check 1: git status failed"},
+		{"check 2 — untracked files", func(wt string) map[string]core.Result {
+			return map[string]core.Result{g(wt, "ls-files", "--others", "--exclude-standard"): ok("new.txt\n")}
+		}, "check 2: untracked files: new.txt"},
+		{"check 2 — git ls-files failed", func(wt string) map[string]core.Result {
+			return map[string]core.Result{g(wt, "ls-files", "--others", "--exclude-standard"): code(128)}
+		}, "check 2: git ls-files failed"},
+		{"check 3 — a commit its upstream lacks", func(wt string) map[string]core.Result {
+			return map[string]core.Result{
+				g(wt, "merge-base", "--is-ancestor", "HEAD", "origin/main"):               code(1),
+				g(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"): ok("origin/flow/demo\n"),
+				g(wt, "log", "--oneline", "origin/flow/demo..HEAD"):                       ok("abc1234 unpushed\n"),
+			}
+		}, "check 3: commits not on origin/flow/demo: abc1234 unpushed"},
+		{"check 3 — unmerged with no upstream", func(wt string) map[string]core.Result {
+			return map[string]core.Result{
+				g(wt, "merge-base", "--is-ancestor", "HEAD", "origin/main"):               code(1),
+				g(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"): code(128),
+			}
+		}, "check 3: not merged, and no upstream — cannot prove these commits exist anywhere else"},
+		{"check 3 — an unreadable log", func(wt string) map[string]core.Result {
+			return map[string]core.Result{
+				g(wt, "merge-base", "--is-ancestor", "HEAD", "origin/main"):               code(1),
+				g(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"): ok("origin/flow/demo\n"),
+				g(wt, "log", "--oneline", "origin/flow/demo..HEAD"):                       code(128),
+			}
+		}, "check 3: cannot read origin/flow/demo..HEAD"},
+		{"check 3 — an unresolvable base", func(wt string) map[string]core.Result {
+			return map[string]core.Result{g(wt, "branch", "--show-current"): ok("")}
+		}, "check 3: cannot resolve the base branch (resolve-base-branch exit 1) — stop and ask"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := rcwNewFx(t)
+			fx.set(tc.over(fx.wt))
+			rc, out, _ := fx.run(t)
+			if rc != 1 || out != "REFUSED: "+fx.wt+" — "+tc.want+"\n" {
+				t.Fatalf("exit %d, stdout %q; want 1 and %q", rc, out, tc.want)
+			}
+			fx.assertUntouched(t)
+			if ids := fx.f.reasons.IDs(); ids[len(ids)-1] != "removal-failed" {
+				t.Errorf("reasons %v, want removal-failed last", ids)
+			}
+		})
+	}
+}
+
+// TestRemoveChangeWorktreesAlreadyGone: a worktree already removed is
+// success, its registration pruned.
+func TestRemoveChangeWorktreesAlreadyGone(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	if err := os.RemoveAll(fx.wt); err != nil {
+		t.Fatal(err)
+	}
+	fx.set(map[string]core.Result{g(fx.repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n")})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || out != "REMOVED: "+fx.wt+" — already gone\nREMOVED: flow/demo\nREMOTE-DELETED: origin/flow/demo\n" {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
+	}
+	if fx.f.calledPrefix(g(fx.repo, "worktree", "remove")) {
+		t.Error("a gone worktree was removed")
+	}
+}
+
+// TestRemoveChangeWorktreesRemoveFails: a refused `git worktree remove` is
+// reported, and the run goes on to the branch.
+func TestRemoveChangeWorktreesRemoveFails(t *testing.T) {
+	t.Parallel()
+	fx := rcwNewFx(t)
+	fx.set(map[string]core.Result{g(fx.repo, "worktree", "remove", "--force", fx.wt): failMsg(128, "fatal: locked\n")})
+	rc, out, _ := fx.run(t)
+	if rc != 1 || len(rcwLines(out, "REFUSED: "+fx.wt+" — git worktree remove: fatal: locked")) != 1 {
+		t.Fatalf("exit %d, stdout %q", rc, out)
+	}
+}
+
+// TestRemoveChangeWorktreesCannotAnswer: exit 2 with nothing on stdout.
+func TestRemoveChangeWorktreesCannotAnswer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args func(fx *rcwFx) []string
+		over func(fx *rcwFx) map[string]core.Result
+		why  string
+	}{
+		{"one argument", func(fx *rcwFx) []string { return []string{fx.repo} }, nil, "usage"},
+		{"three arguments", func(fx *rcwFx) []string { return []string{fx.repo, "demo", "--force"} }, nil, "usage"},
+		{"not a plain change name", func(fx *rcwFx) []string { return []string{fx.repo, "../demo"} }, nil, "bad-change-name"},
+		{"not a directory", func(fx *rcwFx) []string { return []string{fx.dir + "/absent", "demo"} }, nil, "not-a-git-repository"},
+		{"not a git repository", nil, func(fx *rcwFx) map[string]core.Result {
+			return map[string]core.Result{g(fx.repo, "rev-parse", "--git-dir"): code(128)}
+		}, "not-a-git-repository"},
+		{"an unreadable worktree list", nil, func(fx *rcwFx) map[string]core.Result {
+			return map[string]core.Result{g(fx.repo, "worktree", "list", "--porcelain"): code(128)}
+		}, "cannot-list-the-worktrees"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := rcwNewFx(t)
+			if tc.over != nil {
+				fx.set(tc.over(fx))
+			}
+			fx.f = newFx(fx.dir, fx.answers, nil)
+			args := []string{fx.repo, "demo"}
+			if tc.args != nil {
+				args = tc.args(fx)
+			}
+			rc, out, _ := fx.f.run(RemoveChangeWorktrees, args...)
+			if rc != 2 || out != "" {
+				t.Fatalf("exit %d, stdout %q; want 2 and nothing on stdout", rc, out)
+			}
+			fx.f.wantReason(t, tc.why)
+			fx.assertUntouched(t)
+		})
+	}
+}
+
 // TestRemoveChangeWorktreesDeletesACopyBranch pins that a copy made by
-// `git worktree add -b flow-copy/...`, on its own flow-copy branch, is found, removed
-// and its branch deleted (kan-1090 self-review, F14).
+// `git worktree add -b flow-copy/...`, on its own flow-copy branch, is
+// removed before the worktree it was copied from and its branch deleted.
 func TestRemoveChangeWorktreesDeletesACopyBranch(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	c := fx.wt + "-mutation-2"
-	fx.g.Git(fx.wt, "worktree", "add", "-q", "-b", "flow-copy/demo-mutation-2", c)
-	code, out, errb := fx.run(t, nil)
-	if code != 0 || guardtest.Exists(c) {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	guardtest.Mkdir(t, c)
+	fx.set(map[string]core.Result{
+		g(fx.repo, "worktree", "list", "--porcelain"):                                     ok(rcwPorcelain(fx.repo, "main", fx.wt, "flow/demo", c, "flow-copy/demo-mutation-2")),
+		g(fx.repo, "worktree", "remove", "--force", c):                                    ok(""),
+		g(fx.repo, "rev-parse", "--verify", "-q", "refs/heads/flow-copy/demo-mutation-2"): ok("0123\n"),
+		g(fx.repo, "branch", "-D", "flow-copy/demo-mutation-2"):                           ok(""),
+	})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || len(rcwLines(out, "REMOVED: ")) != 3 || rcwLines(out, "REMOVED: ")[0] != "REMOVED: "+c {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
-	if fx.hasRef("refs/heads/flow-copy/demo-mutation-2") {
-		t.Error("the copy's flow-copy branch survived")
+	if !fx.f.called(g(fx.repo, "branch", "-D", "flow-copy/demo-mutation-2")) {
+		t.Error("the copy's flow-copy branch was not deleted")
 	}
 }
 
-// TestRemoveChangeWorktreesRemovesACopyUnasked pins that a mutation copy is
-// removed without asking, before the worktree it was copied from.
+// TestRemoveChangeWorktreesRemovesACopyUnasked pins that a detached mutation
+// copy is removed without its checks, before the worktree it was copied from.
 func TestRemoveChangeWorktreesRemovesACopyUnasked(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	copyWT := fx.copy()
-	fx.g.Write(copyWT+"/scratch.txt", "scratch")
-	code, out, errb := fx.run(t, nil)
-	if code != 0 || guardtest.Exists(fx.wt) || guardtest.Exists(copyWT) {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	c := fx.wt + "-mutation-2"
+	guardtest.Mkdir(t, c)
+	fx.set(map[string]core.Result{
+		g(fx.repo, "worktree", "list", "--porcelain"):  ok(rcwPorcelain(fx.repo, "main", fx.wt, "flow/demo", c, "")),
+		g(fx.repo, "worktree", "remove", "--force", c): ok(""),
+	})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || out != "REMOVED: "+c+"\nREMOVED: "+fx.wt+"\nREMOVED: flow/demo\nREMOTE-DELETED: origin/flow/demo\n" {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
-	if l := rcwLines(out, "REMOVED: "); len(l) != 3 || !strings.HasSuffix(l[0], "-mutation-2") {
-		t.Errorf("REMOVED lines %q, want the copy first, then the worktree and the branch", l)
+	if fx.f.calledPrefix(g(c, "status")) {
+		t.Error("the copy was checked")
 	}
 }
 
@@ -315,21 +443,23 @@ func TestRemoveChangeWorktreesRemovesTaskWorktrees(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	task := fx.wt + "-t3"
-	fx.g.Git(fx.wt, "worktree", "add", "-q", "-b", "demo-t3", task)
-	fx.g.Write(task+"/scratch.txt", "unmerged scratch")
-	fx.g.Git(fx.repo, "branch", "demo-t4", "main")
-	fx.g.Git(fx.repo, "branch", "demox-t5", "main")
-	code, out, errb := fx.run(t, nil)
-	if code != 0 || guardtest.Exists(task) {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errb)
+	guardtest.Mkdir(t, task)
+	fx.set(map[string]core.Result{
+		g(fx.repo, "worktree", "list", "--porcelain"):                          ok(rcwPorcelain(fx.repo, "main", fx.wt, "flow/demo", task, "demo-t3")),
+		g(fx.repo, "worktree", "remove", "--force", task):                      ok(""),
+		g(fx.repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/"): ok("main\nflow/demo\ndemo-t3\ndemo-t4\ndemox-t5\n"),
+		g(fx.repo, "branch", "-D", "demo-t3"):                                  ok(""),
+		g(fx.repo, "branch", "-D", "demo-t4"):                                  ok(""),
+	})
+	rc, out, errb := fx.run(t)
+	if rc != 0 || len(rcwLines(out, "REMOVED: demo-t")) != 2 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
 	}
-	for _, ref := range []string{"refs/heads/demo-t3", "refs/heads/demo-t4"} {
-		if fx.hasRef(ref) {
-			t.Errorf("%s survived", ref)
-		}
-	}
-	if !fx.hasRef("refs/heads/demox-t5") {
+	if fx.f.called(g(fx.repo, "branch", "-D", "demox-t5")) {
 		t.Error("another change's task branch was deleted")
+	}
+	if fx.f.calledPrefix(g(task, "status")) {
+		t.Error("the task worktree was checked")
 	}
 }
 
