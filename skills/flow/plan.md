@@ -40,9 +40,9 @@ flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]
 flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.json
 ```
 
-Exit 1/2 stops with stderr. Exit 2 with reason `tasks-outside-repo-headings` (no judge ran): fix `tasks.md` as stderr says and re-run `plan-check` (the one allowed re-run; the paid judge is still never re-run). Last line of the report decides:
+Exit 1/2 whose cause is in `plan.md`/`tasks.md` (e.g. `tasks-outside-repo-headings`, or a decision rejected for a task naming no paths): fix it as stderr says and re-run `plan-check`. Any other exit 1/2 stops with stderr. Last line of the report decides:
 - **`PLAN-CHECK-CLEAN`** — proceed.
-- **`PLAN-CHECK-FINDINGS <n>`** — triage inline: fix obvious defects that choose nothing in `plan.md`/`tasks.md`; ask the operator about every other finding, recording one they accept as `Accepted: <finding> — <why>` in `plan.md`. Run `plan-check` once only: never re-run it; continue after the fixes.
+- **`PLAN-CHECK-FINDINGS <n>`** — triage inline: fix obvious defects that choose nothing in `plan.md`/`tasks.md`; ask the operator about every other finding, recording one they accept as `Accepted: <finding> — <why>` in `plan.md`. Re-run `plan-check` when the fixes change tasks, their order or their paths; otherwise continue.
 - **`PLAN-CHECK-NOT-RUN`** — note on `**Plan check:**`, never as clean.
 
 Before running the commands below (also on resume here), leave nothing open: ask about each finding still unresolved, and if any decision (including UI and designer frames) was made or changed after the confirmation, the operator confirms an updated summary.
