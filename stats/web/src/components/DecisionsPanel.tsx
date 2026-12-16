@@ -1,8 +1,7 @@
-// The run's latest recorded decision, one line per role: the model and
-// effort the run gave it, the decision's reason on hover. A plan-check
+// The run's latest recorded decision, one compact line per role: the model and
+// effort the run gave it, the decision's reason (or a task's title) on hover. A plan-check
 // decision names no model: each line shows the pair the run's own dispatch for that point was given
-// (matched by its key), else the pair the decision names for it, else "not run yet", with the decision's
-// reason beneath it.
+// (matched by its key), else the pair the decision names for it, else "not run yet".
 
 import type { RecordDispatch } from "../api";
 
@@ -74,7 +73,7 @@ function implemented(dispatches: RecordDispatch[], planned: { id: string }[], ti
   const ids = [...new Set([...planned.map((t) => Number(t.id)).filter(Number.isFinite), ...all.keys()])].sort((a, b) => a - b);
   return ids.map((id) => {
     const title = titles.get(String(id));
-    return { role: `Task ${id}`, model: pairsOf([all.get(id) ?? []]), reason: title, prose: !!title };
+    return { role: `Task ${id}`, model: pairsOf([all.get(id) ?? []]), reason: title };
   });
 }
 
@@ -89,7 +88,7 @@ const pick = (role: string, p: Pick | undefined, run?: string): Line[] =>
   p?.model
     ? [{ role, model: p.effort ? `${p.model} · ${p.effort}` : p.model, reason: p.reason }]
     : p?.reason
-      ? [{ role, model: p.pair && run === "not run yet" ? named(p.pair) : (run ?? ""), reason: p.reason, prose: true }]
+      ? [{ role, model: p.pair && run === "not run yet" ? named(p.pair) : (run ?? ""), reason: p.reason }]
       : [];
 
 const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -129,14 +128,9 @@ export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m
       </div>
       <div className="lb-panel-b lb-decisions">
         {lines(decision, dispatches, titles).map((l, i) => (
-          <div key={i} className={l.prose ? "lb-decision lb-decision-prose" : "lb-decision"} data-testid="decision-row" title={l.prose ? undefined : l.reason}>
-            <span className="lb-decision-head">
-              <span className="lb-n">{l.role}</span>
-              <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>
-                {versioned(l.model, versionOf)}
-              </span>
-            </span>
-            {l.prose && <span className="lb-decision-why">{l.reason}</span>}
+          <div key={i} className="lb-decision" data-testid="decision-row" title={l.reason}>
+            <span className="lb-n">{l.role}</span>
+            <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>{versioned(l.model, versionOf)}</span>
           </div>
         ))}
       </div>

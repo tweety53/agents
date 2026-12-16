@@ -36,7 +36,7 @@ describe("DecisionsPanel", () => {
 
   it("shows the pair a plan-check decision names before its dispatch runs", () => {
     render(<DecisionsPanel decision={{ panel: [{ slots: ["mutation"], pair: "opus/flow-medium", reason: "r" }] }} />);
-    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Review: mutationopus · mediumr"]);
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Review: mutationopus · medium"]);
   });
 
   it("falls back to the implementer when the run dispatched no task implementer", () => {
@@ -64,14 +64,14 @@ describe("DecisionsPanel", () => {
       />,
     );
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
-      "Review: primary, failure-modesnot run yetnew I/O",
-      "Visual check: requirednot run yetthe SPA changes",
+      "Review: primary, failure-modesnot run yet",
+      "Visual check: requirednot run yet",
     ]);
   });
 });
 
 describe("DecisionsPanel with a plan-check decision", () => {
-  it("shows the pair each point's own dispatch was given, or not run yet, with the reason beneath", () => {
+  it("shows the pair each point's own dispatch was given, or not run yet, with the reason as the tooltip", () => {
     const d = {
       panel: [{ slots: ["primary", "principles"], reason: "large change" }],
       visual: { verify: "required", reason: "UI changes" },
@@ -89,8 +89,8 @@ describe("DecisionsPanel with a plan-check decision", () => {
     const rows = screen.getAllByTestId("decision-row").map((r) => r.textContent);
     expect(rows).toEqual([
       "Task 2sonnet · low",
-      "Review: primary, principlesopus · lowlarge change",
-      "Visual check: requirednot run yetUI changes",
+      "Review: primary, principlesopus · low",
+      "Visual check: requirednot run yet",
     ]);
   });
 
@@ -105,7 +105,7 @@ describe("DecisionsPanel with a plan-check decision", () => {
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual(["Task 3opus · low (main) / opus · high (rerun)", "Task 10opus · low"]);
   });
 
-  it("lists every planned task in id order, the dispatched one with its pair, the rest not run yet, each with its title", () => {
+  it("lists every planned task in id order, the dispatched one with its pair, the rest not run yet, each with its title as the tooltip", () => {
     const run = { id: 1, key: "task-2-implementer", role: "implementer", model: "opus", effort: "low", startedAt: "2026-01-01T00:00:00Z" };
     render(
       <DecisionsPanel
@@ -115,9 +115,16 @@ describe("DecisionsPanel with a plan-check decision", () => {
       />,
     );
     expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
-      "Task 1not run yetSeed once",
-      "Task 2opus · lowSpeed it up",
-      "Task 10not run yetDocs",
+      "Task 1not run yet",
+      "Task 2opus · low",
+      "Task 10not run yet",
     ]);
+  });
+
+  it("keeps a prose row's reason in its title and out of the visible text", () => {
+    render(<DecisionsPanel decision={{ tasks: [{ id: "1" }] }} titles={new Map([["1", "Seed once"]])} />);
+    const row = screen.getByTestId("decision-row");
+    expect(row.getAttribute("title")).toBe("Seed once");
+    expect(screen.queryByText("Seed once")).toBeNull();
   });
 });
