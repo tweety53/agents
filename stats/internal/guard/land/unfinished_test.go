@@ -43,6 +43,7 @@ func TestUnfinished(t *testing.T) {
 		{"an open Important finding", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open Critical or Important"}},
 		{"a bare withdrawn is open", `[{"severity":"critical","status":"withdrawn"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open"}},
 		{"fixed, a reasoned withdrawal and an open Minor are closed", `[{"severity":"Critical","status":"fixed"},{"severity":"Important","status":"withdrawn not a defect"},{"severity":"Minor","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, nil},
+		{"a panel report with findings the store lacks", `[]`, map[string]string{plan: "- [x] 1\n", ".flow/sdd/panel-report-2-primary.md": "Critical: 0\nImportant: 1\nMinor: 0\n"}, []string{"panel-2-primary reported 1 finding(s)"}},
 		{"both invariants at once", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [ ] 1\n"}, []string{"unchecked", "open Critical"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,5 +103,35 @@ func TestUnfinishedCannotTell(t *testing.T) {
 				t.Fatalf("answered %q, want an error", got)
 			}
 		})
+	}
+}
+
+func TestUnrecordedPanelFindings(t *testing.T) {
+	t.Parallel()
+	const rep = ".flow/sdd/panel-report-3-primary.md"
+	const two = "Critical: 1\nImportant: 1\nMinor: 0\n"
+	for _, c := range []struct {
+		name, findings string
+		files          map[string]string
+		want           int
+	}{
+		{"no reports", `[]`, nil, 0},
+		{"a clean report", `[]`, map[string]string{rep: "Critical: 0\nImportant: 0\nMinor: 0\n"}, 0},
+		{"reported more than recorded", `[{"round":3,"slot":"primary","status":"open"}]`, map[string]string{rep: two}, 1},
+		{"recorded in full", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"fixed"}]`, map[string]string{rep: two}, 0},
+		{"another slot or round does not count", `[{"round":3,"slot":"other","status":"open"},{"round":4,"slot":"primary","status":"open"}]`, map[string]string{rep: two}, 1},
+		{"a withdrawn finding still counts", `[{"round":3,"slot":"primary","status":"withdrawn x"},{"round":3,"slot":"primary","status":"superseded"}]`, map[string]string{rep: two}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			wt, _ := unfinishedTree(t, c.findings, c.files)
+			got, err := UnrecordedPanelFindings(wt, []byte(c.findings))
+			if err != nil || len(got) != c.want {
+				t.Fatalf("reasons %q, err %v; want %d reason(s)", got, err, c.want)
+			}
+		})
+	}
+	if _, err := UnrecordedPanelFindings(t.TempDir(), []byte(`{`)); err == nil {
+		t.Fatal("invalid findings JSON gave no error")
 	}
 }

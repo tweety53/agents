@@ -14,7 +14,7 @@ import (
 
 // Unfinished is the pre-land gate /flow's prepare runs per worktree: the
 // reasons change name is not ready to land from worktree, none when it is,
-// and an error when it cannot tell. Two invariants, nothing else:
+// and an error when it cannot tell. Three invariants, nothing else:
 //
 //  1. The plan holds no unticked task: no `- [ ]` line at column 0 of the
 //     change's tasks.md. A task line sits at column 0; a step's checkbox is
@@ -25,6 +25,9 @@ import (
 //     closed is `fixed` or `withdrawn <reason>` — a bare `withdrawn` is the
 //     reasonless drop the finding contract forbids, so it stays open. A Minor
 //     never counts.
+//  3. The store holds, for each panel report under the worktree's .flow/sdd/,
+//     at least as many findings for its round and slot as it declares
+//     (UnrecordedPanelFindings).
 //
 // The plan is resolved by plans.PlanDir, so a satellite of a cross-repository
 // change (a link.md under `## Part of`) is judged on its canonical plan; one
@@ -89,7 +92,11 @@ func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error
 	if open > 0 {
 		reasons = append(reasons, strconv.Itoa(open)+" open Critical or Important finding(s)")
 	}
-	return reasons, nil
+	unrecorded, err := UnrecordedPanelFindings(worktree, findings)
+	if err != nil {
+		return nil, err
+	}
+	return append(reasons, unrecorded...), nil
 }
 
 // openFindings counts the open Critical and Important findings of one JSON

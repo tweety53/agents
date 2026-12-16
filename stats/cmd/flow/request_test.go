@@ -27,6 +27,8 @@ type requestDaemon struct {
 	// queries holds each call's project_key query parameter.
 	queries []string
 	runs    string
+	// record is the body GET /api/v1/records/<project>/<change> answers.
+	record string
 	// owner is the project flowd knows the change under ("" for none):
 	// GET /api/v1/changes/find answers it.
 	owner string
@@ -39,7 +41,7 @@ func (d *requestDaemon) handler(t *testing.T) http.HandlerFunc {
 			t.Errorf("read body: %v", err)
 		}
 		d.mu.Lock()
-		runs, owner := d.runs, d.owner
+		runs, owner, record := d.runs, d.owner, d.record
 		if r.URL.Path == "/api/v1/changes/find" {
 			// The change's project lookup is not a record call: left out of calls.
 			d.mu.Unlock()
@@ -48,6 +50,15 @@ func (d *requestDaemon) handler(t *testing.T) http.HandlerFunc {
 				found = fmt.Sprintf(`[{"projectKey":%q,"name":%q}]`, owner, r.URL.Query().Get("name"))
 			}
 			_, _ = w.Write([]byte(`{"records":` + found + `}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/records/") {
+			// The findings read is not a stage-run read: left out of calls.
+			d.mu.Unlock()
+			if record == "" {
+				record = "{}"
+			}
+			_, _ = w.Write([]byte(record))
 			return
 		}
 		d.calls = append(d.calls, r.Method+" "+r.URL.Path)
@@ -766,5 +777,25 @@ func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
 	d.owner = ""
 	if code, _, _ := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base); code != 1 {
 		t.Errorf("same-repo end without scratch: exit=%d, want 1", code)
+	}
+}
+
+// TestRecordRequestEndRefusesUnrecordedPanelFindings: a landed end is refused
+// while a panel report declares more findings than the store holds for its
+// round and slot.
+func TestRecordRequestEndRefusesUnrecordedPanelFindings(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	fx := newRequestFixture(t)
+	base := fx.head()
+	docs := fx.commit(t, "docs/a.md", true)
+	fx.stamp(t, docs)
+	writeTestFile(t, filepath.Join(fx.peer, ".flow/sdd/panel-report-4-primary.md"), "Critical: 0\nImportant: 1\nMinor: 0\n")
+
+	d := &requestDaemon{runs: "[]", record: `{"findings":[]}`}
+	srv := newInProc(d.handler(t))
+	code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
+	if code != 1 || !strings.Contains(stderr, "panel-4-primary reported 1 finding(s)") || d.count("POST") != 0 {
+		t.Errorf("exit=%d writes=%d stderr=%q, want 1 naming panel-4-primary", code, d.count("POST"), stderr)
 	}
 }

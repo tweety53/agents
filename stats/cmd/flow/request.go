@@ -225,7 +225,9 @@ func hasSDDMarker(wt, change string) bool {
 // .superpowers/sdd/<change>/ (a markerless -r<n> worktree there does not
 // count) is checked in -C's checkout itself, without
 // the .superpowers/ checks: the session's scratch lives in the session's
-// repository, not that one. 0 passes; 1
+// repository, not that one. The checkout's panel reports must each be matched
+// by as many findings in the store for their round and slot as they declare.
+// 0 passes; 1
 // refuses with one line naming the failed check.
 func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string, crossRepo bool, n int, commit, base string, stderr io.Writer, getenv func(string) string) int {
 	refuse := func(format string, a ...any) int {
@@ -304,6 +306,26 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		if green := land.LintGreen(deps.Exec, nil, wt); green != commit {
 			return refuse("-commit %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint on it (step 4) and end again", commit, green, wt)
 		}
+	}
+	run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+		return cl.GetRunRecord(ctx, projectKey, f.change)
+	})
+	if errors.Is(err, client.ErrUnavailable) && !errors.Is(err, client.ErrDaemonAnswered) {
+		return storeUnreachable(stderr, err)
+	}
+	if err != nil {
+		return refuse("read the change's findings: %v", err)
+	}
+	findingsJSON, err := json.Marshal(run.Findings)
+	if err != nil {
+		return refuse("encode the change's findings: %v", err)
+	}
+	unrecorded, err := land.UnrecordedPanelFindings(wt, findingsJSON)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	if len(unrecorded) > 0 {
+		return refuse("%s", unrecorded[0])
 	}
 	files, err := deps.git(wt, "diff", "--name-only", base+".."+commit)
 	if err != nil {
