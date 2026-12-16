@@ -307,20 +307,22 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 			return refuse("-commit %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint on it (step 4) and end again", commit, green, wt)
 		}
 	}
-	run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
-		return cl.GetRunRecord(ctx, projectKey, f.change)
-	})
+	found, err := readFindings(ctx, deps, f, projectKey)
 	if errors.Is(err, client.ErrUnavailable) && !errors.Is(err, client.ErrDaemonAnswered) {
 		return storeUnreachable(stderr, err)
 	}
 	if err != nil {
 		return refuse("read the change's findings: %v", err)
 	}
-	findingsJSON, err := json.Marshal(run.Findings)
+	findingsJSON, err := json.Marshal(found)
 	if err != nil {
 		return refuse("encode the change's findings: %v", err)
 	}
-	unrecorded, err := land.UnrecordedPanelFindings(wt, findingsJSON)
+	reportWT := wt
+	if req := requestWorktree(deps, f.dir, f.change, n); req != "" {
+		reportWT = req
+	}
+	unrecorded, err := land.UnrecordedPanelFindings(reportWT, findingsJSON)
 	if err != nil {
 		return refuse("%v", err)
 	}

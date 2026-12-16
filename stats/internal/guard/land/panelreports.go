@@ -7,11 +7,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
+
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 var (
 	panelReportName  = regexp.MustCompile(`^panel-report-(\d+)-(.+)\.md$`)
-	panelReportCount = regexp.MustCompile(`(?m)^(?:Critical|Important|Minor): (\d+)\s*$`)
+	panelReportCount = map[string]*regexp.Regexp{
+		"Critical":  regexp.MustCompile(`(?m)^Critical: (\d+)\s*$`),
+		"Important": regexp.MustCompile(`(?m)^Important: (\d+)\s*$`),
+		"Minor":     regexp.MustCompile(`(?m)^Minor: (\d+)\s*$`),
+	}
 )
 
 // UnrecordedPanelFindings returns one reason per panel report under
@@ -37,23 +44,34 @@ func UnrecordedPanelFindings(worktree string, findings []byte) ([]string, error)
 			continue
 		}
 		round, _ := strconv.Atoi(m[1])
+		key := "panel-" + m[1] + "-" + m[2]
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil, err
 		}
-		reported := 0
-		for _, c := range panelReportCount.FindAllStringSubmatch(string(b), -1) {
-			n, _ := strconv.Atoi(c[1])
-			reported += n
+		if strings.HasPrefix(strings.TrimSpace(string(b)), "no verbatim report captured") {
+			continue
+		}
+		reported, counted := 0, 0
+		for _, re := range panelReportCount {
+			if c := re.FindStringSubmatch(string(b)); c != nil {
+				n, _ := strconv.Atoi(c[1])
+				reported += n
+				counted++
+			}
+		}
+		if counted == 0 {
+			reasons = append(reasons, fmt.Sprintf("%s carries no Critical, Important or Minor count line in %s — rewrite the report with its counts", key, p))
+			continue
 		}
 		recorded := 0
 		for _, f := range all {
-			if f.Round == round && f.Slot == m[2] {
+			if f.Round == round && records.PanelKeyNamesSlot(key, f.Slot) {
 				recorded++
 			}
 		}
 		if recorded < reported {
-			reasons = append(reasons, fmt.Sprintf("panel-%d-%s reported %d finding(s) in %s, the store holds %d — record them with flow record finding -from", round, m[2], reported, p, recorded))
+			reasons = append(reasons, fmt.Sprintf("%s reported %d finding(s) in %s, the store holds %d — record them with flow record finding -from", key, reported, p, recorded))
 		}
 	}
 	return reasons, nil
