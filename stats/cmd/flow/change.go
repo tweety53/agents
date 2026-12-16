@@ -21,12 +21,12 @@ const changeUsage = `usage: flow change save [-addr url] [-timeout dur] [-C dir]
        flow change file [-addr url] [-timeout dur] [-C dir] <name> <path>
 
 save keeps the files of a change that outlive its worktree in flowd
-(KAN-1073): its plan, <wt>/spectre/changes/<name>/tasks.md or else
-/flow-fast's <wt>/.superpowers/sdd/<name>/tasks.md, saved as tasks.md, and
-<wt>/.superpowers/sdd/<name>/self-review-context.md, <wt> the git worktree
+(KAN-1073): its plan, <wt>/.flow/changes/<name>/tasks.md or else
+<wt>/.flow/sdd/<name>/tasks.md, saved as tasks.md, and
+<wt>/.flow/sdd/<name>/self-review-context.md, <wt> the git worktree
 -C names (default: cwd). The bundle and the plan are each optional: a
 change holding neither saves nothing and exits 0. It also keeps every *-report-*.md and
-visual-manifest-*.json under .superpowers/sdd/ of that worktree and of every
+visual-manifest-*.json under .flow/sdd/ of that worktree and of every
 other worktree the change's record names, each as
 reports.<repository>.<file>; one that cannot be read or saved is skipped. Every /flow* cleanup runs it once, before the
 worktrees are removed. A second save replaces the bodies.
@@ -45,9 +45,6 @@ func changeSavedFiles(name string) [][2]string {
 		{"tasks.md", filepath.Join(".flow", "changes", name, "tasks.md")},
 		{"tasks.md", filepath.Join(".flow", "sdd", name, "tasks.md")},
 		{"self-review-context.md", filepath.Join(".flow", "sdd", name, "self-review-context.md")},
-		{"tasks.md", filepath.Join("spectre", "changes", name, "tasks.md")},
-		{"tasks.md", filepath.Join(".superpowers", "sdd", name, "tasks.md")},
-		{"self-review-context.md", filepath.Join(".superpowers", "sdd", name, "self-review-context.md")},
 	}
 }
 
@@ -118,8 +115,7 @@ func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 		return 1
 	}
 	// The first plan found is saved and so is the bundle (checked under
-	// .flow/sdd/ first, then legacy .superpowers/sdd/); a missing one is
-	// skipped, while one that exists but cannot be read exits 1.
+	// .flow/sdd/); a missing one is skipped, while one that exists but cannot be read exits 1.
 	var files [][2]string
 	var bodies []string
 	savedKind := map[string]bool{}
@@ -170,7 +166,7 @@ func changeCallExit(err error, verb string, stderr io.Writer) int {
 }
 
 // changeReports reads every dispatch report and measure manifest the run
-// left under .superpowers/sdd/ of wt and of every other worktree the
+// left under .flow/sdd/ of wt and of every other worktree the
 // change's record names, each by its saved path reports.<repository>.<file>,
 // <repository> the worktree's main checkout's basename. Reports are evidence,
 // never a gate: a record that cannot be read leaves wt alone, a worktree or
@@ -191,21 +187,14 @@ func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, pro
 			continue
 		}
 		for _, pattern := range []string{"*-report-*.md", "visual-manifest-*.json"} {
-			seen := map[string]bool{}
-			for _, sdd := range []string{filepath.Join(".flow", "sdd"), filepath.Join(".superpowers", "sdd")} {
-				matches, _ := filepath.Glob(filepath.Join(dir, sdd, pattern))
-				for _, m := range matches {
-					b, err := os.ReadFile(m)
-					if err != nil {
-						continue
-					}
-					saved := "reports." + filepath.Base(main) + "." + filepath.Base(m)
-					if seen[saved] {
-						continue
-					}
-					seen[saved] = true
-					files, bodies = append(files, [2]string{saved, m}), append(bodies, string(b))
+			matches, _ := filepath.Glob(filepath.Join(dir, ".flow", "sdd", pattern))
+			for _, m := range matches {
+				b, err := os.ReadFile(m)
+				if err != nil {
+					continue
 				}
+				saved := "reports." + filepath.Base(main) + "." + filepath.Base(m)
+				files, bodies = append(files, [2]string{saved, m}), append(bodies, string(b))
 			}
 		}
 	}

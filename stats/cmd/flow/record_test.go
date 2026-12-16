@@ -278,7 +278,7 @@ func dispatchBeginBody(t *testing.T, env testEnv, extra ...string) map[string]an
 	srv, reqs := wireDaemon(http.StatusCreated, `{"id":7,"seq":1,"role":"reviewer","model":"sonnet","startedAt":"2026-01-02T03:04:05Z"}`)
 	args := []string{"record", "dispatch", "begin", "-effort", "default", "-agent-id", "none", "-addr", srv.URL, "-timeout", "500ms", "-C", repo,
 		"-change", "kan-327", "-role", "reviewer", "-model", "sonnet", "-key", "panel-1-principles", "-slot", "principles",
-		"-session-token", "mf-record-diff-base"}
+		"-session-token", "mf-record-dispatch"}
 	if code, _, stderr := flowRun(env, append(args, extra...)...); code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, stderr)
 	}
@@ -463,22 +463,11 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 // whole-content, not line-based: a call site wrapped across lines -- the
 // form skills/flow/review-panel.md's pass-log paragraphs already use --
 // must reach the pin exactly as a same-line one does (F1, KAN-595's panel).
-// The reverse holds nowhere in the tree: planner, conductor and red-partner
-// are accepted but have no `-role <literal>` call site in living docs --
-// the recordRoles comment is their documentation.
 func TestSkillDocRolesAreAllServed(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..", "..", "skills")
-	table, err := os.ReadFile(filepath.Join(root, "flow-contracts", "model-policy.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := modelpolicy.Rows(table)
-	if err != nil {
-		t.Fatal(err)
-	}
-	served := slices.Clone(recordRoles)
-	for _, e := range entries { // a roles-table role is served too
+	var served []string
+	for _, e := range modelpolicy.Roles { // a roles-table role is served too
 		served = append(served, e.Role)
 	}
 	var hits []string
@@ -539,19 +528,15 @@ func TestRecordPassRefusesWithoutChange(t *testing.T) {
 func TestRecordFindingCarriesItsFlagsOnTheWire(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-507")
-	optional := []string{"supersedes", "regressionOf", "taskId", "category", "pattern"}
+	optional := []string{"supersedes", "taskId"}
 	for _, c := range []struct {
 		name  string
 		extra []string
 		want  map[string]any
 	}{
 		{"no optional flag", nil, nil},
-		{"-supersedes and -regression-of", []string{"-supersedes", "F1", "-regression-of", "F3"}, map[string]any{"supersedes": "F1", "regressionOf": "F3"}},
+		{"-supersedes", []string{"-supersedes", "F1"}, map[string]any{"supersedes": "F1"}},
 		{"-task", []string{"-task", "2"}, map[string]any{"taskId": "2"}},
-		{"-category", []string{"-severity", "Minor", "-status", "deferred cosmetic, not worth a fix round", "-category", "cosmetic", "-reproducer", "none — cosmetic"},
-			map[string]any{"category": "cosmetic"}},
-		// The CLI forwards the caller's spelling; the store normalizes.
-		{"-pattern", []string{"-pattern", "Restyled Row Loses its Handler!"}, map[string]any{"pattern": "Restyled Row Loses its Handler!"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv, reqs := wireDaemon(http.StatusCreated, `{"ref":"F5"}`)
@@ -587,12 +572,9 @@ func TestRecordFlagsDefaultToTheRecordsAddress(t *testing.T) {
 	}
 }
 
-// TestRunRecordNextRoundAndRef pins the numbers a run opens with. next-round
-// is one past the highest round any pass, finding, mutation or panel dispatch
-// row carries, 0 for a change the store has never heard of. next-ref is one
-// past the highest F<n> any finding row carries, compared as numbers, F1 for
-// an unknown change. Neither prints anything on a failed read.
-func TestRunRecordNextRoundAndRef(t *testing.T) {
+// TestRunRecordNextRound pins the round a run opens with: one past the highest round any pass, finding, mutation or panel dispatch
+// row carries, 0 for a change the store has never heard of. It prints nothing on a failed read.
+func TestRunRecordNextRound(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "demo")
 	for _, tc := range []struct {
@@ -607,10 +589,6 @@ func TestRunRecordNextRoundAndRef(t *testing.T) {
 		{"round: a dispatch row alone", "next-round", `{"change":"demo","dispatches":[{"seq":1,"role":"panel-rerun","key":"panel-6-primary"}],
 		  "findings":[],"passes":[{"id":1,"round":4,"note":"a"}],"mutations":[]}`, http.StatusOK, "7"},
 		{"round: no rows", "next-round", ``, http.StatusNotFound, "0"},
-		{"ref: highest ref plus one", "next-ref", `{"change":"demo","dispatches":[],
-		  "findings":[{"ref":"F9","round":0,"slot":"primary","severity":"Minor","note":"n","status":"fixed"},
-		              {"ref":"F10","round":3,"slot":"primary","severity":"Minor","note":"n","status":"open"}]}`, http.StatusOK, "F11"},
-		{"ref: no rows", "next-ref", ``, http.StatusNotFound, "F1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := wireDaemon(tc.status, tc.body)
@@ -620,18 +598,15 @@ func TestRunRecordNextRoundAndRef(t *testing.T) {
 			}
 		})
 	}
-	for _, verb := range []string{"next-round", "next-ref"} {
-		t.Run(verb+": unreachable store prints nothing", func(t *testing.T) {
-			if code, stdout, _ := recordCall(t, deadPortAddr(t), repo, "record", verb, "-change", "demo"); code == 0 || stdout != "" {
-				t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout)
-			}
-		})
-	}
+	t.Run("unreachable store prints nothing", func(t *testing.T) {
+		if code, stdout, _ := recordCall(t, deadPortAddr(t), repo, "record", "next-round", "-change", "demo"); code == 0 || stdout != "" {
+			t.Fatalf("exit %d stdout %q, want non-zero and empty", code, stdout)
+		}
+	})
 }
 
 // TestRecordPassRefusesPlaceholderNotes pins `flow record pass`'s note
-// checks, each refused (exit 2) before the store is contacted: a note opening
-// with a marker label (a marker line recorded in the wrong place), a one-word
+// checks, each refused (exit 2) before the store is contacted: a one-word
 // placeholder, and a hand-written `dispatched:` line (the panel begin's own).
 // Any other note passes them. The -addr is dead, so a regressed refusal
 // prints the flowd-unreachable line (exit 1) instead.
@@ -643,8 +618,6 @@ func TestRecordPassRefusesPlaceholderNotes(t *testing.T) {
 		want   int
 		naming string
 	}{
-		{"fix-mutation: stats/x.go — dropped the guard — TestX", 2, "flow record finding"},
-		{"  finding-status: F9 fixed", 2, "flow record finding"},
 		{"x", 2, "is one word"},
 		{"  probe  ", 2, "is one word"},
 		{"  dispatched: panel-4-primary on opus/low", 2, "flow record dispatch begin"},
@@ -663,7 +636,7 @@ func TestRecordPassRefusesPlaceholderNotes(t *testing.T) {
 // sanity check: a run-record write for a change no checkout of the -C
 // repository carries is refused before the store is contacted, so it never
 // files the row under the wrong project; a change carried by a linked
-// worktree, an archive or a /flow-fast .superpowers/sdd root is accepted
+// worktree, an archive or a /flow-fast .flow/sdd root is accepted
 // from the main checkout.
 func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 	t.Parallel()
@@ -673,9 +646,9 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 		want       int
 	}{
 		{"no checkout carries the change", "", false, 2},
-		{"a linked worktree carries it", "spectre/changes/kan-7", true, 0},
-		{"only the archive carries it", "spectre/changes/archive/kan-7", false, 2},
-		{"a flow-fast root carries it", ".superpowers/sdd/kan-7", true, 0},
+		{"a linked worktree carries it", ".flow/changes/kan-7", true, 0},
+		{"only the archive carries it", ".flow/changes/archive/kan-7", false, 2},
+		{"a flow-fast root carries it", ".flow/sdd/kan-7", true, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := gitRepo(t)
@@ -712,14 +685,14 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 	}
 }
 
-// recordRepo is gitRepo carrying spectre/changes/<change> for every change
+// recordRepo is gitRepo carrying .flow/changes/<change> for every change
 // named: a run-record write refuses a change no checkout of its repository
 // carries (requireChangeCheckout).
 func recordRepo(t *testing.T, changes ...string) string {
 	t.Helper()
 	repo := gitRepo(t)
 	for _, c := range changes {
-		if err := os.MkdirAll(filepath.Join(repo, "spectre", "changes", c), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(repo, ".flow", "changes", c), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -731,7 +704,7 @@ func recordRepo(t *testing.T, changes ...string) string {
 func TestRequireChangeCheckoutRefusesNonChangeNames(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "real")
-	if err := os.MkdirAll(filepath.Join(repo, "spectre", "changes", "archive"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".flow", "changes", "archive"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"archive", "..", "../changes", "real/..", "."} {
@@ -1187,15 +1160,15 @@ func TestRequireChangeCheckoutReportsAnUnreachableFlowd(t *testing.T) {
 	}
 }
 
-// A creating /flow run records its brainstorming dispatches before spectre new
-// has made spectre/changes/<change>: its worktree on branch spectre/<change>
+// A creating /flow run records its brainstorming dispatches before the change directory exists
+// has made .flow/changes/<change>: its worktree on branch flow/<change>
 // already carries the change.
 func TestRequireChangeCheckoutAcceptsTheChangeBranch(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
-	repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "spectre/kan-9")
+	repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "flow/kan-9")
 	if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-9", io.Discard) != 0 {
-		t.Error("a worktree on spectre/kan-9 refused")
+		t.Error("a worktree on flow/kan-9 refused")
 	}
 	if requireChangeCheckout(context.Background(), routedDeps(), deadPortAddr(t), 300*time.Millisecond, repo, "kan-10", io.Discard) == 0 {
 		t.Error("a change no worktree carries accepted")
@@ -1278,7 +1251,7 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 	repo := recordRepo(t, "kan-258", "kan-259")
 	env := newTestEnv(t)
 	plan := "# plan\n\n- [ ] 1. one\n- [ ] 2. two\n  - [ ] 3. nested step, not a task\n- [ ] 3. three\n"
-	if err := os.WriteFile(filepath.Join(repo, "spectre", "changes", "kan-258", "tasks.md"), []byte(plan), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".flow", "changes", "kan-258", "tasks.md"), []byte(plan), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
@@ -1299,17 +1272,10 @@ func TestRecordDispatchBeginPrintsTheLaunchLines(t *testing.T) {
 		want              string
 	}{
 		{"kan-258", "implementer", "task-2-implementer", nil, "recorded: dispatch 7\ndescription: Task 2/3\nRole: implementer\n"},
-		{"kan-258", "reviewer", "task-1+3-reviewer", nil, "recorded: dispatch 7\ndescription: task-1+3-reviewer\n"},
-		{"kan-258", "reviewer", "task-1-reviewer-fix-1", nil, "recorded: dispatch 7\ndescription: task-1-reviewer-fix-1\n"},
-		{"kan-258", "panel-fix", "task-1-implementer-fix-1", nil, "recorded: dispatch 7\ndescription: Task 1/3\nRole: panel-fix\n"},
-		{"kan-258", "panel-fix", "task-1-implementer-recommit-1", nil, "recorded: dispatch 7\ndescription: Task 1/3\nRole: panel-fix\n"},
-		{"kan-259", "reviewer", "panel-2-primary", []string{"-slot", "primary"}, "recorded: dispatch 7\ndescription: panel-2-primary\n"},
-		{"kan-258", "panel-fix", "panel-fix-3", nil, "recorded: dispatch 7\ndescription: panel-fix-3\nRole: panel-fix\n"},
-		{"kan-258", "panel-fix", "panel-2-minor-fix", nil, "recorded: dispatch 7\ndescription: panel-2-minor-fix\nRole: minor-fix\n"},
-		{"kan-258", "reviewer", "fix-2-review", nil, "recorded: dispatch 7\ndescription: fix-2-review\nRole: panel-reviewer\n"},
-		{"kan-258", "implementer", "fix-2-implementer", nil, "recorded: dispatch 7\ndescription: fix-2-implementer\nRole: implementer\n"},
-		{"kan-258", "planner", "plan-short-2", nil, "recorded: dispatch 7\ndescription: plan-short-2\n"},
-		{"kan-258", "visual-verifier", "visual-verify-2", []string{"-diff-base", "abc123"}, "recorded: dispatch 7\ndescription: visual-verify-2\nRole: visual-verifier\n"},
+		{"kan-258", "fixer", "task-1-implementer-fix-1", nil, "recorded: dispatch 7\ndescription: Task 1/3\nRole: fixer\n"},
+		{"kan-259", "panel-reviewer", "panel-2-primary", []string{"-slot", "primary"}, "recorded: dispatch 7\ndescription: panel-2-primary\nRole: panel-reviewer\n"},
+		{"kan-258", "fixer", "panel-fix-3", nil, "recorded: dispatch 7\ndescription: panel-fix-3\nRole: fixer\n"},
+		{"kan-258", "visual-verifier", "visual-verify-2", nil, "recorded: dispatch 7\ndescription: visual-verify-2\nRole: visual-verifier\n"},
 		{"kan-258", "implementer", "task-1-implementer", []string{"-started-at", "2026-10-30T09:00:00Z"}, "recorded: dispatch 7\n"},
 		{"kan-259", "implementer", "task-1-implementer", nil, "recorded: dispatch 7\nRole: implementer\n"},
 	} {
@@ -1406,7 +1372,7 @@ func TestRecordDispatchBeginWritesNoPassRow(t *testing.T) {
 			"-change", "kan-258", "-session-token", "mf-record-pass-row"}, args...), env.get, strings.NewReader(""), &stdout, &stderr)
 		return code, stdout.String() + stderr.String(), passes
 	}
-	panel := []string{"-role", "reviewer", "-slot", "primary", "-model", "sonnet", "-effort", "low", "-diff-base", "a515c200", "-key", "panel-4-primary"}
+	panel := []string{"-role", "panel-reviewer", "-slot", "primary", "-model", "sonnet", "-effort", "low", "-key", "panel-4-primary"}
 	code, out, passes := begin(t, false, panel...)
 	if code != 0 || len(passes) != 0 || strings.Contains(out, "recorded: pass") {
 		t.Fatalf("panel begin: exit %d, passes %+v; output:\n%s", code, passes, out)
@@ -1520,12 +1486,12 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 }
 
 // changeWorktree is a repository checked out on branch name and carrying
-// .superpowers/sdd/<name>/ -- a change's worktree, as inferChange reads it.
+// .flow/sdd/<name>/ -- a change's worktree, as inferChange reads it.
 func changeWorktree(t *testing.T, name string) string {
 	t.Helper()
 	repo := gitRepo(t)
 	repoOf(t, repo).checkout(repo, name)
-	if err := os.MkdirAll(filepath.Join(repo, ".superpowers", "sdd", name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".flow", "sdd", name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return repo
@@ -1534,7 +1500,7 @@ func changeWorktree(t *testing.T, name string) string {
 func TestInferChange(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-7")
-	sub := filepath.Join(wt, ".superpowers", "sdd", "kan-7")
+	sub := filepath.Join(wt, ".flow", "sdd", "kan-7")
 	if got := inferChange(routedDeps(), sub); got != "kan-7" {
 		t.Errorf("inferChange(routedDeps(), worktree subdir) = %q, want kan-7", got)
 	}
@@ -1543,19 +1509,19 @@ func TestInferChange(t *testing.T) {
 	if got := inferChange(routedDeps(), gitRepo(t)); got != "" {
 		t.Errorf("inferChange(routedDeps(), main checkout) = %q, want empty", got)
 	}
-	// A /flow change's branch carries the spectre/ prefix.
+	// A /flow change's branch carries the flow/ prefix.
 	sp := gitRepo(t)
-	repoOf(t, sp).checkout(sp, "spectre/kan-8")
-	if err := os.MkdirAll(filepath.Join(sp, "spectre", "changes", "kan-8"), 0o755); err != nil {
+	repoOf(t, sp).checkout(sp, "flow/kan-8")
+	if err := os.MkdirAll(filepath.Join(sp, ".flow", "changes", "kan-8"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := inferChange(routedDeps(), sp); got != "kan-8" {
-		t.Errorf("inferChange(routedDeps(), spectre branch) = %q, want kan-8", got)
+		t.Errorf("inferChange(routedDeps(), flow branch) = %q, want kan-8", got)
 	}
 }
 
 // A parallel executor's worktree is on <name>-r<n> and carries the change's
-// .superpowers/sdd/<name>/; a branch merely shaped like it, with no such
+// .flow/sdd/<name>/; a branch merely shaped like it, with no such
 // directory, names no change.
 func TestInferChangeExecutorBranch(t *testing.T) {
 	t.Parallel()
@@ -1754,25 +1720,6 @@ func TestRecordWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
 	}
 }
 
-// TestLaunchRoleIDFixKeysAreAnchored pins the fix-key regex anchors: only a
-// fix's own fix-<k>-review / fix-<k>-implementer key maps to a role, never a
-// key that merely contains one (pipeline-fix-2-review).
-func TestLaunchRoleIDFixKeysAreAnchored(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct{ role, key, want string }{
-		{"reviewer", "fix-2-review", "panel-reviewer"},
-		{"reviewer", "pipeline-fix-2-review", ""},
-		{"reviewer", "fix-2-reviewer", ""},
-		{"implementer", "fix-2-implementer", "implementer"},
-		{"implementer", "pipeline-fix-2-implementer", ""},
-		{"implementer", "fix-2-implementer-x", ""},
-	} {
-		if got := launchRoleID(c.role, c.key); got != c.want {
-			t.Errorf("launchRoleID(%q, %q) = %q, want %q", c.role, c.key, got, c.want)
-		}
-	}
-}
-
 // TestRecordFindingAndStatusValidateBeforeTheStore pins the write-time
 // validation `record finding` and `record status` share, one case per rule:
 // a refused input exits 2 before the store is contacted -- were it checked
@@ -1784,7 +1731,7 @@ func TestLaunchRoleIDFixKeysAreAnchored(t *testing.T) {
 //   - category (F10, review panel round 0): only on a deferral, and a known
 //     word.
 //   - a deferral beside any severity but Minor, either case (KAN-508's F5).
-//   - -ref, -supersedes, -regression-of are F<positive int> (kan-964 stored
+//   - -ref, -supersedes are F<positive int> (kan-964 stored
 //     two rows keyed by commit shas, a shape only `flow self-review finding`
 //     takes).
 func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
@@ -1824,7 +1771,7 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 	status := func(set ...string) []string {
 		return append([]string{"record", "status", "-change", "kan-258", "-ref", "F1"}, set...)
 	}
-	deferred := []string{"-status", "deferred cosmetic dead code", "-category", "cosmetic", "-reproducer", "none — wording only"}
+	deferred := []string{"-status", "deferred cosmetic dead code", "-reproducer", "none — wording only"}
 
 	for _, c := range []struct {
 		name   string
@@ -1841,9 +1788,6 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 		{"status with an unknown status", status("-status", "in-review"), false, []string{"open", "fixed", "withdrawn"}},
 		{"status withdrawn with no reason", status("-status", "withdrawn"), false, []string{"withdrawn"}},
 		{"status withdrawn with a blank reason", status("-status", "withdrawn   "), false, []string{"withdrawn"}},
-		{"status with a category on fixed", status("-status", "fixed", "-category", "cosmetic"), false, nil},
-		{"status with an unknown category", status("-status", "deferred whatever", "-category", "nobody-heard-of-this"), false, nil},
-		{"finding with a category on open", finding("-severity", "Minor", "-category", "doc-only"), false, nil},
 		{"finding deferring a Critical", finding(append([]string{"-severity", "Critical"}, deferred...)...), false, nil},
 		{"finding deferring an Important", finding(append([]string{"-severity", "Important"}, deferred...)...), false, nil},
 		{"finding deferring a Minor", finding(append([]string{"-severity", "Minor"}, deferred...)...), true, nil},
@@ -1864,7 +1808,6 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 		{"-ref f3", finding("-ref", "f3"), false, []string{"-ref ", "F<n>"}},
 		{"-ref F-1", finding("-ref", "F-1"), false, []string{"-ref ", "F<n>"}},
 		{"-supersedes a sha", finding("-supersedes", "1e728c4"), false, []string{"-supersedes ", "F<n>"}},
-		{"-regression-of a Jira key", finding("-regression-of", "KAN-9"), false, []string{"-regression-of ", "F<n>"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			mu.Lock()
@@ -1892,20 +1835,16 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 }
 
 // TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore pins dispatch
-// begin's role allowlist and session-token rule, one case per role kind:
-//   - accepted, reaching the store: a roles-table role (whichever coarse name
-//     the caller could have typed instead), runner and merger (folds a panel
-//     round's reports, review-panel.md) here; planner (plan.md's design,
-//     artifacts and plan steps, flow.document-fix); explorer (an Explore
-//     subagent of flow.brainstorm, kan-1033); conductor (runs implement.md,
-//     review-panel.md and verify.md).
+// begin's role shape and session-token rule, one case per kind:
+//   - accepted, reaching the store: a well-formed role name (the daemon
+//     checks it against the roles table).
 //   - refused with exit 2 before the store, exactly as `stage begin` checks
 //     its stage key -- were it checked after, the fallback would swallow the
-//     caller's own mistake as a store outage: an unknown role, naming the
-//     accepted ones; verifier (a lint or test run is no dispatch, a visual
-//     verify records visual-verifier); a session token carrying a shell
-//     substitution (it lands in every transcript as the same unexpanded
-//     string, so the harvest binding it exists for would bind nothing).
+//     caller's own mistake as a store outage: verifier (a lint or test run is
+//     no dispatch, a visual verify records visual-verifier); a session token
+//     carrying a shell substitution (it lands in every transcript as the same
+//     unexpanded string, so the harvest binding it exists for would bind
+//     nothing).
 func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-258")
@@ -1913,10 +1852,6 @@ func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 	var mu sync.Mutex
 	writes := 0
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/policy" { // the roles table the role is checked against
-			_, _ = w.Write([]byte(`{"runner":{"base":[],"optin":[]},"merger":{"base":[],"optin":[]}}`))
-			return
-		}
 		mu.Lock()
 		writes++
 		mu.Unlock()
@@ -1928,13 +1863,7 @@ func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 		reach                   bool
 		naming                  []string
 	}{
-		{"runner", "haiku", "runner-1", "mf-record-roles-table", true, nil},
-		{"planner", "opus", "task-1-implementer", "mf-record-planner-role", true, nil},
 		{"explorer", "sonnet", "explore-1", "mf-record-explorer-role", true, nil},
-		{"merger", "sonnet", "panel-0-merger", "mf-record-merger-role", true, nil},
-		{"conductor", "sonnet", "conductor", "mf-record-conductor-role", true, nil},
-		{"architect", "opus", "task-1-implementer", "mf-record-unknown-role", false,
-			[]string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor"}},
 		{"verifier", "sonnet", "task-1-implementer", "mf-record-verifier-role", false, nil},
 		{"implementer", "opus", "task-1-implementer", "mf-$(date +%s)", false, []string{"command substitution"}},
 	} {
@@ -1973,7 +1902,7 @@ func TestRecordDispatchBeginChecksRoleAndTokenBeforeTheStore(t *testing.T) {
 //     `done`, `approve` is refused); blocked needs a -cause, the prose
 //     footnote this flag exists to retire, and a -cause rides only beside
 //     blocked; -cause is environment, test-failure or missing-fixture (the
-//     recordRoles/recordEfforts precedent); -cause-detail needs a -cause.
+//     recordRoles/recordEfforts precedent).
 //   - -closes-loop is gone: an unknown flag.
 //   - -tokens is key=value pairs of the known keys, each once and a
 //     non-negative number; under Claude Code (CLAUDE_CODE_SESSION_ID set)
@@ -2021,18 +1950,14 @@ func TestDispatchEndValidatesItsFlagsBeforeTheStore(t *testing.T) {
 		{name: "an unknown cause", args: []string{"-outcome", "blocked", "-cause", "weather"}, naming: []string{"environment", "test-failure", "missing-fixture"}},
 		{name: "a cause beside no outcome", args: []string{"-cause", "environment"}},
 		{name: "blocked with a cause", args: []string{"-outcome", "blocked", "-cause", "environment"}, wire: map[string]any{"cause": "environment"}},
-		{name: "a cause detail without a cause", args: []string{"-outcome", "completed", "-cause-detail", "/tmp/verify.log"}},
-		{name: "a cause detail with a cause", args: []string{"-outcome", "blocked", "-cause", "test-failure", "-cause-detail", "/tmp/verify.log"},
-			wire: map[string]any{"cause": "test-failure", "causeDetail": "/tmp/verify.log"}},
 		{name: "-closes-loop", args: []string{"-outcome", "completed", "-closes-loop"}, naming: []string{"closes-loop"}},
 		{name: "-tokens under Claude Code", args: []string{"-tokens", "input=1,output=2"}, claude: true, naming: []string{"-tokens", "CLAUDE_CODE_SESSION_ID"}},
 		{name: "-tokens outside Claude Code", args: []string{"-tokens", "input=1,cache-read=2"}, wire: map[string]any{"tokens": map[string]any{"input": 1.0, "output": 0.0, "cache_read": 2.0, "cache_creation": 0.0}}},
 		{name: "no optional flag", wire: map[string]any{"key": "visual-verify", "sessionToken": "ff-kan510-end-cause", "endedAt": "0001-01-01T00:00:00Z"},
-			absent: []string{"agentId", "tokens", "diffBase", "commitSha", "outcome"}},
+			absent: []string{"agentId", "tokens", "commitSha", "outcome"}},
 		{name: "-agent-id given", args: []string{"-agent-id", "a0123456789abcdef"}, wire: map[string]any{"agentId": "a0123456789abcdef"}},
 		// "none" is the word for "the harness exposes no id"; it must reach the wire as an absent key, and an end that omits the flag must never clear an id begin recorded.
 		{name: "-agent-id none", args: []string{"-agent-id", "none"}, wire: map[string]any{}, absent: []string{"agentId"}},
-		{name: "-diff-base", args: []string{"-diff-base", "aa758b6a,79c0541d"}, wire: map[string]any{"diffBase": "aa758b6a,79c0541d"}},
 		{name: "an abbreviated commit", args: []string{"-commit", "99153ab4"}, naming: []string{"40"}},
 		{name: "an unknown full commit", args: []string{"-commit", "99153ab4" + strings.Repeat("0", 32)}, wire: map[string]any{}, absent: []string{"commitAt"}},
 		{name: "a known commit", args: []string{"-commit", known, "-outcome", "completed"}, wire: map[string]any{"commitAt": "2026-10-21T11:10:31Z", "commitSha": known, "outcome": "completed"}},
@@ -2216,9 +2141,6 @@ func TestRecordFindingsAndDispatchesReadTheRecord(t *testing.T) {
 // and a flag not given leaves its key absent -- absence, not an empty value,
 // since an empty one is a value the store would keep and a reader could
 // mistake for one that was recorded.
-//   - -diff-base: the sha a panel slot's delta re-run starts from, the only
-//     record of what that slot read.
-//   - -pair-pick: the pair judge's `<source>: <reason>` (KAN-1119).
 //   - the harness session (CLAUDE_CODE_SESSION_ID), binding a row no stage
 //     run's token reaches (KAN-967).
 //   - -effort: each accepted word verbatim; an explicit default is the
@@ -2228,7 +2150,6 @@ func TestRecordFindingsAndDispatchesReadTheRecord(t *testing.T) {
 //   - -request: a positive request number (kan-1081 F5).
 func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
 	t.Parallel()
-	const base = "0f1e2d3c4b5a69788796a5b4c3d2e1f009182736"
 	type tc struct {
 		name    string
 		args    []string
@@ -2237,10 +2158,8 @@ func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
 		absent  []string
 	}
 	cases := []tc{
-		{name: "no optional flag", absent: []string{"diffBase", "pairPick", "request", "agentId"}},
+		{name: "no optional flag", absent: []string{"request", "agentId"}},
 		{name: "-agent-id", args: []string{"-agent-id", "a0123456789abcdef"}, want: map[string]any{"agentId": "a0123456789abcdef"}},
-		{name: "-diff-base", args: []string{"-diff-base", base}, want: map[string]any{"diffBase": base}},
-		{name: "-pair-pick", args: []string{"-pair-pick", "judge: a docs-only plan"}, want: map[string]any{"pairPick": "judge: a docs-only plan"}},
 		{name: "the session", session: "session-kan967", want: map[string]any{"sessionId": "session-kan967"}},
 		{name: "-request", args: []string{"-request", "12"}, want: map[string]any{"request": float64(12)}},
 	}

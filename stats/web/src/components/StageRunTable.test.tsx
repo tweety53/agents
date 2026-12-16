@@ -89,7 +89,7 @@ describe("StageRunTable", () => {
 
   it("opens a run's dispatches as one attached group, says their shared prefix once, and keeps them until their closing animation ends", async () => {
     // No description: the row falls back to its action name.
-    const shared = { ...run, stage: "flow.review-panel", metrics: { dispatches: { a548eaf33f9b0cb85: {}, aeb9c995f7b6dd74f: {} } } };
+    const shared = { ...run, stage: "flow.review", metrics: { dispatches: { a548eaf33f9b0cb85: {}, aeb9c995f7b6dd74f: {} } } };
     const recs: RecordDispatch[] = [
       { ...records[0], key: "panel-2-primary" },
       { ...records[1], key: "panel-2-mutation" },
@@ -125,7 +125,7 @@ describe("StageRunTable request column", () => {
     stageRunId: id, harness: "claude-code", command: "/flow-interactive", stage, attempt: 1, sessionId: `s-${id % 2}`,
     startedAt: start, endedAt: start, outcome: "completed", request,
   });
-  const runs = [r(1, "flow.verify", "2026-01-01T10:49:00Z", 6), r(2, "flow.load-context", "2026-01-01T11:01:00Z", 7), r(3, "flow.self-review", "2026-01-01T11:30:00Z")];
+  const runs = [r(1, "flow.verify", "2026-01-01T10:49:00Z", 6), r(2, "flow.implement", "2026-01-01T11:01:00Z", 7), r(3, "flow.self-review", "2026-01-01T11:30:00Z")];
 
   it("request column leads each row with R<n>, newest first and ungrouped, when switched on", () => {
     const { container } = render(<StageRunTable stageRuns={runs} requests />);

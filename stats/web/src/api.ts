@@ -1,39 +1,13 @@
 import type { Decision } from "./components/DecisionsPanel";
 // api.ts is the typed client for flowd's HTTP surface (stats/internal/api).
 // It carries exactly the parameters the server actually accepts --
-// "from"/"to"/"project"/"breakdown"/"change"/"command"/"stage"/"model" on
-// the statistics views, and "q"/"sort"/"limit"/"offset" plus arbitrary
-// allowlisted filter fields on the two list endpoints -- and nothing
-// more. It deliberately does not filter, sort, search or paginate
-// anything client-side: the server already does that work
-// (internal/store's query allowlist), and doing it twice is exactly what
-// would make a paginated list wrong, per this task's own non-negotiable
-// requirement.
-//
-// queryFields.json (imported below) is the server's own field vocabulary
-// for SortKey.field and ListQuery.filters, not a hand-typed guess at it:
-// stats/internal/store/queryfields_test.go writes
-// store.AllowedChangeFields()/AllowedStageRunFields() to that file and
-// fails when it disagrees with the committed copy (the same
-// generated-fixture-plus-drift-test discipline
-// internal/harvest/wireshape_test.go already uses for the metrics wire
-// shape). Task 26's defect -- ChangeVariable.tsx and useRunDetail.ts
-// sorting by "updatedAt"/"startedAt", DTO field names the server's
-// allowlist has never accepted (it takes "updated_at"/"started_at") --
-// was exactly a private copy of this vocabulary going stale; importing it
-// here instead closes that gap for every future call site, not just
-// these two.
-import queryFields from "./testdata/queryFields.json";
+// "from"/"to"/"project"/"breakdown"/"change"/"command"/"stage" on the
+// statistics views, and "limit"/"offset" plus the typed filter fields on
+// the two list endpoints -- and nothing more. It deliberately does not
+// filter, search or paginate anything client-side: the server already does
+// that work, and doing it twice is exactly what would make a paginated list
+// wrong.
 
-/** Every field name GET /api/v1/changes accepts in a Filter or a SortKey,
- * mirrored from store.AllowedChangeFields() via queryFields.json -- see
- * this file's header comment. */
-export const CHANGE_QUERY_FIELDS: readonly string[] = queryFields.changeFields;
-
-/** Every field name GET /api/v1/stage-runs accepts in a Filter or a
- * SortKey, mirrored from store.AllowedStageRunFields() via
- * queryFields.json -- see this file's header comment. */
-export const STAGE_RUN_QUERY_FIELDS: readonly string[] = queryFields.stageRunFields;
 
 /** One of the four surviving statistics views' URL slugs (design.md's
  * `stats-ui-cut`: `CostPerChange`, `ModelComparison`, `PanelEconomics` and
@@ -216,30 +190,22 @@ export class ApiError extends Error {
   }
 }
 
-/** Query parameters the two list endpoints (changes, stage-runs) share, mirrored from internal/api's parseChangeQuery / parseStageRunQuery. */
-export interface SortKey {
-  field: string;
-  desc?: boolean;
-}
+/** Query parameters the two list endpoints (changes, stage-runs) share, . */
 
 export interface ListQuery {
-  /** Free-text term, matched across each endpoint's identity fields. */
-  q?: string;
-  /** Sort keys applied in order; each becomes "-field" server-side when desc. */
-  sort?: SortKey[];
   limit?: number;
   offset?: number;
   /**
    * Equality filters, field name to value -- resolved (or rejected) by
-   * the server's own allowlist (internal/store/query.go). This client
+   * the server's own allowlist . This client
    * invents no filtering of its own: every field here is sent as-is and
    * the server decides whether it is known.
    */
   filters?: Record<string, string>;
 }
 
-/** Reserved list-query parameter names a filter field must not collide with -- the same set internal/api's reservedQueryParams guards server-side. */
-const RESERVED_LIST_PARAMS: ReadonlySet<string> = new Set(["q", "sort", "limit", "offset"]);
+/** Reserved list-query parameter names a filter field must not collide with -- pagination parameters. */
+const RESERVED_LIST_PARAMS: ReadonlySet<string> = new Set(["limit", "offset"]);
 
 export interface RepoDTO {
   repoRoot: string;
@@ -253,21 +219,12 @@ export interface ChangeDTO {
   state: string;
   branch?: string;
   worktrees?: unknown;
-  artifactUrl?: string;
   jiraIssue?: string;
-  planningEffort?: string;
-  models?: unknown;
-  reviewPanelRoster?: string;
   prUrl?: string;
   repos?: RepoDTO[];
   mainCheckoutPath?: string;
   updatedAt: string;
   updatedBy: string;
-}
-
-export interface ListChangesResponse {
-  total: number;
-  changes: ChangeDTO[];
 }
 
 // --- statistics view row DTOs ---
@@ -313,10 +270,6 @@ export interface StateBoardRow {
   updatedAt: string;
   updatedBy: string;
   nextCommand: string;
-  /** The change's first and latest task-count observations (KAN-415); absent
-   * when the change was never observed -- absence, never a zero. */
-  plannedTasks?: number;
-  currentTasks?: number;
   /** Whole-life run totals (store.LiveStateRow). */
   runCount: number;
   costUsd: number;
@@ -326,8 +279,7 @@ export interface StateBoardRow {
   cost30d: number;
   wallClockMs: number;
   errors: number;
-  /** The open stage run, the done-task count and the open run's session
-   * activity; each absent when the store has none. */
+  /** The open stage run and the done-task count; each absent when the store has none. */
   currentStage?: string;
   currentStageStartedAt?: string;
   /** The latest stage run, open or not; lastStageEndedAt is absent while it is open. */
@@ -343,9 +295,6 @@ export interface StateBoardRow {
   sessionSeenAt?: string;
   /** Dispatches begun since the open stage started, ended or not. */
   openStageDispatches?: number;
-  activity?: 'working' | 'question' | 'permission' | 'idle' | 'ended';
-  activityDetail?: string;
-  activitySince?: string;
   /** The command of the change's latest stage run; tasks are its requests when it is /flow-interactive. */
   command?: string;
   /** Main's highest review-panel round and reviewer dispatches, then the self-review's (store.LiveStateRow). */
@@ -430,7 +379,6 @@ export interface SelfReviewRow {
   note: string;
   disposition: "fixed" | "filed" | "declined" | "noted" | "suggested";
   ref: string;
-  blastRadius: number | null;
   severity: string;
   /** The finding's full markdown body: what, why, how, definition of done, evidence. */
   detail: string;
@@ -618,17 +566,10 @@ export function buildStatsViewQuery(params: StatsViewParams): URLSearchParams {
 /**
  * Builds the query string the two list endpoints share, from an ListQuery.
  * A filter field colliding with a reserved parameter name is rejected here
- * -- before a request is sent -- rather than silently overwriting "q",
- * "sort", "limit" or "offset" in the resulting query string.
+ * -- before a request is sent -- rather than silently overwriting "limit" or "offset" in the resulting query string.
  */
 export function buildListQuery(query: ListQuery): URLSearchParams {
   const qs = new URLSearchParams();
-  if (query.q) {
-    qs.set("q", query.q);
-  }
-  if (query.sort && query.sort.length > 0) {
-    qs.set("sort", query.sort.map((k) => (k.desc ? `-${k.field}` : k.field)).join(","));
-  }
   if (query.limit !== undefined) {
     if (query.limit < 0) {
       throw new Error(`limit must not be negative: ${query.limit}`);
@@ -715,13 +656,6 @@ export async function fetchProjects(init?: RequestInit): Promise<string[]> {
   return (await getJSON<{ projects: string[] }>("/api/v1/projects", init)).projects;
 }
 
-/** GET /api/v1/changes?q=&sort=&limit=&offset=&<filters> */
-export async function listChanges(query: ListQuery = {}, init?: RequestInit): Promise<ListChangesResponse> {
-  const qs = buildListQuery(query);
-  const suffix = qs.toString();
-  return getJSON<ListChangesResponse>(`/api/v1/changes${suffix ? `?${suffix}` : ""}`, init);
-}
-
 /**
  * Mirrors internal/api/stats.go's stageRunDTO field for field. `metrics`
  * stays `unknown`, deliberately: it is the open JSONB bag design.md's
@@ -783,55 +717,15 @@ export interface DispatchRow {
 }
 
 /**
- * GET /api/v1/stage-runs?q=&sort=&limit=&offset=&<filters> -- the
- * stage-run counterpart of listChanges, built on the same buildListQuery
- * this client already uses for the changes list. "project" and "name" are
- * filterable here via the owning change's join (internal/store/query.go's
- * stageRunFieldColumns = stageRunOwnFieldColumns merged with
- * changeFieldColumns), which is how a caller scopes this to one change.
+ * GET /api/v1/stage-runs?limit=&offset=&<filters> -- the
+ * stage-run list, built on the same buildListQuery
+ * this client already uses for the changes list. A filter on "name" or
+ * "project" scopes the list to one change.
  */
 export async function listStageRuns(query: ListQuery = {}, init?: RequestInit): Promise<ListStageRunsResponse> {
   const qs = buildListQuery(query);
   const suffix = qs.toString();
   return getJSON<ListStageRunsResponse>(`/api/v1/stage-runs${suffix ? `?${suffix}` : ""}`, init);
-}
-
-/** GET /api/v1/changes/{project}/{name} */
-export async function getChange(project: string, name: string, init?: RequestInit): Promise<ChangeDTO> {
-  return getJSON<ChangeDTO>(`/api/v1/changes/${encodeURIComponent(project)}/${encodeURIComponent(name)}`, init);
-}
-
-/**
- * Parameters GET /api/v1/models accepts -- exactly internal/api/stats.go's
- * modelsQueryParams ("from", "to", "project"), mirroring
- * StatsViewParams's own required-from/to posture: a model list with no
- * period is a different, unbounded question the server does not offer.
- */
-export interface ModelsParams {
-  from: Date;
-  to: Date;
-  project?: string;
-}
-
-/** Mirrors internal/api/stats.go's modelsResponse. */
-export interface ModelsResponse {
-  from: string;
-  to: string;
-  project?: string;
-  /** The distinct models recorded in the period -- ModelVariable.tsx's
-   * only source for the dropdown it offers, never a hard-coded list
-   * (the stats-views requirement "The models offered"). */
-  models: string[];
-}
-
-export function buildModelsQuery(params: ModelsParams): URLSearchParams {
-  const qs = new URLSearchParams();
-  qs.set("from", params.from.toISOString());
-  qs.set("to", params.to.toISOString());
-  if (params.project) {
-    qs.set("project", params.project);
-  }
-  return qs;
 }
 
 /** The fields the run view reads of a records.Dispatch, the run record's dispatch row. */
@@ -842,8 +736,6 @@ export interface RecordDispatch {
   key?: string;
   taskId?: string;
   role: string;
-  /** The allowed-pairs role (the roles table) the dispatch ran under; the run view groups by it before the coarse store role. */
-  policyRole?: string;
   /** The review-panel slot, where the role is a panel slot. */
   slot?: string;
   model: string;
@@ -938,9 +830,7 @@ export interface RunTimings {
     fixRounds: RunMetric<{ verify: number; panel: number }>;
     departures: RunMetric<{ round: string; departures: number }[]>;
     findings: RunMetric<{ critical: number; important: number; minor: number }>;
-    flakyRetries: RunMetric<{ retries: number; runs: number }>;
     rows: RunMetric<{ open: number; aborted: number; blocked: number }>;
-    journalPending: RunMetric<number | "unknown">;
   };
   dataQuality: { id: string; label: string; count: number; unknown?: boolean; detail: string[] }[];
   definitions: RunDefinition[];
@@ -969,7 +859,6 @@ export interface SelfReviewFinding {
   note: string;
   disposition: SelfReviewRow["disposition"];
   ref?: string;
-  blastRadius?: number;
   recordedAt: string;
 }
 
@@ -982,29 +871,6 @@ export function listSelfReviewFindings(project: string, change: string, init?: R
 export function listStages(command: string, init?: RequestInit): Promise<{ stages: string[] }> {
   return getJSON<{ stages: string[] }>(`/api/v1/stages?command=${encodeURIComponent(command)}`, init);
 }
-
-/** GET /api/v1/models?from=&to=&project= */
-export async function fetchModels(params: ModelsParams, init?: RequestInit): Promise<ModelsResponse> {
-  const qs = buildModelsQuery(params);
-  return getJSON<ModelsResponse>(`/api/v1/models?${qs.toString()}`, init);
-}
-
-/** PUT /api/v1/changes/{project}/{name} -- sends the whole record, per the change record contract's write rule. */
-export async function putChange(
-  project: string,
-  name: string,
-  body: ChangeDTO,
-  init?: RequestInit,
-): Promise<ChangeDTO> {
-  const res = await fetch(`/api/v1/changes/${encodeURIComponent(project)}/${encodeURIComponent(name)}`, {
-    ...init,
-    method: "PUT",
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    body: JSON.stringify(body),
-  });
-  return handleResponse<ChangeDTO>(res);
-}
-
 
 /** One row of GET /api/v1/roles: a leading `main` entry, then every role of
  * the roles table with its pairs from flowd's store (kan-1103) -- base
@@ -1040,6 +906,9 @@ export interface SelfReviewPage {
   toReview: number;
   approved: number;
   declined: number;
+  fixed: number;
+  /** Findings of the project's whole corpus by theme, not the page's. */
+  themeCounts: Record<string, number>;
   limit: number;
   offset: number;
   rows: SelfReviewRow[];
@@ -1064,11 +933,6 @@ export function reviewSelfReviewFinding(project: string, id: number, status: "to
 /** POST /api/v1/policy/roles -- saves several roles' pairs at once. */
 export function postRolesEdit(roles: Record<string, { base: string[]; optin: string[] }>): Promise<void> {
   return sendJSON("POST", "/api/v1/policy/roles", { roles });
-}
-
-/** PUT /api/v1/policy/roles/{role} -- replaces the role's base and opt-in pairs whole. */
-export function putRolePairs(role: string, pairs: { base: string[]; optin: string[] }): Promise<void> {
-  return sendJSON("PUT", `/api/v1/policy/roles/${encodeURIComponent(role)}`, pairs);
 }
 
 

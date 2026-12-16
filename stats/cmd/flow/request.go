@@ -195,22 +195,17 @@ func requestWorktree(deps cmdDeps, dir, change string, n int) string {
 	return ""
 }
 
-// hasSDDMarker reports whether wt carries .flow/sdd/<change>/ or
-// .superpowers/sdd/<change>/.
+// hasSDDMarker reports whether wt carries .flow/sdd/<change>/.
 func hasSDDMarker(wt, change string) bool {
-	for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
-		if fi, err := os.Stat(filepath.Join(wt, sdd, change)); err == nil && fi.IsDir() {
-			return true
-		}
-	}
-	return false
+	fi, err := os.Stat(filepath.Join(wt, ".flow/sdd", change))
+	return err == nil && fi.IsDir()
 }
 
 // gateLandedRequest is design.md's Request-end guard, run in-process before
 // the write, after the change's project lookup: the
 // change's checkout (the linked worktree on branch <change>-r<n>, found with
 // or without the sdd marker for a same-repo request, else the first linked
-// worktree carrying .superpowers/sdd/<change>/, else the main checkout when
+// worktree carrying .flow/sdd/<change>/, else the main checkout when
 // it carries it), commit an ancestor of
 // origin/<base> and base an ancestor of commit, the scratch directory
 // gitignored in the session's marker-carrying checkout and tracked at commit by no path, commit the sha the
@@ -222,9 +217,9 @@ func hasSDDMarker(wt, change string) bool {
 // names a file modified between the run's begin and end; no duration is
 // evidence. A request landed in another repository (crossRepo: -C's
 // project is not the change's) whose checkout carries no
-// .superpowers/sdd/<change>/ (a markerless -r<n> worktree there does not
+// .flow/sdd/<change>/ (a markerless -r<n> worktree there does not
 // count) is checked in -C's checkout itself, without
-// the .superpowers/ checks: the session's scratch lives in the session's
+// the .flow/sdd checks: the session's scratch lives in the session's
 // repository, not that one. The checkout's panel reports must each be matched
 // by as many findings in the store for their round and slot as they declare.
 // 0 passes; 1
@@ -283,14 +278,11 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	if _, err := deps.git(wt, "merge-base", "--is-ancestor", base, commit); err != nil {
 		return refuse("-base %s is not an ancestor of -commit %s", base, commit)
 	}
-	// The session's edit scripts live under .superpowers/sdd/<change>/ in
+	// The session's edit scripts live under .flow/sdd/<change>/ in
 	// this checkout: a project that does not ignore the directory lands them
 	// on its default branch with the first request (kan-1080 self-review, F3).
 	if scratchWT != "" {
 		checkDir := ".flow/sdd/"
-		if fi, err := os.Stat(filepath.Join(scratchWT, ".flow/sdd", f.change)); err != nil || !fi.IsDir() {
-			checkDir = ".superpowers/"
-		}
 		if _, err := deps.git(scratchWT, "check-ignore", "-q", "--no-index", checkDir); err != nil {
 			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, scratchWT)
 		}
@@ -300,7 +292,7 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		return refuse("%v", err)
 	}
 	if first != "" {
-		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/sdd .flow/changes .superpowers), land that, and end again", commit, first)
+		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/sdd .flow/changes), land that, and end again", commit, first)
 	}
 	if lintDeclared(deps, wt, getenv) {
 		if green := land.LintGreen(deps.Exec, nil, wt); green != commit {
@@ -388,12 +380,12 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	return 0
 }
 
-// scratchTracked is the first path under .superpowers/ that commit tracks
+// scratchTracked is the first path under .flow/sdd or .flow/changes that commit tracks
 // in wt, "" for none (kan-1080 self-review, F3).
 func scratchTracked(deps cmdDeps, wt, commit string) (string, error) {
-	tracked, err := deps.git(wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/sdd", ".flow/changes", ".superpowers")
+	tracked, err := deps.git(wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/sdd", ".flow/changes")
 	if err != nil {
-		return "", fmt.Errorf("git ls-tree %s -- .flow/sdd .flow/changes .superpowers failed in %s: %v", commit, wt, err)
+		return "", fmt.Errorf("git ls-tree %s -- .flow/sdd .flow/changes failed in %s: %v", commit, wt, err)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(tracked), "\n")
 	return first, nil

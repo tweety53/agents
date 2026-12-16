@@ -25,16 +25,6 @@ type Env struct {
 	Environ func() []string
 	// PairJudgeTimeout is pair-judge's model-call deadline; zero means 60 s.
 	PairJudgeTimeout time.Duration
-	// SlotGate turns HeavySlot on: flow-guard's main sets it, so a test's
-	// zero Env never waits on flowd. SlotPoll is the gate's re-ask interval,
-	// zero 2 s; SlotRenew a held slot's renewal interval, zero 20 s.
-	SlotGate  bool
-	SlotPoll  time.Duration
-	SlotRenew time.Duration
-	// HookRuns is the append-only file `flow-guard hook` records each run's
-	// wall time in (records.HookRunsPath); flow-guard's main sets it, so a
-	// test's zero Env writes nothing.
-	HookRuns string
 	// Findings returns `flow record findings -change <name>`'s JSON; nil
 	// means exec the `flow` CLI on PATH, as the bash guard does.
 	Findings func(change string) ([]byte, error)
@@ -62,7 +52,6 @@ type Reasons struct {
 	mu       sync.Mutex
 	ids      []string
 	headless *Headless
-	wait     time.Duration
 	change   string
 }
 
@@ -81,24 +70,6 @@ func RecordChange(env Env, change string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.change = change
-	}
-}
-
-// Wait returns the time the run spent waiting rather than working -- a
-// heavy slot's acquisition -- which flow-guard posts as the run's wait_ms.
-func (r *Reasons) Wait() time.Duration {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.wait
-}
-
-// RecordWait adds d to the run's wait; a nil collector makes it a no-op,
-// as Reason.
-func RecordWait(env Env, d time.Duration) {
-	if r := env.Reasons; r != nil {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.wait += d
 	}
 }
 

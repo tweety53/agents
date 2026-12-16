@@ -25,7 +25,7 @@ import (
 //
 // A recorded base wins: `branch.<current>.flowBase`, written by kickoff-worktree's <base>, is
 // the base ahead of origin/HEAD (then `git remote show origin`'s HEAD branch); HEAD@{upstream}
-// is never read — on spectre/<name> it is the branch itself. A recorded base origin no longer
+// is never read — on flow/<name> it is the branch itself. A recorded base origin no longer
 // carries (`ls-remote --exit-code` status 2) is refused by name; an unreachable remote never
 // refuses.
 //

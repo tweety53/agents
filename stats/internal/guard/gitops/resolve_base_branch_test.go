@@ -102,42 +102,42 @@ func TestResolveBaseBranch(t *testing.T) {
 		{name: "recorded flowBase wins over origin/HEAD",
 			over: func(k func(...string) string) map[string]core.Result {
 				return map[string]core.Result{
-					k("branch", "--show-current"):                           ok("spectre/fixture\n"),
-					k("config", "--get", "branch.spectre/fixture.flowBase"): ok("feature/offline-mode\n"),
+					k("branch", "--show-current"):                        ok("flow/fixture\n"),
+					k("config", "--get", "branch.flow/fixture.flowBase"): ok("feature/offline-mode\n"),
 					k("-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feature/offline-mode"): ok("sha\trefs/heads/feature/offline-mode\n"),
 				}
 			}, wantOut: "feature/offline-mode\n"},
 		{name: "recorded flowBase equals the current branch",
 			over: func(k func(...string) string) map[string]core.Result {
 				return map[string]core.Result{
-					k("branch", "--show-current"):                           ok("spectre/fixture\n"),
-					k("config", "--get", "branch.spectre/fixture.flowBase"): ok("spectre/fixture\n"),
+					k("branch", "--show-current"):                        ok("flow/fixture\n"),
+					k("config", "--get", "branch.flow/fixture.flowBase"): ok("flow/fixture\n"),
 				}
 			}, wantRc: 1, reason: "base-is-current-branch",
 			wantErr: func(string) string {
-				return "resolve-base-branch: base branch 'spectre/fixture' is the same as the current branch — refusing to compare a branch with itself\n"
+				return "resolve-base-branch: base branch 'flow/fixture' is the same as the current branch — refusing to compare a branch with itself\n"
 			}},
 		{name: "hostile recorded flowBase",
 			over: func(k func(...string) string) map[string]core.Result {
 				return map[string]core.Result{
-					k("branch", "--show-current"):                           ok("spectre/fixture\n"),
-					k("config", "--get", "branch.spectre/fixture.flowBase"): ok("-x\n"),
+					k("branch", "--show-current"):                        ok("flow/fixture\n"),
+					k("config", "--get", "branch.flow/fixture.flowBase"): ok("-x\n"),
 				}
 			}, wantRc: 1, reason: "base-name-invalid", wantErr: func(string) string { return invalid }},
 		{name: "request branch inherits the session's flowBase",
 			over: func(k func(...string) string) map[string]core.Result {
 				return map[string]core.Result{
-					k("branch", "--show-current"):                           ok("spectre/fixture-r2\n"),
-					k("config", "--get", "branch.spectre/fixture.flowBase"): ok("feature/offline-mode\n"),
+					k("branch", "--show-current"):                        ok("flow/fixture-r2\n"),
+					k("config", "--get", "branch.flow/fixture.flowBase"): ok("feature/offline-mode\n"),
 					k("-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feature/offline-mode"): ok("sha\n"),
 				}
 			}, wantOut: "feature/offline-mode\n"},
 		{name: "request branch's own flowBase wins",
 			over: func(k func(...string) string) map[string]core.Result {
 				return map[string]core.Result{
-					k("branch", "--show-current"):                                                                             ok("spectre/fixture-r2\n"),
-					k("config", "--get", "branch.spectre/fixture.flowBase"):                                                   ok("feature/offline-mode\n"),
-					k("config", "--get", "branch.spectre/fixture-r2.flowBase"):                                                ok("feature/other\n"),
+					k("branch", "--show-current"):                                                                             ok("flow/fixture-r2\n"),
+					k("config", "--get", "branch.flow/fixture.flowBase"):                                                      ok("feature/offline-mode\n"),
+					k("config", "--get", "branch.flow/fixture-r2.flowBase"):                                                   ok("feature/other\n"),
 					k("-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/feature/other"): ok("sha\n"),
 				}
 			}, wantOut: "feature/other\n"},

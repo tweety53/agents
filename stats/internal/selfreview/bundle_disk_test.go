@@ -14,7 +14,7 @@ import (
 func changeWorktree(t *testing.T) string {
 	t.Helper()
 	wt := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(wt, "spectre/changes/demo"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(wt, ".flow/changes/demo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return wt
@@ -35,7 +35,7 @@ func TestBundleReadsChangeFilesFromTheWorktree(t *testing.T) {
 	writeChangeDir(t, wt, "demo", map[string]string{"design.md": "# demo design\n"})
 	writeChangeDir(t, wt, "demo", files)
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, gitAt(wt, nil))
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{wt}, nil, gitAt(wt, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestBundleFinishRangeIsMergeBaseToHead(t *testing.T) {
 		"merge-base HEAD origin/main":                           "base1\n",
 		"log --first-parent --stat base1..HEAD":                 "commit second\n\n    fix(demo): second\n\ncommit first\n\n    feat(demo): first\n",
 	})
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{wt}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -85,11 +85,11 @@ func TestBundleFinishRangeUsesLandBaseAfterLand(t *testing.T) {
 	wt := changeWorktree(t)
 	g := gitAt(wt, map[string]string{
 		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
-		"config --get branch.spectre/demo.flowLandBase":         "land0\n",
+		"config --get branch.flow/demo.flowLandBase":            "land0\n",
 		"log --first-parent --stat land0..HEAD":                 "commit second\n\ncommit first\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{wt}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{wt}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}

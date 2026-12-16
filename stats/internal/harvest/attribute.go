@@ -50,10 +50,7 @@ type Window struct {
 	// fallback (fallbackWindow). Nil while the change is unfinished or the
 	// run belongs to no change, and then the fallback is unbounded.
 	ChangeFinishedAt *time.Time
-	// Abandoned is true for a run SweepAbandoned closed (outcome
-	// 'abandoned'): its EndedAt was set after the fact, possibly back to the
-	// next stage's start, so a record past it may have been counted to it
-	// while it was still open -- AttributeGaps' reason to skip such records.
+	// Abandoned is true for a run SweepAbandoned closed (outcome 'abandoned').
 	Abandoned bool
 }
 
@@ -146,7 +143,7 @@ type WindowSource interface {
 // price, because guessing which of the two rates applied is a 37.5%-to-60%
 // error in whichever direction is wrong (task 23's own plan-provenance
 // note). All three cache-creation fields omit themselves from the JSON
-// encoding when zero (jsonb_deep_add, 0005_jsonb_deep_add.sql, sums
+// encoding when zero (jsonb_deep_add, 0001_schema.sql, sums
 // numeric leaves at any depth -- an absent key contributes nothing to that
 // sum, exactly like a zero would, so omitting it changes no total; it
 // only keeps a batch that saw no unknown-split usage from ever writing a
@@ -259,7 +256,7 @@ type Delta struct {
 	Total  TokenDelta
 	Models map[string]TokenDelta
 	// Dispatches is the same messages broken out a third way, by the
-	// agentId each subagent transcript line carries (KAN-201), keyed by
+	// agentId each subagent transcript line carries, keyed by
 	// that agentId and feeding the metrics bag's "dispatches.<agentId>"
 	// key (encodePatches, watcher.go, adds that dispatch's descriptors
 	// alongside these token figures -- Attribute itself sees only
@@ -318,7 +315,7 @@ type ModelBucket struct {
 
 // DispatchBucket is one dispatch's contribution to a stage run's metrics
 // bag, nested under "dispatches.<agentId>" -- ModelBucket's own shape
-// (above) extended with that dispatch's own descriptors (KAN-201), read
+// (above) extended with that dispatch's own descriptors, read
 // from its transcript's sibling meta sidecar by ReadDispatchMeta
 // (transcript.go) and threaded through by encodePatches (watcher.go),
 // which alone knows which file a batch of records came from; Attribute
@@ -331,12 +328,12 @@ type ModelBucket struct {
 // the same absence-is-never-a-value rule DispatchMeta's own doc comment
 // states, applied one level down at the metrics-bag encoding. All four
 // descriptors resolve last-write-wins under jsonb_deep_add
-// (0005_jsonb_deep_add.sql) while Tokens' nested leaves sum -- exactly
+// (0001_schema.sql) while Tokens' nested leaves sum -- exactly
 // what a dispatch whose token figures grow across batches, but whose
 // descriptors never change once its sidecar is written, needs. That
 // requires every descriptor to reach jsonb_deep_add as something other
 // than a JSON *number*: the function's own rule is "sum two numbers at
-// the same key, else b replaces a" (0005_jsonb_deep_add.sql:61-62), so a
+// the same key, else b replaces a" (0001_schema.sql), so a
 // numeric leaf never resolves last-write-wins at all -- it accumulates.
 // AgentType, Description and Model are strings on the wire already, so
 // this holds for them for free; SpawnDepth needs its own encoding to get
@@ -403,9 +400,9 @@ type DispatchBucket struct {
 // records broken out by model, additive per model exactly like Tokens is
 // additive overall, so two batches touching the same run and the same
 // model sum rather than replace with no merge code and no migration
-// (0005_jsonb_deep_add.sql sums numeric leaves at any depth). Dispatches
+// (0001_schema.sql sums numeric leaves at any depth). Dispatches
 // is the same batch's records broken out a third way, by agentId
-// (KAN-201) -- additive per dispatch's Tokens exactly like Models is
+// -- additive per dispatch's Tokens exactly like Models is
 // additive per model, with that dispatch's descriptors resolved
 // last-write-wins alongside it (DispatchBucket's own doc comment).
 // Effort is last-write-wins, like every other non-numeric leaf under
@@ -439,11 +436,11 @@ type MetricsPatch struct {
 	// to decide whether a run's models are priced at their fast-mode
 	// input/output rate. Last-write-wins through jsonb_deep_add, like
 	// Effort: two strings at the same key fall to "b replaces a"
-	// (0005_jsonb_deep_add.sql's own doc comment), which is correct here
+	// (0001_schema.sql's own doc comment), which is correct here
 	// for the same reason it is correct for Effort.
 	Speed string `json:"speed,omitempty"`
 	// Apportioned is the dispatch row's concurrency-attribution record
-	// (KAN-414): when a record's usage reached this dispatch apportioned
+	//: when a record's usage reached this dispatch apportioned
 	// across concurrent candidates rather than attributed outright, the
 	// patch carries how many record-shares arrived that way. It is a
 	// pointer so a dispatch nothing was apportioned to writes no key at
@@ -496,7 +493,7 @@ func NewAttributor(windows WindowSource) *Attributor {
 // method computes is either applied exactly once or not applied at all,
 // never twice. The same holds per model: two batches touching the same
 // run and the same model add rather than replace once committed
-// (jsonb_deep_add, 0005_jsonb_deep_add.sql), so Attribute never needs to
+// (jsonb_deep_add, 0001_schema.sql), so Attribute never needs to
 // see more than one batch's worth of records to compute a correct delta.
 //
 // A record no window contains is spend between two stage windows -- a
@@ -507,40 +504,6 @@ func NewAttributor(windows WindowSource) *Attributor {
 // pre-first-mark-unattributed: whatever the session did before the run), or
 // that fall after every candidate's change finished are not attributed.
 func (a *Attributor) Attribute(ctx context.Context, records []Record) (map[int64]Delta, error) {
-	return a.attribute(ctx, records, func(windows []Window, ts time.Time) (Window, bool) {
-		if w, ok := bestWindow(windows, ts); ok {
-			return w, true
-		}
-		return fallbackWindow(windows, ts)
-	})
-}
-
-// AttributeGaps is Attribute restricted to the records the pre-fix rule
-// dropped: those bestWindow places nowhere and fallbackWindow places
-// somewhere. Watcher.BackfillStageGaps runs it over bytes already
-// harvested, where every record a window contains was counted already
-// (decision gap-backfill-once-at-startup). A record past an abandoned window
-// of its session that began at or before it is skipped too: that window was
-// open when the record was harvested, and counted it, before the sweep moved
-// its end mark back -- the back-fill cannot tell it from a dropped one, and
-// would add it twice.
-func (a *Attributor) AttributeGaps(ctx context.Context, records []Record) (map[int64]Delta, error) {
-	return a.attribute(ctx, records, func(windows []Window, ts time.Time) (Window, bool) {
-		if _, ok := bestWindow(windows, ts); ok {
-			return Window{}, false
-		}
-		if _, ok := latestWindow(windows, func(w Window) bool { return w.Abandoned && !w.StartedAt.After(ts) }); ok {
-			return Window{}, false
-		}
-		return fallbackWindow(windows, ts)
-	})
-}
-
-// attribute is the body Attribute and AttributeGaps share: it groups
-// records by session, asks place for each record's window among its
-// session's, and builds one Delta per placed stage run. A record place
-// answers false for is not attributed.
-func (a *Attributor) attribute(ctx context.Context, records []Record, place func([]Window, time.Time) (Window, bool)) (map[int64]Delta, error) {
 	deltas := make(map[int64]Delta)
 	if len(records) == 0 {
 		return deltas, nil
@@ -554,9 +517,11 @@ func (a *Attributor) attribute(ctx context.Context, records []Record, place func
 			return nil, fmt.Errorf("harvest: windows for session %s: %w", sessionID, err)
 		}
 		for _, r := range bySession[sessionID] {
-			w, ok := place(windows, r.Timestamp)
+			w, ok := bestWindow(windows, r.Timestamp)
 			if !ok {
-				continue
+				if w, ok = fallbackWindow(windows, r.Timestamp); !ok {
+					continue
+				}
 			}
 			d := deltas[w.StageRunID]
 			d.Signals.bucket(r.IsSidechain).add(r)
@@ -823,7 +788,7 @@ func NewDispatchAttributor(windows DispatchWindowSource) *DispatchAttributor {
 // comments say why only sidechain records reach either pass at all).
 //
 // ApportionedRecords counts the record-shares this dispatch received
-// through apportionment (KAN-414) -- records bestDispatchWindow could not
+// through apportionment -- records bestDispatchWindow could not
 // attribute to one window, split across the candidates instead -- as
 // opposed to shares attributed outright. It rides the metrics patch as
 // the dispatch row's concurrency-attribution record, so a figure built
@@ -874,7 +839,7 @@ func (d DispatchDelta) patch() MetricsPatch {
 //
 // A record bestDispatchWindow cannot attribute to one window -- its agent
 // id or timestamp matched more than one candidate -- is no longer
-// discarded (KAN-414): its usage is apportioned across the candidates
+// discarded: its usage is apportioned across the candidates
 // pro-rata by window duration, each share landing in that candidate's
 // delta beside an incremented ApportionedRecords, so the dispatch rows
 // carry the spend instead of naming it lost. bestDispatchWindow's
@@ -893,7 +858,7 @@ func (d DispatchDelta) patch() MetricsPatch {
 // containing it, by interval alone, and lands in the Main bucket --
 // without this, every inline implementer row read "not
 // measured" forever, since a parent has no figure of its own to pass to
-// `dispatch end -tokens` (kan-930's ledger: 33 of 79 rows). A
+// `dispatch end -tokens`. A
 // main-thread record inside no inline window stays the stage run's alone,
 // as before. An inline row recorded around one blocking command -- the
 // parent issues the call before `begin` and writes its next record after
@@ -1012,7 +977,7 @@ func (a *DispatchAttributor) Attribute(ctx context.Context, records []Record) (m
 }
 
 // apportionRecord splits one ambiguous record's usage across its candidate
-// dispatch windows pro-rata by duration (KAN-414), crediting each share
+// dispatch windows pro-rata by duration, crediting each share
 // to that candidate's bucket for the record's side (Sidechain, or Main
 // for a main-thread record shared by inline windows) and counting one
 // apportioned record-share per candidate.
@@ -1280,7 +1245,7 @@ func bestDispatchWindow(windows []DispatchWindow, agentID string, ts time.Time) 
 // same shape DispatchAttributor.Attribute returns, so the watcher merges
 // it through MergeDispatchMetrics unchanged.
 //
-// This is kan-357's "record each dispatch's own usage at the source": an
+// Each dispatch's own usage is recorded at the source: an
 // agent transcript (subagents/agent-<id>.jsonl) IS one agent's usage, so
 // the only question left is which of that agent's own dispatch rows a
 // record belongs to -- a question that exists only because one resumed

@@ -95,32 +95,6 @@ func (f *fakeStore) EndDispatch(_ context.Context, projectKey, change string, in
 	return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q", store.ErrDispatchNotFound, projectKey, change, in.Key)
 }
 
-// RetimeDispatch mirrors store.Store.RetimeDispatch: a reason is required,
-// the row must be this change's, and the first retime's replaced instants
-// are kept across later ones.
-func (f *fakeStore) RetimeDispatch(_ context.Context, projectKey, change string, in records.DispatchRetime) (records.Dispatch, error) {
-	if in.Reason == "" || in.StartedAt.After(in.EndedAt) {
-		return records.Dispatch{}, fmt.Errorf("%w: dispatch %d", store.ErrInvalidRetime, in.ID)
-	}
-	for i := range f.dispatches {
-		d := &f.dispatches[i]
-		if d.projectKey != projectKey || d.changeName != change || d.dispatch.ID != in.ID {
-			continue
-		}
-		r := records.Retime{Reason: in.Reason, At: time.Now(), StartedAt: d.dispatch.StartedAt, EndedAt: d.dispatch.EndedAt}
-		if d.dispatch.Retimed != nil {
-			r.StartedAt, r.EndedAt = d.dispatch.Retimed.StartedAt, d.dispatch.Retimed.EndedAt
-		}
-		ended := in.EndedAt
-		d.dispatch.StartedAt, d.dispatch.EndedAt, d.dispatch.Retimed = in.StartedAt, &ended, &r
-		if in.CommitSHA != "" {
-			d.dispatch.CommitSHA = in.CommitSHA
-		}
-		return d.dispatch, nil
-	}
-	return records.Dispatch{}, fmt.Errorf("%w: %d", store.ErrDispatchNotFound, in.ID)
-}
-
 // UpsertFinding mirrors store.Store.UpsertFinding: a ref is unique per
 // change; the boolean reports insert (201) versus replace (200).
 func (f *fakeStore) UpsertFinding(_ context.Context, projectKey, change string, in records.Finding) (records.Finding, bool, error) {
@@ -148,15 +122,12 @@ func (f *fakeStore) UpsertFinding(_ context.Context, projectKey, change string, 
 }
 
 // SetFindingStatus rewrites one finding's status, ErrFindingNotFound for an unknown ref.
-func (f *fakeStore) SetFindingStatus(_ context.Context, projectKey, change, ref, status, category string) error {
+func (f *fakeStore) SetFindingStatus(_ context.Context, projectKey, change, ref, status string) error {
 	f.recordCalls++
 	if f.setFindingStatusErr != nil {
 		return f.setFindingStatusErr
 	}
 	// Judged before existence, in the real store's order.
-	if category != "" && !strings.HasPrefix(status, "deferred") {
-		return fmt.Errorf("%w: %s in %s/%s", store.ErrCategoryNotDeferred, ref, projectKey, change)
-	}
 	if rest, ok := strings.CutPrefix(status, "withdrawn"); ok && strings.TrimSpace(rest) == "" {
 		return fmt.Errorf("%w: %s in %s/%s", store.ErrWithdrawnReasonMissing, ref, projectKey, change)
 	}
@@ -164,7 +135,6 @@ func (f *fakeStore) SetFindingStatus(_ context.Context, projectKey, change, ref,
 		r := &f.findings[i]
 		if r.projectKey == projectKey && r.changeName == change && r.finding.Ref == ref {
 			r.finding.Status = status
-			r.finding.Category = category
 			return nil
 		}
 	}
@@ -246,25 +216,15 @@ func refDigits(ref string) (int, bool) {
 	return n, true
 }
 
-// RecordVerifyRun mirrors store.Store.RecordVerifyRun: every call inserts
-// a new row; an unknown change is store.ErrChangeNotFound.
-func (f *fakeStore) RecordVerifyRun(_ context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error) {
-	f.recordCalls++
-	key := changeKey(projectKey, change)
-	if _, ok := f.changes[key]; !ok {
-		return records.VerifyRun{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
+// RolePairs is the roles table the dispatch write checks a role against: the
+// thirteen roles of model-policy.md.
+func (f *fakeStore) RolePairs(context.Context) (map[string]store.RolePolicy, error) {
+	out := map[string]store.RolePolicy{}
+	for _, r := range []string{"decider", "designer", "explorer", "fixer", "general", "implementer", "operator-asked",
+		"pair-judge", "panel-rerun", "panel-reviewer", "planner", "self-review-pass", "visual-verifier"} {
+		out[r] = store.RolePolicy{}
 	}
-	if f.verifyRuns == nil {
-		f.verifyRuns = map[string][]records.VerifyRun{}
-	}
-	in.ID = int64(len(f.verifyRuns[key]) + 1)
-	f.verifyRuns[key] = append(f.verifyRuns[key], in)
-	return in, nil
-}
-
-// ListVerifyRuns reads a change's runs in insertion order.
-func (f *fakeStore) ListVerifyRuns(_ context.Context, projectKey, change string) ([]records.VerifyRun, error) {
-	return f.verifyRuns[changeKey(projectKey, change)], nil
+	return out, nil
 }
 
 // --- decisions ---
@@ -274,17 +234,6 @@ type decisionRecord struct {
 	decision   records.Decision
 	projectKey string
 	changeName string
-}
-
-func (f *fakeStore) ChangeSummary(_ context.Context, projectKey, change string) (records.ChangeSummary, error) {
-	f.recordCalls++
-	if f.changeSummaryErr != nil {
-		return records.ChangeSummary{}, f.changeSummaryErr
-	}
-	if _, ok := f.changes[changeKey(projectKey, change)]; !ok || !f.summaryFound {
-		return records.ChangeSummary{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, projectKey, change)
-	}
-	return records.ChangeSummary{ID: 1, Summary: f.recordedSummary, RecordedAt: time.Now()}, nil
 }
 
 func (f *fakeStore) StageCompleted(_ context.Context, _, _, key string) (bool, error) {
@@ -418,9 +367,26 @@ func findingBody(ref string, round int, status string) map[string]any {
 		"ref":      ref,
 		"round":    round,
 		"slot":     "principles",
-		"severity": "major",
+		"severity": "important",
 		"note":     "the handler swallows the decode error",
 		"status":   status,
+	}
+}
+
+// findingWith is findingBody("F1", 0, "open") carrying severity.
+func findingWith(severity string) map[string]any {
+	b := findingBody("F1", 0, "open")
+	b["severity"] = severity
+	return b
+}
+
+// A finding's severity is stored lowercase, whichever case the caller wrote.
+func TestFindingSeverityIsStoredLowercase(t *testing.T) {
+	t.Parallel()
+	ts, fs := recordTestServer(t, "proj", "kan-1")
+	recPost(t, ts, "/findings", findingWith("Important"), http.StatusCreated)
+	if len(fs.findings) != 1 || fs.findings[0].finding.Severity != "important" {
+		t.Errorf("stored findings = %+v, want one with severity important", fs.findings)
 	}
 }
 
@@ -521,7 +487,7 @@ func TestRecordDispatchRoute(t *testing.T) {
 	if replayed.ID != first.ID || replayed.Seq != first.Seq || len(fs.dispatches) != 1 {
 		t.Errorf("replay = %d/seq %d with %d rows, want the original %d/seq %d only", replayed.ID, replayed.Seq, len(fs.dispatches), first.ID, first.Seq)
 	}
-	next := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches", dispatchBody("reviewer", "sonnet"), http.StatusCreated))
+	next := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches", dispatchBody("panel-reviewer", "sonnet"), http.StatusCreated))
 	if next.Seq != 2 || len(fs.dispatches) != 2 {
 		t.Errorf("second seq = %d with %d rows, want 2 and 2", next.Seq, len(fs.dispatches))
 	}
@@ -534,7 +500,7 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 	t.Parallel()
 	ts, fs := recordTestServer(t, "proj", "kan-1")
 	slot := func(s string) map[string]any {
-		b := dispatchBody("reviewer", "opus")
+		b := dispatchBody("panel-reviewer", "opus")
 		b["slot"], b["key"] = s, "panel-1-"+s
 		return b
 	}
@@ -546,8 +512,12 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 		{"dispatch, not JSON", "/dispatches", `{"role":`, ""},
 		{"dispatch, an unknown field", "/dispatches", `{"role":"implementer","model":"opus","startedAt":"2026-08-22T09:00:00Z","spent":3}`, ""},
 		{"finding, not JSON", "/findings", `{"ref":`, ""},
-		{"finding, an unknown field", "/findings", `{"ref":"F1","round":0,"slot":"principles","severity":"major","note":"n","status":"open","blame":"me"}`, ""},
-		{"verifier role", "/dispatches", dispatchBody("verifier", "opus"), "verifier is no role"},
+		{"finding, an unknown field", "/findings", `{"ref":"F1","round":0,"slot":"principles","severity":"important","note":"n","status":"open","blame":"me"}`, ""},
+		{"dispatch without a model", "/dispatches", dispatchBody("implementer", ""), "both required"},
+		{"bare exp- slot", "/dispatches", slot("exp-"), "not a review-panel slot"},
+		{"verifier role", "/dispatches", dispatchBody("verifier", "opus"), "not a role of the roles table"},
+		{"legacy reviewer role", "/dispatches", dispatchBody("reviewer", "opus"), "not a role of the roles table"},
+		{"finding severity High", "/findings", findingWith("High"), "not critical, important or minor"},
 		{"per-task reviewer key as slot", "/dispatches", slot("task-27+28-reviewer"), ""},
 		{"self-review pass as slot", "/dispatches", slot("primary+self-review-pass"), ""},
 		{"end without a key", "/dispatches/end", map[string]any{"sessionToken": "mf-record-api"}, ""},
@@ -593,7 +563,7 @@ func TestDispatchRouteStampsAZeroInstant(t *testing.T) {
 		t.Errorf("stamped startedAt = %s, want an instant near the write", started)
 	}
 	supplied := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
-	override := dispatchBody("reviewer", "sonnet")
+	override := dispatchBody("panel-reviewer", "sonnet")
 	override["startedAt"] = supplied.Format(time.RFC3339)
 	recPost(t, ts, "/dispatches", override, http.StatusCreated)
 	if got := fs.dispatches[1].dispatch.StartedAt; !got.Equal(supplied) {
@@ -607,26 +577,6 @@ func TestDispatchRouteStampsAZeroInstant(t *testing.T) {
 	if closed.EndedAt == nil || time.Since(*closed.EndedAt) > time.Minute || closed.StartedAt.IsZero() {
 		t.Errorf("stamped close = %+v, want an endedAt near the write and startedAt kept", closed)
 	}
-}
-
-func TestRetimeDispatchRoute(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	recPost(t, ts, "/dispatches", dispatchBody("implementer", "opus"), http.StatusCreated)
-	id := fs.dispatches[0].dispatch.ID
-	body := map[string]any{
-		"id": id, "startedAt": "2026-11-16T10:00:00Z", "endedAt": "2026-11-16T10:30:00Z",
-		"commitSha": "abc1234", "reason": "late begin",
-	}
-	got := decodeBody[records.Dispatch](t, recPost(t, ts, "/dispatches/retime", body, http.StatusOK))
-	want := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
-	if got.ID != id || !got.StartedAt.Equal(want) || got.CommitSHA != "abc1234" || got.Retimed == nil || got.Retimed.Reason != "late begin" {
-		t.Fatalf("retimed row = %+v, want id %d started %v commit abc1234 retimed by \"late begin\"", got, id, want)
-	}
-	delete(body, "reason")
-	recPost(t, ts, "/dispatches/retime", body, http.StatusBadRequest)
-	body["reason"], body["id"] = "late begin", id+999
-	recPost(t, ts, "/dispatches/retime", body, http.StatusNotFound)
 }
 
 // An end finds the row its begin opened by session token and key (200, the
@@ -677,18 +627,19 @@ func TestEndDispatchRouteTakesAStampedRowsEndFromItsAgent(t *testing.T) {
 	finished := time.Date(2026, 8, 22, 9, 5, 0, 0, time.UTC)
 	asked := 0
 	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, fs, fs, fs, fs, nil,
-		api.WithAgentEnds(func(agentID string) (time.Time, bool) {
+		api.ServerConfig{AgentEnd: func(agentID string) (time.Time, bool) {
 			asked++
 			return finished, agentID == "a-slot"
-		}))
+		}})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
 	ts := newInprocServer(t, srv.Handler())
 	t.Cleanup(ts.Close)
 
-	begin := dispatchBody("reviewer", "opus")
+	begin := dispatchBody("panel-reviewer", "opus")
 	begin["agentId"] = "a-slot"
+	begin["key"] = "task-3-reviewer"
 	recPost(t, ts, "/dispatches", begin, http.StatusCreated)
 	end := dispatchEndBody("task-3-reviewer")
 	delete(end, "endedAt")
@@ -729,7 +680,7 @@ func TestFindingRoutes(t *testing.T) {
 func TestRunRecordRouteReturnsDispatchesAndFindingsInOrder(t *testing.T) {
 	t.Parallel()
 	ts, _ := recordTestServer(t, "proj", "kan-1")
-	for _, role := range []string{"implementer", "reviewer", "panel-fix"} {
+	for _, role := range []string{"implementer", "panel-reviewer", "fixer"} {
 		recPost(t, ts, "/dispatches", dispatchBody(role, "opus"), http.StatusCreated)
 	}
 	for _, ref := range []string{"F10", "F2", "F1"} {
@@ -750,32 +701,6 @@ func TestRunRecordRouteReturnsDispatchesAndFindingsInOrder(t *testing.T) {
 	}
 	if got.Change != "kan-1" || fmt.Sprint(seqs) != "[1 2 3]" || fmt.Sprint(refs) != "[F1 F2 F10]" {
 		t.Errorf("change %q seqs %v refs %v, want kan-1 [1 2 3] [F1 F2 F10]", got.Change, seqs, refs)
-	}
-}
-
-// cost-status is derived from the real run record: tokens outrank a stamp, a
-// stamp-only and an empty bag are unattributed.
-func TestCostStatusRouteDerivesFromTheRealRunRecord(t *testing.T) {
-	t.Parallel()
-	ts, _ := recordTestServer(t, "proj", "kan-1")
-	zero := `{"input":0,"output":0,"cache_read":0,"cache_creation":0}`
-	for key, metrics := range map[string]string{
-		"tokens-only":       `{"tokens":{"main":{"input":100,"output":20,"cache_read":0,"cache_creation":0},"sidechain":` + zero + `}}`,
-		"unattributed-only": `{"unattributed":{"reason":"session never bound"}}`,
-		"both":              `{"tokens":{"main":` + zero + `,"sidechain":` + zero + `},"unattributed":{"reason":"matched more than one dispatch","candidates":2}}`,
-		"neither":           `{}`,
-	} {
-		body := dispatchBody("implementer", "opus")
-		body["key"], body["metrics"] = key, json.RawMessage(metrics)
-		recPost(t, ts, "/dispatches", body, http.StatusCreated)
-	}
-	code, body := doGet(t, ts, recordsPath("proj", "kan-1")+"/cost-status")
-	if code != http.StatusOK {
-		t.Fatalf("GET cost-status = %d (%s), want 200", code, body)
-	}
-	got := decodeBody[records.CostStatus](t, []byte(body))
-	if got.Unattributed != 2 || got.Reasons["session never bound"] != 1 || got.Reasons["not measured"] != 1 || len(got.Reasons) != 2 {
-		t.Errorf("cost status = %+v, want 2 unattributed: one never bound, one not measured", got)
 	}
 }
 
@@ -903,8 +828,7 @@ func TestRecordPanelPassRoute(t *testing.T) {
 	}
 }
 
-// A status PATCH lands its deferral category (and a category-less write
-// clears it); a category off a deferral or a bare withdrawn is 409, never the
+// A status PATCH lands the status; a bare withdrawn is 409, never the
 // 500 the client would journal for a replay that cannot succeed.
 func TestSetFindingStatusRoute(t *testing.T) {
 	t.Parallel()
@@ -912,73 +836,19 @@ func TestSetFindingStatusRoute(t *testing.T) {
 	recPost(t, ts, "/findings", findingBody("F1", 0, "open"), http.StatusCreated)
 	url := ts.URL + recordsPath("proj", "kan-1") + "/findings/F1"
 	for _, tc := range []struct {
-		body     map[string]any
-		want     int
-		category string
+		body       map[string]any
+		want       int
+		wantStatus string
 	}{
-		{map[string]any{"status": "deferred doc wording only", "category": "doc-only"}, http.StatusNoContent, "doc-only"},
-		{map[string]any{"status": "fixed"}, http.StatusNoContent, ""},
-		{map[string]any{"status": "fixed", "category": "cosmetic"}, http.StatusConflict, ""},
-		{map[string]any{"status": "withdrawn"}, http.StatusConflict, ""},
+		{map[string]any{"status": "fixed"}, http.StatusNoContent, "fixed"},
+		{map[string]any{"status": "withdrawn"}, http.StatusConflict, "fixed"},
 	} {
 		if status, body := patchJSON(t, url, tc.body); status != tc.want {
 			t.Fatalf("PATCH %v = %d (%s), want %d", tc.body, status, body, tc.want)
 		}
-		if got := fs.findings[0].finding.Category; got != tc.category {
-			t.Errorf("after PATCH %v category = %q, want %q", tc.body, got, tc.category)
+		if got := fs.findings[0].finding.Status; got != tc.wantStatus {
+			t.Errorf("after PATCH %v status = %q, want %q", tc.body, got, tc.wantStatus)
 		}
-	}
-}
-
-// TestRecordVerifyRunHandler pins the runs routes: 201 with the stored row,
-// 400 for a kind outside the closed set or a negative seconds (before the
-// store), 404 for an unknown change, and the GET reading rows oldest first.
-func TestRecordVerifyRunHandler(t *testing.T) {
-	t.Parallel()
-	ts, fs := recordTestServer(t, "proj", "kan-1")
-	url := ts.URL + recordsPath("proj", "kan-1") + "/runs"
-
-	ok := records.VerifyRun{Kind: "run-verify-list", Label: "test", Seconds: 12, Tests: 30, Failed: 2, ExitCode: 1}
-	resp, body := postJSON(t, url, ok)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST runs = %d (%s), want 201", resp.StatusCode, body)
-	}
-	second := ok
-	second.Kind, second.Label = "recapture", "visual"
-	if resp, body := postJSON(t, url, second); resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST second run = %d (%s), want 201", resp.StatusCode, body)
-	}
-
-	calls := fs.recordCalls
-	for name, bad := range map[string]records.VerifyRun{
-		"bad kind":         {Kind: "visual", Label: "test"},
-		"negative seconds": {Kind: "recapture", Label: "test", Seconds: -1},
-		"empty label":      {Kind: "recapture"},
-		"negative flaky":   {Kind: "recapture", Label: "test", Flaky: new(-1)},
-	} {
-		if resp, body := postJSON(t, url, bad); resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s: POST runs = %d (%s), want 400", name, resp.StatusCode, body)
-		}
-	}
-	if fs.recordCalls != calls {
-		t.Errorf("a refused run reached the store")
-	}
-
-	if resp, body := postJSON(t, ts.URL+recordsPath("proj", "nope")+"/runs", ok); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("POST runs on unknown change = %d (%s), want 404", resp.StatusCode, body)
-	}
-
-	getResp, err := http.Get(url)
-	if err != nil {
-		t.Fatalf("GET runs: %v", err)
-	}
-	defer getResp.Body.Close()
-	var got []records.VerifyRun
-	if err := json.NewDecoder(getResp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode GET runs: %v", err)
-	}
-	if len(got) != 2 || got[0].Kind != "run-verify-list" || got[1].Label != "visual" || got[0].Tests != 30 {
-		t.Errorf("GET runs = %+v, want both rows oldest first", got)
 	}
 }
 

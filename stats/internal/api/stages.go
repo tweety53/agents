@@ -27,7 +27,7 @@ type StageStore interface {
 	BeginStage(ctx context.Context, in store.BeginStageInput) (store.StageRun, error)
 	EndStage(ctx context.Context, stageRunID int64, endedAt time.Time, outcome string) error
 	MergeMetrics(ctx context.Context, stageRunID int64, patch json.RawMessage) error
-	QueryStageRuns(ctx context.Context, q store.Query) ([]store.StageRun, int, error)
+	QueryStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, int, error)
 	PutChange(ctx context.Context, c store.Change) error
 	// FindChangesByName backs ChangeProject: a mark sent from another
 	// project's checkout lands on the change's own row.
@@ -64,10 +64,6 @@ type stageBeginRequest struct {
 	Command      string `json:"command"`
 	Stage        string `json:"stage"`
 	StartedAt    string `json:"startedAt"`
-	// JiraKey, with ChangeName empty, records a /flow-plan session that
-	// has no change yet -- accepted for the plan.session stage only
-	// (ApplyBeginStageMark).
-	JiraKey string `json:"jiraKey,omitempty"`
 	// Request tags the run with the /flow-interactive request it works on
 	// (KAN-1061) -- refused with any other command (ApplyBeginStageMark).
 	Request *int `json:"request,omitempty"`
@@ -84,9 +80,6 @@ type stageEndRequest struct {
 	EndedAt    string          `json:"endedAt"`
 	Outcome    string          `json:"outcome"`
 	Metrics    json.RawMessage `json:"metrics,omitempty"`
-	// JiraKey, with ChangeName empty, closes the open plan session for
-	// this Jira key instead of an open stage run for a change.
-	JiraKey string `json:"jiraKey,omitempty"`
 	// SessionToken is the ending caller's token: the open run begun under
 	// it is the one closed (findOpenStageRun).
 	SessionToken string `json:"sessionToken,omitempty"`
@@ -159,9 +152,6 @@ type BeginStageMark struct {
 	Command      string
 	Stage        string
 	StartedAt    time.Time
-	// JiraKey, with ChangeName empty, records a /flow-plan session that
-	// has no change yet -- see stageBeginRequest.JiraKey's doc comment.
-	JiraKey string
 	// Request is the /flow-interactive request the run works on -- see
 	// stageBeginRequest.Request's doc comment.
 	Request *int
@@ -177,9 +167,6 @@ type EndStageMark struct {
 	EndedAt    time.Time
 	Outcome    string
 	Metrics    json.RawMessage
-	// JiraKey, with ChangeName empty, closes the open plan session for
-	// this Jira key -- see stageEndRequest.JiraKey's doc comment.
-	JiraKey string
 	// SessionToken, when set, picks the open run begun under it
 	// (findOpenStageRun).
 	SessionToken string
@@ -225,11 +212,10 @@ var harvestedHarnesses = map[string]bool{
 // ErrUnavailable.
 var ErrInvalidSessionToken = errors.New("api: invalid sessionToken")
 
-// ErrInvalidMark is returned by ApplyBeginStageMark when mark.JiraKey is
-// set without mark.ChangeName outside the plan.session stage -- the one
-// combination a jiraKey is valid for (design.md, "a /flow-plan session has
-// no change yet"). Like ErrInvalidSessionToken, this is a caller mistake,
-// never a store failure: mapped to 400 in both handlers.
+// ErrInvalidMark is returned by ApplyBeginStageMark when the mark's request
+// field is invalid for its command or value, or names a request branch
+// instead of the session's change. Like ErrInvalidSessionToken, this is a
+// caller mistake, never a store failure: mapped to 400 in both handlers.
 var ErrInvalidMark = errors.New("api: invalid stage mark")
 
 // sessionTokenShellVarPattern matches a "$" immediately followed by a shell
@@ -335,8 +321,8 @@ func (h *stageHandler) begin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.ProjectKey == "" || (req.ChangeName == "" && req.JiraKey == "") || req.Command == "" || req.Stage == "" || req.Harness == "" {
-		writeError(w, http.StatusBadRequest, "projectKey, (changeName or jiraKey), command, stage and harness are all required")
+	if req.ProjectKey == "" || (req.ChangeName == "") || req.Command == "" || req.Stage == "" || req.Harness == "" {
+		writeError(w, http.StatusBadRequest, "projectKey, changeName, command, stage and harness are all required")
 		return
 	}
 	startedAt, err := parseMarkTime(req.StartedAt)
@@ -356,7 +342,6 @@ func (h *stageHandler) begin(w http.ResponseWriter, r *http.Request) {
 		Command:          req.Command,
 		Stage:            req.Stage,
 		StartedAt:        startedAt,
-		JiraKey:          req.JiraKey,
 		Request:          req.Request,
 	})
 	if err != nil {
@@ -409,9 +394,6 @@ func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger
 	if err := validateSessionTokenShape(mark.SessionToken); err != nil {
 		return StageMarkResult{}, err
 	}
-	if mark.JiraKey != "" && mark.ChangeName == "" && mark.Stage != "plan.session" {
-		return StageMarkResult{}, fmt.Errorf("%w: jiraKey without changeName is only valid for plan.session", ErrInvalidMark)
-	}
 	if mark.Request != nil {
 		if mark.Command != string(stages.FlowInteractive) {
 			return StageMarkResult{}, fmt.Errorf("%w: request is only valid for %s, not %s", ErrInvalidMark, stages.FlowInteractive, mark.Command)
@@ -432,18 +414,16 @@ func ApplyBeginStageMark(ctx context.Context, ss StageStore, logger *slog.Logger
 		sessionToken = &mark.SessionToken
 	}
 	in := store.BeginStageInput{
-		ProjectKey:       mark.ProjectKey,
-		MainCheckoutPath: mark.MainCheckoutPath,
-		ChangeName:       mark.ChangeName,
-		RepoRoot:         mark.RepoRoot,
-		Harness:          mark.Harness,
-		SessionID:        mark.SessionID,
-		SessionToken:     sessionToken,
-		Command:          mark.Command,
-		Stage:            mark.Stage,
-		StartedAt:        mark.StartedAt,
-		JiraKey:          mark.JiraKey,
-		RequestN:         mark.Request,
+		ProjectKey:   mark.ProjectKey,
+		ChangeName:   mark.ChangeName,
+		RepoRoot:     mark.RepoRoot,
+		Harness:      mark.Harness,
+		SessionID:    mark.SessionID,
+		SessionToken: sessionToken,
+		Command:      mark.Command,
+		Stage:        mark.Stage,
+		StartedAt:    mark.StartedAt,
+		RequestN:     mark.Request,
 	}
 
 	run, err := ss.BeginStage(ctx, in)
@@ -513,8 +493,8 @@ func (h *stageHandler) end(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.ProjectKey == "" || (req.ChangeName == "" && req.JiraKey == "") || req.Command == "" || req.Stage == "" || req.Outcome == "" {
-		writeError(w, http.StatusBadRequest, "projectKey, (changeName or jiraKey), command, stage and outcome are all required")
+	if req.ProjectKey == "" || (req.ChangeName == "") || req.Command == "" || req.Stage == "" || req.Outcome == "" {
+		writeError(w, http.StatusBadRequest, "projectKey, changeName, command, stage and outcome are all required")
 		return
 	}
 	endedAt, err := parseMarkTime(req.EndedAt)
@@ -531,7 +511,6 @@ func (h *stageHandler) end(w http.ResponseWriter, r *http.Request) {
 		EndedAt:      endedAt,
 		Outcome:      req.Outcome,
 		Metrics:      req.Metrics,
-		JiraKey:      req.JiraKey,
 		SessionToken: req.SessionToken,
 		Request:      req.Request,
 	})
@@ -609,9 +588,6 @@ func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (S
 	if err := stages.Validate(stages.Command(mark.Command), mark.Stage); err != nil {
 		return StageMarkResult{}, err
 	}
-	if mark.JiraKey != "" && mark.ChangeName == "" && mark.Stage != "plan.session" {
-		return StageMarkResult{}, fmt.Errorf("%w: jiraKey without changeName is only valid for plan.session", ErrInvalidMark)
-	}
 
 	projectKey, err := ChangeProject(ctx, ss, mark.ProjectKey, mark.ChangeName)
 	if err != nil {
@@ -619,12 +595,7 @@ func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (S
 	}
 	mark.ProjectKey = projectKey
 
-	var openRun *store.StageRun
-	if mark.ChangeName == "" && mark.JiraKey != "" {
-		openRun, err = findOpenPlanSession(ctx, ss, mark.ProjectKey, mark.JiraKey, mark.Command, mark.Stage)
-	} else {
-		openRun, err = findOpenStageRun(ctx, ss, mark.ProjectKey, mark.ChangeName, mark.Command, mark.Stage, mark.SessionToken, mark.Request)
-	}
+	openRun, err := findOpenStageRun(ctx, ss, mark.ProjectKey, mark.ChangeName, mark.Command, mark.Stage, mark.SessionToken, mark.Request)
 	if err != nil {
 		return StageMarkResult{}, err
 	}
@@ -680,9 +651,6 @@ func ApplyEndStageMark(ctx context.Context, ss StageStore, mark EndStageMark) (S
 // place that spells out mark's identity into it (fix round 5, finding
 // F19).
 func noOpenStageRunErr(mark EndStageMark) error {
-	if mark.ChangeName == "" && mark.JiraKey != "" {
-		return fmt.Errorf("%w: %s/jira:%s %s/%s", ErrNoOpenStageRun, mark.ProjectKey, mark.JiraKey, mark.Command, mark.Stage)
-	}
 	return fmt.Errorf("%w: %s/%s %s/%s", ErrNoOpenStageRun, mark.ProjectKey, mark.ChangeName, mark.Command, mark.Stage)
 }
 
@@ -773,54 +741,36 @@ func withTokensUnavailable(metrics json.RawMessage) (json.RawMessage, error) {
 // /flow-interactive request's runs, so two executors sharing one token never
 // close each other's run; with none of its runs open, nothing is closed.
 func findOpenStageRun(ctx context.Context, ss StageStore, projectKey, changeName, command, stage, sessionToken string, request *int) (*store.StageRun, error) {
-	filters := []store.Filter{
-		{Field: "project", Op: store.OpEq, Value: projectKey},
-		{Field: "name", Op: store.OpEq, Value: changeName},
-		{Field: "command", Op: store.OpEq, Value: command},
-		{Field: "stage", Op: store.OpEq, Value: stage},
-		{Field: "ended_at", Op: store.OpNull},
-	}
-	if request != nil {
-		filters = append(filters, store.Filter{Field: "request_n", Op: store.OpEq, Value: *request})
+	f := store.StageRunFilter{
+		ProjectKey: projectKey,
+		ChangeName: changeName,
+		Command:    command,
+		Stage:      stage,
+		RequestN:   request,
+		OpenOnly:   true,
 	}
 	if sessionToken != "" {
-		run, err := highestOpenRun(ctx, ss, append(filters, store.Filter{Field: "session_token", Op: store.OpEq, Value: sessionToken}))
+		withToken := f
+		withToken.SessionToken = sessionToken
+		run, err := highestOpenRun(ctx, ss, withToken)
 		if run != nil || err != nil {
 			return run, err
 		}
 	}
-	return highestOpenRun(ctx, ss, filters)
+	return highestOpenRun(ctx, ss, f)
 }
 
-// highestOpenRun is the highest-attempt stage run filters match, or nil.
-func highestOpenRun(ctx context.Context, ss StageStore, filters []store.Filter) (*store.StageRun, error) {
-	runs, _, err := ss.QueryStageRuns(ctx, store.Query{
-		Filters: filters,
-		Sort:    []store.SortKey{{Field: "attempt", Desc: true}},
-		Limit:   1,
-	})
+// highestOpenRun is the highest-attempt stage run f matches, or nil.
+func highestOpenRun(ctx context.Context, ss StageStore, f store.StageRunFilter) (*store.StageRun, error) {
+	runs, _, err := ss.QueryStageRuns(ctx, f)
 	if err != nil {
 		return nil, err
 	}
-	if len(runs) == 0 {
-		return nil, nil
+	var best *store.StageRun
+	for i := range runs {
+		if best == nil || runs[i].Attempt >= best.Attempt {
+			best = &runs[i]
+		}
 	}
-	return &runs[0], nil
-}
-
-// findOpenPlanSession returns the most recent (highest attempt) open plan
-// session for jiraKey -- an unattached stage run (0023_plan_sessions.sql,
-// Task 1) that findOpenStageRun's own change-scoped query cannot see, since
-// it has no changeName to filter by. The project filter is project_key
-// (COALESCE(c.project_key, sr.project_key)), not project (c.project_key
-// via a join to the changes table that an unattached row has none of), so
-// it reaches rows findOpenStageRun's own "project" filter would miss.
-func findOpenPlanSession(ctx context.Context, ss StageStore, projectKey, jiraKey, command, stage string) (*store.StageRun, error) {
-	return highestOpenRun(ctx, ss, []store.Filter{
-		{Field: "project_key", Op: store.OpEq, Value: projectKey},
-		{Field: "jira_key", Op: store.OpEq, Value: jiraKey},
-		{Field: "command", Op: store.OpEq, Value: command},
-		{Field: "stage", Op: store.OpEq, Value: stage},
-		{Field: "ended_at", Op: store.OpNull},
-	})
+	return best, nil
 }

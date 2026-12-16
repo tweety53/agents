@@ -8,7 +8,7 @@ import (
 )
 
 // checkChangeWorktreeLocation refuses a worktree a change's branch is
-// rewritten in unless it is a linked worktree on spectre/<name>:
+// rewritten in unless it is a linked worktree on flow/<name>:
 // WORKTREE-LOCATION-MAIN-CHECKOUT and/or WORKTREE-LOCATION-WRONG-BRANCH at exit
 // 1, or WORKTREE-LOCATION-OK at exit 0; exit 2 with nothing on stdout
 // when it cannot answer. integrate-change's commit calls it in-process

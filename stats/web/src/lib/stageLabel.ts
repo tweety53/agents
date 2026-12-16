@@ -1,8 +1,6 @@
-import { canonicalStage } from "./phase";
-
 // Plain-words names for the pipeline's stage ids, for the board's cards and
-// stage column; a retired id reads as the stage that replaced it, and an id
-// not listed falls back to itself.
+// stage column;
+// an id not listed falls back to itself.
 const LABELS: Record<string, string> = {
   "flow.plan": "Planning the change",
   "flow.implement": "Implementing",
@@ -14,6 +12,5 @@ const LABELS: Record<string, string> = {
 };
 
 export function stageLabel(stage: string): string {
-  const key = canonicalStage(stage);
-  return LABELS[key] ?? key;
+  return LABELS[stage] ?? stage;
 }

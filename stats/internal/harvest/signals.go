@@ -1,7 +1,6 @@
 package harvest
 
 import (
-	"bytes"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -228,28 +227,19 @@ func toolResultText(raw json.RawMessage) string {
 // transcript; a line repeated verbatim (a re-read overlap) is then counted
 // once.
 func ParseSignalRecords(complete []byte) []Record {
+	return signalRecords(decodeLines(complete))
+}
+
+// signalRecords is ParseSignalRecords over lines decodeLines already read.
+func signalRecords(lines []decodedLine) []Record {
 	var out []Record
 	seenTool := map[string]bool{}
 	uses := map[string]rawContentBlock{}
 	// ponytail: a fix is paired only within one read of the transcript; add
 	// cross-read state if a failure's fix lands in a later batch.
 	pending := map[string]int{} // tool name -> index in out of its latest unfixed failure
-	start := 0
-	for start < len(complete) {
-		idx := bytes.IndexByte(complete[start:], '\n')
-		if idx < 0 {
-			break
-		}
-		end := start + idx + 1
-		line := bytes.TrimSpace(complete[start:end])
-		start = end
-		if len(line) == 0 {
-			continue
-		}
-		var raw rawLine
-		if err := json.Unmarshal(line, &raw); err != nil {
-			continue
-		}
+	for _, d := range lines {
+		raw := d.raw
 		ts, err := time.Parse(time.RFC3339Nano, raw.Timestamp)
 		if err != nil {
 			continue

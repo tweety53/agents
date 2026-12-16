@@ -23,7 +23,7 @@ import (
 )
 
 // hookNames is every Go hook setup.sh prints a registration snippet for.
-var hookNames = []string{"dispatch-tracker", "block-unsafe-commands"}
+var hookNames = []string{"dispatch-tracker", "block-unsafe-commands", "steps-sync"}
 
 // snippetCommand matches a printed snippet's `"command": "<json string>"`.
 var snippetCommand = regexp.MustCompile(`"command": ("(?:[^"\\]|\\.)*")`)
@@ -79,8 +79,11 @@ func TestSetupShGlobalBuildsAndRegistersRunnableHooks(t *testing.T) {
 	}
 
 	guard := filepath.Join(home, ".local/bin/flow-guard")
-	if info, err := buildinfo.ReadFile(guard); err != nil || info.Path != "github.com/tweety53/agents/stats/cmd/flow-guard" {
-		t.Fatalf("flow-guard is not a build of cmd/flow-guard: %v", err)
+	if to, err := os.Readlink(guard); err != nil || to != "flow" {
+		t.Fatalf("flow-guard = %q, %v; want a symlink to flow", to, err)
+	}
+	if info, err := buildinfo.ReadFile(guard); err != nil || info.Path != "github.com/tweety53/agents/stats/cmd/flow" {
+		t.Fatalf("flow-guard is not a build of cmd/flow: %v", err)
 	}
 	proj := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(proj, ".flow"), 0o755); err != nil {
@@ -142,9 +145,6 @@ func TestSetupShGlobalBuildsAndRegistersRunnableHooks(t *testing.T) {
 		if out, rc := run(command, "not json {"); rc != 0 || out != "" {
 			t.Errorf("%s does not fail open on garbage input: rc %d, stdout %q", h, rc, out)
 		}
-	}
-	if b, _ := os.ReadFile(filepath.Join(state, "hook-runs.jsonl")); strings.Count(string(b), "\n") != len(hookNames) {
-		t.Errorf("every direct run must record one hook-runs line, got %q", b)
 	}
 
 	// A registration whose binary is missing still exits 0.

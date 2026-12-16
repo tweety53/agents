@@ -10,11 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	_ "github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
-	_ "github.com/tweety53/agents/stats/internal/guard/hook"
 	_ "github.com/tweety53/agents/stats/internal/guard/plans"
 	_ "github.com/tweety53/agents/stats/internal/guard/visual"
 )
@@ -158,8 +157,8 @@ func TestOlderFile(t *testing.T) {
 			if !slices.Equal(reasons.IDs(), tc.wantReasons) {
 				t.Errorf("reasons = %q, want %q", reasons.IDs(), tc.wantReasons)
 			}
-			if tc.status != 0 && (got["project"] != fallback.CheckoutKey(repo) || got["change"] != "kan-1") {
-				t.Errorf("sent %v, want project %s and change kan-1", got, fallback.CheckoutKey(repo))
+			if tc.status != 0 && (got["project"] != config.CheckoutKey(repo) || got["change"] != "kan-1") {
+				t.Errorf("sent %v, want project %s and change kan-1", got, config.CheckoutKey(repo))
 			}
 		})
 	}

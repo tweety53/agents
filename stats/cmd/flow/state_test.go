@@ -152,7 +152,6 @@ func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 		code int
 	}{
 		{[]string{"record", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
-		{[]string{"record", "next-ref", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
 		{[]string{"self-review", "findings", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
 		{[]string{"policy", "get", "-addr", addr}, 1},
 		{[]string{"record", "dispatches", "-addr", addr, "-C", repo, "-change", "kan-16"}, 1},
@@ -598,7 +597,7 @@ func TestNoteAddrUsageNamesTheDecidingVariable(t *testing.T) {
 // contractProjectKey derives the project key from the change-record contract's
 // own formula -- basename of the main checkout plus the first 8 hex of its
 // sha1 -- computed here from first principles, never by calling
-// fallback.ProjectKey, the function under test: a derivation that drifts
+// config.ProjectKey, the function under test: a derivation that drifts
 // from the contract (the hash width, the basename join) fails the tests
 // instead of defining its own expectation.
 func contractProjectKey(t *testing.T, mainCheckout string) string {

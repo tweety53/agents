@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,7 +19,7 @@ import (
 
 // DefaultTranscriptsRootEnv, when set, overrides DefaultTranscriptsRoot --
 // a test's own isolated root, the same pattern
-// internal/fallback.StateRoot's FLOW_STATE_DIR already uses for the
+// internal/config.StateRoot's FLOW_STATE_DIR already uses for the
 // state directory.
 const DefaultTranscriptsRootEnv = "FLOW_TRANSCRIPTS_DIR"
 
@@ -134,150 +133,19 @@ type Pricer interface {
 	Price(ctx context.Context, stageRunID int64) error
 }
 
-// maxSessionTokenResolutionCycles bounds how many RunOnce cycles a Watcher
-// keeps looking for a given session token before giving up (design.md,
-// "binding is bounded, and unbinding never happens"; the spec's own
-// "bound is a bound number of cycles, or a wall-clock window -- pick
-// one"). This package picks cycles, not wall-clock: the bound only
-// exists to cap wasted work for a harness that will never produce a
-// transcript at all (design.md's rejected-alternatives section), and a cycle count
-// is exact and trivial to test
-// deterministically (drive RunOnce N times), where a wall-clock bound
-// would make the same test depend on either a fake clock threaded
-// through this package for no other purpose, or a real sleep. At
-// cmd/flowd's own harvestInterval (5s, main.go), 60 cycles is 5
-// minutes -- ample time for a live harness's transcript line to be
-// flushed and read even under load, while bounding the cost of a
-// harness that never will to a few minutes of per-cycle map lookups
-// rather than forever.
-//
-// The bound is tracked per token (task 4b), not per stage run: a run's own
-// later marks never enter this bookkeeping at all once its token has
-// bound (they resolve at insert time, store.Store.insertStageRunAndSupersede's
-// own doc comment), so there is exactly one bounded search per session, not one
-// per mark that session makes.
-const maxSessionTokenResolutionCycles = 60
-
 // maxDispatchMetaBackfillCycles bounds how many RunOnce cycles
 // maybeBackfillDispatchMeta keeps re-reading one path's sidecar before
-// giving up on it (F31, pass 7 of this change's own review panel) --
-// the same bound value and the same rationale as
-// maxSessionTokenResolutionCycles above: a permanently missing or
-// corrupt sidecar must not make this re-read the same path forever.
-const maxDispatchMetaBackfillCycles = maxSessionTokenResolutionCycles
-
-// SessionTokenBinder resolves the session tokens a run generates once and
-// passes on every mark it makes (KAN-172, task 1; reworked from one
-// correlator per mark to one per session in task 4b) into session_id
-// bindings, once a harvest cycle has located the transcript that carries
-// one. Defined here, at the consumer, per go-interface-design, exactly
-// like WindowSource, HarvestSink and Pricer above: internal/harvest never
-// imports internal/store, so this package is testable against a fake with
-// no PostgreSQL required. The daemon wires a real implementation backed by
-// *store.Store, whose UnresolvedSessionTokens, BindSession,
-// RecordSessionTokenGiveUp, PersistedGiveUps and MarkDispatchesUnattributed
-// methods are written to match this interface exactly -- widened by task 6
-// (tasks.md, kan-212-persist-per-dispatch-cost-tokens-model-and-role) to
-// carry the give-up half of that change alongside the binding half it
-// already carried.
-//
-// GiveUp is declared here, in internal/harvest, rather than in
-// internal/store -- store.Store.PersistedGiveUps returns it directly, with
-// no adapter, exactly as store.Store.DispatchWindowsForSession already
-// returns DispatchWindow. The dependency runs store -> harvest, never the
-// reverse, which is what keeps TestHarvestNeedsNoDatabase true even as
-// this interface grows.
-//
-// Widened again by task 6.1 (tasks.md) to add MarkDispatchesUnattributed,
-// the token form: the give-up itself was stamping nothing, so the "session
-// never bound" state task 8 renders had no producer. Its
-// MarkDispatchesUnattributedByID sibling left the interface with KAN-414:
-// a dispatch-grain ambiguity stopped being a stampable failure when it
-// became an apportionment.
-type SessionTokenBinder interface {
-	// UnresolvedSessionTokens returns every stage run id and its session
-	// token for which no session has yet been bound.
-	UnresolvedSessionTokens(ctx context.Context) (map[int64]string, error)
-	// BindSession binds session_id to sessionID on every stage run
-	// carrying sessionToken that has not already been bound -- not just
-	// the one stage run whose mark first revealed the token (task 4b's
-	// "a resolving token binds every run carrying it, not just the one
-	// that revealed it"). bound is how many rows this call actually
-	// updated; zero, with no error, is not a failure -- see
-	// store.Store.BindSession's own doc comment.
-	BindSession(ctx context.Context, sessionToken string, sessionID string) (bound int64, err error)
-	// RecordSessionTokenGiveUp persists that this Watcher has stopped
-	// searching for token, with reason naming why and at the instant it
-	// gave up -- resolveSessionTokens' own two give-up branches call this
-	// before setting w.gaveUpTokens, so a token abandoned by this process
-	// is still discoverable, and re-attemptable, by a later one
-	// (design.md, "The abandoned-token set is persisted, and retried on
-	// restart"). See store.Store.RecordSessionTokenGiveUp's own doc
-	// comment for the upsert semantics: a token recorded a second time
-	// updates rather than duplicates, and its retries count rises.
-	RecordSessionTokenGiveUp(ctx context.Context, token, reason string, at time.Time) error
-	// PersistedGiveUps returns every session token this Watcher's store
-	// has ever given up on, across every process that has ever run
-	// against it. seedPersistedGiveUps reads this exactly once, on this
-	// Watcher's first cycle, so a token a prior process abandoned is
-	// searched for again -- kan-302's recovery path: a transcript that
-	// now carries the mark a prior process never found binds on this
-	// process's own bounded window.
-	PersistedGiveUps(ctx context.Context) ([]GiveUp, error)
-	// MarkDispatchesUnattributed stamps every dispatch recorded under
-	// token with the reason its session's cost could not be attributed,
-	// and, when positive, how many candidates an ambiguous match could
-	// not tell apart -- resolveSessionTokens' own two give-up branches
-	// call this immediately after RecordSessionTokenGiveUp, with that
-	// branch's own reason (task 6.1, tasks.md, "stamp the dispatches of
-	// a session that never bound"). A session that never bound leaves
-	// every one of its dispatches
-	// uncosted, which this token form expresses by stamping the whole
-	// session at once; a dispatch-grain ambiguity concerns specific
-	// rows, which the id form expresses by naming exactly those rows and
-	// none of their attributed siblings.
-	MarkDispatchesUnattributed(ctx context.Context, token, reason string, candidates int) error
-}
-
-// GiveUp is one persisted record of a session token this Watcher (or an
-// earlier process sharing its store) searched for and could not resolve --
-// the token, why, and how many times the search has come back to it.
-// store.Store.PersistedGiveUps and store.Store.RecordSessionTokenGiveUp
-// are written to return and accept this shape exactly (its own doc
-// comment on 0013_session_token_giveups.sql has the schema).
-type GiveUp struct {
-	Token   string
-	Reason  string
-	Retries int
-}
-
-// reasonSessionNeverBound and reasonSessionAmbiguous are the two distinct
-// reasons resolveSessionTokens persists a session-token give-up under
-// (task 6, tasks.md, "each with its own distinct reason") -- case 0, the
-// bounded window exhausted with no match at all, and the default branch,
-// the token matched more than one session. Naming them apart is what lets
-// PersistedGiveUps' caller -- and, eventually, a future reader of
-// session_token_giveups.reason -- tell a token that never appeared from
-// one that appeared twice, which are different failures kan-302's own
-// investigation needs told apart.
-//
-// The dispatch-grain ambiguity this block once named a third reason for
-// ("matched more than one dispatch") is no longer a failure at all:
-// KAN-414 made it an apportionment, and the record's spend lands on the
-// candidates pro-rata instead of being written off (apportionRecord,
-// attribute.go).
-const (
-	reasonSessionNeverBound = "session never bound"
-	reasonSessionAmbiguous  = "matched more than one session"
-)
+// giving up on it: a permanently missing or corrupt sidecar must not make
+// this re-read the same path forever. At cmd/flowd's harvestInterval (5s)
+// 60 cycles is 5 minutes.
+const maxDispatchMetaBackfillCycles = 60
 
 // The per-row give-up reasons (decision unattributed-reason-in-metrics):
 // each names the bound that dropped the row's figures for good, stamped by
 // MarkDispatchUnattributed. internal/records renders them verbatim.
 const (
-	reasonSettleDropped       = "settle candidates overflowed"
-	reasonStampPairingDropped = "launch pairing overflowed"
-	reasonDispatchMetaGaveUp  = "dispatch-meta sidecar never arrived"
+	reasonSettleDropped      = "settle candidates overflowed"
+	reasonDispatchMetaGaveUp = "dispatch-meta sidecar never arrived"
 )
 
 // Source is one transcript source: a root to walk for *.jsonl files and the
@@ -294,28 +162,12 @@ type Source struct {
 	// contract (transcript.go): records and commands from the complete
 	// portion only, the new offset covering no partial trailing line.
 	ReadNew func(path string, offset int64, openAgentCalls map[string]bool) (Batch, error)
-	// ReadAllCmds reads path whole for commands only, exactly
-	// ReadAllCommands' contract (transcript.go): no Records, no offset
-	// read or written -- the retried-give-up scan's shape.
-	ReadAllCmds func(path string) ([]CommandRecord, error)
-	// Parse is the Record parse ReadNew runs on a read's complete lines --
-	// the same function, so Watcher.BackfillStageGaps re-reading
-	// already-harvested bytes yields exactly the records the watcher did.
-	Parse func(complete []byte) []Record
 }
 
 // NewClaudeSource builds the source over a Claude Code transcripts root
 // (~/.claude/projects, or FLOW_TRANSCRIPTS_DIR's override).
 func NewClaudeSource(root string) Source {
-	return Source{Root: root, ReadNew: ReadNewRecords, ReadAllCmds: ReadAllCommands, Parse: ParseTranscriptRecords}
-}
-
-// transcriptSet is one source's discovered file list for a single RunOnce
-// pass -- the pairing kept so scanRetriedTokens can read each file through
-// the source whose parser produced it.
-type transcriptSet struct {
-	source Source
-	files  []string
+	return Source{Root: root, ReadNew: ReadNewRecords}
 }
 
 // Watcher periodically scans its sources' roots for *.jsonl files and
@@ -324,8 +176,7 @@ type transcriptSet struct {
 // the token deltas and the advanced offset -- through its HarvestSink in
 // one atomic call per file. It never talks to PostgreSQL directly --
 // only through WindowSource (via Attributor), HarvestSink, and deps (its
-// Pricer, SessionTokenBinder, DispatchMetricsSink and
-// DispatchWindowSource).
+// Pricer, DispatchMetricsSink and DispatchWindowSource).
 type Watcher struct {
 	sources    []Source
 	sink       HarvestSink
@@ -333,13 +184,9 @@ type Watcher struct {
 	logger     *slog.Logger
 
 	// deps is every dependency beyond root, sink and attributor -- pricing,
-	// session-token binding, dispatch-metrics merging and dispatch-window
-	// lookup (KAN-173) -- collapsed into one required parameter rather than
-	// the three separate fields (pricer, sessionTokens, dispatchMetrics)
-	// this struct used to carry. NewWatcher panics if it is nil, so every
-	// method below can call it unconditionally: there is no "was this
-	// configured" state left to guard against, only harvest.NoDeps' own
-	// deliberate no-op.
+	// dispatch-metrics merging and dispatch-window lookup -- as one required
+	// parameter. NewWatcher panics if it is nil, so every method below can
+	// call it unconditionally: harvest.NoDeps is the explicit no-op.
 	deps Deps
 
 	// dispatchAttributor is the second, dispatch-grain attribution pass
@@ -348,77 +195,6 @@ type Watcher struct {
 	// caller -- there is then nothing for a caller to omit, unlike the
 	// WithDispatchAttribution option this replaced.
 	dispatchAttributor *DispatchAttributor
-
-	// tokenCycles counts, per session token, how many RunOnce cycles have
-	// searched for that token without finding a unique match yet.
-	// gaveUpTokens holds the tokens this Watcher has stopped looking for
-	// at all -- either maxSessionTokenResolutionCycles was reached
-	// (bounded give-up) or an earlier cycle found the token in more than
-	// one session (ambiguity is treated as terminal too: waiting longer
-	// cannot un-ambiguate two transcripts that already both carry the
-	// same literal token). Both maps are keyed by token, not by stage run
-	// id (task 4b): every stage run carrying a given token shares one
-	// bounded search, not one each, which is the whole economy of moving
-	// from one correlator per mark to one per session -- a run's second or
-	// later mark, once its token has bound, resolves session_id at insert
-	// time and never enters this bookkeeping at all
-	// (store.Store.insertStageRunAndSupersede's own doc comment).
-	//
-	// Both maps are this Watcher's own in-memory state, not persisted -- a
-	// daemon restart resets them, which only ever gives an abandoned token
-	// a fresh bounded number of cycles rather than losing correctness
-	// (UnresolvedSessionTokens is re-queried from Postgres every cycle
-	// regardless), so this is a purely local cost-bounding optimisation,
-	// never a source of truth.
-	//
-	// Neither map is guarded by a mutex: RunOnce is never called
-	// concurrently with itself on one Watcher (Run's own loop calls it
-	// serially; every test in this package does too), the same
-	// assumption this struct's other fields already rely on.
-	tokenCycles  map[string]int
-	gaveUpTokens map[string]bool
-
-	// seededGiveUps reports whether seedPersistedGiveUps has already run
-	// (task 6, tasks.md, "seed the pending set from PersistedGiveUps at
-	// start"): it must read PersistedGiveUps exactly once, on this
-	// Watcher's first cycle, never on every cycle -- TestRetryStillBounded
-	// and TestPersistedGiveUpIsRetriedOnStart both pin the call count at
-	// exactly 1 across many RunOnce calls. A failed read leaves this
-	// false, so the next cycle tries again rather than abandoning
-	// recovery for this process's whole lifetime -- the same "log and
-	// retry next cycle" discipline every other store call in this file
-	// follows.
-	seededGiveUps bool
-
-	// retriedTokens holds every token seedPersistedGiveUps' single read of
-	// PersistedGiveUps ever returned -- populated there, alongside
-	// seededGiveUps, and never anywhere else (task 6.2, tasks.md, "bind a
-	// retried token by scanning, not by waiting for new bytes"). It is
-	// what scanRetriedTokens (below) gates its own extra, whole-file
-	// reads on: a token this process is trying for the first time is
-	// still being written to a live transcript, so waiting for new bytes
-	// (matchSessionTokens, the ordinary path) is both correct and cheap
-	// for it; only a *retried* give-up's own marks are provably behind an
-	// offset that will never move for them again (harvest_offsets already
-	// sits at that transcript's own EOF, by definition of having given up
-	// once already), which is the one case worth paying for a read
-	// proportional to every transcript on disk. Membership here is never
-	// revoked once a token binds or gives up again -- the set stays tiny
-	// (bounded by how many give-ups this store has ever persisted) and
-	// pendingSessionTokens already stops offering a bound or re-given-up
-	// token to scanRetriedTokens at all, so a stale entry here costs
-	// nothing.
-	retriedTokens map[string]bool
-
-	// retriedScanDone is set once scanRetriedTokens has completed one full
-	// pass over every transcript on disk (design.md,
-	// retried-scan-once-per-process): the bytes that pass read sit behind a
-	// committed offset and never change, and every byte past it reaches
-	// matchSessionTokens through RunOnce's ordinary per-file path, so a
-	// second pass could find nothing the first did not. A pass with any read
-	// failure other than a vanished file leaves it false, so the next cycle
-	// runs the pass again.
-	retriedScanDone bool
 
 	// seenOffsets remembers, per transcript path, the committed offset this
 	// Watcher last read up to or committed (design.md,
@@ -489,46 +265,15 @@ type Watcher struct {
 	// no tool_result has resolved yet -- the set the next read joins
 	// denials against, so a dispatch whose launch never came can still be
 	// recognised as denied when its error result lands in a later batch.
-	// Bounded like the pending lists: a path whose set outgrows the cap
-	// is cleared wholesale rather than grown without end, losing only the
-	// ability to join a straddled denial -- never a pairing that already
-	// happened.
+	// A path whose set outgrows the cap is cleared wholesale rather than
+	// grown without end, losing only the ability to join a straddled denial.
 	openAgentCalls map[string]map[string]bool
-
-	// pendingDenials carries, per transcript path, the denied dispatch
-	// attempts whose begin may not have arrived yet -- a panel round
-	// records its begins AFTER the launches, so a denial can land a batch
-	// before the begin it should retire. Bounded like the other pending
-	// lists.
-	pendingDenials map[string][]time.Time
-
-	// pendingBegins and pendingLaunches carry, per transcript path, the
-	// begins and launches KAN-322's pairing has seen but not yet paired.
-	// A batch boundary may split the pair -- the launch result and the
-	// begin command that names its row can commit in different harvest
-	// batches, in either order (a panel round launches its slots in one
-	// message and records their begins in one Bash call afterwards,
-	// review-panel.md; a single dispatch records its begin immediately
-	// before the launch, implement.md) -- so both sides survive into the
-	// next RunOnce until paired or evicted. Both lists are bounded:
-	// maxPendingStampEvents per path, oldest dropped, so a run of
-	// begin-less launches or never-launched begins cannot grow the state
-	// without end. A dropped event simply never stamps -- the ordinary
-	// silence, never a wrong pairing.
-	pendingBegins   map[string][]dispatchBeginEvent
-	pendingLaunches map[string][]AgentLaunch
-
-	// keyStampedKeys carries, per transcript path, the keys a keyed stamp
-	// (stampKeyedLaunches) used, so a begin naming one -- in this batch or a
-	// later one -- is dropped before time pairing. Cleared wholesale past
-	// maxOpenAgentCalls, as openAgentCalls is.
-	keyStampedKeys map[string]map[string]bool
 
 	// settleCandidates and launchInstants carry, per transcript path, the
 	// begun rows the settle pass has not settled yet and every launch and
 	// denial instant seen (Watcher.settleClosedRows). Bounded, oldest
 	// dropped; a dropped candidate stays unsettled, the ordinary silence.
-	settleCandidates map[string][]settleCandidate
+	settleCandidates map[string][]dispatchBeginEvent
 	launchInstants   map[string][]time.Time
 }
 
@@ -536,10 +281,9 @@ type Watcher struct {
 // for *.jsonl files, each file parsed by its own source's read functions),
 // sink (where offsets are read from and results are committed to) and
 // attributor (how records become deltas). deps is
-// every other dependency (KAN-173) -- required, not optional: NewWatcher
+// every other dependency -- required, not optional: NewWatcher
 // panics if it is nil rather than silently building a Watcher that prices
-// nothing, binds nothing and charges no dispatch, which is exactly the
-// defect KAN-16 and KAN-172 both were. A caller with nothing to wire
+// nothing and charges no dispatch. A caller with nothing to wire
 // passes harvest.NoDeps{} to opt out explicitly. logger may be nil.
 func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps Deps, logger *slog.Logger) *Watcher {
 	if deps == nil {
@@ -552,20 +296,13 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 		deps:                deps,
 		dispatchAttributor:  NewDispatchAttributor(deps),
 		logger:              logger,
-		tokenCycles:         make(map[string]int),
-		gaveUpTokens:        make(map[string]bool),
-		retriedTokens:       make(map[string]bool),
 		seenOffsets:         make(map[string]int64),
 		lastMessageID:       make(map[string]carriedMessage),
 		pendingDispatchMeta: make(map[string]map[int64]string),
 		dispatchMetaCycles:  make(map[string]int),
 		gaveUpDispatchMeta:  make(map[string]bool),
-		pendingBegins:       make(map[string][]dispatchBeginEvent),
-		keyStampedKeys:      make(map[string]map[string]bool),
-		pendingLaunches:     make(map[string][]AgentLaunch),
-		pendingDenials:      make(map[string][]time.Time),
 		openAgentCalls:      make(map[string]map[string]bool),
-		settleCandidates:    make(map[string][]settleCandidate),
+		settleCandidates:    make(map[string][]dispatchBeginEvent),
 		launchInstants:      make(map[string][]time.Time),
 	}
 }
@@ -591,33 +328,13 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 // ordinary, correct outcome of losing that race, not an error condition
 // -- the next RunOnce simply re-reads the current state and tries again.
 //
-// Withholding a batch that revealed a sessionToken: every file's newly
-// read batch is checked for still-pending sessionTokens
-// (matchSessionTokens) before it is attributed or committed at all -- a
-// Watcher built with harvest.NoDeps (KAN-173) simply finds no pending
-// tokens ever, since NoDeps.UnresolvedSessionTokens always reports none.
-// A batch that matched one is *not* attributed or
-// committed this cycle -- its offset is left exactly where it was, so
-// the next cycle re-reads the identical bytes once resolveSessionTokens (run
-// once, after every file this cycle has been read) has had a chance to
-// bind the session that batch just revealed.
-//
-// This is load-bearing, not an optimisation: Claude Code flushes a
-// turn's transcript entries together, so the `stage begin -session-token ...`
-// mark and that same turn's own usage routinely arrive in the very same
-// batch -- not a later one, and a mark's own turn is frequently a
-// stage's largest. Attributing and committing that batch before binding
-// has happened would compute it against a window that does not exist
-// yet, commit a delta of nothing, advance the offset past it, and never
-// get another chance: nothing re-reads bytes the offset has already
-// moved past. Withholding the commit is what keeps this batch's usage
-// from being lost outright rather than merely attributed one cycle
-// late (TestBindMarkAndFirstUsageInSameBatchAreBothAttributed,
-// watcher_test.go, is the regression test for exactly this).
-//
 // RunOnce returns the number of files whose newly read records were
 // successfully committed by this call.
 func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
+	type transcriptSet struct {
+		source Source
+		files  []string
+	}
 	var sets []transcriptSet
 	for _, source := range w.sources {
 		files, err := discoverTranscripts(source.Root, source.Match)
@@ -626,15 +343,6 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 		}
 		sets = append(sets, transcriptSet{source: source, files: files})
 	}
-
-	pendingSessionTokens := w.pendingSessionTokens(ctx)
-	// matchedSessions accumulates, per sessionToken, the distinct session ids
-	// found carrying it across every transcript this cycle reads -- not
-	// just the first file that matches, since the whole point of
-	// scanning every file before deciding is telling "exactly one
-	// session" apart from "more than one" (design.md, "a session is
-	// never guessed").
-	matchedSessions := make(map[string]map[string]bool, len(pendingSessionTokens))
 
 	touchedFiles := 0
 	for _, set := range sets {
@@ -670,8 +378,6 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			read := records
 			records = dropCarriedMessage(records, w.lastMessageID[path])
 
-			matchedHere := w.matchSessionTokens(pendingSessionTokens, commands, matchedSessions)
-
 			if newOffset == offset {
 				// Nothing new (or only a partial trailing line) since last
 				// time -- but a sidecar this path's earlier batch could not
@@ -680,21 +386,6 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				// outright.
 				w.seenOffsets[path] = offset
 				w.maybeBackfillDispatchMeta(ctx, path)
-				continue
-			}
-
-			if matchedHere {
-				// This batch is the one that revealed a still-pending sessionToken
-				// -- withhold its commit rather than attribute and commit it
-				// now (see this method's own doc comment, "withholding a
-				// batch that revealed a sessionToken"). The offset does not
-				// advance, so the next cycle re-reads this exact same
-				// region once resolveSessionTokens (below, after every file this
-				// cycle has been read) has had a chance to bind it -- at
-				// which point WindowsForSession will actually have a window
-				// for it, and this same batch's usage attributes correctly
-				// instead of being computed against no window, committed as
-				// an empty delta, and never revisited.
 				continue
 			}
 
@@ -707,8 +398,7 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			// ReadDispatchMeta reads path's own sidecar, once per file, right
 			// here -- this loop already holds path, which Attribute never
 			// sees (it works from records alone). A subagent transcript's
-			// every record shares this same file's own agentId (KAN-201's
-			// tasks.md, "Facts this plan rests on"), so the single meta value
+			// every record shares this same file's own agentId, so the single meta value
 			// read here applies to every dispatch entry any of this batch's
 			// deltas carry. hasMeta is false, and meta is the zero value, for
 			// a main-session transcript or a subagent transcript with no
@@ -753,13 +443,12 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			// when it does.
 			w.attributeDispatches(ctx, records, path)
 
-			// KAN-322: the launch tool results this batch just committed name the
-			// agent ids the dispatch protocol no longer asks a dispatcher to type.
-			// Only reached here, after the batch applied: a batch withheld for
-			// session-token resolution or lost to a concurrent harvester is
-			// re-read from the same offset next cycle, so its launches are
-			// processed exactly once too.
-			w.stampDispatchAgents(ctx, path, commands, launches, denials)
+			// The launch tool results this batch just committed name the agent
+			// ids the dispatch protocol no longer asks a dispatcher to type.
+			// Only reached here, after the batch applied: a batch lost to a
+			// concurrent harvester is re-read from the same offset next cycle,
+			// so its launches are processed exactly once.
+			w.stampLaunches(ctx, path, launches)
 			w.settleClosedRows(ctx, path, records, commands, launches, denials, newOffset)
 			w.rememberOpenAgentCalls(path, batch.OpenCalls)
 
@@ -837,118 +526,12 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 		}
 	}
 
-	w.scanRetriedTokens(sets, pendingSessionTokens, matchedSessions)
-	w.resolveSessionTokens(ctx, pendingSessionTokens, matchedSessions)
-
 	return touchedFiles, nil
-}
-
-// scanRetriedTokens looks for a persisted give-up's own mark invocation
-// in bytes harvest_offsets has already read past -- task 6.2's fix for
-// the gap task 12's own live restart measured (tasks.md, "bind a retried
-// token by scanning, not by waiting for new bytes"): matchSessionTokens
-// (above) only ever sees the Bash commands newly read from a transcript
-// this cycle, and a give-up's own transcript has, by definition, already
-// been fully harvested by the time it gave up -- kan-302's own measured
-// state, harvest_offsets already sitting at that file's full 3,147,539
-// bytes. A plain retry that only waits for new bytes searches a stream
-// that will never grow and gives up again, permanently, for exactly the
-// transcripts that matter: every one belonging to a run that has already
-// finished.
-//
-// Gated on w.retriedTokens -- populated once, at seedPersistedGiveUps,
-// from exactly the tokens PersistedGiveUps returned -- rather than on
-// every still-pending token: an ordinary, never-before-given-up token's
-// transcript is still being written, so waiting for new bytes is both
-// correct and cheap for it, and paying for a whole-file read of every
-// transcript on disk on its behalf would buy nothing. Only a retried
-// give-up's marks are provably behind an offset that will never move for
-// them again, which is the one case this extra read is worth its own
-// cost -- "the scan is work proportional to the transcripts on disk, so
-// gate it on there actually being pending tokens the newly-read batches
-// did not match" (tasks.md, task 6.2, step 4), narrowed here to the
-// tokens that can structurally never resolve any other way. filtering
-// out a token matched already (len(matched[token]) > 0) keeps a token the
-// ordinary path already found this same cycle from paying for this scan
-// too.
-//
-// Reads with ReadAllCommands (transcript.go), never ReadNewRecords or
-// w.attributor.Attribute: no Record is ever produced from these bytes,
-// so there is nothing here that could be attributed, and harvest_offsets
-// for path is neither read nor written by this call -- property 1,
-// "never re-attribute usage" (tasks.md, task 6.2's own "non-negotiable
-// properties").
-//
-// The scan runs once per Watcher lifetime, not once per cycle (design.md,
-// retried-scan-once-per-process): every retried token is seeded at the
-// same moment, the bytes one pass reads never change, and anything written
-// after it reaches matchSessionTokens through RunOnce's own per-file path.
-// Measured on 2,643 transcripts with 104 retried tokens, a pass cost ~90 s
-// of CPU, so running it on every 5 s cycle pinned a core for as long as
-// any retried token stayed pending. A pass counts as done when its only
-// read failures are files that vanished between discovery and the read
-// (fs.ErrNotExist): a file no longer on disk has no marks left to find.
-// Any other failure leaves the pass to run again next cycle, and so does a
-// store failure while acting on a retried token's matches
-// (rescanIfRetried, resolveSessionTokens).
-//
-// The per-token cycle bound (maxSessionTokenResolutionCycles,
-// resolveSessionTokens) is untouched by this method: a retried token
-// this scan still cannot find still counts a cycle in w.tokenCycles on
-// every RunOnce, exactly as before, and still gives up again once that
-// bound is reached.
-//
-// sessionTokensInMark -- reached the same way the ordinary path reaches
-// it, through matchSessionTokens -- is what keeps the
-// mention-versus-invocation distinction (matchSessionTokens' own doc
-// comment, KAN-172 finding F4) and the ambiguity rule identical on this
-// path: a diagnostic grep for a retried token sitting in these very
-// already-consumed bytes still does not bind it
-// (TestPersistedGiveUpBindsFromAFullyConsumedTranscript's own "mention
-// only" subtest), and a token whose genuine marks turn out to sit in two
-// transcripts still refuses to bind rather than picking one (that test's
-// own "ambiguous" subtest) -- this new path reads exactly the
-// already-read-past region F4's live reproduction did, so admitting
-// anything looser than a real mark invocation here would walk straight
-// back into that bug.
-func (w *Watcher) scanRetriedTokens(sets []transcriptSet, pending map[int64]string, matched map[string]map[string]bool) {
-	if w.retriedScanDone || len(w.retriedTokens) == 0 {
-		return
-	}
-	toScan := make(map[int64]string, len(pending))
-	for stageRunID, token := range pending {
-		if !w.retriedTokens[token] {
-			continue
-		}
-		if len(matched[token]) > 0 {
-			continue // already found via this cycle's newly-read bytes
-		}
-		toScan[stageRunID] = token
-	}
-	if len(toScan) == 0 {
-		return
-	}
-
-	done := true
-	for _, set := range sets {
-		for _, path := range set.files {
-			commands, err := set.source.ReadAllCmds(path)
-			if err != nil {
-				w.warn("harvest: scan transcript for a retried session token failed, will retry", "path", path, "error", err)
-				if !errors.Is(err, fs.ErrNotExist) {
-					done = false
-				}
-				continue
-			}
-			w.matchSessionTokens(toScan, commands, matched)
-		}
-	}
-	w.retriedScanDone = done
 }
 
 // attributeDispatches runs the second attribution pass over one batch's
 // records and merges each touched dispatch's delta into deps. Every
-// Watcher runs this pass unconditionally (KAN-173): dispatchAttributor is
+// Watcher runs this pass unconditionally: dispatchAttributor is
 // built inside NewWatcher from deps, which also carries the sink this
 // merges into, so there is no longer a configured/unconfigured state to
 // branch on the way WithDispatchAttribution's absence used to skip this
@@ -958,10 +541,10 @@ func (w *Watcher) scanRetriedTokens(sets []transcriptSet, pending map[int64]stri
 // directory, IsAgentTranscriptPath) never reaches the inference pass at
 // all: that file IS one agent's usage, so attributeAgentFile credits the
 // dispatch rows the file's own agentId resolves to, directly
-// (attributeAgentFileRecords). Routing by source is what kan-357 exists
-// to do -- the inference pass is what stamped every resumed agent's rows
-// unattributed, because its identity pass matches several rows carrying
-// the same agentId and its interval pass refuses to guess between them.
+// (attributeAgentFileRecords). Routing by source matters because the
+// inference pass stamped every resumed agent's rows unattributed: its
+// identity pass matches several rows carrying the same agentId and its
+// interval pass refuses to guess between them.
 // Only batches from top-level session transcripts -- embedded sidechains,
 // the shape pre-agent-file Claude transcripts
 // produce -- still go through DispatchAttributor.
@@ -983,7 +566,7 @@ func (w *Watcher) scanRetriedTokens(sets []transcriptSet, pending map[int64]stri
 // Where a record's agent id or timestamp matched more than one dispatch --
 // the ambiguity this pass once wrote off by stamping every candidate
 // unattributed -- Attribute now apportions its usage across the candidates
-// pro-rata by duration (KAN-414, apportionRecord), and the apportioned
+// pro-rata by duration, and the apportioned
 // shares merge through MergeDispatchMetrics beside the outright ones, each
 // touched candidate's patch carrying the concurrency-attribution record
 // (MetricsPatch.Apportioned) that says part of its figure was shared. The
@@ -1034,8 +617,8 @@ func (w *Watcher) attributeDispatches(ctx context.Context, records []Record, pat
 // descriptors for tokens a past batch already committed.
 //
 // attributeAgentFile credits one agent-file batch's records to the
-// dispatch rows agentID resolves to -- kan-357's "record each dispatch's
-// own usage at the source", routed here by attributeDispatches for every
+// dispatch rows agentID resolves to -- each dispatch's own usage recorded at
+// the source, routed here by attributeDispatches for every
 // batch AgentIDFromTranscriptPath names. The windows come from deps'
 // DispatchWindowsForAgent, ordered by (started_at, id), and the per-row
 // sums merge through MergeDispatchMetrics exactly as the inference
@@ -1064,19 +647,6 @@ func (w *Watcher) attributeAgentFile(ctx context.Context, records []Record, path
 			w.warn("harvest: merge dispatch metrics failed, this batch's figures for it are lost", "path", path, "dispatch_id", dispatchID, "error", err)
 		}
 	}
-}
-
-// AgentFileDispatchPatch reads one agent transcript whole and returns the
-// metrics patch attributeAgentFile would credit to that agent's single
-// dispatch row: the input to store.Store.RestampDispatch when a row was
-// stamped with the wrong agent and its figures must be recomputed.
-func AgentFileDispatchPatch(path string) (json.RawMessage, error) {
-	batch, err := ReadNewRecords(path, 0, nil)
-	if err != nil {
-		return nil, err
-	}
-	dd := attributeAgentFileRecords([]DispatchWindow{{}}, batch.Records)[0]
-	return json.Marshal(dd.patch())
 }
 
 // ErrNoInlineShare is InlineDispatchPatch's answer for a row the parent
@@ -1117,13 +687,6 @@ func ClosedInlinePatch(ctx context.Context, windows DispatchWindowSource, comple
 	return patch, err
 }
 
-// settleCandidate is a begun row the settle pass waits on: its begin's
-// identity and command instant, and whether the begin named it inline.
-type settleCandidate struct {
-	dispatchBeginEvent
-	Inline bool
-}
-
 // ponytail: fixed per-path caps; a run with more rows open at once than
 // maxSettleCandidates leaves its oldest agentless rows unsettled, stamped
 // reasonSettleDropped. Raise if that shows.
@@ -1133,7 +696,7 @@ const (
 )
 
 // settleClosedRows settles each begun row once it has closed and the
-// harvest has read past its end (kan-1023's self-review): an agentless row
+// harvest has read past its end: an agentless row
 // with no Agent launch or denial between its begin and its end was the
 // parent's own work and is stamped inline; every inline row so settled is
 // re-measured over path's bytes up to committed (ClosedInlinePatch), a row
@@ -1169,20 +732,16 @@ func (w *Watcher) settleClosedRows(ctx context.Context, path string, records []R
 		if c.Timestamp.IsZero() {
 			continue
 		}
-		for _, ev := range dispatchBeginsFromCommand(c.Command) {
-			ev.StartedAt = c.Timestamp
-			cands = append(cands, settleCandidate{dispatchBeginEvent: ev})
-		}
-		for _, judge := range []func(string, map[string]string) (dispatchBeginEvent, bool){inlineBeginFromInvocation, runVerifyListBeginFromInvocation} {
+		for _, judge := range []func(string, map[string]string) (dispatchBeginEvent, bool){dispatchBeginFromInvocation, inlineBeginFromInvocation, runVerifyListBeginFromInvocation} {
 			for _, ev := range judgeInvocations(c.Command, judge) {
 				ev.StartedAt = c.Timestamp
-				cands = append(cands, settleCandidate{dispatchBeginEvent: ev, Inline: true})
+				cands = append(cands, ev)
 			}
 		}
 	}
 	// A closed inline row the store still holds unmeasured is a candidate
 	// whatever its begin command looked like: a shell function's `$` key
-	// names no row (kan-1091), and a restart forgets every candidate. Only
+	// names no row, and a restart forgets every candidate. Only
 	// the parent transcript settles them: a subagent file carries the
 	// parent's sessionId, and settling over its bytes would zero the row.
 	storeSessions := sessionsOf(records)
@@ -1196,19 +755,15 @@ func (w *Watcher) settleClosedRows(ctx context.Context, path string, records []R
 			continue
 		}
 		for _, r := range rows {
-			if !slices.ContainsFunc(cands, func(c settleCandidate) bool { return c.SessionToken == r.SessionToken && c.Key == r.Key }) {
-				cands = append(cands, settleCandidate{dispatchBeginEvent: dispatchBeginEvent{SessionToken: r.SessionToken, Key: r.Key, StartedAt: r.StartedAt}, Inline: true})
+			if !slices.ContainsFunc(cands, func(c dispatchBeginEvent) bool { return c.SessionToken == r.SessionToken && c.Key == r.Key }) {
+				cands = append(cands, dispatchBeginEvent{SessionToken: r.SessionToken, Key: r.Key, StartedAt: r.StartedAt})
 			}
 		}
 	}
 	// The overflow trim keeps the newest by position, so order by begin.
-	slices.SortStableFunc(cands, func(a, b settleCandidate) int { return a.StartedAt.Compare(b.StartedAt) })
+	slices.SortStableFunc(cands, func(a, b dispatchBeginEvent) int { return a.StartedAt.Compare(b.StartedAt) })
 	if len(cands) > maxSettleCandidates {
-		dropped := make([]dispatchBeginEvent, 0, len(cands)-maxSettleCandidates)
-		for _, c := range cands[:len(cands)-maxSettleCandidates] {
-			dropped = append(dropped, c.dispatchBeginEvent)
-		}
-		w.markAgentlessUnattributed(ctx, path, dropped, reasonSettleDropped)
+		w.markAgentlessUnattributed(ctx, path, cands[:len(cands)-maxSettleCandidates], reasonSettleDropped)
 		cands = cands[len(cands)-maxSettleCandidates:]
 	}
 	var raw []byte
@@ -1216,8 +771,8 @@ func (w *Watcher) settleClosedRows(ctx context.Context, path string, records []R
 	for _, c := range cands {
 		rowID, endedAt, agentID, found, err := w.deps.DispatchEndedAt(ctx, c.SessionToken, c.Key)
 		// An end before this begin is an earlier run's under the same key
-		// (kan-1040's verify row: a second flow-guard run-verify-list run read the
-		// first run's end and settled a zero patch), so the row waits for
+		// (a second flow-guard run-verify-list run reading the first run's end
+		// would settle a zero patch), so the row waits for
 		// its own end.
 		if err != nil || !found || endedAt.IsZero() || endedAt.After(newest) || endedAt.Before(c.StartedAt) {
 			if err != nil {
@@ -1268,8 +823,7 @@ func (w *Watcher) settleClosedRows(ctx context.Context, path string, records []R
 }
 
 // inlineBeginFromInvocation reads one invocation as a
-// `flow record dispatch begin -agent-id inline` -- the inline begins
-// dispatchBeginsFromCommand leaves out, which the settle pass measures.
+// `flow record dispatch begin -agent-id inline`, a row the settle pass measures.
 func inlineBeginFromInvocation(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
 	if !strings.Contains(invocation, "flow record dispatch begin") {
 		return dispatchBeginEvent{}, false
@@ -1308,7 +862,7 @@ func guardArgs(fields []string, name string) ([]string, bool) {
 // `flow-guard run-verify-list <worktree> lint|test <change> <key> <session-token>
 // <model> <effort> [<canonical-worktree>]` call: the script begins its row
 // `-agent-id inline` itself, so the begin never appears in the transcript
-// and only this call names the row (kan-1038). A `$NAME` argument resolves
+// and only this call names the row. A `$NAME` argument resolves
 // against vars as resolvedFlagValue does; a `$` or backtick left in the
 // token or key refuses the invocation, as inlineBeginFromInvocation does.
 func runVerifyListBeginFromInvocation(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
@@ -1340,154 +894,32 @@ func runVerifyListBeginFromInvocation(invocation string, vars map[string]string)
 	return dispatchBeginEvent{SessionToken: token, Key: key}, true
 }
 
-// dispatchBeginEvent is the pairing-relevant slice of a
-// `flow record dispatch begin` command found in a transcript: the row the
-// launch's agent id will be stamped onto is named by (sessionToken, key),
-// the same two literals the begin call itself carries, and StartedAt is
-// the command line's own transcript instant -- when the dispatcher issued
-// the begin, the same write the daemon stamps the row's started_at at
-// (KAN-324) -- which is what pairs it with a launch across either
-// ordering without any window inference standing in between. A begin
-// recorded immediately before its launch sits seconds from the launch's
-// tool result; a panel round's begins, recorded after the round's
-// launches, sit seconds behind them -- both inside the tolerance, both
-// anchored by measurement rather than by a caller's typed claim.
+// dispatchBeginEvent names the dispatch row a `flow record dispatch begin`
+// command opened -- (SessionToken, Key) -- and StartedAt, the command line's
+// own transcript instant.
 type dispatchBeginEvent struct {
 	SessionToken string
 	Key          string
 	StartedAt    time.Time
-	// Alone marks the only begin its Bash command recorded, and Anchored
-	// a begin whose StartedAt is already its row's own started_at
-	// (Watcher.anchorBegins).
-	Alone    bool
-	Anchored bool
 }
 
-// maxStampTimeTolerance is how far a begin's own -started-at may sit from
-// a launch's timestamp and still pair with it. Both instants describe the
-// same launch: the harness writes the tool result when the launch lands,
-// the dispatcher types -started-at as that same launch's start. A panel
-// round records its begins right after the launches return -- seconds; a
-// single dispatch records its begin immediately before -- again seconds.
-// What the tolerance exists to EXCLUDE is a stale begin: one whose launch
-// never happened (a denied dispatch) or whose launch paired already,
-// sitting minutes away from the launch now being paired. Rounds run for
-// minutes, so two minutes separates "this launch" from "some earlier
-// round's begin" with room on both sides.
-const maxStampTimeTolerance = 2 * time.Minute
-
-// maxPendingStampEvents bounds both pending lists, per path. A dispatch
-// round is a handful of events; eight absorbs any real round plus the
-// cross-batch straddle the pending lists exist for, while a transcript
-// that somehow accumulates begin-less launches (a caller recording begins
-// the daemon cannot see, or never recording them at all) cannot grow the
-// Watcher's state without end.
-const maxPendingStampEvents = 8
-
-// beginCommandShape is what a command must contain to pair with a launch:
-// the begin verb itself plus the two flags that identify its row. The
-// row's time anchor is the command line's own transcript instant
-// (CommandRecord.Timestamp) -- the same write the daemon stamps the row's
-// started_at at (KAN-324) -- never a caller-typed flag, because there is
-// no longer one: KAN-324 removed the instants from the caller's hands. It
-// deliberately re-encodes the CLI's own required-flag contract instead of
-// importing it: the harvester parses transcript TEXT the CLI never sees,
-// and internal/harvest imports nothing from cmd/ (the dependency would run
-// the wrong way), so the two lists are kept in step by this note. A
-// diagnostic that merely mentions one of them (a grep quoting a token, or
-// a mention of the key without the rest) fails the shape and pairs with
-// nothing -- the mention-versus-invocation distinction
-// matchSessionTokens already draws, applied to the same class of
-// transcript text.
-var beginCommandShape = []string{
-	"flow record dispatch begin",
-	"-key",
-	"-session-token",
-}
-
-// dispatchBeginsFromCommand judges one Bash command's text as zero or
-// more dispatch begins and extracts each one's row identity and start
-// instant. Line continuations are folded first, because the skills'
-// templates wrap one invocation across several physical lines; `for` loops
-// are expanded next (expandForLoops), because a dispatcher batching a
-// wave's begins into one Bash call writes them as a loop -- `for g in 1 2
-// 3; do flow record dispatch begin ... -key group-$g-implementer ...; done`
-// (kan-925) -- whose iterations the shell runs as separate row-opening
-// calls the raw text never names. The text is then split on newlines,
-// `&&` and `;`, because a panel round records every
-// slot's begin in one Bash call and a dispatcher chains an end and the
-// next begin as `end ...; begin ...` -- read as one invocation, that pair
-// yields the END's -key, stamping the previous row with the next launch's
-// id (kan-964). The `&&`/`;` split is top-level only -- separators inside
-// quotes or $(...) stay whole, so `-effort $([ $g = 3 ] && echo high ...)`
-// no longer shreds the invocation carrying it. What remains is one
-// candidate invocation. Every shape literal must
-// be present, and each flag must carry a value -- the CLI itself refuses
-// a begin without them, so a fragment missing one is a mention or a
-// mistype, never a row opener.
-func dispatchBeginsFromCommand(command string) []dispatchBeginEvent {
-	out := judgeInvocations(command, dispatchBeginFromInvocation)
-	judgeInvocations(command, func(invocation string, _ map[string]string) (dispatchBeginEvent, bool) {
-		out = append(out, panelRoundBeginsFromInvocation(invocation)...)
-		return dispatchBeginEvent{}, false
-	})
-	return out
-}
-
-// panelRoundBeginsFromInvocation reads one `flow-guard panel-round-begins
-// <worktree> <change> <round> <session-token> <slot>:<model>:<effort>...`
-// invocation as the begins it records -- one per slot, under the key
-// panel-<round>-<slot> -- because the script runs them inside flow-guard,
-// so the transcript never holds their `flow record dispatch begin` text
-// (kan-1026's self-review). A slot written <slot>@<suffix> keys its row
-// panel-<round>-<slot>-<suffix>, its first `@` read as `-`, as the guard
-// records it (kan-1132 self-review, F1). A round or token that is not a literal names
-// no row and yields nothing.
-func panelRoundBeginsFromInvocation(invocation string) []dispatchBeginEvent {
-	args, _ := guardArgs(strings.Fields(invocation), "panel-round-begins")
-	if len(args) < 5 {
-		return nil
-	}
-	round, token := strings.Trim(args[2], `'"`), strings.Trim(args[3], `'"`)
-	if strings.ContainsAny(round+token, "$`") {
-		return nil
-	}
-	var out []dispatchBeginEvent
-	for _, spec := range args[4:] {
-		slot, _, _ := strings.Cut(strings.Trim(spec, `'"`), ":")
-		if slot == "" || strings.ContainsAny(slot, "$`") {
-			continue
-		}
-		out = append(out, dispatchBeginEvent{SessionToken: token, Key: "panel-" + round + "-" + strings.Replace(slot, "@", "-", 1)})
-	}
-	return out
-}
-
-// judgeInvocations is the split loop dispatchBeginsFromCommand's doc
-// comment describes, shared by both judges: it folds continuations, expands
-// for loops, splits on newlines, `&&` and `;`, records literal assignments,
-// and hands every other piece to judge.
+// judgeInvocations folds a Bash command's line continuations, splits it on
+// newlines, `&&` and `;` (top level only: separators inside quotes or
+// $(...) stay whole), records literal assignments, and hands every other
+// piece to judge.
 func judgeInvocations(command string, judge func(string, map[string]string) (dispatchBeginEvent, bool)) []dispatchBeginEvent {
 	joined := strings.ReplaceAll(command, "\\\n", " ")
 	var out []dispatchBeginEvent
 	vars := map[string]string{}
-	// Loops expand before the newline split: a `for` spanning physical
-	// lines (kan-925, panel finding F2) is one loop, and splitting first
-	// would shred it into unexpandable fragments. Each substituted body
-	// keeps whatever newlines it carried; the fragment split below reads
-	// those exactly as it reads the command's own.
-	for _, expanded := range expandForLoops(joined) {
-		for _, fragment := range strings.Split(expanded, "\n") {
-			for _, joint := range splitTopLevel(fragment, "&&") {
-				for _, piece := range splitTopLevel(joint, ";") {
-					if name, value, ok := shellAssignment(piece); ok {
-						vars[name] = value
-						continue
-					}
-					ev, ok := judge(piece, vars)
-					if ok {
-						out = append(out, ev)
-					}
+	for _, fragment := range strings.Split(joined, "\n") {
+		for _, joint := range splitTopLevel(fragment, "&&") {
+			for _, piece := range splitTopLevel(joint, ";") {
+				if name, value, ok := shellAssignment(piece); ok {
+					vars[name] = value
+					continue
+				}
+				if ev, ok := judge(piece, vars); ok {
+					out = append(out, ev)
 				}
 			}
 		}
@@ -1501,7 +933,7 @@ func judgeInvocations(command string, judge func(string, map[string]string) (dis
 // loop scanner uses, so the two never disagree on where a quoted section
 // ends. Nesting tracks its opener on a stack: `$(` closes only on `)` and
 // `${` only on `}`, so `${X:-)}` cannot swallow the fragment the way a
-// single depth counter let it (kan-925, panel finding F1). A backslash
+// single depth counter let it. A backslash
 // escapes the next character everywhere. Backquotes are deliberately NOT
 // tracked: today's reads never look inside one (shellAssignment refuses
 // backquote values), so a separator there splits exactly as it always has.
@@ -1554,100 +986,6 @@ func splitTopLevel(s, sep string) []string {
 	return parts
 }
 
-// maxLoopWords bounds one for-loop's expansion: a dispatch round is a
-// handful of begins, and a loop over more literal words is not one --
-// leave it unexpanded rather than multiply parsing without bound.
-const maxLoopWords = 64
-
-// expandForLoops replaces every `for NAME in WORDS; do BODY; done` in
-// fragment with BODY once per word -- `$NAME`/`${NAME}` substituted --
-// joined by `;`, so the normal invocation pipeline reads each iteration as
-// the row-opening call the shell ran. Loops may span newlines: newline is
-// whitespace to the loop scan, and each substituted body keeps whatever
-// newlines it carried for the fragment split to read as usual. Only loops
-// with literal words expand: a word holding `$`, a backquote, or nothing
-// at all is not expanded, and neither is a loop the scan cannot close, a
-// nested loop inside an expanded body, a quoted word holding a newline, or
-// (past maxLoopWords) a very long one -- those fall through to the normal
-// pipeline, where the unresolvable-key rule in
-// dispatchBeginFromInvocation keeps a template from claiming a launch. A
-// `for` inside quotes is prose, never a loop.
-func expandForLoops(fragment string) []string {
-	var out strings.Builder
-	i := 0
-	expanded := false
-	for i < len(fragment) {
-		start, name, words, body, end, ok := scanForLoop(fragment, i)
-		if !ok {
-			out.WriteString(fragment[i:])
-			break
-		}
-		out.WriteString(fragment[i:start])
-		for wi, w := range words {
-			if wi > 0 {
-				out.WriteString(" ; ")
-			}
-			out.WriteString(substituteLoopVar(body, name, w))
-		}
-		expanded = true
-		i = end
-	}
-	if !expanded {
-		return []string{fragment}
-	}
-	return []string{out.String()}
-}
-
-// scanForLoop finds one for-loop at or after from and returns its span,
-// variable, words and body. ok is false when no further loop opens there.
-// The scan is quote-aware throughout: a `for` inside quotes is prose and
-// can never open a loop, whatever follows it.
-func scanForLoop(s string, from int) (start int, name string, words []string, body string, end int, ok bool) {
-	i := from
-	start = -1
-	for i < len(s) {
-		if s[i] == '\'' || s[i] == '"' {
-			i = skipQuoted(s, i, -1)
-			continue
-		}
-		if hasKeywordAt(s, i, "for") {
-			start = i
-			break
-		}
-		i++
-	}
-	if start < 0 {
-		return 0, "", nil, "", 0, false
-	}
-	i = start
-	j := i + len("for")
-	j = skipSpaces(s, j)
-	name, j = scanShellName(s, j)
-	if name == "" {
-		return scanForLoop(s, i+1)
-	}
-	j = skipSpaces(s, j)
-	if !hasKeywordAt(s, j, "in") {
-		return scanForLoop(s, i+1)
-	}
-	j = skipSpaces(s, j+len("in"))
-	var wordsEnd int
-	words, wordsEnd, ok = scanLoopWords(s, j)
-	if !ok {
-		return scanForLoop(s, i+1)
-	}
-	j = skipSpaces(s, wordsEnd)
-	if !hasKeywordAt(s, j, "do") {
-		return scanForLoop(s, i+1)
-	}
-	j = skipSpaces(s, j+len("do"))
-	body, end, ok = scanLoopBody(s, j)
-	if !ok {
-		return scanForLoop(s, i+1)
-	}
-	return start, name, words, body, end, true
-}
-
 // skipQuoted advances past a quoted section when s[i] opens one --
 // single quotes to the next single quote, double quotes to the next
 // unescaped double quote -- and otherwise returns i unchanged. limit is
@@ -1682,227 +1020,19 @@ func skipQuoted(s string, i, limit int) int {
 	return i
 }
 
-// isShellWordChar reports whether c can sit inside a shell word beside a
-// keyword: anything but whitespace and the shell's own separators.
-func isShellWordChar(c byte) bool {
-	switch c {
-	case ' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>', '"', '\'':
-		return false
-	}
-	return true
+// beginCommandShape is what a command must contain to name a begun row: the
+// begin verb itself plus the two flags that identify its row. A diagnostic
+// that merely mentions one of them (a grep quoting a token) fails the shape
+// and names no row.
+var beginCommandShape = []string{
+	"flow record dispatch begin",
+	"-key",
+	"-session-token",
 }
 
-// hasKeywordAt reports whether keyword opens at s[i] with a word boundary
-// on both sides -- so `before` never reads as `for`, and `donezo` never
-// reads as `done`. A quote on either side joins the keyword into a
-// neighbouring word (`"x"for`, `for"x"`), which the shell reads as one
-// word, never a keyword.
-func hasKeywordAt(s string, i int, keyword string) bool {
-	if !strings.HasPrefix(s[i:], keyword) {
-		return false
-	}
-	if i > 0 && (s[i-1] == '_' || s[i-1] == '\'' || s[i-1] == '"' || isNameChar(s[i-1], true)) {
-		return false
-	}
-	after := i + len(keyword)
-	if after < len(s) && (s[after] == '_' || s[after] == '\'' || s[after] == '"' || isNameChar(s[after], true)) {
-		return false
-	}
-	return true
-}
-
-// isNameChar reports whether c fits a shell variable name -- first when it
-// opens the name (no digit), anywhere otherwise.
-func isNameChar(c byte, first bool) bool {
-	if c == '_' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
-		return true
-	}
-	return !first && '0' <= c && c <= '9'
-}
-
-// skipSpaces skips blanks between shell tokens -- spaces, tabs, and the
-// newlines a multi-line loop carries, since expansion runs before the
-// fragment split.
-func skipSpaces(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
-		i++
-	}
-	return i
-}
-
-// scanShellName reads one variable name at s[i].
-func scanShellName(s string, i int) (string, int) {
-	j := i
-	if j < len(s) && isNameChar(s[j], true) {
-		j++
-		for j < len(s) && isNameChar(s[j], false) {
-			j++
-		}
-	}
-	return s[i:j], j
-}
-
-// scanLoopWords reads the loop's words from s[i] to their terminating
-// unquoted `;`, keeping each word's own quoting: a substituted `$NAME`
-// lands exactly where the shell would have put the word, quotes included,
-// for the normal pipeline to read. ok is false when the words never
-// terminate, hold more than maxLoopWords, or are not all literals -- a
-// word holding `$`, a backquote, or a shell operator is not a literal, so
-// `for g in $(...)` and `for a in x&&y` never expand.
-func scanLoopWords(s string, i int) (words []string, end int, ok bool) {
-	j := skipSpaces(s, i)
-	for {
-		if j >= len(s) {
-			return nil, 0, false
-		}
-		if s[j] == ';' {
-			if len(words) == 0 {
-				return nil, 0, false
-			}
-			return words, j + 1, true
-		}
-		start := j
-		for j < len(s) && (s[j] == '\'' || s[j] == '"' || isShellWordChar(s[j])) {
-			if s[j] == '\'' || s[j] == '"' {
-				j = skipQuoted(s, j, -1)
-			} else {
-				for j < len(s) && isShellWordChar(s[j]) {
-					j++
-				}
-			}
-		}
-		word := s[start:j]
-		trimmed := word
-		if len(trimmed) >= 2 && (trimmed[0] == '\'' || trimmed[0] == '"') && trimmed[len(trimmed)-1] == trimmed[0] {
-			trimmed = trimmed[1 : len(trimmed)-1]
-		}
-		if trimmed == "" || strings.ContainsAny(trimmed, "$`") {
-			return nil, 0, false
-		}
-		words = append(words, word)
-		if len(words) > maxLoopWords {
-			return nil, 0, false
-		}
-		j = skipSpaces(s, j)
-	}
-}
-
-// scanLoopBody reads the loop body from s[i] to the unquoted list
-// terminator opening its closing `done`: a `;`, a newline, or a lone `&`
-// (never one half of `&&`) -- kan-1051 self-review, F7: a backgrounded
-// `( … ) & done` body was never expanded. ok is false when no such close
-// exists.
-func scanLoopBody(s string, i int) (string, int, bool) {
-	j := i
-	for j < len(s) {
-		next := skipQuoted(s, j, -1)
-		if next != j {
-			j = next
-			continue
-		}
-		if isListTerminator(s, j) {
-			k := skipSpaces(s, j+1)
-			if hasKeywordAt(s, k, "done") {
-				after := k + len("done")
-				return s[i:j], after, true
-			}
-		}
-		j++
-	}
-	return "", 0, false
-}
-
-// isListTerminator reports whether s[j] ends a shell list: `;`, a newline
-// or an `&`. An `&` of `&&` never precedes `done` in valid shell, so it
-// needs no case of its own.
-func isListTerminator(s string, j int) bool {
-	return s[j] == ';' || s[j] == '\n' || s[j] == '&'
-}
-
-// substituteLoopVar replaces `$NAME` (at a name boundary) and `${NAME}`
-// in body with word, verbatim.
-func substituteLoopVar(body, name, word string) string {
-	var out strings.Builder
-	i := 0
-	for i < len(body) {
-		if body[i] == '$' && strings.HasPrefix(body[i+1:], "{"+name+"}") {
-			out.WriteString(word)
-			i += len(name) + 3
-			continue
-		}
-		// ${name#pat}, ${name##pat}, ${name%pat}, ${name%%pat}: the shell's
-		// prefix and suffix strips, which kan-1029's loop used to split
-		// "9:task-9-implementer" into -task and -key.
-		if body[i] == '$' && strings.HasPrefix(body[i+1:], "{"+name) {
-			rest := body[i+2+len(name):]
-			if end := strings.IndexByte(rest, '}'); end > 0 && (rest[0] == '#' || rest[0] == '%') {
-				out.WriteString(stripLoopWord(word, rest[:end]))
-				i += 2 + len(name) + end + 1
-				continue
-			}
-		}
-		if body[i] == '$' {
-			rest := body[i+1:]
-			n, _ := scanShellName(rest, 0)
-			if n == name {
-				out.WriteString(word)
-				i += 1 + len(n)
-				continue
-			}
-		}
-		out.WriteByte(body[i])
-		i++
-	}
-	return out.String()
-}
-
-// stripLoopWord applies one shell strip, op the text between the variable's
-// name and its closing brace (`#*:`, `%%:*`), to word: `#` removes the
-// shortest prefix the glob matches, `##` the longest, `%` the shortest
-// suffix, `%%` the longest. A word the glob matches no part of is returned
-// whole, as the shell does.
-func stripLoopWord(word, op string) string {
-	longest := len(op) > 1 && op[1] == op[0]
-	pat := op[1:]
-	if longest {
-		pat = op[2:]
-	}
-	var re strings.Builder
-	re.WriteString("^")
-	for _, r := range pat {
-		switch r {
-		case '*':
-			re.WriteString(".*")
-		case '?':
-			re.WriteString(".")
-		default:
-			re.WriteString(regexp.QuoteMeta(string(r)))
-		}
-	}
-	re.WriteString("$")
-	glob, err := regexp.Compile(re.String())
-	if err != nil {
-		return word
-	}
-	n := len(word)
-	for k := 0; k <= n; k++ {
-		cut := k // shortest first
-		if longest {
-			cut = n - k
-		}
-		if op[0] == '#' && glob.MatchString(word[:cut]) {
-			return word[cut:]
-		}
-		if op[0] == '%' && glob.MatchString(word[n-cut:]) {
-			return word[:n-cut]
-		}
-	}
-	return word
-}
-
-// dispatchBeginFromCommand judges one invocation's text as a possible
-// dispatch begin. Renamed from its singular predecessor's role: it sees
-// one candidate invocation, never the whole Bash command.
+// dispatchBeginFromInvocation judges one invocation's text as a dispatch
+// begin the settle pass should wait on. It sees one candidate invocation,
+// never the whole Bash command.
 func dispatchBeginFromInvocation(invocation string, vars map[string]string) (dispatchBeginEvent, bool) {
 	for _, part := range beginCommandShape {
 		if !strings.Contains(invocation, part) {
@@ -1918,18 +1048,13 @@ func dispatchBeginFromInvocation(invocation string, vars map[string]string) (dis
 		return dispatchBeginEvent{}, false
 	}
 	// A key or token still holding a `$` or a backquote is a template, not
-	// a row identity -- a loop variable no expansion resolved (kan-925),
-	// a `$(...)` the shell would have run. It names nothing to stamp, so
-	// it must not claim a launch either: emitting it would spend the real
-	// begin's launch on a stamp the store answers false to.
+	// a row identity.
 	if strings.ContainsAny(token, "$`") || strings.ContainsAny(key, "$`") {
 		return dispatchBeginEvent{}, false
 	}
 	// A begin that names its own agent (-agent-id inline, or a hand-typed
-	// id) opens a row the store will never stamp, so it must not claim a
-	// launch either: kan-964's inline fix begins took the re-review
-	// launches their neighbours were waiting for. "none" is the CLI's
-	// word for an empty id, which the store does stamp.
+	// id) opens a row the settle pass has nothing to stamp. "none" is the
+	// CLI's word for an empty id.
 	if id, named := commandFlagValue(invocation, "-agent-id"); named && id != "none" {
 		return dispatchBeginEvent{}, false
 	}
@@ -1978,11 +1103,10 @@ func commandFlagValue(command, flag string) (string, bool) {
 
 // resolvedFlagValue is commandFlagValue with one shell form read: a value
 // `$NAME` or `${NAME}` takes the literal an earlier `NAME=value` in the
-// same Bash command assigned -- kan-964's dispatcher wrote
+// same Bash command assigned, as in
 // `T=mf-...; flow record dispatch begin ... -session-token $T`. A
 // variable no assignment in the command names yields no value: read as
-// text, `$T` names no row, so its stamp would fail silently AFTER the
-// begin had claimed a launch the right begin then cannot.
+// text, `$T` names no row.
 func resolvedFlagValue(command, flag string, vars map[string]string) (string, bool) {
 	value, ok := commandFlagValue(command, flag)
 	if !ok || !strings.HasPrefix(value, "$") {
@@ -2010,294 +1134,51 @@ func shellAssignment(piece string) (name, value string, ok bool) {
 	return name, value, value != ""
 }
 
-// stampDispatchAgents pairs KAN-322's agent launches with the dispatch
-// begin commands that name their rows, and stamps each pair's agent id
-// onto that row via deps' DispatchAgentStamper.
-//
-// A LAUNCH IS FIRST STAMPED BY ITS DESCRIPTION'S KEY (stampKeyedLaunches):
-// the row its Agent-tool description's first word names in the launching
-// session. Only a launch naming no row pairs by time, below.
-//
-// PAIRING IS BY TIME, NOT BY LINE POSITION, and the reason is the two
-// orderings the dispatch protocol itself produces. A single dispatch
-// records its begin immediately before the launch (implement.md), so the
-// begin sits at a smaller line; a panel round launches its slots in one
-// message and records their begins in one Bash call afterwards
-// (review-panel.md), so the begins sit at larger lines -- and with more
-// than one launch in the round, line order would make the first launch
-// steal whichever begin precedes it, attributing one dispatch's identity
-// to another row. What both orderings hold constant is the TIME: each
-// begin's own -started-at names the launch it belongs to, and a launch's
-// tool result carries its own timestamp. A begin pairs with the unpaired
-// launch nearest in time, within maxStampTimeTolerance; a begin with no
-// launch in reach, or a launch with no begin, stays pending for the next
-// batch -- the pair may simply straddle a batch boundary -- and is
-// eventually evicted by the bound. Nothing is ever stamped by inference
-// from line order or row order alone.
+// stampLaunches stamps each launch's agent id onto the dispatch row it
+// names: a fix-loop launch by its loop key (stampLoopLaunches), any other by
+// its Agent-tool description's key (stampKeyedLaunches). A launch naming no
+// row stamps nothing -- the row keeps no id, the ordinary silence.
 //
 // The stamp fills only an empty agent_id (store.StampDispatchAgent's own
 // contract), so a hand-typed id always wins and a replayed or duplicated
-// stamp cannot corrupt a row that already carries one.
-//
-// The failure posture is attributeDispatches' own: log, step over, never
-// return. A stamp that fails loses that one row's automatic id -- the
-// row stays empty, ordinary on the harnesses that expose no id at all --
-// and every other row is unaffected.
-func (w *Watcher) stampDispatchAgents(ctx context.Context, path string, commands []CommandRecord, launches []AgentLaunch, denials []time.Time) {
-	if len(commands) == 0 && len(launches) == 0 && len(denials) == 0 {
-		return
-	}
-
-	var begins []dispatchBeginEvent
-	for _, c := range commands {
-		evs := dispatchBeginsFromCommand(c.Command)
-		for _, ev := range evs {
-			// The command line's own instant is the begin's time anchor; a
-			// command whose line carries none can never pair.
-			if !c.Timestamp.IsZero() {
-				ev.StartedAt = c.Timestamp
-				ev.Alone = len(evs) == 1
-				begins = append(begins, ev)
-			}
-		}
-	}
-	launches = w.stampLoopLaunches(ctx, path, launches)
-	begins = append(w.pendingBegins[path], begins...)
-	w.anchorBegins(ctx, path, begins)
-	launches = append(w.pendingLaunches[path], launches...)
-	denials = append(w.pendingDenials[path], denials...)
-	launches, begins = w.stampKeyedLaunches(ctx, path, launches, begins)
-
-	// Every (begin, launch) pair within tolerance is considered; a pair
-	// is taken only while both sides are unclaimed, in the sorted order
-	// below. The denial check at claim time is what makes a stale begin
-	// lose: a denied dispatch's begin sits seconds from the launch that
-	// eventually follows, but the launch's own begin sits closer, and the
-	// closer pair is decided first.
-	type pairing struct {
-		beginIdx, launchIdx int
-		delta               time.Duration
-	}
-	var candidates []pairing
-	for bi, begin := range begins {
-		for li, launch := range launches {
-			delta := launch.Timestamp.Sub(begin.StartedAt)
-			if delta < 0 {
-				delta = -delta
-			}
-			if delta <= maxStampTimeTolerance {
-				candidates = append(candidates, pairing{bi, li, delta})
-			}
-		}
-	}
-	// Candidates sort by LAUNCH time first: a panel round records every
-	// begin in one Bash call, so those begins share one transcript instant
-	// and only their order against the launches' own order separates them
-	// -- the round's k-th launch belongs to the round's k-th begin, both
-	// emitted in slot order. Within one launch, the nearest begin wins
-	// (delta, then begin start, then begin order), which is what keeps a stale
-	// begin from out-ranking the launch's own begin. Deterministic for a
-	// given input order; same-instant begins follow their text order.
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if !launches[a.launchIdx].Timestamp.Equal(launches[b.launchIdx].Timestamp) {
-			return launches[a.launchIdx].Timestamp.Before(launches[b.launchIdx].Timestamp)
-		}
-		if a.delta != b.delta {
-			return a.delta < b.delta
-		}
-		if !begins[a.beginIdx].StartedAt.Equal(begins[b.beginIdx].StartedAt) {
-			return begins[a.beginIdx].StartedAt.Before(begins[b.beginIdx].StartedAt)
-		}
-		// Begin order, never key order: same-instant begins are one Bash
-		// call's, and only their text order matches the launches' order --
-		// a key tie-break gave task-1+2+3+4-reviewer the launch that
-		// task-5-implementer's begin preceded it for (kan-964).
-		if a.beginIdx != b.beginIdx {
-			return a.beginIdx < b.beginIdx
-		}
-		return a.launchIdx < b.launchIdx
-	})
-
-	// A denial is evidence that a begin's dispatch never launched. A begin
-	// may stamp only when its launch is STRICTLY nearer than every denial
-	// within tolerance: where a denial sits as near or nearer, the begin
-	// may be the denied attempt's own (a panel round launches its slots
-	// together and records their begins together, so the two are
-	// indistinguishable by time), and stamping would attribute one
-	// dispatch's identity to another row. Such a begin is retired -- its
-	// decision is final, because every later launch is farther still -- and
-	// the row keeps no id, the ordinary silence. The retirement is
-	// therefore per-begin and evidence-bound, never a blanket window: an
-	// innocent concurrent begin whose launch is strictly nearer still
-	// stamps.
-	takenBegin := make([]bool, len(begins))
-	claimed := make([]bool, len(launches))
-	var retry []pairing
-	for _, c := range candidates {
-		if takenBegin[c.beginIdx] || claimed[c.launchIdx] {
-			continue
-		}
-		begin := begins[c.beginIdx]
-		ambiguous := false
-		for _, at := range denials {
-			delta := at.Sub(begin.StartedAt)
-			if delta < 0 {
-				delta = -delta
-			}
-			if delta < c.delta {
-				ambiguous = true
-				break
-			}
-		}
-		if ambiguous {
-			takenBegin[c.beginIdx] = true
-			continue
-		}
-		takenBegin[c.beginIdx] = true
-		claimed[c.launchIdx] = true
-		stamped, err := w.deps.StampDispatchAgent(ctx, begin.SessionToken, begin.Key, launches[c.launchIdx].AgentID)
-		if err != nil {
-			w.warn("harvest: stamp dispatch agent failed, the row keeps no id from this launch",
-				"path", path, "key", begin.Key, "agent_id", launches[c.launchIdx].AgentID, "error", err)
-			continue
-		}
-		if !stamped {
-			// No empty row under (session-token, key) yet. The begin's
-			// command line reaches the transcript before the command has
-			// written the row, so the batch that reads it can pair it
-			// before the row exists (kan-1010's self-review: both panel-0
-			// rows, begun 4 s after their command line, stayed unstamped).
-			// The pair goes back to pending, and the next batch tries
-			// again -- its keyed stamp first. A row that never appears --
-			// a begin that never reached the store, a hand-typed id, a
-			// row this transcript cannot see -- is evicted by the bound,
-			// the ordinary silence.
-			retry = append(retry, c)
-			continue
-		}
-		w.creditStampedAgentFile(ctx, path, launches[c.launchIdx].AgentID)
-	}
-	for _, c := range retry {
-		takenBegin[c.beginIdx], claimed[c.launchIdx] = false, false
-	}
-
-	// Whatever remains unpaired or unclaimed REPLACES the pending lists --
-	// the merged lists already contain the carried events, so appending
-	// survivors onto them would double-store every event that survives two
-	// passes and let a stale begin claim a later launch. Bounded: oldest
-	// dropped, so neither list can grow without end. A dropped event never
-	// stamps -- the ordinary silence, never a wrong pairing.
-	left := survivors(begins, takenBegin)
-	w.pendingBegins[path] = appendPending(nil, left)
-	w.markAgentlessUnattributed(ctx, path, left[:len(left)-len(w.pendingBegins[path])], reasonStampPairingDropped)
-	w.pendingLaunches[path] = appendPending(nil, unclaimed(launches, claimed))
-	w.pendingDenials[path] = appendPending(w.pendingDenials[path], denials)
-}
-
-// anchorBegins moves each lone begin's time anchor from its Bash command's
-// transcript instant to its row's own started_at. The command line is
-// written when the call starts, and a begin at the end of a long call ran
-// minutes later: kan-1026's row 76, begun 2m56s into its call, sat 42 s
-// from another dispatch's launch made before the call and 3m14s from its
-// own, and took the other one. Begins sharing one command keep its
-// instant: that shared instant is what pairs a panel round's begins with
-// its launches in order. A begin whose row is not written yet keeps the
-// command's instant -- its stamp then finds no row, and the pair is
-// retried -- and is looked up again next batch.
-func (w *Watcher) anchorBegins(ctx context.Context, path string, begins []dispatchBeginEvent) {
-	for i := range begins {
-		b := &begins[i]
-		if !b.Alone || b.Anchored {
-			continue
-		}
-		at, found, err := w.deps.DispatchStartedAt(ctx, b.SessionToken, b.Key)
-		if err != nil {
-			w.warn("harvest: read dispatch started_at failed, the begin keeps its command's instant",
-				"path", path, "key", b.Key, "error", err)
-			continue
-		}
-		if found {
-			b.StartedAt, b.Anchored = at, true
-		}
-	}
+// stamp cannot corrupt a row that already carries one. A failed stamp is
+// warned and stepped over: it loses that one row's automatic id and nothing
+// else.
+func (w *Watcher) stampLaunches(ctx context.Context, path string, launches []AgentLaunch) {
+	w.stampKeyedLaunches(ctx, path, w.stampLoopLaunches(ctx, path, launches))
 }
 
 // stampKeyedLaunches stamps each launch whose description's first word
-// (AgentLaunch.Key) names an empty row in its session, and returns the
-// launches it did not stamp and the begins no keyed stamp used. A begin
-// whose key a keyed stamp used -- in this batch or an earlier one
-// (keyStampedKeys) -- is dropped, so it can never claim another launch by
-// time. The failure posture is stampLoopLaunches': warn, and the launch
-// stays for time pairing.
-func (w *Watcher) stampKeyedLaunches(ctx context.Context, path string, launches []AgentLaunch, begins []dispatchBeginEvent) ([]AgentLaunch, []dispatchBeginEvent) {
-	rest := launches[:0:0]
+// (AgentLaunch.Key) names an empty row in its session. The failure posture
+// is stampLoopLaunches': warn and step over.
+func (w *Watcher) stampKeyedLaunches(ctx context.Context, path string, launches []AgentLaunch) {
 	for _, launch := range launches {
 		if launch.Key == "" || launch.SessionID == "" {
-			rest = append(rest, launch)
 			continue
 		}
-		var stamped bool
-		var err error
 		if launch.ToolUseID != "" {
 			// A keyless dispatch's row first: its description may open with another row's key.
-			stamped, err = w.deps.StampSessionDispatchAgent(ctx, launch.SessionID, "agent-"+launch.ToolUseID, launch.AgentID)
+			stamped, err := w.deps.StampSessionDispatchAgent(ctx, launch.SessionID, "agent-"+launch.ToolUseID, launch.AgentID)
 			if err == nil && stamped {
 				w.creditStampedAgentFile(ctx, path, launch.AgentID)
 				continue
 			}
 		}
-		stamped, err = w.deps.StampSessionDispatchAgent(ctx, launch.SessionID, launch.Key, launch.AgentID)
+		stamped, err := w.deps.StampSessionDispatchAgent(ctx, launch.SessionID, launch.Key, launch.AgentID)
 		if err != nil {
-			w.warn("harvest: stamp session dispatch agent failed, the launch pairs by time",
+			w.warn("harvest: stamp session dispatch agent failed, the row keeps no id from this launch",
 				"path", path, "key", launch.Key, "agent_id", launch.AgentID, "error", err)
-			rest = append(rest, launch)
 			continue
 		}
-		if !stamped {
-			rest = append(rest, launch)
-			continue
-		}
-		w.creditStampedAgentFile(ctx, path, launch.AgentID)
-		used := w.keyStampedKeys[path]
-		if used == nil || len(used) >= maxOpenAgentCalls {
-			used = map[string]bool{}
-			w.keyStampedKeys[path] = used
-		}
-		used[launch.Key] = true
-	}
-	used := w.keyStampedKeys[path]
-	if len(used) == 0 {
-		return rest, begins
-	}
-	kept := begins[:0:0]
-	for _, b := range begins {
-		if !usedKey(used, b.Key) {
-			kept = append(kept, b)
+		if stamped {
+			w.creditStampedAgentFile(ctx, path, launch.AgentID)
 		}
 	}
-	return rest, kept
-}
-
-// usedKey reports whether key is used, or starts with a used key prefix
-// ending in "-" (a task launch's launchKey).
-func usedKey(used map[string]bool, key string) bool {
-	if used[key] {
-		return true
-	}
-	for k := range used {
-		if strings.HasSuffix(k, "-") && strings.HasPrefix(key, k) {
-			return true
-		}
-	}
-	return false
 }
 
 // stampLoopLaunches stamps each fix-loop launch (AgentLaunch.LoopKey) onto
-// the row its key names and returns the other launches for the begin
-// pairing. A loop launch never pairs with a begin: its begin was recorded
-// by the PreToolUse hook, so any begin in reach belongs to another
-// dispatch (KAN-967). The failure posture is stampDispatchAgents' own.
+// the row its key names and returns the other launches. A loop launch's
+// begin was recorded by the PreToolUse hook, so it names its row by key alone.
 func (w *Watcher) stampLoopLaunches(ctx context.Context, path string, launches []AgentLaunch) []AgentLaunch {
 	rest := launches[:0:0]
 	for _, launch := range launches {
@@ -2323,7 +1204,7 @@ func (w *Watcher) stampLoopLaunches(ctx context.Context, path string, launches [
 // committed before the stamp met no window for the agent's id -- none
 // carried it -- so attributeAgentFile credited nothing, and nothing
 // re-reads bytes the offset has moved past: a row begun after its agent
-// ran (kan-933's late re-review begins) read `not measured` forever, and
+// ran read `not measured` forever, and
 // an async launch harvested ahead of its stamp lost its first batches.
 // Batches after the committed offset credit the row the ordinary way.
 //
@@ -2407,30 +1288,6 @@ func lastCarriedMessage(records []Record, prev carriedMessage) carriedMessage {
 	return prev
 }
 
-// survivors returns the begins no pass consumed -- neither paired with a
-// launch nor retired as ambiguous against a denial. Their launches may
-// still arrive in a later batch.
-func survivors(begins []dispatchBeginEvent, taken []bool) []dispatchBeginEvent {
-	var out []dispatchBeginEvent
-	for i, begin := range begins {
-		if !taken[i] {
-			out = append(out, begin)
-		}
-	}
-	return out
-}
-
-// unclaimed returns the launches no begin took this pass.
-func unclaimed(launches []AgentLaunch, claimed []bool) []AgentLaunch {
-	var out []AgentLaunch
-	for i, launch := range launches {
-		if !claimed[i] {
-			out = append(out, launch)
-		}
-	}
-	return out
-}
-
 // markAgentlessUnattributed stamps reason on each dropped begin's row that
 // still names no agent: nothing pairs or settles it any more, so its
 // figures are lost for good. A row already named is someone else's to
@@ -2465,16 +1322,6 @@ func (w *Watcher) markAgentRowsUnattributed(ctx context.Context, path, agentID, 
 func sessionsOf(records []Record) []string {
 	_, order := groupBySession(records, func(Record) bool { return true })
 	return order
-}
-
-// appendPending appends new pending events behind the old and enforces
-// the bound, dropping from the front.
-func appendPending[T any](pending, added []T) []T {
-	pending = append(pending, added...)
-	if len(pending) > maxPendingStampEvents {
-		pending = pending[len(pending)-maxPendingStampEvents:]
-	}
-	return pending
 }
 
 // maxOpenAgentCalls bounds one path's open agent-call set. A dispatch
@@ -2598,341 +1445,12 @@ func (w *Watcher) maybeBackfillDispatchMeta(ctx context.Context, path string) {
 	}
 }
 
-// pendingSessionTokens returns this cycle's stage-run-id -> session-token
-// map to search for: whatever w.deps.UnresolvedSessionTokens reports,
-// minus any run whose token this Watcher has already given up on
-// (gaveUpTokens, keyed by token -- task 4b) -- so a token that has already
-// been logged as abandoned is never looked for again by this process,
-// which is the whole point of tracking gaveUpTokens at all. A Watcher
-// built with harvest.NoDeps (KAN-173) always gets an empty map back --
-// UnresolvedSessionTokens' own no-op -- so every other token-related step
-// below is a no-op over it, resolving session tokens remaining additive
-// exactly as it was when a nil binder meant "not configured".
-func (w *Watcher) pendingSessionTokens(ctx context.Context) map[int64]string {
-	w.seedPersistedGiveUps(ctx)
-	all, err := w.deps.UnresolvedSessionTokens(ctx)
-	if err != nil {
-		w.warn("harvest: list unresolved session tokens failed, will retry", "error", err)
-		return nil
-	}
-	pending := make(map[int64]string, len(all))
-	for stageRunID, sessionToken := range all {
-		if w.gaveUpTokens[sessionToken] {
-			continue
-		}
-		pending[stageRunID] = sessionToken
-	}
-	return pending
-}
-
-// seedPersistedGiveUps reads every give-up this Watcher's binder has ever
-// persisted, once, on this Watcher's first cycle (task 6, tasks.md, "seed
-// the pending set from PersistedGiveUps at start") -- kan-302's recovery
-// path: a token an earlier process abandoned is searched for again once
-// this process starts, since its transcript may carry the mark by now.
-//
-// Clearing each returned token from w.gaveUpTokens is defensive rather
-// than load-bearing today -- w.gaveUpTokens starts empty on every new
-// Watcher, so nothing has set an entry before this first call runs -- but
-// it keeps the seeded set's actual membership correct by construction
-// rather than by the accident of call order.
-//
-// w.tokenCycles is never touched here: it too starts empty, so a
-// retried token gets a fresh bounded window of exactly
-// maxSessionTokenResolutionCycles, the same as the first attempt (task 6,
-// tasks.md, "the retry is bounded exactly as the first attempt is").
-//
-// w.seededGiveUps guards this to exactly one call across this Watcher's
-// whole lifetime, successful call included -- a failed read leaves it
-// false, so the next cycle tries again, the same "log and retry next
-// cycle" discipline every other store call in this file follows, rather
-// than abandoning recovery for this process's whole lifetime.
-func (w *Watcher) seedPersistedGiveUps(ctx context.Context) {
-	if w.seededGiveUps {
-		return
-	}
-	giveUps, err := w.deps.PersistedGiveUps(ctx)
-	if err != nil {
-		w.warn("harvest: list persisted give-ups failed, will retry", "error", err)
-		return
-	}
-	for _, g := range giveUps {
-		delete(w.gaveUpTokens, g.Token)
-		w.retriedTokens[g.Token] = true
-	}
-	w.seededGiveUps = true
-}
-
-// matchSessionTokens scans commands -- the Bash commands newly read from one
-// transcript file this cycle -- for every sessionToken in pending, recording
-// each distinct session id a match was found under into matched, and
-// reports whether this file's commands matched at least one pending
-// sessionToken (RunOnce uses that to withhold this batch's commit -- see its
-// own doc comment on "withholding a batch that revealed a sessionToken").
-//
-// A sessionToken is matched only when the command is genuinely a mark
-// carrying it -- sessionTokensInMark, below -- never by the token's bare
-// presence in the command text. KAN-172's final review panel (finding F4)
-// caught a bare `strings.Contains(cmd.Command, sessionToken)` here: any
-// command that merely MENTIONED a pending sessionToken -- a diagnostic
-// grep for it, a log dump, a database query, an echo -- counted exactly
-// like the real `stage begin -session-token <sessionToken> ...` invocation
-// that actually identifies the session. Two matches produce a correctly
-// refused ambiguity, but once the owning session's own mark bytes have
-// already been read past (the offset only ever advances) the mention
-// becomes the *only* remaining occurrence, and the run silently bound to
-// the mentioning session instead -- reproduced live, twice: stage run 22
-// bound through the dispatcher's own diagnostic greps for its token.
-func (w *Watcher) matchSessionTokens(pending map[int64]string, commands []CommandRecord, matched map[string]map[string]bool) bool {
-	if len(pending) == 0 || len(commands) == 0 {
-		return false
-	}
-	want := make(map[string]bool, len(pending))
-	for _, sessionToken := range pending {
-		want[sessionToken] = true
-	}
-	matchedHere := false
-	for _, cmd := range commands {
-		for _, sessionToken := range sessionTokensInMark(cmd.Command) {
-			if !want[sessionToken] {
-				continue
-			}
-			matchedHere = true
-			sessions := matched[sessionToken]
-			if sessions == nil {
-				sessions = make(map[string]bool)
-				matched[sessionToken] = sessions
-			}
-			sessions[cmd.SessionID] = true
-		}
-	}
-	return matchedHere
-}
-
-// stageMarkInvocationPattern matches the `stage begin` / `stage end` /
-// `stage mark` subcommand shape as two adjacent words -- design.md's and stage.go's
-// own usage string (`flow stage begin ...` / `flow stage end ...`),
-// with whatever whitespace (including a newline, inside a multi-line
-// shell block) separates them. It deliberately imposes no flag ordering
-// of its own: stage.go's own flag registration imposes none on -harness,
-// -session, -stage, -command or -session-token -- and, since KAN-174, no
-// requirement that this subcommand lead the command text either. Real
-// marks are emitted inside shell blocks carrying variable assignments,
-// directory changes and other statements ahead of the invocation, on the
-// same line or a later one (design.md, "recognise a mark by its
-// invocation, not by its position"; sessionTokensInMark's own doc
-// comment has the fuller history).
-var stageMarkInvocationPattern = regexp.MustCompile(`\bstage\s+(?:begin|end|mark)\b`)
-
-// sessionTokensInMark returns every value command binds to its own
-// -session-token flag when command is genuinely a stage mark, and nil
-// otherwise -- the fix for KAN-172 finding F4 (matchSessionTokens' own doc
-// comment above has the defect and its live reproduction), reworked by
-// KAN-174 below. A token is returned only when both of the following hold:
-//
-//  1. the command invokes `stage begin` or `stage end`, anywhere in the
-//     command text (stageMarkInvocationPattern);
-//  2. the token is the exact value bound to -session-token in that
-//     same command, whether written as two fields ("-session-token
-//     TOKEN") or joined with "=" ("-session-token=TOKEN") -- both are
-//     valid to the flag package cmd/flow/stage.go builds on.
-//
-// It returns the values rather than testing one token so matchSessionTokens
-// pays one pass over a command whatever the number of pending tokens
-// (design.md, match-by-token-set): measured against 104 pending tokens and
-// 117,003 commands, testing each token against each command cost 66 s of CPU.
-//
-// Requirement 2 is field-based (strings.Fields), not a second substring
-// test on the whole command: a token that merely follows the word
-// "-session-token" somewhere in an unrelated position would reintroduce
-// exactly the class of bug requirement 2 alone replaces -- this is what
-// still keeps a `grep`, a `psql` query, a piped `cat`, or a bare mention
-// of the token from matching
-// (TestCommandsThatOnlyMentionTokenNeverBind): none of those bind the
-// token as -session-token's own value, no matter how the position
-// requirement below is decided.
-//
-// KAN-172 finding F5 added a third requirement here -- the command must
-// begin (after stripping one leading `cd <path> &&`) with a word whose
-// base name is the CLI's -- to reject a command that only PRINTS a
-// mark-shaped string, e.g. `echo "flow stage begin ...
-// -session-token mf-abc123 ..."`. KAN-174 removes that requirement: real
-// marks are routinely emitted after variable assignments
-// (`N=kan; T=mf-x; cd /repo`) and on a later line of a multi-statement
-// block, not just behind a single leading `cd ... &&`, and every one of
-// those shapes was measured rejected by the F5 anchor in production --
-// all 14 stage runs from the finish sequence that merged F5 went unbound
-// (design.md). A position anchor loose enough to admit those shapes (e.g.
-// requiring the CLI name only after a command boundary -- start of text, or
-// after `;`, `&&`, `||`, `|`, a newline) was considered and rejected: the
-// echoed-example text it is meant to exclude still only needs a newline
-// before the CLI name to satisfy a boundary anchor too, which is common in
-// exactly the multi-line blocks this defect is about, so the anchor adds
-// machinery without closing the gap it targets (design.md, "recognise a
-// mark by its invocation, not by its position").
-//
-// The residual this leaves open, admitted deliberately rather than left
-// implicit: a command that reproduces a mark's text -- including inside a
-// quoted `echo` -- without performing it now matches
-// (TestEchoedMarkExampleIsAnAcceptedResidual). This is preferred over
-// keeping a position anchor because the two failure modes are not
-// symmetric. A false negative here is silent and total: a mark that fails
-// to match binds nothing, and nothing else in this package or its caller
-// ever notices or retries -- exactly the state this whole change repairs.
-// A false positive needs a mark-shaped string carrying a session token
-// that is *currently pending* (UnresolvedSessionTokens;
-// pendingSessionTokens's own doc comment) -- an already-bound or
-// never-pending token in printed text matches nothing here at all, since
-// nothing is being searched for it -- and where it collides with a
-// genuine mark's own token, or with another echoed example's,
-// matchSessionTokens accumulates every distinct session id under that
-// token and resolveSessionTokens's ambiguity branch refuses to bind
-// rather than choosing one. So the false positive this admits is narrow,
-// and, on the one path where it could actually mislead (two sessions
-// truly matching), already refused rather than resolved by guessing.
-//
-// This comment does not repeat KAN-172's own error here: an earlier
-// version of the F5 comment justified admitting this same residual with a
-// claim that closing it would need parsing the command as shell syntax, a
-// claim a reviewer disproved by tracing the code. The justification above
-// is checked against this package's actual matching and withholding logic
-// (matchSessionTokens, resolveSessionTokens), not merely asserted.
-func sessionTokensInMark(command string) []string {
-	if !stageMarkInvocationPattern.MatchString(command) {
-		return nil
-	}
-	var tokens []string
-	fields := strings.Fields(command)
-	for i, field := range fields {
-		switch {
-		case field == "-session-token" || field == "--session-token":
-			if i+1 < len(fields) {
-				tokens = append(tokens, trimTokenQuotes(fields[i+1]))
-			}
-		case strings.HasPrefix(field, "-session-token="):
-			tokens = append(tokens, trimTokenQuotes(field[len("-session-token="):]))
-		case strings.HasPrefix(field, "--session-token="):
-			tokens = append(tokens, trimTokenQuotes(field[len("--session-token="):]))
-		}
-	}
-	return tokens
-}
-
-// trimTokenQuotes strips a single layer of surrounding straight quotes a
-// shell-quoted flag value might carry ("-session-token 'mf-abc'" or
-// "-session-token=\"mf-abc\""), so sessionTokensInMark returns the same
-// literal validateSessionToken accepted, not a quoted rendering of it.
-func trimTokenQuotes(s string) string {
-	return strings.Trim(s, `"'`)
-}
-
-// resolveSessionTokens decides, for every distinct token this cycle
-// searched for (pending, still keyed by stage run id, one entry per run
-// carrying an unresolved token), what its matchedSessions say and acts on
-// it -- this is where "exactly one match binds, zero stays unresolved,
-// more than one is refused" (design.md, this task's own spec requirement)
-// actually happens, once every transcript this cycle reads has already
-// been scanned (matchSessionTokens, above), never before.
-//
-// The decision and the give-up/ambiguity bookkeeping are made once per
-// token (task 4b), not once per stage run: BindSession itself binds every
-// run sharing a token in one call (store.Store.BindSession's own doc
-// comment), so calling it once per stage run here would be redundant work
-// for every run beyond the first, and tokenCycles/gaveUpTokens would
-// otherwise let one run's stage give up on a schedule out of step with
-// another run sharing the exact same token.
-func (w *Watcher) resolveSessionTokens(ctx context.Context, pending map[int64]string, matchedSessions map[string]map[string]bool) {
-	tokenRuns := make(map[string][]int64, len(pending))
-	for stageRunID, sessionToken := range pending {
-		tokenRuns[sessionToken] = append(tokenRuns[sessionToken], stageRunID)
-	}
-
-	for sessionToken, stageRunIDs := range tokenRuns {
-		sessions := matchedSessions[sessionToken]
-
-		switch len(sessions) {
-		case 0:
-			w.tokenCycles[sessionToken]++
-			if w.tokenCycles[sessionToken] < maxSessionTokenResolutionCycles {
-				continue
-			}
-			w.warn("harvest: session token unresolved after the bounded window, giving up",
-				"stage_run_ids", stageRunIDs, "cycles", w.tokenCycles[sessionToken])
-			if err := w.deps.RecordSessionTokenGiveUp(ctx, sessionToken, reasonSessionNeverBound, time.Now()); err != nil {
-				w.warn("harvest: persist give-up failed, will retry", "stage_run_ids", stageRunIDs, "error", err)
-				continue
-			}
-			// A stamp failure here must never block the give-up already
-			// recorded above (task 6.1, tasks.md, step 4): it is logged
-			// and this branch still proceeds to mark the token given up.
-			if err := w.deps.MarkDispatchesUnattributed(ctx, sessionToken, reasonSessionNeverBound, 0); err != nil {
-				w.warn("harvest: stamp unattributed dispatches failed", "stage_run_ids", stageRunIDs, "session_token", sessionToken, "error", err)
-			}
-			w.gaveUpTokens[sessionToken] = true
-			delete(w.tokenCycles, sessionToken)
-
-		case 1:
-			var sessionID string
-			for s := range sessions {
-				sessionID = s
-			}
-			bound, err := w.deps.BindSession(ctx, sessionToken, sessionID)
-			if err != nil {
-				w.warn("harvest: bind session failed, will retry", "stage_run_ids", stageRunIDs, "error", err)
-				w.rescanIfRetried(sessionToken)
-				continue
-			}
-			// bound == 0 means every run carrying this token was in fact
-			// bound already (task 2 spec's "binding is one-way": nothing
-			// here ever re-binds it) -- not an error, just stale
-			// information from this cycle's own read of
-			// UnresolvedSessionTokens. Either way, this Watcher has
-			// nothing left to do for this token.
-			_ = bound
-			delete(w.tokenCycles, sessionToken)
-
-		default:
-			sessionIDs := make([]string, 0, len(sessions))
-			for s := range sessions {
-				sessionIDs = append(sessionIDs, s)
-			}
-			w.warn("harvest: session token matched more than one session, refusing to bind",
-				"stage_run_ids", stageRunIDs, "sessions", sessionIDs)
-			if err := w.deps.RecordSessionTokenGiveUp(ctx, sessionToken, reasonSessionAmbiguous, time.Now()); err != nil {
-				w.warn("harvest: persist give-up failed, will retry", "stage_run_ids", stageRunIDs, "error", err)
-				w.rescanIfRetried(sessionToken)
-				continue
-			}
-			// Same never-block guarantee as the case 0 branch above: a
-			// stamp failure here is logged, never a reason to undo the
-			// give-up already recorded.
-			if err := w.deps.MarkDispatchesUnattributed(ctx, sessionToken, reasonSessionAmbiguous, len(sessions)); err != nil {
-				w.warn("harvest: stamp unattributed dispatches failed", "stage_run_ids", stageRunIDs, "session_token", sessionToken, "error", err)
-			}
-			w.gaveUpTokens[sessionToken] = true
-			delete(w.tokenCycles, sessionToken)
-		}
-	}
-}
-
-// rescanIfRetried re-arms scanRetriedTokens' once-per-process pass when a
-// retried token's matches could not be acted on: those matches came from
-// bytes only that pass reads, so retrying the bind or the refusal next cycle
-// needs the pass to run again, or the token would count down to a
-// session-never-bound give-up it never earned (design.md,
-// retried-scan-once-per-process).
-func (w *Watcher) rescanIfRetried(sessionToken string) {
-	if w.retriedTokens[sessionToken] {
-		w.retriedScanDone = false
-	}
-}
-
 // encodePatches marshals each stage run's Delta into the json.RawMessage
 // shape HarvestSink.CommitHarvestBatch's deltas parameter expects: the
 // whole-run total under "tokens" (Delta.Total, unchanged meaning), when
 // this batch carried any, the per-model breakdown under "models"
 // (Delta.Models, task 22), and, when this batch carried any, the
-// per-dispatch breakdown under "dispatches" (Delta.Dispatches, KAN-201)
+// per-dispatch breakdown under "dispatches" (Delta.Dispatches)
 // -- each omitted entirely rather than encoded as an empty object when a
 // batch attributed nothing to it, so it never masks a stage run's own
 // key already holding real data from an earlier batch (json.RawMessage(nil)
@@ -2943,7 +1461,7 @@ func (w *Watcher) rescanIfRetried(sessionToken string) {
 // transcript file this batch of deltas came from (its per-file loop,
 // above) -- the descriptors every entry in every delta's Dispatches gets,
 // since every record in one transcript file shares that file's own
-// agentId (KAN-201's tasks.md, "Facts this plan rests on"). hasMeta
+// agentId. hasMeta
 // false leaves a DispatchBucket's descriptor fields at their zero value,
 // which their own omitempty tags then drop from the JSON entirely --
 // never an invented "" or 0.
@@ -3002,107 +1520,6 @@ func encodePatches(deltas map[int64]Delta, meta DispatchMeta, hasMeta bool) (map
 		patches[stageRunID] = patch
 	}
 	return patches, nil
-}
-
-// StageGapBackfill names the one-shot back-fill of the spend the pre-fix
-// attribution rule dropped between two stage windows -- its
-// harvest_backfills row (decision gap-backfill-once-at-startup).
-const StageGapBackfill = "stage-gap-cost"
-
-// BackfillSink is what Watcher.BackfillStageGaps needs from the store: the
-// back-fill marker and the one transaction that commits the deltas with it
-// (decision backfill-one-transaction). *store.Store satisfies it.
-type BackfillSink interface {
-	HarvestBackfillDone(ctx context.Context, name string) (bool, error)
-	CommitHarvestBackfill(ctx context.Context, name string, patches []map[int64]json.RawMessage) (bool, error)
-}
-
-// BackfillStageGaps adds, once, the spend the pre-fix rule dropped from
-// bytes already harvested: for every transcript each Source would read that
-// has a stored offset, it parses [0, offset) with the Source's own Parse,
-// keeps the records AttributeGaps places -- those no window contains and the
-// last-begun-stage fallback does -- and commits every file's patches in one
-// CommitHarvestBackfill, which adds them by jsonb_deep_add as RunOnce's
-// commits do, then prices each touched run. It returns nil at once when the marker is
-// set. flowd calls it before the watcher's first cycle, so the watcher
-// resumes from the stored offsets and nothing is counted twice.
-//
-// One parse of [0, offset) yields what the watcher's batch-by-batch reads
-// passed to Attribute after dropCarriedMessage: ParseAssistantRecords keeps
-// one Record per message.id at its first line with the largest output any
-// line holds, and dropCarriedMessage's cross-batch carry reaches the same
-// totals. They differ only for a message whose lines straddle a batch
-// boundary: the batch path placed its later output by the later line's
-// timestamp, this parse by the first line's.
-//
-// A transcript gone from disk, or shorter than its stored offset (replaced
-// since), is skipped; any other failure returns before committing anything,
-// leaving the marker unset for the next startup to retry.
-func (w *Watcher) BackfillStageGaps(ctx context.Context, sink BackfillSink) error {
-	done, err := sink.HarvestBackfillDone(ctx, StageGapBackfill)
-	if err != nil || done {
-		return err
-	}
-
-	var files []map[int64]json.RawMessage
-	for _, source := range w.sources {
-		paths, err := discoverTranscripts(source.Root, source.Match)
-		if err != nil {
-			return err
-		}
-		for _, path := range paths {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			offset, found, err := w.sink.GetHarvestOffset(ctx, path)
-			if err != nil {
-				return fmt.Errorf("harvest: backfill %s: get offset: %w", path, err)
-			}
-			if !found || offset == 0 {
-				continue
-			}
-			raw, err := os.ReadFile(path)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("harvest: backfill %s: %w", path, err)
-			}
-			if int64(len(raw)) < offset {
-				w.warn("harvest: backfill skips a transcript shorter than its stored offset", "path", path, "offset", offset, "size", len(raw))
-				continue
-			}
-			complete, _ := SplitCompleteLines(raw[:offset])
-			deltas, err := w.attributor.AttributeGaps(ctx, source.Parse(complete))
-			if err != nil {
-				return fmt.Errorf("harvest: backfill %s: %w", path, err)
-			}
-			meta, hasMeta := ReadDispatchMeta(path)
-			patches, err := encodePatches(deltas, meta, hasMeta)
-			if err != nil {
-				return fmt.Errorf("harvest: backfill %s: %w", path, err)
-			}
-			if len(patches) > 0 {
-				files = append(files, patches)
-			}
-		}
-	}
-
-	applied, err := sink.CommitHarvestBackfill(ctx, StageGapBackfill, files)
-	if err != nil || !applied {
-		return err
-	}
-	// The marker is set and these runs are closed, so no later cycle touches
-	// them again: a run left unpriced here is not retried -- the error names
-	// the cause; a reprice retries it once that is fixed.
-	for _, patches := range files {
-		for id := range patches {
-			if err := w.deps.Price(ctx, id); err != nil {
-				w.warn("harvest: price stage run failed after backfill, not retried -- the error names the cause; a reprice retries it once that is fixed", "stage_run_id", id, "error", err)
-			}
-		}
-	}
-	return nil
 }
 
 // Run calls RunOnce every interval until ctx is done. A single failed
@@ -3167,37 +1584,4 @@ func discoverTranscripts(root string, match func(string) bool) ([]string, error)
 	}
 	sort.Strings(out)
 	return out, nil
-}
-
-// AgentModelVersions walks root for agent transcripts and maps each agent
-// id to the model version its patch carries -- the lookup `flowd
-// backfill-models` stamps past dispatches from (model-version-split). An
-// agent whose transcript names no model, or cannot be read, is left out.
-func AgentModelVersions(root string) (map[string]string, error) {
-	out := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil && path == root {
-			return err
-		}
-		if err != nil && d != nil && d.IsDir() {
-			return fs.SkipDir
-		}
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		id, ok := AgentIDFromTranscriptPath(path)
-		if !ok {
-			return nil
-		}
-		raw, err := AgentFileDispatchPatch(path)
-		if err != nil {
-			return nil
-		}
-		var mp MetricsPatch
-		if json.Unmarshal(raw, &mp) == nil && mp.ModelVersion != "" {
-			out[id] = mp.ModelVersion
-		}
-		return nil
-	})
-	return out, err
 }

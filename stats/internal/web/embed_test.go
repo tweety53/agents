@@ -8,11 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tweety53/agents/stats/internal/api"
 	"github.com/tweety53/agents/stats/internal/config"
-	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 	"github.com/tweety53/agents/stats/internal/web"
 )
@@ -113,7 +111,7 @@ func TestUnknownPathServesIndexNotFound(t *testing.T) {
 }
 
 // TestApiPathsAreNotSwallowedBySpaFallback exercises the full routing
-// split -- internal/api.New wired with WithSPA(web's handler), exactly as
+// split -- internal/api.New wired with ServerConfig.SPA (web's handler), exactly as
 // cmd/flowd wires it -- in both directions this task's own requirement
 // names: a real API route must still be handled as an API route, and an
 // API-shaped path that matches no real route must be rejected as an API
@@ -137,7 +135,7 @@ func TestApiPathsAreNotSwallowedBySpaFallback(t *testing.T) {
 	}
 
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fakeStore{}, fakeStore{}, fakeStore{}, fakeStore{}, nil, api.WithSPA(spaHandler))
+	srv, err := api.New(cfg, changeLister{}, nil, nil, nil, nil, api.ServerConfig{SPA: spaHandler})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -145,7 +143,7 @@ func TestApiPathsAreNotSwallowedBySpaFallback(t *testing.T) {
 
 	// Direction 1: a real, registered API route is handled by the API --
 	// never by the SPA fallback -- even though it shares the daemon with
-	// one. fakeStore.ListChanges returns an empty, successful result, so a
+	// one. changeLister.ListChanges returns an empty, successful result, so a
 	// 200 with the API's own JSON envelope (never index.html) proves this.
 	t.Run("a real API route is handled by the API", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/changes", nil)
@@ -311,227 +309,8 @@ func extractModuleScriptSrc(t *testing.T, html string) string {
 	return rest[:end]
 }
 
-// fakeStore satisfies api.ChangeStore, api.StageStore, api.StatsStore and
-// api.RecordStore all at once with the minimum this test needs: an empty, successful
-// change listing, and every other method returning
-// store.ErrChangeNotFound / an empty result, none of which this test's
-// two directions ever reach. No database is needed -- these tests are
-// entirely about routing, not about what any handler does once it owns a
-// request, so a fake this thin is the right amount of test double per
-// go-test-quality's "fake only what the test needs".
-type fakeStore struct{}
+// changeLister serves an empty change listing; the embedded nil interface
+// covers every method these routing tests never reach.
+type changeLister struct{ api.ChangeStore }
 
-func (fakeStore) GetChange(context.Context, string, string) (store.Change, error) {
-	return store.Change{}, store.ErrChangeNotFound
-}
-
-func (fakeStore) ProjectRoots(context.Context) ([]store.ProjectRoot, error) {
-	return nil, nil
-}
-
-func (fakeStore) PutChange(context.Context, store.Change) error { return nil }
-
-func (fakeStore) FindChangesByName(context.Context, string) ([]store.Change, error) {
-	return nil, nil
-}
-
-func (fakeStore) ListChangeHeads(context.Context, string, string) ([]store.ChangeHead, error) {
-	return nil, nil
-}
-
-func (fakeStore) QueryChanges(context.Context, store.Query) ([]store.Change, int, error) {
-	return nil, 0, nil
-}
-
-func (fakeStore) BeginStage(context.Context, store.BeginStageInput) (store.StageRun, error) {
-	return store.StageRun{}, nil
-}
-
-func (fakeStore) EndStage(context.Context, int64, time.Time, string) error { return nil }
-
-func (fakeStore) MergeMetrics(context.Context, int64, json.RawMessage) error { return nil }
-
-func (fakeStore) QueryStageRuns(context.Context, store.Query) ([]store.StageRun, int, error) {
-	return nil, 0, nil
-}
-
-func (fakeStore) LiveStateBoard(context.Context, store.Period, *string, *string) ([]store.LiveStateRow, error) {
-	return nil, nil
-}
-
-func (fakeStore) CostPerChange(context.Context, store.Period, *string, *string, *string) ([]store.CostPerChangeRow, error) {
-	return nil, nil
-}
-
-func (fakeStore) StageLeaderboard(context.Context, store.Period, *string, *string) ([]store.StageLeaderboardRow, error) {
-	return nil, nil
-}
-
-func (fakeStore) ReviewerProjects(context.Context, store.Period) ([]store.ProjectDispatches, error) {
-	return nil, nil
-}
-func (fakeStore) StageLeaderboardProjects(context.Context, store.Period) ([]store.ProjectSpend, error) {
-	return nil, nil
-}
-
-func (fakeStore) WeeklyModelEffortCosts(context.Context, store.Period, *string) ([]store.WeeklyModelEffortPoint, error) {
-	return nil, nil
-}
-func (fakeStore) DailyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
-	return nil, nil
-}
-func (fakeStore) WeeklyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
-	return nil, nil
-}
-func (fakeStore) TrendFinishedChanges(context.Context, store.Period) ([]store.TrendChange, error) {
-	return nil, nil
-}
-
-func (fakeStore) Reviewers(context.Context, store.Period, *string, *string, string) ([]store.ReviewerRow, error) {
-	return nil, nil
-}
-
-func (fakeStore) SelfReviewFindingsInPeriod(context.Context, store.Period, *string) ([]store.SelfReviewFindingRow, error) {
-	return nil, nil
-}
-func (fakeStore) ReviewDynamics(context.Context, store.Period, *string, string) (store.ReviewDynamics, error) {
-	return store.ReviewDynamics{}, nil
-}
-
-func (fakeStore) GuardHealth(context.Context, store.Period, *string) ([]store.GuardHealthRow, error) {
-	return nil, nil
-}
-
-func (fakeStore) GuardHealthProjects(context.Context, store.Period) ([]store.ProjectGuardRuns, error) {
-	return nil, nil
-}
-
-func (fakeStore) CountRunsWithoutModel(context.Context, store.Period, *string) (int, error) {
-	return 0, nil
-}
-
-func (fakeStore) ListModels(context.Context, store.Period, *string) ([]string, error) {
-	return nil, nil
-}
-
-// AllRecordedRunsUnmeasured is here purely to keep satisfying
-// api.StatsStore -- this file's fakeStore never exercises a stats route
-// (unanticipated file, task 5: the interface it implements gained one
-// method, and every implementer of it must compile; mechanical
-// substitution, no logic change).
-func (fakeStore) AllRecordedRunsUnmeasured(context.Context, store.Period, *string) (bool, error) {
-	return false, nil
-}
-
-// ProjectKeysByDisplayName is here for the same reason
-// AllRecordedRunsUnmeasured's own doc comment gives: api.ChangeStore and
-// api.StatsStore both gained this method for task 3's project
-// display-name resolution, and every implementer must keep compiling --
-// this file's fakeStore never exercises project resolution at all.
-func (fakeStore) ProjectKeysByDisplayName(context.Context, string) ([]string, error) {
-	return nil, nil
-}
-
-// The api.RecordStore methods are here for the same reason
-// AllRecordedRunsUnmeasured's own doc comment gives: api.New gained a
-// fourth store parameter for the run-record routes, and every implementer
-// must keep compiling -- this file's fakeStore never exercises a record
-// route, whose paths sit under /api/v1/records/ and are reached by neither
-// of this test's two directions.
-func (fakeStore) EndDispatch(context.Context, string, string, records.DispatchEnd) (records.Dispatch, error) {
-	return records.Dispatch{}, nil
-}
-
-func (fakeStore) RecordDispatch(context.Context, string, string, records.Dispatch) (records.Dispatch, error) {
-	return records.Dispatch{}, nil
-}
-
-func (fakeStore) UpsertFinding(context.Context, string, string, records.Finding) (records.Finding, bool, error) {
-	return records.Finding{}, false, nil
-}
-
-func (fakeStore) SetFindingStatus(context.Context, string, string, string, string, string) error {
-	return nil
-}
-
-func (fakeStore) RetimeDispatch(context.Context, string, string, records.DispatchRetime) (records.Dispatch, error) {
-	return records.Dispatch{}, nil
-}
-
-func (fakeStore) RunRecord(context.Context, string, string) (records.Run, error) {
-	return records.Run{}, nil
-}
-
-func (fakeStore) RecordVerifyRun(context.Context, string, string, records.VerifyRun) (records.VerifyRun, error) {
-	return records.VerifyRun{}, nil
-}
-
-func (fakeStore) ListVerifyRuns(context.Context, string, string) ([]records.VerifyRun, error) {
-	return nil, nil
-}
-
-func (fakeStore) RecordSelfReviewFinding(context.Context, string, records.SelfReviewFinding) (records.SelfReviewFinding, error) {
-	return records.SelfReviewFinding{}, nil
-}
-
-func (fakeStore) ListSelfReviewFindings(context.Context, string, string) ([]records.SelfReviewFinding, error) {
-	return nil, nil
-}
-
-func (fakeStore) BeginRequest(context.Context, string, string, records.RequestBegin) (records.Request, error) {
-	return records.Request{}, nil
-}
-
-func (fakeStore) EndRequest(context.Context, string, string, records.RequestEnd) (records.Request, error) {
-	return records.Request{}, nil
-}
-
-func (fakeStore) ListRequests(context.Context, string, string) ([]records.Request, error) {
-	return nil, nil
-}
-
-func (fakeStore) RecordDecision(context.Context, string, string, records.Decision) (records.Decision, bool, error) {
-	return records.Decision{}, false, nil
-}
-
-func (fakeStore) ChangeSummary(context.Context, string, string) (records.ChangeSummary, error) {
-	return records.ChangeSummary{}, nil
-}
-
-func (fakeStore) StageCompleted(context.Context, string, string, string) (bool, error) {
-	return false, nil
-}
-
-func (fakeStore) RecordPass(context.Context, string, string, records.Pass) (records.Pass, error) {
-	return records.Pass{}, nil
-}
-
-func (fakeStore) RecordOlder(context.Context, string, string, records.Older) (records.Older, error) {
-	return records.Older{}, nil
-}
-
-func (fakeStore) ListOlder(context.Context, string, bool) ([]records.Older, error) {
-	return nil, nil
-}
-
-func (fakeStore) MarkOlderFiled(context.Context, []int64, []string) error { return nil }
-
-func (fakeStore) ListDecisions(context.Context, string, string) ([]records.Decision, error) {
-	return nil, nil
-}
-
-func (fakeStore) ReviewSelfReviewFinding(context.Context, string, int64, string, string) error {
-	return nil
-}
-
-func (fakeStore) GetSelfReviewFinding(context.Context, string, int64) (records.SelfReviewFinding, error) {
-	return records.SelfReviewFinding{}, nil
-}
-
-func (fakeStore) DeclinedSelfReviewFindings(context.Context, string, string, []string) ([]records.SelfReviewFinding, error) {
-	return nil, nil
-}
-
-func (fakeStore) SelfReviewFindingsPage(context.Context, store.Period, *string, string, string, int, int) (store.SelfReviewPage, error) {
-	return store.SelfReviewPage{}, nil
-}
+func (changeLister) ListChanges(context.Context) ([]store.Change, error) { return nil, nil }

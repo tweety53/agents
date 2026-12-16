@@ -13,7 +13,6 @@
 // zero. Duration is computed from startedAt/endedAt directly; an open run
 // runs to now and reads as running, never as zero-length.
 import { Fragment, useState, type ReactNode } from "react";
-import { Unavailable } from "./Unavailable";
 import { outcomeClass } from "./StageTimeline";
 import type { DispatchRow, RecordDispatch, StageRunDTO } from "../api";
 import {
@@ -32,6 +31,22 @@ import { formatClock, formatModel, formatSpan, formatUsd } from "../format";
 import { stageLabel } from "../lib/stageLabel";
 import { stagePhase } from "../lib/phase";
 import { describeDispatch } from "../lib/describeDispatch";
+
+// A metric that was never measured (null) reads as "-", visibly unlike a measured zero.
+function Unavailable({ value, format }: { value: number | null | undefined; format?: (value: number) => string }) {
+  if (value === null || value === undefined) {
+    return (
+      <span className="metric-unavailable" data-testid="unavailable" title="Not measured for this stage run">
+        -
+      </span>
+    );
+  }
+  return (
+    <span className="metric-value" data-testid="measured">
+      {format ? format(value) : String(value)}
+    </span>
+  );
+}
 
 // --- sessions and phases (design.md's session-phase-groups) ---
 

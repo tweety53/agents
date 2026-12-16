@@ -18,7 +18,7 @@ package main
 //   2. the base is flow-guard resolve-base-branch's answer; Sync is `git
 //      fetch origin` + `git rebase origin/<base>` — a failing rebase is
 //      refused and left in place for **Conflict** (skills/flow/land.md);
-//   3. Check: HEAD tracking a path under .superpowers/ — refused, naming it;
+//   3. Check: HEAD tracking a path under .flow/sdd or .flow/changes — refused, naming it;
 //   4. a declared `## lint` list whose flow-lint-green does not hold HEAD —
 //      refused (no Lint hook): a rebase that moved HEAD needs the list run again;
 //   5. BeforePush begins `flow stage begin -command /flow-interactive -stage
@@ -43,6 +43,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard"
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/land"
 )
 
@@ -227,8 +228,7 @@ func runInteractiveClose(ctx context.Context, deps cmdDeps, args []string, geten
 		if code := runChange(ctx, deps, []string{"save", "-addr", addr, "-timeout", timeout.String(), "-C", wt, name}, getenv, io.Discard, stderr); code != 0 {
 			return code
 		}
-		var stopErr strings.Builder
-		_ = guard.Registry["stop-worktree-processes"]([]string{wt}, deps.guardEnv(getenv, *mainDir), io.Discard, &stopErr)
+		gitops.StopProcesses(deps.guardEnv(getenv, *mainDir), []string{wt}, io.Discard)
 		if out, err := deps.gitCombined(*mainDir, "worktree", "remove", wt); err != nil {
 			fmt.Fprintf(stderr, "flow: interactive close: git worktree remove %s: %v: %s\n", wt, err, strings.TrimSpace(out))
 			return 1

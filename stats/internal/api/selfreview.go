@@ -12,24 +12,17 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/selfreview"
-	"github.com/tweety53/agents/stats/internal/stages"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
 // selfreviewStore is the store dependency the self-review bundle endpoint
 // needs, defined here at the consumer per go-interface-design — exactly the
 // reads the handler calls, so a test needs no database. The worktree the
-// change-directory sources come from is not a store answer: change_repos
-// carries no roots for the pipeline's real changes, and the caller —
+// change-directory sources come from is not a store answer: the caller —
 // running inside the change's worktree — resolves it and passes it as the
 // repo query parameter.
 type selfreviewStore interface {
 	RunRecord(ctx context.Context, projectKey, change string) (records.Run, error)
-
-	// ChangeSummary is the change's recorded summary read — the row the
-	// bundle serves as its first source. ErrChangeNotFound from it is the
-	// missing-source case the bundle reports skipped, never a failure.
-	ChangeSummary(ctx context.Context, projectKey, change string) (records.ChangeSummary, error)
 
 	// StageCompleted reports whether a flow.review stage run for
 	// the change completed in this store — the fact that separates a
@@ -107,44 +100,14 @@ func (h *selfreviewHandler) bundle(w http.ResponseWriter, r *http.Request) {
 		rec = records.Run{Change: change}
 	}
 
-	// The recorded summary is the bundle's first source, and its read
-	// follows the same rule the run record's does: ErrChangeNotFound is
-	// the change having no summary — reported skipped inside the bundle —
-	// while any other read failure is a 5xx, never a bundle a caller
-	// could mistake for the change's own.
-	summary, summaryFound := "", false
-	cs, err := h.store.ChangeSummary(r.Context(), project, change)
-	switch {
-	case err == nil:
-		summary, summaryFound = cs.Summary, true
-	case !errors.Is(err, store.ErrChangeNotFound):
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("read the change summary for %s/%s", project, change), err)
+	// The stage-completed read follows the same failure rule the
+	// run-record read carries: any non-nil error is a 5xx, never a degraded
+	// bundle. A completed flow.review proves a panel ran.
+	panelRan, err := h.store.StageCompleted(r.Context(), project, change, "flow.review")
+	if err != nil {
+		status, msg := mapStoreError(h.logger, fmt.Sprintf("read the review stage runs for %s/%s", project, change), err)
 		writeError(w, status, msg)
 		return
-	}
-
-	// The stage-completed read follows the same failure rule the two
-	// reads above carry: any non-nil error is a 5xx, never a degraded
-	// bundle. A completed flow.review, or any retired key stages.Retired maps
-	// to it (flow.review-panel included), proves a panel ran.
-	panelKeys := []string{"flow.review"}
-	for old, now := range stages.Retired {
-		if now == "flow.review" {
-			panelKeys = append(panelKeys, old)
-		}
-	}
-	panelRan := false
-	for _, key := range panelKeys {
-		ran, err := h.store.StageCompleted(r.Context(), project, change, key)
-		if err != nil {
-			status, msg := mapStoreError(h.logger, fmt.Sprintf("read the review stage runs for %s/%s", project, change), err)
-			writeError(w, status, msg)
-			return
-		}
-		if ran {
-			panelRan = true
-			break
-		}
 	}
 
 	// The real runner gets the bundle's overall git budget, so a slow
@@ -176,7 +139,7 @@ func (h *selfreviewHandler) bundle(w http.ResponseWriter, r *http.Request) {
 			siblings = append(siblings, root.MainCheckoutPath)
 		}
 	}
-	bundle, err := selfreview.Bundle(change, rec, summary, summaryFound, panelRan, h.build, h.transcripts, []string{repo}, requests, git, siblings...)
+	bundle, err := selfreview.Bundle(change, rec, panelRan, h.build, h.transcripts, []string{repo}, requests, git, siblings...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -270,13 +233,16 @@ func (h *selfreviewHandler) reviewFinding(w http.ResponseWriter, r *http.Request
 const selfReviewPageMax = 100
 
 type selfReviewPageDTO struct {
-	Total    int                `json:"total"`
-	ToReview int                `json:"toReview"`
-	Approved int                `json:"approved"`
-	Declined int                `json:"declined"`
-	Limit    int                `json:"limit"`
-	Offset   int                `json:"offset"`
-	Rows     []selfReviewRowDTO `json:"rows"`
+	Total    int `json:"total"`
+	ToReview int `json:"toReview"`
+	Approved int `json:"approved"`
+	Declined int `json:"declined"`
+	Fixed    int `json:"fixed"`
+	// ThemeCounts is the project's whole corpus by theme, not the page's.
+	ThemeCounts map[string]int     `json:"themeCounts"`
+	Limit       int                `json:"limit"`
+	Offset      int                `json:"offset"`
+	Rows        []selfReviewRowDTO `json:"rows"`
 }
 
 // selfReviewPage serves GET /api/v1/stats/self-review-findings?from&to[&project]&show=fixed|to-review
@@ -319,7 +285,7 @@ func (h *statsHandler) selfReviewPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, selfReviewPageDTO{
-		Total: page.Total, ToReview: page.ToReview, Approved: page.Approved, Declined: page.Declined,
+		Total: page.Total, ToReview: page.ToReview, Approved: page.Approved, Declined: page.Declined, Fixed: page.Fixed, ThemeCounts: page.ThemeCounts,
 		Limit: limit, Offset: offset, Rows: toSelfReviewDTOs(page.Rows, h.commitBase),
 	})
 }

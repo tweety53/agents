@@ -422,12 +422,12 @@ func (s *inMemoryChangeStore) PutChange(_ context.Context, c store.Change) error
 	return nil
 }
 
-func (s *inMemoryChangeStore) QueryChanges(_ context.Context, _ store.Query) ([]store.Change, int, error) {
+func (s *inMemoryChangeStore) ListChanges(_ context.Context) ([]store.Change, error) {
 	var all []store.Change
 	for _, c := range s.changes {
 		all = append(all, c)
 	}
-	return all, len(all), nil
+	return all, nil
 }
 
 // FindChangesByName is here purely to keep satisfying api.ChangeStore --
@@ -490,7 +490,7 @@ func (stubStageStore) MergeMetrics(context.Context, int64, json.RawMessage) erro
 	return errStageStoreNotImplemented
 }
 
-func (stubStageStore) QueryStageRuns(context.Context, store.Query) ([]store.StageRun, int, error) {
+func (stubStageStore) QueryStageRuns(context.Context, store.StageRunFilter) ([]store.StageRun, int, error) {
 	return nil, 0, errStageStoreNotImplemented
 }
 
@@ -516,11 +516,11 @@ func (stubStageStore) LiveStateBoard(context.Context, store.Period, *string, *st
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) CostPerChange(context.Context, store.Period, *string, *string, *string) ([]store.CostPerChangeRow, error) {
+func (stubStageStore) CostPerChange(context.Context, store.Period, *string, *string) ([]store.CostPerChangeRow, error) {
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) StageLeaderboard(context.Context, store.Period, *string, *string) ([]store.StageLeaderboardRow, error) {
+func (stubStageStore) StageLeaderboard(context.Context, store.Period, *string) ([]store.StageLeaderboardRow, error) {
 	return nil, errStageStoreNotImplemented
 }
 
@@ -534,23 +534,20 @@ func (stubStageStore) StageLeaderboardProjects(context.Context, store.Period) ([
 func (stubStageStore) WeeklyModelEffortCosts(context.Context, store.Period, *string) ([]store.WeeklyModelEffortPoint, error) {
 	return nil, nil
 }
-func (stubStageStore) DailyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
+func (stubStageStore) DailyCosts(context.Context, store.Period, *string) ([]store.WeeklyCostPoint, error) {
 	return nil, nil
 }
-func (stubStageStore) WeeklyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
+func (stubStageStore) WeeklyCosts(context.Context, store.Period, *string) ([]store.WeeklyCostPoint, error) {
 	return nil, nil
 }
 func (stubStageStore) TrendFinishedChanges(context.Context, store.Period) ([]store.TrendChange, error) {
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) Reviewers(context.Context, store.Period, *string, *string, string) ([]store.ReviewerRow, error) {
+func (stubStageStore) Reviewers(context.Context, store.Period, *string, string) ([]store.ReviewerRow, error) {
 	return nil, errStageStoreNotImplemented
 }
 
-func (stubStageStore) SelfReviewFindingsInPeriod(context.Context, store.Period, *string) ([]store.SelfReviewFindingRow, error) {
-	return nil, nil
-}
 func (stubStageStore) ReviewDynamics(context.Context, store.Period, *string, string) (store.ReviewDynamics, error) {
 	return store.ReviewDynamics{}, nil
 }
@@ -560,14 +557,6 @@ func (stubStageStore) GuardHealth(context.Context, store.Period, *string) ([]sto
 }
 
 func (stubStageStore) GuardHealthProjects(context.Context, store.Period) ([]store.ProjectGuardRuns, error) {
-	return nil, errStageStoreNotImplemented
-}
-
-func (stubStageStore) CountRunsWithoutModel(context.Context, store.Period, *string) (int, error) {
-	return 0, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ListModels(context.Context, store.Period, *string) ([]string, error) {
 	return nil, errStageStoreNotImplemented
 }
 
@@ -596,7 +585,7 @@ func (stubStageStore) UpsertFinding(context.Context, string, string, records.Fin
 	return records.Finding{}, false, errStageStoreNotImplemented
 }
 
-func (stubStageStore) SetFindingStatus(context.Context, string, string, string, string, string) error {
+func (stubStageStore) SetFindingStatus(context.Context, string, string, string, string) error {
 	return errStageStoreNotImplemented
 }
 
@@ -604,15 +593,7 @@ func (stubStageStore) RunRecord(context.Context, string, string) (records.Run, e
 	return records.Run{}, errStageStoreNotImplemented
 }
 
-func (stubStageStore) RecordVerifyRun(context.Context, string, string, records.VerifyRun) (records.VerifyRun, error) {
-	return records.VerifyRun{}, errStageStoreNotImplemented
-}
-
-func (stubStageStore) RetimeDispatch(context.Context, string, string, records.DispatchRetime) (records.Dispatch, error) {
-	return records.Dispatch{}, nil
-}
-
-func (stubStageStore) ListVerifyRuns(context.Context, string, string) ([]records.VerifyRun, error) {
+func (stubStageStore) RolePairs(context.Context) (map[string]store.RolePolicy, error) {
 	return nil, errStageStoreNotImplemented
 }
 
@@ -638,10 +619,6 @@ func (stubStageStore) ListRequests(context.Context, string, string) ([]records.R
 
 func (stubStageStore) RecordDecision(context.Context, string, string, records.Decision) (records.Decision, bool, error) {
 	return records.Decision{}, false, errStageStoreNotImplemented
-}
-
-func (stubStageStore) ChangeSummary(context.Context, string, string) (records.ChangeSummary, error) {
-	return records.ChangeSummary{}, errStageStoreNotImplemented
 }
 
 func (stubStageStore) StageCompleted(context.Context, string, string, string) (bool, error) {
@@ -711,7 +688,7 @@ var _ api.StatsStore = stubStageStore{}
 func TestClientAgreesWithRealDaemonOverDaemonHeader(t *testing.T) {
 	cs := newInMemoryChangeStore()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	apiServer, err := api.New(cfg, cs, stubStageStore{}, stubStageStore{}, stubStageStore{}, nil)
+	apiServer, err := api.New(cfg, cs, stubStageStore{}, stubStageStore{}, stubStageStore{}, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -751,44 +728,6 @@ func TestClientAgreesWithRealDaemonOverDaemonHeader(t *testing.T) {
 	}
 	if errors.Is(err, client.ErrUnavailable) {
 		t.Errorf("a genuine refusal from a real api.Server must not also read as ErrUnavailable")
-	}
-}
-
-// TestClientSetFindingStatusSendsCategory pins the PATCH body the client
-// builds for a status write: a category the caller passes reaches the
-// daemon under the body's "category" key, and an empty one sends no such
-// key at all rather than an empty word.
-func TestClientSetFindingStatusSendsCategory(t *testing.T) {
-	var bodies []map[string]json.RawMessage
-	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatalf("read PATCH body: %v", err)
-		}
-		var wire map[string]json.RawMessage
-		if err := json.Unmarshal(body, &wire); err != nil {
-			t.Fatalf("decode PATCH body %s: %v", body, err)
-		}
-		bodies = append(bodies, wire)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	c := client.New(srv.URL, srv.Client())
-	if err := c.SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "deferred doc wording only", "doc-only"); err != nil {
-		t.Fatalf("SetFindingStatus with a category: %v", err)
-	}
-	if err := c.SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed", ""); err != nil {
-		t.Fatalf("SetFindingStatus without a category: %v", err)
-	}
-
-	if len(bodies) != 2 {
-		t.Fatalf("%d PATCH bodies captured, want 2", len(bodies))
-	}
-	if string(bodies[0]["category"]) != `"doc-only"` {
-		t.Errorf("first body category = %s, want \"doc-only\"", bodies[0]["category"])
-	}
-	if _, ok := bodies[1]["category"]; ok {
-		t.Errorf("second body carries a category key (%s), want it omitted", bodies[1])
 	}
 }
 

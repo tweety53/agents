@@ -46,13 +46,6 @@ function readStringKey(obj: Record<string, unknown> | null, key: string): string
   return v;
 }
 
-function readBooleanKey(obj: Record<string, unknown> | null, key: string): boolean | null {
-  if (!obj) return null;
-  const v = obj[key];
-  if (v === null || v === undefined || typeof v !== "boolean") return null;
-  return v;
-}
-
 function tokensObject(bag: unknown): Record<string, unknown> | null {
   const obj = asObject(bag);
   if (!obj) return null;
@@ -193,11 +186,6 @@ export function readServedModel(bucket: unknown): string | null {
   return readMostServed(bucket, "served_models");
 }
 
-/** `fast_mode`, from the CLI invocation's environment. */
-export function readFastMode(bag: unknown): boolean | null {
-  return readBooleanKey(asObject(bag), "fast_mode");
-}
-
 /**
  * `input`, summed across `tokens.main` and `tokens.sidechain` --
  * `internal/harvest.TokenDelta` writes both as `Bucket` objects, never a
@@ -206,11 +194,6 @@ export function readFastMode(bag: unknown): boolean | null {
  */
 export function readInputTokens(bag: unknown): number | null {
   return readSummedBucketField(bag, "input");
-}
-
-/** `output`, summed across `tokens.main` and `tokens.sidechain`, as recorded. */
-export function readOutputTokens(bag: unknown): number | null {
-  return readSummedBucketField(bag, "output");
 }
 
 /** Every input token the model read -- uncached, cache reads and cache writes -- or null when `input` is unmeasured. */
@@ -244,25 +227,4 @@ export function readMainTokens(bag: unknown): number | null {
 /** `tokens.sidechain`'s own grand total -- readMainTokens's counterpart. */
 export function readSidechainTokens(bag: unknown): number | null {
   return readBucketTotal(bag, "sidechain");
-}
-
-/**
- * Every top-level key in the bag this file does not otherwise expose a
- * dedicated reader for, so an unrecognised metric (a key design.md's table
- * does not name, or one added by a later flow change without a matching
- * reader here) is still displayed rather than silently dropped. Returns an
- * empty object for an absent or malformed bag, never null -- callers spread
- * this directly into a detail view.
- */
-const KNOWN_TOP_LEVEL_KEYS = new Set(["cost_usd", "model", "models", "effort", "fast_mode", "tokens", "dispatches"]);
-
-export function readOtherMetrics(bag: unknown): Record<string, unknown> {
-  const obj = asObject(bag);
-  if (!obj) return {};
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (KNOWN_TOP_LEVEL_KEYS.has(key)) continue;
-    out[key] = value;
-  }
-  return out;
 }

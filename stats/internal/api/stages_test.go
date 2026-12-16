@@ -27,7 +27,6 @@ type stageRunRecord struct {
 	run        store.StageRun
 	projectKey string
 	changeName string
-	jiraKey    string
 }
 
 // BeginStage looks the owning change up by public identity and reports
@@ -36,11 +35,8 @@ func (f *fakeStore) BeginStage(_ context.Context, in store.BeginStageInput) (sto
 	if f.beginStageErr != nil {
 		return store.StageRun{}, f.beginStageErr
 	}
-	isPlanSession := in.ChangeName == "" && in.JiraKey != ""
-	if !isPlanSession {
-		if _, ok := f.changes[changeKey(in.ProjectKey, in.ChangeName)]; !ok {
-			return store.StageRun{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, in.ProjectKey, in.ChangeName)
-		}
+	if _, ok := f.changes[changeKey(in.ProjectKey, in.ChangeName)]; !ok {
+		return store.StageRun{}, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, in.ProjectKey, in.ChangeName)
 	}
 
 	attempt := 0
@@ -67,7 +63,7 @@ func (f *fakeStore) BeginStage(_ context.Context, in store.BeginStageInput) (sto
 		RequestN:       in.RequestN,
 		SupersededRuns: f.beginStageSuperseded,
 	}
-	f.stageRuns = append(f.stageRuns, stageRunRecord{run: run, projectKey: in.ProjectKey, changeName: in.ChangeName, jiraKey: in.JiraKey})
+	f.stageRuns = append(f.stageRuns, stageRunRecord{run: run, projectKey: in.ProjectKey, changeName: in.ChangeName})
 	return run, nil
 }
 
@@ -107,97 +103,32 @@ func (f *fakeStore) MergeMetrics(_ context.Context, stageRunID int64, patch json
 	return fmt.Errorf("%w: %d", store.ErrStageRunNotFound, stageRunID)
 }
 
-// QueryStageRuns supports exactly the shape stageHandler.end's
-// findOpenStageRun builds -- equality filters on project/name/command/stage,
-// an isnull filter on ended_at, a single sort key, and a limit -- which is
-// the entire query surface this fake's callers exercise.
-func (f *fakeStore) QueryStageRuns(_ context.Context, q store.Query) ([]store.StageRun, int, error) {
+// QueryStageRuns filters this fake's runs by the equality fields
+// stageHandler.end's findOpenStageRun sets, plus OpenOnly, in insertion order.
+func (f *fakeStore) QueryStageRuns(_ context.Context, q store.StageRunFilter) ([]store.StageRun, int, error) {
 	if f.queryStageRunsErr != nil {
 		return nil, 0, f.queryStageRunsErr
 	}
 
-	var matches []stageRunRecord
+	var out []store.StageRun
 	for _, r := range f.stageRuns {
-		if stageRunMatchesFilters(r, q.Filters) {
-			matches = append(matches, r)
+		if stageRunMatchesFilter(r, q) {
+			out = append(out, r.run)
 		}
 	}
-
-	if len(q.Sort) > 0 && q.Sort[0].Field == "attempt" {
-		desc := q.Sort[0].Desc
-		for i := 1; i < len(matches); i++ {
-			for j := i; j > 0; j-- {
-				less := matches[j-1].run.Attempt < matches[j].run.Attempt
-				if desc {
-					less = matches[j-1].run.Attempt > matches[j].run.Attempt
-				}
-				if less {
-					break
-				}
-				matches[j-1], matches[j] = matches[j], matches[j-1]
-			}
-		}
-	}
-
-	total := len(matches)
-	if q.Limit > 0 && len(matches) > q.Limit {
-		matches = matches[:q.Limit]
-	}
-
-	out := make([]store.StageRun, len(matches))
-	for i, r := range matches {
-		out[i] = r.run
-	}
-	return out, total, nil
+	return out, len(out), nil
 }
 
-func stageRunMatchesFilters(r stageRunRecord, filters []store.Filter) bool {
-	for _, f := range filters {
-		switch f.Field {
-		case "project":
-			if r.projectKey != f.Value {
-				return false
-			}
-		case "project_key":
-			if r.projectKey != f.Value {
-				return false
-			}
-		case "name":
-			if r.changeName != f.Value {
-				return false
-			}
-		case "jira_key":
-			if r.jiraKey != f.Value {
-				return false
-			}
-		case "command":
-			if r.run.Command != f.Value {
-				return false
-			}
-		case "stage":
-			if r.run.Stage != f.Value {
-				return false
-			}
-		case "session_token":
-			if r.run.SessionToken == nil || *r.run.SessionToken != f.Value {
-				return false
-			}
-		case "request_n":
-			if r.run.RequestN == nil || *r.run.RequestN != f.Value {
-				return false
-			}
-		case "ended_at":
-			switch f.Op {
-			case store.OpNull:
-				if r.run.EndedAt != nil {
-					return false
-				}
-			case store.OpNotNull:
-				if r.run.EndedAt == nil {
-					return false
-				}
-			}
-		}
+func stageRunMatchesFilter(r stageRunRecord, f store.StageRunFilter) bool {
+	switch {
+	case f.ProjectKey != "" && r.projectKey != f.ProjectKey,
+		f.ChangeName != "" && r.changeName != f.ChangeName,
+		f.Command != "" && r.run.Command != f.Command,
+		f.Stage != "" && r.run.Stage != f.Stage,
+		f.SessionToken != "" && (r.run.SessionToken == nil || *r.run.SessionToken != f.SessionToken),
+		f.RequestN != nil && (r.run.RequestN == nil || *r.run.RequestN != *f.RequestN),
+		f.OpenOnly && r.run.EndedAt != nil:
+		return false
 	}
 	return true
 }
@@ -250,7 +181,7 @@ var _ api.StageStore = (*fakeStore)(nil)
 func newStageTestServer(t *testing.T, fs *fakeStore) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil)
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -353,7 +284,7 @@ func TestStageBeginRecordsIdentityAndInstant(t *testing.T) {
 }
 
 // The daemon never persists an undocumented stage, an invalid session token,
-// or a jiraKey outside a plan session: each is a 400 before anything is stored.
+// or a missing change name: each is a 400 before anything is stored.
 func TestStageMarksRefuseInvalidRequests(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -365,8 +296,8 @@ func TestStageMarksRefuseInvalidRequests(t *testing.T) {
 		{"command substitution token", "begin", map[string]any{"sessionToken": "mf-$(date +%s)-$$"}},
 		{"backtick token", "begin", map[string]any{"sessionToken": "mf-`date +%s`"}},
 		{"shell variable token", "begin", map[string]any{"sessionToken": "mf-$SESSION_ID"}},
-		{"begin jiraKey outside a plan session", "begin", map[string]any{"changeName": nil, "jiraKey": "KAN-900", "stage": "flow.plan"}},
-		{"end jiraKey outside a plan session", "end", map[string]any{"changeName": nil, "jiraKey": "KAN-900", "stage": "flow.plan"}},
+		{"begin without a change name", "begin", map[string]any{"changeName": nil}},
+		{"end without a change name", "end", map[string]any{"changeName": nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs, srv := stageServer(t)
@@ -434,6 +365,17 @@ func TestStageEndClosesTheRunItNames(t *testing.T) {
 		stagePost(t, srv, "end", nil, http.StatusOK)
 		if fs.stageRuns[0].run.EndedAt != nil || fs.stageRuns[1].run.EndedAt == nil {
 			t.Errorf("attempt 1 ended %v, attempt 2 ended %v; want only attempt 2 closed", fs.stageRuns[0].run.EndedAt, fs.stageRuns[1].run.EndedAt)
+		}
+	})
+
+	t.Run("skips an ended higher attempt", func(t *testing.T) {
+		fs, srv := stageServer(t)
+		stagePost(t, srv, "begin", map[string]any{"sessionToken": "mf-attempt-1"}, http.StatusOK)
+		stagePost(t, srv, "begin", map[string]any{"sessionToken": "mf-attempt-2", "startedAt": "2026-08-13T10:01:00Z"}, http.StatusOK)
+		stagePost(t, srv, "end", nil, http.StatusOK)
+		stagePost(t, srv, "end", nil, http.StatusOK)
+		if fs.stageRuns[0].run.EndedAt == nil {
+			t.Errorf("attempt 1 still open after the second end; want the open run closed, not the ended attempt 2")
 		}
 	})
 

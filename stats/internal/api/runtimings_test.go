@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/config"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -331,7 +330,7 @@ func (f runTimingsFake) ChangeGuardRuns(_ context.Context, ws []store.GuardWindo
 // computed result, and 404 for a change the store does not hold.
 func TestRunTimingsRouteServesTheResult(t *testing.T) {
 	t.Parallel()
-	srv, err := New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, nil, nil, nil, nil, nil, WithRunTimings(runTimingsFake{}))
+	srv, err := New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, nil, nil, nil, nil, nil, ServerConfig{RunTimings: runTimingsFake{}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -390,7 +389,6 @@ func rtDataQualityInput(openCost string) runInput {
 	in.Stages = append(in.Stages, open, superseded)
 	in.Unclaimed = 3
 	in.Findings = []records.Finding{{Severity: "Critical"}, {Severity: "important"}, {Severity: "Minor"}, {Severity: "minor"}}
-	in.VerifyRuns = []records.VerifyRun{{Flaky: new(2)}, {}}
 	in.Departures = []roundDepartures{{Round: "visual-verify-1-gymie", Departures: 3}}
 	in.PlanRead = false
 	return in
@@ -404,10 +402,9 @@ func rtDataQuality(out RunTimings) map[string]dqItem {
 	return got
 }
 
-// TestRunTimingsCountsAndDataQuality: the counts fold fix rounds, findings,
-// flaky retries and row outcomes; data quality names every gap the fixture
-// carries; the unreconciled-cost item fires from one cent; the journal is
-// counted at the state root and reads unknown when it cannot be read.
+// TestRunTimingsCountsAndDataQuality: the counts fold fix rounds, findings
+// and row outcomes; data quality names every gap the fixture
+// carries; the unreconciled-cost item fires from one cent.
 func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 	t.Parallel()
 	out := computeRun(rtDataQualityInput("2.5"), rtAt(200))
@@ -417,9 +414,6 @@ func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 	}
 	if c.Findings.Value != (severityCounts{Critical: 1, Important: 1, Minor: 2}) {
 		t.Errorf("findings = %+v", c.Findings.Value)
-	}
-	if c.FlakyRetries.Value != (flakyCounts{Retries: 2, Runs: 1}) {
-		t.Errorf("flaky = %+v", c.FlakyRetries.Value)
 	}
 	if c.Rows.Value != (outcomeCounts{Open: 1, Aborted: 2, Blocked: 1}) {
 		t.Errorf("rows = %+v", c.Rows.Value)
@@ -432,7 +426,7 @@ func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 	}
 	want := map[string]int{
 		"open-stage-runs": 1, "superseded-stage-runs": 1, "unlinked": 1, "no-tokens": 3, "aborted-ran": 1,
-		"uncategorised": 1, "unreadable-openers": 8, "unreconciled-cost": 0, "journal": 0, "retimed": 1,
+		"uncategorised": 1, "unreadable-openers": 8, "unreconciled-cost": 0, "retimed": 1,
 		"unclaimed-guard-runs": 3,
 	}
 	got := rtDataQuality(out)
@@ -453,9 +447,6 @@ func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 			t.Errorf("%s detail = %q, want it to name %q", id, got[id].Detail, detail)
 		}
 	}
-	if !got["journal"].Unknown {
-		t.Errorf("journal = %+v, want unknown without a state root", got["journal"])
-	}
 
 	planned := rtDataQualityInput("2.5")
 	planned.PlanRead = true
@@ -465,52 +456,6 @@ func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 	for openCost, n := range map[string]int{"2.49": 1, "2.490001": 0} {
 		if d := rtDataQuality(computeRun(rtDataQualityInput(openCost), rtAt(200)))["unreconciled-cost"]; d.Count != n {
 			t.Errorf("open stage $%s: unreconciled cost = %+v, want count %d", openCost, d, n)
-		}
-	}
-	rtJournalAtStateRoot(t)
-}
-
-// rtJournalAtStateRoot: the route counts the change's record journal under
-// WithStateRoot, and serves unknown when the journal cannot be read.
-func rtJournalAtStateRoot(t *testing.T) {
-	t.Helper()
-	root := t.TempDir()
-	path := fallback.RecordJournalPath(root, "p", "kan-1-a")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("{\"a\":1}\n{\"a\":2}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(fallback.RecordJournalPath(root, "p", "kan-2-b"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, nil, nil, nil, nil, nil, WithRunTimings(runTimingsFake{}), WithStateRoot(root))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	h := srv.Handler()
-	for change, want := range map[string]string{"kan-1-a": "2", "kan-2-b": `"unknown"`} {
-		resp := serveGet(h, "/api/v1/stats/run/p/"+change)
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		var got struct {
-			Counts struct {
-				JournalPending struct {
-					Value json.RawMessage `json:"value"`
-				} `json:"journalPending"`
-			} `json:"counts"`
-			DataQuality []dqItem `json:"dataQuality"`
-		}
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatalf("%s: decode %s: %v", change, body, err)
-		}
-		if string(got.Counts.JournalPending.Value) != want {
-			t.Errorf("%s: journal pending = %s, want %s", change, got.Counts.JournalPending.Value, want)
-		}
-		j := rtDataQuality(RunTimings{DataQuality: got.DataQuality})["journal"]
-		if wantN := map[string]int{"kan-1-a": 2}[change]; j.Count != wantN || j.Unknown != (change == "kan-2-b") {
-			t.Errorf("%s: journal item = %+v", change, j)
 		}
 	}
 }
@@ -565,8 +510,8 @@ func TestEveryRunTimingsMetricCarriesADefinition(t *testing.T) {
 		}
 		seen[d.Name] = true
 	}
-	if n < 12 {
-		t.Errorf("metrics found = %d, want at least 12", n)
+	if n < 11 {
+		t.Errorf("metrics found = %d, want at least 11", n)
 	}
 }
 

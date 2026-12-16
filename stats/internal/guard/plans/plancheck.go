@@ -27,7 +27,7 @@ import (
 // followed by <changeRoot>/plan.md's `## Summary` section and the whole tasks.md (planContext).
 //
 // The answer is the report, a line reading exactly `===DECISION===`, then the
-// decision JSON. The report is written to <worktree>/.superpowers/sdd/plan-check.md
+// decision JSON. The report is written to <worktree>/.flow/sdd/plan-check.md
 // and must end in `PLAN-CHECK-CLEAN` or `PLAN-CHECK-FINDINGS <n>`; the decision
 // is checked by dgpvInvalid and
 // written to <out-decision.json> in the same schema.

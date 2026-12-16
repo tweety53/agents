@@ -88,7 +88,7 @@ var implBadOutcomes = []string{"blocked", "aborted", "failed", "stopped", "cance
 //
 // Per-change metrics put a change in the bucket of its cohort dispatch's
 // started_at and count every finding of the change (cohort-by-change);
-// severities fold through canonical_severity:
+// severities are the stored critical, important and minor:
 //
 //   - findings-per-change (critical, important, minor): findings ÷ changes,
 //     cohort = first reviewer dispatch.
@@ -144,7 +144,7 @@ func (s *Store) ReviewDynamics(ctx context.Context, period Period, project *stri
 	err = s.scanRows(ctx, "projects", `
 		SELECT DISTINCT c.project_key
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
-		WHERE dispatch_class(d.role) = 'reviewer' AND d.started_at >= $1 AND d.started_at < $2
+		WHERE `+reviewerRoleSQL+` AND d.started_at >= $1 AND d.started_at < $2
 		ORDER BY 1
 	`, []any{period.From, period.To}, func(scan func(...any) error) error {
 		var p string
@@ -185,16 +185,16 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 		WITH cohort AS (
 			SELECT d.change_id, min(d.started_at) AS first_at
 			FROM dispatches d JOIN changes c ON c.id = d.change_id
-			WHERE dispatch_class(d.role) = 'reviewer' AND d.slot IS NOT NULL
+			WHERE `+reviewerRoleSQL+` AND d.slot IS NOT NULL
 			  AND ($3::text IS NULL OR c.project_key = $3)`+`
 			GROUP BY d.change_id
 			HAVING min(d.started_at) >= $1 AND min(d.started_at) < $2
 		),
 		per_change AS (
 			SELECT date_trunc($4::text, co.first_at AT TIME ZONE 'UTC') AS bucket,
-				count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'critical') AS critical,
-				count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'important') AS important,
-				count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'minor') AS minor,
+				count(f.id) FILTER (WHERE f.severity = 'critical') AS critical,
+				count(f.id) FILTER (WHERE f.severity = 'important') AS important,
+				count(f.id) FILTER (WHERE f.severity = 'minor') AS minor,
 				COALESCE(max(f.round), 0) AS rounds
 			FROM cohort co LEFT JOIN findings f ON f.change_id = co.change_id
 			GROUP BY co.change_id, co.first_at
@@ -249,15 +249,15 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 			SELECT d.id, d.started_at, model_family(`+servedModelSQL+`) AS model, `+modelVersionSQL+` AS version, `+servedEffortSQL+` AS effort,
 				unnest(string_to_array(d.slot, '+')) AS slot
 			FROM dispatches d JOIN changes c ON c.id = d.change_id
-			WHERE dispatch_class(d.role) = 'reviewer'
+			WHERE `+reviewerRoleSQL+`
 			  AND d.started_at >= $1 AND d.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
-			  AND `+reviewKindSQL+`
+			  AND `+reviewKindSQL("$5")+`
 		)
 		SELECT d.id, date_trunc($4::text, d.started_at AT TIME ZONE 'UTC'), d.slot, d.model, d.version, d.effort,
-			count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'critical'),
-			count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'important'),
-			count(f.id) FILTER (WHERE canonical_severity(f.severity) = 'minor')
+			count(f.id) FILTER (WHERE f.severity = 'critical'),
+			count(f.id) FILTER (WHERE f.severity = 'important'),
+			count(f.id) FILTER (WHERE f.severity = 'minor')
 		FROM d LEFT JOIN findings f ON f.dispatch_id = d.id AND f.slot = d.slot
 		GROUP BY d.id, d.started_at, d.slot, d.model, d.version, d.effort
 	`, append(args[:4:4], kind), func(scan func(...any) error) error {
@@ -297,7 +297,7 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 			SELECT d.change_id, min(d.started_at) AS first_at, count(*) AS dispatches,
 				mode() WITHIN GROUP (ORDER BY `+keyed.model+` || ' · ' || `+servedEffortSQL+`) AS series
 			FROM dispatches d JOIN changes c ON c.id = d.change_id
-			WHERE dispatch_class(d.role) = 'implementer'
+			WHERE `+implementerRoleSQL+`
 			  AND ($3::text IS NULL OR c.project_key = $3)`+`
 			GROUP BY d.change_id
 			HAVING min(d.started_at) >= $1 AND min(d.started_at) < $2
@@ -332,7 +332,7 @@ func (s *Store) dynamicsFor(ctx context.Context, period Period, project *string,
 		SELECT date_trunc($4::text, d.started_at AT TIME ZONE 'UTC') AS bucket,
 			count(*) FILTER (WHERE d.outcome = ANY($5)), count(*)
 		FROM dispatches d JOIN changes c ON c.id = d.change_id
-		WHERE dispatch_class(d.role) = 'implementer' AND d.started_at >= $1 AND d.started_at < $2
+		WHERE `+implementerRoleSQL+` AND d.started_at >= $1 AND d.started_at < $2
 		  AND ($3::text IS NULL OR c.project_key = $3)`+`
 		GROUP BY bucket ORDER BY bucket
 	`, append(args, implBadOutcomes), func(scan func(...any) error) error {

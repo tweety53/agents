@@ -77,7 +77,7 @@ func olderServer(t *testing.T, fs *fakeStore, atlassian http.HandlerFunc) *inpro
 		t.Cleanup(upstream.Close)
 		cfg.Jira = config.JiraConfig{Site: upstream.URL, Email: "ops@example.com", APIToken: "token"}
 	}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil)
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}

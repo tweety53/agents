@@ -7,8 +7,7 @@ package main
 // started through it, so it runs with the agent's EnvironmentVariables — the FLOWD_JIRA_* block
 // among them. A daemon started from the restarting shell inherits that shell's environment
 // instead: it came up without Jira, answered every transition and older-issue filing with a 503,
-// and the pipeline skipped them with one warning line until someone noticed. It also held the
-// pidfile, so the agent's own start exited cleanly and launchd never retried it.
+// and the pipeline skipped them with one warning line until someone noticed.
 //
 // With no agent loaded, <bin> is started detached in its own session, appending to <log>, as the
 // recipe's `nohup` did.

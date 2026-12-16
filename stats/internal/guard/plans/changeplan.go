@@ -235,7 +235,7 @@ func changePlanStoreDir(env core.Env, stderr io.Writer, key string) (string, int
 			if tree == "" {
 				continue
 			}
-			dir := ChangeDir(tree+"/"+core.SpecRootLeaf(tree, io.Discard)+"/changes", key)
+			dir := ChangeDir(tree+"/.flow/changes", key)
 			if core.IsFile(dir + "/tasks.md") {
 				matches = append(matches, dir)
 				projects = append(projects, proj)
@@ -275,14 +275,14 @@ func PlanDir(env core.Env, stderr io.Writer, worktree, name, canonical string) (
 		core.Reason(env, "change-name-not-plain")
 		return "", 1
 	}
-	specRoot := core.SpecRootLeaf(worktree, stderr)
+	specRoot := ".flow"
 	dir := ChangeDir(worktree+"/"+specRoot+"/changes", name)
 	if core.IsFile(dir + "/tasks.md") {
 		return dir, 0
 	}
 	link := dir + "/link.md"
 	if !core.IsFile(link) && canonical != "" {
-		absentDir := ChangeDir(canonical+"/"+core.SpecRootLeaf(canonical, stderr)+"/changes", name)
+		absentDir := ChangeDir(canonical+"/.flow/changes", name)
 		if core.IsFile(absentDir + "/tasks.md") {
 			return absentDir, 0
 		}
@@ -316,7 +316,7 @@ func PlanDir(env core.Env, stderr io.Writer, worktree, name, canonical string) (
 		return "", 1
 	}
 	if canonical != "" {
-		canonDir := ChangeDir(canonical+"/"+core.SpecRootLeaf(canonical, stderr)+"/changes", changeID)
+		canonDir := ChangeDir(canonical+"/.flow/changes", changeID)
 		if core.IsFile(canonDir + "/tasks.md") {
 			return canonDir, 0
 		}
@@ -327,7 +327,7 @@ func PlanDir(env core.Env, stderr io.Writer, worktree, name, canonical string) (
 	if !ok {
 		return changePlanStoreDir(env, stderr, changeID)
 	}
-	peerDir := peerRoot + "/" + core.SpecRootLeaf(peerRoot, stderr) + "/changes/" + changeID
+	peerDir := peerRoot + "/.flow/changes/" + changeID
 	if core.IsFile(peerDir + "/tasks.md") {
 		return peerDir, 0
 	}
@@ -350,7 +350,7 @@ func PlanRef(stderr io.Writer, worktree, name string) (string, bool) {
 	if !core.PlainChangeName(name) {
 		return "", false
 	}
-	dir := worktree + "/" + core.SpecRootLeaf(worktree, stderr) + "/changes/" + name
+	dir := worktree + "/.flow/changes/" + name
 	if core.IsFile(dir+"/tasks.md") || !core.IsFile(dir+"/link.md") {
 		return "", false
 	}

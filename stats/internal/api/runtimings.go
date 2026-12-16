@@ -38,7 +38,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -51,26 +50,6 @@ type RunTimingsStore interface {
 }
 
 var _ RunTimingsStore = (*store.Store)(nil)
-
-// WithRunTimings registers GET /api/v1/stats/run/{project}/{change}
-// against st.
-func WithRunTimings(st RunTimingsStore) Option {
-	return func(o *serverOptions) { o.runTimings = st }
-}
-
-// WithTranscriptsRoot names the Claude Code transcripts root the per-run
-// route reads the parent session transcripts under for totals.idleSplit;
-// without it the split is absent.
-func WithTranscriptsRoot(root string) Option {
-	return func(o *serverOptions) { o.transcriptsRoot = root }
-}
-
-// WithStateRoot names the state root flowd counts a change's record
-// journal under (decision flowd-counts-journal); without it the journal
-// reads "unknown".
-func WithStateRoot(root string) Option {
-	return func(o *serverOptions) { o.stateRoot = root }
-}
 
 // usd is an amount in micro-dollars, served as dollars.
 type usd int64
@@ -197,9 +176,7 @@ type runInput struct {
 	Openers    map[string]string // task id -> **Opener:**
 	Repos      []string          // the change's repository names
 	Findings   []records.Finding
-	VerifyRuns []records.VerifyRun
-	Journal    journalCount // the change's record journal, counted by flowd
-	PlanRead   bool         // tasks.md was read, live or saved
+	PlanRead   bool // tasks.md was read, live or saved
 	Departures []roundDepartures
 	ParentGaps []harvest.Gap // the linked parent transcripts' gaps, parentGaps
 }
@@ -735,7 +712,6 @@ func lanes(stages []store.StageRun, rows []row, checks, parent, idle []span, wal
 // runTimingsHandler serves the per-run route.
 type runTimingsHandler struct {
 	store       RunTimingsStore
-	stateRoot   string
 	transcripts string
 	now         func() time.Time
 	log         *slog.Logger
@@ -870,28 +846,12 @@ func (h *runTimingsHandler) compute(ref store.ChangeRef, in store.RunInputs, gua
 	out := computeRun(runInput{
 		Dispatches: in.Dispatches, Stages: in.Stages, Guards: guards.Claimed, Unclaimed: guards.Unclaimed,
 		Openers: openers, Repos: repoNames(paths),
-		Findings: in.Findings, VerifyRuns: in.VerifyRuns, PlanRead: planRead,
-		Journal:    h.journal(project, change),
+		Findings: in.Findings, PlanRead: planRead,
 		Departures: departures(project, change, in.Dispatches, roots, saved),
 		ParentGaps: parentGaps(h.transcripts, in.Stages, h.log),
 	}, now)
 	out.Project, out.Change = project, change
 	return out
-}
-
-// journalCount is the change's pending record writes, served as a number,
-// or as "unknown" when flowd could not read the journal: a failed count is
-// never reported as the clean zero.
-type journalCount struct {
-	n     int
-	known bool
-}
-
-func (j journalCount) MarshalJSON() ([]byte, error) {
-	if !j.known {
-		return []byte(`"unknown"`), nil
-	}
-	return []byte(strconv.Itoa(j.n)), nil
 }
 
 // roundDepartures is one visual round's departures: line.
@@ -911,11 +871,6 @@ type severityCounts struct {
 	Minor     int `json:"minor"`
 }
 
-type flakyCounts struct {
-	Retries int `json:"retries"`
-	Runs    int `json:"runs"` // verify runs that recorded a flaky count
-}
-
 type outcomeCounts struct {
 	Open    int `json:"open"`
 	Aborted int `json:"aborted"`
@@ -923,12 +878,10 @@ type outcomeCounts struct {
 }
 
 type runCounts struct {
-	FixRounds      metric[fixRoundCounts]    `json:"fixRounds"`
-	Departures     metric[[]roundDepartures] `json:"departures"`
-	Findings       metric[severityCounts]    `json:"findings"`
-	FlakyRetries   metric[flakyCounts]       `json:"flakyRetries"`
-	Rows           metric[outcomeCounts]     `json:"rows"`
-	JournalPending metric[journalCount]      `json:"journalPending"`
+	FixRounds  metric[fixRoundCounts]    `json:"fixRounds"`
+	Departures metric[[]roundDepartures] `json:"departures"`
+	Findings   metric[severityCounts]    `json:"findings"`
+	Rows       metric[outcomeCounts]     `json:"rows"`
 }
 
 // The counts' terms, worded as the prototype's titles.
@@ -936,9 +889,7 @@ var (
 	defFixRounds  = definition{"Fix rounds", "Distinct verify fix rounds N (fix-N fixer rows, visual-verify-fix-N, historic verify-fix-N), plus panel-fix rounds.", kindDerived}
 	defDepartures = definition{"Departures / visual round", "The departures: line of each visual-verify report, by round.", kindMeasured}
 	defFindings   = definition{"Findings", "Recorded review findings by canonical severity.", kindMeasured}
-	defFlaky      = definition{"Flaky retries", "Tests that passed only on their one retry, summed over recorded verify runs.", kindMeasured}
 	defRows       = definition{"Rows open · aborted · blocked", "Dispatch rows by outcome.", kindMeasured}
-	defJournal    = definition{"Journal pending", "Record writes for this change still in the local journal.", kindMeasured}
 	defPerTask    = definition{"Cost per task", "Every dispatch whose key names the task (implementer, fixer, reviewer); a group key's cost is split evenly across its tasks and marked estimated.", kindDerived}
 	defPerRound   = definition{"Cost per verify round", "A round's verify rows plus the in-run fix tasks whose Opener names that round, with their gated reviewers.", kindDerived}
 )
@@ -990,24 +941,15 @@ func counts(in runInput, rows []row) runCounts {
 			sev.Minor++
 		}
 	}
-	var fl flakyCounts
-	for _, v := range in.VerifyRuns {
-		if v.Flaky != nil {
-			fl.Retries += *v.Flaky
-			fl.Runs++
-		}
-	}
 	deps := in.Departures
 	if deps == nil {
 		deps = []roundDepartures{}
 	}
 	return runCounts{
-		FixRounds:      measure(fixRoundCounts{len(verify), len(panel)}, defFixRounds),
-		Departures:     measure(deps, defDepartures),
-		Findings:       measure(sev, defFindings),
-		FlakyRetries:   measure(fl, defFlaky),
-		Rows:           measure(oc, defRows),
-		JournalPending: measure(in.Journal, defJournal),
+		FixRounds:  measure(fixRoundCounts{len(verify), len(panel)}, defFixRounds),
+		Departures: measure(deps, defDepartures),
+		Findings:   measure(sev, defFindings),
+		Rows:       measure(oc, defRows),
 	}
 }
 
@@ -1070,11 +1012,9 @@ func dataQuality(in runInput, rows []row, dispatchCost, stageCost usd) []dqItem 
 	if dispatchCost-stageCost >= unreconciledAt {
 		add(&unreconciled, fmt.Sprintf("dispatch rows $%.2f · stage runs $%.2f", float64(dispatchCost)/1e6, float64(stageCost)/1e6))
 	}
-	journal := item("journal", "record writes pending in the journal")
-	journal.Count, journal.Unknown = in.Journal.n, !in.Journal.known
 	unclaimed := item("unclaimed-guard-runs", "main-checkout guard runs no change claimed")
 	unclaimed.Count = in.Unclaimed
-	return []dqItem{open, superseded, unlinked, noTokens, abortedRan, other, openers, unreconciled, journal, retimed, unclaimed}
+	return []dqItem{open, superseded, unlinked, noTokens, abortedRan, other, openers, unreconciled, retimed, unclaimed}
 }
 
 // runDefinitions lists every term the result serves once: the prototype's
@@ -1086,7 +1026,7 @@ func runDefinitions(out RunTimings) []definition {
 		{"Visual-verify loops", t.VisualVerifyShare.Definition, t.VisualVerifyShare.Kind},
 	}
 	more = append(more, breakdownColumns...)
-	more = append(more, defFixRounds, defDepartures, defFindings, defFlaky, defRows, defJournal, defPerTask, defPerRound)
+	more = append(more, defFixRounds, defDepartures, defFindings, defRows, defPerTask, defPerRound)
 	defs := slices.Clone(prototypeDefinitions)
 	for _, d := range more {
 		if !slices.ContainsFunc(defs, func(e definition) bool { return e.Name == d.Name }) {
@@ -1111,23 +1051,8 @@ func parseDepartures(report []byte) (int, bool) {
 	return n, err == nil
 }
 
-// journal counts the change's record journal at flowd's state root, the
-// path the CLI appends to (fallback.RecordJournalPath).
-func (h *runTimingsHandler) journal(project, change string) journalCount {
-	if h.stateRoot == "" {
-		return journalCount{}
-	}
-	path := fallback.RecordJournalPath(h.stateRoot, project, change)
-	n, err := fallback.CountJournalEntries(path)
-	if err != nil {
-		h.log.Warn("count the record journal", "path", path, "err", err)
-		return journalCount{}
-	}
-	return journalCount{n: n, known: true}
-}
-
 // departures reads each visual verifier row's report: the worktree's
-// .superpowers/sdd/verify-report-<key>.md first, then the saved
+// .flow/sdd/verify-report-<key>.md first, then the saved
 // reports.<repo>.verify-report-<key>.md copy. A round whose report is found
 // nowhere, or carries no departures: line, is left out.
 func departures(project, change string, ds []records.Dispatch, roots []string, saved savedFile) []roundDepartures {
@@ -1139,13 +1064,8 @@ func departures(project, change string, ds []records.Dispatch, roots []string, s
 		file := "verify-report-" + d.Key + ".md"
 		var report []byte
 		for _, root := range roots {
-			for _, sdd := range []string{filepath.Join(".flow", "sdd"), filepath.Join(".superpowers", "sdd")} {
-				if b, err := os.ReadFile(filepath.Join(root, sdd, file)); err == nil {
-					report = b
-					break
-				}
-			}
-			if report != nil {
+			if b, err := os.ReadFile(filepath.Join(root, ".flow", "sdd", file)); err == nil {
+				report = b
 				break
 			}
 		}

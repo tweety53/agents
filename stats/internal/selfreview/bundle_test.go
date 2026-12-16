@@ -47,7 +47,7 @@ func gitAt(repo string, answers map[string]string) *fakeGit {
 func writeChangeDir(t *testing.T, repo, name string, files map[string]string) {
 	t.Helper()
 	for file, body := range files {
-		path := filepath.Join(repo, "spectre/changes", name, file)
+		path := filepath.Join(repo, ".flow/changes", name, file)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,7 @@ func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 	repo := t.TempDir()
 	writeChangeDir(t, repo, "demo", map[string]string{"tasks.md": "# demo tasks\n"})
 
-	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
+	bundle, err := Bundle("demo", run, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -109,14 +109,14 @@ func TestBundleAssemblySkipsAbsentSources(t *testing.T) {
 	t.Parallel()
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", nil, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 
 	// A change the store has never heard of renders nothing: the ledger
 	// needs dispatch rows and the panel needs any row at all.
-	if !strings.Contains(bundle, "found: 0 of 10 sources; skipped: 10 of 10 sources") {
+	if !strings.Contains(bundle, "found: 0 of 9 sources; skipped: 9 of 9 sources") {
 		t.Errorf("summary line wrong:\n%s", bundle)
 	}
 	if strings.Contains(bundle, "## .flow/sdd/ledgers/demo.md") {
@@ -141,7 +141,7 @@ func TestBundleAssemblyNotesUnreadableRepo(t *testing.T) {
 	t.Parallel()
 	bogus := filepath.Join(t.TempDir(), "not-a-repo")
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{bogus}, nil, gitAt(bogus, nil))
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{bogus}, nil, gitAt(bogus, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestBundleGitBudgetCapsSlowRepository(t *testing.T) {
 	repos := []string{t.TempDir(), t.TempDir()}
 	runner := ExecRunner{Deadline: time.Now().Add(-time.Second)}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", repos, nil, runner)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", repos, nil, runner)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestUnreadableRepoProbeIsGitDir(t *testing.T) {
 	repo := t.TempDir()
 	g := gitAt(repo, map[string]string{"rev-parse --git-dir": repo + "/.git"})
 
-	if _, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g); err != nil {
+	if _, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g); err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 
@@ -203,7 +203,7 @@ func TestBundleElidesMatrixRowsUnderAnyMatrixHeading(t *testing.T) {
 			"### Departures\n\n| element | departure |\n|---|---|\n| bar | colour |\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestBundleElidesBandsSeamsAndInkSections(t *testing.T) {
 			"## Ink (runs through each band)\n\nINK-LINE\n\n## Motions\n\nMOTION-LINE\n\n### Q1 sweeps (rows, ink)\n\nSWEEP-LINE\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestBundleElidesMatrixRowsAndPNGStatLines(t *testing.T) {
 			" a.go     | 1 +\n shot.png | Bin 0 -> 4 bytes\n 2 files changed, 1 insertion(+)\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 		"log --stat origin/main..demo":                          "commit impl1\n\n    feat(demo): do the thing\n\n app.go | 1 +\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestBundleAssemblyGitLogFallsBackToChangeBranch(t *testing.T) {
 	}
 	// One found source — the git log; every other source a flow-fast run
 	// has no change directory to read and no store rows to render.
-	if !strings.Contains(bundle, "found: 1 of 10 sources; skipped: 9 of 10 sources") {
+	if !strings.Contains(bundle, "found: 1 of 9 sources; skipped: 8 of 9 sources") {
 		t.Errorf("summary line wrong:\n%s", bundle)
 	}
 }
@@ -337,7 +337,7 @@ func TestBundleAssemblyGitLogHonoursRecordedBase(t *testing.T) {
 		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestBundleAssemblyGitLogStaysAbsentWhenBranchMissing(t *testing.T) {
 		"symbolic-ref --quiet --short refs/remotes/origin/HEAD": "origin/main\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -391,7 +391,7 @@ func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 		}},
 	}
 
-	bundle, err := Bundle("demo", run, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
+	bundle, err := Bundle("demo", run, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestBundleAssemblyRendersRecordsFromTheStoreOnly(t *testing.T) {
 		"panel.md":  "# Review panel — demo (committed copy)\n",
 	})
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, gitAt(repo, nil))
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, gitAt(repo, nil))
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -445,65 +445,8 @@ func TestBundleAssemblyRendersRecordsFromTheStoreOnly(t *testing.T) {
 func TestBundleRefusesInvalidName(t *testing.T) {
 	t.Parallel()
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
-	if _, err := Bundle("../escape", records.Run{}, "", false, false, "", "", nil, nil, g); err == nil {
+	if _, err := Bundle("../escape", records.Run{}, false, "", "", nil, nil, g); err == nil {
 		t.Fatal("an invalid change name must be refused, not assembled")
-	}
-}
-
-// TestBundleServesRecordedSummaryFirst asserts the recorded change summary
-// is the bundle's first source: the change's own statement of what it did
-// and why is the central content a deferred reasoning pass reads, served
-// verbatim from the store, ahead of the ledger and every history-derived
-// source, and counted in the found line.
-func TestBundleServesRecordedSummaryFirst(t *testing.T) {
-	t.Parallel()
-	run := records.Run{Change: "demo"}
-	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
-
-	bundle, err := Bundle("demo", run, "# Change summary\n\nwhat changed and why", true, false, "", "", nil, nil, g)
-	if err != nil {
-		t.Fatalf("Bundle: %v", err)
-	}
-
-	summaryAt := strings.Index(bundle, "## change summary")
-	ledgerAt := strings.Index(bundle, "## .flow/sdd/ledgers/demo.md")
-	if summaryAt == -1 {
-		t.Fatalf("bundle carries no change summary section:\n%s", bundle)
-	}
-	if ledgerAt != -1 && ledgerAt < summaryAt {
-		t.Errorf("ledger section precedes the change summary:\n%s", bundle)
-	}
-	for _, want := range []string{
-		"## change summary",
-		"what changed and why",
-		"found: 1 of 10 sources",
-	} {
-		if !strings.Contains(bundle, want) {
-			t.Errorf("bundle missing %q:\n%s", want, bundle)
-		}
-	}
-}
-
-// TestBundleSkipsAbsentSummary asserts the missing-source shape: a change
-// with no recorded summary reports it skipped like any other absent
-// source, in the same words, and the found line counts the nine sources.
-func TestBundleSkipsAbsentSummary(t *testing.T) {
-	t.Parallel()
-	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
-
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", nil, nil, g)
-	if err != nil {
-		t.Fatalf("Bundle: %v", err)
-	}
-
-	if !strings.Contains(bundle, "found: 0 of 10 sources; skipped: 10 of 10 sources") {
-		t.Errorf("summary line wrong:\n%s", bundle)
-	}
-	if !strings.Contains(bundle, "skipped: change summary (absent)") {
-		t.Errorf("absent summary not reported skipped:\n%s", bundle)
-	}
-	if strings.Contains(bundle, "## change summary") {
-		t.Errorf("no summary recorded, yet a section rendered:\n%s", bundle)
 	}
 }
 
@@ -511,7 +454,7 @@ func TestBundleNamesRecordsLossWhenPanelRanWithoutDispatches(t *testing.T) {
 	t.Parallel()
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, true, "", "", nil, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, true, "", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -524,7 +467,7 @@ func TestBundleNamesRecordsLossWhenPanelRanWithoutDispatches(t *testing.T) {
 	}
 	// The note is a note, not a source: the found/skipped line still
 	// counts exactly the nine real sources.
-	if !strings.Contains(bundle, "found: 0 of 10 sources; skipped: 10 of 10 sources") {
+	if !strings.Contains(bundle, "found: 0 of 9 sources; skipped: 9 of 9 sources") {
 		t.Errorf("found/skipped line disturbed by the note:\n%s", bundle)
 	}
 	if strings.Contains(bundle, "skipped: note:") {
@@ -536,7 +479,7 @@ func TestBundleNoRecordsLossNoteWhenPanelDidNotRun(t *testing.T) {
 	t.Parallel()
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", nil, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -554,7 +497,7 @@ func TestBundleNoRecordsLossNoteWhenDispatchesExist(t *testing.T) {
 	}
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 
-	bundle, err := Bundle("demo", run, "", false, true, "", "", nil, nil, g)
+	bundle, err := Bundle("demo", run, true, "", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -568,7 +511,7 @@ func TestBundleNamesTheServingBuild(t *testing.T) {
 	t.Parallel()
 	g := &fakeGit{responses: map[string]string{}, failOn: map[string]bool{}}
 
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "build 02a3d012e12a (2026-10-18T20:46:11Z)", "", nil, nil, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "build 02a3d012e12a (2026-10-18T20:46:11Z)", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -576,7 +519,7 @@ func TestBundleNamesTheServingBuild(t *testing.T) {
 		t.Errorf("no build note:\n%s", bundle)
 	}
 
-	bundle, err = Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", nil, nil, g)
+	bundle, err = Bundle("demo", records.Run{Change: "demo"}, false, "", "", nil, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -608,7 +551,7 @@ func TestBundleRendersRequests(t *testing.T) {
 		{N: 2, Title: "Answer why", Outcome: "answered", State: "answered"},
 		{N: 1, Title: "Fix the pill", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: landed},
 	}
-	bundle, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, requests, g)
+	bundle, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, requests, g)
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -636,7 +579,7 @@ func TestBundleRendersRequests(t *testing.T) {
 		}
 	}
 
-	plain, err := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", []string{repo}, nil, g)
+	plain, err := Bundle("demo", records.Run{Change: "demo"}, false, "", "", []string{repo}, nil, g)
 	if err != nil {
 		t.Fatalf("Bundle without requests: %v", err)
 	}
@@ -712,14 +655,14 @@ func TestBundleCarriesFailedToolCallsSection(t *testing.T) {
 		Seq: 1, Role: "implementer",
 		Metrics: []byte(`{"signals":{"sidechain":{"tool_error_events":{"t1":{"tool":"Bash","input":"git statu","error":"not a git command","fix":"git status"}}}}}`),
 	}}}
-	bundle, err := Bundle("demo", run, "", false, false, "", "", nil, nil, ExecRunner{})
+	bundle, err := Bundle("demo", run, false, "", "", nil, nil, ExecRunner{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
 	if !strings.Contains(bundle, "## failed tool calls per dispatch") || !strings.Contains(bundle, "fixed by `git status`") {
 		t.Errorf("failed-calls section missing:\n%s", bundle)
 	}
-	bare, _ := Bundle("demo", records.Run{Change: "demo"}, "", false, false, "", "", nil, nil, ExecRunner{})
+	bare, _ := Bundle("demo", records.Run{Change: "demo"}, false, "", "", nil, nil, ExecRunner{})
 	if !strings.Contains(bare, "skipped: failed tool calls per dispatch (absent)") {
 		t.Errorf("no events, yet the section is not reported absent:\n%s", bare)
 	}

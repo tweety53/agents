@@ -242,25 +242,6 @@ func TestRemoveChangeWorktreesRecordedBase(t *testing.T) {
 	}
 }
 
-// TestRemoveChangeWorktreesLegacyBranch: a change still on spectre/<name> has
-// that branch deleted.
-func TestRemoveChangeWorktreesLegacyBranch(t *testing.T) {
-	t.Parallel()
-	fx := rcwNewFx(t)
-	fx.set(map[string]core.Result{
-		g(fx.repo, "worktree", "list", "--porcelain"):                               ok(rcwPorcelain(fx.repo, "main", fx.wt, "spectre/demo")),
-		g(fx.repo, "show-ref", "--verify", "--quiet", "refs/heads/flow/demo"):       code(1),
-		g(fx.repo, "show-ref", "--verify", "--quiet", "refs/heads/spectre/demo"):    ok(""),
-		g(fx.repo, "branch", "-q", "--set-upstream-to=origin/main", "spectre/demo"): ok(""),
-		g(fx.repo, "branch", "-d", "spectre/demo"):                                  ok(""),
-		g(fx.repo, "push", "origin", "--delete", "spectre/demo"):                    ok(""),
-	})
-	rc, out, errb := fx.run(t)
-	if rc != 0 || out != "REMOVED: "+fx.wt+"\nREMOVED: spectre/demo\nREMOTE-DELETED: origin/spectre/demo\n" {
-		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
-	}
-}
-
 // TestRemoveChangeWorktreesGates: a failed check removes nothing, and says
 // which check failed.
 func TestRemoveChangeWorktreesGates(t *testing.T) {

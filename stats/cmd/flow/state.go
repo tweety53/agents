@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
@@ -1017,8 +1017,8 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 }
 
 // runStateDir implements `flow state dir`. It prints the resolved
-// project's state directory -- fallback.StateRoot joined with the project
-// key fallback.ProjectKey derives from -C dir (default: cwd) -- as one
+// project's state directory -- config.StateRoot joined with the project
+// key config.ProjectKey derives from -C dir (default: cwd) -- as one
 // line to stdout, and contacts no store: the whole point of the command
 // is to be the one resolvable place for a path every caller would
 // otherwise guess (skills/flow-contracts/core.md). A flag or
@@ -1057,6 +1057,6 @@ func runStateDir(deps cmdDeps, args []string, getenv func(string) string, stdout
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return 1
 	}
-	fmt.Fprintln(stdout, filepath.Join(fallback.StateRoot(getenv), projectKey))
+	fmt.Fprintln(stdout, filepath.Join(config.StateRoot(getenv), projectKey))
 	return 0
 }

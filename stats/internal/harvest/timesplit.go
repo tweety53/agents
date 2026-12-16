@@ -217,27 +217,6 @@ func AgentTranscriptPath(root, session, agentID string) (path string, found bool
 	return paths[0], true, nil
 }
 
-// TokenTranscriptPath is the transcript whose agent made the marks carrying
-// a Claude Code session token, cc-<session id>-<agent id, or main>
-// (caller.For): the session's own <session>.jsonl for main, the agent's
-// subagents/agent-<id>.jsonl otherwise. ok is false for any other token
-// (mf-, fi-: no session id to derive it from); found is false where the
-// file does not exist.
-func TokenTranscriptPath(root, token string) (path string, ok, found bool, err error) {
-	rest, isCC := strings.CutPrefix(token, "cc-")
-	i := strings.LastIndex(rest, "-")
-	if !isCC || i <= 0 || i == len(rest)-1 {
-		return "", false, false, nil
-	}
-	session, agent := rest[:i], rest[i+1:]
-	if agent != "main" {
-		path, found, err = AgentTranscriptPath(root, session, agent)
-		return path, true, found, err
-	}
-	path, found, err = SessionTranscriptPath(root, session)
-	return path, true, found, err
-}
-
 // SessionTranscriptPath is session's own transcript, <session>.jsonl under
 // root; found is false where none exists.
 func SessionTranscriptPath(root, session string) (path string, found bool, err error) {

@@ -9,18 +9,16 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // flow-guard hook <name> — run the Claude Code hook <name> on the event payload on stdin. Each
 // hook is registered on ~/.claude/hooks/flow-guard-hook, the binary `setup.sh global` builds from
 // stats/cmd/flow-guard-hook (install_hook_binary), as
-// `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`. Two hooks exist:
-// block-unsafe-commands (blockunsafe.go) and dispatch-tracker (dispatchtracker.go); a hook's
+// `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`. Three hooks exist:
+// block-unsafe-commands (blockunsafe.go), dispatch-tracker (dispatchtracker.go) and steps-sync
+// (stepsync.go, PostToolUse, also registered for Antigravity); a hook's
 // contract is the leading comment of its file. Every hook writes its JSON with hookJSON and exits
-// 0: a hook fault, a panic included, lets the event through. With Env.HookRuns set (flow-guard's
-// and flow-guard-hook's main set it to records.HookRunsPath) each run appends its wall time to
-// that local file.
+// 0: a hook fault, a panic included, lets the event through.
 //
 // An unknown hook name -- a registration an older install left in settings.json for a hook since
 // deleted -- exits 0 with no output: it lets the event through, never blocks it. A missing name is
@@ -44,10 +42,6 @@ func hook(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if body == nil {
 		return 0 // fail open: a deleted hook's stale registration never blocks a call
 	}
-	if env.HookRuns != "" {
-		start := time.Now()
-		defer appendHookRun(env.HookRuns, args[0], start) // runs after the recover below
-	}
 	defer func() { _ = recover() }() // fail open: a hook fault never blocks work
 	var raw []byte
 	if env.Stdin != nil {
@@ -68,12 +62,6 @@ func hook(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	body(env, payload, stdout, stderr)
 	return 0
-}
-
-// appendHookRun appends hook's run, start to now, to path as one records.HookRun line.
-func appendHookRun(path, hook string, start time.Time) {
-	now := time.Now()
-	records.AppendJSONLine(path, records.HookRun{Hook: hook, DurationUS: now.Sub(start).Microseconds(), At: now.UTC()})
 }
 
 // antigravityPayload is whether payload came from Antigravity rather than Claude Code.

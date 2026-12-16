@@ -103,7 +103,7 @@ func (d *requestDaemon) count(prefix string) int {
 }
 
 // requestFixture is a peer checkout on branch <name> carrying
-// .superpowers/sdd/<name>/ and a .flow/project.md declaring a `## lint` list
+// .flow/sdd/<name>/ and a .flow/project.md declaring a `## lint` list
 // and `ui paths` `web/**`, its git fakeGit: origin/HEAD is main, and a linear
 // history of commits (commit) answers the gate's ancestry, diff and
 // ls-tree questions in every worktree of the fixture.
@@ -112,7 +112,7 @@ type requestFixture struct {
 	repo       *fakeRepo
 	wts        []string // the worktrees answering, peer first
 	history    []fixtureCommitRow
-	ignored    bool // .superpowers/ is gitignored
+	ignored    bool // .flow/sdd/ is gitignored
 }
 
 type fixtureCommitRow struct {
@@ -127,8 +127,8 @@ func newRequestFixture(t *testing.T) *requestFixture {
 	fx := &requestFixture{peer: peer, name: name, repo: newFakeRepo(t, peer, name), wts: []string{peer}, ignored: true,
 		history: []fixtureCommitRow{{sha: strings.Repeat("0", 39) + "1", pushed: true}}}
 	fx.writeProject(t, fixtureProject)
-	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".superpowers/\n")
-	if err := os.MkdirAll(filepath.Join(peer, ".superpowers/sdd", name), 0o755); err != nil {
+	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".flow/sdd/\n")
+	if err := os.MkdirAll(filepath.Join(peer, ".flow/sdd", name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fx.sync()
@@ -152,7 +152,7 @@ func (fx *requestFixture) writeProject(t *testing.T, body string) {
 	writeTestFile(t, filepath.Join(fx.peer, ".flow/project.md"), "# p\n\n"+body)
 }
 
-// unignore drops .superpowers/ from the ignore list.
+// unignore drops .flow/sdd/ from the ignore list.
 func (fx *requestFixture) unignore(t *testing.T) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(fx.peer, ".gitignore")); err != nil {
@@ -163,7 +163,7 @@ func (fx *requestFixture) unignore(t *testing.T) {
 }
 
 // addWorktree links a worktree at dir on branch carrying
-// .superpowers/sdd/<name>/ and the peer's .flow/project.md, answering as
+// .flow/sdd/<name>/ and the peer's .flow/project.md, answering as
 // the peer does.
 func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
 	t.Helper()
@@ -173,7 +173,7 @@ func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(dir, ".flow/project.md"), string(project))
-	if err := os.MkdirAll(filepath.Join(dir, ".superpowers/sdd", fx.name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".flow/sdd", fx.name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fx.wts = append(fx.wts, dir)
@@ -199,16 +199,16 @@ func (fx *requestFixture) sync() {
 		r.on(wt, "", "-c", "core.askpass=true", "fetch", "--quiet", "origin")
 		r.on(wt, "origin/main\n", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 		if fx.ignored {
-			r.on(wt, "", "check-ignore", "-q", "--no-index", ".superpowers/")
+			r.on(wt, "", "check-ignore", "-q", "--no-index", ".flow/sdd/")
 		} else {
-			r.fail(wt, 1, "", "check-ignore", "-q", "--no-index", ".superpowers/")
+			r.fail(wt, 1, "", "check-ignore", "-q", "--no-index", ".flow/sdd/")
 		}
 		var tracked []string
 		for i, c := range fx.history {
-			if strings.HasPrefix(c.path, ".flow/sdd/") || strings.HasPrefix(c.path, ".flow/changes/") || strings.HasPrefix(c.path, ".superpowers/") {
+			if strings.HasPrefix(c.path, ".flow/sdd/") || strings.HasPrefix(c.path, ".flow/changes/") {
 				tracked = append(tracked, c.path)
 			}
-			r.on(wt, strings.Join(append(tracked, ""), "\n"), "ls-tree", "-r", "--name-only", c.sha, "--", ".flow/sdd", ".flow/changes", ".superpowers")
+			r.on(wt, strings.Join(append(tracked, ""), "\n"), "ls-tree", "-r", "--name-only", c.sha, "--", ".flow/sdd", ".flow/changes")
 			if c.pushed {
 				r.on(wt, "", "merge-base", "--is-ancestor", c.sha, "origin/main")
 			} else {
@@ -589,11 +589,11 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 	})
 }
 
-// TestRecordRequestEndRefusesSuperpowers pins the Request-end guard's
-// .superpowers/ check (kan-1080 self-review, F3): a landed end is refused
-// while the session checkout does not ignore .superpowers/, or while -commit
+// TestRecordRequestEndRefusesScratchDir pins the Request-end guard's
+// .flow/sdd/ check (kan-1080 self-review, F3): a landed end is refused
+// while the session checkout does not ignore .flow/sdd/, or while -commit
 // tracks a path under it, before the store is written.
-func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
+func TestRecordRequestEndRefusesScratchDir(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	d := &requestDaemon{runs: `[{"stageRunId":99,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T09:00:00Z","outcome":"completed"}]`}
@@ -614,16 +614,16 @@ func TestRecordRequestEndRefusesSuperpowers(t *testing.T) {
 		base := fx.head()
 		fx.unignore(t)
 		commit := fx.commit(t, "docs/a.md", true)
-		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, ".superpowers/ is not gitignored") {
+		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, ".flow/sdd/ is not gitignored") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the missing ignore", code, stderr)
 		}
 	})
 	t.Run("tracked at commit", func(t *testing.T) {
 		fx := newRequestFixture(t)
 		base := fx.head()
-		path := ".superpowers/sdd/" + fx.name + "/edit.py"
+		path := ".flow/sdd/" + fx.name + "/edit.py"
 		commit := fx.commit(t, path, true)
-		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, "tracks .superpowers/sdd/"+fx.name+"/edit.py") {
+		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, "tracks .flow/sdd/"+fx.name+"/edit.py") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the tracked path", code, stderr)
 		}
 	})
@@ -681,7 +681,7 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 
 	// A -r5 worktree without the sdd marker is still request 5's checkout.
 	bare := fx.addWorktree(t, filepath.Join(root, "c"), fx.name+"-r5")
-	if err := os.RemoveAll(filepath.Join(bare, ".superpowers")); err != nil {
+	if err := os.RemoveAll(filepath.Join(bare, ".flow", "sdd")); err != nil {
 		t.Fatal(err)
 	}
 	d.runs = strings.Replace(d.runs, `"request":4`, `"request":5`, 1)
@@ -750,12 +750,12 @@ func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 // TestRecordRequestEndLandsInAnotherRepository pins a request whose work
 // landed in another repository that carries none of the session's scratch:
 // -C names that repository's checkout, which the gate checks in place of the
-// session's, without the .superpowers/ checks.
+// session's, without the .flow/sdd/ checks.
 func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	if err := os.RemoveAll(filepath.Join(fx.peer, ".superpowers")); err != nil {
+	if err := os.RemoveAll(filepath.Join(fx.peer, ".flow", "sdd")); err != nil {
 		t.Fatal(err)
 	}
 	fx.unignore(t)

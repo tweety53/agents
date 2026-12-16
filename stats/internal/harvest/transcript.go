@@ -75,7 +75,7 @@ const recordTypeAssistant = "assistant"
 //
 // Every numeric field here is also split field-by-field by splitUsage
 // (attribute.go) when a record's usage is apportioned across concurrent
-// dispatches (KAN-414). A new numeric field MUST be added to splitUsage's
+// dispatches. A new numeric field MUST be added to splitUsage's
 // field list in the same change: one restated there compiles and tests
 // green but is silently excluded from apportioned shares, splitting every
 // apportioned record's spend without it.
@@ -109,7 +109,7 @@ type Usage struct {
 // parses to nothing (ParseAssistantRecords simply omits it), so Record
 // never needs to represent "not an assistant message".
 //
-// AgentID is the line's own "agentId" field (KAN-201) -- present on
+// AgentID is the line's own "agentId" field -- present on
 // every line of a subagent's own transcript
 // (subagents/agent-<id>.jsonl), confirmed against a real transcript
 // during planning, and empty on a parent-session line. It is never
@@ -164,7 +164,7 @@ type rawLine struct {
 }
 
 // rawToolUseResult is a user line's top-level "toolUseResult" object, the
-// minimal shape KAN-322's launch detection reads. Every other key that
+// minimal shape launch detection reads. Every other key that
 // object carries on a real transcript (isAsync, description, prompt,
 // resolvedModel, and whatever else a harness adds) is never named here,
 // the same tolerance rawLine's own doc comment commits to.
@@ -179,7 +179,7 @@ type rawToolUseResult struct {
 // hook-denied Agent call's user line carries "toolUseResult" as a string
 // ("Error: PreToolUse:Agent hook error: ..."); decoding that into the
 // struct failed the whole line, so the denial was never seen and the
-// denied begins claimed later launches (kan-995).
+// denied begins claimed later launches.
 func (r *rawToolUseResult) UnmarshalJSON(b []byte) error {
 	if len(b) == 0 || b[0] != '{' {
 		return nil
@@ -226,7 +226,7 @@ func contentBlocks(raw json.RawMessage) []rawContentBlock {
 
 // rawContentBlock is the minimal shape ParseCommandRecords needs from one
 // entry of message.content -- just enough to recognise a Bash tool call
-// and read the literal command text it carries (KAN-172, task 2). Every
+// and read the literal command text it carries. Every
 // other content block shape (text, thinking, tool_result, and whatever
 // else a message carries) decodes into the same struct and is simply
 // ignored by name, the same tolerance rawLine's own doc comment already
@@ -318,25 +318,15 @@ func SplitCompleteLines(raw []byte) (complete, tail []byte) {
 // ever produce a zero-value time that silently sorted into whichever
 // window happened to start at the Unix epoch.
 func ParseAssistantRecords(complete []byte) []Record {
+	return assistantRecords(decodeLines(complete))
+}
+
+// assistantRecords is ParseAssistantRecords over lines decodeLines already read.
+func assistantRecords(lines []decodedLine) []Record {
 	var out []Record
 	seen := map[string]int{} // message.id -> its Record's index in out
-	start := 0
-	for start < len(complete) {
-		idx := bytes.IndexByte(complete[start:], '\n')
-		if idx < 0 {
-			break // complete always ends in '\n'; unreachable in practice.
-		}
-		end := start + idx + 1
-		line := bytes.TrimSpace(complete[start:end])
-		start = end
-		if len(line) == 0 {
-			continue
-		}
-
-		var raw rawLine
-		if err := json.Unmarshal(line, &raw); err != nil {
-			continue
-		}
+	for _, d := range lines {
+		raw := d.raw
 		if raw.Type != recordTypeAssistant || raw.Message == nil || raw.Message.Usage == nil {
 			continue
 		}
@@ -354,8 +344,7 @@ func ParseAssistantRecords(complete []byte) []Record {
 		// line always the largest), so the kept Record takes the maximum.
 		// A line with no id is an older or foreign shape and is kept as is.
 		// Dedupe here is per call; a message whose lines straddle two reads
-		// (its lines land seconds apart, so most multi-line messages do --
-		// kan-964's stored dispatch totals ran ~1.6x the transcript's) is
+		// (its lines land seconds apart, so most multi-line messages do) is
 		// dropped across the boundary by Watcher.lastMessageID.
 		// ponytail: that carry is in memory, so a daemon restart can still
 		// count one message twice per transcript; persist it beside
@@ -408,9 +397,8 @@ func ParseAssistantRecords(complete []byte) []Record {
 }
 
 // CommandRecord is one recorded shell command found in a transcript,
-// alongside the session it was recorded under -- exactly what KAN-172's
-// session-token resolution needs (watcher.go) and nothing about token
-// usage, which ParseAssistantRecords already covers separately from the
+// alongside the session it was recorded under -- the settle pass's input
+// (watcher.go) and nothing about token usage, which ParseAssistantRecords already covers separately from the
 // same bytes. SessionID is the same top-level "sessionId" every Record
 // also carries; Command is the Bash tool_use block's "input.command"
 // field, read verbatim, before the shell ever expands it.
@@ -418,25 +406,20 @@ func ParseAssistantRecords(complete []byte) []Record {
 // Line is the command's own line index within the complete bytes it was
 // parsed from (0-based, counting every line, not only ones that parse to
 // something -- transcriptLines is the one numbering rule all three
-// extraction passes share). KAN-322's pairing keys on time, not line
-// order, so no production reader consumes Line yet; it is kept as the
-// record of where an event sits in its file, which is what let the
-// misnumbered-continue defect the review panel caught (a skipped
-// lineIndex on a non-assistant line) surface at all.
+// extraction passes share). No production reader consumes Line; it records
+// where an event sits in its file.
 type CommandRecord struct {
 	SessionID string
 	Command   string
 	Line      int
 	// Timestamp is the command line's own instant -- when the dispatcher
 	// issued the command, the same write the daemon stamps the dispatch
-	// row's started_at at (KAN-324). KAN-322's pairing uses it as the
-	// begin event's time anchor, which is why a command whose line
-	// carries no parsable timestamp can be a begin for session-token
-	// matching but never pairs with a launch.
+	// row's started_at at. A command whose line carries no parsable
+	// timestamp is never a settle candidate.
 	Timestamp time.Time
 }
 
-// AgentLaunch is one async agent launch's tool result as KAN-322 reads it
+// AgentLaunch is one async agent launch's tool result as the watcher reads it
 // out of a parent transcript: a user-type line whose top-level
 // "toolUseResult" object carries a non-empty "agentId" and the status
 // "async_launched" (both confirmed against a live parent transcript
@@ -459,10 +442,10 @@ type AgentLaunch struct {
 	// loop dispatch's begin is recorded by the PreToolUse hook
 	// (flow-guard hook dispatch-tracker), never by a Bash command this
 	// transcript carries, so no begin event exists to pair with: the key
-	// names the row instead (KAN-967).
+	// names the row instead.
 	LoopKey string
 	// Key is launchKey of the launch: its prompt's column-0 Key: line when
-	// it carries one (kan-1099 self-review, F12), else from its Agent-tool
+	// it carries one, else from its Agent-tool
 	// description: the key prefix "task-<id>-" for a task launch described "Task <id>/<n>" (or,
 	// in stored historical transcripts of task groups, "Tasks <ids>/<n>"), otherwise the description's first
 	// whitespace-delimited word, "" when it has none. **Every dispatch's
@@ -510,6 +493,35 @@ func transcriptLines(complete []byte) (lines [][]byte) {
 	return lines
 }
 
+// decodedLine is one transcript line decoded once: its position among
+// complete's lines, the decoded line, and its message's content blocks.
+type decodedLine struct {
+	index  int
+	raw    rawLine
+	blocks []rawContentBlock
+}
+
+// decodeLines unmarshals each non-blank line of complete once, for every
+// parser a read runs; a line that fails to decode contributes nothing.
+func decodeLines(complete []byte) []decodedLine {
+	var out []decodedLine
+	for i, line := range transcriptLines(complete) {
+		if len(line) == 0 {
+			continue
+		}
+		var raw rawLine
+		if err := json.Unmarshal(line, &raw); err != nil {
+			continue
+		}
+		d := decodedLine{index: i, raw: raw}
+		if raw.Message != nil {
+			d.blocks = contentBlocks(raw.Message.Content)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // ParseCommandRecords decodes every Bash tool_use command found in
 // complete's assistant lines. Unlike ParseAssistantRecords, it does not
 // require the line to carry a "usage" object: a mark's session token must
@@ -526,20 +538,19 @@ func transcriptLines(complete []byte) (lines [][]byte) {
 // tolerance the rest of this package extends to a transcript format it
 // only reads and never writes.
 func ParseCommandRecords(complete []byte) []CommandRecord {
+	return commandRecords(decodeLines(complete))
+}
+
+// commandRecords is ParseCommandRecords over lines decodeLines already read.
+func commandRecords(lines []decodedLine) []CommandRecord {
 	var out []CommandRecord
-	for lineIndex, line := range transcriptLines(complete) {
-		if len(line) == 0 {
-			continue
-		}
-		var raw rawLine
-		if err := json.Unmarshal(line, &raw); err != nil {
-			continue
-		}
+	for _, d := range lines {
+		raw, lineIndex := d.raw, d.index
 		if raw.Type != recordTypeAssistant || raw.Message == nil {
 			continue
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, raw.Timestamp)
-		for _, block := range contentBlocks(raw.Message.Content) {
+		for _, block := range d.blocks {
 			if block.Type != "tool_use" || block.Name != "Bash" || len(block.Input) == 0 {
 				continue
 			}
@@ -564,22 +575,20 @@ func ParseCommandRecords(complete []byte) []CommandRecord {
 // JSON at all, contributes nothing -- the same tolerance the rest of this
 // package extends to a transcript format it only reads and never writes.
 //
-// This is KAN-322's extraction pass over the same bytes
-// ParseAssistantRecords and ParseCommandRecords already read: the parent
+// The parent
 // transcript records each launch's agent id in the tool result the
 // harness returns at launch, so the daemon -- which reads that transcript
 // anyway -- can capture the id instead of asking a dispatcher to type it
 // by hand.
 func ParseAgentLaunches(complete []byte) []AgentLaunch {
+	return agentLaunches(decodeLines(complete))
+}
+
+// agentLaunches is ParseAgentLaunches over lines decodeLines already read.
+func agentLaunches(lines []decodedLine) []AgentLaunch {
 	var out []AgentLaunch
-	for lineIndex, line := range transcriptLines(complete) {
-		if len(line) == 0 {
-			continue
-		}
-		var raw rawLine
-		if err := json.Unmarshal(line, &raw); err != nil {
-			continue
-		}
+	for _, d := range lines {
+		raw, lineIndex := d.raw, d.index
 		if raw.Type == "user" && raw.ToolUseResult != nil &&
 			raw.ToolUseResult.AgentID != "" && raw.ToolUseResult.Status == launchStatus {
 			ts, err := time.Parse(time.RFC3339Nano, raw.Timestamp)
@@ -591,7 +600,7 @@ func ParseAgentLaunches(complete []byte) []AgentLaunch {
 					Line:      lineIndex,
 					LoopKey:   loopKey(raw.ToolUseResult.Prompt),
 					Key:       launchKey(raw.ToolUseResult.Description, raw.ToolUseResult.Prompt),
-					ToolUseID: toolResultID(raw),
+					ToolUseID: toolResultID(d),
 				})
 			}
 		}
@@ -600,11 +609,8 @@ func ParseAgentLaunches(complete []byte) []AgentLaunch {
 }
 
 // toolResultID is the tool_use_id of raw's tool_result block, or "".
-func toolResultID(raw rawLine) string {
-	if raw.Message == nil {
-		return ""
-	}
-	for _, b := range contentBlocks(raw.Message.Content) {
+func toolResultID(d decodedLine) string {
+	for _, b := range d.blocks {
 		if b.Type == "tool_result" {
 			return b.ToolUseID
 		}
@@ -624,7 +630,7 @@ var promptKeyLineRE = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
 // launch names (AgentLaunch.Key): its prompt's column-0 Key: line first, so
 // the hook and the harvester name one row -- a "Tasks <ids>/<n>"
 // description naming a task the Key: row lacks left that row agentless
-// (kan-1099 self-review, F12) -- else its description's.
+// -- else its description's.
 func launchKey(description, prompt string) string {
 	if m := promptKeyLineRE.FindStringSubmatch(prompt); m != nil {
 		return m[1]
@@ -633,7 +639,7 @@ func launchKey(description, prompt string) string {
 		return "task-" + m[1] + "-"
 	}
 	// A planner's Explore or Plan agent names its own row anywhere in its
-	// description, often behind the planner's plan-<n> prefix (kan-1061).
+	// description, often behind the planner's plan-<n> prefix.
 	for _, w := range strings.Fields(description) {
 		if planningAgentKeyRE.MatchString(w) {
 			return w
@@ -656,10 +662,8 @@ func firstWord(s string) string {
 }
 
 // Batch is one transcript read's results: the token records and Bash
-// commands KAN-172's session-token resolution reads, KAN-322's agent
-// launches, the dispatch attempts that demonstrably failed (a denied or
-// errored Agent/Task tool result, whose begin must never claim a later
-// launch), and the agent tool_use ids still unresolved by any result --
+// commands, agent launches, the dispatch attempts that demonstrably failed
+// (a denied or errored Agent/Task tool result), and the agent tool_use ids still unresolved by any result --
 // the set a caller carries into the next read so a denial landing in a
 // later batch can still be joined to its tool call.
 type Batch struct {
@@ -691,36 +695,29 @@ var agentToolNames = []string{"Agent", "Task"}
 // agent-named tool calls count -- a denied Bash call says nothing about
 // any dispatch.
 func ParseDispatchEvents(complete []byte, openAgentCalls map[string]bool) (denials []time.Time, stillOpen []string) {
+	return dispatchEvents(decodeLines(complete), openAgentCalls)
+}
+
+// dispatchEvents is ParseDispatchEvents over lines decodeLines already read.
+func dispatchEvents(lines []decodedLine, openAgentCalls map[string]bool) (denials []time.Time, stillOpen []string) {
 	open := make(map[string]bool, len(openAgentCalls)+8)
 	for id, isAgent := range openAgentCalls {
 		if isAgent {
 			open[id] = true
 		}
 	}
-	for _, line := range transcriptLines(complete) {
-		if len(line) == 0 {
-			continue
-		}
-		var raw rawLine
-		if err := json.Unmarshal(line, &raw); err != nil {
-			continue
-		}
+	for _, d := range lines {
+		raw := d.raw
 		switch raw.Type {
 		case recordTypeAssistant:
-			if raw.Message == nil {
-				break
-			}
-			for _, block := range contentBlocks(raw.Message.Content) {
+			for _, block := range d.blocks {
 				if block.Type != "tool_use" || block.ID == "" || !slices.Contains(agentToolNames, block.Name) {
 					continue
 				}
 				open[block.ID] = true
 			}
 		case "user":
-			if raw.Message == nil {
-				break
-			}
-			for _, block := range contentBlocks(raw.Message.Content) {
+			for _, block := range d.blocks {
 				if block.Type != "tool_result" || block.ToolUseID == "" {
 					continue
 				}
@@ -745,31 +742,18 @@ func ParseDispatchEvents(complete []byte, openAgentCalls map[string]bool) (denia
 }
 
 // ReadNewRecords reads path from offset to EOF, splits off any partial
-// trailing line (SplitCompleteLines), parses the assistant records, the
-// Bash commands, the agent launches and the dispatch-attempt facts found
-// in the complete portion, and returns them as a Batch alongside the byte
-// offset a caller should persist as "consumed" --
-// offset + len(complete), never len(raw): a partial final line must
-// never be counted as read, or a restart that catches it mid-write would
-// skip the rest of that same line forever once the writer finishes it.
-//
-// commands is read from the same complete bytes as records, in the same
-// call -- this is the one place a caller (Watcher.RunOnce) reads a
-// transcript's newly-arrived bytes, so session-token resolution
-// (KAN-172, task 2) rides on that read rather than scanning the file, or
-// the transcripts root, a second time.
+// trailing line (SplitCompleteLines), decodes each complete line once, and
+// returns the assistant and signal records, Bash commands, agent launches and
+// dispatch-attempt facts found in it as a Batch alongside the byte offset a
+// caller should persist as "consumed" -- offset + len(complete), never
+// len(raw): a partial final line must never be counted as read, or a restart
+// that catches it mid-write would skip the rest of that same line forever
+// once the writer finishes it.
 //
 // A file shorter than offset (rotated or truncated out from under the
 // watcher) is reported via ErrOffsetBeyondEOF rather than silently
 // reread from 0, which would double-count everything already attributed
 // from it under the old identity.
-//
-// ReadAllCommands (below) is a deliberate second reader of this same
-// file, added by task 6.2 (tasks.md) for exactly one caller that must
-// look at commands, and only commands, from bytes this offset-tracked
-// read has already passed -- see its own doc comment for why that does
-// not reopen the "second scan" this comment otherwise still holds true
-// against.
 func ReadNewRecords(path string, offset int64, openAgentCalls map[string]bool) (Batch, error) {
 	f, err := openAt(path, offset)
 	if err != nil {
@@ -783,63 +767,20 @@ func ReadNewRecords(path string, offset int64, openAgentCalls map[string]bool) (
 	}
 
 	complete, _ := SplitCompleteLines(raw)
-	denials, stillOpen := ParseDispatchEvents(complete, openAgentCalls)
+	lines := decodeLines(complete)
+	denials, stillOpen := dispatchEvents(lines, openAgentCalls)
 	return Batch{
-		Records:   ParseTranscriptRecords(complete),
-		Commands:  ParseCommandRecords(complete),
-		Launches:  ParseAgentLaunches(complete),
+		Records:   append(assistantRecords(lines), signalRecords(lines)...),
+		Commands:  commandRecords(lines),
+		Launches:  agentLaunches(lines),
 		Denials:   denials,
 		OpenCalls: stillOpen,
 		NewOffset: offset + int64(len(complete)),
 	}, nil
 }
 
-// ParseTranscriptRecords is every Record a Claude transcript's complete
-// lines yield -- its assistant usage records, then its signal records. It is
-// the one parse ReadNewRecords and the Claude Source's Parse share, so the
-// watcher and Watcher.BackfillStageGaps cannot read the same bytes two ways.
-func ParseTranscriptRecords(complete []byte) []Record {
-	return append(ParseAssistantRecords(complete), ParseSignalRecords(complete)...)
-}
-
-// ReadAllCommands reads path from byte 0 to its current EOF and returns
-// every Bash command found in it -- entirely independent of any offset a
-// caller has committed, and computing no Record (no usage) at all, ever
-// (task 6.2, tasks.md, "bind a retried token by scanning, not by waiting
-// for new bytes").
-//
-// It exists for exactly one caller: Watcher's retried-give-up scan
-// (watcher.go, scanRetriedTokens), which must be able to look for a mark
-// carrying a persisted give-up's token in bytes harvest_offsets has
-// already read past -- kan-302's own measured state, a transcript whose
-// committed offset already equals its full length, so ReadNewRecords from
-// that offset forever returns nothing new to look at. A retry built on
-// ReadNewRecords(path, 0) instead would also re-derive that whole
-// region's usage Records, which is exactly the shape of mistake that
-// tempts a caller into re-attributing them a second time. This function
-// makes that mistake structurally unavailable: it has no Record to hand
-// back in the first place, so there is nothing here a caller could
-// attribute even by accident, and it neither reads nor advances
-// harvest_offsets for path -- the property this whole task exists to
-// keep (task 6.2's own "never re-attribute usage").
-func ReadAllCommands(path string) ([]CommandRecord, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("harvest: open %s: %w", path, err)
-	}
-	defer f.Close()
-
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		return nil, fmt.Errorf("harvest: read %s: %w", path, err)
-	}
-
-	complete, _ := SplitCompleteLines(raw)
-	return ParseCommandRecords(complete), nil
-}
-
 // DispatchMeta is a subagent dispatch's own descriptors, read from its
-// transcript's sibling agent-<id>.meta.json sidecar (KAN-201) -- exactly
+// transcript's sibling agent-<id>.meta.json sidecar -- exactly
 // the four fields this package's consumers need, named as the JSON keys
 // themselves are named (confirmed against a real meta file during
 // planning, tasks.md's "Facts this plan rests on"). Every other key that
@@ -922,7 +863,7 @@ func ReadDispatchMeta(transcriptPath string) (DispatchMeta, bool) {
 // IsAgentTranscriptPath reports whether path is a per-agent subagent
 // transcript (.../subagents/agent-<id>.jsonl) -- the same directory rule
 // ReadDispatchMeta applies, exported for the watcher's batch routing
-// (kan-357): a batch read from such a file names its own dispatch, so it
+// : a batch read from such a file names its own dispatch, so it
 // is credited by the file's agentId instead of being offered to the
 // window-inference pass. The path name is the authority here rather than
 // the records' agentId field, because it is what exists even for a batch

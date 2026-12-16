@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 
@@ -28,34 +27,9 @@ func (f fakeRoleDispatches) ProjectKeysByDisplayName(_ context.Context, name str
 func TestRoleOf(t *testing.T) {
 	for _, c := range []struct{ stored, key, want string }{
 		{"implementer", "task-3-implementer", "implementer"},
-		{"implementer", "task-3-implementer-fix-1", "implementer"},
-		{"implementer", "operator-2", "operator-asked"},
-		{"reviewer", "task-3-reviewer", "panel-reviewer"},
-		{"reviewer", "task-3-reviewer-fix-1", "panel-rerun"},
-		{"reviewer", "plan-review-1", "decider"},
-		{"reviewer", "panel-0-primary+principles", "panel-reviewer"},
-		{"reviewer", "panel-1-primary", "panel-rerun"},
-		{"reviewer", "panel-2-primary", "panel-rerun"},
-		{"merger", "panel-1-merger", "panel-merger"},
-		{"panel-fix", "panel-fix-1", "panel-fix"},
-		{"implementer", "full-suite-fix-1", "panel-fix"},
-		{"implementer", "minors-runner-fixer", "minor-fix"},
-		{"planner", "plan-1", "planner"},
-		{"planner", "design-1", "plan-designer"},
-		{"planner", "designer-1", "designer"},
-		{"explorer", "explore-4", "explorer"},
-		{"planner", "pipeline-fix-3-plan", "loop-plan"},
-		{"implementer", "pipeline-fix-3-fix-g2", "loop-fix"},
-		{"reviewer", "pipeline-fix-3-review-1", "loop-review-1"},
-		{"reviewer", "pipeline-fix-3-review-2", "loop-review-r"},
-		{"reviewer", "self-review-kan-1035-analyse-pass", "self-review-pass"},
-		{"planner", "self-review-kan-1035-analyse-plan", "loop-plan"},
-		{"implementer", "self-review-kan-1035-analyse-fix-g1", "loop-fix"},
-		{"reviewer", "self-review-kan-1035-analyse-review-3", "loop-review-r"},
-		{"reviewer", "something-odd", "other"},
-		{"conductor", "", "other"},
+		{"panel-rerun", "panel-1-primary", "panel-rerun"},
+		{"", "task-3-implementer", "other"},
 		{"headless", "pair-judge", "pair-judge"},
-		{"headless", "decider", "decider"},
 	} {
 		if got := api.RoleOf(c.stored, c.key); got != c.want {
 			t.Errorf("RoleOf(%q, %q) = %q, want %q", c.stored, c.key, got, c.want)
@@ -67,12 +41,8 @@ func TestRoleOf(t *testing.T) {
 // table) and returns the status and body for query.
 func roleCostsGet(t *testing.T, src api.RoleCostsStore, since time.Time, query string) (int, []byte) {
 	t.Helper()
-	table, err := os.ReadFile("../../../skills/flow-contracts/model-policy.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	fs := newFakeStore()
-	srv, err := api.New(config.Config{Host: "127.0.0.1", DSN: "unused"}, fs, fs, fs, fs, nil, api.WithPolicy(&fakePolicy{}, table), api.WithRoleCosts(src, since))
+	srv, err := api.New(config.Config{Host: "127.0.0.1", DSN: "unused"}, fs, fs, fs, fs, nil, api.ServerConfig{Policy: &fakePolicy{}, RoleCosts: src, RoleCostsSince: since})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +68,7 @@ func TestRoleCostsRoute(t *testing.T) {
 		{Role: "implementer", Key: "task-2-implementer", Model: "sonnet", Effort: "low", StartedAt: at, EndedAt: end(30 * time.Minute), CostUSD: usd(1), Outcome: "failed"},
 		{Role: "implementer", Key: "task-3-implementer", Model: "opus", Effort: "low", StartedAt: at.Add(7 * 24 * time.Hour)},
 		{Role: "explorer", Key: "explore-1", Model: "sonnet", Effort: "low", StartedAt: at, EndedAt: end(time.Minute), CostUSD: usd(0.1), Outcome: "completed"},
-		{Role: "reviewer", Key: "panel-0-primary", Model: "opus", Effort: "medium", StartedAt: at, EndedAt: end(5 * time.Minute), CostUSD: usd(0.5), Outcome: "completed"},
+		{Role: "panel-reviewer", Key: "panel-0-primary", Model: "opus", Effort: "medium", StartedAt: at, EndedAt: end(5 * time.Minute), CostUSD: usd(0.5), Outcome: "completed"},
 	}
 	status, body := roleCostsGet(t, rows, time.Time{}, augustQuery)
 	if status != http.StatusOK {
@@ -135,30 +105,6 @@ func TestRoleCostsRoute(t *testing.T) {
 	}
 	if len(got.Weeks) != 1 || got.Weeks[0].Week != "2026-08-12" || got.Weeks[0].Roles["implementer"] != 3 || got.Weeks[0].Roles["panel-reviewer"] != 0.5 || got.Weeks[0].Roles["explorer"] != 0.1 {
 		t.Errorf("weeks = %+v", got.Weeks)
-	}
-}
-
-// A row whose prompt named its role (-policy-role) is counted under it, not
-// under the role its key derives: a no-progress escalation keyed as the
-// panel-fix round it repeats is the fixer's spend.
-func TestRoleCostsCountsARowUnderItsPolicyRole(t *testing.T) {
-	at := time.Date(2026, 8, 12, 9, 0, 0, 0, time.UTC)
-	ended, usd := at.Add(time.Minute), 4.0
-	rows := fakeRoleDispatches{
-		{Role: "panel-fix", Key: "panel-fix-3", Model: "opus", Effort: "high", StartedAt: at, EndedAt: &ended, CostUSD: &usd, Outcome: "completed", PolicyRole: "fixer"},
-	}
-	_, body := roleCostsGet(t, rows, time.Time{}, augustQuery)
-	var got struct {
-		Roles []struct {
-			Role, Group string
-			CostUSD     float64
-		}
-	}
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Roles) != 1 || got.Roles[0].Role != "fixer" || got.Roles[0].Group != "Implementation" || got.Roles[0].CostUSD != 4 {
-		t.Fatalf("roles = %+v, want the row under fixer (Implementation)", got.Roles)
 	}
 }
 
@@ -227,7 +173,7 @@ func TestQuotaSnapshotsRoutes(t *testing.T) {
 	f := &fakeQuotaSnapshots{}
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
 	fs := newFakeStore()
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.WithQuotaSnapshots(f))
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{QuotaSnapshots: f})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}

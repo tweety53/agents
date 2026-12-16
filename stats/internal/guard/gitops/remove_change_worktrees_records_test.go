@@ -26,7 +26,7 @@ func rcwFlowStub(t *testing.T, fx *rcwFx, files []string, rcs []int) {
 func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
 	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{1})
 	rc, out, errb := fx.run(t)
 	if rc != 1 || !strings.Contains(errb, "flow change save demo has not run") {
@@ -45,7 +45,7 @@ func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 func TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
 	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{2})
 	rc, out, errb := fx.run(t)
 	if rc != 2 || !strings.Contains(errb, "cannot tell whether flow change save demo has run") {
@@ -60,8 +60,8 @@ func TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer(t *testing.T) {
 func TestRemoveChangeWorktreesRefusesAnUnsavedBundle(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
-	guardtest.WriteFile(t, fx.wt+"/.superpowers/sdd/demo/self-review-context.md", "bundle\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/sdd/demo/self-review-context.md", "bundle\n")
 	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 1})
 	rc, _, errb := fx.run(t)
 	if rc != 1 || !strings.Contains(errb, "self-review-context.md") {
@@ -75,8 +75,8 @@ func TestRemoveChangeWorktreesRefusesAnUnsavedBundle(t *testing.T) {
 func TestRemoveChangeWorktreesTreatsTheIgnoredPlanAsExpected(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.wt+"/spectre/changes/demo/tasks.md", "- [x] 1. done\n")
-	guardtest.WriteFile(t, fx.wt+"/.superpowers/sdd/demo/self-review-context.md", "bundle\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
+	guardtest.WriteFile(t, fx.wt+"/.flow/sdd/demo/self-review-context.md", "bundle\n")
 	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 0})
 	rc, out, errb := fx.run(t)
 	if rc != 0 || !fx.f.called(g(fx.repo, "worktree", "remove", "--force", fx.wt)) {

@@ -29,8 +29,8 @@ func TestChangeWorktreeLocation(t *testing.T) {
 	}{
 		{name: "linked worktree on flow/<name>", gitDir: ok(linked), branch: ok("flow/demo"),
 			wantOut: "WORKTREE-LOCATION-OK: " + wt + " on flow/demo"},
-		{name: "linked worktree on the legacy spectre/<name>", gitDir: ok(linked), branch: ok("spectre/demo"),
-			wantOut: "WORKTREE-LOCATION-OK: " + wt + " on spectre/demo"},
+		{name: "legacy spectre/<name> is the wrong branch", gitDir: ok(linked), branch: ok("spectre/demo"), wantRc: 1,
+			wantOut: "WORKTREE-LOCATION-WRONG-BRANCH: " + wt + " on spectre/demo — expected flow/demo", wantReasons: []string{"worktree-location-wrong"}},
 		{name: "main checkout on its change branch", gitDir: ok(common), branch: ok("flow/demo"), wantRc: 1,
 			wantOut: "WORKTREE-LOCATION-MAIN-CHECKOUT: " + wt + "\n", wantReasons: []string{"worktree-location-wrong"}},
 		{name: "another change's branch", gitDir: ok(linked), branch: ok("flow/other"), wantRc: 1,

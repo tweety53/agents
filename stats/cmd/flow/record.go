@@ -25,28 +25,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// recordRoles is the closed set of roles a dispatch row may record --
-// design.md's own `implementer · reviewer · panel-fix · red-partner ·
-// planner · conductor`. plan.md's design, artifacts and plan steps and
-// flow.document-fix, which design.md's planner-role once dispatched, are the
-// parent's own inline work now. Conductor is the
-// subagent `/flow` dispatches to run skills/flow/implement.md,
-// review-panel.md and verify.md
-// (design.md's conductor-runs-implementation-half). Lint and test runs are
-// no dispatch: flow-guard run-verify-list records them as its own guard
-// runs. It is checked
-// here, before the store is ever contacted, for exactly the reason
-// `stage begin` checks its stage key against internal/stages first: an
-// unrecognised role is a defect in the caller, refused before any network
-// call. TestSkillDocRolesAreAllServed pins the `-role` call sites the
-// skills document to it, so the vocabulary a run authors dispatch calls
-// from cannot drift from the set enforced here (KAN-595).
-//
-// explorer is an Explore subagent a /flow planning session dispatches during
-// flow.plan; a Plan subagent there records planner (kan-1033,
-// design.md §1).
-var recordRoles = []string{"implementer", "reviewer", "panel-fix", "red-partner", "planner", "conductor", "explorer"}
-
 // locationLineRe is what a non-empty finding -location must carry: a line
 // number after a colon (path:12, path:12-20).
 var locationLineRe = regexp.MustCompile(`:[0-9]+`)
@@ -67,7 +45,7 @@ func validateCommitSHA(flagName, sha string) error {
 // recordEfforts is the closed set `-effort` accepts: the three efforts a flow
 // dispatch can carry, plus `default` -- the literal that means no effort was
 // set for this dispatch. Checked before the store is ever contacted, for
-// the same reason recordRoles is: an unrecognised effort is a caller
+// the same reason -role is: an unrecognised effort is a caller
 // mistake.
 var recordEfforts = []string{"low", "medium", "high", "default", "xhigh", "max"}
 
@@ -177,43 +155,12 @@ func validateFindingStatus(status string) error {
 	return fmt.Errorf("-status %q is not one of: open, fixed, withdrawn <reason>, deferred <reason>", status)
 }
 
-// findingCategories is the closed set `-category` accepts beside a
-// `deferred <reason>` status, kept for the historical rows and migration
-// 0025 that carry it -- nothing is deferred now (KAN-862). doc-only, the finding is a wording or comment
-// fix; pre-existing, it predates this change's base; cosmetic, style,
-// naming or dead code with no behavioural risk; coverage-gap, a test gap
-// not worth blocking the change; out-of-scope, real but belonging to
-// another change; other, none of those and the reason field carries the
-// mechanism.
-var findingCategories = []string{"doc-only", "pre-existing", "cosmetic", "coverage-gap", "out-of-scope", "other"}
-
-// validateFindingCategory judges a finding's -category before the store is
-// contacted, the way validateFindingStatus judges -status: the word must
-// come from the closed set -- an unrecognised one is a defect in the
-// caller -- and it is legal only beside a deferred status, the store's own
-// ErrCategoryNotDeferred rule mirrored here so the caller mistake is
-// refused before any network call rather than after one.
-func validateFindingCategory(category, status string) error {
-	if category == "" {
-		return nil
-	}
-	if !strings.HasPrefix(status, "deferred") {
-		return fmt.Errorf("-category %q is only valid with a deferred status", category)
-	}
-	for _, c := range findingCategories {
-		if category == c {
-			return nil
-		}
-	}
-	return fmt.Errorf("-category %q is not one of: %s", category, strings.Join(findingCategories, ", "))
-}
-
 // validateFindingDeferralSeverity judges a deferral's severity on the
 // raise verb, where -severity and -status ride the same invocation: the
 // store refuses a deferral beside any severity but Minor -- the update
 // path's own rule, ErrDeferredNotMinor -- and this mirrors it here so the
 // caller mistake is refused before any network call, the
-// same pre-store shape validateFindingCategory gives the category rule.
+// same pre-store shape validateFindingStatus gives the status rule.
 // Severity matches case-insensitively, the store's own rule. `record
 // status` cannot run this check: it names no severity, the row's own
 // severity being exactly what the store consults.
@@ -244,21 +191,20 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name [-task id] [-request n] -role role [-slot name]
                              (an operator-asked begin needs -request and a key the change does not hold)
                              -model model -effort level [-agent-id id|none]
-                             [-diff-base sha[,sha...]] [-round-base sha] [-pair-pick text] [-policy-role id] [-supersedes agent-id]
+                             [-supersedes agent-id]
                              [-started-at instant]
                              -key key -session-token token
        flow record dispatch end   [-addr url] [-timeout dur] [-C dir]
                              -change name -key key -session-token token
-                             [-commit sha] [-outcome outcome] [-cause cause] [-cause-detail text]
+                             [-commit sha] [-outcome outcome] [-cause cause]
                              [-agent-id id] [-tokens k=v,...] [-ended-at instant]
-                             [-diff-base sha[,sha...]]
        flow record finding  [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> [-round n] -slot name
                              -severity sev [-location loc] -status status
-                             [-category cat] [-reproducer cmd]
+                             [-reproducer cmd]
                              [-dispatch-seq n] -note text
-                             [-supersedes F<n>] [-regression-of F<n>]
-                             [-pattern name] [-task id]
+                             [-supersedes F<n>]
+                             [-task id]
        flow record finding  [-addr url] [-timeout dur] [-C dir]
                              -change name [<finding flags>] -from file
                              (a line with no ref takes the change's next
@@ -266,14 +212,11 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -ref is refused beside -from)
        flow record status   [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> -status status
-                             [-category cat]
        flow record findings [-addr url] [-timeout dur] [-C dir]
                              -change name
        flow record dispatches [-addr url] [-timeout dur] [-C dir]
                              -change name
        flow record next-round [-addr url] [-timeout dur] [-C dir]
-                             -change name
-       flow record next-ref [-addr url] [-timeout dur] [-C dir]
                              -change name
        flow record decision  [-addr url] [-timeout dur] [-C dir]
                              -change name -session-token token -file path
@@ -290,7 +233,7 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -change name -text '<defect> — <file:line>'
        flow record older    [-addr url] [-timeout dur] [-C dir] -list
 
--change, where omitted, is the branch (less spectre/) of the checkout
+-change, where omitted, is the branch (less flow/) of the checkout
 holding -C when that checkout carries the change's directory. An explicit
 -change always wins.
 
@@ -314,7 +257,7 @@ request begin and request end record one /flow-interactive request
 -outcome landed requires -commit and -base (answered and dropped take
 neither; dropped alone takes -reason, and requires it) and is refused (exit
 1), before anything is written, unless the change's checkout -- the one
-carrying .superpowers/sdd/<change>/ -- has -commit on origin/<base> and
+carrying .flow/sdd/<change>/ -- has -commit on origin/<base> and
 -base an ancestor of -commit, and, when check-visual-trigger matches the
 files of -base..-commit, the request's latest flow.verify run carrying
 -screenshot ended completed.
@@ -328,10 +271,8 @@ until filed).
 
 next-round prints the panel round a run opens next: one more than the
 highest -round any pass, finding, mutation or panel reviewer dispatch row
-of the change carries, or 0. next-ref prints the finding reference a run
-records its first finding under: F<n>, n one more than the highest held,
-or F1. Both come from the store, so a later run never reuses an earlier
-run's round or overwrites its findings.
+of the change carries, or 0. It comes from the store, so a later run never
+reuses an earlier run's round.
 
 findings, dispatches and decisions print the change's rows as a JSON array
 on stdout. A change the store has never heard of prints exactly "[]" and
@@ -353,8 +294,7 @@ closed goes on claiming its successors' tokens.
 makes "begin" idempotent. Write it as a literal, unique among the
 dispatches of one -session-token.
 
--role is one of: implementer, reviewer, panel-fix, red-partner, planner, conductor, explorer.
-Any role of the roles table (flow policy get) is accepted too, and the row is stored under its roles-table role.
+-role is a role of the roles table (flow policy get).
 
 -agent-id is the harness's identifier for the dispatched subagent. It is
 optional (KAN-322): the daemon fills an empty one from the parent
@@ -363,8 +303,7 @@ it overwrites what "begin" recorded; omitted, it leaves it untouched.
 
 -cause is why an end closed "-outcome blocked", one of: environment,
 test-failure, missing-fixture; required with -outcome blocked and refused
-with any other (KAN-510). -cause-detail is free text beside it, refused
-without -cause.
+with any other (KAN-510).
 
 -tokens reports the token usage of a same-session (inline) dispatch
 (KAN-525) as comma-separated key=value pairs -- input, output, cache-read,
@@ -399,8 +338,6 @@ func runRecord(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 		return runRecordDispatches(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "next-round":
 		return runRecordNextRound(ctx, deps, args[1:], getenv, stdout, stderr)
-	case "next-ref":
-		return runRecordNextRef(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "status":
 		return runRecordStatus(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "decision":
@@ -420,31 +357,12 @@ func runRecord(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 	}
 }
 
-// roleAccepted is whether role may be recorded: a coarse name of recordRoles,
-// or a role of flowd's roles table. A daemon that cannot answer leaves the
-// roles table unread, and a well-formed role name then passes (the write
-// reports the outage itself). "verifier" is never a role: lint and test runs
-// are guard runs, not dispatches, so it is refused even with flowd down.
-func roleAccepted(ctx context.Context, deps cmdDeps, f recordIdentityFlags, role string) bool {
-	if slices.Contains(recordRoles, role) {
-		return true
-	}
-	if role == "verifier" {
-		return false
-	}
-	raw, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (json.RawMessage, error) {
-		return cl.Policy(ctx)
-	})
-	if err != nil {
-		return regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(role)
-	}
-	var roles map[string]json.RawMessage
-	if json.Unmarshal(raw, &roles) != nil {
-		return false
-	}
-	_, ok := roles[role]
-	return ok
-}
+var roleShape = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// roleAccepted is whether role is shaped like a role of the roles table; the
+// daemon refuses one the table does not hold. "verifier" is never a role: lint
+// and test runs are guard runs, not dispatches.
+func roleAccepted(role string) bool { return role != "verifier" && roleShape.MatchString(role) }
 
 // recordIdentityFlags is common to every record subcommand: the store
 // connection, the working directory the project key resolves from, and the
@@ -689,13 +607,6 @@ func validAgentIDFlag(id string) bool {
 // id as "not reported" and must never pair two dispatches off by their
 // shared absence.
 //
-// -diff-base is optional in the same shape as -agent-id: it names the sha
-// the diff this dispatch was given was computed from, which a panel slot
-// re-run against its own delta has and an implementer -- or a slot reading
-// the whole diff -- does not. Left unset it is sent as nothing at all
-// rather than as an empty value, because an absent base means the dispatch
-// recorded none, and a rendered record must never show a base it invented.
-//
 // -key is required, and is the one flag whose value the caller invents. It
 // names this dispatch within its run, so that `end` can close a row whose
 // seq the caller never saw, and so that a repeated begin collides with the
@@ -707,15 +618,11 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 	registerRecordIdentityFlags(fset, &f, getenv)
 	task := fset.String("task", "", "the task id from the tasks.md heading, where the role runs against a task")
 	request := fset.Int("request", 0, "the /flow-interactive request this dispatch ran for, a positive integer (optional)")
-	role := fset.String("role", "", "one of: "+strings.Join(recordRoles, ", ")+" (required)")
+	role := fset.String("role", "", "a role of the roles table (flow policy get) (required)")
 	slot := fset.String("slot", "", "the review-panel slot, where the role is a panel slot")
 	model := fset.String("model", "", "the model this dispatch ran on, as recorded intent -- the literal \"unknown (agent-defined)\" where it cannot be read, never a guess (required)")
 	effort := fset.String("effort", "", "the effort this dispatch ran at -- one of: "+strings.Join(recordEfforts, ", ")+" -- recorded, never handshaken, since a model cannot report its own effort")
 	agentID := fset.String("agent-id", "", "the harness's own identifier for the dispatched subagent, recorded intent the daemon never overwrites -- optional: omitted, the daemon stamps it from the transcript's launch result; the literal \"none\" records that the harness exposes none")
-	diffBase := fset.String("diff-base", "", "the sha the diff this dispatch was given was computed from, where it was given a delta, or a comma-joined list of shas where it was given one delta per worktree -- optional, since an implementer and a slot reading the whole diff record none")
-	roundBase := fset.String("round-base", "", "the fix round's base sha a scoped visual-verify re-run verifies from -- optional: omitted on every unscoped dispatch, the loop's closing run included")
-	policyRole := fset.String("policy-role", "", "the allowed-pairs role the dispatch's prompt names on its `Role:` line -- optional: Role costs counts the row under it (the hook that begins the row passes it)")
-	pairPick := fset.String("pair-pick", "", "the pair judge's `<source>: <reason>` for this dispatch's pair -- optional: omitted where no judge picked the pair (skills/flow-contracts/model-policy.md, Model and effort)")
 	key := fset.String("key", "", "this dispatch's own literal label, unique within the run -- what the end call closes, and what makes a replayed write land on one row (required)")
 	sessionToken := fset.String("session-token", "", "the run's own literal session token, unchanged from the mark that opened the run -- never a shell substitution (default: the calling agent's, as flow stage begin infers it; required where none is inferred)")
 	startedAt := fset.String("started-at", "", "a back-filled row's real start instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it writes the row")
@@ -753,8 +660,8 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 		*agentID = ""
 	}
 	*model = recordModelAlias(*model)
-	if !roleAccepted(ctx, deps, f, *role) {
-		fmt.Fprintf(stderr, "flow: -role %q is not a role of the roles table (flow policy get) or one of the coarse names: %s\n", *role, strings.Join(recordRoles, ", "))
+	if !roleAccepted(*role) {
+		fmt.Fprintf(stderr, "flow: -role %q is not a role of the roles table (flow policy get)\n", *role)
 		return 2
 	}
 	if !slices.Contains(recordEfforts, *effort) {
@@ -786,10 +693,6 @@ func runRecordDispatchBegin(ctx context.Context, deps cmdDeps, args []string, ge
 		Slot:         *slot,
 		Model:        *model,
 		Effort:       *effort,
-		DiffBase:     *diffBase,
-		RoundBase:    *roundBase,
-		PairPick:     *pairPick,
-		PolicyRole:   *policyRole,
 		Supersedes:   *supersedes,
 		SessionToken: *sessionToken,
 		SessionID:    sessionID,
@@ -835,14 +738,8 @@ func printLaunchLines(stdout io.Writer, dir, change, role, key string) {
 	} else {
 		fmt.Fprintf(stdout, "description: %s\n", key)
 	}
-	if roleID := launchRoleID(role, key); roleID != "" {
-		fmt.Fprintf(stdout, "Role: %s\n", roleID)
-	}
+	fmt.Fprintf(stdout, "Role: %s\n", role)
 }
-
-// launchRoleID is the roles-table role a dispatch's -role and -key derive, or
-// "" where they derive none (records.LaunchRoleID).
-func launchRoleID(role, key string) string { return records.LaunchRoleID(role, key) }
 
 // roundBeyondNext refuses a -round past the run's next round,
 // highestRecordedRound+1: a mistyped -round 7 after round 0 would make
@@ -865,8 +762,8 @@ func roundBeyondNext(ctx context.Context, deps cmdDeps, f recordIdentityFlags, p
 	return false
 }
 
-// highestRecordedRound is the highest round over run's passes, findings,
-// mutations and panel reviewer dispatches.
+// highestRecordedRound is the highest round over run's passes, findings
+// and panel reviewer dispatches.
 func highestRecordedRound(run records.Run) int {
 	top := 0
 	for _, p := range run.Passes {
@@ -874,9 +771,6 @@ func highestRecordedRound(run records.Run) int {
 	}
 	for _, f := range run.Findings {
 		top = max(top, f.Round)
-	}
-	for _, m := range run.Mutations {
-		top = max(top, m.Round)
 	}
 	for _, d := range run.Dispatches {
 		if n, ok := records.PanelDispatchRound(d); ok {
@@ -934,11 +828,9 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 	commit := fset.String("commit", "", "the commit sha this dispatch produced")
 	outcome := fset.String("outcome", "", "how the dispatch ended -- one of: "+strings.Join(recordOutcomes, ", "))
 	cause := fset.String("cause", "", "why the outcome is blocked -- one of: "+strings.Join(recordCauses, ", ")+"; required with -outcome blocked, refused with any other outcome")
-	causeDetail := fset.String("cause-detail", "", "free text beside -cause, the last failing command's log path -- optional, only with -cause; never part of the closed cause vocabulary")
 	agentID := fset.String("agent-id", "", "the harness's own identifier for the dispatched subagent, where begin could not carry it -- optional, and never clears an identifier begin already recorded")
 	tokens := fset.String("tokens", "", "the token usage a same-session (inline) dispatch spent, as comma-separated key=value pairs over: input, output, cache-read, cache-creation (optional -- for a harness that writes no transcript the harvester could credit the inline row from)")
 	endedAt := fset.String("ended-at", "", "a back-filled row's real end instant, RFC 3339 -- optional: omitted, the daemon stamps the moment it closes the row")
-	diffBase := fset.String("diff-base", "", "corrects the sha (or comma-joined shas) begin recorded as the HEAD this dispatch verified -- optional: omitted, begin's value stands")
 	request := fset.Int("request", 0, "the /flow-interactive request whose row under -key ends, a positive integer -- optional: omitted, the row of -agent-id, else the open one, else the latest")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
@@ -968,10 +860,6 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 	}
 	report, ok := checkDispatchEndFields(*outcome, *cause, *tokens, stderr, getenv)
 	if !ok {
-		return 2
-	}
-	if *causeDetail != "" && *cause == "" {
-		fmt.Fprintln(stderr, "flow: -cause-detail is only valid with -cause")
 		return 2
 	}
 	if err := validateSessionToken(*sessionToken); err != nil {
@@ -1039,12 +927,10 @@ func runRecordDispatchEnd(ctx context.Context, deps cmdDeps, args []string, gete
 		CommitSHA:    *commit,
 		Outcome:      *outcome,
 		Cause:        *cause,
-		CauseDetail:  *causeDetail,
 		AgentID:      *agentID,
 		Tokens:       report,
 		EndedAt:      ended,
 		CommitAt:     commitAt,
-		DiffBase:     *diffBase,
 	}
 	if *request > 0 {
 		in.Request = request
@@ -1386,7 +1272,6 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	severity := fset.String("severity", "", "the finding's severity (required)")
 	location := fset.String("location", "", "where the finding is, e.g. path:line")
 	status := fset.String("status", "", "one of: open, fixed, withdrawn <reason> (required)")
-	category := fset.String("category", "", "the deferral category, deferred statuses only")
 	reproducer := fset.String("reproducer", "", "how to see the defect -- a command where one exists (optional)")
 	note := fset.String("note", "", "the finding itself, in the slot's own words (required)")
 	// A dispatch's seq starts at 1, so 0 is an unambiguous "not given":
@@ -1400,15 +1285,6 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	// here beyond the F<n> shape -ref itself is held to, the same trust
 	// DispatchSeq's own flag places in the store's seq lookup.
 	supersedes := fset.String("supersedes", "", "an earlier finding's ref this one supersedes: the same defect re-raised (optional)")
-	regressionOf := fset.String("regression-of", "", "an earlier finding's ref whose fix caused this one (optional)")
-	// The pattern registry (KAN-416): an optional label naming the
-	// recurring defect this finding is an instance of. The store
-	// normalizes it and refuses a name that normalizes to nothing, the
-	// same trust-in-the-store split the lineage flags above take -- only
-	// the store can say what already exists under a spelling, and only
-	// the store's one rule keeps a write and a later lookup of the same
-	// words landing on the same pattern.
-	pattern := fset.String("pattern", "", "the recurring defect pattern this finding is an instance of (optional)")
 	task := fset.String("task", "", "the task id from the tasks.md heading whose commit the finding falls in -- omitted where it spans tasks or falls in none (optional)")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
@@ -1430,7 +1306,7 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 		fmt.Fprintf(stderr, "flow: -location %q must name a file:line (e.g. stats/cmd/flow/record.go:1360)\n", *location)
 		return 2
 	}
-	for _, r := range [][2]string{{"-ref", *ref}, {"-supersedes", *supersedes}, {"-regression-of", *regressionOf}} {
+	for _, r := range [][2]string{{"-ref", *ref}, {"-supersedes", *supersedes}} {
 		if r[0] != "-ref" && r[1] == "" {
 			continue
 		}
@@ -1440,10 +1316,6 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 		}
 	}
 	if err := validateFindingStatus(*status); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-	if err := validateFindingCategory(*category, *status); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
 	}
@@ -1469,19 +1341,16 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	}
 
 	in := records.Finding{
-		Ref:          *ref,
-		Round:        *round,
-		Slot:         *slot,
-		Severity:     *severity,
-		Location:     *location,
-		Note:         *note,
-		Status:       *status,
-		Category:     *category,
-		Reproducer:   *reproducer,
-		Supersedes:   *supersedes,
-		RegressionOf: *regressionOf,
-		Pattern:      *pattern,
-		TaskID:       *task,
+		Ref:        *ref,
+		Round:      *round,
+		Slot:       *slot,
+		Severity:   *severity,
+		Location:   *location,
+		Note:       *note,
+		Status:     *status,
+		Reproducer: *reproducer,
+		Supersedes: *supersedes,
+		TaskID:     *task,
 	}
 	if *dispatchSeq > 0 {
 		in.DispatchSeq = dispatchSeq
@@ -1515,7 +1384,6 @@ func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv fu
 	registerRecordIdentityFlags(fset, &f, getenv)
 	ref := fset.String("ref", "", "the finding's reference, F<n> (required)")
 	status := fset.String("status", "", "one of: open, fixed, withdrawn <reason> (required)")
-	category := fset.String("category", "", "the deferral category, deferred statuses only")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
@@ -1530,10 +1398,6 @@ func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv fu
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 2
 	}
-	if err := validateFindingCategory(*category, *status); err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
 
 	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
@@ -1542,7 +1406,7 @@ func runRecordStatus(ctx context.Context, deps cmdDeps, args []string, getenv fu
 	}
 
 	_, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
-		return struct{}{}, cl.SetFindingStatus(ctx, projectKey, f.change, *ref, *status, *category)
+		return struct{}{}, cl.SetFindingStatus(ctx, projectKey, f.change, *ref, *status)
 	})
 	if callErr == nil {
 		fmt.Fprintf(stdout, "updated: %s\n", *ref)
@@ -1685,9 +1549,6 @@ func runRecordNextRound(ctx context.Context, deps cmdDeps, args []string, getenv
 	for _, r := range run.Findings {
 		next = max(next, r.Round+1)
 	}
-	for _, r := range run.Mutations {
-		next = max(next, r.Round+1)
-	}
 	// A round whose re-review raised nothing may have dispatch rows alone.
 	for _, d := range run.Dispatches {
 		if n, ok := records.PanelDispatchRound(d); ok {
@@ -1695,21 +1556,6 @@ func runRecordNextRound(ctx context.Context, deps cmdDeps, args []string, getenv
 		}
 	}
 	fmt.Fprintln(stdout, next)
-	return 0
-}
-
-// runRecordNextRef implements `flow record next-ref`: F<n>, n one more than
-// the highest F<n> any finding row of the change carries, or F1 for a change
-// with none -- the ref a run records its first finding under, read from the
-// store because the store upserts on (change, ref): kan-951's third run
-// numbered from F1 again and its F1 rewrote the creating run's F1.
-func runRecordNextRef(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	run, code, ok := readNextRecord(ctx, deps, "next-ref", args, getenv, stderr)
-	if !ok {
-		return code
-	}
-
-	fmt.Fprintf(stdout, "F%d\n", nextFindingRef(run))
 	return 0
 }
 
@@ -1725,7 +1571,7 @@ func nextFindingRef(run records.Run) int {
 	return next
 }
 
-// readNextRecord reads the change's run record for next-round and next-ref:
+// readNextRecord reads the change's run record for next-round:
 // a change the store has never heard of is an empty record, any other
 // failed read exits 1 with nothing on stdout.
 func readNextRecord(ctx context.Context, deps cmdDeps, name string, args []string, getenv func(string) string, stderr io.Writer) (records.Run, int, bool) {
@@ -1907,16 +1753,6 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 		fmt.Fprintln(stderr, "flow: record pass: -note opens with dispatched: -- that line is rendered from each panel-<round>-<slot> key's `flow record dispatch begin` row, never written by hand (skills/flow/review-panel.md)")
 		return 2
 	}
-	// A note opening with a marker label is a marker line in the wrong
-	// place: the renderer neutralises its colon, so the round would lose
-	// the structural row the line meant to be.
-	for _, label := range records.MarkerLabels() {
-		if strings.HasPrefix(strings.TrimSpace(*note), label+":") {
-			fmt.Fprintf(stderr, "flow: record pass: -note opens with the marker label %s: — record a finding line with `flow record finding`, never as a pass note\n", label)
-			return 2
-		}
-	}
-
 	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
@@ -1940,10 +1776,9 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 // requireChangeCheckout refuses a run-record write -- a dispatch row, a
 // finding, a finding's status, a pass -- for a change no checkout of the
 // repository holding dir carries: none of its worktrees, the main checkout
-// among them, holds spectre/changes/<change> or a /flow-fast run's
-// .superpowers/sdd/<change>, and none is on branch
-// spectre/<change> -- a creating /flow run records its brainstorming
-// dispatches before spectre new has made the directory. The project key derives
+// among them, holds .flow/changes/<change> or .flow/sdd/<change>, and none is on branch
+// flow/<change> -- a creating /flow run records its brainstorming
+// dispatches before the change directory exists. The project key derives
 // from dir, so a write run from the wrong repository -- the agents checkout,
 // a second repo's worktree, a call that dropped -C -- would otherwise file
 // the row under a project the change's own reads never look at. Every
@@ -1983,7 +1818,7 @@ func requireChangeCheckout(ctx context.Context, deps cmdDeps, addr string, timeo
 
 // changeCheckouts scans dir's repository's worktrees: main is the first
 // `worktree` entry of `git worktree list --porcelain`, carrying every entry
-// holding change under spectre/changes/ or .superpowers/sdd/ or checked out on branch refs/heads/spectre/<change>, in
+// holding change under .flow/changes/ or .flow/sdd/ or checked out on branch refs/heads/flow/<change>, in
 // list order, each once.
 func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []string, err error) {
 	out, err := deps.git(dir, "worktree", "list", "--porcelain")
@@ -1993,7 +1828,7 @@ func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []
 	var wt string
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\n")
-		if (line == "branch refs/heads/flow/"+change || line == "branch refs/heads/spectre/"+change) && wt != "" && !slices.Contains(carrying, wt) {
+		if line == "branch refs/heads/flow/"+change && wt != "" && !slices.Contains(carrying, wt) {
 			carrying = append(carrying, wt)
 			continue
 		}
@@ -2005,7 +1840,7 @@ func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []
 		if main == "" {
 			main = wt
 		}
-		for _, root := range []string{".flow/changes", ".flow/sdd", "spectre/changes", ".superpowers/sdd"} {
+		for _, root := range []string{".flow/changes", ".flow/sdd"} {
 			if fi, err := os.Stat(filepath.Join(wt, root, change)); err == nil && fi.IsDir() {
 				carrying = append(carrying, wt)
 				break
@@ -2165,8 +2000,8 @@ func parseDecision(body []byte) error {
 // reports it.
 //
 // inferChange is the change the checkout holding dir works on: its branch,
-// less a `spectre/` prefix, when that checkout carries the change's
-// directory (.superpowers/sdd/<name> or spectre/changes/<name>) — the same
+// less a `flow/` prefix, when that checkout carries the change's
+// directory (.flow/sdd/<name> or .flow/changes/<name>) — the same
 // evidence requireChangeCheckout accepts. "" anywhere else, the main
 // checkout on its base branch included.
 var executorBranch = regexp.MustCompile(`^(.+)-r[0-9]+$`)
@@ -2180,12 +2015,12 @@ func inferChange(deps cmdDeps, dir string) string {
 		return strings.TrimSpace(out)
 	}
 	top, branch := git("rev-parse", "--show-toplevel"), git("symbolic-ref", "--short", "-q", "HEAD")
-	name := strings.TrimPrefix(strings.TrimPrefix(branch, "flow/"), "spectre/")
+	name := strings.TrimPrefix(branch, "flow/")
 	if top == "" || name == "" || strings.Contains(name, "/") {
 		return ""
 	}
 	isChange := func(n string) bool {
-		for _, root := range []string{".flow/sdd", ".flow/changes", ".superpowers/sdd", "spectre/changes"} {
+		for _, root := range []string{".flow/sdd", ".flow/changes"} {
 			if fi, err := os.Stat(filepath.Join(top, root, n)); err == nil && fi.IsDir() {
 				return true
 			}
@@ -2196,12 +2031,10 @@ func inferChange(deps cmdDeps, dir string) string {
 		return name
 	}
 	// A parallel executor's branch is <name>-r<n>, in a checkout carrying
-	// .superpowers/sdd/<name>/.
+	// .flow/sdd/<name>/.
 	if m := executorBranch.FindStringSubmatch(name); m != nil {
-		for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
-			if fi, err := os.Stat(filepath.Join(top, sdd, m[1])); err == nil && fi.IsDir() {
-				return m[1]
-			}
+		if fi, err := os.Stat(filepath.Join(top, ".flow/sdd", m[1])); err == nil && fi.IsDir() {
+			return m[1]
 		}
 	}
 	return ""

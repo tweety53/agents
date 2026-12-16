@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
@@ -63,9 +63,9 @@ func (d cmdDeps) gitRoot(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// projectKey is fallback.ProjectKey with its git through d.
+// projectKey is config.ProjectKey with its git through d.
 func (d cmdDeps) projectKey(dir string) (key, mainCheckout string, err error) {
-	return fallback.ProjectKeyFrom(dir, func(abs string) (string, error) {
+	return config.ProjectKeyFrom(dir, func(abs string) (string, error) {
 		return d.git(abs, "rev-parse", "--git-common-dir")
 	})
 }

@@ -25,7 +25,7 @@ func TestTasksTickWritesFile(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n")
+	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n")
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
@@ -35,7 +35,7 @@ func TestTasksTickWritesFile(t *testing.T) {
 	if !strings.Contains(stdout.String(), "ticked task 1 (1 steps)") {
 		t.Errorf("stdout = %q", stdout.String())
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "spectre", "changes", "c", "tasks.md"))
+	got, err := os.ReadFile(filepath.Join(dir, ".flow", "changes", "c", "tasks.md"))
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestTasksTickAlreadyTickedExitsNonZero(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", "- [x] 1. First\n")
+	writePlan(t, dir, ".flow", "c", "- [x] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
@@ -64,7 +64,7 @@ func TestTasksTickTaskNotFoundExitsNonZero(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
+	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "9"}, env.get, nil, &stdout, &stderr)
@@ -77,7 +77,7 @@ func TestTasksTickInvalidIDExitsTwo(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
+	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1.1"}, env.get, nil, &stdout, &stderr)
@@ -159,7 +159,7 @@ func TestTasksTickExtraPositionalArgExitsTwo(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	dir := t.TempDir()
-	writePlan(t, dir, "spectre", "c", "- [ ] 1. First\n")
+	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1", "bogus-extra-arg"}, env.get, nil, &stdout, &stderr)

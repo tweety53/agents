@@ -2,12 +2,10 @@
 // suggests with the selected one's structured detail beside it, each approved or declined here with
 // an optional reason. Auto-fixed, Approved and Declined are one chip away. No Period or Project
 // filter, and every list pages 25 rows at a time. An enriched finding's recurrence is the store's
-// count of earlier findings naming one of its files; an older row's is a count of the rows loaded
-// for it -- the newest 100 of each list plus the page on screen -- that share its
-// `[theme: <tag>]` note prefix.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+// count of earlier findings naming one of its files; an older row's is the API's count of the
+// project's findings that share its theme.
+import { useEffect, useState, type ReactNode } from "react";
 import { Chip, ChipGroup } from "../components/Chip";
-import { ViewFrame } from "../components/ViewFrame";
 import { fetchSelfReviewPage, reviewSelfReviewFinding, type SelfReviewPage, type SelfReviewRow } from "../api";
 
 type Show = "to-review" | "fixed" | "approved" | "declined";
@@ -18,7 +16,6 @@ const SHOWS: { key: Show; label: string }[] = [
   { key: "declined", label: "Declined" },
 ];
 const PAGE = 25;
-const CORPUS = 100;
 const WINDOW_FROM = new Date("2000-01-01T00:00:00Z");
 const STATUS: Record<Show, string | undefined> = { "to-review": "to-review", approved: "approved", declined: "declined", fixed: undefined };
 
@@ -98,10 +95,10 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** How many times the finding has been seen: by files for an enriched one, by theme otherwise. */
-const seenCount = (r: SelfReviewRow, same: SelfReviewRow[]) => (r.kind ? (r.recurrence ?? 0) : same.length) + 1;
+const seenCount = (r: SelfReviewRow, themeCounts: Record<string, number>) => (r.kind ? (r.recurrence ?? 0) + 1 : (themeCounts[r.theme] ?? 1));
 
 function Enriched({ row }: { row: SelfReviewRow }) {
-  const seen = seenCount(row, []);
+  const seen = seenCount(row, {});
   return (
     <>
       <div className="sr-prop">
@@ -131,13 +128,14 @@ function Enriched({ row }: { row: SelfReviewRow }) {
   );
 }
 
-function Detail({ row, same }: { row: SelfReviewRow; same: SelfReviewRow[] }) {
+function Detail({ row, themeCounts }: { row: SelfReviewRow; themeCounts: Record<string, number> }) {
   if (row.kind) return <Enriched row={row} />;
   const s = parseSections(row.detail);
   if (!s) return <pre className="sr-raw">{row.detail}</pre>;
   const er = s.get("Effort and risk");
   const gap = s.get("Current text");
   const change = s.get("Proposed change");
+  const seen = seenCount(row, themeCounts);
   return (
     <>
       <div className="sr-prop">
@@ -148,7 +146,7 @@ function Detail({ row, same }: { row: SelfReviewRow; same: SelfReviewRow[] }) {
         {[
           ["Effort", row.effort || field(er, "Effort")],
           ["Touches", field(er, "Touches")],
-          ["Seen", same.length ? `${same.length + 1}× (theme)` : "first time"],
+          ["Seen", seen > 1 ? `${seen}× (theme)` : "first time"],
           ["Risk", field(er, "Risk")],
           ...(field(er, "Guard") ? [["Guard", field(er, "Guard")]] : []),
         ].map(([k, v]) => (
@@ -181,17 +179,6 @@ function Detail({ row, same }: { row: SelfReviewRow; same: SelfReviewRow[] }) {
           <Body text={s.get("Benefit")!} />
         </Section>
       )}
-      {same.length > 0 && (
-        <Section title="Same theme before">
-          <ul className="sr-list">
-            {same.slice(0, 5).map((r) => (
-              <li key={r.id}>
-                {splitTheme(r.note).title} <span className="lb-muted">· {r.change} · {r.disposition === "fixed" ? "fixed" : r.reviewStatus}</span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
       {s.get("Done when") && (
         <Section title="Done when">
           <Body text={s.get("Done when")!} />
@@ -213,8 +200,6 @@ export function SelfReview() {
   const [reason, setReason] = useState("");
   const [reload, setReload] = useState(0);
   const [page, setPage] = useState<SelfReviewPage | null>(null);
-  const [fixedTotal, setFixedTotal] = useState(0);
-  const [corpus, setCorpus] = useState<SelfReviewRow[]>([]);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState("");
 
@@ -237,31 +222,10 @@ export function SelfReview() {
     };
   }, [show, offset, reload]);
 
-  // What the chips count and the themes compare against, whichever list is on screen.
-  useEffect(() => {
-    let live = true;
-    const ask = (status: string) => fetchSelfReviewPage({ ...q(), show: "to-review", status, limit: CORPUS, offset: 0 });
-    Promise.all([ask("to-review"), ask("approved"), ask("declined"), fetchSelfReviewPage({ ...q(), show: "fixed", limit: CORPUS, offset: 0 })]).then(
-      ([a, b, c, f]) => {
-        if (!live) return;
-        setCorpus([...a.rows, ...b.rows, ...c.rows, ...f.rows]);
-        setFixedTotal(f.total);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [reload]);
-
   const rows = page?.rows ?? [];
   const sel = rows.find((r) => r.id === selId) ?? rows[0];
-  const all = useMemo(() => [...corpus, ...rows], [corpus, rows]);
-  const sameTheme = (r: SelfReviewRow) => {
-    const t = r.theme;
-    return t ? all.filter((o, i) => o.id !== r.id && all.findIndex((x) => x.id === o.id) === i && o.theme === t) : [];
-  };
-  const counts: Record<Show, number> = { "to-review": page?.toReview ?? 0, approved: page?.approved ?? 0, declined: page?.declined ?? 0, fixed: fixedTotal };
+  const themeCounts = page?.themeCounts ?? {};
+  const counts: Record<Show, number> = { "to-review": page?.toReview ?? 0, approved: page?.approved ?? 0, declined: page?.declined ?? 0, fixed: page?.fixed ?? 0 };
 
   const decide = (row: SelfReviewRow, to: "to-review" | "approved" | "declined") =>
     reviewSelfReviewFinding(row.project, row.id, to, to === "to-review" ? "" : reason.trim()).then(
@@ -277,7 +241,9 @@ export function SelfReview() {
   const last = page ? Math.min(page.offset + rows.length, page.total) : 0;
 
   return (
-    <ViewFrame title="Self-review" description="Improvements the self-review pass suggests for you to approve or decline, and what it fixed on its own.">
+    <section aria-label="Self-review" className="dashboard">
+      <h2>Self-review</h2>
+      <p className="view-description">Improvements the self-review pass suggests for you to approve or decline, and what it fixed on its own.</p>
       <div className="lb-fbar">
         <ChipGroup name="Show">
           {SHOWS.map(({ key, label }) => (
@@ -308,7 +274,7 @@ export function SelfReview() {
                 {rows.map((r) => {
                   const { title } = splitTheme(r.note);
                   const theme = r.theme;
-                  const seen = seenCount(r, sameTheme(r));
+                  const seen = seenCount(r, themeCounts);
                   return (
                     <button key={r.id} className={`sr-item${r.id === sel.id ? " on" : ""}`} data-testid="suggestion" onClick={() => setSelId(r.id)}>
                       <strong>{title}</strong>
@@ -355,7 +321,7 @@ export function SelfReview() {
                     Copy for agent
                   </button>
                 </div>
-                <Detail row={sel} same={sameTheme(sel)} />
+                <Detail row={sel} themeCounts={themeCounts} />
                 {show === "to-review" && (
                   <footer className="sr-actions">
                     <button type="button" className="sr-approve" onClick={() => void decide(sel, "approved")}>
@@ -378,6 +344,6 @@ export function SelfReview() {
           )}
         </div>
       </section>
-    </ViewFrame>
+    </section>
   );
 }

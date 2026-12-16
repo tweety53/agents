@@ -16,7 +16,7 @@ import (
 func TestPlanTasks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := filepath.Join(root, "spectre", "changes", "kan-1")
+	dir := filepath.Join(root, ".flow", "changes", "kan-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestPlanTasks(t *testing.T) {
 func TestSelfReviewTasks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := filepath.Join(root, "spectre", "changes", "self-review-kan-1")
+	dir := filepath.Join(root, ".flow", "changes", "self-review-kan-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSelfReviewTasks(t *testing.T) {
 func TestSelfReviewTasksFromSubRun(t *testing.T) {
 	t.Parallel()
 	sub := t.TempDir()
-	dir := filepath.Join(sub, "spectre", "changes", "self-review-kan-1")
+	dir := filepath.Join(sub, ".flow", "changes", "self-review-kan-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +138,6 @@ func (f savedFiles) GetChangeFile(_ context.Context, project, change, path strin
 	return body, nil
 }
 
-func (f savedFiles) HasChangeFiles(context.Context, string, string) (bool, error) {
-	return len(f) > 0, nil
-}
-
 // savedPlanStore is a handler over a store holding change name with tasks.md
 // saved in change_files as flow change save leaves it.
 func savedPlanStore(t *testing.T, name, tasks string) (*statsHandler, string) {
@@ -176,7 +172,7 @@ func TestPlanTasksPrefersTheWorktreeOverTheSavedPlan(t *testing.T) {
 	t.Parallel()
 	h, project := savedPlanStore(t, "kan-1", "- [x] 1. Saved\n")
 	root := t.TempDir()
-	dir := filepath.Join(root, "spectre", "changes", "kan-1")
+	dir := filepath.Join(root, ".flow", "changes", "kan-1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

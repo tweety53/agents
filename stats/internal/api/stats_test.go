@@ -26,11 +26,11 @@ func (f *fakeStore) LiveStateBoard(_ context.Context, _ store.Period, project, _
 	f.lastStatsProject = project
 	return f.liveStateBoard, f.liveStateBoardErr
 }
-func (f *fakeStore) CostPerChange(_ context.Context, _ store.Period, project, _, _ *string) ([]store.CostPerChangeRow, error) {
+func (f *fakeStore) CostPerChange(_ context.Context, _ store.Period, project, _ *string) ([]store.CostPerChangeRow, error) {
 	f.lastStatsProject = project
 	return f.costPerChange, f.costPerChangeErr
 }
-func (f *fakeStore) StageLeaderboard(_ context.Context, _ store.Period, project, _ *string) ([]store.StageLeaderboardRow, error) {
+func (f *fakeStore) StageLeaderboard(_ context.Context, _ store.Period, project *string) ([]store.StageLeaderboardRow, error) {
 	f.lastStatsProject = project
 	return f.stageLeaderboard, f.stageLeaderboardErr
 }
@@ -40,10 +40,10 @@ func (f *fakeStore) StageLeaderboardProjects(context.Context, store.Period) ([]s
 func (f *fakeStore) TrendFinishedChanges(context.Context, store.Period) ([]store.TrendChange, error) {
 	return f.trendFinishedChanges, f.trendFinishedChangesErr
 }
-func (f *fakeStore) DailyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
+func (f *fakeStore) DailyCosts(context.Context, store.Period, *string) ([]store.WeeklyCostPoint, error) {
 	return nil, nil
 }
-func (f *fakeStore) WeeklyCosts(_ context.Context, _ store.Period, project, _ *string) ([]store.WeeklyCostPoint, error) {
+func (f *fakeStore) WeeklyCosts(_ context.Context, _ store.Period, project *string) ([]store.WeeklyCostPoint, error) {
 	f.lastStatsProject = project
 	return nil, nil
 }
@@ -53,7 +53,7 @@ func (f *fakeStore) WeeklyModelEffortCosts(_ context.Context, _ store.Period, _ 
 func (f *fakeStore) ReviewerProjects(context.Context, store.Period) ([]store.ProjectDispatches, error) {
 	return nil, nil
 }
-func (f *fakeStore) Reviewers(_ context.Context, _ store.Period, project, _ *string, _ string) ([]store.ReviewerRow, error) {
+func (f *fakeStore) Reviewers(_ context.Context, _ store.Period, project *string, _ string) ([]store.ReviewerRow, error) {
 	f.lastStatsProject = project
 	return f.reviewers, f.reviewersErr
 }
@@ -64,20 +64,11 @@ func (f *fakeStore) GuardHealth(_ context.Context, _ store.Period, _ *string) ([
 func (f *fakeStore) GuardHealthProjects(_ context.Context, _ store.Period) ([]store.ProjectGuardRuns, error) {
 	return nil, nil
 }
-func (f *fakeStore) SelfReviewFindingsInPeriod(_ context.Context, _ store.Period, _ *string) ([]store.SelfReviewFindingRow, error) {
-	return nil, nil
-}
 func (f *fakeStore) SelfReviewFindingsPage(_ context.Context, _ store.Period, _ *string, _, _ string, _, _ int) (store.SelfReviewPage, error) {
 	return store.SelfReviewPage{}, nil
 }
 func (f *fakeStore) ReviewDynamics(_ context.Context, _ store.Period, _ *string, _ string) (store.ReviewDynamics, error) {
 	return store.ReviewDynamics{}, nil
-}
-func (f *fakeStore) CountRunsWithoutModel(_ context.Context, _ store.Period, _ *string) (int, error) {
-	return 0, nil
-}
-func (f *fakeStore) ListModels(_ context.Context, _ store.Period, _ *string) ([]string, error) {
-	return nil, nil
 }
 func (f *fakeStore) AllRecordedRunsUnmeasured(_ context.Context, _ store.Period, _ *string) (bool, error) {
 	return false, nil
@@ -126,19 +117,13 @@ type statsFake struct {
 	lastKind                  string // the review kind the last Reviewers/ReviewDynamics call asked for
 	aggErr                    error
 
-	countRunsWithoutModel    int
-	countRunsWithoutModelErr error
-	models                   []string
-	modelsErr                error
-
 	allRecordedRunsUnmeasured    bool
 	allRecordedRunsUnmeasuredErr error
 
 	stageRuns         []statsRun
 	queryStageRunsErr error
-	lastQuery         store.Query
+	lastFilter        store.StageRunFilter
 	lastProject       *string
-	lastModel         *string
 	// periods records the period each aggregate view was asked for, by view.
 	periods map[string]store.Period
 
@@ -166,9 +151,9 @@ func (f *statsFake) recordPeriod(view string, per store.Period) {
 	f.periods[view] = per
 }
 
-func (f *statsFake) CostPerChange(_ context.Context, per store.Period, p, m, c *string) ([]store.CostPerChangeRow, error) {
+func (f *statsFake) CostPerChange(_ context.Context, per store.Period, p, c *string) ([]store.CostPerChangeRow, error) {
 	f.recordPeriod("cost-per-change", per)
-	f.lastProject, f.lastModel = p, m
+	f.lastProject = p
 	if c == nil {
 		return f.costPerChange, f.aggErr
 	}
@@ -180,9 +165,9 @@ func (f *statsFake) CostPerChange(_ context.Context, per store.Period, p, m, c *
 	}
 	return out, f.aggErr
 }
-func (f *statsFake) StageLeaderboard(_ context.Context, per store.Period, p, m *string) ([]store.StageLeaderboardRow, error) {
+func (f *statsFake) StageLeaderboard(_ context.Context, per store.Period, p *string) ([]store.StageLeaderboardRow, error) {
 	f.recordPeriod("stage-leaderboard", per)
-	f.lastProject, f.lastModel = p, m
+	f.lastProject = p
 	return f.stageLeaderboard, f.aggErr
 }
 func (f *statsFake) StageLeaderboardProjects(context.Context, store.Period) ([]store.ProjectSpend, error) {
@@ -196,12 +181,12 @@ func (f *statsFake) TrendFinishedChanges(context.Context, store.Period) ([]store
 	f.trendCalled = true
 	return f.trendChanges, f.aggErr
 }
-func (f *statsFake) DailyCosts(context.Context, store.Period, *string, *string) ([]store.WeeklyCostPoint, error) {
+func (f *statsFake) DailyCosts(context.Context, store.Period, *string) ([]store.WeeklyCostPoint, error) {
 	return f.dailyCosts, f.aggErr
 }
-func (f *statsFake) WeeklyCosts(_ context.Context, per store.Period, p, m *string) ([]store.WeeklyCostPoint, error) {
+func (f *statsFake) WeeklyCosts(_ context.Context, per store.Period, p *string) ([]store.WeeklyCostPoint, error) {
 	f.recordPeriod("weekly-costs", per)
-	f.lastProject, f.lastModel = p, m
+	f.lastProject = p
 	return f.weeklyCosts, f.aggErr
 }
 func (f *statsFake) WeeklyModelEffortCosts(_ context.Context, _ store.Period, p *string) ([]store.WeeklyModelEffortPoint, error) {
@@ -215,19 +200,15 @@ func (f *statsFake) ReviewerProjects(context.Context, store.Period) ([]store.Pro
 	}
 	return f.reviewerProjects, f.aggErr
 }
-func (f *statsFake) Reviewers(_ context.Context, _ store.Period, p, m *string, kind string) ([]store.ReviewerRow, error) {
-	f.lastProject, f.lastModel, f.lastKind = p, m, kind
+func (f *statsFake) Reviewers(_ context.Context, _ store.Period, p *string, kind string) ([]store.ReviewerRow, error) {
+	f.lastProject, f.lastKind = p, kind
 	return f.reviewers, f.aggErr
-}
-func (f *statsFake) SelfReviewFindingsInPeriod(_ context.Context, _ store.Period, p *string) ([]store.SelfReviewFindingRow, error) {
-	f.lastProject = p
-	return f.selfReview, f.aggErr
 }
 
 // SelfReviewFindingsPage records the page asked for and answers the fixture rows, total 7.
 func (f *statsFake) SelfReviewFindingsPage(_ context.Context, _ store.Period, p *string, show, status string, limit, offset int) (store.SelfReviewPage, error) {
 	f.lastProject, f.pageAsked = p, fmt.Sprintf("%s/%s/%d/%d", show, status, limit, offset)
-	return store.SelfReviewPage{Rows: f.selfReview, Total: 7, ToReview: 3, Approved: 2, Declined: 2}, f.aggErr
+	return store.SelfReviewPage{Rows: f.selfReview, Total: 7, ToReview: 3, Approved: 2, Declined: 2, Fixed: 4, ThemeCounts: map[string]int{"guard-false-pass": 2}}, f.aggErr
 }
 func (f *statsFake) ReviewDynamics(_ context.Context, _ store.Period, p *string, kind string) (store.ReviewDynamics, error) {
 	f.lastProject, f.lastKind = p, kind
@@ -241,61 +222,34 @@ func (f *statsFake) GuardHealthProjects(_ context.Context, _ store.Period) ([]st
 	f.guardHealthProjectsCalled = true
 	return f.guardHealthProjects, f.aggErr
 }
-func (f *statsFake) CountRunsWithoutModel(_ context.Context, _ store.Period, p *string) (int, error) {
-	f.lastProject = p
-	return f.countRunsWithoutModel, f.countRunsWithoutModelErr
-}
-func (f *statsFake) ListModels(_ context.Context, _ store.Period, p *string) ([]string, error) {
-	f.lastProject = p
-	return f.models, f.modelsErr
-}
 func (f *statsFake) AllRecordedRunsUnmeasured(_ context.Context, _ store.Period, p *string) (bool, error) {
 	f.lastProject = p
 	return f.allRecordedRunsUnmeasured, f.allRecordedRunsUnmeasuredErr
 }
 
-func (f *statsFake) QueryStageRuns(_ context.Context, q store.Query) ([]store.StageRun, int, error) {
-	f.lastQuery = q
+func (f *statsFake) QueryStageRuns(_ context.Context, q store.StageRunFilter) ([]store.StageRun, int, error) {
+	f.lastFilter = q
 	if f.queryStageRunsErr != nil {
 		return nil, 0, f.queryStageRunsErr
 	}
 
 	var matches []statsRun
 	for _, r := range f.stageRuns {
-		if statsRunMatches(r, q.Filters) {
+		if statsRunMatches(r, q) {
 			matches = append(matches, r)
 		}
 	}
-
-	if len(q.Sort) > 0 {
-		sk := q.Sort[0]
-		sort.SliceStable(matches, func(i, j int) bool {
-			var less bool
-			switch sk.Field {
-			case "started_at":
-				less = matches[i].run.StartedAt.Before(matches[j].run.StartedAt)
-			case "command":
-				less = matches[i].run.Command < matches[j].run.Command
-			default:
-				less = matches[i].run.ID < matches[j].run.ID
-			}
-			if sk.Desc {
-				return !less && matches[i].run.ID != matches[j].run.ID
-			}
-			return less
-		})
-	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if q.Newest {
+			return matches[i].run.StartedAt.After(matches[j].run.StartedAt)
+		}
+		return matches[i].run.StartedAt.Before(matches[j].run.StartedAt)
+	})
 
 	total := len(matches)
-	if q.Limit > 0 && q.Limit != store.NoLimit {
-		start := q.Offset
-		if start > len(matches) {
-			start = len(matches)
-		}
-		end := start + q.Limit
-		if end > len(matches) {
-			end = len(matches)
-		}
+	if q.Limit > 0 {
+		start := min(q.Offset, len(matches))
+		end := min(start+q.Limit, len(matches))
 		matches = matches[start:end]
 	}
 
@@ -315,51 +269,19 @@ func (f *statsFake) QueryStageRuns(_ context.Context, q store.Query) ([]store.St
 	return out, total, nil
 }
 
-func statsRunMatches(r statsRun, filters []store.Filter) bool {
-	for _, f := range filters {
-		switch f.Field {
-		case "project":
-			if r.projectKey != f.Value {
-				return false
-			}
-		case "name":
-			if r.changeName != f.Value {
-				return false
-			}
-		case "command":
-			if r.run.Command != f.Value {
-				return false
-			}
-		case "stage":
-			if r.run.Stage != f.Value {
-				return false
-			}
-		case "started_at":
-			t, ok := f.Value.(time.Time)
-			if !ok {
-				return false
-			}
-			switch f.Op {
-			case store.OpGte:
-				if r.run.StartedAt.Before(t) {
-					return false
-				}
-			case store.OpLt:
-				if !r.run.StartedAt.Before(t) {
-					return false
-				}
-			}
-		}
-	}
-	return true
+func statsRunMatches(r statsRun, f store.StageRunFilter) bool {
+	return (f.ProjectKey == "" || r.projectKey == f.ProjectKey) &&
+		(f.ChangeName == "" || r.changeName == f.ChangeName) &&
+		(f.Command == "" || r.run.Command == f.Command) &&
+		(f.Stage == "" || r.run.Stage == f.Stage)
 }
 
 var _ api.StatsStore = (*statsFake)(nil)
 
-func newStatsTestServer(t *testing.T, sts api.StatsStore, opts ...api.Option) *inprocServer {
+func newStatsTestServer(t *testing.T, sts api.StatsStore, sc api.ServerConfig) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, newFakeStore(), newFakeStore(), sts, newFakeStore(), nil, opts...)
+	srv, err := api.New(cfg, newFakeStore(), newFakeStore(), sts, newFakeStore(), nil, sc)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -434,7 +356,7 @@ func periodPath(view string) string {
 func TestStatsReviewersProjects(t *testing.T) {
 	t.Parallel()
 	sts := &statsFake{reviewerProjects: []store.ProjectDispatches{{ProjectKey: "p", Dispatches: 4}}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	_, body := getStatsOK(t, ts, periodPath("reviewers")+"&project=p&projects=1")
 	var got struct {
@@ -465,7 +387,7 @@ func TestStageLeaderboardMainFields(t *testing.T) {
 		{Command: "/flow", Stage: "a", MainCostUSD: &cost, MainSharePct: &share},
 		{Command: "/flow", Stage: "b"},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, body := getStatsOK(t, ts, periodPath("stage-leaderboard"))
 	var rows []map[string]any
 	mustDecodeRows(t, env, body, &rows)
@@ -491,7 +413,7 @@ func TestStatsStageLeaderboardProjects(t *testing.T) {
 	t.Parallel()
 	const key = "agents-a740d89c"
 	sts := &statsFake{stageLeaderboardProjects: []store.ProjectSpend{{ProjectKey: key, TotalCostUSD: 12.5}}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	_, body := getStatsOK(t, ts, periodPath("stage-leaderboard")+"&project="+key+"&projects=1")
 	var got struct {
@@ -542,7 +464,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 			{Command: "/flow", Stage: "SDD + TDD per task", RunCount: 5,
 				MeanCostUSD: 11.25, MedianCostUSD: 9.5, P90CostUSD: 22.75, TotalCostUSD: 56.25},
 		}}
-		ts := newStatsTestServer(t, sts)
+		ts := newStatsTestServer(t, sts, api.ServerConfig{})
 		env, body := getStatsOK(t, ts, periodPath("stage-leaderboard"))
 		var rows []struct {
 			Command       string  `json:"command"`
@@ -570,7 +492,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 			{Week: week, Command: "/flow", ProjectKey: "agents-0a1b2c3d", CostUSD: 42.5},
 			{Week: week, Command: "/flow-fast", ProjectKey: "gymie-7c1f238a", CostUSD: 0.25},
 		}}
-		ts := newStatsTestServer(t, sts)
+		ts := newStatsTestServer(t, sts, api.ServerConfig{})
 		env, body := getStatsOK(t, ts, periodPath("trend"))
 		var rows []struct {
 			Week       string  `json:"week"`
@@ -596,7 +518,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 		sts := &statsFake{weeklyCosts: []store.WeeklyCostPoint{
 			{Week: week, OverallUSD: &overall, PlanningUSD: &planning, ImplementUSD: &implement, ReviewUSD: &review},
 		}}
-		ts := newStatsTestServer(t, sts)
+		ts := newStatsTestServer(t, sts, api.ServerConfig{})
 		env, body := getStatsOK(t, ts, periodPath("weekly-costs"))
 		var rows []struct {
 			Week              string   `json:"week"`
@@ -624,7 +546,7 @@ func TestEveryViewCarriesItsRealNumbersThrough(t *testing.T) {
 				Dispatches: 4, Changes: 3, Critical: 1, Important: 2, Minor: 5,
 				CostUSD: 0.5, PricedDispatches: 2, Withdrawn: 1},
 		}}
-		ts := newStatsTestServer(t, sts)
+		ts := newStatsTestServer(t, sts, api.ServerConfig{})
 		env, body := getStatsOK(t, ts, periodPath("reviewers"))
 		var rows []struct {
 			Slot         string  `json:"slot"`
@@ -676,7 +598,7 @@ func TestEmptyPeriodReturnsEmptyNotError(t *testing.T) {
 			projectKey: "proj", changeName: "kan-1",
 		}},
 	}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, _ := getStatsOK(t, ts, periodPath("cost-per-change"))
 	var rows []json.RawMessage
 	if err := json.Unmarshal(env.Rows, &rows); err != nil && string(env.Rows) != "null" {
@@ -703,7 +625,7 @@ func TestPeriodReachesEveryStageRunView(t *testing.T) {
 	for _, view := range []string{"cost-per-change", "stage-leaderboard", "weekly-costs"} {
 		t.Run(view, func(t *testing.T) {
 			sts := &statsFake{}
-			ts := newStatsTestServer(t, sts)
+			ts := newStatsTestServer(t, sts, api.ServerConfig{})
 			path := fmt.Sprintf("/api/v1/stats/%s?from=%s&to=%s", view, from.Format(time.RFC3339), to.Format(time.RFC3339))
 			if status, _, body := getStats(t, ts, path); status != http.StatusOK {
 				t.Fatalf("status %d, body %s", status, body)
@@ -724,7 +646,7 @@ func TestStatsTrendRefusesFilters(t *testing.T) {
 	for _, param := range []string{"&model=claude-opus-5", "&project=agents-0a1b2c3d"} {
 		t.Run(param, func(t *testing.T) {
 			sts := &statsFake{}
-			ts := newStatsTestServer(t, sts)
+			ts := newStatsTestServer(t, sts, api.ServerConfig{})
 			status, _, body := getStats(t, ts, periodPath("trend")+param)
 			if status != http.StatusBadRequest {
 				t.Fatalf("status %d, want 400, body %s", status, body)
@@ -760,7 +682,7 @@ func TestThreeAbsenceStatesDoNotCollapse(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ts := newStatsTestServer(t, &statsFake{stageRuns: c.runs, allRecordedRunsUnmeasured: c.storeUnmeasured})
+			ts := newStatsTestServer(t, &statsFake{stageRuns: c.runs, allRecordedRunsUnmeasured: c.storeUnmeasured}, api.ServerConfig{})
 			env, _ := getStatsOK(t, ts, c.path)
 			if env.Recorded != c.wantRecorded || env.Unmeasured != c.wantUnmeasured {
 				t.Errorf("Recorded/Unmeasured = %v/%v, want %v/%v", env.Recorded, env.Unmeasured, c.wantRecorded, c.wantUnmeasured)
@@ -782,7 +704,7 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 			{ProjectKey: "agents", Name: "kan-3", State: store.StateFinished, UpdatedAt: updatedAt, UpdatedBy: "carol"},
 		},
 	}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, body := getStatsOK(t, ts, periodPath("state-board"))
 
 	var rows []struct {
@@ -826,9 +748,9 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 	}
 }
 
-// --- TestListEndpointsAcceptFilterSortSearchPage ------------------------
+// --- TestListStageRunsFiltersAndPages ------------------------
 
-func TestListEndpointsAcceptFilterSortSearchPage(t *testing.T) {
+func TestListStageRunsFiltersAndPages(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	sts := &statsFake{
@@ -838,34 +760,16 @@ func TestListEndpointsAcceptFilterSortSearchPage(t *testing.T) {
 			{run: store.StageRun{ID: 3, Command: "/flow-fast", Stage: "c", StartedAt: base.Add(2 * time.Hour)}, projectKey: "p", changeName: "kan-1"},
 		},
 	}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?command=/flow&q=term&sort=-started_at&limit=1&offset=0")
 	if status != http.StatusOK {
 		t.Fatalf("status %d, body %s", status, body)
 	}
 
-	// filter: command was translated into a store.Filter for "command".
-	foundCommandFilter := false
-	for _, f := range sts.lastQuery.Filters {
-		if f.Field == "command" && f.Value == "/flow" {
-			foundCommandFilter = true
-		}
-	}
-	if !foundCommandFilter {
-		t.Errorf("Filters = %+v, want a command=/flow filter", sts.lastQuery.Filters)
-	}
-	// search: q became Query.Search.
-	if sts.lastQuery.Search != "term" {
-		t.Errorf("Search = %q, want %q", sts.lastQuery.Search, "term")
-	}
-	// sort: "-started_at" became a descending SortKey on started_at.
-	if len(sts.lastQuery.Sort) != 1 || sts.lastQuery.Sort[0].Field != "started_at" || !sts.lastQuery.Sort[0].Desc {
-		t.Errorf("Sort = %+v, want one descending SortKey on started_at", sts.lastQuery.Sort)
-	}
-	// page: limit/offset were carried through.
-	if sts.lastQuery.Limit != 1 || sts.lastQuery.Offset != 0 {
-		t.Errorf("Limit/Offset = %d/%d, want 1/0", sts.lastQuery.Limit, sts.lastQuery.Offset)
+	// command, limit and offset were carried into the filter.
+	if sts.lastFilter.Command != "/flow" || sts.lastFilter.Limit != 1 || sts.lastFilter.Offset != 0 || !sts.lastFilter.Newest {
+		t.Errorf("filter = %+v, want command=/flow limit=1 offset=0 newest", sts.lastFilter)
 	}
 
 	var resp struct {
@@ -887,7 +791,7 @@ func TestListEndpointsAcceptFilterSortSearchPage(t *testing.T) {
 		t.Fatalf("stageRuns = %d, want 1", len(resp.StageRuns))
 	}
 	if resp.StageRuns[0].StageRunID != 2 {
-		t.Errorf("stageRuns[0].stageRunId = %d, want 2 (started_at DESC picks the later /flow run first)", resp.StageRuns[0].StageRunID)
+		t.Errorf("stageRuns[0].stageRunId = %d, want 2 (newest first)", resp.StageRuns[0].StageRunID)
 	}
 }
 
@@ -919,18 +823,18 @@ type slowStatsFake struct {
 	statsFake
 }
 
-func (f *slowStatsFake) CostPerChange(ctx context.Context, _ store.Period, _, _, _ *string) ([]store.CostPerChangeRow, error) {
+func (f *slowStatsFake) CostPerChange(ctx context.Context, _ store.Period, _, _ *string) ([]store.CostPerChangeRow, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
 // The server runs on a 50ms stats timeout (export_test.go's
-// WithStatsTimeout) instead of statsWriteTimeout's 20s: what is proven is
+// ServerConfig.StatsTimeout) instead of statsWriteTimeout's 20s: what is proven is
 // the TimeoutHandler's clean, daemon-headed 503, not the 20s figure.
 func TestStatsViewTimesOutCleanly(t *testing.T) {
 	t.Parallel()
 	sts := &slowStatsFake{}
-	ts := newStatsTestServer(t, sts, api.WithStatsTimeout(50*time.Millisecond))
+	ts := newStatsTestServer(t, sts, api.ServerConfig{StatsTimeout: 50 * time.Millisecond})
 	start := time.Now()
 
 	resp, err := http.Get(ts.URL + periodPath("cost-per-change"))
@@ -954,104 +858,6 @@ func TestStatsViewTimesOutCleanly(t *testing.T) {
 	}
 }
 
-// A model parameter reaches the store unchanged on each stage-run view and is echoed back.
-func TestModelParamAcceptedAndPassedThroughOnEveryStageRunView(t *testing.T) {
-	t.Parallel()
-	views := []string{
-		"cost-per-change", "stage-leaderboard", "weekly-costs",
-	}
-	for _, view := range views {
-		t.Run(view, func(t *testing.T) {
-			sts := &statsFake{}
-			ts := newStatsTestServer(t, sts)
-			env, _ := getStatsOK(t, ts, periodPath(view)+"&model=claude-opus-5")
-			if sts.lastModel == nil || *sts.lastModel != "claude-opus-5" {
-				t.Errorf("store received model=%v, want \"claude-opus-5\"", sts.lastModel)
-			}
-			if env.Model == nil || *env.Model != "claude-opus-5" {
-				t.Errorf("response model = %v, want \"claude-opus-5\" echoed back", env.Model)
-			}
-		})
-	}
-}
-
-// excludedNoModel is absent on an unfiltered request and present (even at 0,
-// never omitted-on-zero) on a filtered one.
-func TestExcludedNoModelPresentOnlyWhenAModelFilterWasApplied(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, query string
-		count       int
-		want        string // the exact key:value in the body; "" means the key is absent
-	}{
-		{"unfiltered", "", 7, ""},
-		{"filtered, non-zero", "&model=claude-opus-5", 3, `"excludedNoModel":3`},
-		{"filtered, genuinely zero", "&model=claude-opus-5", 0, `"excludedNoModel":0`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ts := newStatsTestServer(t, &statsFake{countRunsWithoutModel: tc.count})
-			_, body := getStatsOK(t, ts, periodPath("cost-per-change")+tc.query)
-			if got := strings.Contains(string(body), "excludedNoModel"); got != (tc.want != "") || tc.want != "" && !strings.Contains(string(body), tc.want) {
-				t.Errorf("body = %s, want %q (empty: key absent)", body, tc.want)
-			}
-		})
-	}
-}
-
-// --- GET /api/v1/models ---------------------------------------------------
-
-type modelsEnvelope struct {
-	From    string   `json:"from"`
-	To      string   `json:"to"`
-	Project *string  `json:"project"`
-	Models  []string `json:"models"`
-}
-
-func getModels(t *testing.T, ts *inprocServer, path string) (int, modelsEnvelope, []byte) {
-	t.Helper()
-	status, body := doGetRaw(t, ts, path)
-	if status != http.StatusOK {
-		return status, modelsEnvelope{}, []byte(body)
-	}
-	var env modelsEnvelope
-	if err := json.Unmarshal([]byte(body), &env); err != nil {
-		t.Fatalf("decode response for %s: %v (body: %s)", path, err, body)
-	}
-	return status, env, []byte(body)
-}
-
-// TestListModelsRoute exercises GET /api/v1/models against a statsFake
-// carrying a known set -- the route's own wiring, request validation and
-// wire shape -- store.ListModels' own arithmetic (period, project scoping,
-// sorting) is aggregate_test.go's TestListModels, against real Postgres.
-func TestListModelsRoute(t *testing.T) {
-	t.Parallel()
-	t.Run("returns the fake's models", func(t *testing.T) {
-		sts := &statsFake{models: []string{"claude-opus-5", "claude-sonnet-5"}}
-		ts := newStatsTestServer(t, sts)
-		status, env, body := getModels(t, ts, fmt.Sprintf("/api/v1/models?from=%s&to=%s", fromParam, toParam))
-		if status != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body %s", status, body)
-		}
-		if len(env.Models) != 2 || env.Models[0] != "claude-opus-5" || env.Models[1] != "claude-sonnet-5" {
-			t.Errorf("models = %v, want [claude-opus-5 claude-sonnet-5]", env.Models)
-		}
-	})
-
-	t.Run("carries the daemon header, like every other route", func(t *testing.T) {
-		sts := &statsFake{}
-		ts := newStatsTestServer(t, sts)
-		resp, err := http.Get(ts.URL + fmt.Sprintf("/api/v1/models?from=%s&to=%s", fromParam, toParam))
-		if err != nil {
-			t.Fatalf("GET: %v", err)
-		}
-		defer resp.Body.Close()
-		if resp.Header.Get(api.DaemonHeader) != api.DaemonHeaderValue {
-			t.Errorf("%s header = %q, want %q", api.DaemonHeader, resp.Header.Get(api.DaemonHeader), api.DaemonHeaderValue)
-		}
-	})
-}
-
 // TestCostPerChangeAcceptsChangeAlone asserts a bare "change" parameter on
 // cost-per-change (no breakdown) is read, not silently ignored: with two
 // changes in one project, naming one returns only that change's row.
@@ -1062,7 +868,7 @@ func TestCostPerChangeAcceptsChangeAlone(t *testing.T) {
 		{ProjectKey: "proj", ChangeName: "kan-1", TotalCostUSD: &one},
 		{ProjectKey: "proj", ChangeName: "kan-2", TotalCostUSD: &nine},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	env, body := getStatsOK(t, ts, periodPath("cost-per-change")+"&project=proj&change=kan-1")
 
@@ -1084,80 +890,6 @@ func TestCostPerChangeAcceptsChangeAlone(t *testing.T) {
 	}
 }
 
-// TestStatsSelfReviewView asserts the self-review view's wire shape: one row
-// per finding, and a fixed row's commitUrl built from the server's commit
-// base -- empty for filed and declined rows, and for every row when the
-// server has no base.
-func TestStatsSelfReviewView(t *testing.T) {
-	t.Parallel()
-	at := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
-	three := 3
-	sts := &statsFake{selfReview: []store.SelfReviewFindingRow{
-		{ProjectKey: "agents-a740d89c", SelfReviewFinding: records.SelfReviewFinding{
-			Change: "kan-1", Angle: "flow-fix", Note: "guard misses a case", Disposition: "fixed",
-			Ref: "abc1234", BlastRadius: &three, RecordedAt: at}},
-		{ProjectKey: "agents-a740d89c", SelfReviewFinding: records.SelfReviewFinding{
-			Change: "kan-1", Angle: "flow-cost", Note: "needs a redesign", Disposition: "filed",
-			Ref: "KAN-9", RecordedAt: at}},
-		{ProjectKey: "agents-a740d89c", SelfReviewFinding: records.SelfReviewFinding{
-			Change: "kan-2", Angle: "flow-speed", Note: "not worth it", Disposition: "declined",
-			RecordedAt: at}},
-	}}
-
-	serve := func(opts ...api.Option) *inprocServer { return newStatsTestServer(t, sts, opts...) }
-	type row struct {
-		RecordedAt  string `json:"recordedAt"`
-		Project     string `json:"project"`
-		Change      string `json:"change"`
-		Angle       string `json:"angle"`
-		Note        string `json:"note"`
-		Disposition string `json:"disposition"`
-		Ref         string `json:"ref"`
-		BlastRadius *int   `json:"blastRadius"`
-		CommitURL   string `json:"commitUrl"`
-	}
-	fetch := func(ts *inprocServer) []row {
-		env, body := getStatsOK(t, ts, periodPath("self-review"))
-		var rows []row
-		if err := json.Unmarshal(env.Rows, &rows); err != nil {
-			t.Fatalf("decode rows: %v (body %s)", err, body)
-		}
-		if len(rows) != 3 {
-			t.Fatalf("rows = %+v, want 3", rows)
-		}
-		return rows
-	}
-
-	rows := fetch(serve(api.WithCommitBase("https://github.com/o/r/commit")))
-	want := row{RecordedAt: "2026-08-10T09:00:00Z", Project: "agents-a740d89c", Change: "kan-1",
-		Angle: "flow-fix", Note: "guard misses a case", Disposition: "fixed", Ref: "abc1234",
-		BlastRadius: &three, CommitURL: "https://github.com/o/r/commit/abc1234"}
-	if got := rows[0]; got.RecordedAt != want.RecordedAt || got.Project != want.Project ||
-		got.Change != want.Change || got.Angle != want.Angle || got.Note != want.Note ||
-		got.Disposition != want.Disposition || got.Ref != want.Ref || got.CommitURL != want.CommitURL ||
-		got.BlastRadius == nil || *got.BlastRadius != 3 {
-		t.Errorf("fixed row = %+v, want %+v", got, want)
-	}
-	if rows[1].CommitURL != "" || rows[2].CommitURL != "" {
-		t.Errorf("filed/declined rows carry a commitUrl: %+v", rows[1:])
-	}
-	if rows[1].Ref != "KAN-9" {
-		t.Errorf("filed row ref = %q, want KAN-9", rows[1].Ref)
-	}
-
-	for _, r := range fetch(serve()) {
-		if r.CommitURL != "" {
-			t.Errorf("no commit base, yet row %+v carries a commitUrl", r)
-		}
-	}
-
-	// The project filter reaches the store.
-	getStatsOK(t, serve(), periodPath("self-review")+"&project=agents-a740d89c")
-	if sts.lastProject == nil || *sts.lastProject != "agents-a740d89c" {
-		t.Errorf("store saw project %v, want agents-a740d89c", sts.lastProject)
-	}
-}
-
 // TestStatsWeeklyCostsCarriesVisualVerify pins visualVerifyUsd and otherUsd
 // on the weekly-costs row (visual-verify-category, other-category).
 func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
@@ -1166,7 +898,7 @@ func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
 	sts := &statsFake{weeklyCosts: []store.WeeklyCostPoint{
 		{Week: time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC), VisualVerifyUSD: &vv, OtherUSD: &other},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, body := getStatsOK(t, ts, periodPath("weekly-costs"))
 	var rows []struct {
 		VisualVerifyUSD *float64 `json:"visualVerifyUsd"`
@@ -1180,8 +912,7 @@ func TestStatsWeeklyCostsCarriesVisualVerify(t *testing.T) {
 }
 
 // TestStatsWeeklyModelEffortCosts pins the weekly-model-effort-costs view
-// (model-effort-view): long rows from WeeklyModelEffortCosts, with the
-// model query parameter ignored.
+// (model-effort-view): long rows from WeeklyModelEffortCosts.
 func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 	t.Parallel()
 	week := time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC)
@@ -1189,8 +920,8 @@ func TestStatsWeeklyModelEffortCosts(t *testing.T) {
 		{Week: week, Model: "claude-opus-5-5", Effort: "low", CostUSD: 3},
 		{Week: week, Model: "claude-opus-5-5", Effort: "session", CostUSD: 6},
 	}}
-	ts := newStatsTestServer(t, sts)
-	env, body := getStatsOK(t, ts, periodPath("weekly-model-effort-costs")+"&project=p&model=m")
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
+	env, body := getStatsOK(t, ts, periodPath("weekly-model-effort-costs")+"&project=p")
 	var rows []struct {
 		Week    string  `json:"week"`
 		Model   string  `json:"model"`
@@ -1218,7 +949,7 @@ func TestStatsWeeklyCostsAnswersProjects(t *testing.T) {
 		{ProjectKey: "proj-a", TotalCostUSD: 12.5},
 		{ProjectKey: "proj-b", TotalCostUSD: 3},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	_, body := getStatsOK(t, ts, periodPath("weekly-costs")+"&projects=1")
 	var got struct {
 		Projects []map[string]any `json:"projects"`
@@ -1256,7 +987,7 @@ func TestStatsReviewDynamics(t *testing.T) {
 		HeatVersion:  []store.HeatCell{{Slot: "primary", Model: "claude-opus-5-5", Effort: "low", Dispatches: 2, Critical: 1}},
 		Summary:      store.DynamicsSummary{FindingsPerChange: 0.5, ImplFindingsPerTask: &impl, Changes: 2},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	env, body := getStatsOK(t, ts, periodPath("review-dynamics")+"&project=p")
 	if sts.lastProject == nil || *sts.lastProject != "p" {
@@ -1284,11 +1015,6 @@ func TestStatsReviewDynamics(t *testing.T) {
 			t.Errorf("rows.%s = %s, want %s", k, got, want)
 		}
 	}
-
-	status, raw := doGetRaw(t, ts, periodPath("review-dynamics")+"&model=opus")
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "model restriction") {
-		t.Errorf("model restriction = %d %s, want 400 naming the model restriction", status, raw)
-	}
 }
 
 // A board row with requests serves its command and tasks from them (ended
@@ -1297,7 +1023,7 @@ func TestStatsReviewDynamics(t *testing.T) {
 func TestStateBoardServesRequestsAsTasks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dir := filepath.Join(root, "spectre", "changes", "kan-2")
+	dir := filepath.Join(root, ".flow", "changes", "kan-2")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1319,7 +1045,7 @@ func TestStateBoardServesRequestsAsTasks(t *testing.T) {
 			{ProjectKey: "agents", Name: "kan-2", State: store.StateInProgress, UpdatedAt: updatedAt, Command: &flow, RepoRoots: []string{root}},
 		},
 	}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, body := getStatsOK(t, ts, periodPath("state-board"))
 	var rows []struct {
 		Name    string           `json:"name"`
@@ -1355,10 +1081,11 @@ func TestStateBoardServesRequestsAsTasks(t *testing.T) {
 func TestSelfReviewPageEndpoint(t *testing.T) {
 	t.Parallel()
 	fake := &statsFake{}
-	ts := newStatsTestServer(t, fake)
+	ts := newStatsTestServer(t, fake, api.ServerConfig{})
 	base := "/api/v1/stats/self-review-findings?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
 	code, body := doGetRaw(t, ts, base+"&show=to-review&status=approved&limit=10&offset=20")
-	if code != 200 || fake.pageAsked != "to-review/approved/10/20" || !strings.Contains(body, `"total":7`) || !strings.Contains(body, `"toReview":3`) {
+	if code != 200 || fake.pageAsked != "to-review/approved/10/20" || !strings.Contains(body, `"total":7`) || !strings.Contains(body, `"toReview":3`) ||
+		!strings.Contains(body, `"fixed":4`) || !strings.Contains(body, `"themeCounts":{"guard-false-pass":2}`) {
 		t.Errorf("status %d, asked %q, body %s", code, fake.pageAsked, body)
 	}
 	doGetRaw(t, ts, base+"&show=fixed")
@@ -1379,7 +1106,7 @@ func TestSelfReviewPageCarriesEnrichedFields(t *testing.T) {
 	row := store.SelfReviewFindingRow{ProjectKey: "p"}
 	row.SelfReviewFinding = records.SelfReviewFinding{ID: 1, Note: "title", Disposition: "suggested", Kind: "cut", Impact: "+2 rounds",
 		Evidence: "a.go:3", RootCause: "why", Proposal: "delete (S)", Files: []string{"a.go"}, Recurrence: 2}
-	ts := newStatsTestServer(t, &statsFake{selfReview: []store.SelfReviewFindingRow{row}})
+	ts := newStatsTestServer(t, &statsFake{selfReview: []store.SelfReviewFindingRow{row}}, api.ServerConfig{})
 	_, body := doGetRaw(t, ts, "/api/v1/stats/self-review-findings?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&show=to-review&status=to-review")
 	for _, want := range []string{`"kind":"cut"`, `"impact":"+2 rounds"`, `"evidence":"a.go:3"`, `"rootCause":"why"`, `"proposal":"delete (S)"`, `"files":["a.go"]`, `"recurrence":2`} {
 		if !strings.Contains(body, want) {
@@ -1395,7 +1122,7 @@ func TestStatsDailyCostsKeysADayByItsStartInstant(t *testing.T) {
 	day := time.Date(2026, 8, 11, 21, 0, 0, 0, time.UTC) // 2026-08-12 00:00 at UTC+3
 	overall := 4.0
 	sts := &statsFake{dailyCosts: []store.WeeklyCostPoint{{Week: day, OverallUSD: &overall}}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	env, body := getStatsOK(t, ts, periodPath("daily-costs"))
 	var rows []struct {
 		Week       string   `json:"week"`
@@ -1415,13 +1142,13 @@ func TestStatsReviewKind(t *testing.T) {
 	for _, view := range []string{"reviewers", "review-dynamics"} {
 		for _, kind := range []string{"initial", "rerun"} {
 			sts := &statsFake{}
-			ts := newStatsTestServer(t, sts)
+			ts := newStatsTestServer(t, sts, api.ServerConfig{})
 			if status, _, body := getStats(t, ts, periodPath(view)+"&kind="+kind); status != http.StatusOK || sts.lastKind != kind {
 				t.Errorf("%s kind=%s: status %d, store kind %q, body %s", view, kind, status, sts.lastKind, body)
 			}
 		}
 		sts := &statsFake{lastKind: "unset"}
-		ts := newStatsTestServer(t, sts)
+		ts := newStatsTestServer(t, sts, api.ServerConfig{})
 		if status, _, body := getStats(t, ts, periodPath(view)); status != http.StatusOK || sts.lastKind != "" {
 			t.Errorf("%s no kind: status %d, store kind %q, body %s", view, status, sts.lastKind, body)
 		}
@@ -1429,48 +1156,39 @@ func TestStatsReviewKind(t *testing.T) {
 			t.Errorf("%s kind=other = %d %s, want 400 naming kind", view, status, raw)
 		}
 	}
-	ts := newStatsTestServer(t, &statsFake{})
+	ts := newStatsTestServer(t, &statsFake{}, api.ServerConfig{})
 	if status, raw := doGetRaw(t, ts, periodPath("weekly-costs")+"&kind=initial"); status != http.StatusBadRequest || !strings.Contains(string(raw), "kind") {
 		t.Errorf("weekly-costs kind=initial = %d %s, want 400 naming kind", status, raw)
 	}
 }
 
-// TestStateBoardCarriesActivity pins the board's activity fields: a stored
-// session activity and the live instants reach the DTO, and "change"
-// reaches the store.
-func TestStateBoardCarriesActivity(t *testing.T) {
+// TestStateBoardCarriesStageStart pins that the open stage's start instant
+// reaches the DTO and "change" reaches the store.
+func TestStateBoardCarriesStageStart(t *testing.T) {
 	t.Parallel()
 	stage := "flow.sdd-tdd"
-	state, detail := "question", "Proceed?"
 	started := time.Date(2026, 8, 10, 8, 0, 0, 0, time.UTC)
-	since := time.Date(2026, 8, 10, 8, 30, 0, 0, time.UTC)
 	sts := &statsFake{liveStateBoard: []store.LiveStateRow{{
 		ProjectKey: "agents", Name: "kan-1", State: store.StateInProgress,
 		UpdatedAt: time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC), CurrentStage: &stage,
-		CurrentStageStartedAt: &started, Activity: &state, ActivityDetail: &detail, ActivitySince: &since,
+		CurrentStageStartedAt: &started,
 	}}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	env, _ := getStatsOK(t, ts, periodPath("state-board")+"&change=kan-1")
 	var rows []struct {
-		CurrentStage   *string `json:"currentStage"`
-		Activity       *string `json:"activity"`
-		ActivityDetail *string `json:"activityDetail"`
-		DoneTasks      *int    `json:"doneTasks"`
-		StartedAt      *string `json:"currentStageStartedAt"`
-		Since          *string `json:"activitySince"`
+		CurrentStage *string `json:"currentStage"`
+		DoneTasks    *int    `json:"doneTasks"`
+		StartedAt    *string `json:"currentStageStartedAt"`
 	}
 	if err := json.Unmarshal(env.Rows, &rows); err != nil {
 		t.Fatalf("decode rows: %v", err)
 	}
-	if len(rows) != 1 || rows[0].CurrentStage == nil || *rows[0].CurrentStage != stage ||
-		rows[0].Activity == nil || *rows[0].Activity != "question" ||
-		rows[0].ActivityDetail == nil || *rows[0].ActivityDetail != "Proceed?" || rows[0].DoneTasks != nil {
-		t.Errorf("board rows = %s, want currentStage, activity question, detail Proceed?, no doneTasks", env.Rows)
+	if len(rows) != 1 || rows[0].CurrentStage == nil || *rows[0].CurrentStage != stage || rows[0].DoneTasks != nil {
+		t.Errorf("board rows = %s, want currentStage and no doneTasks", env.Rows)
 	}
-	if rows[0].StartedAt == nil || *rows[0].StartedAt != "2026-08-10T08:00:00Z" ||
-		rows[0].Since == nil || *rows[0].Since != "2026-08-10T08:30:00Z" {
-		t.Errorf("board rows = %s, want currentStageStartedAt 08:00 and activitySince 08:30", env.Rows)
+	if rows[0].StartedAt == nil || *rows[0].StartedAt != "2026-08-10T08:00:00Z" {
+		t.Errorf("board rows = %s, want currentStageStartedAt 08:00", env.Rows)
 	}
 	if sts.lastChange == nil || *sts.lastChange != "kan-1" {
 		t.Errorf("store got change %v, want kan-1", sts.lastChange)
@@ -1502,13 +1220,11 @@ func TestProjectParamResolution(t *testing.T) {
 			}, bodyHas: []string{"agents-a740d89c", "agents-7c1f238a"}},
 		{name: "lookup failure is a generic 500", path: periodPath("cost-per-change") + "&project=agents", status: 500,
 			fake: func() *statsFake { return &statsFake{projectKeysByDisplayNameErr: errors.New("connection refused")} }},
-		{name: "models route lookup failure is a generic 500", path: "/api/v1/models?from=" + fromParam + "&to=" + toParam + "&project=agents", status: 500,
-			fake: func() *statsFake { return &statsFake{projectKeysByDisplayNameErr: errors.New("connection refused")} }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sts := c.fake()
-			ts := newStatsTestServer(t, sts)
+			ts := newStatsTestServer(t, sts, api.ServerConfig{})
 			status, body := doGetRaw(t, ts, c.path)
 			if status != c.status {
 				t.Fatalf("status %d, want %d, body %s", status, c.status, body)
@@ -1548,7 +1264,7 @@ func TestProjectsAggregateFailureIs500(t *testing.T) {
 		"reviewers":         {reviewerProjectsErr: boom},
 	} {
 		t.Run(view, func(t *testing.T) {
-			ts := newStatsTestServer(t, fake)
+			ts := newStatsTestServer(t, fake, api.ServerConfig{})
 			if status, body := doGetRaw(t, ts, periodPath(view)+"&projects=1"); status != http.StatusInternalServerError {
 				t.Errorf("status %d, want 500 (body %s)", status, body)
 			}
@@ -1560,25 +1276,19 @@ func TestProjectsAggregateFailureIs500(t *testing.T) {
 // 400, naming the offending input where it has one.
 func TestBadRequestsAre400(t *testing.T) {
 	t.Parallel()
-	cases := []struct{ name, path, fakeErr, names string }{
-		{name: "unknown stage-runs filter field", path: "/api/v1/stage-runs?bogus=1", fakeErr: "bogus", names: "bogus"},
+	cases := []struct{ name, path, names string }{
+		{name: "unknown stage-runs parameter", path: "/api/v1/stage-runs?bogus=1", names: "bogus"},
 		{name: "unrecognised stats parameter", path: periodPath("cost-per-change") + "&bogus=1", names: "bogus"},
 		{name: "unrecognised view", path: "/api/v1/stats/nonsense?from=" + fromParam + "&to=" + toParam, names: "nonsense"},
 		{name: "stats period missing", path: "/api/v1/stats/cost-per-change"},
 		{name: "to before from", path: "/api/v1/stats/cost-per-change?from=2026-09-01T00:00:00Z&to=2026-08-01T00:00:00Z", names: "before"},
-		{name: "model on the state board", path: periodPath("state-board") + "&model=claude-opus-5", names: "state-board"},
-		{name: "models period missing", path: "/api/v1/models"},
-		{name: "models unrecognised parameter", path: "/api/v1/models?from=" + fromParam + "&to=" + toParam + "&bogus=1", names: "bogus"},
+		{name: "model parameter is gone", path: periodPath("cost-per-change") + "&model=claude-opus-5", names: "model"},
 		{name: "negative stage-runs limit", path: "/api/v1/stage-runs?limit=-1"},
-		{name: "negative changes limit", path: "/api/v1/changes?limit=-1"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sts := &statsFake{}
-			if c.fakeErr != "" {
-				sts.queryStageRunsErr = fmt.Errorf("%w: filter %q not recognised", store.ErrUnknownField, c.fakeErr)
-			}
-			ts := newStatsTestServer(t, sts)
+			ts := newStatsTestServer(t, sts, api.ServerConfig{})
 			status, body := doGetRaw(t, ts, c.path)
 			if status != http.StatusBadRequest {
 				t.Fatalf("status %d, want 400; body %s", status, body)
@@ -1586,15 +1296,12 @@ func TestBadRequestsAre400(t *testing.T) {
 			if c.names != "" && !strings.Contains(body, c.names) {
 				t.Errorf("body %q does not name %q", body, c.names)
 			}
-			if c.name == "model on the state board" && (sts.lastProject != nil || sts.lastModel != nil) {
-				t.Error("the store was called before the refusal")
-			}
 		})
 	}
 }
 
 // TestListStageRunsDTOFields pins the optional stage-run fields: the change
-// name and project (an unattached plan session carries no change), the
+// name and project (a run of no change carries none), the
 // session token and the interactive request each ride only when set.
 func TestListStageRunsDTOFields(t *testing.T) {
 	t.Parallel()
@@ -1602,8 +1309,8 @@ func TestListStageRunsDTOFields(t *testing.T) {
 	token, three := "mf-t1", 3
 	ts := newStatsTestServer(t, &statsFake{stageRuns: []statsRun{
 		{run: store.StageRun{ID: 1, Command: "/flow", Stage: "a", StartedAt: base, SessionToken: &token, RequestN: &three}, projectKey: "p", changeName: "kan-1"},
-		{run: store.StageRun{ID: 2, Command: "/flow", Stage: "plan.session", StartedAt: base}, projectKey: "p"},
-	}})
+		{run: store.StageRun{ID: 2, Command: "/flow", Stage: "flow.plan", StartedAt: base}, projectKey: "p"},
+	}}, api.ServerConfig{})
 	status, body := doGetRaw(t, ts, "/api/v1/stage-runs?sort=-started_at")
 	if status != http.StatusOK {
 		t.Fatalf("status %d, body %s", status, body)

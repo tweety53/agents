@@ -108,7 +108,7 @@ func TestSetFindingStatusDistinguishesAnUnknownRefFromAnUnreachableStore(t *test
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	if err := client.New(ok.URL, ok.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed", ""); err != nil {
+	if err := client.New(ok.URL, ok.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed"); err != nil {
 		t.Fatalf("SetFindingStatus against a 204: %v", err)
 	}
 
@@ -116,7 +116,7 @@ func TestSetFindingStatusDistinguishesAnUnknownRefFromAnUnreachableStore(t *test
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"store: finding not found: F9 in proj/kan-1"}`))
 	}))
-	err := client.New(missing.URL, missing.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F9", "fixed", "")
+	err := client.New(missing.URL, missing.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F9", "fixed")
 	if !errors.Is(err, client.ErrNotFound) {
 		t.Errorf("SetFindingStatus for an unknown ref = %v, want ErrNotFound", err)
 	}
@@ -125,7 +125,7 @@ func TestSetFindingStatusDistinguishesAnUnknownRefFromAnUnreachableStore(t *test
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"status is required"}`))
 	}))
-	err = client.New(rejected.URL, rejected.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "", "")
+	err = client.New(rejected.URL, rejected.Client()).SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "")
 	if !errors.Is(err, client.ErrRecordRejected) {
 		t.Errorf("SetFindingStatus refused by the daemon = %v, want ErrRecordRejected -- a caller mistake, never a journalled write", err)
 	}
@@ -183,7 +183,7 @@ func TestRecordCallsFallBackWhenNothingTrustworthyAnswers(t *testing.T) {
 			return err
 		},
 		"SetFindingStatus": func(c *client.Client) error {
-			return c.SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed", "")
+			return c.SetFindingStatus(context.Background(), "proj", "kan-1", "F1", "fixed")
 		},
 		"GetRunRecord": func(c *client.Client) error {
 			_, err := c.GetRunRecord(context.Background(), "proj", "kan-1")

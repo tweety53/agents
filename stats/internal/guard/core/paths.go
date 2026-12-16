@@ -69,14 +69,3 @@ func hasDotDotSegment(p string) bool {
 func SiblingRoot(main string) string {
 	return filepath.Join(filepath.Dir(main), filepath.Base(main)+"-worktrees")
 }
-
-// AwkLower is awk's tolower in the byte-oriented awk the bash ran.
-func AwkLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
-}

@@ -28,7 +28,7 @@ import (
 //
 // Then, in order:
 //   - every process whose working directory lies inside the worktree is
-//     stopped (`STOPPED:` lines, flow-guard stop-worktree-processes);
+//     stopped (`STOPPED:` lines);
 //   - `git worktree remove` WITHOUT --force, then `worktree prune`;
 //   - `git branch -D <change>` when the branch exists;
 //   - `git push origin --delete <change>` only when origin carries it.

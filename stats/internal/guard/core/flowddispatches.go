@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -16,7 +16,7 @@ import (
 // key from dir, the CLI's 2s timeout, a change flowd never heard of as no rows, and an
 // unreachable flowd an error.
 func FlowdDispatches(env Env, dir, change string) ([]records.Dispatch, error) {
-	project, _, err := fallback.ProjectKey(Abs(env, dir))
+	project, _, err := config.ProjectKey(Abs(env, dir))
 	if err != nil {
 		return nil, err
 	}

@@ -75,7 +75,7 @@ func TestBundleListsDispatchTranscriptsWorthOpening(t *testing.T) {
 		{Seq: 9, Key: "review-security-1", Role: "reviewer", AgentID: "a-quiet", SessionID: "s1", Outcome: "completed", Metrics: costed(1)},
 	}, Findings: []records.Finding{{Ref: "F1", DispatchSeq: intp(8), Severity: "important", Note: "n"}}}
 
-	bundle, err := Bundle("demo", run, "", false, false, "", root, nil, nil, &fakeGit{})
+	bundle, err := Bundle("demo", run, false, "", root, nil, nil, &fakeGit{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestBundleCapsDispatchTranscripts(t *testing.T) {
 			Seq: i + 1, Key: fmt.Sprintf("impl-%d", i+1), Role: "implementer", AgentID: fmt.Sprintf("a%d", i), Outcome: "aborted", Metrics: costed(1),
 		})
 	}
-	bundle, err := Bundle("demo", run, "", false, false, "", t.TempDir(), nil, nil, &fakeGit{})
+	bundle, err := Bundle("demo", run, false, "", t.TempDir(), nil, nil, &fakeGit{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestBundleSkipsDispatchTranscriptsWhenNoneWorthOpening(t *testing.T) {
 	run := records.Run{Change: "demo", Dispatches: []records.Dispatch{
 		{Seq: 1, Key: "impl-1", Role: "implementer", AgentID: "a", Outcome: "completed", Metrics: costed(1)},
 	}}
-	bundle, err := Bundle("demo", run, "", false, false, "", t.TempDir(), nil, nil, &fakeGit{})
+	bundle, err := Bundle("demo", run, false, "", t.TempDir(), nil, nil, &fakeGit{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestBundleDoesNotCallOrdinaryRequestRowsRetries(t *testing.T) {
 			Seq: i + 1, Key: fmt.Sprintf("%s-%d", role, i), Role: role, Request: intp(4), AgentID: "a", Outcome: "completed", Metrics: costed(1),
 		})
 	}
-	bundle, err := Bundle("demo", run, "", false, false, "", t.TempDir(), nil, nil, &fakeGit{})
+	bundle, err := Bundle("demo", run, false, "", t.TempDir(), nil, nil, &fakeGit{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestBundleRetryIsPerRequest(t *testing.T) {
 		{Seq: 3, Key: "operator-5-stopped-3", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
 		{Seq: 4, Key: "operator-5", Role: "operator-asked", Request: intp(5), AgentID: "a", Outcome: "completed", Metrics: costed(1)},
 	}}
-	bundle, err := Bundle("demo", run, "", false, false, "", t.TempDir(), nil, nil, &fakeGit{})
+	bundle, err := Bundle("demo", run, false, "", t.TempDir(), nil, nil, &fakeGit{})
 	if err != nil {
 		t.Fatalf("Bundle: %v", err)
 	}

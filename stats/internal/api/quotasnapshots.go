@@ -11,7 +11,7 @@ import (
 )
 
 // QuotaSnapshotStore is the store dependency the quota-snapshot endpoints
-// need, defined at the consumer and wired through WithQuotaSnapshots.
+// need, defined at the consumer and wired through ServerConfig.QuotaSnapshots.
 type QuotaSnapshotStore interface {
 	QuotaSnapshots(ctx context.Context, from, to time.Time) ([]store.QuotaSnapshot, error)
 	LatestQuotaSnapshot(ctx context.Context) (store.QuotaSnapshot, bool, error)
@@ -22,11 +22,6 @@ var _ QuotaSnapshotStore = (*store.Store)(nil)
 
 // maxQuotaWindow bounds one GET's window.
 const maxQuotaWindow = 366 * 24 * time.Hour
-
-// WithQuotaSnapshots registers the /api/v1/quota-snapshots routes against s.
-func WithQuotaSnapshots(s QuotaSnapshotStore) Option {
-	return func(o *serverOptions) { o.quotaSnapshots = s }
-}
 
 type quotaSnapshotHandler struct {
 	store  QuotaSnapshotStore

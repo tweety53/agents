@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// DispatchAgentStamper fills an empty agent_id on one dispatch row,
-// named by the (sessionToken, key) pair its own begin command carried --
-// KAN-322's automatic capture of the id the harness reports at launch.
+// DispatchAgentStamper fills an empty agent_id on the dispatch row a launch
+// names -- the automatic capture of the id the harness reports at launch.
 // The store implementation fills only a row whose agent_id is empty and
 // reports whether it stamped, so a hand-typed id always wins and a
 // launch whose row is absent or already named changes nothing.
@@ -16,9 +15,8 @@ import (
 // Defined here, at the consumer, per go-interface-design, like every
 // other interface in this file: internal/harvest never imports
 // internal/store, and *store.Store satisfies this with no adapter once
-// store.Store.StampDispatchAgent exists.
+// the store's stamp methods exist.
 type DispatchAgentStamper interface {
-	StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (stamped bool, err error)
 	// StampLoopDispatchAgent fills an empty agent_id on the latest row
 	// recorded under a fix-loop key alone (AgentLaunch.LoopKey): a loop
 	// row's begin is never a transcript command, so no session token
@@ -28,11 +26,6 @@ type DispatchAgentStamper interface {
 	// recorded under key in session sessionID -- the row a launch's
 	// description names (AgentLaunch.Key).
 	StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (stamped bool, err error)
-	// DispatchStartedAt reads the started_at of the latest row recorded
-	// under (sessionToken, key) -- the instant its begin actually ran,
-	// which Watcher.anchorBegins pairs a lone begin by; found is false
-	// while no such row exists yet.
-	DispatchStartedAt(ctx context.Context, sessionToken, key string) (startedAt time.Time, found bool, err error)
 	// DispatchEndedAt reads the id, ended_at (zero while open) and agent
 	// id of the latest row recorded under (sessionToken, key) -- the
 	// settle pass's answer to whether a begun row has closed and how
@@ -46,26 +39,24 @@ type DispatchAgentStamper interface {
 
 // Deps is everything a Watcher needs beyond its root, its sink and its
 // Attributor. It is one required parameter rather than a set of
-// functional options (KAN-173): each of the interfaces it composes
+// functional options: each of the interfaces it composes
 // is optional in a type signature but mandatory in practice --
 // production supplies exactly one real implementation of each, and all
 // of them come from the same *store.Store -- so an omitted option
-// compiled, tested green, and ran inert. Twice (KAN-16, KAN-172).
+// compiled, tested green, and ran inert. Twice.
 //
 // Composing the interfaces rather than restating their methods is what makes
 // a missing dependency a compile error too: adding a method to any
 // constituent breaks every implementation that has not grown it.
 type Deps interface {
 	Pricer
-	SessionTokenBinder
 	DispatchMetricsSink
 	DispatchWindowSource
 	AgentWindowSource
 	DispatchAgentStamper
 	InlineDispatchRestamper
 	// MarkDispatchUnattributed stamps the one row id with reason, never a
-	// row carrying tokens -- the give-up sites that hold a row, not a
-	// session token (settleClosedRows' trim, the stamp-pairing trim, the
+	// row carrying tokens -- the give-up sites (settleClosedRows' trim, the
 	// dispatch-meta give-up).
 	MarkDispatchUnattributed(ctx context.Context, id int64, reason string) error
 }
@@ -120,31 +111,6 @@ func (NoDeps) Price(ctx context.Context, stageRunID int64) error {
 	return nil
 }
 
-// UnresolvedSessionTokens always reports no unresolved tokens.
-func (NoDeps) UnresolvedSessionTokens(ctx context.Context) (map[int64]string, error) {
-	return nil, nil
-}
-
-// BindSession never binds anything.
-func (NoDeps) BindSession(ctx context.Context, sessionToken string, sessionID string) (bound int64, err error) {
-	return 0, nil
-}
-
-// RecordSessionTokenGiveUp records nothing and never fails.
-func (NoDeps) RecordSessionTokenGiveUp(ctx context.Context, token, reason string, at time.Time) error {
-	return nil
-}
-
-// PersistedGiveUps always reports no persisted give-ups.
-func (NoDeps) PersistedGiveUps(ctx context.Context) ([]GiveUp, error) {
-	return nil, nil
-}
-
-// MarkDispatchesUnattributed stamps nothing and never fails.
-func (NoDeps) MarkDispatchesUnattributed(ctx context.Context, token, reason string, candidates int) error {
-	return nil
-}
-
 // MergeDispatchMetrics merges nothing and never fails.
 func (NoDeps) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
 	return nil
@@ -170,11 +136,6 @@ func (NoDeps) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]Di
 	return nil, nil
 }
 
-// StampDispatchAgent stamps nothing and reports false.
-func (NoDeps) StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (stamped bool, err error) {
-	return false, nil
-}
-
 // StampLoopDispatchAgent stamps nothing and reports false.
 func (NoDeps) StampLoopDispatchAgent(ctx context.Context, key, agentID string) (stamped bool, err error) {
 	return false, nil
@@ -183,11 +144,6 @@ func (NoDeps) StampLoopDispatchAgent(ctx context.Context, key, agentID string) (
 // StampSessionDispatchAgent stamps nothing and reports false.
 func (NoDeps) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (stamped bool, err error) {
 	return false, nil
-}
-
-// DispatchStartedAt never finds a row.
-func (NoDeps) DispatchStartedAt(ctx context.Context, sessionToken, key string) (startedAt time.Time, found bool, err error) {
-	return time.Time{}, false, nil
 }
 
 // DispatchEndedAt never finds a row.

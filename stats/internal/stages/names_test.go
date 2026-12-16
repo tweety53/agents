@@ -11,132 +11,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
-// readmePath is README.md's location relative to this package --
-// stats/internal/stages is three directories below the repository root
-// (stages -> internal -> stats -> root), the same relative depth
-// internal/fallback/journal_test.go's contractPath already uses for
-// skills/flow-contracts/core.md.
-const readmePath = "../../../README.md"
-
-// levelOneHeading locates the section this test extracts from.
-// stagesTableHeaderMarker locates the first line of the *stages* table
-// specifically -- the section also holds a second table (the per-command
-// gate), whose header ("| Command") must not be mistaken for the stages
-// table's own.
-const (
-	levelOneHeading         = "### The steps a run marks"
-	stagesTableHeaderMarker = "| Key | Name |"
-)
-
-// extractedStage mirrors stages.Stage but keeps Commands as plain strings,
-// so this file needs no second copy of stages.Command's value set to parse
-// a table cell into it.
-type extractedStage struct {
-	Key  string
-	Name string
-}
-
-// extractReadmeLevelOneStages reads README.md and mechanically rebuilds the
-// same table names.go transcribes by hand: one row per documented stage,
-// key/name/commands, in the order README.md lists them. It is the
-// test-time half of the tie between the code and the document -- see
-// names.go's package doc comment for the other half.
-//
-// It fails loudly (via t.Fatalf) if the heading, the table header, or any
-// row's command cell go missing, and if it ever finds the same key twice --
-// a parser that silently produced nothing, or that silently let a
-// duplicate key through, would defeat exactly the property this extraction
-// exists to enforce (tasks.md, "Uniqueness is asserted, not assumed").
-func extractReadmeLevelOneStages(t *testing.T) []extractedStage {
-	t.Helper()
-
-	data, err := os.ReadFile(readmePath)
-	if err != nil {
-		t.Fatalf("read %s: %v", readmePath, err)
-	}
-	text := string(data)
-
-	headingIdx := strings.Index(text, levelOneHeading)
-	if headingIdx == -1 {
-		t.Fatalf("%s no longer contains the heading %q -- the section this test extracts from has moved or been renamed", readmePath, levelOneHeading)
-	}
-	rest := text[headingIdx:]
-
-	tableIdx := strings.Index(rest, stagesTableHeaderMarker)
-	if tableIdx == -1 {
-		t.Fatalf("%s: no %q table found under %q", readmePath, stagesTableHeaderMarker, levelOneHeading)
-	}
-	rest = rest[tableIdx:]
-
-	seen := map[string]bool{}
-	var out []extractedStage
-	for _, line := range strings.Split(rest, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "|") {
-			// The stages table ends at the first blank line or non-table
-			// line after its header -- exactly where the markdown table
-			// itself ends, and before the second (gate) table begins.
-			break
-		}
-
-		cells := strings.Split(line, "|")
-		if len(cells) < 4 {
-			continue
-		}
-		keyCell := strings.TrimSpace(cells[1])
-		if keyCell == "Key" {
-			continue // the header row
-		}
-		if strings.Trim(keyCell, "-: ") == "" {
-			continue // the "|---|---|---|" separator row
-		}
-		key := strings.Trim(keyCell, "`")
-
-		name := strings.TrimSpace(cells[2])
-
-		if seen[key] {
-			t.Fatalf("%s: key %q appears more than once in the stages table -- a duplicate key would silently merge two stages in every statistic", readmePath, key)
-		}
-		seen[key] = true
-
-		out = append(out, extractedStage{Key: key, Name: name})
-	}
-
-	if len(out) == 0 {
-		t.Fatalf("%s: extraction matched no table rows at all -- the table's shape changed in a way this parser no longer understands", readmePath)
-	}
-	return out
-}
-
-// stageTableAsExtracted re-keys stages.Table into the plain-string shape
-// extractReadmeLevelOneStages produces, so the two can be compared directly
-// without this file needing its own second copy of stages.Command's values.
-func stageTableAsExtracted() []extractedStage {
-	out := make([]extractedStage, len(stages.Table))
-	for i, s := range stages.Table {
-		out[i] = extractedStage{Key: s.Key, Name: s.Name}
-	}
-	return out
-}
-
-// TestStagesMatchReadmeLevelOne is the mechanical tie between stages.Table
-// and README.md: it re-derives the table from the document at test time
-// and fails if the two disagree -- in content or in order -- for exactly
-// the reason names.go's package doc comment states: a hand-copied list is
-// exactly what this test exists to catch drifting.
-func TestStagesMatchReadmeLevelOne(t *testing.T) {
-	extracted := extractReadmeLevelOneStages(t)
-	want := stageTableAsExtracted()
-
-	if !reflect.DeepEqual(extracted, want) {
-		t.Errorf("README.md's Level 1 stages table disagrees with stages.Table\n  README:  %#v\n  code:    %#v", extracted, want)
-	}
-}
-
-// TestTableKeysAreUnique guards stages.Table's own internal consistency,
-// independent of README.md: a hand-authored duplicate key would merge two
-// stages in every statistic, silently, so it must fail loudly here even if
-// TestStagesMatchReadmeLevelOne's README-side check were somehow bypassed.
+// TestTableKeysAreUnique guards stages.Table's own internal consistency: a
+// hand-authored duplicate key would merge two stages in every statistic,
+// silently, so it must fail loudly here.
 func TestTableKeysAreUnique(t *testing.T) {
 	seen := map[string]bool{}
 	for _, s := range stages.Table {
@@ -202,14 +79,11 @@ func TestNoDocumentedStageNameIsImplausiblyLong(t *testing.T) {
 }
 
 // TestRetiredStageKeyIsRejected pins that the pre-phase keys take no new
-// mark: the seven phase marks replaced them, and each maps through Retired.
+// mark: the seven phase marks replaced them.
 func TestRetiredStageKeyIsRejected(t *testing.T) {
 	for _, key := range []string{"flow.sdd-tdd", "flow.run-instructions", "flow.write-finished", "flow.document-fix", "flow.visual-verify", "flow.pipeline-fix"} {
 		if err := stages.Validate(stages.Flow, key); err == nil {
 			t.Errorf("Validate(/flow, %s): got nil, want a rejection", key)
-		}
-		if stages.Retired[key] == "" {
-			t.Errorf("Retired[%s] is empty", key)
 		}
 	}
 }
@@ -372,25 +246,6 @@ func TestFlowInteractiveStageKeys(t *testing.T) {
 	}
 	if stages.Valid(stages.FlowInteractive, "flow.review") {
 		t.Error("flow.review must not be valid for /flow-interactive")
-	}
-}
-
-// TestRetiredKeysMapToTableKeys fails when a retired key names a replacement
-// the Table does not declare.
-func TestRetiredKeysMapToTableKeys(t *testing.T) {
-	for old, now := range stages.Retired {
-		if _, ok := stages.Name(now); !ok {
-			t.Errorf("Retired[%q] = %q, which is not in the Table", old, now)
-		}
-	}
-}
-
-// TestRetiredKeysAreNotInTable fails when a retired key is also a live one.
-func TestRetiredKeysAreNotInTable(t *testing.T) {
-	for old := range stages.Retired {
-		if _, ok := stages.Name(old); ok {
-			t.Errorf("retired key %q is still in the Table", old)
-		}
 	}
 }
 

@@ -18,10 +18,12 @@ import (
 // RecordWriter is the write half of the run-record store dependency: the
 // methods the ApplyRecord* functions below take.
 type RecordWriter interface {
+	// RolePairs is the roles table a dispatch's role must name.
+	RolePairs(ctx context.Context) (map[string]store.RolePolicy, error)
 	RecordDispatch(ctx context.Context, projectKey, change string, in records.Dispatch) (records.Dispatch, error)
 	EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error)
 	UpsertFinding(ctx context.Context, projectKey, change string, in records.Finding) (records.Finding, bool, error)
-	SetFindingStatus(ctx context.Context, projectKey, change, ref, status, category string) error
+	SetFindingStatus(ctx context.Context, projectKey, change, ref, status string) error
 
 	// RecordDecision and ListDecisions carry one run's dynamic decision --
 	// the whole `## Decision` block a plan return appends -- the same way
@@ -55,26 +57,12 @@ type RecordStore interface {
 	RecordWriter
 	RunRecord(ctx context.Context, projectKey, change string) (records.Run, error)
 
-	// ChangeSummary is the recorded-summary read the self-review bundle
-	// handler calls -- on RecordStore because the handler is wired with
-	// the same store value as the record routes, and splitting the read
-	// off would ask New to carry a second interface for one method.
-	ChangeSummary(ctx context.Context, projectKey, change string) (records.ChangeSummary, error)
-
 	// StageCompleted is the stage-completed read the self-review bundle
-	// handler calls, on RecordStore for the reason ChangeSummary states:
-	// it tells the assembler whether a flow.review stage run
+	// handler calls, on RecordStore because the handler is wired with the same store value
+	// as the record routes: it tells the assembler whether a flow.review stage run
 	// completed for the change, the fact behind the bundle's
 	// records-loss note (KAN-621).
 	StageCompleted(ctx context.Context, projectKey, change, stage string) (bool, error)
-
-	// RecordVerifyRun and ListVerifyRuns are a change's verify-run cost log.
-	RecordVerifyRun(ctx context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error)
-	// RetimeDispatch is flowd's dispatches/retime endpoint's write: a row's
-	// instants corrected with a required reason, the originals kept in its
-	// retimed audit (decision retime-jsonb-drop-old).
-	RetimeDispatch(ctx context.Context, projectKey, change string, in records.DispatchRetime) (records.Dispatch, error)
-	ListVerifyRuns(ctx context.Context, projectKey, change string) ([]records.VerifyRun, error)
 
 	// RecordSelfReviewFinding and ListSelfReviewFindings are KAN-875's
 	// self-review outcome rows, on RecordStore for the reason the hazard
@@ -93,7 +81,8 @@ type RecordStore interface {
 	ListRequests(ctx context.Context, projectKey, change string) ([]records.Request, error)
 
 	// ProjectRoots is the registered-checkouts read the projects
-	// handler calls -- on RecordStore for the reason ChangeSummary states:
+	// handler calls -- on RecordStore because it is wired with the same store value as the
+	// record routes:
 	// the handler is wired with the same store value as the record routes,
 	// and the projects table is the store's one answer to where this
 	// machine's repositories live.
@@ -111,16 +100,16 @@ var _ RecordStore = (*store.Store)(nil)
 // on these grounds is refused identically forever.
 //
 // It deliberately does not cover the checks cmd/flow makes for itself --
-// an unrecognised -role, a session token carrying a shell substitution.
-// Those are the spec's *first* kind of caller mistake, judged before any
-// network call, and a role this build of flowd has never heard of is not
-// a reason for the daemon to reject a row it can store perfectly well.
+// a session token carrying a shell substitution. Those are the spec's
+// *first* kind of caller mistake, judged before any network call. It does
+// cover a dispatch role absent from the roles table (role_pairs), which
+// ApplyDispatchRecord refuses.
 var ErrInvalidRecord = errors.New("api: invalid record")
 
 // ApplyDispatchRecord records one dispatch against rw, refusing a record
 // whose required fields are empty before the store is touched at all.
 //
-// The checks are not a stylistic preference: migration 0010 makes these
+// The checks are not a stylistic preference: 0001_schema.sql makes these
 // columns NOT NULL, and an empty string satisfies NOT NULL, so a write that
 // skipped them would insert a row with an empty role and report success.
 // panelSlots is every slot a reviewer dispatch row may name, besides an
@@ -138,8 +127,8 @@ var panelKey = regexp.MustCompile(`^panel-[0-9]+-(.+)$`)
 
 // panelSlotFromKey is the slot a panel-<round>-<slot>[+<slot>...] key names,
 // each part's trailing -<suffix> (a part, repository or unread marker)
-// dropped, or "" when any part names no panel slot. Migration 0106 applies
-// the same reading to rows begun before it.
+// dropped, or "" when any part names no panel slot. Rows begun before it were
+// rewritten to the same reading.
 func panelSlotFromKey(key string) string {
 	m := panelKey.FindStringSubmatch(key)
 	if m == nil {
@@ -165,8 +154,12 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if in.Role == "" || in.Model == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: role and model are both required: a dispatch row records what ran and on what", ErrInvalidRecord)
 	}
-	if in.Role == "verifier" {
-		return records.Dispatch{}, fmt.Errorf("%w: verifier is no role: a lint or test run is a guard run (flow-guard run-verify-list <wt> <list> <change>), a visual verify records visual-verifier", ErrInvalidRecord)
+	roles, err := rw.RolePairs(ctx)
+	if err != nil {
+		return records.Dispatch{}, fmt.Errorf("api: list roles: %w", err)
+	}
+	if _, ok := roles[in.Role]; !ok {
+		return records.Dispatch{}, fmt.Errorf("%w: role %q is not a role of the roles table (flow policy get); a lint or test run is a guard run (flow-guard run-verify-list <wt> <list> <change>), a visual verify records visual-verifier", ErrInvalidRecord, in.Role)
 	}
 	if records.Class(in.Role) == "reviewer" && in.Slot != "" {
 		for _, slot := range strings.Split(strings.ToLower(strings.TrimSpace(in.Slot)), "+") {
@@ -179,8 +172,6 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if records.Class(in.Role) == "reviewer" && in.Slot == "" {
 		in.Slot = panelSlotFromKey(in.Key)
 	}
-	// The row is stored under its roles-table role, whichever name the caller typed.
-	in.Role = records.StoredRole(in.Role, in.Key, in.PolicyRole)
 	if in.StartedAt.IsZero() {
 		// The caller-typed instant was an agent's approximation of the
 		// clock (KAN-324), so a zero startedAt is stamped here, at the
@@ -236,6 +227,10 @@ func ApplyFindingRecord(ctx context.Context, rw RecordWriter, projectKey, change
 	if in.Ref == "" || in.Slot == "" || in.Severity == "" || in.Note == "" || in.Status == "" {
 		return records.Finding{}, false, fmt.Errorf("%w: ref, slot, severity, note and status are all required", ErrInvalidRecord)
 	}
+	in.Severity = strings.ToLower(strings.TrimSpace(in.Severity))
+	if !slices.Contains([]string{"critical", "important", "minor"}, in.Severity) {
+		return records.Finding{}, false, fmt.Errorf("%w: severity %q is not critical, important or minor", ErrInvalidRecord, in.Severity)
+	}
 	return rw.UpsertFinding(ctx, projectKey, change, in)
 }
 
@@ -264,8 +259,7 @@ func ApplyPassRecord(ctx context.Context, rw RecordWriter, projectKey, change st
 	return rw.RecordPass(ctx, projectKey, change, in)
 }
 
-// ApplyFindingStatus rewrites one finding's status, and its deferral
-// category, against rw.
+// ApplyFindingStatus rewrites one finding's status against rw.
 //
 // ref is deliberately not checked for emptiness, where status is: an empty
 // ref is already answered correctly one layer down, by an UPDATE that
@@ -273,48 +267,12 @@ func ApplyPassRecord(ctx context.Context, rw RecordWriter, projectKey, change st
 // route. A check here would move that
 // answer without improving it. An empty *status* has no such backstop: the
 // column is NOT NULL, which an empty string satisfies, so it would be
-// written. The category is not checked here at all: an empty category is
-// the ordinary category-less write, and which non-empty words are legal is
-// the CLI validator's judgment, the same split -status's own shape takes.
-func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change, ref, status, category string) error {
+// written.
+func ApplyFindingStatus(ctx context.Context, rw RecordWriter, projectKey, change, ref, status string) error {
 	if status == "" {
 		return fmt.Errorf("%w: status is required", ErrInvalidRecord)
 	}
-	return rw.SetFindingStatus(ctx, projectKey, change, ref, status, category)
-}
-
-// substitutionShapes is the closed set a substitution's Shape accepts: the
-// pipeline's own topology vocabulary for a change -- the same words
-// flow-guard gather-dispatch-context's eighth argument validates and Hazard.Applies
-// composes with. `all` is deliberately absent: it is a bundle-composition
-// wildcard, never a shape a change has.
-var substitutionShapes = []string{"single-repo", "cross-repo"}
-
-// VerifyRunKinds is the closed set a verify run's Kind accepts.
-var VerifyRunKinds = []string{"run-verify-list", "recapture"}
-
-// ValidateVerifyRun refuses a kind outside VerifyRunKinds, an empty label
-// or a negative count as ErrInvalidRecord.
-func ValidateVerifyRun(in records.VerifyRun) error {
-	if !slices.Contains(VerifyRunKinds, in.Kind) {
-		return fmt.Errorf("%w: kind %q is not one of: %s", ErrInvalidRecord, in.Kind, strings.Join(VerifyRunKinds, ", "))
-	}
-	if in.Label == "" {
-		return fmt.Errorf("%w: label is required", ErrInvalidRecord)
-	}
-	if in.Seconds < 0 || in.Tests < 0 || in.Failed < 0 || (in.Flaky != nil && *in.Flaky < 0) {
-		return fmt.Errorf("%w: seconds, tests, failed and flaky must be >= 0", ErrInvalidRecord)
-	}
-	return nil
-}
-
-// ApplyVerifyRunRecord records one verify run against rw after
-// ValidateVerifyRun, before the store is touched.
-func ApplyVerifyRunRecord(ctx context.Context, rw RecordStore, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error) {
-	if err := ValidateVerifyRun(in); err != nil {
-		return records.VerifyRun{}, err
-	}
-	return rw.RecordVerifyRun(ctx, projectKey, change, in)
+	return rw.SetFindingStatus(ctx, projectKey, change, ref, status)
 }
 
 // recordHandler serves the four run-record endpoints. Each is thin: decode
@@ -333,18 +291,14 @@ type recordHandler struct {
 	store  RecordStore
 	logger *slog.Logger
 	// agentEnd answers the instant an agent's own transcript last wrote
-	// (WithAgentEnds); nil leaves every end at the daemon's clock.
+	// (ServerConfig.AgentEnd); nil leaves every end at the daemon's clock.
 	agentEnd func(agentID string) (time.Time, bool)
 }
 
 // findingStatusRequest is the wire shape
-// PATCH .../findings/{ref} accepts: the status a fix round rewrites, plus
-// the deferral category that rides beside a `deferred <reason>` status --
-// omitted, or empty, for every other status and for a deferral that names
-// no category, which is what clears a category an earlier deferral set.
+// PATCH .../findings/{ref} accepts: the status a fix round rewrites.
 type findingStatusRequest struct {
-	Status   string `json:"status"`
-	Category string `json:"category,omitempty"`
+	Status string `json:"status"`
 }
 
 // recordDispatch serves POST /api/v1/records/{project}/{change}/dispatches:
@@ -424,25 +378,6 @@ func (h *recordHandler) endDispatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// retimeDispatchRow is POST /api/v1/records/{project}/{change}/dispatches/retime:
-// flowd's dispatches/retime endpoint's correction of a row's instants. A missing
-// reason or inverted instants are 400, an id this change does not hold 404.
-func (h *recordHandler) retimeDispatchRow(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	var in records.DispatchRetime
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	out, err := h.store.RetimeDispatch(r.Context(), project, change, in)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("retime dispatch %d for %s/%s", in.ID, project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // agentEndOf answers the end instant a just-closed row takes from its own
 // agent's transcript: the instant that transcript last wrote, when the end
 // carried no -ended-at, the row carries a launched agent's id, and that
@@ -511,7 +446,7 @@ func (h *recordHandler) setFindingStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := ApplyFindingStatus(r.Context(), h.store, project, change, ref, req.Status, req.Category); err != nil {
+	if err := ApplyFindingStatus(r.Context(), h.store, project, change, ref, req.Status); err != nil {
 		if errors.Is(err, ErrInvalidRecord) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -628,62 +563,6 @@ func (h *recordHandler) runRecord(w http.ResponseWriter, r *http.Request) {
 		if rows != nil {
 			out.Headless = rows
 		}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// costStatus serves GET /api/v1/records/{project}/{change}/cost-status: how
-// many of a change's dispatches carry no cost figure, and why. It is
-// derived from the same run record runRecord serves -- records.CostStatusOf
-// applies tokenLine's own precedence to every dispatch -- so this route can
-// never disagree with what the rendered ledger would say about the same
-// rows, and no second store query is needed to answer it.
-func (h *recordHandler) costStatus(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-
-	rec, err := h.store.RunRecord(r.Context(), project, change)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("read cost status for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, records.CostStatusOf(rec))
-}
-
-// recordVerifyRun serves POST /api/v1/records/{project}/{change}/runs:
-// one verify run on one change, always a new row (201).
-func (h *recordHandler) recordVerifyRun(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	var in records.VerifyRun
-	if err := decodeJSONBody(w, r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	out, err := ApplyVerifyRunRecord(r.Context(), h.store, project, change, in)
-	if err != nil {
-		if errors.Is(err, ErrInvalidRecord) {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("record verify run for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusCreated, out)
-}
-
-// listVerifyRuns serves GET /api/v1/records/{project}/{change}/runs: the
-// change's verify runs, oldest first.
-func (h *recordHandler) listVerifyRuns(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	out, err := h.store.ListVerifyRuns(r.Context(), project, change)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, fmt.Sprintf("list verify runs for %s/%s", project, change), err)
-		writeError(w, status, msg)
-		return
-	}
-	if out == nil {
-		out = []records.VerifyRun{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

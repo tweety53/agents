@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -56,10 +57,20 @@ commands:
 var handledSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 func main() {
+	if invokedAsGuard(os.Args[0]) {
+		guardMain()
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), handledSignals...)
 	defer stop()
 
 	os.Exit(run(ctx, cmdDeps{}, caller.Export(os.Args[1:]), os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// invokedAsGuard reports whether argv0 names the `flow-guard` symlink to this binary, which runs a
+// guard (guard.go) instead of the flow CLI.
+func invokedAsGuard(argv0 string) bool {
+	return filepath.Base(argv0) == "flow-guard"
 }
 
 // run is the whole of main's logic, factored out so tests can drive it

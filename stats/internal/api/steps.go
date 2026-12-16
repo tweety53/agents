@@ -71,14 +71,7 @@ func (h *stepsHandler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stageRuns, _, err := h.stats.QueryStageRuns(ctx, store.Query{
-		Filters: []store.Filter{
-			{Field: "project_key", Op: store.OpEq, Value: project},
-			{Field: "name", Op: store.OpEq, Value: name},
-		},
-		Sort:  []store.SortKey{{Field: "started_at", Desc: false}},
-		Limit: store.NoLimit,
-	})
+	stageRuns, _, err := h.stats.QueryStageRuns(ctx, store.StageRunFilter{ProjectKey: project, ChangeName: name})
 	if err != nil {
 		h.logger.Error("query stage runs for steps failed", "project", project, "change", name, "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to load stage runs")
@@ -175,9 +168,6 @@ func worktreeRoots(ch store.Change) []string {
 			}
 		}
 	}
-	for _, r := range ch.Repos {
-		add(r.RepoRoot)
-	}
 	return roots
 }
 
@@ -272,7 +262,7 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 	finished := in.Change.State == store.StateFinished && !in.Change.Withdrawn
 	hasStage := func(s string) bool {
 		return slices.ContainsFunc(in.StageRuns, func(r store.StageRun) bool {
-			return canonicalStepStage(r.Stage) == s
+			return r.Stage == s
 		})
 	}
 	stageStartedAfter := func(target string) bool {
@@ -471,7 +461,7 @@ func deriveTestFixStep(dispatches []records.Dispatch) (StepDTO, bool) {
 func deriveVisualCheckStep(dispatches []records.Dispatch, stageRuns []store.StageRun) (StepDTO, bool) {
 	var cutoff *time.Time
 	for _, r := range stageRuns {
-		if c := canonicalStepStage(r.Stage); c == "flow.review" || c == "flow.verify" {
+		if r.Stage == "flow.review" || r.Stage == "flow.verify" {
 			if cutoff == nil || r.StartedAt.Before(*cutoff) {
 				t := r.StartedAt
 				cutoff = &t
@@ -673,7 +663,7 @@ func dispatchesStatus(ds []records.Dispatch) string {
 func stageStatus(runs []store.StageRun, canonical string, passed bool) string {
 	var matched []store.StageRun
 	for _, r := range runs {
-		if canonicalStepStage(r.Stage) == canonical {
+		if r.Stage == canonical {
 			matched = append(matched, r)
 		}
 	}
@@ -722,27 +712,6 @@ func visualVerifySkipped(decisions []records.Decision) bool {
 		return true
 	}
 	return false
-}
-
-// canonicalStepStage normalizes historical retired stage names to the slim
-// pipeline stages (matching stats/web/src/lib/phase.ts).
-func canonicalStepStage(stage string) string {
-	switch stage {
-	case "plan.session", "flow.design-approval", "flow.plan-review", "flow.kickoff", "flow.brainstorm", "flow.create-artifacts", "flow.writing-plans", "flow.decide":
-		return "flow.plan"
-	case "flow.load-context", "flow.isolate-workspace", "flow.document-fix", "flow.pipeline-fix", "flow.sdd-tdd":
-		return "flow.implement"
-	case "flow.review-panel":
-		return "flow.review"
-	case "flow.visual-verify", "flow.stage-diff", "flow.run-instructions", "flow.write-in-progress":
-		return "flow.verify"
-	case "flow.preflight", "flow.unfinished-work-gate", "flow.landing-question", "flow.preserve-sessions", "flow.commit-two", "flow.landing-routes", "flow.commit-archive":
-		return "flow.land"
-	case "flow.verify-merge", "flow.write-finished", "flow.refresh-main-checkout", "flow.verify-cleanup":
-		return "flow.cleanup"
-	default:
-		return stage
-	}
 }
 
 // capSteps bounds the list to limit items without reordering or truncating

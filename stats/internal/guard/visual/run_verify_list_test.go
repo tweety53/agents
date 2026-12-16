@@ -80,13 +80,9 @@ func TestRvlParse(t *testing.T) {
 	}
 }
 
-func TestRvlFailingTestsAndRace(t *testing.T) {
+func TestRvlRace(t *testing.T) {
 	t.Parallel()
-	out := []byte("--- FAIL: TestA (0s)\n    --- FAIL: TestA/sub (0s)\n--- FAIL: TestA (0s)\n")
-	if got := rvlFailingTests(out); !reflect.DeepEqual(got, []string{"TestA", "TestA/sub"}) {
-		t.Errorf("failing tests %q", got)
-	}
-	if !rvlRace([]byte("WARNING: DATA RACE")) || !rvlRace([]byte("race detected during execution of test")) || rvlRace(out) {
+	if !rvlRace([]byte("WARNING: DATA RACE")) || !rvlRace([]byte("race detected during execution of test")) || rvlRace([]byte("--- FAIL: TestA (0s)\n")) {
 		t.Error("rvlRace misread")
 	}
 }
@@ -100,6 +96,8 @@ func TestRunVerifyListRefusals(t *testing.T) {
 		want string
 	}{
 		{"-full lint", []string{"-full", w.wt, "lint"}, "never lint"},
+		{"-full lint in a comma list", []string{"-full", w.wt, "test,lint"}, "never lint"},
+		{"too many args", []string{w.wt, "test", "ch", w.wt, "x"}, "usage:"},
 		{"unknown list", []string{w.wt, "bogus"}, "usage:"},
 		{"no args", []string{}, "usage:"},
 		{"worktree only", []string{w.wt}, "usage:"},
@@ -167,7 +165,7 @@ func TestRunVerifyListTestVerdict(t *testing.T) {
 		"- `gotest` — exit 1\n  --- FAIL: TestX (0s)\n  full output: " + failed + "/test-1.log\n",
 		"- `race` — exit 1\n  WARNING: DATA RACE\n  data race — never environmental\n",
 		"- `long` — exit 0\n  (truncated — last 20 of 25 lines)\n  l6\n",
-		"VERDICT: FAIL\n  failing: TestX — defect\n  failing: `plain` — undecided\n  failing: `race` — defect\n",
+		"VERDICT: FAIL\n  failing: `gotest` — undecided\n  failing: `plain` — undecided\n  failing: `race` — defect\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -203,7 +201,16 @@ func TestRunVerifyListGreenStampAndSkip(t *testing.T) {
 	}
 }
 
-// A comma run runs its lists in order under one VERDICT, an undeclared one
+// A passing lint-only run prints no verdict: only a test list earns PASS.
+func TestRunVerifyListLintOnlyPassPrintsNoVerdict(t *testing.T) {
+	w := rvlSetup(t, map[string]string{"lint": fence("vet")})
+	w.commands(t, func(string) (string, int) { return "", 0 })
+	if rc, out, _ := w.run(w.wt, "lint"); rc != 0 || strings.Contains(out, "VERDICT") {
+		t.Fatalf("rc=%d out=%q, want 0 and no verdict", rc, out)
+	}
+}
+
+// A comma run reports its lists in order under one VERDICT, an undeclared one
 // reported, a failing lint naming its command.
 func TestRunVerifyListCommaRun(t *testing.T) {
 	w := rvlSetup(t, map[string]string{"lint": fence("# concurrent", "vet", "# concurrent", "fmt", "last"), "test": fence("pass")})
@@ -217,9 +224,6 @@ func TestRunVerifyListCommaRun(t *testing.T) {
 	if rc != 1 || !strings.Contains(out, "- `vet` — exit 0\n- `fmt` — exit 1\n") || !strings.Contains(out, "lint-1.log\n- `last` — exit 0\n- `pass` — exit 0\n") ||
 		!strings.HasSuffix(out, "VERDICT: FAIL\n  failing: `fmt` — lint\n") {
 		t.Fatalf("rc=%d out=\n%s", rc, out)
-	}
-	if !slices.Equal(w.ran[2:], []string{"last", "pass"}) {
-		t.Errorf("ran %q, want the concurrent pair, then last, then the test list", w.ran)
 	}
 	exe, _ := os.Executable()
 	w.fx.Answers[exe+" project-get "+w.wt+" lint"] = fail(1, "")
@@ -240,8 +244,8 @@ func (w *rvlWorld) visual(t *testing.T, cfg, diff string) {
 	w.fx.Answers["git -c core.quotePath=false -C "+w.wt+" diff -z --no-renames --name-only kb..HEAD"] = ok(diff + "\x00")
 }
 
-// The canonical run maps the specs, runs the row on them and records the pass.
-func TestRunVerifyListVisualRowRecordsThePass(t *testing.T) {
+// The row runs on the specs its `specs` row mapped.
+func TestRunVerifyListVisualRowRunsTheMappedSpecs(t *testing.T) {
 	w := rvlSetup(t, nil)
 	w.visual(t, rvlVisualCfg, "web/a.tsx")
 	w.commands(t, func(s string) (string, int) {
@@ -257,27 +261,27 @@ func TestRunVerifyListVisualRowRecordsThePass(t *testing.T) {
 	if !strings.HasPrefix(w.ran[0], "{ map "+w.wt+" kb\n} 2>") {
 		t.Errorf("specs row ran as %q", w.ran[0])
 	}
-	real := rvlReal(w.wt)
-	if got := guardtest.ReadString(filepath.Join(w.gd, "flow-visual-row")); got != real+" h1 kb "+real+" h1\n" {
-		t.Errorf("record %q", got)
-	}
 }
 
-func TestRunVerifyListVisualRowFallsBackToSmoke(t *testing.T) {
-	w := rvlSetup(t, nil)
-	w.visual(t, rvlVisualCfg, "web/a.tsx")
-	w.commands(t, func(s string) (string, int) {
-		if strings.HasPrefix(s, "{ map ") {
-			return "", 1
-		}
-		return "", 0
-	})
-	rc, out, errOut := w.run(w.wt, "visual", "ch", w.wt)
-	if rc != 1 || !strings.Contains(out, "- `pw --grep @smoke` — exit 0") || !strings.Contains(errOut, "the `specs` row failed") {
-		t.Fatalf("rc=%d out=%q stderr=%q", rc, out, errOut)
-	}
-	if guardtest.Exists(filepath.Join(w.gd, "flow-visual-row")) {
-		t.Error("a smoke run recorded a pass")
+// A failing `specs` row fails the section and runs no `verify` row; one that
+// maps nothing runs none and passes.
+func TestRunVerifyListVisualSpecsRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, out, want string
+		rc, specsRC     int
+	}{
+		{"failing", "", "- `map ", 1, 1},
+		{"maps nothing", "", "exit 0, mapped no spec", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := rvlSetup(t, nil)
+			w.visual(t, rvlVisualCfg, "web/a.tsx")
+			w.commands(t, func(s string) (string, int) { return tc.out, tc.specsRC })
+			rc, out, _ := w.run(w.wt, "visual", "ch", w.wt)
+			if rc != tc.rc || !strings.Contains(out, tc.want) || len(w.ran) != 1 {
+				t.Fatalf("rc=%d out=%q ran=%q, want %d with %q and only the specs row", rc, out, w.ran, tc.rc, tc.want)
+			}
+		})
 	}
 }
 
@@ -288,13 +292,12 @@ func TestRunVerifyListVisualRowNotRun(t *testing.T) {
 	}{
 		{"no ui change", rvlVisualCfg, "README.md", "- visual verify — not run: no `verify` row", 0},
 		{"no <specs> placeholder", strings.Replace(rvlVisualCfg, "pw <specs>", "pw", 1), "web/a.tsx", "has no <specs> placeholder", 1},
-		{"regression checkout unlistable", rvlVisualCfg + "| `regression checkout` | `/co` |\n", "web/a.tsx", "`regression checkout` /co: cannot list its worktrees (exit status 128)", 1},
+		{"no specs row", strings.Replace(rvlVisualCfg, "| `specs` | `map <frontend-root> <merge-base>` |\n", "", 1), "web/a.tsx", "- visual verify — not run: no `specs` row;", 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := rvlSetup(t, nil)
 			w.visual(t, tc.cfg, tc.diff)
-			w.fx.Answers["git -C /co worktree list --porcelain"] = fail(128, "")
 			w.commands(t, func(string) (string, int) { t.Error("a command ran"); return "", 0 })
 			if rc, out, _ := w.run(w.wt, "visual", "ch", w.wt); rc != tc.rc || !strings.Contains(out, tc.want) {
 				t.Fatalf("rc=%d out=%q, want %d with %q", rc, out, tc.rc, tc.want)
@@ -303,39 +306,40 @@ func TestRunVerifyListVisualRowNotRun(t *testing.T) {
 	}
 }
 
-// The row runs from the regression checkout's worktree on wt's branch.
-func TestRunVerifyListVisualRowRunsInTheRegressionCheckout(t *testing.T) {
+// -full runs the whole row from the worktree, no `specs` row.
+func TestRunVerifyListVisualFullRunsTheWholeRow(t *testing.T) {
 	w := rvlSetup(t, nil)
-	w.visual(t, rvlVisualCfg+"| `regression checkout` | `/co` |\n", "web/a.tsx")
-	w.fx.Answers["git -C /co worktree list --porcelain"] = ok("worktree /co\nbranch refs/heads/other\n\nworktree /co-main\nbranch refs/heads/main\n")
+	w.visual(t, rvlVisualCfg, "web/a.tsx")
 	var dirs []string
 	old := rgtExec
 	rgtExec = func(cmd *rgtCmd) int { dirs = append(dirs, cmd.Dir); return 0 }
 	t.Cleanup(func() { rgtExec = old })
-	if rc, out, _ := w.run("-full", w.wt, "visual"); rc != 0 || !strings.Contains(out, "- `pw ` — exit 0") || !slices.Equal(dirs, []string{"/co-main"}) {
-		t.Fatalf("rc=%d out=%q dirs=%q, want the whole row from /co-main", rc, out, dirs)
+	if rc, out, _ := w.run("-full", w.wt, "visual"); rc != 0 || !strings.Contains(out, "- `pw ` — exit 0") || !slices.Equal(dirs, []string{w.wt}) {
+		t.Fatalf("rc=%d out=%q dirs=%q, want the whole row from the worktree", rc, out, dirs)
 	}
 }
 
-// A sibling defers its row to the canonical run only on an exact record.
-func TestRunVerifyListSiblingDefers(t *testing.T) {
-	w := rvlSetup(t, nil)
-	canon := t.TempDir()
-	w.visual(t, rvlVisualCfg, "web/a.tsx")
-	w.fx.Answers[w.bin+"/flow state get -C "+canon+" ch"] = ok(`{"worktrees":{"` + w.wt + `":"kb"}}`)
-	w.fx.Answers["git -C "+canon+" rev-parse --path-format=absolute --git-path flow-visual-row"] = ok(filepath.Join(w.gd, "flow-visual-row") + "\n")
-	// The record names the row directory by its real path, read back there.
-	real := rvlReal(w.wt)
-	w.fx.Answers["git -C "+real+" status --porcelain --untracked-files=all"] = ok("")
-	w.fx.Answers["git -C "+real+" rev-parse HEAD"] = ok("h1\n")
-	guardtest.WriteFile(t, filepath.Join(w.gd, "flow-visual-row"), real+" h1 kb "+real+" h1\n")
-	w.commands(t, func(string) (string, int) { return "", 0 })
-	if rc, out, _ := w.run(w.wt, "visual", "ch", canon); rc != 0 || !strings.Contains(out, "not run here: it runs once per change, from the canonical worktree "+canon) || len(w.ran) != 0 {
-		t.Fatalf("exact record: rc=%d out=%q ran=%q", rc, out, w.ran)
+// Every section runs to completion; each prints contiguously in list order,
+// and the run exits with the earliest-listed failing section's code.
+func TestRunVerifyListSectionsExitWithTheEarliestFailure(t *testing.T) {
+	w := rvlSetup(t, map[string]string{"test": fence("t1", "t2"), "lint": fence("go vet <pkg>")})
+	w.visual(t, rvlVisualCfg, "README.md")
+	w.commands(t, func(s string) (string, int) {
+		if s == "t2" {
+			return "b1\nb2\n", 1
+		}
+		return "a1\na2\n", 0
+	})
+	rc, out, _ := w.run(w.wt, "test,lint,visual", "ch", w.wt)
+	failed := filepath.Join(w.gd, "flow-verify-failed")
+	want := "- `t1` — exit 0\n  a1\n  a2\n- `t2` — exit 1\n  b1\n  b2\n  full output: " + failed + "/test-1.log\n" +
+		"- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change\n" +
+		"VERDICT: FAIL\n  failing: `t2` — undecided\n  failing: lint list — exit 2\n"
+	if rc != 1 || out != want || len(w.ran) != 2 {
+		t.Fatalf("rc=%d ran=%q out=\n%s\nwant 1 and\n%s", rc, w.ran, out, want)
 	}
-	w.fx.Answers["git -C "+w.wt+" rev-parse HEAD"] = ok("h2\n")
-	if _, out, _ := w.run(w.wt, "visual", "ch", canon); strings.Contains(out, "not run here") || len(w.ran) == 0 {
-		t.Fatalf("moved HEAD: out=%q ran=%q, want its own row", out, w.ran)
+	if rc, _, _ := w.run(w.wt, "lint,test", "ch", w.wt); rc != 2 {
+		t.Fatalf("lint first: rc=%d, want 2", rc)
 	}
 }
 

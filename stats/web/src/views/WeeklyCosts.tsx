@@ -27,20 +27,16 @@
 import { useState } from "react";
 import type { WeeklyCostPoint, WeeklyModelEffortPoint } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { Panel } from "../components/Panel";
+import { QueryState } from "../components/QueryState";
 import { StackedBars, Swatch, type Series } from "../components/StackedBars";
-import { DAY_MS, formatUsd } from "../format";
+import { DAY_MS, PERIOD_WEEKS, type WeekPeriodChip, formatUsd, sum, weekWindowFor } from "../format";
 import { useStatsView, type StatsViewState } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
-import { weekWindow } from "../lib/weekWindow";
-
-const PERIOD_WEEKS = { "8w": 8, "12w": 12, "26w": 26 } as const;
-type PeriodChip = keyof typeof PERIOD_WEEKS;
 const SPLITS = ["Phase", "Model · effort"] as const;
 type Split = (typeof SPLITS)[number];
 
 interface Filters {
-  period: PeriodChip;
+  period: WeekPeriodChip;
   split: Split;
   project: string | null;
   from: Date;
@@ -48,10 +44,6 @@ interface Filters {
   weeks: string[];
 }
 
-// Computed only when a Period chip is chosen.
-function windowFor(period: PeriodChip): Pick<Filters, "period" | "from" | "to" | "weeks"> {
-  return { period, ...weekWindow(PERIOD_WEEKS[period], Date.now()) };
-}
 
 const phases: { key: keyof Omit<WeeklyCostPoint, "week" | "overallUsd">; name: string }[] = [
   { key: "planningUsd", name: "Planning" },
@@ -63,7 +55,6 @@ const phases: { key: keyof Omit<WeeklyCostPoint, "week" | "overallUsd">; name: s
 ];
 
 const colored = (series: Omit<Series, "color">[]): Series[] => series.map((s, i) => ({ ...s, color: `var(--series-${(i % 7) + 1})` }));
-const sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
 
 function phaseSeries(weeks: string[], rows: WeeklyCostPoint[]): Series[] {
   const byWeek = new Map(rows.map((r) => [r.week, r]));
@@ -106,7 +97,7 @@ function Delta({ a, b }: { a: number; b: number }) {
 }
 
 export function WeeklyCosts() {
-  const [f, setF] = useState<Filters>(() => ({ ...windowFor("8w"), split: "Phase", project: null }));
+  const [f, setF] = useState<Filters>(() => ({ ...weekWindowFor("8w"), split: "Phase", project: null }));
   const params = { from: f.from, to: f.to, project: f.project ?? undefined };
   const byModel = f.split === "Model · effort";
   const state = useStatsView<WeeklyCostPoint[]>("weekly-costs", { ...params, projects: true });
@@ -147,8 +138,8 @@ export function WeeklyCosts() {
       </div>
       <div className="lb-fbar" role="toolbar" aria-label="Filters">
         <ChipGroup name="Period">
-          {(Object.keys(PERIOD_WEEKS) as PeriodChip[]).map((p) => (
-            <Chip key={p} on={f.period === p} onClick={() => setF({ ...f, ...windowFor(p) })}>
+          {(Object.keys(PERIOD_WEEKS) as WeekPeriodChip[]).map((p) => (
+            <Chip key={p} on={f.period === p} onClick={() => setF({ ...f, ...weekWindowFor(p) })}>
               {p}
             </Chip>
           ))}
@@ -172,10 +163,7 @@ export function WeeklyCosts() {
         </ChipGroup>
       </div>
       {pending ? (
-        // Loading, error, not-recorded and unmeasured read as Panel renders them.
-        <Panel title={title} state={pending}>
-          {() => null}
-        </Panel>
+        <QueryState title={title} state={pending} />
       ) : (
         <>
           <div className="lb-strip">

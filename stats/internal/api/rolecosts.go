@@ -4,14 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/modelpolicy"
-	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
@@ -21,18 +18,9 @@ type RoleCostsStore interface {
 	RoleDispatches(ctx context.Context, period store.Period, project *string) ([]store.RoleDispatch, error)
 }
 
-// WithRoleCosts registers GET /api/v1/stats/role-costs against s; the role
-// groups come from the table WithPolicy passes. The view ignores dispatches
-// started before since (the zero time keeps every one): the data under it is
-// shared with other views, so this resets only this one.
-func WithRoleCosts(s RoleCostsStore, since time.Time) Option {
-	return func(o *serverOptions) { o.roleCosts, o.roleCostsSince = s, since }
-}
-
 type roleCostsHandler struct {
 	store RoleCostsStore
 	since time.Time
-	table []byte
 	log   *slog.Logger
 }
 
@@ -71,81 +59,17 @@ type roleCostsResponse struct {
 	Weeks []roleWeek `json:"weeks"`
 }
 
-var (
-	reviewerTail = regexp.MustCompile(`-review-(\d+)$`)
-	panelRound   = regexp.MustCompile(`^panel-(\d+)-`)
-)
-
 // RoleOf names the allowed-pairs role (skills/flow-contracts/model-policy.md)
-// a dispatch ran as, from its stored role and dispatch key; a dispatch no
-// rule places is "other". A guard run's headless call (stored role
-// "headless") is the role its key names.
+// a dispatch ran as: its stored role, "other" when it stored none. A guard
+// run's headless call (stored role "headless") is the role its key names.
 func RoleOf(stored, key string) string {
-	if stored == "headless" { // a guard's headless model call: the key is its role
-		return key
-	}
-	if stored != "" && !records.IsLegacyRole(stored) { // already a roles-table role
-		return stored
-	}
-	if strings.HasPrefix(key, "pipeline-fix-") || strings.HasPrefix(key, "self-review-") {
-		switch {
-		case strings.HasSuffix(key, "-plan") || stored == "planner":
-			return "loop-plan"
-		case strings.HasSuffix(key, "-pass"):
-			return "self-review-pass"
-		case reviewerTail.MatchString(key):
-			if reviewerTail.FindStringSubmatch(key)[1] == "1" {
-				return "loop-review-1"
-			}
-			return "loop-review-r"
-		default:
-			return "loop-fix"
-		}
-	}
-	switch {
-	case strings.HasPrefix(key, "operator-"):
-		return "operator-asked"
-	case strings.HasPrefix(key, "minors"):
-		return "minor-fix"
-	case strings.HasPrefix(key, "full-suite-fix"):
-		return "panel-fix"
-	case strings.HasPrefix(key, "runner-"):
-		return "runner"
-	case strings.HasPrefix(key, "plan-review"):
-		return "decider"
-	}
 	switch stored {
-	case "implementer":
-		return "implementer"
-	case "explorer":
-		return "explorer"
-	case "merger":
-		return "panel-merger"
-	case "panel-fix":
-		return "panel-fix"
-	case "planner":
-		if strings.HasPrefix(key, "design-") {
-			return "plan-designer"
-		}
-		if strings.HasPrefix(key, "designer-") {
-			return "designer"
-		}
-		return "planner"
-	case "reviewer":
-		if strings.HasPrefix(key, "task-") { // the retired per-task review's, folded into the panel's roles
-			if strings.Contains(key, "-reviewer-fix") {
-				return "panel-rerun"
-			}
-			return "panel-reviewer"
-		}
-		if m := panelRound.FindStringSubmatch(key); m != nil {
-			if m[1] == "0" { // round 0 is the initial panel, 1..n fix rounds
-				return "panel-reviewer"
-			}
-			return "panel-rerun"
-		}
+	case "headless": // a guard's headless model call: the key is its role
+		return key
+	case "":
+		return "other"
 	}
-	return "other"
+	return stored
 }
 
 // get serves GET /api/v1/stats/role-costs: every role that ran in the
@@ -172,12 +96,10 @@ func (h *roleCostsHandler) get(w http.ResponseWriter, r *http.Request) {
 	}
 	groups := map[string]string{}
 	var order []string
-	if entries, err := modelpolicy.Rows(h.table); err == nil {
-		for _, e := range entries {
-			groups[e.Role] = e.Group
-			if !slices.Contains(order, e.Group) {
-				order = append(order, e.Group)
-			}
+	for _, e := range modelpolicy.Roles {
+		groups[e.Role] = e.Group
+		if !slices.Contains(order, e.Group) {
+			order = append(order, e.Group)
 		}
 	}
 	writeJSON(w, http.StatusOK, foldRoleCosts(rows, groups, append(order, "Other")))
@@ -190,10 +112,7 @@ func foldRoleCosts(rows []store.RoleDispatch, groups map[string]string, order []
 	spans := map[string][]float64{}
 	weeks := map[string]map[string]float64{}
 	for _, d := range rows {
-		role := d.PolicyRole
-		if role == "" {
-			role = RoleOf(d.Role, d.Key)
-		}
+		role := RoleOf(d.Role, d.Key)
 		c := byRole[role]
 		if c == nil {
 			g := groups[role]

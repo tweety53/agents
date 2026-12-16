@@ -36,9 +36,3 @@ Report, then a line reading exactly `===DECISION===`, then the decision JSON alo
   "visual": { "verify": "required", "reason": "…" }
 }
 ```
-
-With `## <repo>` headings in `tasks.md`, each path carries its repo prefix (the other fields are unchanged):
-
-```json
-{ "tasks": [{ "id": "1", "depends": [], "paths": ["web/src/a.ts"] }, { "id": "2", "depends": ["1"], "paths": ["api/src/b.go"] }] }
-```

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tweety53/agents/stats/internal/api"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
@@ -16,7 +17,7 @@ func TestGuardHealthCarriesItsRowsThrough(t *testing.T) {
 		{Guard: "check-a", Runs: 9, Fired: 2, CannotAnswer: 1, MedianMs: 120, TotalMs: 4000, LastFiredAt: &fired},
 		{Guard: "check-b", Runs: 3, MedianMs: 5, TotalMs: 15},
 	}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 	status, env, body := getStats(t, ts, periodPath("guard-health")+"&project=p")
 	if status != http.StatusOK {
 		t.Fatalf("status %d, body %s", status, body)
@@ -43,7 +44,7 @@ func TestGuardHealthCarriesItsRowsThrough(t *testing.T) {
 	}
 
 	// No guard ran: an empty list, never null.
-	ts = newStatsTestServer(t, &statsFake{})
+	ts = newStatsTestServer(t, &statsFake{}, api.ServerConfig{})
 	_, _, body = getStats(t, ts, periodPath("guard-health"))
 	var raw struct {
 		Rows json.RawMessage `json:"rows"`
@@ -62,7 +63,7 @@ func TestGuardHealthCarriesItsRowsThrough(t *testing.T) {
 func TestGuardHealthAnswersProjects(t *testing.T) {
 	t.Parallel()
 	sts := &statsFake{guardHealthProjects: []store.ProjectGuardRuns{{ProjectKey: "z", Runs: 5}, {ProjectKey: "a", Runs: 2}}}
-	ts := newStatsTestServer(t, sts)
+	ts := newStatsTestServer(t, sts, api.ServerConfig{})
 
 	status, _, body := getStats(t, ts, periodPath("guard-health")+"&project=a&projects=1")
 	if status != http.StatusOK {
@@ -97,31 +98,18 @@ func TestGuardHealthAnswersProjects(t *testing.T) {
 // the SPA hides a panel's rows when it is set.
 func TestHealthViewsAreNeverUnmeasured(t *testing.T) {
 	t.Parallel()
-	for _, view := range []string{"guard-health", "self-review"} {
+	for _, view := range []string{"guard-health"} {
 		t.Run(view, func(t *testing.T) {
 			ts := newStatsTestServer(t, &statsFake{
 				allRecordedRunsUnmeasured: true,
 				stageRuns:                 []statsRun{{run: store.StageRun{StartedAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)}}},
-			})
+			}, api.ServerConfig{})
 			status, env, body := getStats(t, ts, periodPath(view))
 			if status != http.StatusOK {
 				t.Fatalf("status %d, body %s", status, body)
 			}
 			if !env.Recorded || env.Unmeasured {
 				t.Fatalf("recorded=%v unmeasured=%v, want recorded and never unmeasured", env.Recorded, env.Unmeasured)
-			}
-		})
-	}
-}
-
-func TestHealthViewsRefuseAModelRestriction(t *testing.T) {
-	t.Parallel()
-	for _, view := range []string{"guard-health", "self-review"} {
-		t.Run(view, func(t *testing.T) {
-			ts := newStatsTestServer(t, &statsFake{})
-			status, _, body := getStats(t, ts, periodPath(view)+"&model=opus")
-			if status != http.StatusBadRequest {
-				t.Fatalf("status %d, want 400; body %s", status, body)
 			}
 		})
 	}

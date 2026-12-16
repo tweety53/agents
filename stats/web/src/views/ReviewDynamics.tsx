@@ -7,10 +7,10 @@
 // re-runs only.
 import { useState } from "react";
 import type { HeatCell, ReviewDynamicsRows } from "../api";
-import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
+import { DAY_MS, FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
+import { RangeStepper } from "../components/RangeStepper";
 import { useStatsView } from "../hooks/useStatsView";
 
-const DAY_MS = 86400000;
 const RANGES = [7, 14, 30, 60] as const;
 const mmdd = (d: Date) => d.toISOString().slice(5, 10);
 
@@ -136,29 +136,7 @@ export function ReviewDynamics() {
 
   return (
     <section aria-label="Reviewer findings" className="dashboard">
-      <div className="dynamics-bar" role="group" aria-label="Range">
-        <span className="dynamics-lbl">Range</span>
-        {RANGES.map((d) => (
-          <button
-            key={d}
-            type="button"
-            aria-pressed={days === d}
-            onClick={() => {
-              setDays(d);
-              setBack(0);
-            }}
-          >
-            {d} days
-          </button>
-        ))}
-        <button type="button" aria-label="Earlier" onClick={() => setBack((b) => b + 1)}>
-          ‹
-        </button>
-        <span className="dynamics-sub dynamics-inline">{`${mmdd(from)} – ${mmdd(to)}`}</span>
-        <button type="button" aria-label="Later" disabled={back === 0} onClick={() => setBack((b) => b - 1)}>
-          ›
-        </button>
-      </div>
+      <RangeStepper ranges={RANGES} days={days} back={back} label={`${mmdd(from)} – ${mmdd(to)}`} onDays={setDays} onBack={setBack} />
       {[
         { title: "initial reviews only", state: initial },
         { title: "re-runs only", state: rerun },

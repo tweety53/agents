@@ -7,7 +7,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { fetchProjects, fetchStatsView, type RoleCostsResult } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { formatUsd as formatUsd2, hm, PERIOD_DAYS, windowFor, type PeriodChip } from "../format";
+import { formatUsd as formatUsd2, hm, PERIOD_DAYS, sum, windowFor, type PeriodChip } from "../format";
 import { projectLabel } from "../lib/projectLabel";
 import { SHORT_DOES } from "./AgentRoles";
 
@@ -31,7 +31,6 @@ const EFFORT_OPACITY: Record<string, number> = { low: 0.4, default: 0.4, medium:
 const formatUsd = (v: number) => (v > 0 && v < 0.005 ? "<$0.01" : formatUsd2(v));
 const span = (s: number) => (s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)}m` : hm(s * 1000));
 const pct = (n: number, d: number) => (d > 0 ? `${Math.round((100 * n) / d)}%` : "—");
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const split = (pair: string) => pair.split(" · ") as [string, string];
 const label = (role: string) => SHORT_DOES[role] ?? (role === "other" ? "Unplaced dispatches" : role);
 

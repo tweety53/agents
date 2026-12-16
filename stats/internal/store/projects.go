@@ -48,9 +48,9 @@ func (s *Store) ProjectRoots(ctx context.Context) ([]ProjectRoot, error) {
 
 // EnsureProject creates projectKey's projects row with mainCheckoutPath when
 // none exists, and leaves an existing row as it is. It is the bootstrap
-// PutChange and insertPlanStageRun run inside their own writes, for a
+// PutChange runs inside its own write, for a
 // caller with no change to write -- a workspace daemon seeding its own
-// project at startup (KAN-914), so record writes that carry only the key
+// project at startup, so record writes that carry only the key
 // find their row. An empty mainCheckoutPath returns
 // ErrInvalidMainCheckoutPath and creates nothing.
 func (s *Store) EnsureProject(ctx context.Context, projectKey, mainCheckoutPath string) error {

@@ -166,9 +166,8 @@ func TestClientSelfReviewFindings(t *testing.T) {
 	c := client.New(srv.URL, srv.Client())
 	ctx := context.Background()
 
-	two := 2
 	out, err := c.RecordSelfReviewFinding(ctx, "proj", "demo", records.SelfReviewFinding{
-		Angle: "myflow-fix", Note: "n", Disposition: "fixed", Ref: "abc1234", BlastRadius: &two,
+		Angle: "myflow-fix", Note: "n", Disposition: "fixed", Ref: "abc1234",
 	})
 	if err != nil {
 		t.Fatalf("RecordSelfReviewFinding: %v", err)
@@ -176,8 +175,8 @@ func TestClientSelfReviewFindings(t *testing.T) {
 	if gotMethod != http.MethodPost || gotPath != "/api/v1/self-review/proj/demo/findings" {
 		t.Errorf("request = %s %s", gotMethod, gotPath)
 	}
-	if gotBody.Change != "demo" || gotBody.Ref != "abc1234" || gotBody.BlastRadius == nil || *gotBody.BlastRadius != 2 {
-		t.Errorf("posted body = %+v, want change demo, ref abc1234, blast radius 2", gotBody)
+	if gotBody.Change != "demo" || gotBody.Ref != "abc1234" {
+		t.Errorf("posted body = %+v, want change demo, ref abc1234", gotBody)
 	}
 	if out.ID != 7 {
 		t.Errorf("returned ID = %d, want the daemon's 7", out.ID)

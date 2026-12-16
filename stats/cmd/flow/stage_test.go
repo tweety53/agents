@@ -129,7 +129,6 @@ func TestStageBeginRefusals(t *testing.T) {
 		{"command substitution", []string{"-session-token", "mf-$(date +%s)-$$", "kan-16"}, "command substitution"},
 		{"a backtick", []string{"-session-token", "mf-`date +%s`", "kan-16"}, "backtick"},
 		{"a shell variable", []string{"-session-token", "mf-$SESSION_ID", "kan-16"}, "shell variable"},
-		{"a Jira key beside a change name", []string{"-command", "/flow-plan", "-stage", "plan.session", "-jira-key", "KAN-900", "kan-900-slug"}, ""},
 		{"-change beside a positional", []string{"-change", "demo", "demo"}, ""},
 		{"two positionals", []string{"demo", "extra"}, ""},
 		{"-request on /flow", []string{"-request", "3", "kan-1061"}, "-request"},
@@ -384,7 +383,7 @@ func TestStageEndReviewPanelResolvesWorktreeWithoutC(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	wt := repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "wt")
-	sdd := filepath.Join(wt, ".superpowers", "sdd")
+	sdd := filepath.Join(wt, ".flow", "sdd")
 	if err := os.MkdirAll(filepath.Join(sdd, "kan-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}

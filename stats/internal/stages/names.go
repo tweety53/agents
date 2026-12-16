@@ -7,13 +7,8 @@
 // and one package for both keeps the daemon's writer and the CLI's reader
 // from ever drifting onto two copies of the same literal.
 //
-// The vocabulary is not authored here first: it is a transcription of
-// README.md's "Level 1 -- the stages of each command" table, the one place
-// this pipeline's stages are documented. TestStagesMatchReadmeLevelOne
-// (names_test.go) re-derives the same table mechanically from README.md at
-// test time and fails if this package disagrees with it, so the database's
-// vocabulary and the documentation stay one list rather than two that can
-// drift.
+// The vocabulary is authored here; README.md's "Level 1 -- the stages of
+// each command" table describes it for readers and is not checked against it.
 //
 // A stage has two identifiers that deliberately do different jobs
 // (design.md, "a declared key, and a name that may change"):
@@ -63,40 +58,6 @@ var Table = []Stage{
 	{Key: "flow.land", Name: "Land", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.self-review", Name: "Run the self-review pass (run 1)", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.cleanup", Name: "Cleanup (run 2) ▸", Commands: []Command{Flow, FlowInteractive}},
-}
-
-// Retired maps a stage key only historical rows carry to the Table key that
-// replaced it, so a reader counts old rows with the new stage.
-var Retired = map[string]string{
-	"plan.session":               "flow.plan",
-	"flow.design-approval":       "flow.plan",
-	"flow.plan-review":           "flow.plan",
-	"flow.kickoff":               "flow.plan",
-	"flow.brainstorm":            "flow.plan",
-	"flow.create-artifacts":      "flow.plan",
-	"flow.writing-plans":         "flow.plan",
-	"flow.decide":                "flow.plan",
-	"flow.load-context":          "flow.implement",
-	"flow.pipeline-fix":          "flow.implement",
-	"flow.isolate-workspace":     "flow.implement",
-	"flow.document-fix":          "flow.implement",
-	"flow.sdd-tdd":               "flow.implement",
-	"flow.review-panel":          "flow.review",
-	"flow.visual-verify":         "flow.verify",
-	"flow.stage-diff":            "flow.verify",
-	"flow.run-instructions":      "flow.verify",
-	"flow.write-in-progress":     "flow.verify",
-	"flow.preflight":             "flow.land",
-	"flow.unfinished-work-gate":  "flow.land",
-	"flow.landing-question":      "flow.land",
-	"flow.preserve-sessions":     "flow.land",
-	"flow.commit-two":            "flow.land",
-	"flow.landing-routes":        "flow.land",
-	"flow.verify-merge":          "flow.cleanup",
-	"flow.write-finished":        "flow.cleanup",
-	"flow.refresh-main-checkout": "flow.cleanup",
-	"flow.commit-archive":        "flow.land",
-	"flow.verify-cleanup":        "flow.cleanup",
 }
 
 // byKey indexes Table by Key. byCommand indexes Table by every command that

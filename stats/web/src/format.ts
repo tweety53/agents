@@ -1,6 +1,6 @@
 // Small formatting helpers shared by the eight views. None of them ever
 // substitutes a default for a missing value -- that is exactly what
-// Unavailable.tsx exists to prevent -- they format only the value they are
+// StageRunTable.tsx's Unavailable exists to prevent -- they format only the value they are
 // actually given.
 export function formatUsd(value: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -20,16 +20,7 @@ export function formatInt(value: number): string {
   return new Intl.NumberFormat("en-US").format(Math.round(value));
 }
 
-export function formatRatio(value: number): string {
-  return value.toFixed(2);
-}
-
 export const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** A span that can run to days (a lead time); shorter reads in formatMs's units. */
-export function formatDays(value: number): string {
-  return value >= DAY_MS ? `${(value / DAY_MS).toFixed(1)} d` : formatMs(value);
-}
 
 export function formatMs(value: number): string {
   if (value < 1000) return `${Math.round(value)} ms`;
@@ -37,24 +28,6 @@ export function formatMs(value: number): string {
   if (seconds < 60) return `${seconds.toFixed(1)} s`;
   const minutes = seconds / 60;
   return `${minutes.toFixed(1)} min`;
-}
-
-export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString();
-}
-
-/**
- * Formats a stage run's wall-clock duration, or reports that it is still
- * running when it has no end instant yet. Deliberately distinct from
- * Unavailable's "unmeasured" reading: an open run's duration is not an
- * absent measurement, it simply hasn't happened yet, and rendering it
- * through Unavailable would blur that with a run whose duration truly
- * went unrecorded (StageRunTable.tsx, StageTimeline.tsx -- task 18's own
- * "a run with no endedAt is open, not zero-length" requirement).
- */
-export function formatDurationOrOpen(startedAt: string, endedAt: string | undefined): string {
-  if (!endedAt) return "still running";
-  return formatMs(new Date(endedAt).getTime() - new Date(startedAt).getTime());
 }
 
 /** How long ago `iso` was, as the board reads it: "just now", "5m ago", "2h ago", "3d ago". */
@@ -86,6 +59,32 @@ export function formatClock(ms: number): string {
 }
 
 export const sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+
+/** A 0..1 share as a whole percentage ("42%"). */
+export const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/** A count with en-US grouping ("1,234"). */
+export const int = (v: number) => v.toLocaleString("en-US");
+
+// The Period chips the weekly views share, in weeks.
+export const PERIOD_WEEKS = { "8w": 8, "12w": 12, "26w": 26 } as const;
+export type WeekPeriodChip = keyof typeof PERIOD_WEEKS;
+
+const WEEK_MS = 7 * DAY_MS;
+
+// The n Wednesday-00:00-UTC weeks ending with the current one, from that first
+// Wednesday to now; `weeks` names each week by its Wednesday's date.
+export function weekWindow(n: number, now: number): { from: Date; to: Date; weeks: string[] } {
+  const day = Math.floor(now / DAY_MS) * DAY_MS;
+  const current = day - ((new Date(day).getUTCDay() + 4) % 7) * DAY_MS;
+  const weeks = Array.from({ length: n }, (_, i) => new Date(current - (n - 1 - i) * WEEK_MS).toISOString().slice(0, 10));
+  return { from: new Date(current - (n - 1) * WEEK_MS), to: new Date(now), weeks };
+}
+
+// The week window ending now for a weekly Period chip, computed only when one is chosen.
+export function weekWindowFor(period: WeekPeriodChip): { period: WeekPeriodChip; from: Date; to: Date; weeks: string[] } {
+  return { period, ...weekWindow(PERIOD_WEEKS[period], Date.now()) };
+}
 
 // The Period chips the dashboard views share, in days.
 export const PERIOD_DAYS = { "7d": 7, "30d": 30, "90d": 90 } as const;

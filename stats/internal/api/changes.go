@@ -2,15 +2,14 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
-	"sort"
-	"strconv"
-	"strings"
+	"regexp"
+	"slices"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/store"
@@ -29,29 +28,20 @@ type changeHandler struct {
 // vocabulary (design.md: "changes carries the current change record field for
 // field, which is what makes the contract rewrite mechanical").
 type changeDTO struct {
-	ProjectKey     string          `json:"projectKey"`
-	Name           string          `json:"name"`
-	State          string          `json:"state"`
-	Withdrawn      bool            `json:"withdrawn,omitempty"`
-	Branch         *string         `json:"branch,omitempty"`
-	Worktrees      json.RawMessage `json:"worktrees,omitempty"`
-	ArtifactURL    *string         `json:"artifactUrl,omitempty"`
-	JiraIssue      *string         `json:"jiraIssue,omitempty"`
-	PlanningEffort *string         `json:"planningEffort,omitempty"`
-	Models         json.RawMessage `json:"models,omitempty"`
-	PRURL          *string         `json:"prUrl,omitempty"`
-	Repos          []repoDTO       `json:"repos,omitempty"`
+	ProjectKey string          `json:"projectKey"`
+	Name       string          `json:"name"`
+	State      string          `json:"state"`
+	Withdrawn  bool            `json:"withdrawn,omitempty"`
+	Branch     *string         `json:"branch,omitempty"`
+	Worktrees  json.RawMessage `json:"worktrees,omitempty"`
+	JiraIssue  *string         `json:"jiraIssue,omitempty"`
+	PRURL      *string         `json:"prUrl,omitempty"`
 	// MainCheckoutPath bootstraps the project row when it does not yet
 	// exist (store.Change.MainCheckoutPath); it is ignored by the store
 	// once the project row is present.
 	MainCheckoutPath string `json:"mainCheckoutPath,omitempty"`
 	UpdatedAt        string `json:"updatedAt"`
 	UpdatedBy        string `json:"updatedBy"`
-}
-
-type repoDTO struct {
-	RepoRoot  string  `json:"repoRoot"`
-	MergeBase *string `json:"mergeBase,omitempty"`
 }
 
 type listChangesResponse struct {
@@ -62,22 +52,16 @@ type listChangesResponse struct {
 // toDTO renders a store.Change as its wire shape.
 func toDTO(c store.Change) changeDTO {
 	dto := changeDTO{
-		ProjectKey:     c.ProjectKey,
-		Name:           c.Name,
-		State:          string(c.State),
-		Withdrawn:      c.Withdrawn,
-		Branch:         c.Branch,
-		Worktrees:      c.Worktrees,
-		ArtifactURL:    c.ArtifactURL,
-		JiraIssue:      c.JiraIssue,
-		PlanningEffort: c.PlanningEffort,
-		Models:         c.Models,
-		PRURL:          c.PRURL,
-		UpdatedAt:      c.UpdatedAt.UTC().Format(time.RFC3339Nano),
-		UpdatedBy:      c.UpdatedBy,
-	}
-	for _, r := range c.Repos {
-		dto.Repos = append(dto.Repos, repoDTO{RepoRoot: r.RepoRoot, MergeBase: r.MergeBase})
+		ProjectKey: c.ProjectKey,
+		Name:       c.Name,
+		State:      string(c.State),
+		Withdrawn:  c.Withdrawn,
+		Branch:     c.Branch,
+		Worktrees:  c.Worktrees,
+		JiraIssue:  c.JiraIssue,
+		PRURL:      c.PRURL,
+		UpdatedAt:  c.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		UpdatedBy:  c.UpdatedBy,
 	}
 	return dto
 }
@@ -87,16 +71,6 @@ func toDTO(c store.Change) changeDTO {
 // path is canonical: a body naming a different projectKey or name would
 // otherwise let a client silently write into a record its own URL did not
 // name.
-//
-// c.Repos is deliberately left unset here: put derives it from c.Worktrees
-// via reposFromWorktrees immediately before writing, rather than trusting
-// dto.Repos. worktrees is already the change record contract's own record of
-// every affected repository (per skills/flow-contracts/core.md,
-// "Multi-repo shape") -- a second, independently-supplied repos field on
-// the wire would be a second copy of the same fact, free to disagree with
-// the first. Deriving it here, in the one place PutChange is called, means
-// every future caller of this endpoint (task 5's thin CLI included, which
-// never populates repos at all) gets a correct repository set for free.
 func (dto changeDTO) toChange(projectKey, name string) (store.Change, error) {
 	c := store.Change{
 		ProjectKey:       projectKey,
@@ -106,10 +80,7 @@ func (dto changeDTO) toChange(projectKey, name string) (store.Change, error) {
 		Withdrawn:        dto.Withdrawn,
 		Branch:           dto.Branch,
 		Worktrees:        dto.Worktrees,
-		ArtifactURL:      dto.ArtifactURL,
 		JiraIssue:        dto.JiraIssue,
-		PlanningEffort:   dto.PlanningEffort,
-		Models:           dto.Models,
 		PRURL:            dto.PRURL,
 		UpdatedBy:        dto.UpdatedBy,
 	}
@@ -123,44 +94,35 @@ func (dto changeDTO) toChange(projectKey, name string) (store.Change, error) {
 	return c, nil
 }
 
-// reposFromWorktrees derives the repository set PutChange writes
-// transactionally alongside the change row (task 2.1) from worktrees --
-// the change record contract's own `{"<absolute worktree path>": "<merge
-// base or null>"}` map. Each entry becomes one store.Repo, keyed by the
-// worktree path exactly as change_repos already keys a multi-repo change's
-// rows (design.md's data model; store.Change.Repos' own doc comment).
-//
-// The result is sorted by RepoRoot so two calls with the same worktrees
-// content always produce the same Repos order, regardless of Go's
-// randomised map iteration -- callers (including this package's own
-// tests) can assert on order without that assertion being incidentally
-// flaky.
-//
-// An empty or absent worktrees map is not an error: it derives an empty
-// repo set, exactly as a change confined to its own project's repository
-// should.
-func reposFromWorktrees(worktrees json.RawMessage) ([]store.Repo, error) {
+// mergeBasePattern is the only shape a recorded merge base may take: a
+// 40-character lowercase hexadecimal sha, exactly as git prints one.
+// stats/cmd/flow/state.go checks the same pattern at the CLI end of the
+// write path; this is the daemon's own check.
+var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// validateWorktrees refuses a worktrees value that is not the change record
+// contract's `{"<absolute worktree path>": "<merge base or null>"}` object,
+// or whose merge base is neither null nor a sha. Absent or empty is valid.
+// Paths are checked in sorted order so a body with several bad values
+// always names the same one.
+func validateWorktrees(worktrees json.RawMessage) error {
 	if len(worktrees) == 0 {
-		return nil, nil
+		return nil
 	}
 	var m map[string]*string
 	if err := json.Unmarshal(worktrees, &m); err != nil {
-		return nil, fmt.Errorf("worktrees: %w", err)
+		return fmt.Errorf("worktrees: %w", err)
 	}
-	if len(m) == 0 {
-		return nil, nil
+	for _, root := range slices.Sorted(maps.Keys(m)) {
+		if mb := m[root]; mb != nil && !mergeBasePattern.MatchString(*mb) {
+			return fmt.Errorf("worktrees: %s: %q is neither null nor a 40-character lowercase hex sha", root, *mb)
+		}
 	}
-	repos := make([]store.Repo, 0, len(m))
-	for root, mergeBase := range m {
-		repos = append(repos, store.Repo{RepoRoot: root, MergeBase: mergeBase})
-	}
-	sort.Slice(repos, func(i, j int) bool { return repos[i].RepoRoot < repos[j].RepoRoot })
-	return repos, nil
+	return nil
 }
 
 // DecodeChangeBody decodes body -- a PUT request's wire JSON -- into a
-// store.Change for project/name, deriving its repository set from the
-// decoded worktrees field via reposFromWorktrees.
+// store.Change for project/name, refusing a malformed worktrees field.
 func DecodeChangeBody(project, name string, body []byte) (store.Change, error) {
 	var in struct {
 		changeDTO
@@ -180,8 +142,7 @@ func DecodeChangeBody(project, name string, body []byte) (store.Change, error) {
 		return store.Change{}, err
 	}
 
-	c.Repos, err = reposFromWorktrees(c.Worktrees)
-	if err != nil {
+	if err := validateWorktrees(c.Worktrees); err != nil {
 		return store.Change{}, err
 	}
 	return c, nil
@@ -255,21 +216,9 @@ func (h *changeHandler) put(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toDTO(c))
 }
 
-// list serves GET /api/v1/changes?project=&state=&... -- every filter,
-// search, sort and page parameter is carried through a store.Query built
-// by parseChangeQuery and handed to QueryChanges, never assembled into SQL
-// here. A field parseChangeQuery cannot resolve against store's own
-// allowlist surfaces as ErrUnknownField, mapped below to 400, naming the
-// field and the accepted alternatives -- never a 500, and never a
-// silently ignored parameter.
+// list serves GET /api/v1/changes: every change of every project, unfiltered.
 func (h *changeHandler) list(w http.ResponseWriter, r *http.Request) {
-	q, err := parseChangeQuery(r.Context(), h.store, r)
-	if err != nil {
-		writeParseOrStoreError(w, h.logger, "resolve project for changes list", err)
-		return
-	}
-
-	changes, total, err := h.store.QueryChanges(r.Context(), q)
+	changes, err := h.store.ListChanges(r.Context())
 	if err != nil {
 		status, msg := mapStoreError(h.logger, "list changes", err)
 		writeError(w, status, msg)
@@ -280,7 +229,7 @@ func (h *changeHandler) list(w http.ResponseWriter, r *http.Request) {
 	for i, c := range changes {
 		dtos[i] = toDTO(c)
 	}
-	writeJSON(w, http.StatusOK, listChangesResponse{Total: total, Changes: dtos})
+	writeJSON(w, http.StatusOK, listChangesResponse{Total: len(dtos), Changes: dtos})
 }
 
 // stateFindResponse is the one JSON object the find route prints: the same
@@ -372,87 +321,4 @@ func (h *changeHandler) heads(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, changeHeadsResponse{Rows: rows})
-}
-
-// reservedQueryParams are the query parameters list interprets itself.
-// Every other parameter present is treated as an equality filter on that
-// field name -- resolved, or rejected, by store.QueryChanges' own
-// allowlist. This handler never decides which field names are valid; it
-// only shapes the request into a store.Query and lets the store answer
-// that question, per query.go's "the entire dynamic-SQL surface" design.
-var reservedQueryParams = map[string]bool{
-	"q":      true,
-	"sort":   true,
-	"limit":  true,
-	"offset": true,
-}
-
-// parseChangeQuery turns r's query string into a store.Query: "q" becomes
-// the free-text search term, "sort" a comma-separated list of fields (a
-// "-" prefix means descending), "limit"/"offset" the page, and every other
-// parameter an equality filter. Filters are sorted by field name so the
-// resulting Query is deterministic regardless of net/http's unordered
-// url.Values map -- callers that inspect q.Filters (including this
-// package's own tests) see a stable order.
-//
-// The "project" filter, if present, is resolved through
-// resolveProjectParam (stats.go) before it becomes a Filter -- the same
-// display-name rule every stats view applies to its own "project"
-// parameter, applied here at this endpoint's one parse site rather than
-// reimplemented.
-func parseChangeQuery(ctx context.Context, resolver projectResolver, r *http.Request) (store.Query, error) {
-	values := r.URL.Query()
-	q := store.Query{Search: values.Get("q")}
-
-	if sortParam := values.Get("sort"); sortParam != "" {
-		for _, field := range strings.Split(sortParam, ",") {
-			field = strings.TrimSpace(field)
-			if field == "" {
-				continue
-			}
-			desc := false
-			if strings.HasPrefix(field, "-") {
-				desc = true
-				field = field[1:]
-			}
-			q.Sort = append(q.Sort, store.SortKey{Field: field, Desc: desc})
-		}
-	}
-
-	if v := values.Get("limit"); v != "" {
-		// parseLimit (stats.go) rejects a negative value -- including
-		// store.NoLimit's own -1 -- which a bare strconv.Atoi would not:
-		// see its own doc comment (post-commit review finding F3, task 11)
-		// for why this endpoint had the same gap as the stage-runs listing.
-		n, err := parseLimit(v)
-		if err != nil {
-			return store.Query{}, err
-		}
-		q.Limit = n
-	}
-	if v := values.Get("offset"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return store.Query{}, fmt.Errorf("invalid offset %q: must be an integer", v)
-		}
-		q.Offset = n
-	}
-
-	for field, vals := range values {
-		if reservedQueryParams[field] || len(vals) == 0 || vals[0] == "" {
-			continue
-		}
-		value := vals[0]
-		if field == "project" {
-			resolved, err := resolveProjectParam(ctx, resolver, value)
-			if err != nil {
-				return store.Query{}, err
-			}
-			value = resolved
-		}
-		q.Filters = append(q.Filters, store.Filter{Field: field, Op: store.OpEq, Value: value})
-	}
-	sort.Slice(q.Filters, func(i, j int) bool { return q.Filters[i].Field < q.Filters[j].Field })
-
-	return q, nil
 }

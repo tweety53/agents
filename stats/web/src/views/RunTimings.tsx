@@ -6,11 +6,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchStatsView, getRunTimings, NOT_CATEGORIES, type RunMetric, type RunTimings as RunTimingsDTO, type StateBoardRow, type TimeSplit } from "../api";
 import { Chip } from "../components/Chip";
-import { formatUsd, hm } from "../format";
+import { formatUsd, hm, pct } from "../format";
 import { projectLabel } from "../lib/projectLabel";
 import { StatePill } from "./StateBoard";
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
 const stamp = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).replace(",", "");
 
@@ -24,7 +23,7 @@ const GROUPS = [
 type Group = (typeof GROUPS)[number][0];
 
 // The rows the prototype always draws; any other gap shows only when present.
-const DQ_ALWAYS = new Set(["open-stage-runs", "unlinked", "no-tokens", "aborted-ran", "uncategorised", "journal", "retimed"]);
+const DQ_ALWAYS = new Set(["open-stage-runs", "unlinked", "no-tokens", "aborted-ran", "uncategorised", "retimed"]);
 
 function Src({ kind, title }: { kind: string; title?: string }) {
   return (
@@ -191,9 +190,7 @@ function Body({ run, titles }: { run: RunTimingsDTO; titles: Map<string, string>
           <Kpi bare name="Fix rounds" m={c.fixRounds} value={`${c.fixRounds.value.verify} · ${c.fixRounds.value.panel}`} hint="verify / visual · panel" />
           <Kpi bare name="Departures / visual round" m={c.departures} value={deps.length ? `${deps[0]} → ${deps[deps.length - 1]}` : "—"} hint={deps.join(" · ")} />
           <Kpi bare name="Findings" m={c.findings} value={`${c.findings.value.critical} · ${c.findings.value.important} · ${c.findings.value.minor}`} hint="critical · important · minor" />
-          <Kpi bare name="Flaky retries" m={c.flakyRetries} value={c.flakyRetries.value.retries} hint={`over ${c.flakyRetries.value.runs} verify runs`} />
           <Kpi bare name="Rows open · aborted · blocked" m={c.rows} value={`${c.rows.value.open} · ${c.rows.value.aborted} · ${c.rows.value.blocked}`} />
-          <Kpi bare name="Journal pending" m={c.journalPending} value={c.journalPending.value} />
         </div>
       </section>
 
@@ -298,7 +295,7 @@ export function RunTimings({ project, change }: { project: string; change: strin
           {board && <StatePill row={board} />}
         </div>
         <p className="lb-sub">
-          Project {projectLabel(project)} · <a href="#/run-costs">Compare with another run →</a>
+          Project {projectLabel(project)}
         </p>
       </div>
       {state.run ? (

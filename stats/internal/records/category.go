@@ -31,7 +31,7 @@ var Categories = []CategoryRow{
 	{ID: "panel-fixer", Label: "panel fixer", Key: regexp.MustCompile(`^panel-fix-`)},
 	{ID: "merger", Label: "merger", Key: regexp.MustCompile(`^panel-\d+-merger`)},
 	{ID: "minor-fixer", Label: "minor fixer", Key: regexp.MustCompile(`^panel-\d+-minor-fix$`)},
-	// A task-<ids>-reviewer key is the retired per-task review's, folded into the panel's (0120).
+	// A task-<ids>-reviewer key is the retired per-task review's, folded into the panel's.
 	{ID: "panel-reviewer", Label: "panel reviewer", Key: regexp.MustCompile(`^(panel-\d+-|tasks?-[\d+]+-reviewer)`)},
 	{ID: "runner", Label: "runner", Key: regexp.MustCompile(`^runner-\d+$`)},
 	{ID: "full-suite-fixer", Label: "full-suite fixer", Key: regexp.MustCompile(`^full-suite-fix-\d+$`)},

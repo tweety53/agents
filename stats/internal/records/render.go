@@ -24,96 +24,35 @@ import (
 // `finding-reproducer:` block --
 // is now this file's obligation rather than an agent's discipline.
 
-// markerLabels are the marker labels the two panel guards read, plus the
-// pass-log labels this renderer itself writes structurally. They are
-// listed here because neutraliseMarkers has to know them, not as a second
-// definition of the marker format: the format itself is stated in
-// skills/flow/review-panel.md and enforced by the two guards, and this list
-// is only the set of prefixes whose colon must not survive into free
-// text. fix-mutation and fix-mutations-total are structural in the pass
-// log section below, so a pass note or mutation field quoting them is
-// neutralised the same way, or a quoted line could stand in for a real
-// one. `flow record pass` reads the list too, to refuse a note that opens
-// with one of them.
-var markerLabels = []string{
-	"findings-total",
-	"finding-status",
-	"reproducers-total",
-	"finding-reproducer",
-	"fix-mutations-total",
-	"fix-mutation",
-}
-
-// MarkerLabels returns a copy of the marker labels, so no caller can change
-// the set neutraliseMarkers works from.
-func MarkerLabels() []string { return slices.Clone(markerLabels) }
-
-// markerColonSubstitute is U+A789 MODIFIER LETTER COLON, which reads as a
-// colon and is not one. See neutraliseMarkers for why the substitution
-// exists at all.
-const markerColonSubstitute = "꞉"
-
-// neutraliseMarkers makes operator-authored text safe to place in a
-// rendered record.
-//
-// SUBSTITUTION: after any of the marker labels above, an ASCII colon
-// (U+003A) is replaced by U+A789 MODIFIER LETTER COLON, so that
-// `finding-status: F9 fixed` written inside a note renders as
-// `finding-status<U+A789> F9 fixed`. It still reads as the text the
-// operator wrote and matches none of the guards' patterns.
-//
-// WHY IT IS NEEDED. A finding's note and location are operator text. A
-// validly-formatted marker written inside prose is byte-for-byte
-// indistinguishable from a real one: quoted in a table cell it reads
-// as a line naming `finding-status:` that is not a marker, and reaching the start of a line it would add a finding
-// that does not exist. The record's own format rule -- do not quote the
-// marker format inside the record -- is exactly this hazard, and the
-// renderer is now the only writer that can honour it.
-//
-// WHY ON THE WAY OUT. The store keeps the operator's text verbatim. A
-// note is evidence, and rewriting it on the way in would destroy the
-// only copy of what the slot actually said; the rendering is derived and
-// can be regenerated, so it is the safe place to alter.
-//
-// Line breaks are flattened to spaces in the same pass, for the same
-// reason and one more: an embedded newline both breaks the Markdown table
-// and can carry the second half of a note to the start of a line, and it
-// would break the unbroken marker span if it appeared in a status or a
-// reproducer.
-func neutraliseMarkers(s string) string {
+// flattenLines makes operator-authored text safe to place in a rendered
+// record: an embedded newline both breaks the Markdown table and can carry
+// the second half of a note to the start of a line, so line breaks become
+// spaces. The store keeps the text verbatim; the rendering is derived.
+func flattenLines(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	for _, label := range markerLabels {
-		s = strings.ReplaceAll(s, label+":", label+markerColonSubstitute)
-	}
-	return s
+	return strings.ReplaceAll(s, "\n", " ")
 }
 
-// tableCell is neutraliseMarkers plus the one escape a GFM table needs: an
+// tableCell is flattenLines plus the one escape a GFM table needs: an
 // unescaped pipe in a cell shifts every column after it. Neither guard
 // parses the table, so this is for the reader rather than for them.
 func tableCell(s string) string {
 	if s == "" {
 		return " "
 	}
-	return strings.ReplaceAll(neutraliseMarkers(s), "|", `\|`)
+	return strings.ReplaceAll(flattenLines(s), "|", `\|`)
 }
 
 // lineageCell words a finding's lineage (KAN-507) for the table's Lineage
-// column: `supersedes F<n>`, `regression of F<n>`, both joined by "; " when
-// a finding carries the two kinds at once, or the empty string when it
-// carries neither -- tableCell renders that as a blank cell, the ordinary
-// shape of most findings. It is words rather than a bare ref pair because
+// column: `supersedes F<n>`, or the empty string when it carries none --
+// tableCell renders that as a blank cell, the ordinary shape of most findings. It is words rather than a bare ref pair because
 // the cell is read in one glance with the row's note: which KIND of link
 // it carries is the fact a fix round's churn signal turns on.
 func lineageCell(f Finding) string {
 	parts := make([]string, 0, 2)
 	if strings.TrimSpace(f.Supersedes) != "" {
 		parts = append(parts, "supersedes "+f.Supersedes)
-	}
-	if strings.TrimSpace(f.RegressionOf) != "" {
-		parts = append(parts, "regression of "+f.RegressionOf)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -147,7 +86,7 @@ func lineageCell(f Finding) string {
 func RenderPanel(r Run) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "# Review panel — %s\n\n", neutraliseMarkers(r.Change))
+	fmt.Fprintf(&b, "# Review panel — %s\n\n", flattenLines(r.Change))
 	b.WriteString("Rendered from the store. Do not edit: the findings are rows, and the next render overwrites this file.\n\n")
 
 	b.WriteString("| ID | Round | Slot | Severity | Location | Note | Lineage |\n")
@@ -161,17 +100,17 @@ func RenderPanel(r Run) string {
 
 	fmt.Fprintf(&b, "findings-total: %d\n", len(r.Findings))
 	for _, f := range r.Findings {
-		fmt.Fprintf(&b, "finding-status: %s %s\n", neutraliseMarkers(f.Ref), neutraliseMarkers(f.Status))
+		fmt.Fprintf(&b, "finding-status: %s %s\n", flattenLines(f.Ref), flattenLines(f.Status))
 	}
 	b.WriteString("\n")
 
 	fmt.Fprintf(&b, "reproducers-total: %d\n", len(r.Findings))
 	for _, f := range r.Findings {
-		repro := neutraliseMarkers(f.Reproducer)
+		repro := flattenLines(f.Reproducer)
 		if strings.TrimSpace(repro) == "" {
 			repro = "none — no reproducer was recorded for this finding"
 		}
-		fmt.Fprintf(&b, "finding-reproducer: %s %s\n", neutraliseMarkers(f.Ref), repro)
+		fmt.Fprintf(&b, "finding-reproducer: %s %s\n", flattenLines(f.Ref), repro)
 	}
 
 	// The pass log (KAN-331): the pass-by-pass metadata lines and the fix
@@ -206,7 +145,7 @@ func RenderPanel(r Run) string {
 			var keys []string
 			for _, d := range r.Dispatches {
 				if n, ok := PanelDispatchRound(d); ok && n == round {
-					keys = append(keys, neutraliseMarkers(d.Key))
+					keys = append(keys, flattenLines(d.Key))
 				}
 			}
 			if len(keys) > 0 {
@@ -214,7 +153,7 @@ func RenderPanel(r Run) string {
 			}
 			for _, p := range r.Passes {
 				if p.Round == round {
-					fmt.Fprintf(&b, "- %s\n", neutraliseMarkers(p.Note))
+					fmt.Fprintf(&b, "- %s\n", flattenLines(p.Note))
 				}
 			}
 			// A finding another finding of the same round supersedes is the
@@ -245,18 +184,6 @@ func RenderPanel(r Run) string {
 			} else {
 				fmt.Fprintf(&b, "- verdict: fix (%d Critical, %d Important)\n", critical, important)
 			}
-			mutations := 0
-			for _, m := range r.Mutations {
-				if m.Round != round {
-					continue
-				}
-				mutations++
-				fmt.Fprintf(&b, "fix-mutation: %s — %s — %s\n",
-					neutraliseMarkers(m.Path), neutraliseMarkers(m.Mutated), neutraliseMarkers(m.Test))
-			}
-			if mutations > 0 {
-				fmt.Fprintf(&b, "fix-mutations-total: %d\n", mutations)
-			}
 		}
 	}
 
@@ -264,13 +191,13 @@ func RenderPanel(r Run) string {
 }
 
 // passLogRounds lists the distinct rounds a change's pass-log rows carry,
-// ascending -- the rows themselves decide, so a round holding only passes,
-// or only mutations, still renders -- plus every round a panel dispatch ran
+// ascending -- the rows themselves decide, so a round holding only passes
+// still renders -- plus every round a panel dispatch ran
 // in, once the change has any pass-log row, so a round whose pass rows were
 // never recorded still shows. A change with no pass-log row at all renders
 // no section, as before.
 func passLogRounds(r Run) []int {
-	if len(r.Passes) == 0 && len(r.Mutations) == 0 {
+	if len(r.Passes) == 0 {
 		return nil
 	}
 	seen := map[int]bool{}
@@ -283,9 +210,6 @@ func passLogRounds(r Run) []int {
 	}
 	for _, p := range r.Passes {
 		add(p.Round)
-	}
-	for _, m := range r.Mutations {
-		add(m.Round)
 	}
 	for _, d := range r.Dispatches {
 		if n, ok := PanelDispatchRound(d); ok {
@@ -377,41 +301,29 @@ type apportionedDelta struct {
 }
 
 // unattributed is the bag's "unattributed" object: the reason
-// internal/store's MarkDispatchesUnattributed and
-// internal/harvest/watcher.go's resolveSessionTokens recorded for a
+// internal/store's MarkDispatchUnattributed (and, in historic rows, the
+// session-token give-up) recorded for a
 // dispatch whose cost could not be attributed, plus the candidate count
-// for the two reasons that are ambiguities. Candidates is meaningless,
-// and left at its zero value, for reasonSessionNeverBound, which is not
-// an ambiguity. (The third producer, the watcher's dispatch-grain
-// stamp, was removed by KAN-414 when that ambiguity became an
-// apportionment; reasonDispatchAmbiguous's literal and its wording stay
-// for rows stamped before the change.)
+// for reasonSessionAmbiguous. Candidates is meaningless, and left at its
+// zero value, for reasonSessionNeverBound.
 type unattributed struct {
 	Reason     string `json:"reason"`
 	Candidates int    `json:"candidates"`
 }
 
-// The three reason strings a producer writes, mirrored from
+// The two reason strings a producer writes, mirrored from
 // internal/harvest/watcher.go's unexported constants of the same name.
-// tokenLine keys its wording off these exact strings -- never off
-// Candidates > 0 -- because reasonSessionAmbiguous and
-// reasonDispatchAmbiguous both carry a nonzero Candidates and count
-// different things: one counts sessions a token matched, the other counts
-// dispatches a record could not be told apart from. Rendering a session
-// count behind the words "concurrent dispatches" would misreport the
-// measurement rather than abbreviate it.
+// tokenLine keys its wording off these exact strings, never off
+// Candidates > 0.
 const (
 	reasonSessionNeverBound = "session never bound"
 	reasonSessionAmbiguous  = "matched more than one session"
-	reasonDispatchAmbiguous = "matched more than one dispatch"
 )
 
 // reasonNotMeasured is the one wording for the never-measured state -- the
 // word tokenLine renders where a bag carries no tokens figure at all, and
-// the key CostStatusOf counts that same state under. One constant, not two
-// literals: the ledger line and the cost-status count must agree by
-// construction, not by a comment asking them to stay in step (kan-401's
-// review panel, F3). It is deliberately not a producer reason -- no
+// the reason CostReason answers for that same state. One constant, not two
+// literals: the ledger line and CostReason agree by construction. It is deliberately not a producer reason -- no
 // watcher or store writer stamps it -- so a producer could in principle
 // stamp the same literal and collapse into this bucket; no producer does
 // (the three constants above are the whole stamped vocabulary), and the
@@ -467,17 +379,15 @@ type tokenBucket struct {
 // TOKENS OUTRANKS UNATTRIBUTED. A dispatch can carry both: a session
 // marked given up after a dispatch under it was already measured is a
 // contradiction the store resolves by keeping the measurement (see
-// internal/store's MarkDispatchesUnattributed), and a real figure outranks
+// internal/store's MarkDispatchUnattributed), and a real figure outranks
 // a stale stamp here too. Only once Tokens is nil does an Unattributed
 // stamp get a say.
 //
 // THE FOUR STATES. Where Unattributed is present, its Reason selects the
 // wording: reasonSessionNeverBound renders with no count,
-// reasonSessionAmbiguous and reasonDispatchAmbiguous each render with
-// Candidates but under DIFFERENT wordings, because they count different
-// things -- see the constants' own comment. A reason none of the three
+// reasonSessionAmbiguous renders with Candidates. A reason none of the two
 // matches is not `not measured`: it is still a producer's statement that
-// attribution failed, so it renders verbatim (through neutraliseMarkers,
+// attribution failed, so it renders verbatim (through flattenLines,
 // like every other externally-sourced string in this file) rather than
 // being collapsed into the state that means nothing was ever attempted. An
 // Unattributed bag with no recognised key at all -- Reason "" -- falls
@@ -518,10 +428,8 @@ func tokenLine(raw json.RawMessage) string {
 		return "cost unattributed — session never bound"
 	case reasonSessionAmbiguous:
 		return fmt.Sprintf("cost unattributed — the session token matched %d sessions", m.Unattributed.Candidates)
-	case reasonDispatchAmbiguous:
-		return fmt.Sprintf("cost unattributed — indistinguishable from %d concurrent dispatches", m.Unattributed.Candidates)
 	default:
-		return "cost unattributed — " + neutraliseMarkers(reason)
+		return "cost unattributed — " + flattenLines(reason)
 	}
 }
 
@@ -533,7 +441,7 @@ func orElse(s, fallback string) string {
 	if strings.TrimSpace(s) == "" {
 		return fallback
 	}
-	return neutraliseMarkers(s)
+	return flattenLines(s)
 }
 
 // keyTask is the task-id prefix of implement.md's dispatch key shapes
@@ -575,7 +483,7 @@ func taskOf(d Dispatch) string {
 func RenderLedger(r Run) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "# SDD ledger — %s\n\n", neutraliseMarkers(r.Change))
+	fmt.Fprintf(&b, "# SDD ledger — %s\n\n", flattenLines(r.Change))
 	b.WriteString("Rendered from the store. Do not edit: every dispatch is a row, and the next render overwrites this file.\n\n")
 
 	if len(r.Dispatches) == 0 {
@@ -588,10 +496,10 @@ func RenderLedger(r Run) string {
 		fmt.Fprintf(&b, "- Task: %s\n", orElse(taskOf(d), "no task"))
 		fmt.Fprintf(&b, "- Role: %s\n", orElse(d.Role, "not recorded"))
 		if strings.TrimSpace(d.Slot) != "" {
-			fmt.Fprintf(&b, "- Slot: %s\n", neutraliseMarkers(d.Slot))
+			fmt.Fprintf(&b, "- Slot: %s\n", flattenLines(d.Slot))
 		}
 		if strings.TrimSpace(d.Key) != "" {
-			fmt.Fprintf(&b, "- Key: %s\n", neutraliseMarkers(d.Key))
+			fmt.Fprintf(&b, "- Key: %s\n", flattenLines(d.Key))
 		}
 		// The label is what the dispatch asked for; the metrics name what
 		// served it, shown beside the label when they differ (decision
@@ -617,21 +525,9 @@ func RenderLedger(r Run) string {
 			fmt.Fprintf(&b, "- Cost: $%.2f (part of its stage's cost)\n", *served.CostUSD)
 		}
 		fmt.Fprintf(&b, "- Commit: %s\n", orElse(d.CommitSHA, "no commit"))
-		// Conditional, in the shape the Slot and Notes lines use, rather
-		// than orElse-defaulted: every implementer dispatch and the primary
-		// reviewer's own dispatch read the whole diff and legitimately
-		// record no base, and a `- Diff base: no base` line on each of them
-		// is noise that says nothing.
-		if strings.TrimSpace(d.DiffBase) != "" {
-			fmt.Fprintf(&b, "- Diff base: %s\n", neutraliseMarkers(d.DiffBase))
-		}
-		// The pair judge's pick, when one was recorded (kan-1119 self-review, F11).
-		if strings.TrimSpace(d.PairPick) != "" {
-			fmt.Fprintf(&b, "- Pair pick: %s\n", neutraliseMarkers(d.PairPick))
-		}
 		fmt.Fprintf(&b, "- Outcome: %s\n", orElse(d.Outcome, "not recorded"))
 		if d.Cause != "" {
-			fmt.Fprintf(&b, "- Cause: %s\n", neutraliseMarkers(d.Cause))
+			fmt.Fprintf(&b, "- Cause: %s\n", flattenLines(d.Cause))
 		}
 		started := "not recorded"
 		if !d.StartedAt.IsZero() {
@@ -646,9 +542,6 @@ func RenderLedger(r Run) string {
 			fmt.Fprintf(&b, "- Ended: %s (%s)\n", d.EndedAt.UTC().Format(time.RFC3339), span)
 		}
 		fmt.Fprintf(&b, "- Tokens: %s\n", tokenLine(d.Metrics))
-		if strings.TrimSpace(d.Notes) != "" {
-			fmt.Fprintf(&b, "- Notes: %s\n", neutraliseMarkers(d.Notes))
-		}
 		b.WriteString("\n")
 	}
 
@@ -694,9 +587,9 @@ func RenderToolErrors(r Run) (string, bool) {
 		fmt.Fprintf(&b, "## Dispatch %d — %s\n\n", d.Seq, orElse(d.Role, "role not recorded"))
 		for _, k := range keys[:min(len(keys), maxToolErrorsShown)] {
 			e := events[k]
-			fmt.Fprintf(&b, "- Failed: %s `%s` — %s", neutraliseMarkers(e.Tool), neutraliseMarkers(e.Input), neutraliseMarkers(e.Error))
+			fmt.Fprintf(&b, "- Failed: %s `%s` — %s", flattenLines(e.Tool), flattenLines(e.Input), flattenLines(e.Error))
 			if e.Fix != "" {
-				fmt.Fprintf(&b, "; fixed by `%s`", neutraliseMarkers(e.Fix))
+				fmt.Fprintf(&b, "; fixed by `%s`", flattenLines(e.Fix))
 			}
 			b.WriteString("\n")
 		}

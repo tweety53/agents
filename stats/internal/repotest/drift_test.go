@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tweety53/agents/stats/internal/modelpolicy"
 )
 
 // The drift checks: each pins one index or table against the files or code it names, so a file,
@@ -59,7 +61,7 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	seen := 0
-	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow", "mods", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts") {
+	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts") {
 		for _, m := range slashCommand.FindAllStringSubmatch(body, -1) {
 			seen++
 			if m[1] == "flow-contracts" {
@@ -76,17 +78,12 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	}
 }
 
-// TestEveryPolicyRoleHasACaller: every role of the **Allowed pairs** table
-// (skills/flow-contracts/model-policy.md) is dispatched somewhere — a skill's `Role: <id>` line or
+// TestEveryPolicyRoleHasACaller: every role of modelpolicy.Roles is dispatched somewhere — a skill's `Role: <id>` line or
 // `pair-judge <id>` call, or the id as a string literal in a guard — so a role nothing dispatches
 // is retired rather than left in the policy.
 func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	policy, err := os.ReadFile(filepath.Join(root, "skills/flow-contracts/model-policy.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var corpus strings.Builder
 	for rel, body := range readTree(t, root, []string{"skills", "rules"}, ".md", ".mdc") {
 		if rel != "skills/flow-contracts/model-policy.md" {
@@ -100,12 +97,8 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 			code.WriteString(body)
 		}
 	}
-	rows := roleRow.FindAllStringSubmatch(string(policy), -1)
-	if len(rows) == 0 {
-		t.Fatal("model-policy.md carries no Allowed pairs role row")
-	}
-	for _, m := range rows {
-		id := m[1]
+	for _, e := range modelpolicy.Roles {
+		id := e.Role
 		called := regexp.MustCompile(`(?:Role: |pair-judge )`+regexp.QuoteMeta(id)+`(?:[^a-z0-9-]|$)`).MatchString(text) ||
 			strings.Contains(code.String(), `"`+id+`"`)
 		if !called {
@@ -118,13 +111,13 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 var registryKey = regexp.MustCompile(`Registry\["([a-z0-9-]+)"\] = `)
 
 // TestEveryRegisteredGuardIsInvoked: every guard.Registry key is run from somewhere — a
-// `flow-guard <name>` call in a skill, rule, hook, mod, script or project file, or its name as a
-// string literal in another Go file — so a guard nothing calls is retired rather than kept.
+// `flow-guard <name>` (or `flow-guard-hook <name>`) call in skills/, commands-claude/ or stats/cmd/ — so a guard nothing calls
+// is retired rather than kept.
 func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	var text strings.Builder
-	for _, body := range readTree(t, root, []string{"skills", "rules", ".flow", "CLAUDE.md", "setup.sh"}, ".md", ".mdc", ".sh", ".json") {
+	for _, body := range readTree(t, root, []string{"skills", "commands-claude", "stats/cmd"}, ".md", ".mdc", ".sh", ".json", ".go") {
 		text.WriteString(body)
 	}
 	goFiles := readTree(t, root, []string{"stats/internal", "stats/cmd"}, ".go")
@@ -140,22 +133,10 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 		t.Fatal("no guard.Registry key found: the scan is broken")
 	}
 	for name, home := range registered {
-		if regexp.MustCompile(`flow-guard ` + regexp.QuoteMeta(name) + `(?:[^a-z0-9-]|$)`).MatchString(text.String()) {
+		if regexp.MustCompile(`flow-guard(?:-hook)? ` + regexp.QuoteMeta(name) + `(?:[^a-z0-9-]|$)`).MatchString(text.String()) {
 			continue
 		}
-		lit, reg := `"`+name+`"`, `Registry["`+name+`"] = `
-		called := false
-		for rel, body := range goFiles {
-			if strings.HasSuffix(rel, "_test.go") || rel == "stats/internal/records/types.go" {
-				continue
-			}
-			if n := strings.Count(body, lit); n > strings.Count(body, reg) {
-				called = true
-				break
-			}
-		}
-		if !called {
-			t.Errorf("guard %s (%s) is registered and never invoked", name, home)
-		}
+		t.Errorf("guard %s (%s) is registered and never invoked", name, home)
+
 	}
 }

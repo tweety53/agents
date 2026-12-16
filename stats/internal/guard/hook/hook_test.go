@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +55,16 @@ func TestBlockUnsafeCommands(t *testing.T) {
 	edit := func(path string) string {
 		return payloadJSON(t, map[string]any{"tool_name": "Edit", "cwd": linked, "tool_input": map[string]any{"file_path": path}})
 	}
+	quoted := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(quoted, []byte(`{"type":"user","message":{"content":"<command-name>/flow-interactive</command-name> start"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name, payload, deny string // deny is a substring of the reason, "" for allowed
 	}{
+		{"main-thread Bash whose transcript quotes the /flow-interactive tag", payloadJSON(t, map[string]any{
+			"tool_name": "Bash", "session_id": "s1", "cwd": linked, "transcript_path": quoted,
+			"tool_input": map[string]any{"command": "ls"}}), ""},
 		{"edit into main", edit(filepath.Join(main, "a.go")), "is the main checkout of repo"},
 		{"edit into a linked worktree", edit(filepath.Join(linked, "a.go")), ""},
 		{"commit in main", bash("git commit -m x", main), "is the main checkout of repo"},
@@ -176,13 +186,6 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
 	h := trackerStore(t, main)
-	pick := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", "task-1-implementer.pick")
-	if err := os.MkdirAll(filepath.Dir(pick), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pick, []byte("opus flow-low judge cheapest fit\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer
 	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
 		"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
@@ -206,7 +209,7 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 
 	token := caller.For("s1", "")
 	want := "record dispatch begin -C " + linked + " -change c1 -role implementer -model opus -effort low -task 1 -request 2" +
-		" -key task-1-implementer -session-token " + token + " -policy-role implementer -pair-pick judge: cheapest fit\n" +
+		" -key task-1-implementer -session-token " + token + "\n" +
 		"record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token +
 		" -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + sha + "\n"
 	if b := h.flowLog(); b != want {
@@ -272,7 +275,7 @@ func TestDispatchTrackerBeginsAPerTaskRow(t *testing.T) {
 func TestDispatchTrackerBeginsAPointerPromptPanelReviewer(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
-	for _, c := range []struct{ desc, key, policy string }{
+	for _, c := range []struct{ desc, key, row string }{
 		{"panel-1-test-sanity rerun", "panel-1-test-sanity", "panel-rerun"},
 		{"panel-0-primary review", "panel-0-primary", "panel-reviewer"},
 	} {
@@ -284,9 +287,8 @@ func TestDispatchTrackerBeginsAPointerPromptPanelReviewer(t *testing.T) {
 			t.Fatalf("%s: rc %d, out %q", c.desc, rc, out)
 		}
 		b := h.flowLog()
-		if !strings.Contains(b, " -role reviewer ") || !strings.Contains(b, " -key "+c.key+" ") ||
-			!strings.Contains(b, " -policy-role "+c.policy) {
-			t.Errorf("%s: flow calls:\n%s\nwant a reviewer row %s under %s", c.desc, b, c.key, c.policy)
+		if !strings.Contains(b, " -role "+c.row+" ") || !strings.Contains(b, " -key "+c.key+" ") {
+			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s", c.desc, b, c.row, c.key)
 		}
 	}
 }
@@ -319,7 +321,7 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 	const before, after = "2026-12-04T22:59:22.103846Z", "2026-12-04T23:08:00Z"
 	otherRequest := row("task-1", "", "", token, before)
 	otherRequest["request"] = 1
-	beginArgs := " -change c1 -role implementer -model opus -effort low -task 1 -request 2 -key task-1 -session-token " + token + " -policy-role implementer"
+	beginArgs := " -change c1 -role implementer -model opus -effort low -task 1 -request 2 -key task-1 -session-token " + token
 	for _, c := range []struct {
 		name      string
 		byUser    bool
@@ -601,7 +603,8 @@ func pairStore(t *testing.T, main, state string, policyStatus int) *hookFake {
 				`"implementer":{"base":["opus/flow-low","sonnet/flow-low"],"optin":[]},`+
 				`"operator-asked":{"base":["sonnet/flow-low"],"optin":["opus/flow-medium"]},`+
 				`"planner":{"base":["opus/flow-planner@medium"],"optin":[]},`+
-				`"general":{"base":["sonnet/flow-low"],"optin":[]}}`)
+				`"general":{"base":["sonnet/flow-low"],"optin":[]},`+
+				`"agy-only":{"base":["agy/flash"],"optin":[]}}`)
 		case r.URL.Path == "/api/v1/policy":
 			w.WriteHeader(policyStatus)
 		default:
@@ -609,66 +612,6 @@ func pairStore(t *testing.T, main, state string, policyStatus int) *hookFake {
 		}
 	})
 	return &hookFake{store: store}
-}
-
-// pickKey is the key a dispatch of prompt carries: its `Key:` line, else the tool_use_id's.
-func pickKey(prompt string) string {
-	if m := core.KeyLine.FindStringSubmatch(prompt); m != nil {
-		return m[1]
-	}
-	return "agent-tu1"
-}
-
-// writePick saves the pick flow-guard pair-judge would for key: model and the effort its type or
-// the dispatch names.
-func writePick(t *testing.T, main, key, model, effort, typ string) {
-	t.Helper()
-	if effort == "" {
-		effort = strings.TrimPrefix(typ, "flow-")
-	}
-	path := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", key+".pick")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(model+" "+effort+" judge fits\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// An allowed pair is dispatched only when it is the one flow-guard pair-judge picked for the key:
-// no pick file and another pair's pick are denied; a self-review key passes without one.
-func TestDispatchTrackerRequiresThePairJudgesPick(t *testing.T) {
-	t.Parallel()
-	main, linked := repoFixture(t)
-	for _, c := range []struct {
-		name, key, pick, deny string // pick is the pick file's line, "" for none
-	}{
-		{"no pick", "task-1", "", "pair-pick-missing"},
-		{"another pair's pick", "task-1", "sonnet low judge x", "pair-pick-mismatch"},
-		{"a pick of another effort", "task-1", "opus medium judge x", "pair-pick-mismatch"},
-		{"the picked pair", "task-1", "opus low judge x", ""},
-		{"a self-review key needs none", "self-review-pass", "", ""},
-	} {
-		h := pairStore(t, main, "IMPLEMENTING", 200)
-		if c.pick != "" {
-			path := filepath.Join(main+"-worktrees", "c1", ".superpowers", "sdd", "pair-judge", c.key+".pick")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(c.pick+"\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		in := map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": "Key: " + c.key + "\nRole: implementer\n" + pointer}
-		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1", "tool_input": in})
-		out, rc := runHook(t, "dispatch-tracker", p, h)
-		if rc != 0 {
-			t.Errorf("%s: rc %d", c.name, rc)
-		}
-		if c.deny == "" && out != "" || c.deny != "" && !strings.Contains(out, c.deny) {
-			t.Errorf("%s: out %q, want %q", c.name, out, c.deny)
-		}
-	}
 }
 
 // In a flow session whose change is not FINISHED, a dispatch whose subagent_type + model + effort
@@ -708,10 +651,10 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 		{"policy unreadable", "s1", "IMPLEMENTING", 500, "Explore", "opus", "", "find things", nil},
 		{"policy body unparseable", "s1", "IMPLEMENTING", pairGarbled, "Explore", "opus", "", "find things", nil},
 		{"stage runs unreadable", "s1", "", 200, "Explore", "opus", "", "find things", nil},
+		{"role with no Claude pair", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: agy-1\nRole: agy-only", nil},
 		{"Role id the policy lacks", "s1", "IMPLEMENTING", 200, "flow-high", "opus", "", "Key: visual-verify-1\nRole: visual-verifier", nil},
 	} {
 		h := pairStore(t, main, c.state, c.policy)
-		writePick(t, main, pickKey(c.prompt), c.model, c.effort, c.typ)
 		in := map[string]any{"subagent_type": c.typ, "prompt": c.prompt + "\n" + pointer}
 		if c.model != "" {
 			in["model"] = c.model
@@ -770,30 +713,30 @@ func TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair(t *testing.T) {
 func TestDispatchTrackerResolvesPointerPromptRoles(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
-	for _, c := range []struct{ desc, key, row, policy string }{
-		{"task-3 (Task 3/22)", "task-3", "implementer", "implementer"},
-		{"task-3-implementer", "task-3-implementer", "implementer", "implementer"},
-		{"task-3-reviewer-spec", "task-3-reviewer-spec", "reviewer", "panel-reviewer"},
-		{"recommit-2-1", "recommit-2-1", "panel-fix", "fixer"},
-		{"panel-1-primary review", "panel-1-primary", "reviewer", "panel-reviewer"},
-		{"panel-1-primary rerun", "panel-1-primary", "reviewer", "panel-rerun"},
-		{"panel-fix-2", "panel-fix-2", "panel-fix", "fixer"},
-		{"panel-fix-2-1-retry", "panel-fix-2-1-retry", "panel-fix", "fixer"},
-		{"minor-fix-1", "minor-fix-1", "panel-fix", "fixer"},
-		{"fix-4", "fix-4", "panel-fix", "fixer"},
-		{"fix-4-implementer", "fix-4-implementer", "panel-fix", "fixer"},
-		{"fix-4-review", "fix-4-review", "reviewer", "panel-reviewer"},
-		{"fix-review-4", "fix-review-4", "reviewer", "panel-reviewer"},
-		{"test-fix-1", "test-fix-1", "panel-fix", "fixer"},
-		{"full-suite-fix-1", "full-suite-fix-1", "panel-fix", "fixer"},
-		{"visual-verify", "visual-verify", "visual-verifier", "visual-verifier"},
-		{"visual-verify-home", "visual-verify-home", "visual-verifier", "visual-verifier"},
-		{"plan-1", "plan-1", "planner", "planner"},
-		{"designer-2", "designer-2", "planner", "designer"},
-		{"operator-15", "operator-15", "implementer", "operator-asked"},
-		{"operator-15-retry", "operator-15-retry", "implementer", "operator-asked"},
-		{"explore-1", "explore-1", "explorer", "explorer"},
-		{"design-1", "design-1", "planner", "planner"},
+	for _, c := range []struct{ desc, key, row string }{
+		{"task-3 (Task 3/22)", "task-3", "implementer"},
+		{"task-3-implementer", "task-3-implementer", "implementer"},
+		{"task-3-reviewer-spec", "task-3-reviewer-spec", "panel-reviewer"},
+		{"recommit-2-1", "recommit-2-1", "fixer"},
+		{"panel-1-primary review", "panel-1-primary", "panel-reviewer"},
+		{"panel-1-primary rerun", "panel-1-primary", "panel-rerun"},
+		{"panel-fix-2", "panel-fix-2", "fixer"},
+		{"panel-fix-2-1-retry", "panel-fix-2-1-retry", "fixer"},
+		{"minor-fix-1", "minor-fix-1", "fixer"},
+		{"fix-4", "fix-4", "fixer"},
+		{"fix-4-implementer", "fix-4-implementer", "fixer"},
+		{"fix-4-review", "fix-4-review", "panel-reviewer"},
+		{"fix-review-4", "fix-review-4", "panel-reviewer"},
+		{"test-fix-1", "test-fix-1", "fixer"},
+		{"full-suite-fix-1", "full-suite-fix-1", "fixer"},
+		{"visual-verify", "visual-verify", "visual-verifier"},
+		{"visual-verify-home", "visual-verify-home", "visual-verifier"},
+		{"plan-1", "plan-1", "planner"},
+		{"designer-2", "designer-2", "designer"},
+		{"operator-15", "operator-15", "operator-asked"},
+		{"operator-15-retry", "operator-15-retry", "operator-asked"},
+		{"explore-1", "explore-1", "explorer"},
+		{"design-1", "design-1", "planner"},
 	} {
 		h := trackerStore(t, main)
 		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
@@ -804,9 +747,8 @@ func TestDispatchTrackerResolvesPointerPromptRoles(t *testing.T) {
 			continue
 		}
 		b := h.flowLog()
-		if !strings.Contains(b, " -role "+c.row+" ") || !strings.Contains(b, " -key "+c.key+" ") ||
-			!strings.Contains(b, " -policy-role "+c.policy) {
-			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s under %s", c.desc, b, c.row, c.key, c.policy)
+		if !strings.Contains(b, " -role "+c.row+" ") || !strings.Contains(b, " -key "+c.key+" ") {
+			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s", c.desc, b, c.row, c.key)
 		}
 	}
 }
@@ -845,15 +787,19 @@ func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
 		case r.Host != "records.test": // FLOW_ADDR, read by mistake
 			w.WriteHeader(http.StatusBadGateway)
 		case r.URL.Path == "/api/v1/stage-runs":
-			if gotSort := r.URL.Query().Get("sort"); gotSort != "-started_at" {
-				w.WriteHeader(http.StatusBadRequest)
-				return
+			// The session's runs oldest first, as the store serves them without sort=-started_at;
+			// only the newest (kan-1) is the session's current change.
+			runs := []map[string]any{
+				{"projectKey": "agents", "changeName": "kan-0", "stage": "flow.plan"},
+				{"projectKey": "agents", "changeName": "kan-1", "stage": "flow.implement"},
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"stageRuns": []map[string]any{
-					{"projectKey": "agents", "changeName": "kan-1", "stage": "flow.implement"},
-				},
-			})
+			if r.URL.Query().Get("sort") == "-started_at" {
+				slices.Reverse(runs)
+			}
+			if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n < len(runs) {
+				runs = runs[:n]
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"stageRuns": runs})
 		case r.URL.Path == "/api/v1/changes/agents/kan-1/steps":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"steps": []map[string]any{
@@ -941,6 +887,38 @@ func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
 		}, &out, &bytes.Buffer{})
 		if out.Len() != 0 {
 			t.Fatalf("expected empty output for %q, got %q", nonCmd, out.String())
+		}
+	}
+}
+
+// dtLatestRun asks the store newest first, so it binds to the session's newest open run, else its
+// newest run, never the oldest the store's default order would put first.
+func TestDtLatestRunPicksTheNewestRun(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		runs []map[string]any // oldest first
+		want string
+	}{
+		{"newest closed", []map[string]any{{"changeName": "old", "endedAt": "t"}, {"changeName": "new", "endedAt": "t"}}, "new"},
+		{"newest open", []map[string]any{{"changeName": "old"}, {"changeName": "mid"}, {"changeName": "new", "endedAt": "t"}}, "mid"},
+	} {
+		store := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			runs := slices.Clone(c.runs)
+			if r.URL.Query().Get("sort") == "-started_at" {
+				slices.Reverse(runs)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"stageRuns": runs})
+		})
+		env := core.Env{HTTP: guardtest.Handler{Handler: store}, Getenv: func(k string) string {
+			if k == "FLOW_ADDR" {
+				return "http://flowd.test"
+			}
+			return ""
+		}}
+		got, err := dtLatestRun(env, url.Values{"session_id": {"s1"}}, time.Second)
+		if err != nil || got.change != c.want {
+			t.Errorf("%s: change %q err %v, want %q", c.name, got.change, err, c.want)
 		}
 	}
 }

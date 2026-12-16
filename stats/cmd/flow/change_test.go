@@ -47,7 +47,7 @@ func TestChangeSaveWithoutBundleSavesWhatExists(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			if tc.plan {
-				writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", "# demo\n")
+				writeChangeFile(t, repo, ".flow/changes/demo/tasks.md", "# demo\n")
 			}
 			var stdout, stderr strings.Builder
 			code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
@@ -83,7 +83,7 @@ func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 }
 
 // TestChangeSaveReadsEitherPlanOrNone pins the plan's two places: a
-// /flow-fast plan under .superpowers/sdd/<name>/ is saved as tasks.md, and a
+// plan under .flow/sdd/<name>/ is saved as tasks.md, and a
 // change with no plan at all saves its bundle alone.
 func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 	t.Parallel()
@@ -91,9 +91,9 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 		label, plan string
 		want        []string
 	}{
-		{"flow-fast plan", ".superpowers/sdd/demo/tasks.md", []string{"tasks.md=fast plan", "self-review-context.md=bundle"}},
+		{"sdd plan", ".flow/sdd/demo/tasks.md", []string{"tasks.md=fast plan", "self-review-context.md=bundle"}},
 		{"no plan", "", []string{"self-review-context.md=bundle"}},
-		{"both plans", "both", []string{"tasks.md=spectre plan", "self-review-context.md=bundle"}},
+		{"both plans", "both", []string{"tasks.md=change plan", "self-review-context.md=bundle"}},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			repo := gitRepo(t)
@@ -111,12 +111,12 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 			switch tc.plan {
 			case "":
 			case "both":
-				writeChangeFile(t, repo, "spectre/changes/demo/tasks.md", "spectre plan")
-				writeChangeFile(t, repo, ".superpowers/sdd/demo/tasks.md", "fast plan")
+				writeChangeFile(t, repo, ".flow/changes/demo/tasks.md", "change plan")
+				writeChangeFile(t, repo, ".flow/sdd/demo/tasks.md", "fast plan")
 			default:
 				writeChangeFile(t, repo, tc.plan, "fast plan")
 			}
-			writeChangeFile(t, repo, ".superpowers/sdd/demo/self-review-context.md", "bundle")
+			writeChangeFile(t, repo, ".flow/sdd/demo/self-review-context.md", "bundle")
 			var stdout, stderr strings.Builder
 			if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 				env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
@@ -170,7 +170,7 @@ func TestChangeFilePrintsBody(t *testing.T) {
 }
 
 // TestChangeSaveKeepsEveryWorktreesReports: save keeps each report and
-// measure manifest under .superpowers/sdd/ of the -C worktree and of every
+// measure manifest under .flow/sdd/ of the -C worktree and of every
 // other worktree the change's record names, as reports.<repository>.<file>;
 // a recorded worktree that is gone is skipped.
 func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
@@ -196,11 +196,11 @@ func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 	})
 	srv := newInProc(genuineDaemon(mux.ServeHTTP))
 
-	writeChangeFile(t, repo, ".superpowers/sdd/demo/self-review-context.md", "bundle\n")
-	writeChangeFile(t, repo, ".superpowers/sdd/implementer-report-1.md", "implemented\n")
-	writeChangeFile(t, repo, ".superpowers/sdd/dispatch-context-group-1.md", "not a report\n")
-	writeChangeFile(t, peer, ".superpowers/sdd/verify-report-visual-verify.md", "three departures\n")
-	writeChangeFile(t, peer, ".superpowers/sdd/visual-manifest-task-4.json", "{\"pairs\":[]}\n")
+	writeChangeFile(t, repo, ".flow/sdd/demo/self-review-context.md", "bundle\n")
+	writeChangeFile(t, repo, ".flow/sdd/implementer-report-1.md", "implemented\n")
+	writeChangeFile(t, repo, ".flow/sdd/dispatch-context-group-1.md", "not a report\n")
+	writeChangeFile(t, peer, ".flow/sdd/verify-report-visual-verify.md", "three departures\n")
+	writeChangeFile(t, peer, ".flow/sdd/visual-manifest-task-4.json", "{\"pairs\":[]}\n")
 
 	var stdout, stderr strings.Builder
 	if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},

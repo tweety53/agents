@@ -21,14 +21,14 @@ import (
 // Usage: flow-guard remove-change-worktrees <repo> <name>
 //
 // The worktrees are the ones `git -C <repo> worktree list --porcelain` lists on
-// refs/heads/spectre/<name>, plus every throwaway copy of one, detached or on
+// refs/heads/flow/<name>, plus every throwaway copy of one, detached or on
 // its own flow-copy/ branch (`<worktree>-mutation-<round>`), and every task worktree on a
 // `<name>-t<id>` branch. Every `<name>-t<id>` branch is deleted (-D) once the worktrees are gone. A listed worktree whose directory is gone is
 // already removed: success, its registration pruned.
 //
 // First the save gate: an apply worktree holding a file `flow change save`
-// keeps — the plan, spectre/changes/<name>/tasks.md or
-// .superpowers/sdd/<name>/tasks.md, or .superpowers/sdd/<name>/self-review-context.md,
+// keeps — the plan, .flow/changes/<name>/tasks.md or
+// .flow/sdd/<name>/tasks.md, or .flow/sdd/<name>/self-review-context.md,
 // each gitignored and so the only copy — is refused, exit 1, with
 // "flow change save <name> has not run" when flowd holds no saved copy of that
 // file for that worktree's project (`flow change file`); flowd unreachable is
@@ -41,30 +41,30 @@ import (
 //     does). Ignored files go with `--force`, never asked about: everything
 //     the run needs was committed earlier in it.
 //   every process whose working directory lies inside one of them is stopped
-//     (`STOPPED: <pid> <worktree> — <command>` lines, `flow-guard stop-worktree-processes`);
+//     (`STOPPED: <pid> <worktree> — <command>` lines);
 //   `worktree remove --force` for each copy, then `branch -D
 //     flow-copy/<its last path element>` when that branch exists, then each
 //     apply worktree;
-//   `worktree prune`; `branch -d spectre/<name>` (never -D) when it exists,
+//   `worktree prune`; `branch -d flow/<name>` (never -D) when it exists,
 //     its upstream first set to origin/<base> (the base check 3's
 //     resolve-base-branch printed; with every worktree already gone, the
-//     base recorded as branch.spectre/<name>.flowBase, else origin/HEAD's)
+//     base recorded as branch.flow/<name>.flowBase, else origin/HEAD's)
 //     so -d judges against where the change landed, not a pruned
-//     origin/spectre/<name> or the not-yet-refreshed main checkout; a
+//     origin/flow/<name> or the not-yet-refreshed main checkout; a
 //     refused -d puts the branch's previous upstream back, or unsets it
 //     when it had none;
-//   and `push origin --delete spectre/<name>`, not gated on the local steps —
+//   and `push origin --delete flow/<name>`, not gated on the local steps —
 //   a "remote ref does not exist" refusal is already gone, and prunes the
 //   stale tracking ref with `fetch --prune`.
 //
 // Prints to stdout, one line each:
 //   REFUSED: <worktree> — check <n>: <reason>   a check failed (gate)
-//   REMOVED: <worktree> | <worktree> — already gone | spectre/<name>
+//   REMOVED: <worktree> | <worktree> — already gone | flow/<name>
 //   REFUSED: <worktree> — git worktree remove: <git's message>
-//   REFUSED: spectre/<name> — git branch -d: <git's message>
-//   REMOTE-DELETED: origin/spectre/<name>
-//   REMOTE-GONE: origin/spectre/<name>
-//   REMOTE-REFUSED: origin/spectre/<name> — <git's message>
+//   REFUSED: flow/<name> — git branch -d: <git's message>
+//   REMOTE-DELETED: origin/flow/<name>
+//   REMOTE-GONE: origin/flow/<name>
+//   REMOTE-REFUSED: origin/flow/<name> — <git's message>
 //
 // Exit 0 every check passed and every removal succeeded (whatever the REMOTE-*
 // line says — it is reported); 1 the save gate or a check failed — nothing
@@ -77,7 +77,7 @@ import (
 // integrate-change cleanup (no Registry key names it): the comment above is
 // the contract. It runs Worktree cleanup
 // (skills/flow/land.md) for one repository: checks
-// 1-3 on every apply worktree of spectre/<name>, all before anything is
+// 1-3 on every apply worktree of flow/<name>, all before anything is
 // removed; then the removals, the local branch and the remote branch.
 func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer) int {
 	refuse := func(id, format string, a ...any) int {
@@ -115,9 +115,9 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		}
 	}
 
-	// The save gate (KAN-1073): the change directory and .superpowers/ are
-	// gitignored, so a worktree holding the plan (spectre/changes/<name>/ or
-	// /flow-fast's .superpowers/sdd/<name>/tasks.md) or the self-review
+	// The save gate (KAN-1073): the change directory and .flow/sdd/ are
+	// gitignored, so a worktree holding the plan (.flow/changes/<name>/ or
+	// /flow-fast's .flow/sdd/<name>/tasks.md) or the self-review
 	// bundle holds its only copy until `flow change save` keeps it in flowd
 	// (cmd/flow/change.go's changeSavedFiles). Refused before anything else
 	// when flowd holds none of a file the worktree holds.
@@ -125,9 +125,6 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		{".flow/changes/" + name + "/tasks.md", "tasks.md"},
 		{".flow/sdd/" + name + "/tasks.md", "tasks.md"},
 		{".flow/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
-		{"spectre/changes/" + name + "/tasks.md", "tasks.md"},
-		{".superpowers/sdd/" + name + "/tasks.md", "tasks.md"},
-		{".superpowers/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
 	}
 	for _, wt := range wts {
 		for _, f := range saved {
@@ -211,16 +208,12 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		}
 	}
 	branch := core.ChangeBranch(name)
-	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code != 0 &&
-		git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+core.LegacyChangeBranchPrefix+name).Code == 0 {
-		branch = core.LegacyChangeBranchPrefix + name
-	}
 	if git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Code == 0 {
 		// -d judges against the branch's upstream, else the main checkout's
 		// HEAD — which run 2 refreshes only after cleanup, and which a forge
 		// merge never moved. Pointing the upstream at origin/<base> first
 		// makes -d judge against where the change landed, even after the
-		// forge deleted origin/spectre/<name> and a prune removed its ref.
+		// forge deleted origin/flow/<name> and a prune removed its ref.
 		// With every worktree already gone there is no checkout of the branch
 		// for resolve-base-branch to read: the base recorded on the branch,
 		// else origin/HEAD's, stands in.

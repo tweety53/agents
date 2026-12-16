@@ -16,15 +16,8 @@ var EncodePatchesForTest = encodePatches
 // straight than by driving full attribution records at it.
 var SplitInt64ForTest = splitInt64
 
-// MatchSessionTokensForTest exposes matchSessionTokens to harvest_test's
-// black-box tests -- its many-tokens contract is pinned more directly by
-// calling it straight than by driving a binder per token through RunOnce.
-var MatchSessionTokensForTest = (*Watcher).matchSessionTokens
-
 // JudgeInvocationsForTest and RunVerifyListBeginFromInvocationForTest
-// expose the command parser to harvest_test's black-box tests -- its loop
-// terminators are pinned more directly over a command string than through
-// a transcript driven at RunOnce.
+// expose the command parser to harvest_test's black-box tests.
 var (
 	JudgeInvocationsForTest                 = judgeInvocations
 	RunVerifyListBeginFromInvocationForTest = runVerifyListBeginFromInvocation
@@ -34,9 +27,6 @@ var BestDispatchWindow = bestDispatchWindow
 // The unattributed reason constants, exposed so harvest_test pins
 // internal/records' copy of them against the constants themselves.
 const (
-	ReasonSessionNeverBoundForTest   = reasonSessionNeverBound
-	ReasonSessionAmbiguousForTest    = reasonSessionAmbiguous
-	ReasonSettleDroppedForTest       = reasonSettleDropped
-	ReasonStampPairingDroppedForTest = reasonStampPairingDropped
-	ReasonDispatchMetaGaveUpForTest  = reasonDispatchMetaGaveUp
+	ReasonSettleDroppedForTest      = reasonSettleDropped
+	ReasonDispatchMetaGaveUpForTest = reasonDispatchMetaGaveUp
 )

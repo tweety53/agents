@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
@@ -74,10 +74,10 @@ func olderFile(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// olderProjectKey is fallback.ProjectKey of env's directory, its git read
+// olderProjectKey is config.ProjectKey of env's directory, its git read
 // through env.Exec: the key of the main checkout that owns it.
 func olderProjectKey(env core.Env) (string, error) {
-	key, _, err := fallback.ProjectKeyFrom(core.Abs(env, "."), func(abs string) (string, error) {
+	key, _, err := config.ProjectKeyFrom(core.Abs(env, "."), func(abs string) (string, error) {
 		r := core.Git(env, 0)("-C", abs, "rev-parse", "--git-common-dir")
 		return string(r.Stdout), core.ResultErr(r)
 	})

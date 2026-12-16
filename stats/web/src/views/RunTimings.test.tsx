@@ -85,9 +85,7 @@ function fixture(): RunTimingsDTO {
       fixRounds: m({ verify: 13, panel: 3 }, "Distinct verify fix rounds N (fix-N fixer rows, visual-verify-fix-N, historic verify-fix-N), plus panel-fix rounds.", "derived"),
       departures: m([{ round: "visual-verify-fix-1-rest-gymie", departures: 9 }, { round: "visual-verify-fix-2-gymie", departures: 0 }], "The departures: line of each visual-verify report, by round.", "measured"),
       findings: m({ critical: 2, important: 11, minor: 19 }, "Recorded review findings by canonical severity.", "measured"),
-      flakyRetries: m({ retries: 7, runs: 55 }, "Tests that passed only on their one retry.", "measured"),
       rows: m({ open: 0, aborted: 5, blocked: 15 }, "Dispatch rows by outcome.", "measured"),
-      journalPending: m(0, "Record writes for this change still in the local journal.", "measured"),
     },
     dataQuality: [
       { id: "open-stage-runs", label: "open stage runs", count: 0, detail: [] },
@@ -98,7 +96,6 @@ function fixture(): RunTimingsDTO {
       { id: "uncategorised", label: "uncategorised dispatch keys", count: 0, detail: [] },
       { id: "unreadable-openers", label: "unreadable openers", count: 0, detail: [] },
       { id: "unreconciled-cost", label: "unreconciled cost", count: 1, detail: [] },
-      { id: "journal", label: "record writes pending in the journal", count: 0, detail: [] },
       { id: "retimed", label: "retimed dispatch rows", count: 0, detail: [] },
       { id: "unclaimed-guard-runs", label: "unclaimed guard runs", count: 0, detail: [] },
     ],
@@ -127,7 +124,6 @@ describe("RunTimings", () => {
     const root = await page();
     expect(within(root).getByRole("link", { name: "← Run detail" })).toHaveAttribute("href", `#/run/${P}/${C}`);
     expect(within(root).getByRole("heading", { name: `${C} · timings and costs` })).toBeInTheDocument();
-    expect(within(root).getByRole("link", { name: "Compare with another run →" })).toHaveAttribute("href", "#/run-costs");
     const totals = within(root).getByRole("region", { name: "Run totals" });
     const labels = [...totals.querySelectorAll(".lb-kpi > .lb-lbl")].map((l) => l.firstChild?.textContent);
     expect(labels).toEqual(["Wall clock", "Agent time", "Parent commands", "Idle / parent", "Cost", "Visual-verify loops"]);

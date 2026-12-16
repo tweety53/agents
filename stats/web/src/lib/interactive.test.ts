@@ -33,10 +33,10 @@ describe("interactive helpers", () => {
 });
 
 describe("requestSteps", () => {
-  it("counts a retired stage key as the slim stage that replaced it", () => {
+  it("marks a request stage current while one of its runs is open", () => {
     const run = (stage: string, endedAt?: string) => ({ stage, request: 7, startedAt: "2026-01-01T00:00:00Z", endedAt }) as StageRunDTO;
-    expect(requestSteps([run("flow.load-context", "2026-01-01T00:01:00Z"), run("flow.sdd-tdd")], 7)).toEqual([
-      { stage: "flow.plan", state: "todo" },
+    expect(requestSteps([run("flow.plan", "2026-01-01T00:01:00Z"), run("flow.implement")], 7)).toEqual([
+      { stage: "flow.plan", state: "done" },
       { stage: "flow.implement", state: "current" },
       { stage: "flow.verify", state: "todo" },
       { stage: "flow.land", state: "todo" },

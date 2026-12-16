@@ -19,7 +19,6 @@ type RunInputs struct {
 	Dispatches []records.Dispatch
 	Findings   []records.Finding
 	Stages     []StageRun
-	VerifyRuns []records.VerifyRun
 	// Files is the change's saved tasks.md and reports.* files, by path.
 	Files map[string]string
 }
@@ -53,10 +52,6 @@ func (s *Store) RunInputs(ctx context.Context, refs []ChangeRef) ([]RunInputs, e
 	if err != nil {
 		return nil, fmt.Errorf("store: run inputs: %w", err)
 	}
-	verify, err := readVerifyRunsOf(ctx, tx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: %w", err)
-	}
 	files, err := readRunFilesOf(ctx, tx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("store: run inputs: %w", err)
@@ -66,7 +61,7 @@ func (s *Store) RunInputs(ctx context.Context, refs []ChangeRef) ([]RunInputs, e
 	}
 	out := make([]RunInputs, len(ids))
 	for i, id := range ids {
-		out[i] = RunInputs{Dispatches: dispatches[id], Findings: findings[id], Stages: stages[id], VerifyRuns: verify[id], Files: files[id]}
+		out[i] = RunInputs{Dispatches: dispatches[id], Findings: findings[id], Stages: stages[id], Files: files[id]}
 	}
 	return out, nil
 }
@@ -124,32 +119,6 @@ func readStageRunsOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64][]S
 	out := map[int64][]StageRun{}
 	for _, r := range runs {
 		out[r.ChangeID] = append(out[r.ChangeID], r)
-	}
-	return out, nil
-}
-
-func readVerifyRunsOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64][]records.VerifyRun, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT change_id, `+verifyRunColumns+`
-		FROM verify_runs
-		WHERE change_id = ANY($1)
-		ORDER BY change_id, recorded_at, id
-	`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("read verify runs: %w", err)
-	}
-	defer rows.Close()
-	out := map[int64][]records.VerifyRun{}
-	for rows.Next() {
-		var id int64
-		v, err := scanVerifyRun(prefixScanner{rows, &id})
-		if err != nil {
-			return nil, fmt.Errorf("read verify runs: scan: %w", err)
-		}
-		out[id] = append(out[id], v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read verify runs: %w", err)
 	}
 	return out, nil
 }

@@ -1,7 +1,7 @@
 package store
 
-// changefiles.go -- the change_files table (0059_change_files.sql): the
-// files of a change kept after its worktree is gone (KAN-1073), one row per
+// changefiles.go -- the change_files table (0001_schema.sql): the
+// files of a change kept after its worktree is gone, one row per
 // (change, path), written by `flow change save` and read by
 // `flow change file`.
 
@@ -31,7 +31,7 @@ func (s *Store) changeID(ctx context.Context, projectKey, change string) (int64,
 }
 
 // SaveChangeFile upserts one file of a change: a second save of the same
-// path replaces its body and restamps saved_at.
+// path replaces its body.
 func (s *Store) SaveChangeFile(ctx context.Context, projectKey, change, path, body string) error {
 	id, err := s.changeID(ctx, projectKey, change)
 	if err != nil {
@@ -39,7 +39,7 @@ func (s *Store) SaveChangeFile(ctx context.Context, projectKey, change, path, bo
 	}
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO change_files (change_id, path, body) VALUES ($1, $2, $3)
-		ON CONFLICT (change_id, path) DO UPDATE SET body = EXCLUDED.body, saved_at = now()
+		ON CONFLICT (change_id, path) DO UPDATE SET body = EXCLUDED.body
 	`, id, path, body); err != nil {
 		return fmt.Errorf("store: save change file %s/%s %s: %w", projectKey, change, path, err)
 	}
@@ -62,18 +62,4 @@ func (s *Store) GetChangeFile(ctx context.Context, projectKey, change, path stri
 		return "", fmt.Errorf("store: read change file %s/%s %s: %w", projectKey, change, path, err)
 	}
 	return body, nil
-}
-
-// HasChangeFiles reports whether any file of the change is saved -- the
-// worktree-removal gate's read.
-func (s *Store) HasChangeFiles(ctx context.Context, projectKey, change string) (bool, error) {
-	id, err := s.changeID(ctx, projectKey, change)
-	if err != nil {
-		return false, err
-	}
-	var has bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM change_files WHERE change_id = $1)`, id).Scan(&has); err != nil {
-		return false, fmt.Errorf("store: list change files %s/%s: %w", projectKey, change, err)
-	}
-	return has, nil
 }

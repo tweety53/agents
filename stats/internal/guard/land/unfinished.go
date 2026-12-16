@@ -61,7 +61,7 @@ func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error
 			reasons = append(reasons, strconv.Itoa(n)+" unchecked plan item(s) in "+planDir+"/tasks.md")
 		}
 	default:
-		dir := worktree + "/" + core.SpecRootLeaf(worktree, &planErr) + "/changes/" + name
+		dir := worktree + "/.flow/changes/" + name
 		if b, err := os.ReadFile(dir + "/link.md"); err == nil && hasLine(string(b), "## Part of") {
 			return nil, fmt.Errorf("'%s' is a satellite change and its canonical plan could not be resolved", name)
 		}

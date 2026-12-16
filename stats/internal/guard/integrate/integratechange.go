@@ -485,7 +485,7 @@ func (c *ic) markEnd(stage, outcome string, reason ...string) {
 
 func (c *ic) landStoppedFile() string { return core.SDDDir(c.canon) + "/land-stopped" }
 
-// branchOf returns the change branch checked out in w (flow/<name> or legacy spectre/<name>),
+// branchOf returns the change branch checked out in w (flow/<name>),
 // defaulting to flow/<name>.
 func (c *ic) branchOf(w string) string {
 	if cur, ok := c.gitQuiet("-C", w, "branch", "--show-current"); ok && core.IsChangeBranch(cur, c.name) {
@@ -581,7 +581,7 @@ func (c *ic) loadSet() error {
 			if strings.HasPrefix(l, "worktree ") {
 				w = l[len("worktree "):]
 			}
-			if f := strings.Fields(l); len(f) > 1 && f[0] == "branch" && (f[1] == "refs/heads/"+core.ChangeBranch(c.name) || f[1] == "refs/heads/"+core.LegacyChangeBranchPrefix+c.name) && w != "" {
+			if f := strings.Fields(l); len(f) > 1 && f[0] == "branch" && f[1] == "refs/heads/"+core.ChangeBranch(c.name) && w != "" {
 				c.wt, c.mb = append(c.wt, w), append(c.mb, "-")
 			}
 		}
@@ -616,7 +616,7 @@ func (c *ic) findCanonical() bool {
 		if !core.IsDir(w) {
 			continue
 		}
-		s := core.SpecRootLeaf(w, io.Discard)
+		s := ".flow"
 		if core.IsFile(w + "/" + s + "/changes/" + c.name + "/tasks.md") {
 			c.canon, c.spec = w, s
 			return true
@@ -689,7 +689,7 @@ func (c *ic) reshapeFile(w string) string {
 // (kan-1072 self-review, F1). Empty means that commit is skipped, so the
 // worktree needs no implementation subject.
 func (c *ic) implPaths(w, rev string) []string {
-	p := core.SpecRootLeaf(w, c.stderr) + "/changes/"
+	p := ".flow/changes/"
 	diff, _ := c.out("/", "git", "-C", w, "diff", "--no-renames", "--name-only", rev)
 	others, _ := c.out("/", "git", "-C", w, "ls-files", "--others", "--exclude-standard")
 	var out []string

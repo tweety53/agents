@@ -14,8 +14,7 @@ import (
 
 // ErrSelfReviewFindingInvalid reports a RecordSelfReviewFinding whose
 // disposition is outside fixed/filed/declined/noted/suggested, whose ref does not fit its
-// disposition, whose change, angle or note is empty, whose blast radius
-// is negative, or an enriched finding missing a field. The handler maps it
+// disposition, whose change, angle or note is empty, or an enriched finding missing a field. The handler maps it
 // to 400: a caller's mistake, never a store failure.
 var ErrSelfReviewFindingInvalid = errors.New("store: invalid self-review finding")
 
@@ -29,9 +28,6 @@ func validateSelfReviewFinding(f records.SelfReviewFinding) error {
 	case "", "critical", "important", "minor":
 	default:
 		return fmt.Errorf("%w: severity must be critical, important or minor, got %q", ErrSelfReviewFindingInvalid, f.Severity)
-	}
-	if f.BlastRadius != nil && *f.BlastRadius < 0 {
-		return fmt.Errorf("%w: blast radius must be 0 or more, got %d", ErrSelfReviewFindingInvalid, *f.BlastRadius)
 	}
 	if f.Kind != "" {
 		if err := validateEnriched(f); err != nil {
@@ -94,8 +90,7 @@ func srfEnrichedDest(f *records.SelfReviewFinding) []any {
 // RecordSelfReviewFinding validates and records one self-review finding,
 // once: a repeat of a recorded finding -- same project, change, angle and
 // disposition, and the same ref and the same note --
-// writes no second row and returns the recorded one, its missing blast
-// radius filled from the repeat.
+// writes no second row and returns the recorded one.
 func (s *Store) RecordSelfReviewFinding(ctx context.Context, projectKey string, in records.SelfReviewFinding) (records.SelfReviewFinding, error) {
 	in.Severity = strings.ToLower(in.Severity)
 	if err := validateSelfReviewFinding(in); err != nil {
@@ -103,18 +98,17 @@ func (s *Store) RecordSelfReviewFinding(ctx context.Context, projectKey string, 
 	}
 	out := in
 	if err := s.pool.QueryRow(ctx, `
-		INSERT INTO self_review_findings (project_key, change, angle, note, disposition, ref, blast_radius, severity, detail, review_status,
+		INSERT INTO self_review_findings (project_key, change, angle, note, disposition, ref, severity, detail, review_status,
 		                                  kind, impact, evidence, root_cause, proposal, files)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $5 = 'suggested' THEN 'to-review' END,
-		        $10, $11, $12, $13, $14, $15)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $5 = 'suggested' THEN 'to-review' END,
+		        $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (project_key, change, angle, disposition, (COALESCE(ref, '')), (md5(note)))
-		DO UPDATE SET blast_radius = COALESCE(self_review_findings.blast_radius, EXCLUDED.blast_radius),
-		              severity = COALESCE(self_review_findings.severity, EXCLUDED.severity),
+		DO UPDATE SET severity = COALESCE(self_review_findings.severity, EXCLUDED.severity),
 		              detail = COALESCE(self_review_findings.detail, EXCLUDED.detail)
-		RETURNING id, note, blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
-	`, projectKey, in.Change, in.Angle, in.Note, in.Disposition, nullIfEmpty(in.Ref), in.BlastRadius, nullIfEmpty(in.Severity), nullIfEmpty(in.Detail),
+		RETURNING id, note, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at
+	`, projectKey, in.Change, in.Angle, in.Note, in.Disposition, nullIfEmpty(in.Ref), nullIfEmpty(in.Severity), nullIfEmpty(in.Detail),
 		nullIfEmpty(in.Kind), nullIfEmpty(in.Impact), nullIfEmpty(in.Evidence), nullIfEmpty(in.RootCause), nullIfEmpty(in.Proposal), in.Files,
-	).Scan(&out.ID, &out.Note, &out.BlastRadius, &out.Severity, &out.Detail, &out.ReviewStatus, &out.RecordedAt); err != nil {
+	).Scan(&out.ID, &out.Note, &out.Severity, &out.Detail, &out.ReviewStatus, &out.RecordedAt); err != nil {
 		return records.SelfReviewFinding{}, fmt.Errorf("store: record self-review finding for %s/%s: %w", projectKey, in.Change, err)
 	}
 	return out, nil
@@ -138,7 +132,7 @@ func (s *Store) DeclinedSelfReviewFindings(ctx context.Context, projectKey, chan
 // querySelfReviewFindings reads the findings matching where (its tail: a condition and the order).
 func (s *Store) querySelfReviewFindings(ctx context.Context, what, where string, args ...any) ([]records.SelfReviewFinding, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT f.id, f.change, f.angle, f.note, f.disposition, COALESCE(f.ref, ''), f.blast_radius, COALESCE(f.severity, ''), COALESCE(f.detail, ''), COALESCE(f.review_status, ''), f.recorded_at, `+srfEnrichedCols+`
+		SELECT f.id, f.change, f.angle, f.note, f.disposition, COALESCE(f.ref, ''), COALESCE(f.severity, ''), COALESCE(f.detail, ''), COALESCE(f.review_status, ''), f.recorded_at, `+srfEnrichedCols+`
 		FROM self_review_findings f
 		WHERE `+where, args...)
 	if err != nil {
@@ -149,7 +143,7 @@ func (s *Store) querySelfReviewFindings(ctx context.Context, what, where string,
 	out := []records.SelfReviewFinding{}
 	for rows.Next() {
 		var f records.SelfReviewFinding
-		if err := rows.Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...); err != nil {
+		if err := rows.Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...); err != nil {
 			return nil, fmt.Errorf("store: %s: scan: %w", what, err)
 		}
 		out = append(out, f)
@@ -169,35 +163,6 @@ type SelfReviewFindingRow struct {
 	// Theme and Effort are the generated columns read from the note's theme prefix and the detail's Effort line; empty when absent.
 	Theme, Effort string
 	records.SelfReviewFinding
-}
-
-// SelfReviewFindingsInPeriod lists every self-review finding recorded within
-// period, optionally restricted to one project, newest first.
-func (s *Store) SelfReviewFindingsInPeriod(ctx context.Context, period Period, project *string) ([]SelfReviewFindingRow, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT f.project_key, f.id, f.change, f.angle, f.note, f.disposition, COALESCE(f.ref, ''), f.blast_radius, COALESCE(f.severity, ''), COALESCE(f.detail, ''), COALESCE(f.review_status, ''), f.recorded_at, `+srfEnrichedCols+`
-		FROM self_review_findings f
-		WHERE f.recorded_at >= $1 AND f.recorded_at < $2
-		  AND ($3::text IS NULL OR f.project_key = $3)
-		ORDER BY f.recorded_at DESC, f.id DESC
-	`, period.From, period.To, project)
-	if err != nil {
-		return nil, fmt.Errorf("store: self-review findings in period: %w", err)
-	}
-	defer rows.Close()
-
-	out := []SelfReviewFindingRow{}
-	for rows.Next() {
-		var r SelfReviewFindingRow
-		if err := rows.Scan(append([]any{&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt}, srfEnrichedDest(&r.SelfReviewFinding)...)...); err != nil {
-			return nil, fmt.Errorf("store: self-review findings in period: scan: %w", err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: self-review findings in period: %w", err)
-	}
-	return out, nil
 }
 
 // ErrSelfReviewFindingNotSuggested reports a review of a row that does not exist or is not a
@@ -228,11 +193,13 @@ func (s *Store) ReviewSelfReviewFinding(ctx context.Context, _ string, id int64,
 }
 
 // SelfReviewPage is one page of the self-review dashboard: the rows of the chosen list, how many
-// rows that list holds in all, and the suggestion counts by review status (for the status chips).
+// rows that list holds in all, the counts by review status and of fixed findings (for the chips), and
+// how many findings of the project's whole corpus carry each theme.
 type SelfReviewPage struct {
-	Rows                         []SelfReviewFindingRow
-	Total                        int
-	ToReview, Approved, Declined int
+	Rows                                []SelfReviewFindingRow
+	Total                               int
+	ToReview, Approved, Declined, Fixed int
+	ThemeCounts                         map[string]int
 }
 
 // SelfReviewFindingsPage reads one page of the findings recorded within period, newest first,
@@ -256,14 +223,19 @@ func (s *Store) SelfReviewFindingsPage(ctx context.Context, period Period, proje
 		  count(*) FILTER (WHERE disposition = $4 AND ($5 = '' OR review_status = $5)),
 		  count(*) FILTER (WHERE review_status = 'to-review'),
 		  count(*) FILTER (WHERE review_status = 'approved'),
-		  count(*) FILTER (WHERE review_status = 'declined')
+		  count(*) FILTER (WHERE review_status = 'declined'),
+		  count(*) FILTER (WHERE disposition = 'fixed')
 		FROM self_review_findings
 		WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::text IS NULL OR project_key = $3)
-	`, period.From, period.To, project, disposition, reviewStatus).Scan(&out.Total, &out.ToReview, &out.Approved, &out.Declined); err != nil {
+	`, period.From, period.To, project, disposition, reviewStatus).Scan(&out.Total, &out.ToReview, &out.Approved, &out.Declined, &out.Fixed); err != nil {
 		return out, fmt.Errorf("store: count self-review findings: %w", err)
 	}
+	var err error
+	if out.ThemeCounts, err = s.selfReviewThemeCounts(ctx, project); err != nil {
+		return out, err
+	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT project_key, id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, COALESCE(review_reason, ''), COALESCE(theme, ''), COALESCE(effort, ''), `+srfEnrichedCols+`
+		SELECT project_key, id, change, angle, note, disposition, COALESCE(ref, ''), COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, COALESCE(review_reason, ''), COALESCE(theme, ''), COALESCE(effort, ''), `+srfEnrichedCols+`
 		FROM self_review_findings f
 		WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::text IS NULL OR project_key = $3)
 		  AND disposition = $4 AND ($5 = '' OR review_status = $5)
@@ -277,10 +249,34 @@ func (s *Store) SelfReviewFindingsPage(ctx context.Context, period Period, proje
 	out.Rows = []SelfReviewFindingRow{}
 	for rows.Next() {
 		var r SelfReviewFindingRow
-		if err := rows.Scan(append([]any{&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.BlastRadius, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt, &r.Reason, &r.Theme, &r.Effort}, srfEnrichedDest(&r.SelfReviewFinding)...)...); err != nil {
+		if err := rows.Scan(append([]any{&r.ProjectKey, &r.ID, &r.Change, &r.Angle, &r.Note, &r.Disposition, &r.Ref, &r.Severity, &r.Detail, &r.ReviewStatus, &r.RecordedAt, &r.Reason, &r.Theme, &r.Effort}, srfEnrichedDest(&r.SelfReviewFinding)...)...); err != nil {
 			return out, fmt.Errorf("store: self-review findings page: scan: %w", err)
 		}
 		out.Rows = append(out.Rows, r)
+	}
+	return out, rows.Err()
+}
+
+// selfReviewThemeCounts counts the findings of the project's whole corpus (every project when nil) by
+// theme: the generated theme column, the one definition the SPA looks counts up by.
+func (s *Store) selfReviewThemeCounts(ctx context.Context, project *string) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT theme, count(*) FROM self_review_findings
+		WHERE theme IS NOT NULL AND ($1::text IS NULL OR project_key = $1)
+		GROUP BY theme
+	`, project)
+	if err != nil {
+		return nil, fmt.Errorf("store: self-review theme counts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var theme string
+		var n int
+		if err := rows.Scan(&theme, &n); err != nil {
+			return nil, fmt.Errorf("store: self-review theme counts: scan: %w", err)
+		}
+		out[theme] = n
 	}
 	return out, rows.Err()
 }
@@ -294,10 +290,10 @@ var ErrSelfReviewFindingNotFound = errors.New("store: no such self-review findin
 func (s *Store) GetSelfReviewFinding(ctx context.Context, _ string, id int64) (records.SelfReviewFinding, error) {
 	var f records.SelfReviewFinding
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), blast_radius, COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, `+srfEnrichedCols+`
+		SELECT id, change, angle, note, disposition, COALESCE(ref, ''), COALESCE(severity, ''), COALESCE(detail, ''), COALESCE(review_status, ''), recorded_at, `+srfEnrichedCols+`
 		FROM self_review_findings f
 		WHERE id = $1
-	`, id).Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.BlastRadius, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...)
+	`, id).Scan(append([]any{&f.ID, &f.Change, &f.Angle, &f.Note, &f.Disposition, &f.Ref, &f.Severity, &f.Detail, &f.ReviewStatus, &f.RecordedAt}, srfEnrichedDest(&f)...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return records.SelfReviewFinding{}, fmt.Errorf("%w: %d", ErrSelfReviewFindingNotFound, id)
 	}

@@ -28,22 +28,13 @@ import (
 type fakeStore struct {
 	changes map[string]store.Change
 
-	getErr   error
-	putErr   error
-	queryErr error
+	getErr  error
+	putErr  error
+	listErr error
 
 	// getDelay, when set, runs synchronously inside GetChange before it
 	// returns -- used to hold a request in flight for the shutdown test.
 	getDelay func()
-
-	// filterFunc, when set, lets a test supply real filtering behaviour
-	// for QueryChanges instead of a canned result, so a test can assert
-	// the handler built the right store.Query rather than merely that it
-	// forwarded some Query and displayed whatever the fake was told to
-	// return.
-	filterFunc func(store.Query) []store.Change
-
-	lastQuery store.Query
 
 	// --- projects bookkeeping (internal/api/projects_test.go's
 	// fakeStore methods operate on these) ---
@@ -75,8 +66,6 @@ type fakeStore struct {
 	setFindingStatusErr error
 	runRecordErr        error
 
-	verifyRuns map[string][]records.VerifyRun
-
 	// --- self-review findings (KAN-875, internal/api/selfreview_test.go's
 	// fakeStore methods operate on these) ---
 	selfReviewFindings []selfReviewFindingRecord
@@ -90,18 +79,6 @@ type fakeStore struct {
 	// fakeStore methods operate on these), keyed by changeKey then n ---
 	requests        map[string]map[int]records.Request
 	listRequestsErr error
-
-	// changeSummaryErr, when set, is what ChangeSummary answers with —
-	// the read's failure seam, so a test can drive the handler's 5xx
-	// branch for a real store failure rather than only the not-found
-	// case.
-	changeSummaryErr error
-
-	// recordedSummary and summaryFound are what ChangeSummary answers:
-	// a test seeds them directly, and ErrChangeNotFound is reported the
-	// way the real store reports it whenever summaryFound is false.
-	recordedSummary string
-	summaryFound    bool
 
 	// --- stage-completed bookkeeping (KAN-621, internal/api/
 	// selfreview_test.go's fakeStore method operates on these) ---
@@ -203,20 +180,15 @@ func (f *fakeStore) PutChange(_ context.Context, c store.Change) error {
 	return nil
 }
 
-func (f *fakeStore) QueryChanges(_ context.Context, q store.Query) ([]store.Change, int, error) {
-	f.lastQuery = q
-	if f.queryErr != nil {
-		return nil, 0, f.queryErr
-	}
-	if f.filterFunc != nil {
-		result := f.filterFunc(q)
-		return result, len(result), nil
+func (f *fakeStore) ListChanges(_ context.Context) ([]store.Change, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
 	}
 	var all []store.Change
 	for _, c := range f.changes {
 		all = append(all, c)
 	}
-	return all, len(all), nil
+	return all, nil
 }
 
 // FindChangesByName mirrors the real store's cross-project lookup over the
@@ -260,7 +232,7 @@ var _ api.ChangeStore = (*fakeStore)(nil)
 func newTestServer(t *testing.T, fs *fakeStore) *inprocServer {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil)
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -324,32 +296,6 @@ type listChangesResponseTest struct {
 	} `json:"changes"`
 }
 
-func matchesFilters(c store.Change, filters []store.Filter) bool {
-	for _, f := range filters {
-		var got string
-		switch f.Field {
-		case "project":
-			got = c.ProjectKey
-		case "name":
-			got = c.Name
-		case "state":
-			got = string(c.State)
-		default:
-			return false
-		}
-		want, _ := f.Value.(string)
-		switch f.Op {
-		case store.OpEq:
-			if got != want {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // --- tests -----------------------------------------------------------------
 
 // api.New refuses a non-loopback host or a hostname (answered on the literal
@@ -367,7 +313,7 @@ func TestServerBindsLoopbackOnly(t *testing.T) {
 	} {
 		t.Run(tc.host, func(t *testing.T) {
 			cfg := config.Config{Host: tc.host, Port: 0, DSN: "unused"}
-			srv, err := api.New(cfg, newFakeStore(), newFakeStore(), newFakeStore(), newFakeStore(), nil)
+			srv, err := api.New(cfg, newFakeStore(), newFakeStore(), newFakeStore(), newFakeStore(), nil, api.ServerConfig{})
 			if (err != nil) != tc.refused || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || (srv == nil) != tc.refused {
 				t.Errorf("api.New(%q) = %v, %v; want refused=%v (%v)", tc.host, srv, err, tc.refused, tc.wantErr)
 			}
@@ -444,9 +390,6 @@ func TestChangeWireShape(t *testing.T) {
 	if !fs.changes[changeKey("proj", "wd")].Withdrawn || fs.changes[changeKey("proj", "plain")].Withdrawn {
 		t.Error("stored Withdrawn must follow the body: true for wd, false for plain")
 	}
-	roster := "light"
-	fs.changes[changeKey("proj", "roster")] = store.Change{ProjectKey: "proj", Name: "roster", State: store.StateStarted, ReviewPanelRoster: &roster, UpdatedAt: time.Now(), UpdatedBy: "tester"}
-
 	get := func(name string) map[string]any {
 		status, body := doGet(t, ts, "/api/v1/changes/proj/"+name)
 		if status != http.StatusOK {
@@ -461,37 +404,22 @@ func TestChangeWireShape(t *testing.T) {
 	if v, ok := get("wd")["withdrawn"]; !ok || v != true {
 		t.Errorf("served withdrawn = %v (present %v), want true", v, ok)
 	}
-	for name, key := range map[string]string{"plain": "withdrawn", "roster": "reviewPanelRoster", "rbl": "reviewBeforeLanding"} {
+	for name, key := range map[string]string{"plain": "withdrawn", "rbl": "reviewBeforeLanding"} {
 		if _, present := get(name)[key]; present {
 			t.Errorf("%s response carries %s, want it omitted", name, key)
 		}
 	}
 }
 
-// listFilterFunc serves the changes whose filters match what the handler
-// built, so the response proves the query was both built and applied.
-func listFilterFunc(all []store.Change) func(store.Query) []store.Change {
-	return func(q store.Query) []store.Change {
-		var out []store.Change
-		for _, c := range all {
-			if matchesFilters(c, q.Filters) {
-				out = append(out, c)
-			}
-		}
-		return out
-	}
-}
-
-func TestListChangesFiltersByProjectAndState(t *testing.T) {
+// GET /api/v1/changes lists every change of every project, ignoring any
+// query parameter, and a store failure is a 500.
+func TestListChangesIsUnfiltered(t *testing.T) {
 	t.Parallel()
 	fs := newFakeStore()
-	fs.filterFunc = listFilterFunc([]store.Change{
-		{ProjectKey: "proj-a", Name: "one", State: store.StateStarted},
-		{ProjectKey: "proj-a", Name: "two", State: store.StateFinished},
-		{ProjectKey: "proj-b", Name: "three", State: store.StateStarted},
-	})
+	fs.changes[changeKey("proj-a", "one")] = store.Change{ProjectKey: "proj-a", Name: "one", State: store.StateStarted}
+	fs.changes[changeKey("proj-b", "two")] = store.Change{ProjectKey: "proj-b", Name: "two", State: store.StateFinished}
 	ts := newTestServer(t, fs)
-	status, body := doGet(t, ts, "/api/v1/changes?project=proj-a&state=STARTED")
+	status, body := doGet(t, ts, "/api/v1/changes?project=proj-a")
 	if status != http.StatusOK {
 		t.Fatalf("got status %d, want 200", status)
 	}
@@ -499,67 +427,14 @@ func TestListChangesFiltersByProjectAndState(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &resp); err != nil {
 		t.Fatalf("decode response: %v; body=%s", err, body)
 	}
-	if len(resp.Changes) != 1 || resp.Changes[0].Name != "one" {
-		t.Fatalf("expected exactly change %q, got %+v", "one", resp.Changes)
+	if resp.Total != 2 || len(resp.Changes) != 2 {
+		t.Fatalf("got total %d, %d changes, want 2 and 2", resp.Total, len(resp.Changes))
 	}
-	wantFields := map[string]string{"project": "proj-a", "state": "STARTED"}
-	if len(fs.lastQuery.Filters) != len(wantFields) {
-		t.Fatalf("expected %d filters, got %+v", len(wantFields), fs.lastQuery.Filters)
-	}
-	for _, f := range fs.lastQuery.Filters {
-		if want, ok := wantFields[f.Field]; !ok || f.Value != want {
-			t.Fatalf("unexpected filter %+v", f)
-		}
-	}
-}
 
-// The list's project filter resolves a unique display name to its key before
-// the store sees it, uses a full key as-is, refuses an ambiguous name (400,
-// naming both keys), and answers a lookup failure with a generic 500; a
-// store-rejected query field is a 400 naming it.
-func TestListChangesProjectResolution(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, query string
-		keys        map[string][]string
-		keysErr     error
-		queryErr    error
-		status      int
-		has         string
-		wantProject string
-	}{
-		{name: "display name", query: "project=agents", keys: map[string][]string{"agents": {"agents-a740d89c"}}, status: 200, wantProject: "agents-a740d89c"},
-		{name: "full key, no lookup", query: "project=agents-a740d89c", status: 200, wantProject: "agents-a740d89c"},
-		{name: "ambiguous", query: "project=agents", keys: map[string][]string{"agents": {"agents-a740d89c", "agents-7c1f238a"}}, status: 400, has: "agents-7c1f238a"},
-		{name: "lookup failure", query: "project=agents", keysErr: errors.New("connection refused"), status: 500},
-		{name: "unknown field", query: "bogus=x", queryErr: fmt.Errorf("%w: filter %q not recognised", store.ErrUnknownField, "bogus"), status: 400, has: "bogus"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fs := newFakeStore()
-			fs.projectKeysByDisplayName, fs.projectKeysByDisplayNameErr, fs.queryErr = tc.keys, tc.keysErr, tc.queryErr
-			fs.filterFunc = listFilterFunc([]store.Change{
-				{ProjectKey: "agents-a740d89c", Name: "kan-1", State: store.StateStarted},
-				{ProjectKey: "other-7c1f238a", Name: "kan-2", State: store.StateStarted},
-			})
-			ts := newTestServer(t, fs)
-			status, body := doGet(t, ts, "/api/v1/changes?"+tc.query)
-			if status != tc.status || !strings.Contains(body, tc.has) || strings.Contains(body, "connection refused") {
-				t.Fatalf("got %d %q, want %d containing %q and no internal text", status, body, tc.status, tc.has)
-			}
-			if tc.wantProject == "" {
-				return
-			}
-			var resp listChangesResponseTest
-			if err := json.Unmarshal([]byte(body), &resp); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
-			if len(resp.Changes) != 1 || resp.Changes[0].ProjectKey != tc.wantProject {
-				t.Errorf("changes = %+v, want exactly the one from %s", resp.Changes, tc.wantProject)
-			}
-			if tc.keys == nil && len(fs.projectKeysByDisplayNameCalls) != 0 {
-				t.Errorf("ProjectKeysByDisplayName called with %v for a full key", fs.projectKeysByDisplayNameCalls)
-			}
-		})
+	fs.listErr = errors.New("connection refused")
+	status, body = doGet(t, ts, "/api/v1/changes")
+	if status != http.StatusInternalServerError || strings.Contains(body, "connection refused") {
+		t.Fatalf("got %d %q, want 500 without internal text", status, body)
 	}
 }
 
@@ -578,12 +453,6 @@ func TestErrorStatusMapping(t *testing.T) {
 		{"inline begun after commit", store.ErrInlineBegunAfterCommit, http.StatusConflict},
 		{"invalid state", store.ErrInvalidState, http.StatusBadRequest},
 		{"invalid main checkout path", store.ErrInvalidMainCheckoutPath, http.StatusBadRequest},
-		{"invalid merge base", store.ErrInvalidMergeBase, http.StatusBadRequest},
-		{"duplicate repo root", store.ErrDuplicateRepoRoot, http.StatusBadRequest},
-		{"unknown field", store.ErrUnknownField, http.StatusBadRequest},
-		{"unknown filter op", store.ErrUnknownFilterOp, http.StatusBadRequest},
-		{"invalid metrics key path", store.ErrInvalidMetricsKeyPath, http.StatusBadRequest},
-		{"offset with no limit", store.ErrOffsetWithNoLimit, http.StatusBadRequest},
 		{"tokens unavailable", store.ErrTokensUnavailable, http.StatusUnprocessableEntity},
 		{"pricing not found", store.ErrPricingNotFound, http.StatusUnprocessableEntity},
 		{"too many attempt collisions", store.ErrTooManyAttemptCollisions, http.StatusServiceUnavailable},
@@ -636,7 +505,7 @@ func TestShutdownDrainsInFlight(t *testing.T) {
 	}
 
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil)
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -731,21 +600,22 @@ func TestServerSetsDaemonHeaderOnEveryResponse(t *testing.T) {
 	}
 }
 
-// The repo set is derived from the worktrees map (a null merge base stays
-// nil), an empty map derives none, and a non-object worktrees value is a 400
-// that never reaches the store.
-func TestPutChangeDerivesRepoSetFromWorktrees(t *testing.T) {
+// The worktrees map is stored as given (a null merge base stays null); a
+// non-object value or a merge base that is not a sha is a 400 that never
+// reaches the store.
+func TestPutChangeValidatesWorktrees(t *testing.T) {
 	t.Parallel()
-	const withBase, nullBase = "/Users/tester/Projects/agents-worktrees/flow-kan-16", "/Users/tester/Projects/other-worktrees/flow-kan-16"
+	const root, other = "/Users/tester/Projects/agents-worktrees/flow-kan-16", "/Users/tester/Projects/other-worktrees/flow-kan-16"
+	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
 		name      string
 		worktrees any
 		want      int
-		base      string
 	}{
-		{"two worktrees", map[string]any{withBase: "5ee4c9a", nullBase: nil}, http.StatusOK, "5ee4c9a"},
-		{"none", nil, http.StatusOK, ""},
-		{"not an object", []string{"not", "an", "object"}, http.StatusBadRequest, ""},
+		{"sha and null base", map[string]any{root: sha, other: nil}, http.StatusOK},
+		{"none", nil, http.StatusOK},
+		{"not an object", []string{"not", "an", "object"}, http.StatusBadRequest},
+		{"base is not a sha", map[string]any{root: "5ee4c9a"}, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := newFakeStore()
@@ -760,18 +630,48 @@ func TestPutChangeDerivesRepoSetFromWorktrees(t *testing.T) {
 			if status, resp := doPut(t, ts, "/api/v1/changes/proj/kan-16", body); status != tc.want {
 				t.Fatalf("PUT status = %d, want %d: %s", status, tc.want, resp)
 			}
-			stored, ok := fs.changes[changeKey("proj", "kan-16")]
-			if ok != (tc.want == http.StatusOK) {
+			if _, ok := fs.changes[changeKey("proj", "kan-16")]; ok != (tc.want == http.StatusOK) {
 				t.Fatalf("stored = %v, want it stored only for an accepted body", ok)
 			}
-			byRoot := map[string]*string{}
-			for _, r := range stored.Repos {
-				byRoot[r.RepoRoot] = r.MergeBase
-			}
-			if tc.base == "" && len(byRoot) != 0 || tc.base != "" && (len(byRoot) != 2 || byRoot[withBase] == nil || *byRoot[withBase] != tc.base || byRoot[nullBase] != nil) {
-				t.Errorf("repos = %+v, want %q with a merge base and %q with none", stored.Repos, withBase, nullBase)
-			}
 		})
+	}
+}
+
+// The worktrees map is the only source of a change's repo roots, so a PUT
+// must hand it to the store whole.
+func TestPutChangeStoresWorktrees(t *testing.T) {
+	t.Parallel()
+	const root = "/Users/tester/Projects/agents-worktrees/flow-kan-16"
+	fs := newFakeStore()
+	ts := newTestServer(t, fs)
+	body := []byte(`{"state":"IN_PROGRESS","worktrees":{"` + root + `":null},"updatedAt":"2026-08-13T10:00:00Z","updatedBy":"tester"}`)
+	if status, resp := doPut(t, ts, "/api/v1/changes/proj/kan-16", body); status != http.StatusOK {
+		t.Fatalf("PUT status = %d: %s", status, resp)
+	}
+	if got := string(fs.changes[changeKey("proj", "kan-16")].Worktrees); !strings.Contains(got, root) {
+		t.Errorf("stored worktrees = %q, want it to hold %s", got, root)
+	}
+}
+
+// With several bad merge bases the refusal always names the same path: the
+// first in sorted order.
+func TestPutChangeNamesTheFirstSortedBadWorktree(t *testing.T) {
+	t.Parallel()
+	wts := map[string]string{}
+	for i := range 20 {
+		wts[fmt.Sprintf("/wt/%02d", i)] = "bad"
+	}
+	raw, err := json.Marshal(map[string]any{
+		"state": "IN_PROGRESS", "worktrees": wts,
+		"updatedAt": "2026-08-13T10:00:00Z", "updatedBy": "tester",
+	})
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	ts := newTestServer(t, newFakeStore())
+	status, resp := doPut(t, ts, "/api/v1/changes/proj/kan-16", raw)
+	if status != http.StatusBadRequest || !strings.Contains(resp, "/wt/00") {
+		t.Errorf("PUT = %d %s, want 400 naming /wt/00", status, resp)
 	}
 }
 
@@ -899,7 +799,7 @@ func TestStepsEndpoint_HTTP(t *testing.T) {
 		UpdatedBy:  "/flow",
 	}
 
-	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 4173}, fs, fs, fs, fs, nil)
+	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 4173}, fs, fs, fs, fs, nil, api.ServerConfig{})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}

@@ -1,103 +1,82 @@
-// flow-guard run-verify-list — run one of a project's verify lists the way **Inline
-// verify** (skills/flow/verify.md) prescribes, and print its `## Report` lines.
+// flow-guard run-verify-list — run a project's verify lists the way **Inline
+// verify** (skills/flow/verify.md) prescribes, and print their `## Report` lines.
 //
-// Usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> [<canonical-worktree>]]
+// Usage: flow-guard run-verify-list [-full] <worktree> <list>[,<list>...] [<change> [<canonical-worktree>]]
+//
+// Each <list> is lint, test or visual; each is one SECTION.
 //
 // THE LIST is every non-blank, non-`#` line inside a ```bash fence of
 // `flow-guard project-get <worktree> <list>`'s output, in order. A line holding a
-// `<word>` placeholder is a template, not a command: the list is refused (exit
-// 2) before anything runs. Each command runs from <worktree> in a fresh `bash
-// -c`, stdin /dev/null, its own process group, and the whole list always runs.
-// A `test` list's commands run at once and report in list order. A `lint` list
-// runs in order, except that consecutive commands each under a `# concurrent`
-// line run at once, at most one per CPU. A comma list (`lint,test`) runs its
-// lists one after the other in the order written, all of them even after a
-// failure, under one VERDICT.
+// `<word>` placeholder is a template, not a command: the section is refused
+// (exit 2) before any of its commands runs. Each command runs from <worktree>
+// in a fresh `bash -c`, stdin /dev/null, its own process group, and the whole
+// list always runs. A `test` list's commands run at once and report in list
+// order. A `lint` list runs in order, except that consecutive commands each
+// under a `# concurrent` line run at once, at most one per CPU.
 //
-// THE VISUAL TAIL. A `test` list ends with the `## visual verification`
-// `verify` row, run after every other command, when the row is declared,
-// `<worktree>/.superpowers/sdd/decision.json` does not record `visual.verify`
+// THE SECTIONS run at once, each to completion whatever another does. Each
+// section's output is buffered and printed contiguously, in list order, and
+// the run exits with the code of the earliest-listed failing section. A
+// section whose list is not declared prints `- <list> — not declared` and does
+// not fail the run; a run of one undeclared list exits 3 and prints nothing.
+//
+// THE VISUAL TAIL. A `test` section ends with the `## visual verification`
+// `verify` row, run after its other commands, when the row is declared,
+// `<worktree>/.flow/sdd/decision.json` does not record `visual.verify`
 // `skipped`, and `git diff --name-only <base>..HEAD` touches a `ui paths` glob —
-// <base> the commit `flow.kickoff` branched <worktree> from (`flow state get`'s
-// worktrees map), else the merge base of HEAD and resolve-base-branch's base,
-// printed as `- kickoff base: not recorded …`. The canonical worktree's run
-// (<canonical-worktree>, or a run given none) records a passing row: when the
-// row exits 0 on specs its `specs` row mapped (neither the smoke fallback nor
-// -full), it writes git file `flow-visual-row`, atomically, as `<root> <HEAD>
-// <base> <row dir> <row dir HEAD>` -- the sibling the specs were filled from,
-// its HEAD and base, and the directory the row runs in (the canonical
-// worktree, or its `regression checkout` worktree) with its HEAD, all read
-// before the specs were mapped and found unmoved after the row, both trees
-// clean (untracked files included) before and after it; a failed write fails the list. Every canonical visual tail
-// first removes the previous record, so only a pass of the latest one can be
-// matched; a record that cannot be removed fails the list. A sibling worktree
-// prints `- visual verify — not run here` and runs no row only when that
-// record names exactly its own real path, HEAD and base, its tree is clean, and
-// the row directory is still clean at the recorded HEAD; with none, an
-// unreadable one, or any difference, it runs its own row. Run the canonical
-// worktree first: a sibling checked earlier costs a second visual run.
-// A sibling worktree of the change
-// whose diff touches the `ui paths` as `<its repository name>/<path>` runs the
-// row too, its path and base filling `<frontend-root>` and `<merge-base>`. One
-// whose diff cannot be answered (no base, git failing) runs the row as well. A
-// `visual` list runs that row alone; skipped, it prints `- visual verify — not
-// run: …` and exits 0. A `regression checkout` cell runs the row from that
-// checkout's worktree on <worktree>'s branch; with none — or a `git worktree
-// list` that fails there — the row is not run and the list fails.
+// <base> the commit `flow.kickoff` branched <worktree> from (`flow state get
+// -C <canonical-worktree> <change>`'s worktrees map), else the merge base of
+// HEAD and resolve-base-branch's base, printed as `- kickoff base: not
+// recorded …`. A sibling worktree of the change whose diff touches the `ui
+// paths` as `<its repository name>/<path>` runs the row too, its path and base
+// filling `<frontend-root>` and `<merge-base>`. One whose diff cannot be
+// answered (no base, git failing) runs the row as well. A `visual` section
+// runs that row alone; skipped, it prints `- visual verify — not run: …`.
 //
-// THE SELECTION. A declared `specs` row runs first, its stdout filling `<specs>`.
-// With no `specs` row, one that fails, prints nothing or has no merge base,
-// `<specs>` is the smoke set (rvlSmokeSet); a failing row or a missing base
-// still fails the list. A `verify` cell with no `<specs>` can only run whole and
-// is not run: it fails.
+// THE SELECTION. The `specs` row runs first, its stdout filling the `verify`
+// row's `<specs>`. A `specs` row that maps no spec runs no `verify` row. A
+// `verify` cell with no `<specs>`, a `specs` row with no merge base, or a failing
+// `specs` row fails the section: the whole suite runs only under -full. With no
+// `specs` row the section runs no `verify` row and prints `- visual verify — not
+// run: no `specs` row …`.
 //
-// THE FULL SUITE. `-full` runs the `test` or `visual` list with the `verify` row
-// whole (`<specs>` emptied, no `specs` row), and puts FLOW_VERIFY_FULL=1 in
-// every command's environment; a default run puts FLOW_VERIFY_FULL= there. It
-// exits 2 before any command with the `lint` list.
+// THE FULL SUITE. `-full` runs the `verify` row whole (`<specs>` emptied, no
+// `specs` row), and puts FLOW_VERIFY_FULL=1 in every command's environment; a
+// default run puts FLOW_VERIFY_FULL= there. It exits 2 before any command
+// when a `lint` list is named.
 //
-// THE VERDICT. A `test` list ends with `VERDICT: PASS`, or `VERDICT: FAIL` and
-// one `  failing: <name> — defect|undecided` line per Go test (`--- FAIL:`) a
-// failing command names — `defect` — or, naming none, the command itself as
-// `undecided`, which a `general` agent triages, or as `defect` when its output
-// carries a data race; a failing `specs` row, or a `verify` row that failed,
-// was refused or could not be scoped, is `failing: `<row>` — visual`. No command is re-run: a flaky test is fixed at
-// its source.
+// THE VERDICT. A run naming a `test` list, or with a failing section, ends
+// with `VERDICT: PASS`, or `VERDICT: FAIL` and one `  failing: <what> — <class>`
+// line per failure: a lint command as `lint`; a test command as `undecided`,
+// which a `general` agent triages, or as `defect` when its output carries a
+// data race; a `visual` row as `visual`; a refused section as `<list> list`.
+// No command is re-run: a flaky test is fixed at its source.
 //
-// THE LINT STAMP. A `lint` or `test` run exiting 0 on a tree clean before and
-// after it writes HEAD to `git rev-parse --git-path flow-<list>-green`; `flow
-// record request end -outcome landed` and `flow interactive land` refuse a
-// commit the lint stamp does not hold.
+// THE GREEN STAMP. A `lint` or `test` section exiting 0 on a tree clean before
+// and after it writes HEAD to `git rev-parse --git-path flow-<list>-green`;
+// `flow record request end -outcome landed` and `flow interactive land` refuse
+// a commit the lint stamp does not hold. Outside -full, a section whose stamp
+// names HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD`
+// and runs no command.
 //
-// THE GREEN SKIP. Outside -full, a `lint` or `test` list whose stamp names
-// HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD` and
-// runs no command. A re-run would prove nothing new.
-//
-// THE HEAVY SLOT. A `test` or `visual` list first waits for one of flowd's
-// heavy-run slots (core.HeavySlot) and runs nothing when none frees.
-//
-// RECORDING. A lint or test run is no agent dispatch and records no
-// dispatch row: flow-guard records every run as its own guard run, and
-// <change> names the change that run is counted under (core.RecordChange),
-// which run timings show as `lint & test`. <canonical-worktree> is where
-// change's state record is read from. The legacy form, `<change> <key>
-// <session-token|-> <model> <effort> [<canonical-worktree>]`, still parses:
-// its key, token, model and effort are ignored.
+// RECORDING. A run is no agent dispatch: flow-guard records it as its own
+// guard run, and <change> names the change it is counted under
+// (core.RecordChange), which run timings show as `lint & test`.
+// <canonical-worktree> is where change's state record is read from.
 //
 // OUTPUT, one block per command in list order: `- `<command>` — exit <n>`, then
 // its output indented two spaces (past 20 lines the last 20, after `(truncated
 // — last 20 of <N> lines)`), `data race — never environmental` when the output
 // carries one, and on a non-zero exit `full output: <git-path
 // flow-verify-failed>/<list>-<n>.log`, the earlier logs of that list removed
-// first. A `verify` row that ran is reported last.
+// first. A `verify` row that ran is reported last in its section.
 //
 // Exit codes:
 //
-//	0  every command exited 0
+//	0  every section passed
 //	1  a command exited non-zero, or the visual row could not run
 //	2  usage, a template line, project-get exit 2, or -full refused
-//	3  the list is not declared (project-get exit 1): the caller auto-detects (in a comma list it is reported `not declared`, not failed)
-//	5  no heavy slot freed: no command ran
+//	3  the one list named is not declared (project-get exit 1): the caller auto-detects
 
 package visual
 
@@ -124,14 +103,14 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-// A refusal before any command ran (exit 2) also prints a report-shaped `— exit 2` line on
+// A refusal (exit 2) also prints a report-shaped `— exit 2` line on
 // stdout: its reason is on stderr, and a reader of stdout alone, counting `— exit [1-9]`
 // lines, would otherwise read the empty report as a list with no failures.
 func init() {
 	core.Registry["run-verify-list"] = func(args []string, env core.Env, stdout, stderr io.Writer) int {
 		rc := RunVerifyList(args, env, stdout, stderr)
 		if rc == 2 {
-			fmt.Fprintln(stdout, "- `run-verify-list` — exit 2, no command ran (stderr says why)")
+			fmt.Fprintln(stdout, "- `run-verify-list` — exit 2 (stderr says why)")
 		}
 		return rc
 	}
@@ -141,12 +120,6 @@ var (
 	rvlFenceOpen = regexp.MustCompile("^```bash[[:space:]]*$")
 	rvlConcur    = regexp.MustCompile(`^[[:space:]]*# concurrent[[:space:]]*$`)
 	rvlTemplate  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_-]*>`)
-)
-
-const (
-	// rvlSmokeSet fills `<specs>` when no selection can: Playwright's own
-	// filter for the tests tagged `@smoke`.
-	rvlSmokeSet = "--grep @smoke"
 )
 
 // rvlKickoffBases is the worktrees map of `flow state get -C <canon>
@@ -223,55 +196,29 @@ func rvlRecordedBases(env core.Env, change, canon string) (worktrees []string, b
 	return worktrees, bases
 }
 
-// rvlVisualVerify is THE VISUAL TAIL's `verify` row for wt, the directory it
-// runs from, and -- when the section declares a `specs` row -- that row with
+// rvlVisualVerify is THE VISUAL TAIL's `verify` row for wt, cells its
+// project.md's cells, and -- when the
+// section declares a `specs` row with a base -- that row with
 // `<frontend-root>` and `<merge-base>` filled. ok false when the row does not
-// run. ok true with cmd "" is a `specs` row with no merge base. refuse, when
-// set, is why the `regression checkout` cannot host the row. full runs the row
-// whenever it is declared, `<specs>` emptied and no `specs` row.
-func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, stdout io.Writer) (cmd, specs, dir, refuse string, ok bool, root, base string) {
+// run. full runs the row whenever it is declared, `<specs>` emptied and no
+// `specs` row.
+func rvlVisualVerify(env core.Env, wt string, cells map[string]string, full bool, change, canon string, stdout io.Writer) (cmd, specs string, ok bool) {
 	if canon == "" {
 		canon = wt
 	}
-	b, err := os.ReadFile(filepath.Join(wt, ".flow", "project.md"))
-	if err != nil {
-		return "", "", "", "", false, "", ""
-	}
-	cells := core.Cells(string(b))
 	if cells["verify"] == "" {
-		return "", "", "", "", false, "", ""
-	}
-	// checkout is the change's worktree of the `regression checkout` on wt's
-	// branch: the main checkout holds a build that is not the change's.
-	checkout := func() (dir, refuse string) {
-		c := cells["regression checkout"]
-		if c == "" {
-			return wt, ""
-		}
-		if dir = c; !filepath.IsAbs(c) {
-			dir = filepath.Join(wt, c)
-		}
-		r := vvRun(env, core.GitCall(env, nil, "-C", dir, "worktree", "list", "--porcelain"))
-		if err := core.ResultErr(r); err != nil {
-			return "", fmt.Sprintf("`regression checkout` %s: cannot list its worktrees (%v); fix it, then re-run", dir, err)
-		}
-		branch, _ := core.GitOut(env, "-C", wt, "branch", "--show-current")
-		if w := worktreeOn(string(r.Stdout), branch); branch != "" && w != "" {
-			return w, ""
-		}
-		return "", fmt.Sprintf("`regression checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run", dir)
+		return "", "", false
 	}
 	if full {
-		dir, refuse = checkout()
-		return strings.ReplaceAll(cells["verify"], "<specs>", ""), "", dir, refuse, true, "", ""
+		return strings.ReplaceAll(cells["verify"], "<specs>", ""), "", true
 	}
 	var d struct {
 		Visual struct {
 			Verify string `json:"verify"`
 		} `json:"visual"`
 	}
-	if raw, err := os.ReadFile(core.SDDReadPath(wt, "decision.json")); err == nil && json.Unmarshal(raw, &d) == nil && d.Visual.Verify == "skipped" {
-		return "", "", "", "", false, "", ""
+	if raw, err := os.ReadFile(filepath.Join(core.SDDDir(wt), "decision.json")); err == nil && json.Unmarshal(raw, &d) == nil && d.Visual.Verify == "skipped" {
+		return "", "", false
 	}
 	worktrees, bases := rvlKickoffBases(env, change, canon)
 	// A base that does not resolve runs the row: running more is the safe side.
@@ -285,122 +232,14 @@ func rvlVisualVerify(env core.Env, wt string, full bool, change, canon string, s
 			own = true
 		}
 	}
-	root, base = siblingFrontend(wt, siblings, bases, func(s string) bool { return answers[s] == 0 })
+	root, base := siblingFrontend(wt, siblings, bases, func(s string) bool { return answers[s] == 0 })
 	if !own && root == wt {
-		return "", "", "", "", false, "", ""
+		return "", "", false
 	}
-	dir, refuse = checkout()
-	if s := cells["specs"]; s != "" {
-		if base == "" {
-			return "", "", dir, refuse, true, root, base
-		}
-		return cells["verify"], strings.NewReplacer("<frontend-root>", root, "<merge-base>", base).Replace(s), dir, refuse, true, root, base
+	if s := cells["specs"]; s != "" && base != "" {
+		specs = strings.NewReplacer("<frontend-root>", root, "<merge-base>", base).Replace(s)
 	}
-	return cells["verify"], "", dir, refuse, true, root, base
-}
-
-// rvlDefersVisual reports whether wt leaves THE VISUAL TAIL to canon's run:
-// only on positive proof, canon's record (git file `flow-visual-row`) of a
-// passing row that ran the specs mapped from wt's diff -- `<wt> <HEAD> <base>
-// <row dir> <row dir HEAD>`: exactly wt's real path, current HEAD and base on a
-// clean tree, and the directory the row ran in still at its HEAD, clean. No
-// record, an unreadable one,
-// a failed `--git-path` or anything else leaves wt its own row.
-func rvlDefersVisual(env core.Env, wt, change, canon string) bool {
-	if canon == "" || rvlReal(wt) == rvlReal(canon) {
-		return false
-	}
-	path, ok := rvlRecordFile(env, canon)
-	if !ok {
-		return false
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	// The row tested files on disk: a dirty tree is no HEAD.
-	head, ok := core.GitOut(env, "-C", wt, "rev-parse", "HEAD")
-	if !ok || !rvlClean(env, wt) {
-		return false
-	}
-	_, bases := rvlKickoffBases(env, change, canon)
-	base := bases[wt]
-	if base == "" {
-		base = bases[rvlReal(wt)]
-	}
-	rest, found := strings.CutPrefix(strings.TrimSpace(string(raw)), rvlReal(wt)+" "+strings.TrimSpace(head)+" "+base+" ")
-	if !found {
-		return false
-	}
-	// The row ran in rowDir, at rowHead: both must still hold.
-	i := strings.LastIndex(rest, " ")
-	if i < 0 || !rvlClean(env, rest[:i]) {
-		return false
-	}
-	rowHead, ok := core.GitOut(env, "-C", rest[:i], "rev-parse", "HEAD")
-	return ok && strings.TrimSpace(rowHead) == rest[i+1:]
-}
-
-// rvlClean reports whether w's tree holds no change, untracked files included.
-func rvlClean(env core.Env, w string) bool {
-	st, ok := core.GitOut(env, "-C", w, "status", "--porcelain", "--untracked-files=all")
-	return ok && st == ""
-}
-
-func rvlReal(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
-
-// rvlRecordFile is canon's `flow-visual-row` git file.
-func rvlRecordFile(env core.Env, canon string) (string, bool) {
-	p, ok := core.GitOut(env, "-C", canon, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-row")
-	return strings.TrimSpace(p), ok
-}
-
-// rvlVisualHeads reads, before the specs are mapped (and again after the row,
-// to show no HEAD moved), the path of canon's
-// `flow-visual-row` git file and its content: `<root> <HEAD> <base> <row dir>
-// <row dir HEAD>`: the one worktree the row's `specs` are filled from
-// (rvlVisualVerify's root), its HEAD and base, and the directory the row runs
-// in with its HEAD. Written after a pass (rvlWriteVisualHeads), it names what the
-// row ran at, never a commit that landed while it ran.
-func rvlVisualHeads(env core.Env, canon, root, base, rowDir string) (path string, content []byte, err error) {
-	path, ok := rvlRecordFile(env, canon)
-	if !ok {
-		return "", nil, fmt.Errorf("cannot locate the git path of %s", canon)
-	}
-	head, ok := core.GitOut(env, "-C", root, "rev-parse", "HEAD")
-	if !ok {
-		return "", nil, fmt.Errorf("cannot read the HEAD of %s", root)
-	}
-	rowHead, ok := core.GitOut(env, "-C", rowDir, "rev-parse", "HEAD")
-	if !ok {
-		return "", nil, fmt.Errorf("cannot read the HEAD of %s", rowDir)
-	}
-	return path, []byte(rvlReal(root) + " " + strings.TrimSpace(head) + " " + base + " " + rvlReal(rowDir) + " " + strings.TrimSpace(rowHead) + "\n"), nil
-}
-
-// rvlWriteVisualHeads writes content to path through a temp file and a
-// rename, so a reader never sees a partial file.
-func rvlWriteVisualHeads(path string, content []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".flow-visual-row-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(content)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return cells["verify"], specs, true
 }
 
 // rvlParse reads a verify list out of `project-get <worktree> <list>`'s
@@ -434,15 +273,16 @@ func rvlParse(body string) (cmds []string, concurrent []bool) {
 	return cmds, concurrent
 }
 
-func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
-	return rvlRun(args, env, stdout, stderr, nil)
+// rvlSectionResult is one section's run: its exit code, buffered output and
+// VERDICT lines.
+type rvlSectionResult struct {
+	rc             int
+	stdout, stderr bytes.Buffer
+	verdict        []string
 }
 
-// rvlRun is one run-verify-list run. A single-list run (into nil) prints a
-// `test` list's VERDICT itself; a list run as part of a comma run appends its
-// failing lines to *into instead, for the one combined VERDICT.
-func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]string) int {
-	// A closed reader (`| head`) must not kill the list before its last
+func RunVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
+	// A closed reader (`| head`) must not kill the run before its last
 	// command and stamp: writes return EPIPE instead. Notify, not Ignore: an ignored
 	// SIGPIPE is inherited by every list command.
 	sigpipe := make(chan os.Signal, 1)
@@ -454,157 +294,73 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 		}
 		return p
 	}
-	const usage = "usage: flow-guard run-verify-list [-full] <worktree> lint|test|visual [<change> [<canonical-worktree>]]"
+	const usage = "usage: flow-guard run-verify-list [-full] <worktree> <list>[,<list>...] [<change> [<canonical-worktree>]]"
 	full := len(args) > 0 && args[0] == "-full"
 	if full {
 		args = args[1:]
-		if len(args) < 2 || (args[1] != "test" && args[1] != "visual") {
-			if len(args) >= 2 && args[1] == "lint" {
-				fmt.Fprintln(stderr, "run-verify-list: -full takes the test or visual list, never lint")
-			} else {
-				fmt.Fprintln(stderr, usage)
-			}
+	}
+	if len(args) < 2 || len(args) > 4 {
+		fmt.Fprintln(stderr, usage)
+		core.Reason(env, "usage")
+		return 2
+	}
+	lists := strings.Split(args[1], ",")
+	for _, l := range lists {
+		if l != "lint" && l != "test" && l != "visual" {
+			fmt.Fprintln(stderr, usage)
+			core.Reason(env, "usage")
+			return 2
+		}
+		if full && l == "lint" {
+			fmt.Fprintln(stderr, "run-verify-list: -full takes the test or visual list, never lint")
 			core.Reason(env, "full-needs-test-or-visual")
 			return 2
 		}
 	}
-	if len(args) >= 2 && strings.Contains(args[1], ",") {
-		lists := strings.Split(args[1], ",")
-		rc, failing, tested := 0, []string(nil), false
-		for _, l := range lists {
-			subArgs := make([]string, len(args))
-			copy(subArgs, args)
-			subArgs[1] = l
-			if full {
-				subArgs = append([]string{"-full"}, subArgs...)
-			}
-			var listFailing []string
-			listRC := rvlRun(subArgs, env, stdout, stderr, &listFailing)
-			if listRC == 3 {
-				fmt.Fprintf(stdout, "- %s — not declared\n", l)
-				continue
-			}
-			if listRC != 0 && rc == 0 {
-				rc = listRC
-			}
-			tested = tested || l == "test"
-			failing = append(failing, listFailing...)
-			if listRC != 0 && len(listFailing) == 0 {
-				failing = append(failing, fmt.Sprintf("%s list — exit %d", l, listRC))
-			}
-		}
-		// One VERDICT for the whole run: a failed list fails it.
-		switch {
-		case rc != 0:
-			fmt.Fprintln(stdout, "VERDICT: FAIL")
-			for _, v := range failing {
-				fmt.Fprintf(stdout, "  failing: %s\n", v)
-			}
-		case tested:
-			fmt.Fprintln(stdout, "VERDICT: PASS")
-		}
-		return rc
-	}
-	if len(args) < 2 || (len(args) > 4 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
+	wt := abs(args[0])
+	if fi, err := os.Stat(wt); err != nil || !fi.IsDir() {
 		fmt.Fprintln(stderr, usage)
 		core.Reason(env, "usage")
 		return 2
-	}
-	if fi, err := os.Stat(abs(args[0])); err != nil || !fi.IsDir() {
-		fmt.Fprintln(stderr, usage)
-		core.Reason(env, "usage")
-		return 2
-	}
-	if c := len(args); c == 4 || c == 8 {
-		if fi, err := os.Stat(abs(args[c-1])); err != nil || !fi.IsDir() {
-			fmt.Fprintf(stderr, "run-verify-list: <canonical-worktree> %s is no directory\n%s\n", args[c-1], usage)
-			core.Reason(env, "usage")
-			return 2
-		}
-	}
-	// THE HEAVY SLOT: before any command.
-	if args[1] != "lint" {
-		release, ok := core.HeavySlot(env, "run-verify-list", "run-verify-list "+args[1]+" "+abs(args[0]), stderr)
-		if !ok {
-			core.Reason(env, "no-heavy-slot")
-			return 5
-		}
-		defer release()
 	}
 	// change and canon name the state record the kickoff base is read from;
 	// change is also the change the run is recorded under.
 	change, canon := "", ""
-	switch len(args) {
-	case 3, 4, 7, 8:
+	if len(args) >= 3 {
 		change = args[2]
-		if c := len(args); c == 4 || c == 8 {
-			canon = abs(args[c-1])
-		}
 		core.RecordChange(env, change)
-		args = args[:2]
 	}
-	wt, list := args[0], args[1]
+	if len(args) == 4 {
+		canon = abs(args[3])
+		if fi, err := os.Stat(canon); err != nil || !fi.IsDir() {
+			fmt.Fprintf(stderr, "run-verify-list: <canonical-worktree> %s is no directory\n%s\n", args[3], usage)
+			core.Reason(env, "usage")
+			return 2
+		}
+	}
+	if change == "" {
+		branch, _ := core.GitOut(env, "-C", wt, "branch", "--show-current")
+		if c, ok := core.TrimChangeBranch(branch); ok {
+			change = c
+		} else {
+			change = branch
+		}
+	}
 	childEnv := core.ChildEnv(env)
-	branch, _ := core.GitOut(env, "-C", abs(wt), "symbolic-ref", "--quiet", "--short", "HEAD")
-	if _, change := gitops.ChangeName(strings.TrimSpace(branch)); change || strings.TrimSpace(branch) == "" {
-		prep := vvSibling(env, childEnv, stderr, "prepare-workspace", abs(wt))
-		prepOut := prep.Stdout
+	branch, _ := core.GitOut(env, "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if _, isChange := gitops.ChangeName(strings.TrimSpace(branch)); isChange || strings.TrimSpace(branch) == "" {
+		prep := vvSibling(env, childEnv, stderr, "prepare-workspace", wt)
 		if prep.Code != 0 {
-			fmt.Fprintf(stderr, "run-verify-list: flow-guard prepare-workspace failed on %s — no command ran:\n%s", wt, prepOut)
+			fmt.Fprintf(stderr, "run-verify-list: flow-guard prepare-workspace failed on %s — no command ran:\n%s", args[0], prep.Stdout)
 			core.Reason(env, "prepare-workspace-failed")
 			return 2
 		}
-		for _, kv := range core.ReadLines(string(prepOut)) {
+		for _, kv := range core.ReadLines(string(prep.Stdout)) {
 			if k, _, ok := strings.Cut(kv, "="); ok && core.Exportable.MatchString(kv) && env.Getenv(k) == "" {
 				childEnv = append(childEnv, kv)
 			}
 		}
 	}
-	rawVerify := ""
-	if b, err := os.ReadFile(filepath.Join(abs(wt), ".flow", "project.md")); err == nil {
-		rawVerify = core.Cells(string(b))["verify"]
-	}
-
-	// A visual list runs the `verify` row alone: no list to read.
-	var body []byte
-	if list != "visual" {
-		get := vvSibling(env, childEnv, stderr, "project-get", wt, list)
-		body = get.Stdout
-		switch get.Code {
-		case 0:
-		case 1:
-			core.Reason(env, "no-list")
-			return 3
-		default:
-			core.Reason(env, "project-get-failed")
-			return 2
-		}
-	}
-	cmds, concurrent := rvlParse(string(body))
-	for _, c := range cmds {
-		if rvlTemplate.MatchString(c) {
-			fmt.Fprintf(stderr, "run-verify-list: %s line is a template, not a command — move it out of the fence: %s\n", list, c)
-			core.Reason(env, "line-is-a-template")
-			return 2
-		}
-	}
-
-	gitOut := func(args ...string) (string, bool) {
-		return core.GitOut(env, append([]string{"-C", wt}, args...)...)
-	}
-	clean := func() bool {
-		st, ok := gitOut("status", "--porcelain", "--untracked-files=all")
-		return ok && st == ""
-	}
-	lintSHA, lintFile := "", ""
-	if list == "lint" || list == "test" {
-		if h, ok := gitOut("rev-parse", "-q", "--verify", "HEAD"); ok && clean() {
-			if g, ok := gitOut("rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green"); ok {
-				lintSHA, lintFile = h, g
-			}
-		}
-	}
-
 	tmp := env.Getenv("TMPDIR")
 	if tmp == "" {
 		tmp = "/tmp"
@@ -616,6 +372,110 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 		return 2
 	}
 	defer os.RemoveAll(outDir)
+
+	s := rvlSection{env: env, childEnv: childEnv, wt: wt, full: full, change: change, canon: canon}
+	results := make([]*rvlSectionResult, len(lists))
+	var wg sync.WaitGroup
+	for i, l := range lists {
+		results[i] = &rvlSectionResult{}
+		dir := filepath.Join(outDir, l)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := os.Mkdir(dir, 0o777); err != nil {
+				fmt.Fprintf(&results[i].stderr, "run-verify-list: cannot create a temporary directory: %v\n", err)
+				results[i].rc = 2
+				return
+			}
+			s.run(l, dir, results[i])
+		}()
+	}
+	wg.Wait()
+
+	rc, failing, tested := 0, []string(nil), false
+	for i, l := range lists {
+		r := results[i]
+		stdout.Write(r.stdout.Bytes())
+		stderr.Write(r.stderr.Bytes())
+		if r.rc == 3 {
+			if len(lists) == 1 {
+				return 3
+			}
+			fmt.Fprintf(stdout, "- %s — not declared\n", l)
+			continue
+		}
+		if r.rc != 0 && rc == 0 {
+			rc = r.rc
+		}
+		tested = tested || l == "test"
+		failing = append(failing, r.verdict...)
+		if r.rc != 0 && len(r.verdict) == 0 {
+			failing = append(failing, fmt.Sprintf("%s list — exit %d", l, r.rc))
+		}
+	}
+	switch {
+	case rc != 0:
+		fmt.Fprintln(stdout, "VERDICT: FAIL")
+		for _, v := range failing {
+			fmt.Fprintf(stdout, "  failing: %s\n", v)
+		}
+	case tested:
+		fmt.Fprintln(stdout, "VERDICT: PASS")
+	}
+	return rc
+}
+
+// rvlSection is what every section of one run shares.
+type rvlSection struct {
+	env      core.Env
+	childEnv []string
+	wt       string
+	full     bool
+	change   string
+	canon    string
+}
+
+// run runs one section, list, into res, its temporary files under outDir.
+func (s rvlSection) run(list, outDir string, res *rvlSectionResult) {
+	env, wt, stdout, stderr := s.env, s.wt, &res.stdout, &res.stderr
+	// A visual list runs the `verify` row alone: no list to read.
+	var body []byte
+	if list != "visual" {
+		get := vvSibling(env, s.childEnv, stderr, "project-get", wt, list)
+		body = get.Stdout
+		switch get.Code {
+		case 0:
+		case 1:
+			core.Reason(env, "no-list")
+			res.rc = 3
+			return
+		default:
+			core.Reason(env, "project-get-failed")
+			res.rc = 2
+			return
+		}
+	}
+	cmds, concurrent := rvlParse(string(body))
+	for _, c := range cmds {
+		if rvlTemplate.MatchString(c) {
+			fmt.Fprintf(stderr, "run-verify-list: %s line is a template, not a command — move it out of the fence: %s\n", list, c)
+			core.Reason(env, "line-is-a-template")
+			res.rc = 2
+			return
+		}
+	}
+
+	gitOut := func(args ...string) (string, bool) {
+		return core.GitOut(env, append([]string{"-C", wt}, args...)...)
+	}
+	clean := func() bool {
+		st, ok := gitOut("status", "--porcelain", "--untracked-files=all")
+		return ok && st == ""
+	}
+	greenSHA, greenFile, green := "", "", false
+	if list == "lint" || list == "test" {
+		greenSHA, greenFile, green = rvlGreen(env, wt, list)
+	}
 	keep, _ := gitOut("rev-parse", "--path-format=absolute", "--git-path", "flow-verify-failed")
 	if keep != "" {
 		os.MkdirAll(keep, 0o777)
@@ -625,15 +485,14 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 		}
 	}
 
-	failed := 0
-	var verdict []string // each failure's VERDICT line
+	fail := func(line string) {
+		res.rc = 1
+		res.verdict = append(res.verdict, line)
+	}
 	// report prints one command's block; name is its kept log's basename.
 	report := func(shown string, rc int, file, name string) {
 		if rc != 0 {
-			failed = 1
-			if list == "lint" {
-				verdict = append(verdict, "`"+shown+"` — lint")
-			}
+			res.rc = 1
 		}
 		fmt.Fprintf(stdout, "- `%s` — exit %d\n", shown, rc)
 		out, _ := os.ReadFile(file)
@@ -658,204 +517,134 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 		}
 	}
 	// Each command runs from the worktree, PWD its logical path.
-	cmdEnv := append(childEnv[:len(childEnv):len(childEnv)], "PWD="+abs(wt))
-	if full {
+	cmdEnv := append(s.childEnv[:len(s.childEnv):len(s.childEnv)], "PWD="+wt)
+	if s.full {
 		cmdEnv = append(cmdEnv, "FLOW_VERIFY_FULL=1")
 	} else {
-		// A default run is the smoke set whatever its caller exported.
 		cmdEnv = append(cmdEnv, "FLOW_VERIFY_FULL=")
 	}
 	bash := func(cmd string) []string { return []string{"bash", "-c", cmd} }
-	// runIn runs one command from dir in the foreground.
-	runIn := func(dir, cmd string) rgtJob {
-		return rgtRun(context.Background(), [][]string{bash(cmd)}, 1, outDir, dir, cmdEnv)[0]
-	}
-	// group holds the list positions of the `lint` commands waiting to run
-	// together; flush runs them at once, at most one per CPU.
-	var group []int
-	flush := func() {
-		if len(group) == 0 {
-			return
+	// runAll runs cmds at once, at most jobs at a time, each in its own
+	// directory of outDir.
+	runAll := func(tag string, cs []string, jobs int) []rgtJob {
+		argvs := make([][]string, len(cs))
+		for k, c := range cs {
+			argvs[k] = bash(c)
 		}
-		argvs := make([][]string, len(group))
-		for k, i := range group {
-			argvs[k] = bash(cmds[i])
-		}
-		dir := filepath.Join(outDir, fmt.Sprint("lint-", group[0]))
+		dir := filepath.Join(outDir, tag)
 		os.MkdirAll(dir, 0o777)
-		for k, r := range rgtRun(context.Background(), argvs, min(len(argvs), runtime.NumCPU()), dir, abs(wt), cmdEnv) {
-			report(cmds[group[k]], r.rc, r.out, list+"-"+fmt.Sprint(group[k]))
-		}
-		group = nil
+		return rgtRun(context.Background(), argvs, jobs, dir, wt, cmdEnv)
 	}
 
-	// THE GREEN SKIP.
-	if !full && (list == "lint" || list == "test") && rvlGreen(env, abs(wt), list) {
+	if !s.full && green {
 		fmt.Fprintf(stdout, "- `%s` — skipped, green at this HEAD\n", list)
 		cmds = nil
 	}
 	if list == "test" {
-		argvs := make([][]string, len(cmds))
-		for i, c := range cmds {
-			argvs[i] = bash(c)
-		}
-		for i, r := range rgtRun(context.Background(), argvs, max(len(argvs), 1), outDir, abs(wt), cmdEnv) {
+		for i, r := range runAll("test", cmds, max(len(cmds), 1)) {
 			report(cmds[i], r.rc, r.out, list+"-"+fmt.Sprint(i))
-			if r.rc == 0 {
-				continue
-			}
-			out, _ := os.ReadFile(r.out)
-			names, class := rvlFailingTests(out), "defect"
-			if len(names) == 0 {
-				// A data race is never environmental: a defect even unnamed.
-				if names = []string{"`" + cmds[i] + "`"}; !rvlRace(out) {
-					class = "undecided"
+			if r.rc != 0 {
+				// A data race is never environmental: a defect.
+				out, _ := os.ReadFile(r.out)
+				class := "undecided"
+				if rvlRace(out) {
+					class = "defect"
 				}
-			}
-			for _, n := range names {
-				verdict = append(verdict, n+" — "+class)
+				fail("`" + cmds[i] + "` — " + class)
 			}
 		}
 	} else {
-		for i, c := range cmds {
+		// group holds the list positions of the `lint` commands waiting to run
+		// together; flush runs them at once, at most one per CPU.
+		var group []int
+		flush := func() {
+			if len(group) == 0 {
+				return
+			}
+			cs := make([]string, len(group))
+			for k, i := range group {
+				cs[k] = cmds[i]
+			}
+			for k, r := range runAll(fmt.Sprint("lint-", group[0]), cs, min(len(cs), runtime.NumCPU())) {
+				report(cs[k], r.rc, r.out, list+"-"+fmt.Sprint(group[k]))
+				if r.rc != 0 {
+					fail("`" + cs[k] + "` — lint")
+				}
+			}
+			group = nil
+		}
+		for i := range cmds {
 			if concurrent[i] {
 				group = append(group, i)
 				continue
 			}
 			flush()
-			r := runIn(abs(wt), c)
-			report(c, r.rc, r.out, list+"-"+fmt.Sprint(i))
+			group = []int{i}
+			flush()
 		}
 		flush()
 	}
 	if list != "lint" {
-		if change == "" {
-			branch, _ := gitOut("branch", "--show-current")
-			if c, ok := core.TrimChangeBranch(branch); ok {
-				change = c
-			} else {
-				change = branch
-			}
+		runOne := func(tag, cmd string) rgtJob { return runAll(tag, []string{cmd}, 1)[0] }
+		s.visualTail(list, report, fail, runOne, outDir, stdout)
+	}
+	if greenSHA != "" && res.rc == 0 && clean() {
+		os.WriteFile(greenFile, []byte(greenSHA+"\n"), 0o666)
+	}
+}
+
+// visualTail runs THE VISUAL TAIL of a test or visual section.
+func (s rvlSection) visualTail(list string, report func(shown string, rc int, file, name string), fail func(string), runOne func(tag, cmd string) rgtJob, outDir string, stdout io.Writer) {
+	var cells map[string]string
+	if b, err := os.ReadFile(filepath.Join(s.wt, ".flow", "project.md")); err == nil {
+		cells = core.Cells(string(b))
+	}
+	rawVerify := cells["verify"]
+	cmd, specs, ok := rvlVisualVerify(s.env, s.wt, cells, s.full, s.change, s.canon, stdout)
+	switch {
+	case !ok:
+		if list == "visual" {
+			fmt.Fprintln(stdout, "- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change")
 		}
-		cmd, specs, dir, refuse, ok, root, base := "", "", "", "", false, "", ""
-		deferred := !full && rvlDefersVisual(env, abs(wt), change, canon)
-		// A canonical visual tail drops the last pass's record, once read:
-		// only a pass of this run can be matched, whatever this run does.
-		canonical := canon == "" || rvlReal(abs(wt)) == rvlReal(canon)
-		stampDir := canon
-		if stampDir == "" {
-			stampDir = abs(wt)
-		}
-		stampPath, located := rvlRecordFile(env, stampDir)
-		if canonical && located {
-			if err := os.Remove(stampPath); err != nil && !os.IsNotExist(err) {
-				failed = 1
-				verdict = append(verdict, "`flow-visual-row` — visual")
-				fmt.Fprintf(stdout, "- visual verify — stale pass record not removed: %v\n", err)
-			}
-		}
-		if !deferred {
-			cmd, specs, dir, refuse, ok, root, base = rvlVisualVerify(env, abs(wt), full, change, canon, stdout)
-		}
-		// The root's and the row directory's HEADs are read here, before the
-		// specs are mapped: they are what the specs, and so the row, test.
-		var stamp []byte
-		var stampErr error
-		early := canonical && !full && !deferred && ok && refuse == "" && root != "" && rvlClean(env, root) && rvlClean(env, dir)
-		if early {
-			_, stamp, stampErr = rvlVisualHeads(env, stampDir, root, base, dir)
-		}
+		return
+	case s.full:
+	case !strings.Contains(rawVerify, "<specs>"):
+		fail("`" + rawVerify + "` — visual")
+		fmt.Fprintf(stdout, "- visual verify — not run: the `verify` cell has no <specs> placeholder, so it can only run whole, and the whole suite runs only when the operator asks: %s\n", rawVerify)
+		return
+	case cells["specs"] == "":
+		fmt.Fprintln(stdout, "- visual verify — not run: no `specs` row; the whole suite runs only when the operator asks")
+		return
+	case specs == "":
+		fail("`" + rawVerify + "` — visual")
+		fmt.Fprintln(stdout, "- visual verify — not run: no merge base to scope the `specs` row to; the whole suite runs only when the operator asks")
+		return
+	default:
+		r := runOne("specs", rvlStdoutOnly(specs, outDir))
+		out, _ := os.ReadFile(r.out)
+		tokens := strings.Fields(string(out))
 		switch {
-		case deferred:
-			fmt.Fprintf(stdout, "- visual verify — not run here: it runs once per change, from the canonical worktree %s\n", canon)
-		case !ok:
-			if list == "visual" {
-				fmt.Fprintln(stdout, "- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change")
-			}
-		case refuse != "":
-			failed = 1
-			verdict = append(verdict, "`"+rawVerify+"` — visual")
-			fmt.Fprintf(stdout, "- visual verify — not run: %s\n", refuse)
-		case !full && !strings.Contains(rawVerify, "<specs>"):
-			failed = 1
-			verdict = append(verdict, "`"+rawVerify+"` — visual")
-			fmt.Fprintf(stdout, "- visual verify — not run: the `verify` cell has no <specs> placeholder, so it can only run whole, and the whole suite runs only when the operator asks: %s\n", rawVerify)
-		default:
-			// Outside -full the row never runs with `<specs>` empty.
-			var tokens []string
-			smokeWhy := ""
-			switch {
-			case full:
-			case cmd == "":
-				failed = 1
-				verdict = append(verdict, "`"+rawVerify+"` — visual")
-				fmt.Fprintln(stdout, "- `specs` — not run, no merge base to scope the visual verify to; the whole suite runs only when the operator asks")
-				smokeWhy = "the `specs` row has no merge base to scope to"
-			case specs == "":
-				smokeWhy = "no `specs` row is declared"
-			default:
-				r := runIn(dir, rvlStdoutOnly(specs, outDir))
-				out, _ := os.ReadFile(r.out)
-				switch tokens = strings.Fields(string(out)); {
-				case r.rc != 0:
-					if b, err := os.ReadFile(filepath.Join(outDir, "specs.stderr")); err == nil {
-						if f, err := os.OpenFile(r.out, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-							_, _ = f.Write(b)
-							_ = f.Close()
-						}
-					}
-					report(specs, r.rc, r.out, list+"-specs")
-					verdict = append(verdict, "`"+specs+"` — visual")
-					smokeWhy = "the `specs` row failed"
-				case len(tokens) == 0:
-					fmt.Fprintf(stdout, "- `%s` — exit 0, mapped no spec\n", specs)
-					smokeWhy = "the `specs` row mapped no spec"
+		case r.rc != 0:
+			if b, err := os.ReadFile(filepath.Join(outDir, "specs.stderr")); err == nil {
+				if f, err := os.OpenFile(r.out, os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+					_, _ = f.Write(b)
+					_ = f.Close()
 				}
 			}
-			if smokeWhy != "" {
-				tokens = strings.Fields(rvlSmokeSet)
-				fmt.Fprintf(stderr, "run-verify-list: the visual verify runs the smoke set alone (`%s`) — %s; the whole suite runs only when the operator asks\n", rvlSmokeSet, smokeWhy)
-			}
-			cmd = strings.ReplaceAll(rawVerify, "<specs>", strings.Join(tokens, " "))
-			// Only the canonical worktree's own passing run, on specs it
-			// mapped, records the pass: at the HEADs read before the specs were
-			// mapped, both trees clean before and after the row, no HEAD moved.
-			record := early && smokeWhy == ""
-			r := runIn(dir, cmd)
-			report(cmd, r.rc, r.out, list+"-visual")
-			if r.rc == 0 && record {
-				if stampErr == nil {
-					if _, again, err := rvlVisualHeads(env, stampDir, root, base, dir); err == nil && bytes.Equal(again, stamp) && rvlClean(env, root) && rvlClean(env, dir) {
-						stampErr = rvlWriteVisualHeads(stampPath, stamp)
-					}
-				}
-				if stampErr != nil {
-					failed = 1
-					verdict = append(verdict, "`flow-visual-row` — visual")
-					fmt.Fprintf(stdout, "- visual verify — pass not recorded: %v\n", stampErr)
-				}
-			}
-			if r.rc != 0 {
-				verdict = append(verdict, "`"+cmd+"` — visual")
-			}
+			report(specs, r.rc, r.out, list+"-specs")
+			fail("`" + specs + "` — visual")
+			return
+		case len(tokens) == 0:
+			fmt.Fprintf(stdout, "- `%s` — exit 0, mapped no spec\n", specs)
+			return
 		}
+		cmd = strings.ReplaceAll(rawVerify, "<specs>", strings.Join(tokens, " "))
 	}
-	if into != nil {
-		*into = append(*into, verdict...)
-	} else if list == "test" {
-		if failed == 0 {
-			fmt.Fprintln(stdout, "VERDICT: PASS")
-		} else {
-			fmt.Fprintln(stdout, "VERDICT: FAIL")
-			for _, v := range verdict {
-				fmt.Fprintf(stdout, "  failing: %s\n", v)
-			}
-		}
+	r := runOne("visual", cmd)
+	report(cmd, r.rc, r.out, list+"-visual")
+	if r.rc != 0 {
+		fail("`" + cmd + "` — visual")
 	}
-	if lintSHA != "" && failed == 0 && clean() {
-		os.WriteFile(lintFile, []byte(lintSHA+"\n"), 0o666)
-	}
-	return failed
 }
 
 // rgtJob is one command's run: its exit code and the file its merged
@@ -868,20 +657,6 @@ type rgtJob struct {
 // rvlRace reports whether a command's output carries a data race.
 func rvlRace(out []byte) bool {
 	return bytes.Contains(out, []byte("WARNING: DATA RACE")) || bytes.Contains(out, []byte("race detected during execution of test"))
-}
-
-var rvlFailLine = regexp.MustCompile(`(?m)^\s*--- FAIL: (\S+)`)
-
-// rvlFailingTests is every Go test a command's output names as failed, in
-// order, each once.
-func rvlFailingTests(out []byte) []string {
-	var names []string
-	for _, m := range rvlFailLine.FindAllSubmatch(out, -1) {
-		if n := string(m[1]); !slices.Contains(names, n) {
-			names = append(names, n)
-		}
-	}
-	return names
 }
 
 // rgtCmd is the list command rgtExec runs; the alias lets tests name the
@@ -964,25 +739,25 @@ func rvlStdoutOnly(specs, outDir string) string {
 	return "{ " + specs + "\n} 2>" + q
 }
 
-// rvlGreen reports whether list's `flow-<list>-green` stamp in wt names the
-// worktree's current HEAD on a clean tree.
-func rvlGreen(env core.Env, wt, list string) bool {
+// rvlGreen is wt's HEAD and list's `flow-<list>-green` stamp path when the
+// tree is clean (both empty otherwise), and whether that stamp names HEAD.
+func rvlGreen(env core.Env, wt, list string) (head, stamp string, green bool) {
 	git := func(args ...string) (string, bool) {
 		return core.GitOut(env, append([]string{"-C", wt}, args...)...)
 	}
 	h, ok := git("rev-parse", "-q", "--verify", "HEAD")
 	if !ok || h == "" {
-		return false
+		return "", "", false
 	}
 	if st, ok := git("status", "--porcelain", "--untracked-files=all"); !ok || st != "" {
-		return false
+		return "", "", false
 	}
 	g, ok := git("rev-parse", "--path-format=absolute", "--git-path", "flow-"+list+"-green")
 	if !ok || g == "" {
-		return false
+		return "", "", false
 	}
 	b, _ := os.ReadFile(g)
-	return strings.TrimSpace(string(b)) == h
+	return h, g, strings.TrimSpace(string(b)) == h
 }
 
 // rvlOwnBase is wt's base: its kickoff base in bases (keyed by its

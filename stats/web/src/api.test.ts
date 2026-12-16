@@ -5,7 +5,6 @@ import {
   buildStatsViewQuery,
   fetchStatsView,
   listStageRuns,
-  putChange,
   reviewSelfReviewFinding,
 } from "./api";
 
@@ -102,15 +101,11 @@ describe("buildListQuery", () => {
     expect(qs.toString()).toBe("");
   });
 
-  it("carries q, sort with descending prefixes, limit and offset", () => {
+  it("carries limit and offset", () => {
     const qs = buildListQuery({
-      q: "kan-16",
-      sort: [{ field: "updatedAt", desc: true }, { field: "name" }],
       limit: 25,
       offset: 50,
     });
-    expect(qs.get("q")).toBe("kan-16");
-    expect(qs.get("sort")).toBe("-updatedAt,name");
     expect(qs.get("limit")).toBe("25");
     expect(qs.get("offset")).toBe("50");
   });
@@ -122,7 +117,7 @@ describe("buildListQuery", () => {
   });
 
   it("rejects a filter field that collides with a reserved parameter", () => {
-    expect(() => buildListQuery({ filters: { sort: "name" } })).toThrow(/reserved query parameter/);
+    expect(() => buildListQuery({ filters: { limit: "5" } })).toThrow(/reserved query parameter/);
   });
 
   it("rejects a negative limit before any request is sent", () => {
@@ -178,7 +173,7 @@ describe("fetch integration", () => {
     expect(resp.rows).toEqual([{ name: "kan-16-stats-app" }]);
   });
 
-  it("listStageRuns builds one change's URL from project/name filters, a sort and a limit", async () => {
+  it("listStageRuns builds one change's URL from project/name filters and a limit", async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ total: 0, stageRuns: [] }), { status: 200 }),
     );
@@ -186,34 +181,13 @@ describe("fetch integration", () => {
 
     await listStageRuns({
       filters: { project: "kan-16-stats-app", name: "kan-16-stats-app" },
-      sort: [{ field: "startedAt" }],
       limit: 100,
     });
 
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
     expect(url).toBe(
-      "/api/v1/stage-runs?sort=startedAt&limit=100&project=kan-16-stats-app&name=kan-16-stats-app",
+      "/api/v1/stage-runs?limit=100&project=kan-16-stats-app&name=kan-16-stats-app",
     );
-  });
-
-  it("putChange sends a PUT with a JSON body and the Content-Type header", async () => {
-    const change = {
-      projectKey: "agents",
-      name: "kan-16-stats-app",
-      state: "IN_PROGRESS",
-      updatedAt: "2026-01-01T00:00:00Z",
-      updatedBy: "test",
-    };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(change), { status: 200 }));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await putChange("agents", "kan-16-stats-app", change);
-
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/v1/changes/agents/kan-16-stats-app");
-    expect(init.method).toBe("PUT");
-    expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
-    expect(JSON.parse(init.body as string)).toEqual(change);
   });
 
   it("throws ApiError with the server's message and code on a non-2xx response", async () => {
@@ -225,13 +199,7 @@ describe("fetch integration", () => {
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    const rejection = putChange("agents", "kan-16-stats-app", {
-      projectKey: "agents",
-      name: "kan-16-stats-app",
-      state: "STARTED",
-      updatedAt: "2026-01-01T00:00:00Z",
-      updatedBy: "test",
-    });
+    const rejection = reviewSelfReviewFinding("agents", 7, "approved");
 
     await expect(rejection).rejects.toBeInstanceOf(ApiError);
     await expect(rejection).rejects.toMatchObject({
@@ -242,18 +210,3 @@ describe("fetch integration", () => {
     });
   });
 });
-
-// Task 26: the server's allowlist takes column names ("updated_at",
-// "started_at"), not DTO field names ("updatedAt", "startedAt") -- and
-// nothing compared the SPA's private copy of that vocabulary against the
-// server's own until now. CHANGE_QUERY_FIELDS/STAGE_RUN_QUERY_FIELDS are
-// imported from stats/web/src/testdata/queryFields.json, itself written by
-// stats/internal/store/queryfields_test.go from
-// store.AllowedChangeFields()/AllowedStageRunFields() -- the server's one
-// real vocabulary. This suite asserts *membership* of the exact field
-// names ChangeVariable.tsx and useRunDetail.ts actually send (imported
-// from those files, not retyped here), so a call site that regresses back
-// to a DTO field name fails this test: asserting a literal string against
-// itself would not, which is why the fields under test are the
-// components' own exported constants and not string literals written in
-// this file.

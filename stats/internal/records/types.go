@@ -7,7 +7,6 @@
 package records
 
 import (
-	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -61,21 +60,6 @@ import (
 // dispatches that do not overlap. An absent value is "" and means "not
 // reported"; it never matches another absent value.
 //
-// DiffBase is the sha the diff this dispatch was given was computed
-// from -- or a comma-joined list of shas, one per worktree, where the
-// dispatch was given one delta per worktree -- the answer to "what has this slot already read". A Full panel
-// re-run hands each slot only its own delta, and that delta is anchored
-// at the slot's own last read rather than at the current round, because
-// a Targeted round re-runs slot 0 and the slots that raised findings, so
-// a slot arriving at a Full pass may have missed rounds in between.
-//
-// It is optional and its absence is ordinary: every implementer dispatch
-// and the primary reviewer's own dispatch read the whole diff and record
-// none. An absent value is "" and means "this dispatch read no delta",
-// and a slot for which no base is held is given the whole diff rather
-// than a delta anchored at nothing -- an unrecorded base is not a small
-// delta.
-//
 // Model is recorded intent, written by the dispatcher -- the literal
 // `unknown (agent-defined)` where a slot resolves its own model from an
 // agent definition the dispatcher cannot read, never a plausible-looking
@@ -105,16 +89,6 @@ type Dispatch struct {
 	Model      string `json:"model"`
 	Effort     string `json:"effort,omitempty"`
 	CommitSHA  string `json:"commitSha,omitempty"`
-	DiffBase   string `json:"diffBase,omitempty"`
-	// RoundBase is the fix round's base sha a scoped visual-verify re-run
-	// was begun with (-round-base); empty on every unscoped dispatch.
-	RoundBase string `json:"roundBase,omitempty"`
-	// PairPick is the pair judge's `<source>: <reason>` the dispatch was
-	// begun with (-pair-pick); empty on a dispatch no judge picked (KAN-1119).
-	PairPick string `json:"pairPick,omitempty"`
-	// PolicyRole is the allowed-pairs role the dispatch's prompt named on
-	// its `Role:` line (-policy-role); empty where none was passed.
-	PolicyRole string `json:"policyRole,omitempty"`
 	// Supersedes is begin-only input, never a column: the agent id of a
 	// stopped attempt whose row, ended aborted under Key, moves to
 	// <Key>-stopped-<seq> so this begin records the restart as its own row.
@@ -124,19 +98,17 @@ type Dispatch struct {
 	Request      *int            `json:"request,omitempty"`
 	Outcome      string          `json:"outcome,omitempty"`
 	Cause        string          `json:"cause,omitempty"`
-	CauseDetail  string          `json:"causeDetail,omitempty"`
 	SessionToken string          `json:"sessionToken,omitempty"`
 	SessionID    string          `json:"sessionId,omitempty"`
 	StartedAt    time.Time       `json:"startedAt"`
 	EndedAt      *time.Time      `json:"endedAt,omitempty"`
 	Metrics      json.RawMessage `json:"metrics,omitempty"`
-	Notes        string          `json:"notes,omitempty"`
-	// Retimed is the audit flowd's dispatches/retime endpoint leaves; nil on a
-	// row never retimed.
+	// Retimed is the audit a retime of the row leaves; nil on a row never
+	// retimed.
 	Retimed *Retime `json:"retimed,omitempty"`
 	// TimeSplit is the agent transcript's harvest.TimeSplit inside the
-	// row's window, as flowd's harvest tick stored it (0115_time_splits.sql);
-	// nil until stored and where no transcript was found.
+	// row's window, as stored in time_split (0001_schema.sql);
+	// nil where none was stored.
 	TimeSplit json.RawMessage `json:"timeSplit,omitempty"`
 }
 
@@ -148,17 +120,6 @@ type Retime struct {
 	At        time.Time  `json:"at"`
 	StartedAt time.Time  `json:"startedAt"`
 	EndedAt   *time.Time `json:"endedAt"`
-}
-
-// DispatchRetime is one flowd's dispatches/retime endpoint request: row ID's new
-// instants, an optional commit (empty keeps the stored one) and the
-// required reason.
-type DispatchRetime struct {
-	ID        int64     `json:"id"`
-	StartedAt time.Time `json:"startedAt"`
-	EndedAt   time.Time `json:"endedAt"`
-	CommitSHA string    `json:"commitSha,omitempty"`
-	Reason    string    `json:"reason"`
 }
 
 // DispatchEnd is the closing half of a dispatch's record: the three facts
@@ -221,20 +182,13 @@ type DispatchEnd struct {
 	// Request names which /flow-interactive request's row under Key ends,
 	// as Dispatch.Request: one key holds a row per request. Nil ends the
 	// row whose agent is AgentID, else the open one, else the latest.
-	Request   *int   `json:"request,omitempty"`
-	CommitSHA string `json:"commitSha,omitempty"`
-	Outcome   string `json:"outcome,omitempty"`
-	Cause     string `json:"cause,omitempty"`
-	// CauseDetail is free text beside Cause (the red verify's log path);
-	// it follows Cause's last-write-wins and is never grouped on.
-	CauseDetail string       `json:"causeDetail,omitempty"`
-	EndedAt     time.Time    `json:"endedAt"`
-	AgentID     string       `json:"agentId,omitempty"`
-	Tokens      *TokenReport `json:"tokens,omitempty"`
-	// DiffBase corrects the HEAD(s) begin recorded, as Dispatch.DiffBase
-	// reads; empty leaves begin's value (kan-1008's self-review: a wrong
-	// visual-verify base could only be patched by a second, agentless row).
-	DiffBase string `json:"diffBase,omitempty"`
+	Request   *int         `json:"request,omitempty"`
+	CommitSHA string       `json:"commitSha,omitempty"`
+	Outcome   string       `json:"outcome,omitempty"`
+	Cause     string       `json:"cause,omitempty"`
+	EndedAt   time.Time    `json:"endedAt"`
+	AgentID   string       `json:"agentId,omitempty"`
+	Tokens    *TokenReport `json:"tokens,omitempty"`
 	// CommitAt is the commit's committer time, as the CLI read it.
 	CommitAt *time.Time `json:"commitAt,omitempty"`
 	// ReEnd lets EndDispatch overwrite a closed row's ended_at. Only
@@ -287,32 +241,22 @@ type TokenReport struct {
 // for deferrals recorded without naming one -- absence, never a guessed
 // word.
 //
-// Pattern labels the finding an instance of a recurring defect
-// (KAN-416) -- "restyled row loses its handler" -- normalized by the store
-// to lowercase kebab, so a panel can query the pattern's recurrence across
-// changes instead of depending on a reviewer recalling it. It is optional:
-// most findings are not instances of any named pattern, and an empty value
-// is that absence, never a guessed label.
-//
 // TaskID is the task id from the tasks.md heading whose commit the
 // finding's location falls in, as Dispatch.TaskID means it -- what keeps
 // panel yield attributable per task. It is empty for a finding spanning
 // tasks or falling in none.
 type Finding struct {
-	Ref          string `json:"ref"`
-	DispatchSeq  *int   `json:"dispatchSeq,omitempty"`
-	Round        int    `json:"round"`
-	Slot         string `json:"slot"`
-	Severity     string `json:"severity"`
-	Location     string `json:"location,omitempty"`
-	Note         string `json:"note"`
-	Status       string `json:"status"`
-	Category     string `json:"category,omitempty"`
-	Reproducer   string `json:"reproducer,omitempty"`
-	Supersedes   string `json:"supersedes,omitempty"`
-	RegressionOf string `json:"regressionOf,omitempty"`
-	Pattern      string `json:"pattern,omitempty"`
-	TaskID       string `json:"taskId,omitempty"`
+	Ref         string `json:"ref"`
+	DispatchSeq *int   `json:"dispatchSeq,omitempty"`
+	Round       int    `json:"round"`
+	Slot        string `json:"slot"`
+	Severity    string `json:"severity"`
+	Location    string `json:"location,omitempty"`
+	Note        string `json:"note"`
+	Status      string `json:"status"`
+	Reproducer  string `json:"reproducer,omitempty"`
+	Supersedes  string `json:"supersedes,omitempty"`
+	TaskID      string `json:"taskId,omitempty"`
 }
 
 // Decision is one run's dynamic decision: the whole `## Decision` block as
@@ -324,38 +268,6 @@ type Decision struct {
 	SessionToken string          `json:"sessionToken"`
 	RecordedAt   time.Time       `json:"recordedAt"`
 	Decision     json.RawMessage `json:"decision"`
-}
-
-// ChangeSummary is one change's recorded summary: the run's own handoff
-// report stating what changed and why, what was verified and how, and what
-// was deliberately left out, stored verbatim as the Markdown the run wrote.
-// It is the self-review context bundle's first source, so a deferred
-// reasoning pass reads the change's own statement from the store.
-//
-// One row per change, last write wins: a fix run's summary replaces the
-// earlier one, and a replayed write updates the row the run already
-// recorded. Unlike Decision there is no session token -- the per-change
-// unique constraint alone provides the idempotency, and the store keeps no
-// per-run history of the summary.
-type ChangeSummary struct {
-	ID         int64     `json:"id"`
-	Summary    string    `json:"summary"`
-	RecordedAt time.Time `json:"recordedAt"`
-}
-
-// VerifyRun is one verify run of a change -- a run-verify-list or a
-// recapture -- with its wall-clock seconds and test counts, so a run's cost
-// is visible. Every write inserts a new row.
-type VerifyRun struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Label      string    `json:"label"`
-	Seconds    int       `json:"seconds"`
-	Tests      int       `json:"tests"`
-	Failed     int       `json:"failed"`
-	ExitCode   int       `json:"exitCode"`
-	Flaky      *int      `json:"flaky,omitempty"` // tests passed only on retry; nil when not recorded
-	RecordedAt time.Time `json:"recordedAt"`
 }
 
 // SelfReviewSha and IssueKey are the shapes a self-review finding's ref
@@ -370,7 +282,6 @@ var (
 // (KAN-875). Disposition is the closed set fixed/filed/declined/noted/suggested; Ref is the
 // landed sha for fixed, the issue key for filed and empty for declined and
 // noted.
-// BlastRadius is the finding's file count, nil when none was counted.
 type SelfReviewFinding struct {
 	ID          int64  `json:"id"`
 	Change      string `json:"change"`
@@ -378,7 +289,6 @@ type SelfReviewFinding struct {
 	Note        string `json:"note"`
 	Disposition string `json:"disposition"`
 	Ref         string `json:"ref,omitempty"`
-	BlastRadius *int   `json:"blastRadius,omitempty"`
 	// Severity is critical, important or minor, empty when none was graded.
 	Severity string `json:"severity,omitempty"`
 	// Detail is the finding's full markdown body: what was found, why it matters, how it
@@ -411,50 +321,21 @@ func SplitFiles(list string) []string {
 	return out
 }
 
-// TaskCount is one observation of a change plan's total column-0 task
-// count, recorded when the plan is written and again whenever a fix round
-// appends to it. Planned and appended are derived from the series -- the
-// first observation and the latest minus it -- never stored, so the rows
-// themselves are the growth trend (KAN-415). Corrections is the plan's
-// count of `Correction (YYYY-MM-DD):` paragraphs at the same observation
-// (KAN-1067); a client
-// that omits it records 0.
-type TaskCount struct {
-	ID          int64     `json:"id"`
-	TotalTasks  int       `json:"totalTasks"`
-	Corrections int       `json:"corrections"`
-	ObservedAt  time.Time `json:"observedAt"`
-}
-
 // Pass is one pass-log entry the panel's parent records as it happens --
 // the roster and reduction verdicts, the diff-size figures, the re-run
 // decisions, the fix pass's agents-ran/why/diff-path facts. Before
-// KAN-331 these lived only in the hand-written
-// .superpowers/sdd/final-review-panel.md and died with the worktree; they
+// KAN-331 these lived only in hand-written
+// final-review-panel.md and died with the worktree; they
 // are rows now, and the rendered panel record is the pass log.
 //
 // Round mirrors Finding.Round: 0 for the initial panel's entries, 1..n
 // for a fix round's. Note is the line verbatim -- the parent's own words,
-// carried through the renderer's marker neutralisation like every other
+// carried through the renderer's line flattening like every other
 // externally-authored text.
 type Pass struct {
 	ID    int64  `json:"id"`
 	Round int    `json:"round"`
 	Note  string `json:"note"`
-}
-
-// Mutation is one fix-mutation: line of the fix round's mutation proof,
-// transcribed by the parent from the fix subagent's report: the path that
-// was mutated, what was mutated, and the test that failed -- or, on the
-// contract's exemption form, mutated "none" and test carrying the reason.
-// Rows are append-only and Round-scoped; the fix-mutations-total count is
-// the round's own row count, rendered per round, never stored.
-type Mutation struct {
-	ID      int64  `json:"id"`
-	Round   int    `json:"round"`
-	Path    string `json:"path"`
-	Mutated string `json:"mutated"`
-	Test    string `json:"test"`
 }
 
 // Run is one change's whole derived record: its dispatches in seq order
@@ -464,7 +345,6 @@ type Run struct {
 	Dispatches []Dispatch `json:"dispatches"`
 	Findings   []Finding  `json:"findings"`
 	Passes     []Pass     `json:"passes"`
-	Mutations  []Mutation `json:"mutations"`
 }
 
 // HasRows reports whether the run holds any row of any kind. It is the one
@@ -473,85 +353,13 @@ type Run struct {
 // it rather than re-enumerating the fields, so a row kind added here is
 // seen by every reader.
 func (r Run) HasRows() bool {
-	return len(r.Dispatches)+len(r.Findings)+len(r.Passes)+len(r.Mutations) > 0
-}
-
-// CostStatus is the wire shape GET .../cost-status answers: how many of a
-// change's dispatches carry no cost figure, and, for those that do not,
-// why -- one count per raw reason a producer stamped
-// (internal/harvest/watcher.go's resolveSessionTokens and
-// internal/store's MarkDispatchesUnattributed; the third producer,
-// MarkDispatchesUnattributedByID, was removed by KAN-414 when the
-// dispatch-grain ambiguity it stamped became an apportionment, so the
-// rows it stamped are historic ones). It exists so a reader of that route
-// can state a change's cost honestly without deriving the figure by hand.
-//
-// Reasons is keyed by the reason string verbatim, the same value
-// tokenLine (render.go) switches on -- never its rendered prose -- since
-// this is a machine-readable count, not a line meant for the ledger.
-type CostStatus struct {
-	Unattributed int            `json:"unattributed"`
-	Reasons      map[string]int `json:"reasons"`
-}
-
-// CostStatusOf summarises r's dispatches into a CostStatus, applying
-// exactly the precedence tokenLine (render.go) applies to one dispatch at
-// a time: a dispatch carrying a real "tokens" figure is measured, never
-// unattributed, even where it also carries a stale "unattributed" stamp --
-// MarkDispatchesUnattributed's own doc comment explains why that
-// contradiction is possible and why the measurement wins. A dispatch with
-// no "tokens" key and a non-empty "unattributed.reason" counts under that
-// reason. And a dispatch with neither -- the empty `{}` bag, the permanent
-// shape of everything no producer ever measured or stamped (a dispatch on
-// a harness that writes no transcript, one whose records never reached a
-// window, one recorded before its agent id was known) -- counts too, under
-// the reason `not measured` -- reasonNotMeasured, the same constant
-// tokenLine renders for that state, so the two wordings cannot drift
-// (F3). SKIPPING that population is what made this summary lie by
-// omission (KAN-401): the command's own contract is "how many of a
-// change's dispatches carry NO COST FIGURE", and a bag with no tokens key
-// is exactly that, stamp or no stamp. For every store-produced row the
-// ledger's `not measured` rows and this count therefore agree -- and only
-// for those: a zero-length or unreadable bag renders not-measured wording
-// in the ledger yet counts nothing here, both states documented below.
-//
-// Only a bag that is not there at all -- zero-length raw, a hand-built
-// Dispatch in a test, never a store row (insertDispatch defaults metrics
-// to '{}') -- counts nothing, and an unreadable bag counts nothing rather
-// than being guessed at.
-//
-// It reuses dispatchMetrics and unattributed (render.go) rather than
-// re-declaring the bag's shape a second time here: the two read the same
-// wire fact -- does this dispatch have a cost figure, and if not, why --
-// for two different purposes, and a second declaration of it would be
-// exactly the drift Single Source of Truth exists to prevent.
-func CostStatusOf(r Run) CostStatus {
-	reasons := map[string]int{}
-	unattributedCount := 0
-	for _, d := range r.Dispatches {
-		if len(bytes.TrimSpace(d.Metrics)) == 0 {
-			continue
-		}
-		var m dispatchMetrics
-		if err := json.Unmarshal(d.Metrics, &m); err != nil {
-			continue
-		}
-		reason := CostReason(d)
-		if reason == "" {
-			continue
-		}
-		reasons[reason]++
-		unattributedCount++
-	}
-	return CostStatus{Unattributed: unattributedCount, Reasons: reasons}
+	return len(r.Dispatches)+len(r.Findings)+len(r.Passes) > 0
 }
 
 // CostReason is why d carries no cost figure: "" when its bag has a real
 // "tokens" figure (a stale "unattributed" stamp beside it loses), else the
 // stamped "unattributed.reason", else reasonNotMeasured. The one precedence
-// CostStatusOf, the ledger's tokenLine (render.go) and the dashboard all
-// read; CostStatusOf skips an empty or unreadable bag before asking, which
-// the store never holds (metrics is NOT NULL DEFAULT '{}').
+// the ledger's tokenLine (render.go) and the dashboard both read.
 func CostReason(d Dispatch) string {
 	var m dispatchMetrics
 	if err := json.Unmarshal(d.Metrics, &m); err != nil {
@@ -567,7 +375,7 @@ func CostReason(d Dispatch) string {
 }
 
 // GuardRun is one invocation of a flow-guard guard, as the binary itself
-// records it (0032_guard_runs.sql): which guard, in which worktree, its raw
+// records it (0001_schema.sql): which guard, in which worktree, its raw
 // exit code, the binary's classification of that code, and how long it
 // took. It is written for every guard the binary dispatches, whether or not
 // the guard records a verdict of its own, so "which guards ever fire" has an
@@ -575,20 +383,16 @@ func CostReason(d Dispatch) string {
 //
 // Outcome is one of GuardRunOutcomes. RecordedAt is the caller's own
 // timestamp, as Verdict.RecordedAt is. Reasons is the guard_runs.reasons
-// column (0064_guard_run_reasons.sql): the distinct reason ids the run
+// column (0001_schema.sql): the distinct reason ids the run
 // recorded, in first-seen order; nil (stored NULL) on a clear run and on a
 // post from a binary that predates the column.
 type GuardRun struct {
-	ID         int64  `json:"id"`
-	Guard      string `json:"guard"`
-	Worktree   string `json:"worktree"`
-	ExitCode   int    `json:"exitCode"`
-	Outcome    string `json:"outcome"`
-	DurationMS int    `json:"durationMs"`
-	// WaitMS is the part of DurationMS the guard spent waiting rather than
-	// working -- a heavy slot's acquisition (0112_guard_run_wait.sql); 0
-	// from a binary that predates it.
-	WaitMS     int       `json:"waitMs,omitempty"`
+	ID         int64     `json:"id"`
+	Guard      string    `json:"guard"`
+	Worktree   string    `json:"worktree"`
+	ExitCode   int       `json:"exitCode"`
+	Outcome    string    `json:"outcome"`
+	DurationMS int       `json:"durationMs"`
 	RecordedAt time.Time `json:"recordedAt"`
 	Reasons    []string  `json:"reasons,omitempty"`
 	// Headless is the run's headless model call, nil when it made none.
@@ -610,29 +414,8 @@ type HeadlessCall struct {
 }
 
 // GuardRunOutcomes is the closed set GuardRun.Outcome accepts -- the same
-// set 0032_guard_runs.sql's CHECK constraint enforces.
+// set 0001_schema.sql's CHECK constraint enforces.
 var GuardRunOutcomes = []string{"clear", "fired", "cannot-answer"}
-
-// RetiredGuards names guards that no longer exist as flow-guard commands -- removed, or run in
-// process only and so recording no run: 0128_drop_retired_guard_runs.sql moved their past runs to
-// archive_guard_runs, and the guard-health view leaves them out at read time, as it does a helper,
-// so a run recorded after that migration stays hidden too. A name added here is also added to a new
-// migration's literal list (TestMigration0128ArchivesRetiredGuardRuns).
-var RetiredGuards = []string{
-	"affected-specs", "await-detached", "await-rows", "build-slot-prompt", "capture-workers",
-	"check-finish-preflight", "check-fix-revert", "check-unfinished-work", "refresh-main-checkout", "remove-change-worktrees", "check-gated-verdicts", "check-guard-calls", "check-loop-dispatch", "check-open-requests", "check-panel-recorded",
-	"compose-mockup-frames", "diff-groups", "draft-departures", "end-dispatch-row",
-	"end-stale-dispatch-rows", "live-store-copy", "measure-visual-properties", "merge-panel-findings",
-	"parallel-groups", "pipeline-fix", "prune-candidates", "rebuild-full-app-suite-zip", "recapture",
-	"recover-guard-incident", "resolve-visual-screenshots", "run-detached", "run-reproducer",
-	"smoke-keep", "sweep-dispatch-rows", "test-cost", "unchanged", "visual-verify-pass",
-	"check-frame-constants", "check-ui-task-measured", "check-verify-env", "design-repo", "load-sets",
-	"plan-triage", "visual-capture", "pre-existing-failure", "implement-change", "verify-change",
-	"close-task", "write-panel-diff",
-	"check-dev-stack-fresh", "check-base-behind", "sync-base-behind", "sync-onto-base",
-	"check-base-moved", "check-workspace-isolation",
-	"break-and-prove", "throwaway-worktree",
-}
 
 // GuardHelpers names the flow-guard commands that are helpers, not guards.
 // Their non-zero exits are recorded in guard_runs as fires, but they refuse
@@ -654,8 +437,6 @@ var GuardHelpers = []string{
 	"review-decide",
 	"review-diff",
 	"run-verify-list",
-	"stop-worktree-processes",
-	"workspace",
 }
 
 // RequestBegin is the opening half of one /flow-interactive request's

@@ -1,13 +1,10 @@
 package harvest_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -517,45 +514,18 @@ func (d pricingDeps) Price(ctx context.Context, stageRunID int64) error {
 	return d.p.Price(ctx, stageRunID)
 }
 
-// sessionBinderDeps is harvest.NoDeps plus a SessionTokenBinder; every
-// method is an explicit override so it wins over NoDeps' promoted no-op.
-type sessionBinderDeps struct {
+// dispatchPassDeps is harvest.NoDeps plus the dispatch-grain pass's dependencies.
+type dispatchPassDeps struct {
 	harvest.NoDeps
-	binder harvest.SessionTokenBinder
-}
-
-func (d sessionBinderDeps) UnresolvedSessionTokens(ctx context.Context) (map[int64]string, error) {
-	return d.binder.UnresolvedSessionTokens(ctx)
-}
-
-func (d sessionBinderDeps) BindSession(ctx context.Context, sessionToken string, sessionID string) (int64, error) {
-	return d.binder.BindSession(ctx, sessionToken, sessionID)
-}
-
-func (d sessionBinderDeps) RecordSessionTokenGiveUp(ctx context.Context, token, reason string, at time.Time) error {
-	return d.binder.RecordSessionTokenGiveUp(ctx, token, reason, at)
-}
-
-func (d sessionBinderDeps) PersistedGiveUps(ctx context.Context) ([]harvest.GiveUp, error) {
-	return d.binder.PersistedGiveUps(ctx)
-}
-
-func (d sessionBinderDeps) MarkDispatchesUnattributed(ctx context.Context, token, reason string, candidates int) error {
-	return d.binder.MarkDispatchesUnattributed(ctx, token, reason, candidates)
-}
-
-// sessionBinderAndDispatchDeps adds the dispatch-grain pass's dependencies.
-type sessionBinderAndDispatchDeps struct {
-	sessionBinderDeps
 	windows harvest.DispatchWindowSource
 	sink    harvest.DispatchMetricsSink
 }
 
-func (d sessionBinderAndDispatchDeps) DispatchWindowsForSession(ctx context.Context, sessionID string) ([]harvest.DispatchWindow, error) {
+func (d dispatchPassDeps) DispatchWindowsForSession(ctx context.Context, sessionID string) ([]harvest.DispatchWindow, error) {
 	return d.windows.DispatchWindowsForSession(ctx, sessionID)
 }
 
-func (d sessionBinderAndDispatchDeps) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
+func (d dispatchPassDeps) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
 	return d.sink.MergeDispatchMetrics(ctx, dispatchID, patch)
 }
 
@@ -602,427 +572,6 @@ func TestPricingFailureIsNotFatal(t *testing.T) {
 	}
 }
 
-// ---- session-token resolution ----
-
-// crossedTokenRun is one stage run inside fakeSessionTokenStore.
-type crossedTokenRun struct {
-	sessionToken string
-	sessionID    *string
-	startedAt    time.Time
-}
-
-// noopGiveUpRecorder satisfies the give-up methods of SessionTokenBinder for
-// fakes whose tests never drive a give-up.
-type noopGiveUpRecorder struct{}
-
-func (noopGiveUpRecorder) RecordSessionTokenGiveUp(_ context.Context, _, _ string, _ time.Time) error {
-	return nil
-}
-
-func (noopGiveUpRecorder) PersistedGiveUps(_ context.Context) ([]harvest.GiveUp, error) {
-	return nil, nil
-}
-
-func (noopGiveUpRecorder) MarkDispatchesUnattributed(_ context.Context, _, _ string, _ int) error {
-	return nil
-}
-
-// fakeSessionTokenStore is both SessionTokenBinder and WindowSource over one
-// runs map, so a run's window exists only once its session is bound, as with
-// the real stage_runs table.
-type fakeSessionTokenStore struct {
-	noopGiveUpRecorder
-	runs map[int64]*crossedTokenRun
-}
-
-func (f *fakeSessionTokenStore) UnresolvedSessionTokens(_ context.Context) (map[int64]string, error) {
-	out := make(map[int64]string)
-	for id, r := range f.runs {
-		if r.sessionID == nil {
-			out[id] = r.sessionToken
-		}
-	}
-	return out, nil
-}
-
-// BindSession binds every unbound run sharing sessionToken, like the store's
-// single UPDATE.
-func (f *fakeSessionTokenStore) BindSession(_ context.Context, sessionToken string, sessionID string) (int64, error) {
-	var bound int64
-	for _, r := range f.runs {
-		if r.sessionToken != sessionToken || r.sessionID != nil {
-			continue
-		}
-		sid := sessionID
-		r.sessionID = &sid
-		bound++
-	}
-	return bound, nil
-}
-
-func (f *fakeSessionTokenStore) WindowsForSession(_ context.Context, sessionID string) ([]harvest.Window, error) {
-	var out []harvest.Window
-	for id, r := range f.runs {
-		if r.sessionID != nil && *r.sessionID == sessionID {
-			out = append(out, harvest.Window{StageRunID: id, SessionID: sessionID, StartedAt: r.startedAt})
-		}
-	}
-	return out, nil
-}
-
-var (
-	_ harvest.SessionTokenBinder = (*fakeSessionTokenStore)(nil)
-	_ harvest.WindowSource       = (*fakeSessionTokenStore)(nil)
-)
-
-func newStoreWatcher(dir string, store *fakeSessionTokenStore) (*harvest.Watcher, *fakeHarvestSink) {
-	sink := newFakeHarvestSink()
-	return harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(store), sessionBinderDeps{binder: store}, nil), sink
-}
-
-func sessionOf(store *fakeSessionTokenStore, id int64) string {
-	if r := store.runs[id].sessionID; r != nil {
-		return *r
-	}
-	return ""
-}
-
-// Two transcripts are discovered in the opposite order of the tokens they
-// belong to; binding by the token each carries (not by discovery order) and
-// attributing the next cycle's usage proves neither run gets the other's.
-func TestCrossedSessionTokensBindEachRunToItsOwnSession(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	started := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
-	store := &fakeSessionTokenStore{runs: map[int64]*crossedTokenRun{
-		1: {sessionToken: "mf-session-token-alpha", startedAt: started},
-		2: {sessionToken: "mf-session-token-beta", startedAt: started},
-	}}
-	alpha, beta := filepath.Join(dir, "b-session-alpha.jsonl"), filepath.Join(dir, "a-session-beta.jsonl")
-	writeFile(t, alpha, transcriptLine("session-alpha", 0, "flow stage begin -stage do.tests -session-token mf-session-token-alpha -harness claude-code"))
-	writeFile(t, beta, transcriptLine("session-beta", 0, "flow stage begin -stage do.tests -session-token mf-session-token-beta -harness claude-code"))
-	w, sink := newStoreWatcher(dir, store)
-
-	runOnce(t, w)
-	if sessionOf(store, 1) != "session-alpha" || sessionOf(store, 2) != "session-beta" {
-		t.Fatalf("sessions = %q, %q, want session-alpha, session-beta", sessionOf(store, 1), sessionOf(store, 2))
-	}
-	appendFile(t, alpha, transcriptLine("session-alpha", 111, ""))
-	appendFile(t, beta, transcriptLine("session-beta", 222, ""))
-	runOnce(t, w)
-	if got1, got2 := sink.totals[1].Main.Input, sink.totals[2].Main.Input; got1 != 111 || got2 != 222 {
-		t.Errorf("main input = %d and %d, want 111 and 222 (each run's own session)", got1, got2)
-	}
-}
-
-// countingSessionTokenBinder is a single-run SessionTokenBinder fake for the
-// resolution lifecycle tests (bounded give-up, ambiguity, already-bound).
-type countingSessionTokenBinder struct {
-	sessionToken string
-	stageRunID   int64
-	bound        map[int64]string
-	bindCalls    int
-
-	// giveUpState reproduces RecordSessionTokenGiveUp's upsert: retries
-	// start at 0 on a token's first recording and rise by one per later
-	// one; a test seeds it to simulate a give-up persisted by a prior
-	// process. giveUpCalls snapshots the state after each call.
-	giveUpState map[string]*harvest.GiveUp
-	giveUpCalls []harvest.GiveUp
-
-	// seededGiveUps is what PersistedGiveUps returns.
-	seededGiveUps         []harvest.GiveUp
-	persistedGiveUpsCalls int
-
-	// unattributedTokenErr is returned by every MarkDispatchesUnattributed.
-	unattributedTokenCalls []unattributedTokenCall
-	unattributedTokenErr   error
-}
-
-// unattributedTokenCall is one MarkDispatchesUnattributed (token form) call.
-type unattributedTokenCall struct {
-	token      string
-	reason     string
-	candidates int
-}
-
-func (c *countingSessionTokenBinder) UnresolvedSessionTokens(_ context.Context) (map[int64]string, error) {
-	if _, ok := c.bound[c.stageRunID]; ok {
-		return map[int64]string{}, nil
-	}
-	return map[int64]string{c.stageRunID: c.sessionToken}, nil
-}
-
-func (c *countingSessionTokenBinder) BindSession(_ context.Context, sessionToken string, sessionID string) (int64, error) {
-	c.bindCalls++
-	if sessionToken != c.sessionToken {
-		return 0, fmt.Errorf("counting session token binder: unknown token %q", sessionToken)
-	}
-	if c.bound == nil {
-		c.bound = map[int64]string{}
-	}
-	if _, already := c.bound[c.stageRunID]; already {
-		return 0, nil
-	}
-	c.bound[c.stageRunID] = sessionID
-	return 1, nil
-}
-
-func (c *countingSessionTokenBinder) RecordSessionTokenGiveUp(_ context.Context, token, reason string, _ time.Time) error {
-	if c.giveUpState == nil {
-		c.giveUpState = map[string]*harvest.GiveUp{}
-	}
-	g, ok := c.giveUpState[token]
-	if !ok {
-		g = &harvest.GiveUp{Token: token}
-		c.giveUpState[token] = g
-	} else {
-		g.Retries++
-	}
-	g.Reason = reason
-	c.giveUpCalls = append(c.giveUpCalls, *g)
-	return nil
-}
-
-func (c *countingSessionTokenBinder) PersistedGiveUps(_ context.Context) ([]harvest.GiveUp, error) {
-	c.persistedGiveUpsCalls++
-	return c.seededGiveUps, nil
-}
-
-func (c *countingSessionTokenBinder) MarkDispatchesUnattributed(_ context.Context, token, reason string, candidates int) error {
-	c.unattributedTokenCalls = append(c.unattributedTokenCalls, unattributedTokenCall{token: token, reason: reason, candidates: candidates})
-	return c.unattributedTokenErr
-}
-
-var _ harvest.SessionTokenBinder = (*countingSessionTokenBinder)(nil)
-
-func binderWatcher(dir string, binder harvest.SessionTokenBinder, logger *slog.Logger) *harvest.Watcher {
-	return harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(),
-		harvest.NewAttributor(&fakeWindowSource{bySession: map[string][]harvest.Window{}}), sessionBinderDeps{binder: binder}, logger)
-}
-
-func markLine(session, token string) string {
-	return transcriptLine(session, 0, "flow stage begin -session-token "+token)
-}
-
-// A token appearing several cycles after the mark, inside the bound, binds.
-func TestSessionTokenResolvesOnALaterCycleWithinTheBound(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	binder := &countingSessionTokenBinder{sessionToken: "mf-later-cycle", stageRunID: 42}
-	w := binderWatcher(dir, binder, nil)
-	for range 3 {
-		runOnce(t, w)
-	}
-	if binder.bindCalls != 0 {
-		t.Fatalf("bindCalls = %d before the token appears, want 0", binder.bindCalls)
-	}
-	writeFile(t, filepath.Join(dir, "late.jsonl"), markLine("session-late", "mf-later-cycle"))
-	runOnce(t, w)
-	if binder.bindCalls != 1 || binder.bound[42] != "session-late" {
-		t.Fatalf("bindCalls = %d, bound = %q, want 1 and session-late", binder.bindCalls, binder.bound[42])
-	}
-}
-
-// A token found in two sessions is never bound and reported once, not every cycle.
-func TestSessionTokenMatchedByTwoSessionsRecordsNoSessionAndStopsRetrying(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	binder := &countingSessionTokenBinder{sessionToken: "mf-ambiguous", stageRunID: 7}
-	writeFile(t, filepath.Join(dir, "one.jsonl"), markLine("session-one", "mf-ambiguous"))
-	writeFile(t, filepath.Join(dir, "two.jsonl"), markLine("session-two", "mf-ambiguous"))
-	var logBuf bytes.Buffer
-	w := binderWatcher(dir, binder, slog.New(slog.NewTextHandler(&logBuf, nil)))
-
-	runOnce(t, w)
-	if binder.bindCalls != 0 || !strings.Contains(logBuf.String(), "more than one session") {
-		t.Fatalf("bindCalls = %d, log = %q, want 0 binds and the ambiguity reported", binder.bindCalls, logBuf.String())
-	}
-	logBuf.Reset()
-	runOnce(t, w)
-	if binder.bindCalls != 0 || logBuf.Len() != 0 {
-		t.Fatalf("second cycle: bindCalls = %d, log = %q, want 0 and silence", binder.bindCalls, logBuf.String())
-	}
-}
-
-// A token whose transcript never appears is abandoned after 60 cycles,
-// logged once, and not resolved even if its line shows up afterward.
-func TestSessionTokenStopsBeingScannedAfterBoundedGiveUp(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	binder := &countingSessionTokenBinder{sessionToken: "mf-never-appears", stageRunID: 99}
-	var logBuf bytes.Buffer
-	w := binderWatcher(dir, binder, slog.New(slog.NewTextHandler(&logBuf, nil)))
-	for range 60 {
-		runOnce(t, w)
-	}
-	if got := strings.Count(logBuf.String(), "giving up"); got != 1 {
-		t.Fatalf("give-up logged %d times after 60 cycles, want 1: %q", got, logBuf.String())
-	}
-	writeFile(t, filepath.Join(dir, "toolate.jsonl"), markLine("session-toolate", "mf-never-appears"))
-	logBuf.Reset()
-	runOnce(t, w)
-	if binder.bindCalls != 0 || strings.Contains(logBuf.String(), "giving up") {
-		t.Fatalf("bindCalls = %d, log = %q, want no binding and no second give-up", binder.bindCalls, logBuf.String())
-	}
-}
-
-// A run the binder no longer reports as unresolved is never handed to
-// BindSession again, even with a transcript carrying its token to read.
-func TestAlreadyBoundRunIsNeverReconsidered(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	binder := &countingSessionTokenBinder{sessionToken: "mf-already-bound", stageRunID: 5, bound: map[int64]string{5: "session-original"}}
-	writeFile(t, filepath.Join(dir, "session.jsonl"), markLine("session-imposter", "mf-already-bound"))
-	runOnce(t, binderWatcher(dir, binder, nil))
-	if binder.bindCalls != 0 || binder.bound[5] != "session-original" {
-		t.Fatalf("bindCalls = %d, bound = %q, want 0 and session-original", binder.bindCalls, binder.bound[5])
-	}
-}
-
-// The mark and the same turn's own usage arrive in one batch: binding must
-// not lose that batch (the offset would move past it for good).
-func TestBindMarkAndFirstUsageInSameBatchAreBothAttributed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	store := &fakeSessionTokenStore{runs: map[int64]*crossedTokenRun{
-		1: {sessionToken: "mf-same-batch", startedAt: time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)},
-	}}
-	writeFile(t, filepath.Join(dir, "session.jsonl"),
-		transcriptLine("session-same-batch", 5, "flow stage begin -session-token mf-same-batch")+transcriptLine("session-same-batch", 333, ""))
-	w, sink := newStoreWatcher(dir, store)
-	runOnce(t, w)
-	if got := sessionOf(store, 1); got != "session-same-batch" {
-		t.Fatalf("session after cycle 1 = %q, want session-same-batch", got)
-	}
-	runOnce(t, w)
-	if got := sink.totals[1].Main.Input; got != 338 {
-		t.Errorf("tokens.main.input = %d, want 338 (the mark's own turn plus the second message, neither lost)", got)
-	}
-}
-
-// A run created with an already-bound token never enters the unresolved set,
-// so its batch commits in the same cycle instead of being withheld.
-func TestSecondMarkOfAnAlreadyBoundTokenCommitsInTheSameCycle(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	started := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
-	bound := "session-shared"
-	// Run 1's window opens an hour later, so only run 2's is open for the message.
-	store := &fakeSessionTokenStore{runs: map[int64]*crossedTokenRun{
-		1: {sessionToken: "mf-shared", sessionID: &bound, startedAt: started.Add(time.Hour)},
-		2: {sessionToken: "mf-shared", sessionID: &bound, startedAt: started},
-	}}
-	writeFile(t, filepath.Join(dir, "session.jsonl"), transcriptLine("session-shared", 77, "flow stage begin -session-token mf-shared"))
-	w, sink := newStoreWatcher(dir, store)
-	if touched := runOnce(t, w); touched != 1 || sink.totals[2].Main.Input != 77 {
-		t.Fatalf("touched %d, run 2 main input %d, want 1 and 77 committed in the same cycle", touched, sink.totals[2].Main.Input)
-	}
-}
-
-// togglableSessionTokenBinder is a single-run binder whose run can be
-// reported not-pending, to model a token that only becomes pending after its
-// own mark bytes were already read past.
-type togglableSessionTokenBinder struct {
-	noopGiveUpRecorder
-	sessionToken string
-	stageRunID   int64
-	pending      bool
-	bound        map[int64]string
-	boundOrder   []string
-	bindCalls    int
-}
-
-func (b *togglableSessionTokenBinder) UnresolvedSessionTokens(_ context.Context) (map[int64]string, error) {
-	if _, bound := b.bound[b.stageRunID]; !b.pending || bound {
-		return map[int64]string{}, nil
-	}
-	return map[int64]string{b.stageRunID: b.sessionToken}, nil
-}
-
-func (b *togglableSessionTokenBinder) BindSession(_ context.Context, sessionToken string, sessionID string) (int64, error) {
-	b.bindCalls++
-	if sessionToken != b.sessionToken {
-		return 0, fmt.Errorf("togglable session token binder: unknown token %q", sessionToken)
-	}
-	if b.bound == nil {
-		b.bound = map[int64]string{}
-	}
-	b.bound[b.stageRunID] = sessionID
-	b.boundOrder = append(b.boundOrder, sessionID)
-	return 1, nil
-}
-
-var _ harvest.SessionTokenBinder = (*togglableSessionTokenBinder)(nil)
-
-// A session that only mentions A's token (a grep) must not receive A's run
-// once the token becomes pending after A's real mark was read past.
-func TestMentionAfterOwnMarkIsConsumedDoesNotMisattribute(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	token := "mf-k172-silent-misattribution"
-	binder := &togglableSessionTokenBinder{sessionToken: token, stageRunID: 202}
-	w := binderWatcher(dir, binder, nil)
-
-	writeFile(t, filepath.Join(dir, "session-a.jsonl"), markLine("session-a", token))
-	runOnce(t, w)
-	binder.pending = true
-	writeFile(t, filepath.Join(dir, "session-b.jsonl"), transcriptLine("session-b", 0, "grep '"+token+"' /tmp/dispatch.log"))
-	runOnce(t, w)
-	if binder.bindCalls != 0 || len(binder.boundOrder) != 0 {
-		t.Fatalf("bindCalls = %d, bound to %v, want no binding: session-b only mentioned the token", binder.bindCalls, binder.boundOrder)
-	}
-}
-
-// runMarkCommand runs one cycle over a one-file transcript carrying a single
-// Bash tool_use command and returns the binder.
-func runMarkCommand(t *testing.T, token string, stageRunID int64, sessionID, command string) *togglableSessionTokenBinder {
-	t.Helper()
-	dir := t.TempDir()
-	binder := &togglableSessionTokenBinder{sessionToken: token, stageRunID: stageRunID, pending: true}
-	writeFile(t, filepath.Join(dir, "session.jsonl"), transcriptLine(sessionID, 0, command))
-	runOnce(t, binderWatcher(dir, binder, nil))
-	return binder
-}
-
-// A mark binds wherever it sits in the command (the invocation, not its
-// position, is what counts); a command that only carries the token as data
-// never binds, while an echoed mark-shaped example is an accepted residual
-// false positive (an anchor would re-reject real multi-line marks).
-func TestMarkRecognitionByInvocationNotPosition(t *testing.T) {
-	t.Parallel()
-	const begin = "flow stage begin -stage do.tests -session-token TOKEN -harness claude-code"
-	for _, tc := range []struct {
-		name, command string
-		binds         bool
-	}{
-		{"bare invocation", begin, true},
-		{"behind cd &&", "cd /repo && " + begin, true},
-		{"after variable assignments and a cd, same line", "N=kan; T=mf-x; cd /repo && " + begin, true},
-		{"on a later line after assignments and a bare cd", "N=kan; T=mf-x; cd /repo\n" + begin, true},
-		{"on a later line of a multi-statement block", "WT=/repo\ncd \"$WT\"\n" + begin, true},
-		{"flags reordered", "cd /repo && flow stage begin -harness claude-code -stage do.tests -session-token TOKEN change-name", true},
-		{"token quoted", `flow stage begin -stage do.tests -session-token 'TOKEN' -harness claude-code`, true},
-		{"-session-token=value form", "flow stage begin -stage do.tests -session-token=TOKEN -harness claude-code", true},
-		{"-session-token=value form, quoted", `flow stage begin -stage do.tests -session-token="TOKEN" -harness claude-code`, true},
-		{"line-continuation form", "flow stage begin -command '/flow' \\\n  -stage do.workspace-export \\\n  -harness claude-code \\\n  -session-token TOKEN \\\n  change-name", true},
-		{"echoed mark-shaped example", `echo "` + begin + `"`, true},
-		{"grep for the token", "grep 'TOKEN' ~/.claude/projects/*/*.jsonl", false},
-		{"psql query naming the token", `psql -U flow -d flow -tAc "SELECT id FROM stage_runs WHERE session_token='TOKEN'"`, false},
-		{"piped cat", "cat /tmp/dispatch.log | grep TOKEN", false},
-		{"bare mention", "echo TOKEN", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			token := "mf-k174-" + strings.NewReplacer(" ", "-", ",", "", "=", "-", "'", "").Replace(tc.name)
-			binder := runMarkCommand(t, token, 7, "session-shape", strings.ReplaceAll(tc.command, "TOKEN", token))
-			if tc.binds != (binder.bindCalls == 1) || (tc.binds && binder.bound[7] != "session-shape") {
-				t.Errorf("bindCalls = %d, bound = %q, want binds=%v", binder.bindCalls, binder.bound[7], tc.binds)
-			}
-		})
-	}
-}
-
 // fakeDispatchMetricsSink records every merge call's raw patch.
 type fakeDispatchMetricsSink struct {
 	merged  map[int64]int // dispatchID -> call count
@@ -1043,489 +592,6 @@ func (s *fakeDispatchMetricsSink) MergeDispatchMetrics(_ context.Context, dispat
 
 var _ harvest.DispatchMetricsSink = (*fakeDispatchMetricsSink)(nil)
 
-// TestGiveUpIsPersisted is task 5 steps 1 and 2 (tasks.md): both of
-// resolveSessionTokens' give-up branches -- case 0, the bounded window
-// exhausted, and the default branch, the token matched more than one
-// session -- must persist the give-up through the binder before this
-// Watcher's own in-memory gaveUpTokens set stops it searching, and each
-// branch's reason must be its own, not a shared string reused for both
-// (design.md's "say plainly where cost could not be attributed" needs the
-// two failures told apart, not merged into one).
-func TestGiveUpIsPersisted(t *testing.T) {
-	t.Parallel()
-	var exhaustedReason, ambiguousReason string
-
-	t.Run("bounded window exhausted", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-never-appears-persisted"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 501}
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-		// 60 empty cycles: nothing to find, so the give-up bound
-		// (maxSessionTokenResolutionCycles, watcher.go) is reached on the
-		// last of these -- the same drive
-		// TestSessionTokenStopsBeingScannedAfterBoundedGiveUp already
-		// uses for the in-memory-only half of this behaviour.
-		for i := range 60 {
-			if _, err := w.RunOnce(context.Background()); err != nil {
-				t.Fatalf("RunOnce (cycle %d): %v", i, err)
-			}
-		}
-
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times after the bounded window, want exactly 1: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-		}
-		if got := binder.giveUpCalls[0].Token; got != token {
-			t.Fatalf("persisted give-up token = %q, want %q", got, token)
-		}
-		exhaustedReason = binder.giveUpCalls[0].Reason
-		if exhaustedReason == "" {
-			t.Fatalf("persisted give-up reason is empty, want a reason naming the bounded window")
-		}
-
-		// One more cycle must not persist the give-up again: the
-		// in-memory gaveUpTokens set is what stops this same process
-		// re-searching within one run (task 6 step 2, tasks.md); the
-		// store is only what survives the process, not what is
-		// re-written every idle cycle after.
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce (extra cycle): %v", err)
-		}
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times after an extra cycle, want still 1", len(binder.giveUpCalls))
-		}
-	})
-
-	t.Run("ambiguous", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-ambiguous-persisted"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 502}
-
-		writeMark := func(name, sessionID string) {
-			line := fmt.Sprintf(`{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":%q,"message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token `+token+`"}}]}}`+"\n", sessionID)
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(line), 0o644); err != nil {
-				t.Fatalf("write %s: %v", name, err)
-			}
-		}
-		writeMark("one.jsonl", "session-one")
-		writeMark("two.jsonl", "session-two")
-
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times for the ambiguous token, want exactly 1: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-		}
-		if got := binder.giveUpCalls[0].Token; got != token {
-			t.Fatalf("persisted give-up token = %q, want %q", got, token)
-		}
-		ambiguousReason = binder.giveUpCalls[0].Reason
-		if ambiguousReason == "" {
-			t.Fatalf("persisted give-up reason is empty, want a reason naming the ambiguity")
-		}
-	})
-
-	if exhaustedReason != "" && ambiguousReason != "" && exhaustedReason == ambiguousReason {
-		t.Fatalf("both give-up reasons are %q -- the exhausted-window and ambiguous-match cases must persist distinct reasons, not a shared one", exhaustedReason)
-	}
-}
-
-// TestGiveUpStampsItsOwnDispatches is task 6.1 (tasks.md, "Stamp a
-// given-up session's own dispatches"): task 6 wired the give-up itself
-// into RecordSessionTokenGiveUp, but left nothing stamping the
-// dispatches of a session that gave up -- the "cost unattributed --
-// session never bound" state task 8 renders had no producer at all.
-func TestGiveUpStampsItsOwnDispatches(t *testing.T) {
-	t.Parallel()
-	t.Run("bounded window exhausted", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-never-appears-stamped"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 801}
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-		for i := range 60 {
-			if _, err := w.RunOnce(context.Background()); err != nil {
-				t.Fatalf("RunOnce (cycle %d): %v", i, err)
-			}
-		}
-
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times, want exactly 1: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-		}
-		if len(binder.unattributedTokenCalls) != 1 {
-			t.Fatalf("MarkDispatchesUnattributed called %d times, want exactly 1: %v", len(binder.unattributedTokenCalls), binder.unattributedTokenCalls)
-		}
-		got := binder.unattributedTokenCalls[0]
-		if got.token != token {
-			t.Fatalf("stamped token = %q, want %q", got.token, token)
-		}
-		if got.reason != binder.giveUpCalls[0].Reason {
-			t.Fatalf("stamped reason = %q, want %q (the same reason the give-up itself recorded)", got.reason, binder.giveUpCalls[0].Reason)
-		}
-	})
-
-	t.Run("ambiguous", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-ambiguous-stamped"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 802}
-
-		writeMark := func(name, sessionID string) {
-			line := fmt.Sprintf(`{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":%q,"message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token `+token+`"}}]}}`+"\n", sessionID)
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(line), 0o644); err != nil {
-				t.Fatalf("write %s: %v", name, err)
-			}
-		}
-		writeMark("one.jsonl", "session-one")
-		writeMark("two.jsonl", "session-two")
-
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times, want exactly 1: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-		}
-		if len(binder.unattributedTokenCalls) != 1 {
-			t.Fatalf("MarkDispatchesUnattributed called %d times, want exactly 1: %v", len(binder.unattributedTokenCalls), binder.unattributedTokenCalls)
-		}
-		got := binder.unattributedTokenCalls[0]
-		if got.token != token {
-			t.Fatalf("stamped token = %q, want %q", got.token, token)
-		}
-		if got.reason != binder.giveUpCalls[0].Reason {
-			t.Fatalf("stamped reason = %q, want %q (the same reason the give-up itself recorded)", got.reason, binder.giveUpCalls[0].Reason)
-		}
-		if got.candidates != 2 {
-			t.Fatalf("stamped candidates = %d, want 2 (the two sessions this token matched)", got.candidates)
-		}
-	})
-
-	t.Run("stamp failure never blocks the give-up", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-stamp-fails"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 803}
-		binder.unattributedTokenErr = errors.New("stamp store outage")
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		var logBuf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, logger)
-
-		for i := range 60 {
-			if _, err := w.RunOnce(context.Background()); err != nil {
-				t.Fatalf("RunOnce (cycle %d): %v", i, err)
-			}
-		}
-
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times despite the stamp erroring, want exactly 1: a stamp failure must never block the give-up itself from being recorded: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-		}
-		if len(binder.unattributedTokenCalls) != 1 {
-			t.Fatalf("MarkDispatchesUnattributed called %d times, want exactly 1 even though it errored", len(binder.unattributedTokenCalls))
-		}
-		if !strings.Contains(logBuf.String(), "stamp unattributed dispatches failed") || !strings.Contains(logBuf.String(), "stamp store outage") {
-			t.Fatalf("log output = %q, want it to report both the stamp failure and the injected error: a stamp failure that is silently dropped is not \"never blocks\" -- the run continuing is only half of that guarantee, the failure being visible is the other half", logBuf.String())
-		}
-
-		// The give-up stands even though its stamp failed: one more cycle
-		// must not re-record either call -- w.gaveUpTokens still stops
-		// this process re-searching a token it has already given up on,
-		// stamp error or not.
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce (extra cycle): %v", err)
-		}
-		if len(binder.giveUpCalls) != 1 {
-			t.Fatalf("RecordSessionTokenGiveUp called %d times after an extra cycle, want still 1", len(binder.giveUpCalls))
-		}
-		if len(binder.unattributedTokenCalls) != 1 {
-			t.Fatalf("MarkDispatchesUnattributed called %d times after an extra cycle, want still 1", len(binder.unattributedTokenCalls))
-		}
-	})
-}
-
-// TestPersistedGiveUpBindsFromAFullyConsumedTranscript is task 6.2
-// (tasks.md, "bind a retried token by scanning, not by waiting for new
-// bytes") -- the gap task 12's own live restart measured, which none of
-// task 5's or task 6's own tests caught because their fake binder and
-// fresh sink both start every transcript at offset 0: the real defect
-// only shows once a transcript's harvest_offsets already sits at that
-// file's own EOF -- kan-302's own measured state -- *before* the token
-// that transcript's mark carries is retried. matchSessionTokens
-// (watcher.go) only ever scans bytes newly read this cycle, so nothing
-// in the ordinary path can find a mark sitting behind an offset that will
-// never move again.
-//
-// Every subtest here pre-seeds the fake sink's own offset for a
-// transcript to that file's exact size (os.Stat), reproducing "already
-// fully consumed" directly rather than driving 60+ real RunOnce cycles
-// to get there.
-func TestPersistedGiveUpBindsFromAFullyConsumedTranscript(t *testing.T) {
-	t.Parallel()
-	t.Run("binds", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-consumed-retry"
-		const stageRunID = int64(901)
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: stageRunID}
-		binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-
-		path := filepath.Join(dir, "consumed.jsonl")
-		// The mark and this same line's own usage arrive together, the
-		// ordinary shape Claude Code flushes a turn in (RunOnce's own doc
-		// comment, "withholding a batch that revealed a sessionToken") --
-		// carrying real usage here, alongside a real open window for the
-		// session this mark identifies, is what makes the property-1
-		// assertions below meaningful: a wrongly-attributing scan would
-		// have somewhere to attribute these 1000+500 tokens to, not merely
-		// nowhere to put them.
-		line := `{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":"session-consumed","message":{"model":"claude-opus-5","usage":{"input_tokens":1000,"output_tokens":500},"content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token ` + token + `"}}]}}` + "\n"
-		if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("stat %s: %v", path, err)
-		}
-
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{
-			"session-consumed": {{
-				StageRunID: stageRunID,
-				SessionID:  "session-consumed",
-				StartedAt:  time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC),
-			}},
-		}}
-		sink := newFakeHarvestSink()
-		// Simulate a prior process having already fully harvested this
-		// transcript, before this token's give-up was ever persisted:
-		// harvest_offsets for path is already at EOF.
-		sink.offsets[path] = info.Size()
-
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-
-		if binder.persistedGiveUpsCalls != 1 {
-			t.Fatalf("PersistedGiveUps called %d times, want exactly 1", binder.persistedGiveUpsCalls)
-		}
-		if binder.bindCalls != 1 {
-			t.Fatalf("bindCalls = %d, want 1: a persisted give-up whose mark sits behind the harvest offset must still bind", binder.bindCalls)
-		}
-		if binder.bound[stageRunID] != "session-consumed" {
-			t.Fatalf("bound session for stage run %d = %q, want session-consumed", stageRunID, binder.bound[stageRunID])
-		}
-
-		// Property 1 ("never re-attribute usage"): the scan must produce
-		// no usage records and must not move harvest_offsets. commitCount
-		// staying 0 proves CommitHarvestBatch was never called at all --
-		// stronger than checking totals, which could stay zero merely
-		// because nothing happened to be wired up to receive them.
-		if sink.commitCount != 0 {
-			t.Fatalf("commitCount = %d, want 0: binding a retried token must never attribute or commit this transcript's usage a second time", sink.commitCount)
-		}
-		gotOffset, found, err := sink.GetHarvestOffset(context.Background(), path)
-		if err != nil {
-			t.Fatalf("GetHarvestOffset: %v", err)
-		}
-		if !found || gotOffset != info.Size() {
-			t.Fatalf("harvest offset for %s = (%d, %v), want (%d, true) unchanged", path, gotOffset, found, info.Size())
-		}
-		if _, ok := sink.totals[stageRunID]; ok {
-			t.Fatalf("stage run %d has a committed token total, want none: this transcript's usage must never be attributed by this scan", stageRunID)
-		}
-	})
-
-	t.Run("ambiguous still refuses", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-consumed-ambiguous"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 902}
-		binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-
-		writeConsumed := func(name, sessionID string) string {
-			line := fmt.Sprintf(`{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":%q,"message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token `+token+`"}}]}}`+"\n", sessionID)
-			p := filepath.Join(dir, name)
-			if err := os.WriteFile(p, []byte(line), 0o644); err != nil {
-				t.Fatalf("write %s: %v", name, err)
-			}
-			return p
-		}
-		one := writeConsumed("one.jsonl", "session-one")
-		two := writeConsumed("two.jsonl", "session-two")
-
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		for _, p := range []string{one, two} {
-			info, err := os.Stat(p)
-			if err != nil {
-				t.Fatalf("stat %s: %v", p, err)
-			}
-			sink.offsets[p] = info.Size() // both already fully consumed
-		}
-
-		var logBuf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, logger)
-
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-
-		if binder.bindCalls != 0 {
-			t.Fatalf("bindCalls = %d, want 0: a retried token whose marks sit in two already-consumed transcripts must still refuse to bind", binder.bindCalls)
-		}
-		if !strings.Contains(logBuf.String(), "more than one session") {
-			t.Fatalf("log output = %q, want a message reporting the ambiguity", logBuf.String())
-		}
-	})
-
-	t.Run("mention only never binds even behind the offset", func(t *testing.T) {
-		dir := t.TempDir()
-		const token = "mf-consumed-mention-only"
-		binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 903}
-		binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-
-		path := filepath.Join(dir, "mentioned.jsonl")
-		line := `{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":"session-mentioning","message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"grep '` + token + `' /tmp/dispatch.log"}}]}}` + "\n"
-		if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("stat %s: %v", path, err)
-		}
-
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		sink := newFakeHarvestSink()
-		sink.offsets[path] = info.Size() // already consumed, like the real mark's own transcript would be
-
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-		if binder.bindCalls != 0 {
-			t.Fatalf("bindCalls = %d, want 0: a command that only mentions the token, even behind the offset, must never bind it (KAN-172 F4)", binder.bindCalls)
-		}
-	})
-}
-
-// TestPersistedGiveUpIsRetriedOnStart is task 5 step 3 (tasks.md), the
-// kan-302 recovery case: a token a prior process gave up on, whose
-// binder now reports it through PersistedGiveUps, must be searched for
-// again once a fresh Watcher's first cycle reads that persisted state --
-// and, its transcript now carrying the mark, must bind.
-func TestPersistedGiveUpIsRetriedOnStart(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	const token = "mf-recovered"
-	binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 601}
-	binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-
-	path := filepath.Join(dir, "recovered.jsonl")
-	line := `{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":"session-recovered","message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token ` + token + `"}}]}}` + "\n"
-	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-
-	windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-	sink := newFakeHarvestSink()
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	if binder.persistedGiveUpsCalls != 1 {
-		t.Fatalf("PersistedGiveUps called %d times, want exactly 1: a fresh Watcher must read the persisted give-ups at start so this token re-enters the pending set instead of relying on an empty in-memory map by accident", binder.persistedGiveUpsCalls)
-	}
-	if binder.bindCalls != 1 {
-		t.Fatalf("bindCalls = %d, want 1: the persisted give-up's token must be searched for again now that its mark exists", binder.bindCalls)
-	}
-	if binder.bound[601] != "session-recovered" {
-		t.Fatalf("bound session for stage run 601 = %q, want session-recovered", binder.bound[601])
-	}
-}
-
-// TestRetryStillBounded is task 5 step 4 (tasks.md): a token retried
-// after a restart, whose transcript still carries no mark, must give up
-// again after the same bounded window as the first attempt -- not loop
-// forever now that it has already been retried once -- and that second
-// give-up's retries figure must rise from whatever the persisted state
-// already recorded.
-func TestRetryStillBounded(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	const token = "mf-retried-and-still-missing"
-	binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 701}
-	binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-	// giveUpState is seeded to match seededGiveUps: this token has
-	// already been recorded twice before this test's own retry (retries:
-	// 1 -- store.Store.RecordSessionTokenGiveUp's own doc comment,
-	// giveups.go, "retries starts at 0 on the first recording"), so the
-	// retry this test drives is its third recording and must land at
-	// retries: 2.
-	binder.giveUpState = map[string]*harvest.GiveUp{
-		token: {Token: token, Reason: "session-never-bound", Retries: 1},
-	}
-
-	windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-	sink := newFakeHarvestSink()
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-
-	// A fresh bounded window, exactly as long as the first attempt's own
-	// (task 6 step 3, tasks.md, "w.tokenCycles starts fresh") --
-	// maxSessionTokenResolutionCycles, 60 (watcher.go). Checkpointing one
-	// cycle short of the bound, before driving the final cycle, pins the
-	// window's actual *length* rather than only its upper bound: an
-	// implementation that seeded a retried token's own cycle counter from
-	// somewhere other than zero -- from the persisted retries figure, say
-	// -- could give up well before cycle 60 and still pass a check that
-	// only asserted "has given up by cycle 60".
-	for i := range 59 {
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce (cycle %d): %v", i, err)
-		}
-	}
-	if binder.persistedGiveUpsCalls != 1 {
-		t.Fatalf("PersistedGiveUps called %d times, want exactly 1 (at start): a token retried across a restart must still be searched for on one fresh bounded window, not re-read on every cycle", binder.persistedGiveUpsCalls)
-	}
-	if len(binder.giveUpCalls) != 0 {
-		t.Fatalf("RecordSessionTokenGiveUp called %d times after 59 of the retry's 60 cycles, want 0: the retry's bounded window must be exactly as long as the first attempt's, not shorter", len(binder.giveUpCalls))
-	}
-
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (cycle 60): %v", err)
-	}
-	if len(binder.giveUpCalls) != 1 {
-		t.Fatalf("RecordSessionTokenGiveUp called %d times after the retry's own bounded window, want exactly 1: %v", len(binder.giveUpCalls), binder.giveUpCalls)
-	}
-	if got := binder.giveUpCalls[0].Retries; got != 2 {
-		t.Fatalf("retry's give-up retries = %d, want 2: this is the token's third recording, and retries rises by one on every recording after the first (giveups.go)", got)
-	}
-
-	// The retry is itself bounded exactly as the first attempt was: one
-	// more cycle beyond this second window must not persist a third
-	// give-up.
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (extra cycle): %v", err)
-	}
-	if len(binder.giveUpCalls) != 1 {
-		t.Fatalf("RecordSessionTokenGiveUp called %d times after an extra cycle, want still 1", len(binder.giveUpCalls))
-	}
-}
-
 // TestWatcherMergesApportionedDispatchMetrics drives the KAN-414 behaviour
 // through a real Watcher: where the dispatch-grain second pass's
 // bestDispatchWindow (attribute.go) cannot attribute a record to one
@@ -1538,8 +604,6 @@ func TestRetryStillBounded(t *testing.T) {
 func TestWatcherMergesApportionedDispatchMetrics(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	binder := &countingSessionTokenBinder{}
-
 	dispatchWindows := &fakeDispatchWindowSource{bySession: map[string][]harvest.DispatchWindow{
 		mainSessionID: {
 			panelWindow(t, 1, "agent-one", "2026-01-01T00:10:00Z"),
@@ -1556,10 +620,9 @@ func TestWatcherMergesApportionedDispatchMetrics(t *testing.T) {
 
 	stageWindows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
 	sink := newFakeHarvestSink()
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(stageWindows), sessionBinderAndDispatchDeps{
-		sessionBinderDeps: sessionBinderDeps{binder: binder},
-		windows:           dispatchWindows,
-		sink:              dispatchSink,
+	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(stageWindows), dispatchPassDeps{
+		windows: dispatchWindows,
+		sink:    dispatchSink,
 	}, nil)
 
 	if _, err := w.RunOnce(context.Background()); err != nil {
@@ -1568,9 +631,6 @@ func TestWatcherMergesApportionedDispatchMetrics(t *testing.T) {
 
 	if dispatchSink.merged[1] != 1 || dispatchSink.merged[2] != 1 {
 		t.Fatalf("merges = %v, want one patch per candidate dispatch", dispatchSink.merged)
-	}
-	if len(binder.unattributedTokenCalls) != 0 {
-		t.Fatalf("token-form stamps = %v, want none -- the ambiguity is apportioned now, not given up", binder.unattributedTokenCalls)
 	}
 
 	var patch1, patch2 harvest.MetricsPatch
@@ -1636,171 +696,12 @@ func TestRunOnceIteratesAllSources(t *testing.T) {
 	}
 }
 
-// newRetriedScanCounter builds a Watcher over one transcript that carries no
-// mark for a persisted give-up's token, so the token stays pending on every
-// cycle, and counts the Claude source's ReadAllCmds calls. firstErr, when
-// non-nil, is what the first call returns instead of reading.
-func newRetriedScanCounter(t *testing.T, firstErr func(path string) error) (*harvest.Watcher, *int) {
-	t.Helper()
-	dir := t.TempDir()
-	const token = "mf-scan-once"
-	binder := &countingSessionTokenBinder{sessionToken: token, stageRunID: 811}
-	binder.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-	path := filepath.Join(dir, "unrelated.jsonl")
-	line := `{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":"session-other","message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"echo nothing to see"}}]}}` + "\n"
-	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-	src := harvest.NewClaudeSource(dir)
-	inner := src.ReadAllCmds
-	reads := 0
-	src.ReadAllCmds = func(p string) ([]harvest.CommandRecord, error) {
-		reads++
-		if reads == 1 && firstErr != nil {
-			return nil, firstErr(p)
-		}
-		return inner(p)
-	}
-	windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-	w := harvest.NewWatcher([]harvest.Source{src}, newFakeHarvestSink(), harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-	return w, &reads
-}
-
 func runCycles(t *testing.T, w *harvest.Watcher, n int) {
 	t.Helper()
 	for i := range n {
 		if _, err := w.RunOnce(context.Background()); err != nil {
 			t.Fatalf("RunOnce (cycle %d): %v", i, err)
 		}
-	}
-}
-
-func TestRetriedTokenScanReadsEachTranscriptOnce(t *testing.T) {
-	t.Parallel()
-	w, reads := newRetriedScanCounter(t, nil)
-	runCycles(t, w, 5)
-	if *reads != 1 {
-		t.Fatalf("ReadAllCmds called %d times over 5 cycles, want 1: bytes behind a committed offset never change, so one whole-file pass per process is enough", *reads)
-	}
-}
-
-func TestRetriedTokenScanRerunsAfterReadError(t *testing.T) {
-	t.Parallel()
-	t.Run("transient error reruns", func(t *testing.T) {
-		w, reads := newRetriedScanCounter(t, func(string) error { return errors.New("transient") })
-		runCycles(t, w, 3)
-		if *reads != 2 {
-			t.Fatalf("ReadAllCmds called %d times over 3 cycles, want 2: a pass with a transient read failure is not done, so the next cycle runs it again", *reads)
-		}
-	})
-	t.Run("vanished file counts as scanned", func(t *testing.T) {
-		w, reads := newRetriedScanCounter(t, func(p string) error { return fmt.Errorf("harvest: open %s: %w", p, fs.ErrNotExist) })
-		runCycles(t, w, 3)
-		if *reads != 1 {
-			t.Fatalf("ReadAllCmds called %d times over 3 cycles, want 1: a file gone from disk has no marks left to find, so it must not keep the scan alive", *reads)
-		}
-	})
-}
-
-// flakyStoreBinder fails its first bindFails BindSession calls and its first
-// giveUpFails RecordSessionTokenGiveUp calls with a transient error -- the
-// "will retry" branches resolveSessionTokens logs and continues past.
-type flakyStoreBinder struct {
-	*countingSessionTokenBinder
-	bindFails, giveUpFails int
-}
-
-func (f *flakyStoreBinder) BindSession(ctx context.Context, token, sessionID string) (int64, error) {
-	if f.bindFails > 0 {
-		f.bindFails--
-		return 0, errors.New("transient store error")
-	}
-	return f.countingSessionTokenBinder.BindSession(ctx, token, sessionID)
-}
-
-func (f *flakyStoreBinder) RecordSessionTokenGiveUp(ctx context.Context, token, reason string, at time.Time) error {
-	if f.giveUpFails > 0 {
-		f.giveUpFails--
-		return errors.New("transient store error")
-	}
-	return f.countingSessionTokenBinder.RecordSessionTokenGiveUp(ctx, token, reason, at)
-}
-
-// TestRetriedTokenScanRerunsAfterFailedResolve pins that the once-per-process
-// scan counts as done only once its matches were acted on: a store failure
-// while binding or refusing a retried token must not leave the token to be
-// retried from an empty match set, since its marks sit in bytes only the
-// scan reads.
-func TestRetriedTokenScanRerunsAfterFailedResolve(t *testing.T) {
-	t.Parallel()
-	const token = "mf-flaky-resolve"
-	markLine := func(sessionID string) string {
-		return `{"type":"assistant","timestamp":"2025-12-01T00:00:01Z","sessionId":"` + sessionID + `","message":{"model":"claude-opus-5","content":[{"type":"tool_use","name":"Bash","input":{"command":"flow stage begin -session-token ` + token + `"}}]}}` + "\n"
-	}
-	newWatcher := func(t *testing.T, binder *flakyStoreBinder, sessions ...string) *harvest.Watcher {
-		t.Helper()
-		dir := t.TempDir()
-		sink := newFakeHarvestSink()
-		for _, sessionID := range sessions {
-			path := filepath.Join(dir, sessionID+".jsonl")
-			line := markLine(sessionID)
-			if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-				t.Fatalf("write %s: %v", path, err)
-			}
-			sink.offsets[path] = int64(len(line)) // already fully harvested
-		}
-		windows := &fakeWindowSource{bySession: map[string][]harvest.Window{}}
-		return harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(windows), sessionBinderDeps{binder: binder}, nil)
-	}
-	newBinder := func() *countingSessionTokenBinder {
-		b := &countingSessionTokenBinder{sessionToken: token, stageRunID: 77}
-		b.seededGiveUps = []harvest.GiveUp{{Token: token, Reason: "session-never-bound", Retries: 1}}
-		return b
-	}
-
-	t.Run("failed bind is retried from the scan", func(t *testing.T) {
-		inner := newBinder()
-		w := newWatcher(t, &flakyStoreBinder{countingSessionTokenBinder: inner, bindFails: 1}, "session-x")
-		runCycles(t, w, 3)
-		if inner.bound[77] != "session-x" {
-			t.Fatalf("bound = %v, want stage run 77 bound to session-x: a transient BindSession failure must be retried with the scan's match", inner.bound)
-		}
-	})
-	t.Run("failed ambiguity give-up is retried as ambiguous", func(t *testing.T) {
-		inner := newBinder()
-		w := newWatcher(t, &flakyStoreBinder{countingSessionTokenBinder: inner, giveUpFails: 1}, "session-x", "session-y")
-		runCycles(t, w, 3)
-		if len(inner.giveUpCalls) != 1 || inner.giveUpCalls[0].Reason != "matched more than one session" {
-			t.Fatalf("give-up calls = %+v, want one recorded as ambiguous: a failed give-up record must be retried with the scan's two matches", inner.giveUpCalls)
-		}
-	})
-}
-
-func TestManyPendingTokensEachBindToTheirOwnMark(t *testing.T) {
-	t.Parallel()
-	pending := make(map[int64]string, 200)
-	for i := range 200 {
-		pending[int64(i)] = fmt.Sprintf("mf-t%d", i)
-	}
-	commands := []harvest.CommandRecord{
-		{SessionID: "s-a", Command: "flow stage begin -session-token mf-t7"},
-		{SessionID: "s-b", Command: "flow stage end --session-token='mf-t42'"},
-		{SessionID: "s-c", Command: "flow stage mark -session-token=mf-t42 x"},
-		{SessionID: "s-d", Command: "grep mf-t9 log.txt"},
-		{SessionID: "s-e", Command: "echo -session-token mf-t11"},
-	}
-	matched := map[string]map[string]bool{}
-	w := harvest.NewWatcher(nil, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), harvest.NoDeps{}, nil)
-
-	if !harvest.MatchSessionTokensForTest(w, pending, commands, matched) {
-		t.Fatal("matchSessionTokens = false, want true: two pending tokens carry a mark")
-	}
-	want := map[string]map[string]bool{
-		"mf-t7":  {"s-a": true},
-		"mf-t42": {"s-b": true, "s-c": true},
-	}
-	if fmt.Sprint(matched) != fmt.Sprint(want) {
-		t.Fatalf("matched = %v, want %v: a mention or a command with no mark verb must bind nothing", matched, want)
 	}
 }
 
@@ -1876,9 +777,8 @@ func TestGrownTranscriptIsReadAfterSkip(t *testing.T) {
 	}
 }
 
-// stampRecordingDeps satisfies harvest.Deps by recording every
-// StampDispatchAgent call, leaving every other method as NoDeps' no-op --
-// sessionBinderDeps' own shape, applied to the KAN-322 stamper.
+// stampRecordingDeps satisfies harvest.Deps by recording every stamp call,
+// leaving every other method as NoDeps' no-op.
 type stampRecordingDeps struct {
 	harvest.NoDeps
 
@@ -1897,8 +797,8 @@ type stampCall struct {
 	agentID      string
 }
 
-func (d *stampRecordingDeps) StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (bool, error) {
-	d.stamps = append(d.stamps, stampCall{sessionToken, key, agentID})
+func (d *stampRecordingDeps) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (bool, error) {
+	d.stamps = append(d.stamps, stampCall{sessionID, key, agentID})
 	return true, nil
 }
 
@@ -1909,51 +809,18 @@ func stampFixtureLines(lines ...string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
 }
 
-// stampBeginCommand is the begin invocation's own text, kept separate
-// from the line fixture so tests that build a transcript line around a
-// MODIFIED command marshal the command text, never the whole line.
-const stampBeginCommand = "flow record dispatch begin -change kan-322 -role implementer -key task-1-implementer -session-token mf-kan322 -started-at 2026-01-01T00:00:00Z"
-
-const stampBeginLine = `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":"` + stampBeginCommand + `"}}]}}`
-
 const stampLaunchLine = `{"type":"user","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a68cee7239419a7e7"}}`
 
-// TestWatcherStampsLaunchAgainstPrecedingBegin is KAN-322's watcher-level
-// wiring check: a begin command and the launch result that follows it, in
-// one batch, stamp the launch's agent id onto the row the begin named --
-// through deps' DispatchAgentStamper, once the batch has actually
-// committed.
-func TestWatcherStampsLaunchAgainstPrecedingBegin(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, stampFixtureLines(stampBeginLine, stampLaunchLine), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-
-	deps := &stampRecordingDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	if len(deps.stamps) != 1 {
-		t.Fatalf("got %d stamps, want 1: %+v", len(deps.stamps), deps.stamps)
-	}
-	want := stampCall{"mf-kan322", "task-1-implementer", "a68cee7239419a7e7"}
-	if deps.stamps[0] != want {
-		t.Errorf("stamp = %+v, want %+v", deps.stamps[0], want)
-	}
-}
+// keyedLaunchLine is stampLaunchLine with a description naming its row.
+const keyedLaunchLine = `{"type":"user","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a68cee7239419a7e7","description":"task-1-implementer"}}`
 
 // keyStampDeps answers StampSessionDispatchAgent true for the keys it
-// holds and records every keyed and time-paired stamp.
+// holds and records every stamp.
 type keyStampDeps struct {
 	harvest.NoDeps
 
 	rows  map[string]bool
 	keyed []stampCall
-	timed []stampCall
 }
 
 func (d *keyStampDeps) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (bool, error) {
@@ -1964,33 +831,18 @@ func (d *keyStampDeps) StampSessionDispatchAgent(ctx context.Context, sessionID,
 	return true, nil
 }
 
-func (d *keyStampDeps) StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (bool, error) {
-	d.timed = append(d.timed, stampCall{sessionToken, key, agentID})
-	return true, nil
-}
-
-// TestWatcherStampsALaunchByItsDescriptionKey pins kan-1000 round 9: the
-// begins went out in slot order, the launches verifier first, and time
-// pairing rotated every row by one. A launch whose description's first word
-// names its row stamps that row, and the begins it used claim nothing later.
+// TestWatcherStampsALaunchByItsDescriptionKey: a launch whose description's
+// first word names its row stamps that row, whatever order the launches
+// arrive in.
 func TestWatcherStampsALaunchByItsDescriptionKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
 	keys := []string{"panel-9-primary+principles", "panel-9-test-sanity+performance", "visual-verify-fixrun1-final-gymie"}
-	var cmd []string
-	for _, k := range keys {
-		cmd = append(cmd, "flow record dispatch begin -change kan-1000 -role reviewer -key "+k+" -session-token mf-k1000f1")
-	}
-	command, err := json.Marshal(strings.Join(cmd, "\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	begin := `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}`
 	launch := func(at, desc, agent string) string {
 		return `{"type":"user","timestamp":"2026-01-01T` + at + `Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agent + `","description":"` + desc + `"}}`
 	}
-	if err := os.WriteFile(path, stampFixtureLines(begin,
+	if err := os.WriteFile(path, stampFixtureLines(
 		launch("00:00:20", keys[2], "av"),
 		launch("00:00:23", keys[0], "ap"),
 		launch("00:00:26", keys[1], "at"),
@@ -2007,58 +859,24 @@ func TestWatcherStampsALaunchByItsDescriptionKey(t *testing.T) {
 	if !reflect.DeepEqual(deps.keyed, want) {
 		t.Errorf("keyed stamps = %+v, want %+v", deps.keyed, want)
 	}
-	if len(deps.timed) != 0 {
-		t.Fatalf("time pairing stamped: %+v", deps.timed)
-	}
-
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(launch("00:00:41", "Task 1/1 (x)", "ai") + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("second RunOnce: %v", err)
-	}
-	if len(deps.timed) != 0 {
-		t.Errorf("a begin a keyed stamp used claimed a later launch: %+v", deps.timed)
-	}
 }
 
-// TestWatcherStampsATaskDescribedLaunchByItsPrefix pins kan-1023's row
-// 7560: a launch described "Task 13/13 (...)" stamps by the prefix
-// "task-13-" instead of the key "Task", and two denied Agent calls nearer
-// its begin never pair the begin by time.
+// TestWatcherStampsATaskDescribedLaunchByItsPrefix: a launch described
+// "Task 13/13 (...)" stamps by the prefix "task-13-" instead of the key
+// "Task".
 func TestWatcherStampsATaskDescribedLaunchByItsPrefix(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		desc, key, prefix string
+		desc, prefix string
 	}{
-		{"Task 13/13 (visual-verify fixes)", "task-13-implementer", "task-13-"},
-		{"Tasks 2+3+5+8/12 (review)", "task-2+3+5+8-reviewer", "task-2+3+5+8-"},
+		{"Task 13/13 (visual-verify fixes)", "task-13-"},
+		{"Tasks 2+3+5+8/12 (review)", "task-2+3+5+8-"},
 	} {
 		t.Run(tc.prefix, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "session.jsonl")
-			command, err := json.Marshal("flow record dispatch begin -change kan-1023 -role implementer -key " + tc.key + " -session-token mf-k1023")
-			if err != nil {
-				t.Fatal(err)
-			}
-			begin := `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-			agentCall := func(at, id string) string {
-				return `{"type":"assistant","timestamp":"2026-01-01T` + at + `Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"` + id + `","name":"Agent","input":{"prompt":"p"}}]}}`
-			}
-			denial := func(at, id string) string {
-				return `{"type":"user","timestamp":"2026-01-01T` + at + `Z","sessionId":"s","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","is_error":true,"content":"PreToolUse:Agent hook error: Dispatch blocked"}]},"toolUseResult":"Error: PreToolUse:Agent hook error: Dispatch blocked"}`
-			}
 			launch := `{"type":"user","timestamp":"2026-01-01T00:01:25Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"afd","description":"` + tc.desc + `"}}`
-			if err := os.WriteFile(path, stampFixtureLines(begin,
-				agentCall("00:00:31", "u1"), denial("00:00:32", "u1"),
-				agentCall("00:00:58", "u2"), denial("00:00:59", "u2"),
-				agentCall("00:01:24", "u3"), launch,
-			), 0o644); err != nil {
+			if err := os.WriteFile(path, stampFixtureLines(launch), 0o644); err != nil {
 				t.Fatalf("write fixture: %v", err)
 			}
 			deps := &keyStampDeps{rows: map[string]bool{tc.prefix: true}}
@@ -2069,192 +887,19 @@ func TestWatcherStampsATaskDescribedLaunchByItsPrefix(t *testing.T) {
 			if want := []stampCall{{"s", tc.prefix, "afd"}}; !reflect.DeepEqual(deps.keyed, want) {
 				t.Errorf("keyed stamps = %+v, want %+v", deps.keyed, want)
 			}
-			if len(deps.timed) != 0 {
-				t.Errorf("time pairing stamped: %+v", deps.timed)
-			}
 		})
 	}
 }
 
-// rowStampDeps stamps, keyed or by time, only a row its rows map holds --
-// the store's answer before and after the begin command has run.
-type rowStampDeps struct {
-	harvest.NoDeps
-
-	rows    map[string]bool
-	stamped []stampCall
-}
-
-func (d *rowStampDeps) StampSessionDispatchAgent(ctx context.Context, sessionID, key, agentID string) (bool, error) {
-	if !d.rows[key] {
-		return false, nil
-	}
-	d.stamped = append(d.stamped, stampCall{sessionID, key, agentID})
-	delete(d.rows, key)
-	return true, nil
-}
-
-func (d *rowStampDeps) StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (bool, error) {
-	return d.StampSessionDispatchAgent(ctx, sessionToken, key, agentID)
-}
-
-// TestWatcherRetriesAPairWhoseRowIsNotWrittenYet replays kan-1010's panel
-// round 0: two launches, then the Bash call recording both begins, read in
-// one batch before that call had written the rows. The pairs stamp in the
-// next batch, once the rows exist, instead of being spent on rows not there.
-func TestWatcherRetriesAPairWhoseRowIsNotWrittenYet(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	keys := []string{"panel-0-primary+principles", "panel-0-test-sanity+performance"}
-	command, err := json.Marshal("N=kan-1010; flow record dispatch begin -change $N -role reviewer -key " + keys[0] +
-		" -session-token mf-k1010b; flow record dispatch begin -change $N -role reviewer -key " + keys[1] + " -session-token mf-k1010b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	launch := func(at, desc, agent string) string {
-		return `{"type":"user","timestamp":"2026-10-21T` + at + `Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agent + `","description":"` + desc + `"}}`
-	}
-	begin := `{"type":"assistant","timestamp":"2026-10-21T20:22:13Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-	if err := os.WriteFile(path, stampFixtureLines(
-		launch("20:22:05", keys[0]+" review", "a198d990a8e9305e5"),
-		launch("20:22:07", keys[1]+" review", "ad9089f7f5a39abe2"),
-		begin,
-	), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &rowStampDeps{rows: map[string]bool{}}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-	if len(deps.stamped) != 0 {
-		t.Fatalf("stamped before the rows existed: %+v", deps.stamped)
-	}
-
-	deps.rows = map[string]bool{keys[0]: true, keys[1]: true}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The session's next Bash call, nine minutes on: any later batch with an
-	// event of its own retries the pending pairs.
-	if _, err := f.WriteString(`{"type":"assistant","timestamp":"2026-10-21T20:31:05Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("second RunOnce: %v", err)
-	}
-	want := []stampCall{{"s", keys[0], "a198d990a8e9305e5"}, {"s", keys[1], "ad9089f7f5a39abe2"}}
-	if !reflect.DeepEqual(deps.stamped, want) {
-		t.Errorf("stamps = %+v, want %+v", deps.stamped, want)
-	}
-}
-
-// TestWatcherNeverPairsARowlessBeginWithALaterLaunch pins Task 9's Review
-// Focus: a begin whose row never appears stays pending, and a later round's
-// begin and launch stamp only the later round's own row.
-func TestWatcherNeverPairsARowlessBeginWithALaterLaunch(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	launch := func(at, desc, agent string) string {
-		return `{"type":"user","timestamp":"2026-10-21T` + at + `Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agent + `","description":"` + desc + `"}}`
-	}
-	begin := func(at, key string) string {
-		command, err := json.Marshal("flow record dispatch begin -change kan-1010 -role reviewer -key " + key + " -session-token mf-k1010b")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return `{"type":"assistant","timestamp":"2026-10-21T` + at + `Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-	}
-	if err := os.WriteFile(path, stampFixtureLines(
-		launch("20:22:05", "round one", "agent-one"),
-		begin("20:22:13", "panel-0-ghost"),
-	), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &rowStampDeps{rows: map[string]bool{}}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	deps.rows = map[string]bool{"panel-1-primary": true}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(launch("20:23:01", "round two", "agent-two") + "\n" + begin("20:23:09", "panel-1-primary") + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("second RunOnce: %v", err)
-	}
-	want := []stampCall{{"mf-k1010b", "panel-1-primary", "agent-two"}}
-	if !reflect.DeepEqual(deps.stamped, want) {
-		t.Errorf("stamps = %+v, want %+v", deps.stamped, want)
-	}
-}
-
-// TestWatcherDropsALateBeginAKeyedStampUsed pins the per-path memory of
-// keyed stamps: a launch stamped by its description key in one batch, whose
-// begin is only read in a later batch, leaves that begin unable to claim a
-// following unkeyed launch by time.
-func TestWatcherDropsALateBeginAKeyedStampUsed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	key := "panel-9-primary+principles"
-	launch := func(at, desc, agent string) string {
-		return `{"type":"user","timestamp":"2026-01-01T` + at + `Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agent + `","description":"` + desc + `"}}`
-	}
-	if err := os.WriteFile(path, stampFixtureLines(launch("00:00:20", key, "ap")), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &keyStampDeps{rows: map[string]bool{key: true}}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-	if want := []stampCall{{"s", key, "ap"}}; !reflect.DeepEqual(deps.keyed, want) {
-		t.Fatalf("keyed stamps = %+v, want %+v", deps.keyed, want)
-	}
-
-	command, err := json.Marshal("flow record dispatch begin -change kan-1000 -role reviewer -key " + key + " -session-token mf-k1000f1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	begin := `{"type":"assistant","timestamp":"2026-01-01T00:00:30Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString(begin + "\n" + launch("00:00:41", "Task 1/1 (x)", "ai") + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("second RunOnce: %v", err)
-	}
-	if len(deps.timed) != 0 {
-		t.Errorf("a late begin a keyed stamp used claimed a later launch: %+v", deps.timed)
-	}
-}
-
-// TestWatcherStampsLoopLaunchByItsKey pins KAN-967: a fix-loop launch,
-// whose begin the PreToolUse hook recorded and no transcript command
-// carries, stamps the row its prompt's Key line names -- and never pairs
-// with a begin that happens to sit in reach, which belongs to another
-// dispatch.
+// TestWatcherStampsLoopLaunchByItsKey: a fix-loop launch, whose begin the
+// PreToolUse hook recorded and no transcript command carries, stamps the
+// row its prompt's Key line names and nothing else.
 func TestWatcherStampsLoopLaunchByItsKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
 	loopLaunch := `{"type":"user","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"aloop1","prompt":"Before anything else, read the baseline.\n\nKey: self-review-kan-1-plan\n\nPlan it."}}`
-	if err := os.WriteFile(path, stampFixtureLines(stampBeginLine, loopLaunch), 0o644); err != nil {
+	if err := os.WriteFile(path, stampFixtureLines(loopLaunch), 0o644); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
 
@@ -2269,58 +914,14 @@ func TestWatcherStampsLoopLaunchByItsKey(t *testing.T) {
 		t.Errorf("loop stamps = %+v, want %+v", deps.loopStamps, want)
 	}
 	if len(deps.stamps) != 0 {
-		t.Errorf("the loop launch paired with a begin: %+v", deps.stamps)
+		t.Errorf("the loop launch also stamped by key: %+v", deps.stamps)
 	}
 }
 
-// TestWatcherCarriesBeginAcrossBatchBoundary pins the cross-batch case:
-// the begin commits in one batch and the launch lands in bytes the next
-// RunOnce reads, so the pairing must survive between cycles -- one begin
-// per path carried forward, exactly as the watcher's own pending lists'
-// states.
-func TestWatcherCarriesBeginAcrossBatchBoundary(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, stampFixtureLines(stampBeginLine), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-
-	deps := &stampRecordingDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (begin batch): %v", err)
-	}
-	if len(deps.stamps) != 0 {
-		t.Fatalf("got %d stamps before the launch existed, want 0", len(deps.stamps))
-	}
-
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatalf("open for append: %v", err)
-	}
-	if _, err := f.WriteString(stampLaunchLine + "\n"); err != nil {
-		t.Fatalf("append launch: %v", err)
-	}
-	f.Close()
-
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (launch batch): %v", err)
-	}
-	if len(deps.stamps) != 1 {
-		t.Fatalf("got %d stamps after the launch landed, want 1", len(deps.stamps))
-	}
-	want := stampCall{"mf-kan322", "task-1-implementer", "a68cee7239419a7e7"}
-	if deps.stamps[0] != want {
-		t.Errorf("stamp = %+v, want %+v", deps.stamps[0], want)
-	}
-}
-
-// TestWatcherLeavesLaunchWithoutBeginUnstamped is the silence case: a
-// launch whose transcript holds no begin command before it stamps
-// nothing -- there is no row to name, and guessing one would be exactly
-// the misattribution the pairing exists to avoid.
-func TestWatcherLeavesLaunchWithoutBeginUnstamped(t *testing.T) {
+// TestWatcherLeavesAKeylessLaunchUnstamped is the silence case: a launch
+// whose description names no row stamps nothing -- there is no row to name,
+// and guessing one would be a misattribution.
+func TestWatcherLeavesAKeylessLaunchUnstamped(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
@@ -2338,71 +939,6 @@ func TestWatcherLeavesLaunchWithoutBeginUnstamped(t *testing.T) {
 	}
 }
 
-// TestWatcherPairsPanelRoundBeginsRecordedAfterTheLaunches is the review
-// panel's own ordering: a round's dispatches all launch in one message --
-// two launch results, seconds apart -- and their begins are recorded in
-// one Bash call afterwards (review-panel.md), each begin's -started-at
-// naming its own launch. Line order would give the first launch whatever
-// begin precedes it; time-nearest pairing gives each launch the begin
-// that names it, which is the whole point of stamping panel slots.
-func TestWatcherPairsPanelRoundBeginsRecordedAfterTheLaunches(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	launch2 := strings.Replace(stampLaunchLine, "a68cee7239419a7e7", "a8884ead3c626d980", 1)
-	launch2 = strings.Replace(launch2, "00:00:01Z", "00:00:02Z", 1)
-	begin2 := strings.Replace(stampBeginLine, "task-1-implementer", "task-2-reviewer", 1)
-	begin2 = strings.Replace(begin2, "mf-kan322", "mf-kan322-b", 1)
-	begin2 = strings.Replace(begin2, "-started-at 2026-01-01T00:00:00Z", "-started-at 2026-01-01T00:00:02Z", 1)
-	// One Bash call, both begins: line-continuation wrapped, joined with
-	// && -- the shape review-panel.md's own templates produce.
-	combined := "flow record dispatch begin -change kan-322 -role reviewer -key task-1-implementer \\\n" +
-		"  -session-token mf-kan322 -started-at 2026-01-01T00:00:00Z && \\\n" +
-		"flow record dispatch begin -change kan-322 -role reviewer -key task-2-reviewer \\\n" +
-		"  -session-token mf-kan322-b -started-at 2026-01-01T00:00:02Z"
-	if err := os.WriteFile(path, stampFixtureLines(stampLaunchLine, launch2), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-
-	deps := &stampRecordingDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (launch batch): %v", err)
-	}
-	if len(deps.stamps) != 0 {
-		t.Fatalf("got %d stamps before the begins landed, want 0", len(deps.stamps))
-	}
-
-	commandJSON, err := json.Marshal(combined)
-	if err != nil {
-		t.Fatalf("marshal command: %v", err)
-	}
-	appendLine(t, path, `{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":`+string(commandJSON)+`}}]}}`)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (begin batch): %v", err)
-	}
-
-	if len(deps.stamps) != 2 {
-		t.Fatalf("got %d stamps, want 2: %+v", len(deps.stamps), deps.stamps)
-	}
-	// Nearest-first claims the zero-delta pair before the one-second
-	// pair, so the call order is pairing-order, not slot order: compare
-	// as a set.
-	want := map[stampCall]bool{
-		{"mf-kan322", "task-1-implementer", "a68cee7239419a7e7"}: true,
-		{"mf-kan322-b", "task-2-reviewer", "a8884ead3c626d980"}:  true,
-	}
-	for _, got := range deps.stamps {
-		if !want[got] {
-			t.Errorf("unexpected stamp %+v", got)
-		}
-		delete(want, got)
-	}
-	for wnt := range want {
-		t.Errorf("missing stamp %+v", wnt)
-	}
-}
-
 // appendLine appends one newline-terminated transcript line to an
 // existing fixture file, so a test can grow it between RunOnce calls.
 func appendLine(t *testing.T, path, line string) {
@@ -2416,353 +952,6 @@ func appendLine(t *testing.T, path, line string) {
 	}
 	if err := f.Close(); err != nil {
 		t.Fatalf("close: %v", err)
-	}
-}
-
-// TestWatcherReadsPanelRoundBeginsScript pins kan-1026's self-review I2: a
-// round's begins recorded by panel-round-begins.sh run inside flow-guard, so
-// the transcript holds only the script's invocation. The watcher reads it as
-// one begin per slot, key panel-<round>-<slot>, token its fourth argument,
-// and both launches stamp a slot row.
-func TestWatcherReadsPanelRoundBeginsScript(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	launch2 := strings.Replace(stampLaunchLine, "a68cee7239419a7e7", "a8884ead3c626d980", 1)
-	launch2 = strings.Replace(launch2, "00:00:01Z", "00:00:02Z", 1)
-	if err := os.WriteFile(path, stampFixtureLines(stampLaunchLine, launch2), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &stampRecordingDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (launch batch): %v", err)
-	}
-
-	commandJSON, err := json.Marshal("/a/skills/flow/scripts/panel-round-begins.sh /wt kan-322 4 mf-kan322 primary:opus:high principles:opus:high:origin/main")
-	if err != nil {
-		t.Fatalf("marshal command: %v", err)
-	}
-	appendLine(t, path, `{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":`+string(commandJSON)+`}}]}}`)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (begin batch): %v", err)
-	}
-
-	keys, agents := map[string]bool{}, map[string]bool{}
-	for _, got := range deps.stamps {
-		if got.sessionToken != "mf-kan322" {
-			t.Errorf("stamp %+v, want token mf-kan322", got)
-		}
-		keys[got.key], agents[got.agentID] = true, true
-	}
-	if len(deps.stamps) != 2 || !keys["panel-4-primary"] || !keys["panel-4-principles"] ||
-		!agents["a68cee7239419a7e7"] || !agents["a8884ead3c626d980"] {
-		t.Fatalf("stamps = %+v, want panel-4-primary and panel-4-principles on the two launches", deps.stamps)
-	}
-}
-
-// TestWatcherDeniedBeginNeverClaimsLaterLaunch is the fix the panel's
-// stale-begin finding demanded: a begin whose dispatch was denied -- an
-// errored Agent tool result -- is retired, never left pending, so it
-// cannot claim a later launch across a batch boundary before the
-// launch's true begin arrives. The later launch waits and pairs with the
-// begin that actually names it.
-func TestWatcherDeniedBeginNeverClaimsLaterLaunch(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	agentUse := `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"uA","name":"Agent","input":{}}]}}`
-	denied := `{"type":"user","timestamp":"2026-01-01T00:00:01Z","sessionId":"s","message":{"content":[{"type":"tool_result","tool_use_id":"uA","is_error":true,"content":"PreToolUse hook denied the Agent call"}]}}`
-	if err := os.WriteFile(path, stampFixtureLines(stampBeginLine, agentUse, denied), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-
-	deps := &stampRecordingDeps{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (denied batch): %v", err)
-	}
-	if len(deps.stamps) != 0 {
-		t.Fatalf("got %d stamps in the denied batch, want 0", len(deps.stamps))
-	}
-
-	// Batch 2: a panel round's launch, 59s after the denial -- inside the
-	// tolerance the retired begin would have abused.
-	launch := strings.Replace(stampLaunchLine, "00:00:01Z", "00:01:00Z", 1)
-	appendLine(t, path, launch)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (launch batch): %v", err)
-	}
-	if len(deps.stamps) != 0 {
-		t.Fatalf("got %d stamps, want 0 -- the denied begin must not claim this launch: %+v", len(deps.stamps), deps.stamps)
-	}
-
-	// Batch 3: the launch's true begin, recorded after the launches as a
-	// panel round records them; the carried launch pairs with it.
-	begin2 := strings.Replace(stampBeginCommand, "task-1-implementer", "task-2-reviewer", 1)
-	begin2 = strings.Replace(begin2, "mf-kan322", "mf-kan322-b", 1)
-	begin2 = strings.Replace(begin2, "-started-at 2026-01-01T00:00:00Z", "-started-at 2026-01-01T00:01:00Z", 1)
-	commandJSON, err := json.Marshal(begin2)
-	if err != nil {
-		t.Fatalf("marshal begin: %v", err)
-	}
-	appendLine(t, path, `{"type":"assistant","timestamp":"2026-01-01T00:01:01Z","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":`+string(commandJSON)+`}}]}}`)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce (begin batch): %v", err)
-	}
-
-	want := []stampCall{{"mf-kan322-b", "task-2-reviewer", "a68cee7239419a7e7"}}
-	if len(deps.stamps) != 1 || deps.stamps[0] != want[0] {
-		t.Errorf("stamps = %+v, want %+v", deps.stamps, want)
-	}
-}
-
-// TestWatcherMatchesStageMark pins that a `flow stage mark` invocation
-// binds its -session-token exactly as `stage begin` does: /flow-fast marks
-// its empty stages with it, and where CLAUDE_CODE_SESSION_ID is unset the
-// token search is the only thing that attributes those runs to a session.
-func TestWatcherMatchesStageMark(t *testing.T) {
-	t.Parallel()
-	const token = "ff-kan860-stage-mark"
-	command := "flow stage mark -command '/flow-fast' -stages flow.preflight,flow.unfinished-work-gate -harness claude-code -session-token " + token + " kan-860"
-	binder := runMarkCommand(t, token, 860, "session-stage-mark", command)
-	if binder.bindCalls != 1 {
-		t.Fatalf("bindCalls = %d, want 1: a `stage mark` must bind its token like `stage begin`", binder.bindCalls)
-	}
-	if binder.bound[860] != "session-stage-mark" {
-		t.Fatalf("bound session = %q, want session-stage-mark", binder.bound[860])
-	}
-}
-
-// TestWatcherStampsKan964BeginShapes replays the four begin shapes kan-964's
-// dispatcher actually wrote, each of which left rows unmeasured or stamped
-// another dispatch's id onto them: begins chained with `;` behind an end,
-// a session token passed through a shell variable, same-instant begins
-// whose key order differs from their text order, and an inline begin that
-// must not claim a launch it will never own.
-func TestWatcherStampsKan964BeginShapes(t *testing.T) {
-	t.Parallel()
-	bash := func(ts, command string) string {
-		c, err := json.Marshal(command)
-		if err != nil {
-			t.Fatalf("marshal command: %v", err)
-		}
-		return `{"type":"assistant","timestamp":"` + ts + `","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(c) + `}}]}}`
-	}
-	launch := func(ts, agentID string) string {
-		return `{"type":"user","timestamp":"` + ts + `","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agentID + `"}}`
-	}
-	const begin = "flow record dispatch begin -change c -role reviewer -model opus"
-	cases := []struct {
-		name  string
-		lines []string
-		want  []stampCall
-	}{
-		{
-			name: "begin chained behind an end with ;",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", "flow record dispatch end -change c -key task-1-implementer -session-token mf-t -outcome completed; "+begin+" -key task-1-reviewer -session-token mf-t"),
-				launch("2026-01-01T00:00:10Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-1-reviewer", "a1"}},
-		},
-		{
-			name: "session token through a shell variable",
-			lines: []string{
-				launch("2026-01-01T00:00:00Z", "a1"),
-				bash("2026-01-01T00:00:03Z", "N=c; T=mf-t\n"+begin+" -key task-8-implementer -session-token $T"),
-			},
-			want: []stampCall{{"mf-t", "task-8-implementer", "a1"}},
-		},
-		{
-			name: "backtick substitution is not a literal session token",
-			lines: []string{
-				launch("2026-01-01T00:00:00Z", "a1"),
-				bash("2026-01-01T00:00:03Z", "T=`pwd`; "+begin+" -key task-9-bad -session-token $T"),
-				bash("2026-01-01T00:00:04Z", begin+" -key task-9-good -session-token mf-t"),
-			},
-			want: []stampCall{{"mf-t", "task-9-good", "a1"}},
-		},
-		{
-			name: "same-instant begins pair in text order, not key order",
-			lines: []string{
-				launch("2026-01-01T00:00:00Z", "a-impl"),
-				launch("2026-01-01T00:00:00Z", "a-review"),
-				bash("2026-01-01T00:00:03Z", begin+" -key task-5-implementer -session-token mf-t\n"+begin+" -key task-1+2-reviewer -session-token mf-t"),
-			},
-			want: []stampCall{{"mf-t", "task-5-implementer", "a-impl"}, {"mf-t", "task-1+2-reviewer", "a-review"}},
-		},
-		{
-			name: "inline begin leaves the launch to its own begin",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", begin+" -key task-13-reviewer -session-token mf-t"),
-				bash("2026-01-01T00:00:55Z", begin+" -agent-id inline -key task-13-implementer-fix-3 -session-token mf-t"),
-				launch("2026-01-01T00:01:00Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-13-reviewer", "a1"}},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "session.jsonl")
-			if err := os.WriteFile(path, nil, 0o644); err != nil {
-				t.Fatalf("write fixture: %v", err)
-			}
-			deps := &stampRecordingDeps{}
-			w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-			// One line per cycle, the way a live watcher meets them.
-			for _, line := range tc.lines {
-				appendLine(t, path, line)
-				if _, err := w.RunOnce(context.Background()); err != nil {
-					t.Fatalf("RunOnce: %v", err)
-				}
-			}
-			if len(deps.stamps) != len(tc.want) {
-				t.Fatalf("got stamps %+v, want %+v", deps.stamps, tc.want)
-			}
-			for i := range tc.want {
-				if deps.stamps[i] != tc.want[i] {
-					t.Errorf("stamp %d = %+v, want %+v", i, deps.stamps[i], tc.want[i])
-				}
-			}
-		})
-	}
-}
-
-// TestWatcherStampsKan925LoopBegins replays the begin shapes kan-916's
-// dispatcher actually wrote: begins recorded inside shell `for` loops -- a
-// loop variable in `-key`, or whole flag bundles behind `eval $var` -- to
-// keep one Bash call per wave. The loop text names no literal row, so the
-// old parser yielded no begin at all (or a template key matching nothing)
-// and every one of those launches stayed pending until evicted: 7 of
-// kan-916's 20 launched dispatches kept an empty agent_id. Expanding the
-// loop over its literal words recovers one literal begin per iteration,
-// and a key or token still carrying an unresolvable `$` names no row and
-// claims no launch.
-func TestWatcherStampsKan925LoopBegins(t *testing.T) {
-	t.Parallel()
-	bash := func(ts, command string) string {
-		c, err := json.Marshal(command)
-		if err != nil {
-			t.Fatalf("marshal command: %v", err)
-		}
-		return `{"type":"assistant","timestamp":"` + ts + `","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(c) + `}}]}}`
-	}
-	launch := func(ts, agentID string) string {
-		return `{"type":"user","timestamp":"` + ts + `","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agentID + `"}}`
-	}
-	const begin = "flow record dispatch begin -change c -role implementer -model opus"
-	cases := []struct {
-		name  string
-		lines []string
-		want  []stampCall
-	}{
-		{
-			name: "for loop over literal keys stamps each launch in order",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", `for g in 1 2 3; do `+begin+` -effort $([ $g = 3 ] && echo high || echo medium) -key group-$g-implementer -session-token mf-t; done`),
-				launch("2026-01-01T00:01:37.027Z", "a1"),
-				launch("2026-01-01T00:01:37.032Z", "a2"),
-				launch("2026-01-01T00:01:37.037Z", "a3"),
-			},
-			want: []stampCall{{"mf-t", "group-1-implementer", "a1"}, {"mf-t", "group-2-implementer", "a2"}, {"mf-t", "group-3-implementer", "a3"}},
-		},
-		{
-			name: "for loop over quoted flag bundles through eval stamps each launch",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", `for a in "-role implementer -model opus -effort medium -key group-5-implementer" "-role reviewer -model opus -effort high -key task-4+5+6-reviewer"; do eval flow record dispatch begin -change c $a -session-token mf-t; done`),
-				launch("2026-01-01T00:01:23.408Z", "a1"),
-				launch("2026-01-01T00:01:23.460Z", "a2"),
-			},
-			want: []stampCall{{"mf-t", "group-5-implementer", "a1"}, {"mf-t", "task-4+5+6-reviewer", "a2"}},
-		},
-		{
-			name: "unresolvable template key claims no launch",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", begin+` -key task-9-good -session-token mf-t`),
-				bash("2026-01-01T00:00:58Z", begin+` -key group-$g-implementer -session-token mf-t`),
-				launch("2026-01-01T00:01:00Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-9-good", "a1"}},
-		},
-		{
-			name: "command substitution holding && does not shred the begin",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", begin+` -effort $([ 1 = 1 ] && echo high || echo medium) -key task-7-implementer -session-token mf-t`),
-				launch("2026-01-01T00:00:20Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-7-implementer", "a1"}},
-		},
-		{
-			name: "brace expansion earlier in the fragment swallows no separator",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", "echo ${X:-d}; "+begin+" -key task-11-a -session-token mf-t; "+begin+" -key task-11-b -session-token mf-t"),
-				launch("2026-01-01T00:00:10Z", "a1"),
-				launch("2026-01-01T00:00:11Z", "a2"),
-			},
-			want: []stampCall{{"mf-t", "task-11-a", "a1"}, {"mf-t", "task-11-b", "a2"}},
-		},
-		{
-			name: "multiline loop expands across physical lines",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", "for g in 1 2;\ndo "+begin+" -key group-$g-impl -session-token mf-t;\ndone"),
-				launch("2026-01-01T00:01:00.000Z", "a1"),
-				launch("2026-01-01T00:01:00.005Z", "a2"),
-			},
-			want: []stampCall{{"mf-t", "group-1-impl", "a1"}, {"mf-t", "group-2-impl", "a2"}},
-		},
-		{
-			name: "for inside quotes is prose beside a real begin",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", `echo "for g in 1 2; do `+begin+` -key fake-$g -session-token mf-t; done"; `+begin+` -key task-12-good -session-token mf-t`),
-				launch("2026-01-01T00:00:10Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-12-good", "a1"}},
-		},
-		{
-			name: "prefix and suffix strips of the loop variable resolve the key",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", `for k in "9:task-9-implementer" "11:task-11-implementer"; do `+begin+` -task ${k%%:*} -key ${k#*:} -session-token mf-t; done`),
-				launch("2026-01-01T00:01:00.000Z", "a1"),
-				launch("2026-01-01T00:01:00.005Z", "a2"),
-			},
-			want: []stampCall{{"mf-t", "task-9-implementer", "a1"}, {"mf-t", "task-11-implementer", "a2"}},
-		},
-		{
-			name: "before and donezo are not keywords",
-			lines: []string{
-				bash("2026-01-01T00:00:00Z", "before x; donezo y; "+begin+" -key task-13-good -session-token mf-t"),
-				launch("2026-01-01T00:00:10Z", "a1"),
-			},
-			want: []stampCall{{"mf-t", "task-13-good", "a1"}},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "session.jsonl")
-			if err := os.WriteFile(path, nil, 0o644); err != nil {
-				t.Fatalf("write fixture: %v", err)
-			}
-			deps := &stampRecordingDeps{}
-			w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-			// One line per cycle, the way a live watcher meets them.
-			for _, line := range tc.lines {
-				appendLine(t, path, line)
-				if _, err := w.RunOnce(context.Background()); err != nil {
-					t.Fatalf("RunOnce: %v", err)
-				}
-			}
-			if len(deps.stamps) != len(tc.want) {
-				t.Fatalf("got stamps %+v, want %+v", deps.stamps, tc.want)
-			}
-			for i := range tc.want {
-				if deps.stamps[i] != tc.want[i] {
-					t.Errorf("stamp %d = %+v, want %+v", i, deps.stamps[i], tc.want[i])
-				}
-			}
-		})
 	}
 }
 
@@ -2904,7 +1093,7 @@ func (d *lateStampDeps) MergeDispatchMetrics(ctx context.Context, dispatchID int
 	return d.fakeDispatchMetricsSink.MergeDispatchMetrics(ctx, dispatchID, patch)
 }
 
-func (d *lateStampDeps) StampDispatchAgent(context.Context, string, string, string) (bool, error) {
+func (d *lateStampDeps) StampSessionDispatchAgent(context.Context, string, string, string) (bool, error) {
 	d.stamped = true
 	return true, nil
 }
@@ -2948,7 +1137,7 @@ func TestLateStampCreditsTheAgentFileAlreadyHarvested(t *testing.T) {
 		t.Fatalf("merged before the stamp = %v, want none", deps.merged)
 	}
 
-	if err := os.WriteFile(parent, stampFixtureLines(stampBeginLine, stampLaunchLine), 0o644); err != nil {
+	if err := os.WriteFile(parent, stampFixtureLines(keyedLaunchLine), 0o644); err != nil {
 		t.Fatalf("write parent: %v", err)
 	}
 	runCycles(t, w, 2)
@@ -2976,7 +1165,7 @@ func TestLateStampCreditsANestedAgentsFile(t *testing.T) {
 	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
 	runCycles(t, w, 1)
 
-	if err := os.WriteFile(launcher, stampFixtureLines(stampBeginLine, stampLaunchLine), 0o644); err != nil {
+	if err := os.WriteFile(launcher, stampFixtureLines(keyedLaunchLine), 0o644); err != nil {
 		t.Fatalf("write launcher: %v", err)
 	}
 	runCycles(t, w, 2)
@@ -2997,7 +1186,7 @@ func TestLateStampLeavesAResumedAgentsFileAlone(t *testing.T) {
 	deps := &lateStampDeps{prior: []harvest.DispatchWindow{{DispatchID: 3, AgentID: "a68cee7239419a7e7", StartedAt: mustParse(t, "2025-12-31T00:00:00Z")}}}
 	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
 	runCycles(t, w, 1)
-	if err := os.WriteFile(parent, stampFixtureLines(stampBeginLine, stampLaunchLine), 0o644); err != nil {
+	if err := os.WriteFile(parent, stampFixtureLines(keyedLaunchLine), 0o644); err != nil {
 		t.Fatalf("write parent: %v", err)
 	}
 	runCycles(t, w, 2)
@@ -3005,129 +1194,6 @@ func TestLateStampLeavesAResumedAgentsFileAlone(t *testing.T) {
 	if deps.merged[3] != 1 || deps.merged[7] != 0 {
 		t.Fatalf("merged = %v, want one merge on the prior row 3 and none on the new row 7", deps.merged)
 	}
-}
-
-// anchoredStampDeps is stampRecordingDeps whose store answers each key's
-// row started_at from startedAt.
-type anchoredStampDeps struct {
-	stampRecordingDeps
-	startedAt map[string]time.Time
-}
-
-func (d *anchoredStampDeps) DispatchStartedAt(ctx context.Context, sessionToken, key string) (time.Time, bool, error) {
-	at, ok := d.startedAt[key]
-	return at, ok, nil
-}
-
-// TestWatcherAnchorsALoneBeginAtItsRowsStartedAt is kan-1026's row 76: the
-// begin closed a three-minute Bash call, so the call's transcript instant
-// sat 42 s from another dispatch's launch made before the call and 3m14s
-// from its own. Anchored at the row's started_at, the begin takes its own.
-func TestWatcherAnchorsALoneBeginAtItsRowsStartedAt(t *testing.T) {
-	t.Parallel()
-	bash := func(ts, command string) string {
-		c, err := json.Marshal(command)
-		if err != nil {
-			t.Fatalf("marshal command: %v", err)
-		}
-		return `{"type":"assistant","timestamp":"2026-10-23T` + ts + `","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(c) + `}}]}}`
-	}
-	launch := func(ts, agentID string) string {
-		return `{"type":"user","timestamp":"2026-10-23T` + ts + `","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agentID + `"}}`
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, stampFixtureLines(
-		launch("09:36:33.893Z", "abe0a67c405742bad"),
-		bash("09:37:15.000Z", "npx playwright test >/dev/null; flow record dispatch begin -change kan-1026 -role verifier -key visual-verify-fix-11-gymie -session-token mf-k1026r1"),
-		launch("09:40:29.885Z", "a549fee896ec5faec"),
-	), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-	deps := &anchoredStampDeps{startedAt: map[string]time.Time{
-		"visual-verify-fix-11-gymie": mustParse(t, "2026-10-23T09:40:11Z"),
-	}}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-	if _, err := w.RunOnce(context.Background()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-	want := []stampCall{{"mf-k1026r1", "visual-verify-fix-11-gymie", "a549fee896ec5faec"}}
-	if !reflect.DeepEqual(deps.stamps, want) {
-		t.Errorf("stamps = %+v, want %+v", deps.stamps, want)
-	}
-}
-
-// TestWatcherRetiresBeginsOfHookDeniedLaunches replays kan-995's panel
-// round 1: two panel begins, both Agent calls denied by a PreToolUse hook
-// whose user lines carry a string "toolUseResult", then the flake agent's
-// launch, the panel's real launches, and the flake's own begin. The
-// denied lines must decode, so both panel begins retire and only the
-// flake begin stamps -- its own launch.
-func TestWatcherRetiresBeginsOfHookDeniedLaunches(t *testing.T) {
-	t.Parallel()
-	bash := func(ts, command string) string {
-		c, err := json.Marshal(command)
-		if err != nil {
-			t.Fatalf("marshal command: %v", err)
-		}
-		return `{"type":"assistant","timestamp":"2026-10-20T` + ts + `","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","name":"Bash","input":{"command":` + string(c) + `}}]}}`
-	}
-	agentCall := func(ts, id string) string {
-		return `{"type":"assistant","timestamp":"2026-10-20T` + ts + `","sessionId":"s","message":{"model":"m","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"` + id + `","name":"Agent","input":{"prompt":"p"}}]}}`
-	}
-	denial := func(ts, id string) string {
-		return `{"type":"user","timestamp":"2026-10-20T` + ts + `","sessionId":"s","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","is_error":true,"content":"PreToolUse:Agent hook error: Dispatch blocked"}]},"toolUseResult":"Error: PreToolUse:Agent hook error: Dispatch blocked"}`
-	}
-	launch := func(ts, agentID string) string {
-		return `{"type":"user","timestamp":"2026-10-20T` + ts + `","sessionId":"s","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"` + agentID + `"}}`
-	}
-	lines := []string{
-		bash("00:35:51.286Z", `flow record dispatch begin -change kan-995 -role reviewer -key "panel-1-primary+principles" -slot "primary+principles" -session-token mf-k995 && flow record dispatch begin -change kan-995 -role reviewer -key "panel-1-test-sanity+performance" -slot "test-sanity+performance" -session-token mf-k995`),
-		agentCall("00:36:03.257Z", "toolu_a"),
-		denial("00:36:03.314Z", "toolu_a"),
-		agentCall("00:36:11.607Z", "toolu_b"),
-		denial("00:36:11.666Z", "toolu_b"),
-		launch("00:36:21.557Z", "a0c94877856e38f6d"),
-		launch("00:36:47.533Z", "ad7ad88ef851a442c"),
-		launch("00:36:47.537Z", "a783c4dc147d1cd18"),
-		bash("00:36:51.097Z", "flow record dispatch begin -change kan-995 -role panel-fix -key verify-flake-1 -session-token mf-k995"),
-	}
-	want := []stampCall{{"mf-k995", "verify-flake-1", "a0c94877856e38f6d"}}
-
-	t.Run("one batch", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "session.jsonl")
-		if err := os.WriteFile(path, stampFixtureLines(lines...), 0o644); err != nil {
-			t.Fatalf("write fixture: %v", err)
-		}
-		deps := &stampRecordingDeps{}
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-		if _, err := w.RunOnce(context.Background()); err != nil {
-			t.Fatalf("RunOnce: %v", err)
-		}
-		if !reflect.DeepEqual(deps.stamps, want) {
-			t.Errorf("stamps = %+v, want %+v", deps.stamps, want)
-		}
-	})
-
-	t.Run("line by line", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "session.jsonl")
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
-			t.Fatalf("write fixture: %v", err)
-		}
-		deps := &stampRecordingDeps{}
-		w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
-		for _, line := range lines {
-			appendLine(t, path, line)
-			if _, err := w.RunOnce(context.Background()); err != nil {
-				t.Fatalf("RunOnce: %v", err)
-			}
-		}
-		if !reflect.DeepEqual(deps.stamps, want) {
-			t.Errorf("stamps = %+v, want %+v", deps.stamps, want)
-		}
-	})
 }
 
 // inlineBackfillDeps serves an inline window once its row exists and
@@ -3533,72 +1599,6 @@ func TestSettleClosedRowsWaitsOutAStaleEnd(t *testing.T) {
 	}
 }
 
-// recordingBackfillSink is a BackfillSink whose marker is never set and
-// which keeps what CommitHarvestBackfill was handed.
-type recordingBackfillSink struct{ committed []map[int64]json.RawMessage }
-
-func (s *recordingBackfillSink) HarvestBackfillDone(context.Context, string) (bool, error) {
-	return false, nil
-}
-
-func (s *recordingBackfillSink) CommitHarvestBackfill(_ context.Context, _ string, patches []map[int64]json.RawMessage) (bool, error) {
-	s.committed = patches
-	return true, nil
-}
-
-// TestStageGapBackfillSkipsATranscriptShorterThanItsOffset pins the
-// back-fill's replaced-transcript skip: a file now shorter than its stored
-// offset is passed over, never sliced past its end, and the back-fill
-// commits nothing for it.
-func TestStageGapBackfillSkipsATranscriptShorterThanItsOffset(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	sink := newFakeHarvestSink()
-	sink.offsets[path] = 1 << 20
-	backfill := &recordingBackfillSink{}
-	w := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink, harvest.NewAttributor(&fakeWindowSource{}), harvest.NoDeps{}, nil)
-	if err := w.BackfillStageGaps(context.Background(), backfill); err != nil {
-		t.Fatalf("BackfillStageGaps: %v", err)
-	}
-	if len(backfill.committed) != 0 {
-		t.Errorf("committed = %v, want nothing for a transcript shorter than its offset", backfill.committed)
-	}
-}
-
-// TestJudgeInvocationsEndsLoopBodyAtAnyTerminator pins scanLoopBody's
-// terminators: a `for` body ends at `;`, a lone `&` or a newline before
-// `done` -- kan-1051 self-review, F7: verify-5's `( … ) & done` loop was
-// never expanded, so its row stayed unmeasured. `&&` inside a body, and a
-// quoted `& done`, never end it.
-func TestJudgeInvocationsEndsLoopBodyAtAnyTerminator(t *testing.T) {
-	t.Parallel()
-	const call = `( set -a; $S/run-verify-list.sh $W $g $N verify-5 mf-x opus default </dev/null > l 2>&1 )`
-	cases := map[string]string{
-		"amp":       `for g in lint test; do ` + call + ` & done`,
-		"semicolon": `for g in lint test; do ` + call + `; done`,
-		"newline":   "for g in lint test; do " + call + "\ndone",
-		"and-and":   `for g in lint test; do a && b && ` + call + `; done`,
-		"quoted":    `for g in lint test; do echo '& done'; ` + call + `; done`,
-	}
-	for name, command := range cases {
-		t.Run(name, func(t *testing.T) {
-			got := harvest.JudgeInvocationsForTest(command, harvest.RunVerifyListBeginFromInvocationForTest)
-			if len(got) != 2 {
-				t.Fatalf("%d events, want 2: %+v", len(got), got)
-			}
-			for _, ev := range got {
-				if ev.Key != "verify-5" || ev.SessionToken != "mf-x" {
-					t.Fatalf("event %+v, want key verify-5 token mf-x", ev)
-				}
-			}
-		})
-	}
-}
-
 // TestSettleMeasuresAnInlineRowItsBeginCommandCannotName pins kan-1091's
 // verifier rows: begun through a shell function, the run-verify-list call's
 // key carries `$`, so no command-derived candidate names the row. The
@@ -3694,17 +1694,9 @@ func TestGiveUpStampsTheRowsReason(t *testing.T) {
 			t.Errorf("marks = %v, want row 1 alone stamped `settle candidates overflowed`", deps.marks)
 		}
 	})
-	t.Run("stamp pairing list dropped", func(t *testing.T) {
-		t.Parallel()
-		dir, deps := begins(t, 9)
-		run(t, dir, deps)
-		if !slices.Equal(deps.marks, []string{"1 launch pairing overflowed"}) {
-			t.Errorf("marks = %v, want row 1 stamped `launch pairing overflowed`", deps.marks)
-		}
-	})
 	t.Run("dropped row already naming an agent", func(t *testing.T) {
 		t.Parallel()
-		dir, deps := begins(t, 9)
+		dir, deps := begins(t, 65)
 		deps.rows["fix-0"].agentID = "agent-named"
 		run(t, dir, deps)
 		if len(deps.marks) != 0 {
@@ -3835,38 +1827,6 @@ func TestNoDepsReturnsZeroValuesAndNoError(t *testing.T) {
 		t.Errorf("Price: got error %v, want nil", err)
 	}
 
-	tokens, err := d.UnresolvedSessionTokens(ctx)
-	if err != nil {
-		t.Errorf("UnresolvedSessionTokens: got error %v, want nil", err)
-	}
-	if tokens != nil {
-		t.Errorf("UnresolvedSessionTokens: got %v, want nil map", tokens)
-	}
-
-	bound, err := d.BindSession(ctx, "token", "session")
-	if err != nil {
-		t.Errorf("BindSession: got error %v, want nil", err)
-	}
-	if bound != 0 {
-		t.Errorf("BindSession: got bound=%d, want 0", bound)
-	}
-
-	if err := d.RecordSessionTokenGiveUp(ctx, "token", "reason", time.Now()); err != nil {
-		t.Errorf("RecordSessionTokenGiveUp: got error %v, want nil", err)
-	}
-
-	giveUps, err := d.PersistedGiveUps(ctx)
-	if err != nil {
-		t.Errorf("PersistedGiveUps: got error %v, want nil", err)
-	}
-	if giveUps != nil {
-		t.Errorf("PersistedGiveUps: got %v, want nil slice", giveUps)
-	}
-
-	if err := d.MarkDispatchesUnattributed(ctx, "token", "reason", 2); err != nil {
-		t.Errorf("MarkDispatchesUnattributed: got error %v, want nil", err)
-	}
-
 	if err := d.MergeDispatchMetrics(ctx, 1, nil); err != nil {
 		t.Errorf("MergeDispatchMetrics: got error %v, want nil", err)
 	}
@@ -3888,7 +1848,6 @@ func TestNoDepsIsUsableAsEveryConstituentInterface(t *testing.T) {
 	t.Parallel()
 	var (
 		_ harvest.Pricer               = harvest.NoDeps{}
-		_ harvest.SessionTokenBinder   = harvest.NoDeps{}
 		_ harvest.DispatchMetricsSink  = harvest.NoDeps{}
 		_ harvest.DispatchWindowSource = harvest.NoDeps{}
 		_ harvest.Deps                 = harvest.NoDeps{}

@@ -206,8 +206,7 @@ func visualTrigger(env core.Env, root string, changed func() ([]string, error), 
 	}
 	b, err := os.ReadFile(fsCfg)
 	if err != nil {
-		// The bash's grep exiting 2: a failure to look, not an absence.
-		fmt.Fprintf(stderr, "%sgrep exited 2 while looking for the '## visual verification' heading in %s — that is a failure to look, not an absence\n", vtPrefix, cfg)
+		fmt.Fprintf(stderr, "%scannot read %s: %v — that is a failure to look, not an absence\n", vtPrefix, cfg, err)
 		return vtRefuse(env, stderr, vtCannotAnswer, root, ".flow/project.md could not be read")
 	}
 	text := string(b)

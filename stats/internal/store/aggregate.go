@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
-	"github.com/tweety53/agents/stats/internal/stages"
 )
 
 // Period bounds an aggregation by a stage run's start instant:
@@ -23,11 +21,7 @@ type Period struct {
 }
 
 // LiveStateRow is one row of the live state board: one change, its current
-// state, and when it was last updated. PlannedTasks and CurrentTasks are
-// the change's first and latest change_task_counts observations (KAN-415)
-// -- nil together when the change was never observed, which is the board's
-// absence-is-never-zero case: no observation reads as no figure, never as
-// a count of zero.
+// state, and when it was last updated.
 //
 // RunCount, CostUsd, WallClockMs and Errors total the change's runs over
 // its whole life, never bounded by the board's period (design.md's
@@ -43,9 +37,6 @@ type LiveStateRow struct {
 	UpdatedAt  time.Time
 	UpdatedBy  string
 
-	PlannedTasks *int
-	CurrentTasks *int
-
 	RunCount    int
 	CostUsd     float64
 	WallClockMs int64
@@ -57,10 +48,7 @@ type LiveStateRow struct {
 
 	// CurrentStage and CurrentStageStartedAt are the change's latest open
 	// stage run; DoneTasks counts the distinct tasks an implementer
-	// dispatch committed, nil when the change has no implementer dispatch;
-	// Activity, ActivityDetail and ActivitySince are the session activity of
-	// the open run, or of the latest run between stages, when its session
-	// activity (store.SetSessionActivity). Each is nil when absent.
+	// dispatch committed, nil when the change has no implementer dispatch.
 	CurrentStage          *string
 	CurrentStageStartedAt *time.Time
 	// LastStage and LastStageEndedAt are the change's latest stage run,
@@ -96,12 +84,9 @@ type LiveStateRow struct {
 	// them still running, the stage's agents are done and main is wrapping up.
 	OpenStageDispatches int
 	DoneTasks           *int
-	Activity            *string
-	ActivityDetail      *string
-	ActivitySince       *time.Time
 	// Command is the command of the change's latest stage run, nil without
 	// one; Requests are its /flow-interactive requests in n order, each
-	// State derived by requestState (KAN-1061).
+	// State derived by requestState.
 	Command  *string
 	Requests []records.Request
 	// FixRounds is main's highest review-panel round (panel-<N>) plus the
@@ -162,28 +147,13 @@ const signalErrorsExpr = `(CASE WHEN jsonb_typeof(sr.metrics #> '{signals,main,t
 func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, change *string) ([]LiveStateRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.project_key, c.name, c.state, c.updated_at, c.updated_by,
-		       first_obs.total_tasks, latest_obs.total_tasks,
 		       totals.runs, totals.cost, totals.wall_ms, totals.errors,
 		       win.d1, win.d7, win.d30,
 		       open_run.stage, open_run.started_at, last_run.stage, last_run.ended_at, done.tasks, subs.list, roots.list, sr_roots.list, committed.list, seen.at, staged.n,
-		       sa.state, sa.detail, sa.updated_at, last_run.command, reqs.list,
+		       last_run.command, reqs.list,
 		       rev.fix_rounds, rev.reviewer_runs, rev.sr_fix_rounds, rev.sr_reviewer_runs, panels.runs, panels.full,
 		       cim.c, cim.i, cim.m, sr_cim.c, sr_cim.i, sr_cim.m
 		FROM changes c
-		LEFT JOIN LATERAL (
-			SELECT t.total_tasks
-			FROM change_task_counts t
-			WHERE t.change_id = c.id
-			ORDER BY t.observed_at, t.id
-			LIMIT 1
-		) first_obs ON true
-		LEFT JOIN LATERAL (
-			SELECT t.total_tasks
-			FROM change_task_counts t
-			WHERE t.change_id = c.id
-			ORDER BY t.observed_at DESC, t.id DESC
-			LIMIT 1
-		) latest_obs ON true
 		LEFT JOIN LATERAL (
 			SELECT COUNT(*)::int AS runs,
 			       COALESCE(SUM(r.cost), 0)::float8 AS cost,
@@ -243,21 +213,19 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			       OR NOT EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.id = d.stage_run_id AND sr.ended_at IS NOT NULL))
 		) subs ON true
 		LEFT JOIN LATERAL (
-			SELECT COALESCE(array_agg(cr.repo_root ORDER BY cr.repo_root), '{}')
+			SELECT ARRAY(SELECT k FROM jsonb_object_keys(CASE WHEN jsonb_typeof(c.worktrees) = 'object' THEN c.worktrees ELSE '{}' END) k ORDER BY k)
 			       || ARRAY(SELECT p.main_checkout_path FROM projects p WHERE p.project_key = c.project_key) AS list
-			FROM change_repos cr
-			WHERE cr.change_id = c.id
 		) roots ON true
 		LEFT JOIN LATERAL (
-			SELECT ARRAY(SELECT cr.repo_root FROM changes sr JOIN change_repos cr ON cr.change_id = sr.id
-			             WHERE sr.name = 'self-review-' || c.name ORDER BY cr.repo_root)
+			SELECT ARRAY(SELECT k FROM changes sr, jsonb_object_keys(CASE WHEN jsonb_typeof(sr.worktrees) = 'object' THEN sr.worktrees ELSE '{}' END) k
+			             WHERE sr.name = 'self-review-' || c.name ORDER BY k)
 			       || ARRAY(SELECT p.main_checkout_path FROM changes sr JOIN projects p ON p.project_key = sr.project_key
 			                WHERE sr.name = 'self-review-' || c.name ORDER BY p.project_key) AS list
 		) sr_roots ON true
 		LEFT JOIN LATERAL (
 			SELECT COALESCE(array_agg(DISTINCT d.task_id), '{}') AS list
 			FROM dispatches d
-			WHERE d.change_id = c.id AND dispatch_class(d.role) = 'implementer' AND d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL
+			WHERE d.change_id = c.id AND `+implementerRoleSQL+` AND d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL
 		) committed ON true
 		LEFT JOIN LATERAL (
 			SELECT MAX(h.updated_at) AS at
@@ -284,12 +252,12 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 		LEFT JOIN LATERAL (
 			SELECT COALESCE(MAX(substring(d.dispatch_key FROM '^panel-(\d+)-')::int) FILTER (WHERE NOT d.sr), 0)
 			       + COALESCE(MAX(substring(d.dispatch_key FROM '^(?:visual-)?verify-fix-(\d+)')::int) FILTER (WHERE NOT d.sr), 0)
-			       + (COUNT(*) FILTER (WHERE dispatch_class(d.role) = 'panel-fix' AND NOT d.sr AND d.dispatch_key NOT LIKE 'panel%' AND d.dispatch_key NOT LIKE '%verify-fix-%' AND d.dispatch_key !~ '^tasks?-[0-9+]+-implementer-(fix|recommit)-'))::int
+			       + (COUNT(*) FILTER (WHERE `+panelFixRoleSQL+` AND NOT d.sr AND d.dispatch_key NOT LIKE 'panel%' AND d.dispatch_key NOT LIKE '%verify-fix-%' AND d.dispatch_key !~ '^tasks?-[0-9+]+-implementer-(fix|recommit)-'))::int
 			       + (COUNT(*) FILTER (WHERE NOT d.sr AND d.dispatch_key ~ '^tasks?-[0-9+]+-implementer-fix-[0-9]+$'))::int
-			       + (COUNT(*) FILTER (WHERE dispatch_class(d.role) = 'implementer' AND NOT d.sr AND d.dispatch_key ~ '^full-suite-fix-[0-9]+$'))::int AS fix_rounds,
-			       (COUNT(*) FILTER (WHERE dispatch_class(d.role) = 'reviewer' AND NOT d.sr))::int AS reviewer_runs,
+			       + (COUNT(*) FILTER (WHERE `+implementerRoleSQL+` AND NOT d.sr AND d.dispatch_key ~ '^full-suite-fix-[0-9]+$'))::int AS fix_rounds,
+			       (COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND NOT d.sr))::int AS reviewer_runs,
 			       COALESCE(MAX(substring(d.dispatch_key FROM '-(?:review-|fix-v?)(\d+)$')::int) FILTER (WHERE d.sr), 0) AS sr_fix_rounds,
-			       (COUNT(*) FILTER (WHERE dispatch_class(d.role) = 'reviewer' AND d.sr AND d.dispatch_key NOT LIKE '%-pass'))::int AS sr_reviewer_runs
+			       (COUNT(*) FILTER (WHERE `+reviewerRoleSQL+` AND d.sr AND d.dispatch_key NOT LIKE '%-pass'))::int AS sr_reviewer_runs
 			FROM (
 				-- Two arms, not one OR: an OR across change ids scans every dispatch per change instead of probing dispatches_change_id.
 				-- No row matches both arms, since a change is never its own self-review-<name>.
@@ -310,14 +278,14 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 				SELECT COUNT(DISTINCT COALESCE(d.slot, regexp_replace(d.dispatch_key, '^panel-\d+-', ''))) AS slots,
 				       MAX(COUNT(DISTINCT COALESCE(d.slot, regexp_replace(d.dispatch_key, '^panel-\d+-', '')))) OVER () AS widest
 				FROM dispatches d
-				WHERE d.change_id = c.id AND dispatch_class(d.role) = 'reviewer' AND d.dispatch_key ~ '^panel-\d+-'
+				WHERE d.change_id = c.id AND `+reviewerRoleSQL+` AND d.dispatch_key ~ '^panel-\d+-'
 				GROUP BY substring(d.dispatch_key FROM '^panel-(\d+)-')
 			) p
 		) panels ON true
 		LEFT JOIN LATERAL (
-			SELECT (COUNT(*) FILTER (WHERE lower(f.severity) IN ('critical', 'blocking', 'severe')))::int AS c,
-			       (COUNT(*) FILTER (WHERE lower(f.severity) IN ('important', 'major', 'high')))::int AS i,
-			       (COUNT(*) FILTER (WHERE lower(f.severity) NOT IN ('critical', 'blocking', 'severe', 'important', 'major', 'high')))::int AS m
+			SELECT (COUNT(*) FILTER (WHERE f.severity = 'critical'))::int AS c,
+			       (COUNT(*) FILTER (WHERE f.severity = 'important'))::int AS i,
+			       (COUNT(*) FILTER (WHERE f.severity = 'minor'))::int AS m
 			FROM findings f
 			WHERE f.change_id = c.id
 		) cim ON true
@@ -328,13 +296,12 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			FROM self_review_findings s
 			WHERE s.change = c.name AND s.project_key = c.project_key
 		) sr_cim ON true
-		LEFT JOIN session_activity sa ON sa.session_id = COALESCE(open_run.session_id, last_run.session_id)
 		LEFT JOIN LATERAL (
 			SELECT CASE WHEN COUNT(*) = 0 THEN NULL
 			            ELSE (COUNT(DISTINCT d.task_id) FILTER (WHERE d.commit_sha IS NOT NULL AND d.task_id IS NOT NULL))::int
 			       END AS tasks
 			FROM dispatches d
-			WHERE d.change_id = c.id AND dispatch_class(d.role) = 'implementer'
+			WHERE d.change_id = c.id AND `+implementerRoleSQL+`
 		) done ON true
 		WHERE ((c.updated_at >= $1 AND c.updated_at < $2) OR c.state <> 'FINISHED'
 		       OR EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.change_id = c.id AND sr.ended_at IS NULL))
@@ -356,11 +323,10 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			reqs  []byte
 		)
 		if err := rows.Scan(&row.ProjectKey, &row.Name, &state, &row.UpdatedAt, &row.UpdatedBy,
-			&row.PlannedTasks, &row.CurrentTasks,
 			&row.RunCount, &row.CostUsd, &row.WallClockMs, &row.Errors,
 			&row.Cost24h, &row.Cost7d, &row.Cost30d,
 			&row.CurrentStage, &row.CurrentStageStartedAt, &row.LastStage, &row.LastStageEndedAt, &row.DoneTasks, &subs, &row.RepoRoots, &row.SelfReviewRoots, &row.CommittedTasks, &row.SessionSeenAt, &row.OpenStageDispatches,
-			&row.Activity, &row.ActivityDetail, &row.ActivitySince, &row.Command, &reqs,
+			&row.Command, &reqs,
 			&row.FixRounds, &row.ReviewerRuns, &row.SelfReviewFixRounds, &row.SelfReviewReviewerRuns, &row.PanelRuns, &row.FullPanelRuns,
 			&row.Critical, &row.Important, &row.Minor, &row.SelfReviewCritical, &row.SelfReviewImportant, &row.SelfReviewMinor); err != nil {
 			return nil, fmt.Errorf("store: live state board: scan: %w", err)
@@ -433,34 +399,18 @@ type CostPerChangeRow struct {
 // non-nil, belonging to that project. A multi-repository change is one
 // unit here: rows group by the change's identity, never by its individual
 // repositories.
-//
-// model, when non-nil, restricts to stage runs whose metrics bag's "models"
-// object recorded that model (sr.metrics->'models' ? *model) -- never the
-// retired scalar "model" key, which nothing has written since task 22 --
-// and every token and cost figure the row reports is that model's own
-// bucket (metrics.models.<model>), not the whole run's: a two-model run
-// costing $61.10 across Opus and Sonnet, filtered to Sonnet, reports
-// Sonnet's own $19.90, never the run's $61.10 (which would attribute the
-// Opus parent to Sonnet) and never $0 (which would read as "Sonnet was
-// never used"). A run whose metrics carry no "models" key at all matches
-// no model filter, per this task's own absence-is-not-a-match rule
-// (task 21, step 2) -- store.CountRunsWithoutModel answers how many such
-// runs a filtered caller silently excluded.
-func (s *Store) CostPerChange(ctx context.Context, period Period, project, model, change *string) ([]CostPerChangeRow, error) {
+func (s *Store) CostPerChange(ctx context.Context, period Period, project, change *string) ([]CostPerChangeRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH scoped AS (
 			SELECT
 				c.project_key, c.name, sr.command, sr.stage, sr.started_at, sr.ended_at,
-				CASE WHEN $4::text IS NULL THEN sr.metrics->'tokens'
-				     ELSE sr.metrics->'models'->$4::text->'tokens' END AS tok,
-				CASE WHEN $4::text IS NULL THEN (sr.metrics->>'cost_usd')::numeric
-				     ELSE (sr.metrics->'models'->$4::text->>'cost_usd')::numeric END AS cost
+				sr.metrics->'tokens' AS tok,
+				(sr.metrics->>'cost_usd')::numeric AS cost
 			FROM stage_runs sr
 			JOIN changes c ON c.id = sr.change_id
 			WHERE sr.started_at >= $1 AND sr.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
-			  AND ($4::text IS NULL OR sr.metrics->'models' ? $4)
-			  AND ($5::text IS NULL OR c.name = $5)
+			  AND ($4::text IS NULL OR c.name = $4)
 		)
 		SELECT
 			project_key, name, command, stage,
@@ -505,7 +455,7 @@ func (s *Store) CostPerChange(ctx context.Context, period Period, project, model
 		FROM scoped
 		GROUP BY project_key, name, command, stage
 		ORDER BY project_key, name, command, stage
-	`, period.From, period.To, project, model, change)
+	`, period.From, period.To, project, change)
 	if err != nil {
 		return nil, fmt.Errorf("store: cost per change: %w", err)
 	}
@@ -557,50 +507,23 @@ type StageLeaderboardRow struct {
 // StageLeaderboard ranks every costed command/stage pair by total cost
 // across period, optionally restricted to one project, uncapped (design.md's
 // leaderboard-transport-uncapped); each row also carries mean, median and p90.
-// A retired stage key counts under the slim stage stages.Retired maps it to,
-// one change's (and request's) retired pieces of that stage folding into one
-// run; a run recorded under a slim key stays its own run.
-//
-// model, when non-nil, restricts to stage runs whose metrics recorded that
-// model (per CostPerChange's own doc comment) and ranks by that model's own
-// cost_usd bucket, never the run's total; its main figure then subtracts
-// only the dispatch buckets that model served, a bucket's served model read
-// as dispatchBucket.servedModel reads it (pricing.go).
-func (s *Store) StageLeaderboard(ctx context.Context, period Period, project, model *string) ([]StageLeaderboardRow, error) {
-	var retiredFrom, retiredTo []string
-	for from, to := range stages.Retired {
-		retiredFrom, retiredTo = append(retiredFrom, from), append(retiredTo, to)
-	}
+func (s *Store) StageLeaderboard(ctx context.Context, period Period, project *string) ([]StageLeaderboardRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH costed AS (
-			SELECT sr.command,
-				COALESCE(($6::text[])[array_position($5::text[], sr.stage)], sr.stage) AS stage,
-				-- A retired key's runs are pieces of one slim stage: one per change and request.
-				CASE WHEN sr.stage = ANY($5::text[]) THEN 'r:' || sr.change_id || ':' || COALESCE(sr.request_n, -1)
-				     ELSE 's:' || sr.id END AS run,
-				CASE WHEN $4::text IS NULL THEN (sr.metrics->>'cost_usd')::numeric
-				     ELSE (sr.metrics->'models'->$4::text->>'cost_usd')::numeric END AS cost,
+			SELECT sr.command, sr.stage, sr.id AS run,
+				(sr.metrics->>'cost_usd')::numeric AS cost,
 				d.dispatch_sum, d.missing
 			FROM stage_runs sr
 			JOIN changes c ON c.id = sr.change_id
 			CROSS JOIN LATERAL (
-				SELECT COALESCE(SUM((b.value->>'cost_usd')::numeric) FILTER (
-				           WHERE $4::text IS NULL OR COALESCE((
-				               SELECT sm.key FROM jsonb_each_text(
-				                   CASE WHEN jsonb_typeof(b.value->'signals'->'served_models') = 'object'
-				                        THEN b.value->'signals'->'served_models' ELSE '{}'::jsonb END) sm
-				               WHERE sm.value::int > 0
-				               ORDER BY sm.value::int DESC, sm.key LIMIT 1),
-				               b.value->>'model') = $4::text), 0) AS dispatch_sum,
+				SELECT COALESCE(SUM((b.value->>'cost_usd')::numeric), 0) AS dispatch_sum,
 				       COALESCE(bool_or(NOT b.value ? 'cost_usd'), false) AS missing
 				FROM jsonb_each(CASE WHEN jsonb_typeof(sr.metrics->'dispatches') = 'object'
 				                     THEN sr.metrics->'dispatches' ELSE '{}'::jsonb END) b
 			) d
 			WHERE sr.started_at >= $1 AND sr.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
-			  AND ($4::text IS NULL OR sr.metrics->'models' ? $4)
-			  AND (CASE WHEN $4::text IS NULL THEN sr.metrics ? 'cost_usd'
-			            ELSE sr.metrics->'models'->$4::text ? 'cost_usd' END)
+			  AND sr.metrics ? 'cost_usd'
 		), mained AS (
 			SELECT command, stage, SUM(cost) AS cost,
 				CASE WHEN bool_or(missing) THEN NULL ELSE SUM(GREATEST(cost - dispatch_sum, 0)) END AS main
@@ -618,7 +541,7 @@ func (s *Store) StageLeaderboard(ctx context.Context, period Period, project, mo
 		FROM mained
 		GROUP BY command, stage
 		ORDER BY SUM(cost) DESC, command, stage
-	`, period.From, period.To, project, model, retiredFrom, retiredTo)
+	`, period.From, period.To, project)
 	if err != nil {
 		return nil, fmt.Errorf("store: stage leaderboard: %w", err)
 	}
@@ -748,30 +671,15 @@ func (s *Store) TrendFinishedChanges(ctx context.Context, period Period) ([]Tren
 // weeklyCostStages are the stage keys each WeeklyCosts category counts,
 // drawn from the stages vocabulary; TestWeeklyCostStagesAreDeclared fails on
 // a key it does not declare, so a rename there cannot silently move cost
-// into overall-only. Each category lists its stages.Table key and every
-// stages.Retired key mapped to it.
+// into overall-only.
 var weeklyCostStages = struct {
-	selfReview                       string
-	planning, implementation, review []string
-	verify                           []string
+	selfReview, planning, implementation, review, verify string
 }{
 	selfReview:     "flow.self-review",
-	verify:         withRetired("flow.verify", "flow.visual-verify"),
-	planning:       withRetired("flow.plan"),
-	implementation: withRetired("flow.implement"),
-	review:         withRetired("flow.review"),
-}
-
-// withRetired returns keys plus every stages.Retired key mapped to one of
-// them, so a category counts what its mark replaced.
-func withRetired(keys ...string) []string {
-	out := slices.Clone(keys)
-	for old, now := range stages.Retired {
-		if slices.Contains(keys, now) {
-			out = append(out, old)
-		}
-	}
-	return out
+	verify:         "flow.verify",
+	planning:       "flow.plan",
+	implementation: "flow.implement",
+	review:         "flow.review",
 }
 
 // WeeklyCostPoint is one Wednesday-to-Wednesday week's cost totals: overall,
@@ -795,17 +703,16 @@ type WeeklyCostPoint struct {
 // is classified first, so its stages never count as planning or
 // implementation; flow.visual-verify is classified after it (decision
 // visual-verify-category); a stage outside every category counts in Other.
-// project restricts to one project; model, when non-nil, restricts to runs
-// whose metrics recorded that model and sums that model's own cost_usd.
-func (s *Store) WeeklyCosts(ctx context.Context, period Period, project, model *string) ([]WeeklyCostPoint, error) {
-	return s.costBuckets(ctx, period, project, model, `date_trunc('week', sr.started_at - interval '2 days', 'UTC') + interval '2 days'`)
+// project restricts to one project.
+func (s *Store) WeeklyCosts(ctx context.Context, period Period, project *string) ([]WeeklyCostPoint, error) {
+	return s.costBuckets(ctx, period, project, `date_trunc('week', sr.started_at - interval '2 days', 'UTC') + interval '2 days'`)
 }
 
 // DailyCosts is WeeklyCosts per day: 24-hour buckets counted from
 // period.From, so the caller's own midnight decides the day, and every day
 // of [From, To) present, a day with no run zero in every column.
-func (s *Store) DailyCosts(ctx context.Context, period Period, project, model *string) ([]WeeklyCostPoint, error) {
-	got, err := s.costBuckets(ctx, period, project, model,
+func (s *Store) DailyCosts(ctx context.Context, period Period, project *string) ([]WeeklyCostPoint, error) {
+	got, err := s.costBuckets(ctx, period, project,
 		`$1::timestamptz + floor(extract(epoch FROM sr.started_at - $1::timestamptz) / 86400)::bigint * interval '24 hours'`)
 	if err != nil {
 		return nil, err
@@ -829,25 +736,23 @@ func (s *Store) DailyCosts(ctx context.Context, period Period, project, model *s
 
 // costBuckets is the shared query: bucket is a SQL expression over sr (and
 // $1, the period start) naming the start instant of the bucket a run falls in.
-func (s *Store) costBuckets(ctx context.Context, period Period, project, model *string, bucket string) ([]WeeklyCostPoint, error) {
+func (s *Store) costBuckets(ctx context.Context, period Period, project *string, bucket string) ([]WeeklyCostPoint, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH r AS (
 			SELECT
 				`+bucket+` AS week,
-				CASE WHEN $4::text IS NULL THEN (sr.metrics->>'cost_usd')::numeric
-				     ELSE (sr.metrics->'models'->$4::text->>'cost_usd')::numeric END AS cost,
+				(sr.metrics->>'cost_usd')::numeric AS cost,
 				CASE
-					WHEN c.name LIKE 'self-review-%' OR c.name LIKE 'pipeline-fix-%' OR sr.stage = $5 THEN 'self-review'
-					WHEN sr.stage = ANY($8::text[]) THEN 'planning'
-					WHEN sr.stage = ANY($6::text[]) THEN 'implementation'
-					WHEN sr.stage = ANY($7::text[]) THEN 'review'
-					WHEN sr.stage = ANY($9::text[]) THEN 'visual-verify'
+					WHEN c.name LIKE 'self-review-%' OR c.name LIKE 'pipeline-fix-%' OR sr.stage = $4 THEN 'self-review'
+					WHEN sr.stage = $7 THEN 'planning'
+					WHEN sr.stage = $5 THEN 'implementation'
+					WHEN sr.stage = $6 THEN 'review'
+					WHEN sr.stage = $8 THEN 'visual-verify'
 				END AS category
 			FROM stage_runs sr
 			JOIN changes c ON c.id = sr.change_id
 			WHERE sr.started_at >= $1 AND sr.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
-			  AND ($4::text IS NULL OR sr.metrics->'models' ? $4)
 		)
 		SELECT week,
 			SUM(cost),
@@ -860,7 +765,7 @@ func (s *Store) costBuckets(ctx context.Context, period Period, project, model *
 		FROM r
 		GROUP BY week
 		ORDER BY week
-	`, period.From, period.To, project, model,
+	`, period.From, period.To, project,
 		weeklyCostStages.selfReview, weeklyCostStages.implementation, weeklyCostStages.review, weeklyCostStages.planning,
 		weeklyCostStages.verify)
 	if err != nil {
@@ -961,71 +866,6 @@ func (s *Store) WeeklyModelEffortCosts(ctx context.Context, period Period, proje
 	return out, nil
 }
 
-// CountRunsWithoutModel returns how many stage runs starting within period
-// (and, when project is non-nil, belonging to that project) recorded no
-// model at all -- their metrics bag carries no "models" key, or carries it
-// as an empty object or JSON null. These are the runs a model filter
-// excludes on the ground of absence, not on the ground of belonging to a
-// different model (task 21, step 2): a harness that wrote no readable
-// transcript, for instance. It is unaffected by which model a caller is
-// about to filter for, since a run with no recorded model could not have
-// matched any model filter -- callers invoke this only when a model
-// filter is set, so an unfiltered request never pays for it.
-func (s *Store) CountRunsWithoutModel(ctx context.Context, period Period, project *string) (int, error) {
-	var count int
-	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM stage_runs sr
-		JOIN changes c ON c.id = sr.change_id
-		WHERE sr.started_at >= $1 AND sr.started_at < $2
-		  AND ($3::text IS NULL OR c.project_key = $3)
-		  AND (
-			NOT (sr.metrics ? 'models')
-			OR sr.metrics->'models' = 'null'::jsonb
-			OR sr.metrics->'models' = '{}'::jsonb
-		  )
-	`, period.From, period.To, project).Scan(&count)
-	if err != nil {
-		return 0, fmt.Errorf("store: count runs without model: %w", err)
-	}
-	return count, nil
-}
-
-// ListModels returns the distinct models recorded by any stage run starting
-// within period (and, when project is non-nil, belonging to that project),
-// sorted -- the metrics bag's "models" object keys, obtained from the
-// server rather than assumed or hard-coded, so a model used for the first
-// time appears the moment it has been recorded, with no change to this
-// build. A stage run recording no model contributes no key.
-func (s *Store) ListModels(ctx context.Context, period Period, project *string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT key
-		FROM stage_runs sr
-		JOIN changes c ON c.id = sr.change_id
-		CROSS JOIN LATERAL jsonb_object_keys(sr.metrics->'models') AS key
-		WHERE sr.started_at >= $1 AND sr.started_at < $2
-		  AND ($3::text IS NULL OR c.project_key = $3)
-		ORDER BY key
-	`, period.From, period.To, project)
-	if err != nil {
-		return nil, fmt.Errorf("store: list models: %w", err)
-	}
-	defer rows.Close()
-
-	var out []string
-	for rows.Next() {
-		var model string
-		if err := rows.Scan(&model); err != nil {
-			return nil, fmt.Errorf("store: list models: scan: %w", err)
-		}
-		out = append(out, model)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list models: %w", err)
-	}
-	return out, nil
-}
-
 // ReviewerRow is one review-panel slot's record across a period: how often
 // it was dispatched, across how many changes, and what it found by
 // severity. Experimental is true for a slot whose id carries the "exp-" prefix (design.md's
@@ -1059,17 +899,16 @@ type ProjectDispatches struct {
 
 // reviewerScopeSQL is the CTE chain Reviewers and ReviewerProjects share,
 // so a project's dispatch count covers exactly the dispatches the rows count:
-// $1/$2 the period, $3 the project and $4 the model (NULL for all), and $5
-// the review kind (reviewKindSQL; "" for both).
+// $1/$2 the period, $3 the project (NULL for all), and $4 the review kind
+// (reviewKindSQL; "" for both).
 //
 // scoped_dispatches unnests a bundle once per role. It carries no cost:
 // pricing is reviewerPricingSQL's, appended by Reviewers alone, so
 // ReviewerProjects never reads stage_runs.
 //
-// finding_agg folds severities through canonical_severity() (migration
-// 0049); a finding whose status begins "withdrawn" (case-insensitive)
+// finding_agg counts the stored severities; a finding whose status begins "withdrawn" (case-insensitive)
 // counts under withdrawn only.
-const reviewerScopeSQL = `
+var reviewerScopeSQL = `
 		WITH scoped_dispatches AS (
 			SELECT d.id, d.change_id, d.agent_id, c.project_key, s.slot
 			FROM dispatches d
@@ -1077,8 +916,7 @@ const reviewerScopeSQL = `
 			CROSS JOIN LATERAL unnest(string_to_array(d.slot, '+')) AS s(slot)
 			WHERE d.started_at >= $1 AND d.started_at < $2
 			  AND ($3::text IS NULL OR c.project_key = $3)
-			  AND ($4::text IS NULL OR d.model = $4)
-			  AND ` + reviewKindSQL + `
+			  AND ` + reviewKindSQL("$4") + `
 		),
 		scoped_findings AS (
 			SELECT DISTINCT f.change_id, f.slot, f.ref, f.severity, f.status
@@ -1088,9 +926,9 @@ const reviewerScopeSQL = `
 		finding_agg AS (
 			SELECT slot,
 				COUNT(*) FILTER (WHERE COALESCE(status, '') ILIKE 'withdrawn%') AS withdrawn,
-				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND canonical_severity(severity) = 'critical') AS critical,
-				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND canonical_severity(severity) = 'important') AS important,
-				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND canonical_severity(severity) = 'minor') AS minor
+				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND severity = 'critical') AS critical,
+				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND severity = 'important') AS important,
+				COUNT(*) FILTER (WHERE COALESCE(status, '') NOT ILIKE 'withdrawn%' AND severity = 'minor') AS minor
 			FROM scoped_findings
 			GROUP BY slot
 		),
@@ -1107,9 +945,12 @@ const (
 	KindRerun   = "rerun"
 )
 
-// reviewKindSQL restricts dispatch d to the kind in $5: a reviewer-class
-// dispatch, a re-run when its role is panel-rerun and an initial review otherwise.
-const reviewKindSQL = `($5::text = '' OR (dispatch_class(d.role) = 'reviewer' AND ($5::text = 'rerun') = (d.role = 'panel-rerun')))`
+// reviewKindSQL restricts dispatch d to the kind in the placeholder arg: a
+// reviewer-class dispatch, a re-run when its role is panel-rerun and an
+// initial review otherwise.
+func reviewKindSQL(arg string) string {
+	return `(` + arg + `::text = '' OR (` + reviewerRoleSQL + ` AND (` + arg + `::text = 'rerun') = (d.role = 'panel-rerun')))`
+}
 
 // reviewerPricingSQL continues reviewerScopeSQL for Reviewers: it prices
 // each scoped row by summing stage_runs.metrics.dispatches.<agent_id>.cost_usd
@@ -1144,7 +985,7 @@ const reviewerPricingSQL = `,
 `
 
 // ReviewerProjects counts each project's reviewer dispatches within period
-// over reviewerScopeSQL's scope with no project or model filter -- bundles
+// over reviewerScopeSQL's scope with no project filter -- bundles
 // once per role, roster members only -- so a project's count equals the
 // Reviewers rows' dispatch total under it. Count descending, then key.
 func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectDispatches, error) {
@@ -1154,7 +995,7 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 		JOIN roster_slots rs ON rs.slot = sd.slot
 		GROUP BY sd.project_key
 		ORDER BY 2 DESC, 1
-	`, period.From, period.To, nil, nil, "")
+	`, period.From, period.To, nil, "")
 	if err != nil {
 		return nil, fmt.Errorf("store: reviewer projects: %w", err)
 	}
@@ -1176,8 +1017,8 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 
 // Reviewers reports one row per role -- design.md's "Stats views ›
 // reviewers" -- for every dispatch whose slot is set and whose own
-// started_at falls within period (and, when project/model is non-nil,
-// matches it). It scopes on the dispatch's start, never through
+// started_at falls within period (and, when project is non-nil,
+// belongs to it). It scopes on the dispatch's start, never through
 // stage_run_id: that column is nullable -- a begin no stage run holds
 // stays unlinked (dispatch_stage_run) -- so a join on it drops those rows.
 //
@@ -1185,7 +1026,7 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // "+"-joined (design.md's compound-slot-one-row-per-bundle); scoped_dispatches
 // unnests that column so the bundle counts once for each role it carried,
 // never once under the compound string. findings.dispatch_id (the row the
-// -dispatch-seq option resolves to, 0010_run_records.sql:85) is what
+// -dispatch-seq option resolves to, 0001_schema.sql) is what
 // scoped_findings joins on, not (change_id, slot) -- a bundle's slot column
 // never equals any one role's name, so a raw-slot join would drop every
 // bundled finding. A finding recorded with no dispatch seq (dispatch_id
@@ -1195,10 +1036,8 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // findings ever enter the query, so a slot dispatched more than once in the
 // same change cannot fan a finding out into being counted twice --
 // scoped_findings then joins findings to that same scope and DISTINCTs on
-// the finding's own identity for the same reason. Severities fold through
-// canonical_severity() (migration 0049), so every spelling a caller wrote
-// ("major", "blocking", "low", any casing) lands in one of the three counts,
-// and a finding whose status begins "withdrawn" counts under Withdrawn only.
+// the finding's own identity for the same reason. Severities are the stored
+// critical, important and minor, and a finding whose status begins "withdrawn" counts under Withdrawn only.
 // Cost and pricing are reviewerPricingSQL's. kind (KindInitial, KindRerun, or "" for both)
 // keeps the dispatches of that kind and, through the join, only their findings.
 //
@@ -1207,7 +1046,7 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // of other roles (panel-fix, runner) and one-off reviewers sometimes carry
 // an invented -slot, and without this join each surfaced as a zero-findings
 // row. Decisions of the retired shape name none.
-func (s *Store) Reviewers(ctx context.Context, period Period, project, model *string, kind string) ([]ReviewerRow, error) {
+func (s *Store) Reviewers(ctx context.Context, period Period, project *string, kind string) ([]ReviewerRow, error) {
 	rows, err := s.pool.Query(ctx, reviewerScopeSQL+reviewerPricingSQL+`
 		SELECT
 			da.slot,
@@ -1224,7 +1063,7 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project, model *st
 		JOIN roster_slots rs ON rs.slot = da.slot
 		LEFT JOIN finding_agg fa ON fa.slot = da.slot
 		ORDER BY da.slot
-	`, period.From, period.To, project, model, kind)
+	`, period.From, period.To, project, kind)
 	if err != nil {
 		return nil, fmt.Errorf("store: reviewers: %w", err)
 	}

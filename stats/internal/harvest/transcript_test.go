@@ -696,7 +696,7 @@ func TestParseDispatchEventsCarriesOpenCallsAcrossBatches(t *testing.T) {
 }
 
 // TestAgentTranscriptEndReadsTheAgentsLastWrite pins the end instant
-// flowd closes a stamped row at (api.WithAgentEnds): the latest timestamp
+// flowd closes a stamped row at (api.ServerConfig.AgentEnd): the latest timestamp
 // in <root>/<project>/<session>/subagents/agent-<id>.jsonl.
 func TestAgentTranscriptEndReadsTheAgentsLastWrite(t *testing.T) {
 	t.Parallel()

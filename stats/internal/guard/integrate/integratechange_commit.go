@@ -87,7 +87,7 @@ func icReadTrimmed(f string) string {
 
 // commitTwo is the guarded commit chain of skills/flow-contracts/core.md
 // in wt, refused (false, its verdict printed) where wt is a main checkout or
-// not on spectre/<name>: it stages everything and commits it under subj — skipped, not
+// not on flow/<name>: it stages everything and commits it under subj — skipped, not
 // failed, when nothing is staged — with `Flow-Key: flow.commit-two` and each
 // trailer (a squashed commit's `Task-Id: <n>`) in its trailer block. The
 // change directory is not in it: `<spec root>/changes/` must be gitignored (false,
@@ -98,7 +98,7 @@ func (c *ic) commitTwo(wt, subj string, trailers []string) bool {
 	if checkChangeWorktreeLocation([]string{wt, c.name}, c.env, c.stdout, c.stderr) != 0 {
 		return false
 	}
-	changes := core.SpecRootLeaf(wt, c.stderr) + "/changes/"
+	changes := ".flow/changes/"
 	// A worktree with nothing to commit and no change file tracked needs no
 	// ignore: neither commit can take the change directory.
 	dirty, okStatus := c.gitQuiet("-C", wt, "status", "--porcelain", "--untracked-files=normal")

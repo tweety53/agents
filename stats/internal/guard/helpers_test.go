@@ -52,43 +52,6 @@ func TestSHA256Hex(t *testing.T) {
 	}
 }
 
-func TestSpecRoot(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, want, stderr string
-		trees              []string
-	}{
-		{"neither tree is .flow", ".flow", "", nil},
-		{".flow only", ".flow", "", []string{".flow/changes"}},
-		{"spectre only", "spectre", "", []string{"spectre/changes"}},
-		{"openspec only", "openspec", "", []string{"openspec/changes"}},
-		{"both .flow and spectre with open change: .flow wins and reports", ".flow",
-			"spec-root: DIR carries both .flow/changes/ and spectre/changes/ — using .flow/\n",
-			[]string{".flow/changes", "spectre/changes/open-change"}},
-		{"both .flow and archived spectre: silent", ".flow", "",
-			[]string{".flow/changes", "spectre/changes/archive/old-change"}},
-		// An openspec/changes/ holding archive/ alone is frozen history.
-		{"a frozen openspec tree beside spectre/ is .flow", ".flow", "", []string{"openspec/changes/archive/old", "spectre"}},
-		{"a frozen openspec tree alone is openspec", "openspec", "", []string{"openspec/changes/archive/old"}},
-		{"an open openspec change beside spectre/ is openspec", "openspec", "", []string{"openspec/changes/open-change", "spectre"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			for _, tree := range tc.trees {
-				guardtest.Mkdir(t, dir+"/"+tree)
-			}
-			var stderr bytes.Buffer
-			if got := core.SpecRootLeaf(dir, &stderr); got != tc.want {
-				t.Errorf("specRootLeaf = %q, want %q", got, tc.want)
-			}
-			if want := strings.ReplaceAll(tc.stderr, "DIR", dir); stderr.String() != want {
-				t.Errorf("stderr = %q, want %q", stderr.String(), want)
-			}
-		})
-	}
-}
-
 // cpEnv is an Env that finds a `flow` on PATH (an empty executable: nothing
 // runs it) and answers every command through fake.
 func cpEnv(t *testing.T, bin string, fake *guardtest.FakeExec) core.Env {
@@ -117,15 +80,15 @@ func TestChangePlan(t *testing.T) {
 	env := cpEnv(t, bin, &guardtest.FakeExec{})
 
 	satellite := func(dir, ref string) {
-		guardtest.Mkdir(t, dir+"/spectre/changes/sat-change")
-		guardtest.WriteFile(t, dir+"/spectre/changes/sat-change/link.md", "## Part of\n\n`"+ref+"`\n")
+		guardtest.Mkdir(t, dir+"/.flow/changes/sat-change")
+		guardtest.WriteFile(t, dir+"/.flow/changes/sat-change/link.md", "## Part of\n\n`"+ref+"`\n")
 	}
 	plan := func(tree, id string) string {
-		d := tree + "/spectre/changes/" + id
+		d := tree + "/.flow/changes/" + id
 		guardtest.WriteFile(t, d+"/tasks.md", "# plan\n\n- [ ] 1. do a thing\n")
 		return d
 	}
-	peers := func(tree, line string) { guardtest.WriteFile(t, tree+"/spectre/peers", line+"\n") }
+	peers := func(tree, line string) { guardtest.WriteFile(t, tree+"/.flow/peers", line+"\n") }
 
 	// Case 1: a plain change.
 	plain := work + "/case1-worktree"
@@ -141,7 +104,7 @@ func TestChangePlan(t *testing.T) {
 	peer3Dir := plan(peer3, "canon-change")
 	// Case 2b: canonical worktree passed but empty — never falls back to peers.
 	sat2b, canon2b := work+"/case2b-parent/sat-tree", work+"/case2b-canonical"
-	guardtest.Mkdir(t, canon2b+"/spectre/changes")
+	guardtest.Mkdir(t, canon2b+"/.flow/changes")
 	satellite(sat2b, "peerw:canon-change")
 	peers(sat2b, "peerw ../peer-tree")
 	plan(work+"/case2b-parent/peer-tree", "canon-change")
@@ -152,16 +115,16 @@ func TestChangePlan(t *testing.T) {
 	// Case 5: a link.md with `## Parts`, no `## Part of`.
 	canon5 := work + "/case5-canonical"
 	plan(canon5, "canon-change")
-	guardtest.WriteFile(t, canon5+"/spectre/changes/canon-only-satellite-dir/link.md",
+	guardtest.WriteFile(t, canon5+"/.flow/changes/canon-only-satellite-dir/link.md",
 		"## Parts\n\n`peerz:some-part`\n\n## Merge order\n\n1. `.`\n2. `peerz`\n")
 	// Case 5b: an empty `## Part of` must not read past the next heading.
 	sat5b, peer5b := work+"/case5b-worktree", work+"/case5b-peer"
-	guardtest.WriteFile(t, sat5b+"/spectre/changes/sat-change/link.md", "## Part of\n\n## Parts\n\n`peerz:some-part`\n")
+	guardtest.WriteFile(t, sat5b+"/.flow/changes/sat-change/link.md", "## Part of\n\n## Parts\n\n`peerz:some-part`\n")
 	peers(sat5b, "peerz ../case5b-peer")
 	plan(peer5b, "some-part")
 	// Case 6a-6c: containment — change name, peer name, canonical change id.
 	bad6 := work + "/case6-worktree"
-	guardtest.Mkdir(t, bad6+"/spectre/changes")
+	guardtest.Mkdir(t, bad6+"/.flow/changes")
 	guardtest.WriteFile(t, bad6+"/secret/tasks.md", "# secret\n")
 	sat6b := work + "/case6b-worktree"
 	satellite(sat6b, "../escape:canon-change")
@@ -169,23 +132,23 @@ func TestChangePlan(t *testing.T) {
 	plan(work+"/elsewhere", "canon-change")
 	sat6c, canon6c := work+"/case6c-worktree", work+"/case6c-canonical"
 	satellite(sat6c, "peerx:../escape")
-	guardtest.WriteFile(t, canon6c+"/spectre/escape/tasks.md", "# escaped\n")
+	guardtest.WriteFile(t, canon6c+"/.flow/escape/tasks.md", "# escaped\n")
 	// Case 10-10f: the absent-local-dir branch.
 	sat10, canon10 := work+"/case10-no-dir", work+"/case10-canonical"
-	guardtest.Mkdir(t, sat10+"/spectre/changes")
+	guardtest.Mkdir(t, sat10+"/.flow/changes")
 	canon10Dir := plan(canon10, "x-repo-change")
 	sat10b := work + "/case10b-no-dir"
-	guardtest.Mkdir(t, sat10b+"/spectre/changes")
+	guardtest.Mkdir(t, sat10b+"/.flow/changes")
 	sat10c, canon10c := work+"/case10c-satellite", work+"/case10c-canonical"
 	satellite(sat10c, "peerx:canon-change")
 	plan(canon10c, "sat-change")
 	sat10d, canon10d := work+"/case10d-empty-scaffold", work+"/case10d-canonical"
-	guardtest.Mkdir(t, sat10d+"/spectre/changes/x-repo-change")
+	guardtest.Mkdir(t, sat10d+"/.flow/changes/x-repo-change")
 	canon10dDir := plan(canon10d, "x-repo-change")
 	sat10e := work + "/case10e-empty-scaffold"
-	guardtest.Mkdir(t, sat10e+"/spectre/changes/x-repo-change")
+	guardtest.Mkdir(t, sat10e+"/.flow/changes/x-repo-change")
 	sat10f, canon10f := work+"/case10f-parts-only-link", work+"/case10f-canonical"
-	guardtest.WriteFile(t, sat10f+"/spectre/changes/sat-change/link.md", "## Parts\n\n`peerq:some-part`\n")
+	guardtest.WriteFile(t, sat10f+"/.flow/changes/sat-change/link.md", "## Parts\n\n`peerq:some-part`\n")
 	plan(canon10f, "sat-change")
 	// Case 11: peers resolve beside the MAIN checkout, from a linked worktree
 	// whose parent holds no peer checkout.
@@ -269,8 +232,8 @@ func TestChangePlan(t *testing.T) {
 		{name: "case 10d: empty local change dir with a canonical worktree resolves the same-named plan", fn: "path", worktree: sat10d, change: "x-repo-change", canonical: canon10d, want: canon10dDir + "/tasks.md"},
 		{name: "case 10e: empty local change dir without a canonical worktree stays unresolvable", fn: "path", worktree: sat10e, change: "x-repo-change", rc: 1},
 		{name: "case 10f: local dir with a link.md never takes the empty-dir branch", fn: "path", worktree: sat10f, change: "sat-change", canonical: canon10f, rc: 1},
-		{name: "case 11: peer path resolves from a worktree whose parent holds no peer checkout", fn: "path", worktree: wt11, change: "sat-change", want: peer11 + "/spectre/changes/canon-change/tasks.md", env: env11},
-		{name: "case 11b: peer path still resolves from the main checkout itself", fn: "path", worktree: main11, change: "sat-change", want: peer11 + "/spectre/changes/canon-change/tasks.md", env: env11},
+		{name: "case 11: peer path resolves from a worktree whose parent holds no peer checkout", fn: "path", worktree: wt11, change: "sat-change", want: peer11 + "/.flow/changes/canon-change/tasks.md", env: env11},
+		{name: "case 11b: peer path still resolves from the main checkout itself", fn: "path", worktree: main11, change: "sat-change", want: peer11 + "/.flow/changes/canon-change/tasks.md", env: env11},
 		{name: "case 11c: unreadable git common dir falls back to worktree-relative resolution", fn: "path", worktree: sat3, change: "sat-change", want: peer3Dir + "/tasks.md"},
 		{name: "case 11d: a linked worktree of a separate-git-dir primary refuses rather than resolving the gitdir-side decoy", fn: "path", worktree: wt11d, change: "sat-change", rc: 1, env: env11d},
 		{name: "case 11d: the separate-git-dir primary itself resolves the real peer", fn: "path", worktree: sgd11, change: "sat-change", want: peer11dDir + "/tasks.md", env: env11d},
@@ -279,9 +242,9 @@ func TestChangePlan(t *testing.T) {
 		{name: "case 6a stderr: the rejected change name is explained", fn: "path", worktree: bad6, change: "../../secret", rc: 1,
 			wantErr: guardtest.Ptr("change-plan: change name '../../secret' is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
 		{name: "case 6b stderr: the rejected peer name is explained", fn: "path", worktree: sat6b, change: "sat-change", rc: 1,
-			wantErr: guardtest.Ptr("change-plan: peer name '../escape' in " + sat6b + "/spectre/changes/sat-change/link.md is not a plain peer name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
+			wantErr: guardtest.Ptr("change-plan: peer name '../escape' in " + sat6b + "/.flow/changes/sat-change/link.md is not a plain peer name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
 		{name: "case 6c stderr: the rejected canonical change id is explained", fn: "path", worktree: sat6c, change: "sat-change", canonical: canon6c, rc: 1,
-			wantErr: guardtest.Ptr("change-plan: canonical change id '../escape' in " + sat6c + "/spectre/changes/sat-change/link.md is not a plain change id — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
+			wantErr: guardtest.Ptr("change-plan: canonical change id '../escape' in " + sat6c + "/.flow/changes/sat-change/link.md is not a plain change id — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'\n")},
 	}
 
 	// The store cases: `flow state find <key>` answered from a fixture; an
@@ -298,7 +261,7 @@ func TestChangePlan(t *testing.T) {
 		return `{"projectKey":"` + project + `","name":"x","worktrees":{"` + tree + `":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}`
 	}
 	case11s, canon11s := work+"/case11s-no-dir", work+"/case11s-canonical"
-	guardtest.Mkdir(t, case11s+"/spectre/changes")
+	guardtest.Mkdir(t, case11s+"/.flow/changes")
 	canon11sDir := plan(canon11s, "x-repo-plan")
 	env11s, fake11s := store("x-repo-plan", `{"source":"store","complete":true,"records":[{"projectKey":"proj-a","name":"x-repo-plan","worktrees":{"`+case11s+`":null,"`+canon11s+`":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`)
 	case12, canon12 := work+"/case12-satellite", work+"/case12-canonical"
@@ -306,22 +269,22 @@ func TestChangePlan(t *testing.T) {
 	canon12Dir := plan(canon12, "canon-plan")
 	env12, fake12 := store("canon-plan", `{"records":[`+record("proj-a", canon12)+`]}`)
 	case13, tree13a, tree13b := work+"/case13-no-dir", work+"/case13-tree-a", work+"/case13-tree-b"
-	guardtest.Mkdir(t, case13+"/spectre/changes")
+	guardtest.Mkdir(t, case13+"/.flow/changes")
 	plan(tree13a, "ambig-plan")
 	plan(tree13b, "ambig-plan")
 	env13, _ := store("ambig-plan", `{"records":[`+record("proj-a", tree13a)+","+record("proj-b", tree13b)+`]}`)
 	case14, canon14, peer14 := work+"/case14-satellite", work+"/case14-canonical-empty", work+"/case14-peer"
 	satellite(case14, "skippeer:canon-change")
 	peers(case14, "skippeer ../case14-peer")
-	guardtest.Mkdir(t, canon14+"/spectre/changes")
+	guardtest.Mkdir(t, canon14+"/.flow/changes")
 	plan(peer14, "canon-change")
 	env14, fake14 := store("canon-change", `{"records":[`+record("proj-a", peer14)+`]}`)
 	case14b, canon14b := work+"/case14b-no-dir", work+"/case14b-canonical-empty"
-	guardtest.Mkdir(t, case14b+"/spectre/changes")
-	guardtest.Mkdir(t, canon14b+"/spectre/changes")
+	guardtest.Mkdir(t, case14b+"/.flow/changes")
+	guardtest.Mkdir(t, canon14b+"/.flow/changes")
 	env14b, fake14b := store("x-repo-change", `{"records":[`+record("proj-a", work+"/case14b-elsewhere")+`]}`)
 	case15 := work + "/case15-no-dir"
-	guardtest.Mkdir(t, case15+"/spectre/changes")
+	guardtest.Mkdir(t, case15+"/.flow/changes")
 	env15, _ := store("lonely-plan", "")
 	// Case 16: only an archived copy of the change, no live directory -- it
 	// does not resolve: integrate drops a change's directory, and no reader
@@ -344,8 +307,8 @@ func TestChangePlan(t *testing.T) {
 		row{name: "store-resolves-absent-dir: the record's worktrees map resolves the plan's directory", fn: "dir", worktree: case11s, change: "x-repo-plan", want: canon11sDir, env: env11s},
 		row{name: "store-resolves-satellite-without-peers: the record under the link's canonical id resolves", fn: "path", worktree: case12, change: "sat-change", want: canon12Dir + "/tasks.md", env: env12},
 		row{name: "store-ambiguity-refuses: two resolving projects refuse with the ambiguity code 3", fn: "dir", worktree: case13, change: "ambig-plan", rc: 3, env: env13,
-			wantErr: guardtest.Ptr("change-plan: ambiguous state-record resolution for 'ambig-plan': project proj-a resolves to " + tree13a + "/spectre/changes/ambig-plan\n" +
-				"change-plan: ambiguous state-record resolution for 'ambig-plan': project proj-b resolves to " + tree13b + "/spectre/changes/ambig-plan\n")},
+			wantErr: guardtest.Ptr("change-plan: ambiguous state-record resolution for 'ambig-plan': project proj-a resolves to " + tree13a + "/.flow/changes/ambig-plan\n" +
+				"change-plan: ambiguous state-record resolution for 'ambig-plan': project proj-b resolves to " + tree13b + "/.flow/changes/ambig-plan\n")},
 		row{name: "store-skipped-when-canonical-arg: a supplied canonical worktree never falls back to the store", fn: "path", worktree: case14, change: "sat-change", canonical: canon14, rc: 1, env: env14},
 		row{name: "store-skipped-when-canonical-arg: the absent-dir site never falls back to the store behind a supplied canonical worktree", fn: "path", worktree: case14b, change: "x-repo-change", canonical: canon14b, rc: 1, env: env14b},
 		row{name: "store-unavailable-stays-unresolvable: an unreachable store cannot resolve", fn: "path", worktree: case15, change: "lonely-plan", rc: 1, env: env15, wantErr: &none},
@@ -466,7 +429,6 @@ func TestVisualSection(t *testing.T) {
 		{"no space after ## is not a heading match", "##visual verification\nx\n", 0, nil},
 		{"#-line without a space is a section line", "## visual verification\n#tag\n", 1,
 			[]core.Line{{No: 2, Text: "#tag"}}},
-		{"non-ASCII fold is not ASCII", "## vİsual verification\nx\n", 0, nil},
 		{"NUL ends the heading line", "## visual verification\x00x\n| a | b |\n", 1,
 			[]core.Line{{No: 2, Text: "| a | b |"}}},
 		{"NUL ends a section line", "## visual verification\n| ui paths | `a/**`\x00 |\n", 1,

@@ -1,6 +1,6 @@
 package store
 
-// older.go — the older_issues table (0143_older_issues.sql): a late
+// older.go — the older_issues table (0001_schema.sql): a late
 // review's older defects, recorded per change and filed into Jira at
 // landing.
 

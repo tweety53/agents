@@ -24,17 +24,13 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
-// changeBranchPrefix names a /flow change's branch, spectre/<name>: its
+// changeBranchPrefix names a /flow change's branch, flow/<name>: its
 // recorded base (branch.<branch>.flowBase) bounds the finish range, and a
 // peer's branch of that name carries its share of a cross-repo change.
 const changeBranchPrefix = "flow/"
 
-// liveDir is the change directories' parent under the repository's spectre
-// tree — the label root of every file the bundle serves from the change. The Bash gather
-// resolved the spec root leaf per repository (the since-retired
-// scripts/lib/spec-root.sh, twinned in stats/internal/guard/core/specroot.go);
-// the app pins `spectre`, this repository's leaf — a second spec root would
-// be a store schema question first, not a string to probe for.
+// liveDir is the change directories' parent in the repository — the label
+// root of every file the bundle serves from the change.
 const liveDir = ".flow/changes"
 
 // Runner is the git access the assembler needs. Every call is
@@ -219,7 +215,7 @@ func requestsLog(g Runner, repo string, requests []records.Request, dispatches [
 }
 
 // finishLog renders the change's finish-run commits in repo, the worktree on
-// spectre/<name>: the first-parent `git log --stat` of merge-base..HEAD
+// flow/<name>: the first-parent `git log --stat` of merge-base..HEAD
 // against the branch's base (baseRef). After a land HEAD equals the base, so
 // the branch's recorded flowLandBase, when set, is the lower bound instead.
 // No base, or nothing above it, is "".
@@ -227,16 +223,9 @@ func finishLog(g Runner, repo, name string) string {
 	branch := changeBranchPrefix + name
 	base := baseRef(g, repo, branch)
 	if base == "" {
-		branch = "spectre/" + name
-		base = baseRef(g, repo, branch)
-	}
-	if base == "" {
 		return ""
 	}
 	mb := trimmedOutput(g.Output(repo, "config", "--get", "branch."+branch+".flowLandBase"))
-	if mb == "" && branch == changeBranchPrefix+name {
-		mb = trimmedOutput(g.Output(repo, "config", "--get", "branch.spectre/"+name+".flowLandBase"))
-	}
 	if mb == "" {
 		mb = trimmedOutput(g.Output(repo, "merge-base", "HEAD", base))
 	}
@@ -247,25 +236,19 @@ func finishLog(g Runner, repo, name string) string {
 }
 
 // changeFile reads file of change name from repo's working tree on disk —
-// .flow/changes/<name>/<file> (falling back to legacy spectre/changes/<name>/<file>).
+// .flow/changes/<name>/<file>.
 // ok false when absent.
 func changeFile(repo, name, file string) ([]byte, bool) {
-	for _, dir := range []string{liveDir, "spectre/changes"} {
-		if b, err := os.ReadFile(filepath.Join(repo, dir, name, file)); err == nil {
-			return b, true
-		}
-	}
-	return nil, false
+	b, err := os.ReadFile(filepath.Join(repo, liveDir, name, file))
+	return b, err == nil
 }
 
 // changeRepo returns the first supplied repository whose working tree holds
 // change name's directory, "" when none does.
 func changeRepo(repos []string, name string) string {
 	for _, repo := range repos {
-		for _, dir := range []string{liveDir, "spectre/changes"} {
-			if fi, err := os.Stat(filepath.Join(repo, dir, name)); err == nil && fi.IsDir() {
-				return repo
-			}
+		if fi, err := os.Stat(filepath.Join(repo, liveDir, name)); err == nil && fi.IsDir() {
+			return repo
 		}
 	}
 	return ""
@@ -383,13 +366,7 @@ var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md",
 // Bundle assembles the whole self-review context bundle for change as one
 // Markdown document: the header, the found/skipped summary line, one
 // `skipped: <label> (absent)` line per absent source, and one `## <label>`
-// section per found source. summary and summaryFound carry the change's
-// recorded summary — the run's own handoff report, stored verbatim in the
-// store — which is the bundle's FIRST source when found: the change's own
-// statement of what it did and why is the central content a deferred
-// reasoning pass reads, and it must not sit behind the row renders it
-// explains. Absent, it reports skipped like any other missing source.
-// run renders the ledger and panel sources —
+// section per found source. run renders the ledger and panel sources —
 // each present only when the run holds rows of its kind, so a change the
 // store has never heard of reports both skipped rather than rendering
 // empty records nobody wrote; repos are the candidate worktree roots the
@@ -420,7 +397,7 @@ var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md",
 // (KAN-771). transcripts is the Claude Code transcripts root the
 // "dispatch transcripts to open" source resolves each listed dispatch's
 // transcript under (renderTranscriptsToOpen); "" leaves every path unknown.
-func Bundle(change string, run records.Run, summary string, summaryFound bool, panelRan bool, build, transcripts string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
+func Bundle(change string, run records.Run, panelRan bool, build, transcripts string, repos []string, requests []records.Request, g Runner, siblings ...string) (string, error) {
 	if !records.ValidChangeName(change) {
 		return "", fmt.Errorf("change name %q is not a plain change name — it must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
 	}
@@ -435,14 +412,6 @@ func Bundle(change string, run records.Run, summary string, summaryFound bool, p
 	add := func(label, content string, found bool) {
 		sources = append(sources, source{label: label, content: content, found: found})
 	}
-
-	// The recorded summary comes first, ahead of every row render and
-	// history probe: it is the change's own statement of what it did and
-	// why, and the source a deferred reasoning pass reads before any of
-	// the evidence below it. The content is served verbatim -- the run
-	// wrote Markdown and the store keeps it byte for byte -- never
-	// reflowed or re-derived from rows.
-	add("change summary", summary, summaryFound)
 
 	// The change-directory sources all come from one worktree: the first
 	// supplied one holding the directory on disk. None skips all of them

@@ -13,28 +13,6 @@ import (
 	"time"
 )
 
-// flow-guard stop-worktree-processes <worktree>... — stop every process whose working directory
-// lies inside one of the worktrees, before the worktree is removed (KAN-1156: a finished change's
-// backend jars and Gradle daemons kept ~6 GB resident for a day and a half). A dev stack, a Gradle
-// daemon, a dev server, a test worker started from a change's worktree has that worktree as its
-// cwd; nothing else names it as theirs.
-//
-// Each is sent SIGTERM; one still alive after swpGrace is sent SIGKILL. This guard's own process,
-// every ancestor of it (the shell running the cleanup) and every member of its process group (a
-// sibling of its pipeline, `| tail -1`) are never touched.
-//
-// ponytail: a process the invoking shell itself backgrounded shares that group too and is spared;
-// a caller stopping its own background job kills it by pid.
-//
-// Prints one line per process, `STOPPED: <pid> <worktree> — <command>`, then
-// `STOP-WORKTREE-PROCESSES-OK: <n> stopped`. Exit 0 always for a stoppable or absent process,
-// including `lsof` missing (`STOP-WORKTREE-PROCESSES-NA: lsof is not on PATH`: nothing can be
-// found, and a cleanup is never blocked by this); 2 a usage error.
-//
-// ponytail: a Gradle daemon is reused across projects, so one started from a finished worktree
-// and now serving another build dies under it; the client of that build starts a new daemon.
-func init() { core.Registry["stop-worktree-processes"] = stopWorktreeProcesses }
-
 // swpGrace is how long a SIGTERMed process has to exit before SIGKILL.
 const swpGrace = 5 * time.Second
 
@@ -45,22 +23,23 @@ var (
 	swpGetpgid = syscall.Getpgid
 )
 
-func stopWorktreeProcesses(args []string, env core.Env, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		core.Reason(env, "usage")
-		fmt.Fprintln(stderr, "usage: flow-guard stop-worktree-processes <worktree>...")
-		return 2
-	}
-	n, na := StopProcesses(env, args, stdout)
-	if na != "" {
-		fmt.Fprintln(stdout, "STOP-WORKTREE-PROCESSES-NA: "+na)
-		return 0
-	}
-	fmt.Fprintf(stdout, "STOP-WORKTREE-PROCESSES-OK: %d stopped\n", n)
-	return 0
-}
-
-// StopProcesses stops the processes inside the worktrees and returns how many it stopped, or why it could not look.
+// StopProcesses stops every process whose working directory lies inside one of the worktrees,
+// before the worktree is removed: a dev stack, a Gradle daemon, a dev server or a test worker
+// started from a change's worktree has that worktree as its cwd; nothing else names it as theirs.
+//
+// Each is sent SIGTERM; one still alive after swpGrace is sent SIGKILL. The caller's own process,
+// every ancestor of it (the shell running the cleanup) and every member of its process group (a
+// sibling of its pipeline, `| tail -1`) are never touched.
+//
+// ponytail: a process the invoking shell itself backgrounded shares that group too and is spared;
+// a caller stopping its own background job kills it by pid.
+//
+// Prints one line per process, `STOPPED: <pid> <worktree> — <command>`. It returns how many it
+// stopped, or why it could not look (`lsof` missing: nothing can be found, and a cleanup is never
+// blocked by this).
+//
+// ponytail: a Gradle daemon is reused across projects, so one started from a finished worktree
+// and now serving another build dies under it; the client of that build starts a new daemon.
 func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, string) {
 	lsof, ok := core.LookPath(env, "lsof")
 	if !ok {
@@ -475,7 +454,7 @@ func WorkspaceAbs(env core.Env, p string) string {
 }
 
 // changeWorktrees reads `git worktree list --porcelain` output: the
-// worktrees checked out on refs/heads/spectre/<name>, and the detached or
+// worktrees checked out on refs/heads/<name>, and the detached or
 // flow-copy/-branched mutation copies of that change's apply worktree (ccMutationCopy) and its
 // task worktrees on `<name>-t<id>` (TaskBranches), each
 // in git's listed order. remove-change-worktrees removes them.
@@ -486,7 +465,7 @@ func WorkspaceAbs(env core.Env, p string) string {
 // truncated at the first one by a field reference, and the operator is then
 // sent to a path that does not exist. The branch is a ref name and cannot
 // contain a space, so its first field is right for it — and the comparison
-// is for EQUALITY, so a neighbouring change's spectre/<name>-something is
+// is for EQUALITY, so a neighbouring change's <name>-something is
 // not taken for this change's worktree.
 func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 	wt := ""
@@ -494,7 +473,7 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 		if p, ok := strings.CutPrefix(l, "worktree "); ok {
 			wt = p
 		} else if b, ok := strings.CutPrefix(l, "branch "); ok {
-			if f := strings.Fields(b); len(f) > 0 && (f[0] == "refs/heads/"+core.ChangeBranch(name) || f[0] == "refs/heads/"+core.LegacyChangeBranchPrefix+name) {
+			if f := strings.Fields(b); len(f) > 0 && f[0] == "refs/heads/"+core.ChangeBranch(name) {
 				wts = append(wts, wt)
 			} else if len(f) > 0 && len(TaskBranches(strings.TrimPrefix(f[0], "refs/heads/"), name)) == 1 {
 				copies = append(copies, wt)
@@ -516,7 +495,7 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 // asks for an entry that is DETACHED or on `refs/heads/flow-copy/<its path's
 // last element>` -- a copy is created on that branch (kan-1090 self-review,
 // F14), one made before that detached -- so a change actually named
-// `<name>-mutation-3`, whose apply worktree carries a spectre/ branch, is
+// `<name>-mutation-3`, whose apply worktree carries that branch, is
 // never read as this change's copy. The path is read from git's
 // own worktree list, never guessed from a layout.
 func ccMutationCopy(path, name string) bool {

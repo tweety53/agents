@@ -105,87 +105,6 @@ th button {
   margin-bottom: 1rem;
 }
 
-.trend-bar {
-  fill: var(--series-1);
-}
-
-.trend-bar-unavailable {
-  fill: none;
-  stroke: var(--text-muted);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-}
-
-/* Run detail dashboard (task 18) -- the "still running" open-run marker
-   and the timeline itself. The summary strip above them was a definition
-   list here (.run-detail-summary) before task 20 recomposed it onto stat
-   panels (RunPanel, in RunDetail.tsx), which is why that selector -- and
-   the div/dt/dd rules that styled it -- is gone: an unused rule left
-   behind by a recomposition is a stale second description of a fact
-   (Single Source of Truth, the principles lens, skills/flow/reviewers.md) with nothing left
-   rendering to match it. Follows the same muted/italic treatment as
-   .metric-unavailable so an open run reads distinctly from a measured
-   duration, never as a zero. */
-.stage-run-open {
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-.stage-timeline {
-  display: block;
-  margin-bottom: 1.25rem;
-}
-
-.stage-timeline-label {
-  fill: var(--text-secondary);
-  font-size: 10px;
-}
-
-.stage-timeline-bar {
-  fill: var(--series-1);
-}
-
-.stage-timeline-bar-open {
-  fill: var(--series-1);
-  fill-opacity: 0.4;
-  stroke: var(--series-1);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-}
-
-.stage-run-detail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem 1.5rem;
-  margin: 0;
-}
-
-.stage-run-detail div {
-  margin: 0;
-}
-
-.stage-run-detail dt {
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-}
-
-.stage-run-detail dd {
-  margin: 0;
-}
-
-.stage-run-detail-raw {
-  flex-basis: 100%;
-}
-
-.stage-run-detail-raw pre {
-  margin: 0.25rem 0 0;
-  padding: 0.5rem;
-  background: var(--surface-2);
-  border-radius: 4px;
-  overflow-x: auto;
-  font-size: 0.8rem;
-}
-
 /* Dashboard chrome (task 19) -- the panel primitives every dashboard
    (task 20) composes. Structure and feel follow Grafana's dark
    dashboard UI: a dark ground with slightly-lighter bordered panels,
@@ -227,70 +146,6 @@ th button {
   color: var(--status-critical);
 }
 
-/* Stat panel -- one large number with a label (task 19, step 3). */
-.stat-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.stat-panel-value {
-  font-size: var(--stat-value-size);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
-
-.stat-panel-value .metric-unavailable {
-  font-size: 1.1rem;
-  font-weight: 400;
-}
-
-.stat-panel-sparkline {
-  display: block;
-  margin-top: var(--space-1);
-}
-
-/* Time-series panel -- an inline SVG line chart, no charting dependency
-   (task 19, step 3). Muted axis and grid lines, per Grafana's own
-   reference. */
-.time-series-panel {
-  display: block;
-}
-
-.time-series-axis {
-  stroke: var(--border);
-  stroke-width: 1;
-}
-
-.time-series-line {
-  stroke: var(--series-1);
-  stroke-width: 2;
-}
-
-.time-series-point {
-  fill: var(--series-1);
-}
-
-/* Dashboard recomposition (task 20) -- every one of the nine dashboards
-   is now ViewFrame's page chrome (title, description) wrapping a row of
-   stat panels above a table or chart panel, following the layout
-   TimeSeriesPanel and StatPanel were already built for (task 19). */
-.dashboard-stat-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-.dashboard-stat-row .panel {
-  flex: 1 1 200px;
-}
-
-.dispatch-mismatch {
-  color: var(--status-critical);
-  font-weight: 600;
-}
-
 /* Review dynamics (KAN-1046): the approved prototype's bar, tiles, trend
    panels, tooltip and heatmap, on the theme's tokens. */
 .dynamics-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 16px; }
@@ -303,27 +158,12 @@ th button {
 .dynamics-lbl { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-left: 8px; }
 .dynamics-sub { color: var(--text-secondary); font-size: 12px; margin: 0 0 8px; }
 .dynamics-inline { margin: 0; }
-.dynamics-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.dynamics-tile, .dynamics-panel { background: var(--surface-panel); border: 1px solid var(--border); border-radius: 4px; padding: 12px; min-width: 0; position: relative; }
+
+.dynamics-panel { background: var(--surface-panel); border: 1px solid var(--border); border-radius: 4px; padding: 12px; min-width: 0; position: relative; }
 .dynamics-panel h2 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
-.dynamics-tile-k { color: var(--text-secondary); font-size: 12px; }
-.dynamics-tile-v { font-size: 26px; font-variant-numeric: tabular-nums; font-weight: 600; }
-.dynamics-tile-d { font-size: 12px; font-variant-numeric: tabular-nums; }
-.dynamics-good { color: var(--delta-down); }
-.dynamics-bad { color: var(--delta-up); }
-.dynamics-flat { color: var(--text-muted); }
-.dynamics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.dynamics-section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); margin: 18px 0 8px; }
+
 .dynamics-panel svg { width: 100%; height: auto; display: block; }
-.dynamics-axis { stroke: var(--border); }
-.dynamics-tick { fill: var(--text-muted); font-size: 10px; font-family: var(--font-mono); }
-.dynamics-cross { stroke: var(--text-muted); stroke-width: 1; }
-.dynamics-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
-.dynamics-legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
-.dynamics-tip { position: absolute; top: 40px; pointer-events: none; background: var(--surface-tip); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-size: 11px; line-height: 1.5; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); z-index: 5; white-space: nowrap; font-variant-numeric: tabular-nums; transform: translateX(12px); }
-.dynamics-tip b { display: block; margin-bottom: 2px; }
-.dynamics-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
-.dynamics-tip-basis { color: var(--text-muted); }
+
 .dynamics-heat { width: auto; border-collapse: separate; border-spacing: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .dynamics-heat th { color: var(--text-secondary); font-weight: 500; padding: 2px 6px; text-align: center; }
 .dynamics-heat th.dynamics-heat-row { text-align: left; }
@@ -333,7 +173,6 @@ th button {
 .dynamics-heat-c { font-size: 10px; }
 .dynamics-heat-empty { color: var(--text-muted); }
 .dynamics-scroll { overflow-x: auto; }
-.dynamics-note { color: var(--text-muted); font-size: 11px; margin-top: 10px; }
 
 /* Live state board and opened run (kan-1048), laid out as the approved
    prototype; every class is lb-prefixed so the shared .panel and table
@@ -395,14 +234,6 @@ th button {
 .lb-prog { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
 .lb-prog > span { display: block; height: 100%; background: var(--st-progress); }
 .lb-meta { display: flex; justify-content: space-between; color: var(--text-muted); font-size: 11.5px; }
-.lb-act { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
-.lb-act.inline { display: inline-flex; }
-.lb-actb { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: var(--panel-radius); }
-.lb-act.working .lb-actb { color: var(--status-ok); background: color-mix(in srgb, var(--status-ok) 14%, transparent); }
-.lb-act.question .lb-actb, .lb-act.permission .lb-actb { color: var(--series-3); background: color-mix(in srgb, var(--series-3) 16%, transparent); }
-.lb-act.idle .lb-actb { color: var(--text-secondary); background: var(--surface-tip); }
-.lb-act > .lb-muted { flex: none; white-space: nowrap; }
-.lb-actd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); min-width: 0; }
 
 .lb-table { width: 100%; border-collapse: collapse; font-size: inherit; }
 .lb-table th { text-align: left; font-size: 11px; font-weight: 600; color: var(--text-secondary); padding: 6px 10px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
@@ -418,7 +249,6 @@ th button {
 .lb-costbar { width: 60px; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .lb-costbar > span { display: block; height: 100%; background: var(--series-1); }
 .lb-err { color: var(--status-critical); font-weight: 600; }
-.lb-growth { color: var(--series-3); font-size: 11.5px; margin-left: 4px; }
 .lb-proj { color: var(--text-secondary); font-size: 12px; }
 
 .lb-fbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 8px 12px; background: var(--surface-panel); border: 1px solid var(--border); border-radius: var(--panel-radius); }
@@ -469,10 +299,7 @@ th button {
 .counts > div { padding: 8px 12px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); display: grid; gap: 2px; }
 .defs dt { font-weight: 600; margin-top: 8px; }
 .defs dd { margin: 2px 0 0; color: var(--text-secondary); }
-.delta-up { color: var(--delta-up); }
-.delta-down { color: var(--delta-down); }
-.cmp-pick { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.cmp-pick select { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--panel-radius); padding: 0.3rem 0.5rem; font: inherit; }
+
 .lb-timeline { min-width: 640px; display: block; }
 .lb-timeline text { fill: var(--text-secondary); font-size: 11px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .lb-timeline .lb-grid { stroke: var(--border); }
@@ -483,8 +310,7 @@ th button {
 .lb-timeline .lb-now-label { fill: var(--status-ok); }
 .lb-tip { position: fixed; pointer-events: none; background: var(--surface-tip); border: 1px solid var(--border-strong); border-radius: var(--panel-radius);
   padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); z-index: 20; max-width: 280px; }
-.lb-split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
-@media (max-width: 900px) { .lb-split { grid-template-columns: 1fr; } }
+
 .lb-out { display: inline-flex; align-items: center; gap: 6px; }
 .lb-out::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .lb-out.completed { color: var(--status-ok); }
@@ -1094,12 +920,6 @@ td.lb-clip { max-width: 0; width: 100%; }
 .lb-table tfoot td { font-weight: 600; border-top: 1px solid var(--border-strong); border-bottom: none; }
 
 /* Decisions (KAN-1055): the prototype's dc-* rules. */
-.dc-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.dc-choice { font-weight: 600; }
-.dc-grp { color: var(--text-secondary); }
-.dc-few { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
-.dc-run td { font-size: 12px; color: var(--text-secondary); background: var(--surface-1); }
-.dc-run td:first-child { padding-left: 28px; }
 
 /* One fixed column grid for every guard group table; Guard takes the rest. */
 .fh-table { table-layout: fixed; min-width: 1210px; }
@@ -1157,9 +977,7 @@ td.lb-clip { max-width: 0; width: 100%; }
 }
 
 /* Self-review: the Fixed / To review tabs and the suggestion cards. */
-.sr-table td { vertical-align: top; }
-.sr-table td.sr-wrap { white-space: normal; min-width: 30ch; }
-.sr-table td.sr-narrow { min-width: 24ch; max-width: 32ch; }
+
 .sr-split { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
 .sr-listcol { display: flex; flex-direction: column; gap: 8px; }
 .sr-item { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-panel); color: var(--text-primary); font: inherit; cursor: pointer; }
@@ -1192,7 +1010,6 @@ td.lb-clip { max-width: 0; width: 100%; }
 .sr-decline { background: transparent; border: 1px solid color-mix(in srgb, var(--delta-up) 45%, transparent); color: var(--delta-up); }
 .sr-actions input { flex: 1; font: inherit; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-1); color: var(--text-primary); }
 .sr-err { color: var(--danger, #c0392b); }
-
 
 /* Run detail: one dense strip of inline label/value pairs; hints ride the cell's title tooltip. */
 .lb-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; padding: 6px 14px; }

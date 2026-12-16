@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
+import { RangeStepper } from "../components/RangeStepper";
 import { StackedBars, type Series } from "../components/StackedBars";
 import { useStatsView } from "../hooks/useStatsView";
 
@@ -135,29 +136,14 @@ export function DailyCosts() {
         <h2>Daily costs</h2>
         <p className="lb-sub">Which day cost how much?</p>
       </div>
-      <div className="dynamics-bar" role="group" aria-label="Range">
-        <span className="dynamics-lbl">Range</span>
-        {RANGES.map((d) => (
-          <button
-            key={d}
-            type="button"
-            aria-pressed={range === d}
-            onClick={() => {
-              setRange(d);
-              setBack(0);
-            }}
-          >
-            {d} days
-          </button>
-        ))}
-        <button type="button" aria-label="Earlier" onClick={() => setBack((b) => b + 1)}>
-          ‹
-        </button>
-        <span className="dynamics-sub dynamics-inline">{`${label(from.toISOString())} – ${label(to.toISOString())}`}</span>
-        <button type="button" aria-label="Later" disabled={back === 0} onClick={() => setBack((b) => b - 1)}>
-          ›
-        </button>
-      </div>
+      <RangeStepper
+        ranges={RANGES}
+        days={range}
+        back={back}
+        label={`${label(from.toISOString())} – ${label(to.toISOString())}`}
+        onDays={setRange}
+        onBack={setBack}
+      />
       {quotaError && <p role="alert">Quota: {quotaError}</p>}
       {state.status === "loading" && <p role="status">Loading…</p>}
       {state.status === "error" && <p role="alert">Failed to load: {state.message}</p>}

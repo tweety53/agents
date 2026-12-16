@@ -1,6 +1,6 @@
 # Visual verification
 
-Runs once pre-panel on the canonical worktree (`skills/flow/implement.md` §4, within `flow.implement`) and again post-panel, scoped, during `flow.verify` (`skills/flow/verify.md`), when `flow-guard visual-verdict -change <name> <worktree> check` exits 1 (a change worktree's UI diff has no PASS at its HEAD) and `decision.json` does not set `visual.verify: skipped`.
+Runs pre-panel on the canonical worktree (`implement.md` §4) and post-panel, scoped (`verify.md`), when `flow-guard visual-verdict -change <name> <worktree> check` exits 1 (a change worktree's UI diff has no PASS at its HEAD) and `decision.json` does not set `visual.verify: skipped`.
 
 ## Loop
 
@@ -31,6 +31,6 @@ Runs once pre-panel on the canonical worktree (`skills/flow/implement.md` §4, w
 
 ## Pre-panel run & `/flow-interactive`
 
-- In `flow.implement`: implementers neither start the stack nor capture; the first full verification (departure sign-off included) runs once after all tasks and `lint,test` are green, before the panel. Specs interact first, assert state, pointer off hover targets. `run-verify-list` appends `verify` to `test` when `ui paths` changed and visual verify isn't skipped.
+- In `flow.implement`: the first full verification (departure sign-off included) runs once after all tasks and `lint,test` are green. Specs interact first, assert state, pointer off hover targets. `run-verify-list` appends `verify` to `test` when `ui paths` changed and visual verify isn't skipped.
 - In `/flow-interactive`: executor runs `flow-guard run-verify-list <wt> visual <change>` and inspects frames itself under step 4's checklist and returns the same item lines with its `ready:`; with an item still unanswered it ends `flow.verify` with `-outcome stopped` and stops with `## Question` naming the blocker instead, never recording `visual-verdict pass`. Commit intended look changes before landing.
 - **Departure sign-off:** with `design repo`, dispatch `designer` (`skills/flow/designer-brief.md`) to rule `accept`, `defect`, or `stale` (redrawing stale frames at a new tag). Accepted departures stand and appear in handoff.

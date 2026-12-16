@@ -1,7 +1,7 @@
 package store
 
-// requests.go — the requests table (0056_requests.sql): one row per request
-// a /flow-interactive session works (KAN-1061). A begin is an upsert by
+// requests.go — the requests table (0001_schema.sql): one row per request
+// a /flow-interactive session works. A begin is an upsert by
 // (change, n) and an end updates the begun row, so a re-run lands on the row
 // the first attempt wrote; neither changes a row already ended
 // (ErrRequestEnded), save a begin filling an ended row's empty title; a
@@ -44,7 +44,7 @@ const requestColumns = `
 	COALESCE(requests.outcome, ''), COALESCE(requests.commit_sha, ''), COALESCE(requests.base_sha, ''),
 	requests.reason, ` + requestStarted
 
-func scanRequest(row rowScanner) (records.Request, error) {
+func scanRequest(row pgx.Row) (records.Request, error) {
 	var (
 		r       records.Request
 		started bool
@@ -245,54 +245,6 @@ func validateRequestEnd(n int, outcome, commit, base string) error {
 		}
 	default:
 		return fmt.Errorf("%w: outcome %q is not landed, answered or dropped", ErrInvalidRequest, outcome)
-	}
-	return nil
-}
-
-// PutRequest inserts or overwrites request r.N of the change whole -- title,
-// brainstorm reason, receipt, end, outcome, commit and base -- bypassing
-// ErrRequestEnded. It is `flowd put-request`'s repair write (kan-1070
-// self-review, F2), never a pipeline path. The shape is validated as
-// EndRequest validates it; an unknown change is ErrChangeNotFound.
-func (s *Store) PutRequest(ctx context.Context, projectKey, change string, r records.Request) error {
-	if err := validateRequestEnd(r.N, r.Outcome, r.CommitSHA, r.BaseSHA); err != nil {
-		return err
-	}
-	var n int
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO requests (change_id, n, title, brainstorm_reason, received_at, ended_at, outcome, commit_sha, base_sha)
-		SELECT c.id, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, '')
-		FROM changes c
-		WHERE c.project_key = $1 AND c.name = $2
-		ON CONFLICT (change_id, n) DO UPDATE SET
-			title = EXCLUDED.title,
-			brainstorm_reason = EXCLUDED.brainstorm_reason,
-			received_at = EXCLUDED.received_at,
-			ended_at = EXCLUDED.ended_at,
-			outcome = EXCLUDED.outcome,
-			commit_sha = EXCLUDED.commit_sha,
-			base_sha = EXCLUDED.base_sha
-		RETURNING n
-	`, projectKey, change, r.N, r.Title, r.BrainstormReason, r.ReceivedAt, r.EndedAt, r.Outcome, r.CommitSHA, r.BaseSHA).Scan(&n)
-	if err != nil {
-		return requestWriteErr("put", projectKey, change, err)
-	}
-	return nil
-}
-
-// SetStageRunRequest sets stage run id's request to n -- `flowd
-// set-stage-request`'s repair write. A non-positive n is ErrInvalidRequest;
-// an id matching no stage run is an error naming it.
-func (s *Store) SetStageRunRequest(ctx context.Context, id int64, n int) error {
-	if n <= 0 {
-		return fmt.Errorf("%w: n must be positive, got %d", ErrInvalidRequest, n)
-	}
-	tag, err := s.pool.Exec(ctx, `UPDATE stage_runs SET request_n = $2 WHERE id = $1`, id, n)
-	if err != nil {
-		return fmt.Errorf("store: set stage run %d request: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("store: set stage run %d request: no such stage run", id)
 	}
 	return nil
 }

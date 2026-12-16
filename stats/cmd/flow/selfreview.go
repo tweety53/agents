@@ -31,7 +31,7 @@ constructs none of it, the record-render rule: the bundle's shape is decided
 where it is produced.
 
 Run inside the change's worktree (-C, default cwd), it also writes the
-bundle to <worktree>/.superpowers/sdd/<change>/self-review-context.md,
+bundle to <worktree>/.flow/sdd/<change>/self-review-context.md,
 the file run 2's flow change save keeps. Run anywhere else -- a
 deferred run once cleanup removed the worktree -- it prints the bundle saved
 in flowd (flow change file <change> self-review-context.md)
@@ -144,14 +144,14 @@ func runSelfReviewBundle(ctx context.Context, deps cmdDeps, args []string, geten
 		return code
 	}
 
-	// Inside the change's own linked worktree -- on spectre/<change>, or
+	// Inside the change's own linked worktree -- on flow/<change>, or
 	// <change> for /flow-fast and /flow-interactive -- the
 	// daemon assembles the bundle from that worktree and the bundle is kept
 	// beside it for `flow change save`; anywhere else (a deferred run after
 	// cleanup, or another change's worktree) the saved bundle is the input.
 	wt := worktreeRoot(deps, f.dir)
 	branch, _ := deps.git(f.dir, "rev-parse", "--abbrev-ref", "HEAD")
-	if b := strings.TrimSpace(branch); wt == "" || wt == realPath(mainCheckout) || (b != "flow/"+f.change && b != "spectre/"+f.change && b != f.change) {
+	if b := strings.TrimSpace(branch); wt == "" || wt == realPath(mainCheckout) || (b != "flow/"+f.change && b != f.change) {
 		saved, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (string, error) {
 			return cl.GetChangeFile(ctx, projectKey, f.change, "self-review-context.md")
 		})

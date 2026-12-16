@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	_ "github.com/tweety53/agents/stats/internal/guard/hook" // registers the "hook" helper checked below
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -20,20 +21,6 @@ func TestGuardHelpersAreRegistryKeys(t *testing.T) {
 	for _, name := range records.GuardHelpers {
 		if _, ok := Registry[name]; !ok {
 			t.Errorf("records.GuardHelpers entry %q is not a guard.Registry key", name)
-		}
-	}
-}
-
-// TestNoLongerRunGuardsAreHidden: a guard that no longer runs is in
-// records.RetiredGuards, so its past guard_runs rows are hidden from guard
-// health.
-func TestNoLongerRunGuardsAreHidden(t *testing.T) {
-	t.Parallel()
-	for _, n := range []string{"sweep-dispatch-rows", "capture-workers", "await-detached", "check-finish-preflight",
-		"refresh-main-checkout", "remove-change-worktrees", "implement-change", "verify-change", "close-task",
-		"check-base-moved", "break-and-prove", "throwaway-worktree"} {
-		if !slices.Contains(records.RetiredGuards, n) {
-			t.Errorf("%s is not in records.RetiredGuards", n)
 		}
 	}
 }

@@ -7,34 +7,76 @@
 // The board fetches every change ever recorded and applies every filter
 // here (design.md's board-client-side-filters): the list holds tens of rows,
 // and each chip count must reflect the other filters without a request per
-// click. It refetches every five seconds so a session's activity badge
-// follows what the session is doing.
+// click. It refetches every five seconds.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { StateBoardRow } from "../api";
 import { Chip } from "../components/Chip";
 import { useStatsView } from "../hooks/useStatsView";
 import { DAY_MS, formatInt, formatRelative, formatSpan, formatUsd } from "../format";
 import { phase } from "../lib/phase";
-import { NO_FILTERS, PERIOD_COST, PERIOD_MINUTES, STATES, filterRows, isDirty, isPipelineFix, projectsOf, rowKey, type Filters, type PeriodChip } from "../lib/stateBoardFilter";
-import { taskCount } from "../lib/taskCount";
 import { projectLabel } from "../lib/projectLabel";
-import { agentsDone, lastAction, mainAction, runningTask } from "../lib/runningTask";
-import { effectiveActivity, sessionAlive } from "../lib/sessionAlive";
+import { agentsDone, runningTask } from "../lib/runningTask";
 import { stageLabel } from "../lib/stageLabel";
 import { currentRequest, interactiveWaiting, isInteractive, lastEndedRequest } from "../lib/interactive";
+
+
+export const STATES = ["IN_PROGRESS", "STARTED", "FINISHED"] as const;
+
+export const PERIOD_MINUTES = { "24h": 1440, "7d": 10080, "30d": 43200, All: Infinity } as const;
+export type PeriodChip = keyof typeof PERIOD_MINUTES;
+
+// The cost tile counts only stage runs started within the chosen window, whatever change they belong to.
+export const PERIOD_COST: Record<PeriodChip, (r: StateBoardRow) => number> = {
+  "24h": (r) => r.cost24h,
+  "7d": (r) => r.cost7d,
+  "30d": (r) => r.cost30d,
+  All: (r) => r.costUsd,
+};
+
+export interface Filters {
+  project: string | null;
+  states: Set<string>;
+  period: PeriodChip;
+  query: string;
+}
+
+export const NO_FILTERS: Filters = { project: null, states: new Set(), period: "7d", query: "" };
+
+/** A row's key: project and change name, joined by a character neither may hold, so no two rows share one. */
+export const rowKey = (r: Pick<StateBoardRow, "projectKey" | "name">) => `${r.projectKey}\u0000${r.name}`;
+
+/** Pipeline-fix and self-review sub-runs are not changes of their own. */
+export function isPipelineFix(row: Pick<StateBoardRow, "name">): boolean {
+  return row.name.startsWith("pipeline-fix-") || row.name.startsWith("self-review-");
+}
+
+/** The rows in the period, those also matching project and search, and those also in a chosen state. */
+export function filterRows(rows: StateBoardRow[], filters: Filters, now: number): { inPeriod: StateBoardRow[]; base: StateBoardRow[]; shown: StateBoardRow[] } {
+  const query = filters.query.trim().toLowerCase();
+  const inPeriod = rows.filter((r) => (now - Date.parse(r.updatedAt)) / 60000 <= PERIOD_MINUTES[filters.period]);
+  const base = inPeriod.filter((r) => (!filters.project || r.projectKey === filters.project) && (!query || r.name.toLowerCase().includes(query)));
+  const shown = base.filter((r) => filters.states.size === 0 || filters.states.has(r.state));
+  return { inPeriod, base, shown };
+}
+
+/** The projects with a row in the period, plus the chosen one. */
+export const projectsOf = (inPeriod: StateBoardRow[], chosen: string | null): string[] => [...new Set(inPeriod.map((r) => r.projectKey).concat(chosen ?? []))];
+
+/** Whether any filter differs from the default. */
+export const isDirty = (f: Filters): boolean => !!(f.project || f.states.size > 0 || f.period !== "7d" || f.query);
+
+
+/** A change's done and total task counts: from its plan when the board read one, else the stored implementer-commit count with no total. */
+export function taskCount(row: Pick<StateBoardRow, "tasks" | "doneTasks">): { done: number; total?: number } {
+  if (row.tasks) return { done: row.tasks.filter((t) => t.state === "done").length, total: row.tasks.length };
+  return { done: row.doneTasks ?? 0, total: undefined };
+}
+
 
 const REFRESH_MS = 5000;
 const EPOCH = new Date(0);
 
 const STATE_LABEL: Record<string, string> = { IN_PROGRESS: "Integrating & review", STARTED: "Planning & implementing", FINISHED: "Finished" };
-
-export const ACTIVITY_LABEL: Record<string, string> = {
-  working: "Working",
-  question: "Awaiting your answer",
-  permission: "Awaiting permission",
-  idle: "Turn ended",
-  ended: "Session closed",
-};
 
 /**
  * The board's only navigation path into a single change's own dashboard.
@@ -55,14 +97,6 @@ function plannedHandoff(row: StateBoardRow): boolean {
   return row.command === "/flow" && row.state === "STARTED" && row.currentStage === undefined && row.lastStage === "flow.plan";
 }
 
-function needsOperator(row: StateBoardRow): boolean {
-  if (plannedHandoff(row)) return true;
-  // An interactive session between requests is at its normal rest, not waiting on the operator.
-  if (isInteractive(row) && interactiveWaiting(row)) return false;
-  const activity = effectiveActivity(row);
-  return activity !== undefined && activity !== "working" && activity !== "waiting";
-}
-
 /** The change's phase, coloured by its stored state, which the title names; an unfinished interactive session reads Interactive. */
 export function StatePill({ row }: { row: Parameters<typeof phase>[0] & Pick<StateBoardRow, "command"> }) {
   return (
@@ -72,37 +106,17 @@ export function StatePill({ row }: { row: Parameters<typeof phase>[0] & Pick<Sta
   );
 }
 
-/** A session's activity badge, how long it has been in that state, and what it waits on. */
-export function ActivityBadge({ row, now }: { row: StateBoardRow; now: number }) {
-  // "Working" only repeats the live dot beside it; the badge speaks for the other states.
-  // So does a "turn ended" that is not one: a refused stop, or a turn waiting on its subagents.
-  const activity = effectiveActivity(row);
-  if (!activity || activity === "working" || activity === "waiting") return null;
-  return (
-    <div className={`lb-act ${activity}`}>
-      <span className="lb-actb">{ACTIVITY_LABEL[activity]}</span>
-      {row.activitySince && <span className="lb-muted">{formatRelative(row.activitySince, now).replace(" ago", "")}</span>}
-      {row.activityDetail && (
-        <span className="lb-actd" title={row.activityDetail}>
-          {row.activityDetail}
-        </span>
-      )}
-    </div>
-  );
-}
-
 function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
   if (isInteractive(row) && interactiveWaiting(row)) return <WaitingCard row={row} now={now} />;
   const { done, total } = taskCount(row);
   const review = row.selfReviewTasks;
   const request = isInteractive(row) ? currentRequest(row) : undefined;
   const task = request ? `Request ${request.n}: ${request.title}` : runningTask(row);
-  const alive = sessionAlive(row, now);
-  // The main session while a stage is open or it works between stages, plus its subagents.
+  // The subagents running beside main.
   const subagentCount = (row.subagents ?? []).filter((d) => !d.inline).length;
   return (
     <div
-      className={`lb-card${needsOperator(row) ? " needs" : ""}`}
+      className={`lb-card${plannedHandoff(row) ? " needs" : ""}`}
       data-testid="running-card"
       role="button"
       tabIndex={0}
@@ -117,11 +131,10 @@ function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
       {row.currentStage !== undefined ? (
         <div className="lb-stage">
           <span className="lb-live-dot" />
-          {/* One text run, cut to one line -- main's action can be a whole Bash command -- and whole on hover. */}
-          <span className="lb-clip" title={mainAction(row) ?? undefined}>
+          <span className="lb-clip">
             <span title={row.currentStage}>{stageLabel(row.currentStage)}</span>
             {row.currentStageStartedAt && <span className="lb-muted"> · {formatSpan(now - Date.parse(row.currentStageStartedAt))}</span>}
-            {mainAction(row) ? <span className="lb-muted"> · {mainAction(row)}</span> : agentsDone(row) && <span className="lb-muted"> · agents done, main wrapping up</span>}
+            {agentsDone(row) && <span className="lb-muted"> · agents done, main wrapping up</span>}
           </span>
         </div>
       ) : plannedHandoff(row) ? (
@@ -129,7 +142,7 @@ function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
           <span title={row.lastStage}>Planned — /clear, then /flow {row.name}</span>
           {row.lastStageEndedAt && <span className="lb-muted">· {formatSpan(now - Date.parse(row.lastStageEndedAt))} ago</span>}
         </div>
-      ) : task || alive ? (
+      ) : task ? (
         <div className="lb-stage">
           <span className="lb-live-dot" />
           <span>Working between stages</span>
@@ -140,15 +153,14 @@ function RunningCard({ row, now }: { row: StateBoardRow; now: number }) {
           {row.lastStageEndedAt && <span className="lb-muted">· {formatSpan(now - Date.parse(row.lastStageEndedAt))} ago</span>}
         </div>
       )}
-      {(task ?? lastAction(row)) && (
-        <div className="lb-task-now" data-testid="running-task" title={task ?? lastAction(row) ?? ""}>
-          {task ?? lastAction(row)}
+      {task && (
+        <div className="lb-task-now" data-testid="running-task" title={task}>
+          {task}
         </div>
       )}
-      <ActivityBadge row={row} now={now} />
-      {(subagentCount > 0 || alive) && (
+      {subagentCount > 0 && (
         <div className="lb-muted" data-testid="agent-count">
-          {subagentCount > 0 ? `main + ${subagentCount} subagent${subagentCount === 1 ? "" : "s"} running` : "main session running"}
+          {`main + ${subagentCount} subagent${subagentCount === 1 ? "" : "s"} running`}
         </div>
       )}
       <div className="lb-prog">
@@ -171,7 +183,7 @@ function WaitingCard({ row, now }: { row: StateBoardRow; now: number }) {
   const last = lastEndedRequest(row);
   return (
     <div
-      className={`lb-card${row.activity === "ended" ? "" : " awaiting"}`}
+      className="lb-card awaiting"
       data-testid="running-card"
       role="button"
       tabIndex={0}
@@ -185,7 +197,7 @@ function WaitingCard({ row, now }: { row: StateBoardRow; now: number }) {
       </div>
       <div className="lb-stage">
         <span className="lb-ring" />
-        <span>{row.activity === "ended" ? "Session closed" : "Waiting for the next request"}</span>
+        <span>Waiting for the next request</span>
         {row.lastStageEndedAt && <span className="lb-muted">· {formatSpan(now - Date.parse(row.lastStageEndedAt))}</span>}
       </div>
       {last && (
@@ -206,17 +218,10 @@ function WaitingCard({ row, now }: { row: StateBoardRow; now: number }) {
   );
 }
 
-/** The latest task count, with its growth over the first when the plan grew or shrank. */
+/** The change's task count, from its plan; a dash when the board read none. */
 function TasksCell({ row }: { row: StateBoardRow }) {
-  const { plannedTasks, currentTasks } = row;
-  if (plannedTasks === undefined || currentTasks === undefined) return <span className="lb-muted">—</span>;
-  const delta = currentTasks - plannedTasks;
-  return (
-    <>
-      {formatInt(currentTasks)}
-      {delta !== 0 && <span className="lb-growth">{delta > 0 ? `+${delta}` : `${delta}`}</span>}
-    </>
-  );
+  const { total } = taskCount(row);
+  return total === undefined ? <span className="lb-muted">—</span> : <>{formatInt(total)}</>;
 }
 
 /** A main · self-review pair of counts, each named in its title. */
@@ -249,14 +254,6 @@ function ChangeRow({ row, now, maxCost }: { row: StateBoardRow; now: number; max
         ) : (
           <>
             <span className="lb-muted" title={row.currentStage}>{stageLabel(row.currentStage)}</span>
-            {needsOperator(row) && (
-              <>
-                {" "}
-                <span className={`lb-act ${effectiveActivity(row)} inline`}>
-                  <span className="lb-actb">{ACTIVITY_LABEL[effectiveActivity(row) ?? ""]}</span>
-                </span>
-              </>
-            )}
           </>
         )}
       </td>
@@ -367,7 +364,7 @@ export function StateBoard() {
   // A FINISHED change is closed: a stage run it left open (a land that never ended) is stale, never active.
   const running = rows
     .filter((r) => r.state !== "FINISHED")
-    .sort((a, b) => Number(!needsOperator(a)) - Number(!needsOperator(b)));
+    .sort((a, b) => Number(!plannedHandoff(a)) - Number(!plannedHandoff(b)));
   const maxCost = Math.max(0, ...rows.map((r) => r.costUsd));
   const projects = projectsOf(inPeriod, filters.project);
   const dirty = isDirty(filters);

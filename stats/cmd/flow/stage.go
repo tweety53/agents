@@ -32,13 +32,13 @@ import (
 const defaultHarness = "unknown"
 
 const stageUsage = `usage: flow stage begin [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id] [-request n]
-                          -command cmd -stage key [-session-token token] [<change> | -change name | -jira-key KEY]
+                          -command cmd -stage key [-session-token token] [<change> | -change name]
        flow stage end [-addr url] [-timeout dur] [-C dir] [-request n]
                         -command cmd -stage key -outcome outcome
-                        [-fix-rounds n] [-panel-rounds n] [-findings json] [-reason line] [-screenshot path] [<change> | -change name | -jira-key KEY]
+                        [-fix-rounds n] [-panel-rounds n] [-findings json] [-reason line] [-screenshot path] [<change> | -change name]
        flow stage mark [-addr url] [-timeout dur] [-C dir] [-harness name] [-session id]
                         -command cmd -stages key,key,... [-session-token token] [-no-jira] [-new-session reason]
-                        [<change> | -change name | -jira-key KEY]
+                        [<change> | -change name]
        flow stage completed [-addr url] [-timeout dur] [-C dir] -stage key <change>
 
 -stage takes a stage KEY, not its prose name -- one of README.md's "The steps a run marks"
@@ -56,13 +56,9 @@ its session's still-open runs of the same request, and its session's own
 still-open runs of any request that has already ended. On an end, -request
 closes that request's open run only.
 
--jira-key records a /flow-plan session against its Jira key before the change
-exists; it replaces the <change> argument and is accepted for the plan.session
-stage only.
-
-With no change named, the change is the branch (less spectre/) of the
-checkout holding -C, when that checkout carries .superpowers/sdd/<name>
-or spectre/changes/<name>. With no -harness, $FLOW_HARNESS, else
+With no change named, the change is the branch (less flow/) of the
+checkout holding -C, when that checkout carries .flow/sdd/<name>
+or .flow/changes/<name>. With no -harness, $FLOW_HARNESS, else
 claude-code under CLAUDECODE=1, else unknown. With no -session-token, the
 calling agent's token, cc-<$CLAUDE_CODE_SESSION_ID>-<agent> -- the agent
 being -caller-agent, else the one the block-unsafe-commands hook recorded for
@@ -125,7 +121,6 @@ type stageIdentityFlags struct {
 	command string
 	stage   string
 	name    string
-	jiraKey string
 	change  string
 	// dirGiven records an explicit -C; finishStageIdentityFlags fills an
 	// absent one with the cwd, which gatePanelFindingsClosed must not take
@@ -140,7 +135,6 @@ func registerStageIdentityFlags(fset *flag.FlagSet, f *stageIdentityFlags, geten
 	fset.StringVar(&f.command, "command", "", "the flow command this stage belongs to, e.g. /flow")
 	fset.StringVar(&f.stage, "stage", "", "the stage key, exactly as README.md's Level 1 table's Key column documents it -- never its prose name")
 	fset.StringVar(&f.change, "change", "", "the change name, in place of the <change> argument (kan-1037)")
-	fset.StringVar(&f.jiraKey, "jira-key", "", "record against this Jira key instead of a change name -- /flow-plan's plan.session only")
 }
 
 func finishStageIdentityFlags(deps cmdDeps, fset *flag.FlagSet, pos []string, f *stageIdentityFlags) error {
@@ -152,18 +146,16 @@ func finishStageIdentityFlags(deps cmdDeps, fset *flag.FlagSet, pos []string, f 
 		}
 		f.dir = wd
 	}
-	if f.jiraKey == "" && f.change == "" && len(pos) == 0 {
+	if f.change == "" && len(pos) == 0 {
 		f.change = inferChange(deps, f.dir)
 	}
 	switch {
-	case f.jiraKey != "" && f.change == "" && len(pos) == 0:
-		f.name = ""
-	case f.jiraKey == "" && f.change != "" && len(pos) == 0:
+	case f.change != "" && len(pos) == 0:
 		f.name = f.change
-	case f.jiraKey == "" && f.change == "" && len(pos) == 1:
+	case f.change == "" && len(pos) == 1:
 		f.name = pos[0]
 	default:
-		return fmt.Errorf("expected exactly one argument, the change name, or -change or -jira-key with no argument")
+		return fmt.Errorf("expected exactly one argument, the change name, or -change with no argument")
 	}
 	if f.command == "" || f.stage == "" {
 		return fmt.Errorf("-command and -stage are both required")
@@ -277,13 +269,13 @@ func validateSessionToken(sessionToken string) error {
 
 // defaultSessionToken is the token a mark given no -session-token carries:
 // the calling agent's (internal/caller) under a harness session, else the
-// change name (or the -jira-key mark's name) and the mark's UTC time
+// change name and the mark's UTC time
 // to the second.
 func defaultSessionToken(f stageIdentityFlags, getenv func(string) string) string {
 	if t := caller.Token(getenv); t != "" {
 		return t
 	}
-	return markName(f) + "-" + time.Now().UTC().Format("20060102T150405Z")
+	return f.name + "-" + time.Now().UTC().Format("20060102T150405Z")
 }
 
 // warnNoOpenStageRun prints the KAN-700 diagnosis on a stage end the store
@@ -347,14 +339,8 @@ func runStageBegin(ctx context.Context, deps cmdDeps, args []string, getenv func
 		return 1
 	}
 
-	// The transcript records a mark's command text before the shell expands
-	// it, so a token written as -session-token $TOKEN is never found by the
-	// harvester's search (internal/harvest's sessionTokensInMark). A row
-	// born with its session_id already set skips that search entirely
-	// (store.UnresolvedSessionTokens selects session_id IS NULL): binding
-	// from CLAUDE_CODE_SESSION_ID here, when the caller did not pass
-	// -session, makes the mark self-attributing on that harness. The token
-	// search remains the fallback for a mark made where it is unset.
+	// Bind the mark to CLAUDE_CODE_SESSION_ID when the caller did not pass
+	// -session, so the row is born attributed to its session.
 	var sessionID *string
 	switch {
 	case *sessionFlag != "":
@@ -372,7 +358,6 @@ func runStageBegin(ctx context.Context, deps cmdDeps, args []string, getenv func
 		Command:          f.command,
 		Stage:            f.stage,
 		StartedAt:        time.Now(),
-		JiraKey:          f.jiraKey,
 		Request:          request,
 	}
 
@@ -411,16 +396,6 @@ func requestFromFlag(fset *flag.FlagSet, command string, n int) (*int, error) {
 		return nil, fmt.Errorf("-request must be a positive integer, got %d", n)
 	}
 	return &n, nil
-}
-
-// markName returns the name a stage mark is reported under: f.name when
-// set, else a synthetic "plan-<jira key, lowercased>" name for a -jira-key
-// mark, which carries no change name of its own.
-func markName(f stageIdentityFlags) string {
-	if f.name != "" {
-		return f.name
-	}
-	return "plan-" + strings.ToLower(f.jiraKey)
 }
 
 // warnSupersededRuns prints the daemon's supersession report (KAN-618):
@@ -546,7 +521,6 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 		EndedAt:    time.Now(),
 		Outcome:    *outcome,
 		Metrics:    metrics,
-		JiraKey:    f.jiraKey,
 		// The caller's own token, the one its begin defaulted to, so the
 		// store closes this caller's run and not another session's in the
 		// same stage; empty outside a harness session.
@@ -567,7 +541,7 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 		// outage -- name the missing begin (KAN-700).
 		// It exits 1: an end that closes nothing is not a success, and
 		// a zero exit let the slip go unnoticed (KAN-1132).
-		warnNoOpenStageRun(stderr, markName(f), f.stage)
+		warnNoOpenStageRun(stderr, f.name, f.stage)
 		return 1
 	default:
 		return storeUnreachable(stderr, endErr)

@@ -4,14 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/tweety53/agents/stats/internal/modelpolicy"
 )
 
 // The allowed pairs as mechanics: PolicyTable reads them, for pair-judge.
-
-// PolicyFile names the roles and their prose; the pairs are flowd's.
-const PolicyFile = modelpolicy.File
 
 // PolicyRow is a role's base pairs, the ones pair-judge picks from, and its opt-in pairs, which
 // only an operator's `Pair:` line selects.

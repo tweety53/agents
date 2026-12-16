@@ -52,8 +52,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 // poolConfig parses dsn into the pool Open builds. The pool keeps
 // _maxConns unless the DSN names its own pool_max_conns, which pgxpool has
 // already parsed into MaxConns: test stores ask for 2, so parallel store
-// tests stay under Postgres's 100 connections (KAN-1124, decision
-// test-pool-size). MinConns never exceeds MaxConns, which pgxpool refuses.
+// tests stay under Postgres's 100 connections. MinConns never exceeds MaxConns, which pgxpool refuses.
 func poolConfig(dsn string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -74,13 +73,6 @@ func poolConfig(dsn string) (*pgxpool.Config, error) {
 // Close releases the underlying connection pool.
 func (s *Store) Close() {
 	s.pool.Close()
-}
-
-// MaxConns reports the pool's configured connection cap. It exists so
-// storetest can pin the cap NewStore asks for; production callers have no
-// need for it.
-func (s *Store) MaxConns() int32 {
-	return s.pool.Config().MaxConns
 }
 
 // MigrationCount reports how many migrations have been recorded as

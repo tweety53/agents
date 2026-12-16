@@ -58,27 +58,14 @@ export type RunDetailState =
 // but deliberately finite. The header numbers must never depend on
 // fetching every stage run to be correct, which is exactly the property
 // tested by seeding a page shorter than the aggregate's own run count.
+
 const STAGE_RUN_PAGE_SIZE = 200;
-
-/**
- * The field this hook sorts the stage-run list by -- a real column name
- * from the server's own allowlist (store.AllowedStageRunFields(), mirrored
- * into api.ts's STAGE_RUN_QUERY_FIELDS), never a DTO field name. Exported
- * so api.test.ts's membership test asserts against exactly the string this
- * hook actually sends: task 26's defect was this same field sorting by
- * "startedAt" (StageRunDTO's own field name), which the server's allowlist
- * has never accepted and returns 400 for -- the run detail dashboard could
- * not load its stage runs at all.
- */
-export const RUN_DETAIL_STAGE_RUN_SORT_FIELD = "started_at";
-
 /** Every stage run of one change, a page at a time: a long session's latest runs sit past the first page, and every panel sums them. */
 async function allStageRuns(project: string, name: string): Promise<ListStageRunsResponse> {
   const out: ListStageRunsResponse = { total: 0, stageRuns: [] };
   do {
     const page = await listStageRuns({
       filters: { project, name },
-      sort: [{ field: RUN_DETAIL_STAGE_RUN_SORT_FIELD }],
       limit: STAGE_RUN_PAGE_SIZE,
       offset: out.stageRuns.length,
     });

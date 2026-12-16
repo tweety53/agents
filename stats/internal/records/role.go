@@ -2,44 +2,25 @@ package records
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
 // A dispatch row's stored role is a role of flowd's roles table (the allowed
-// pairs, skills/flow-contracts/model-policy.md): panel-reviewer,
-// visual-verifier. A dispatcher may still type one of the
-// coarse legacy names, and StoredRole turns it into the roles-table role its
-// key names. Class folds a roles-table role back to the coarse class the
-// consumers that only need "a reviewer" or "an implementer" test.
-
-// legacyRoles are the coarse names `-role` accepted before the roles table
-// named every role.
-var legacyRoles = map[string]bool{
-	"implementer": true, "reviewer": true, "panel-fix": true, "red-partner": true,
-	"planner": true, "conductor": true, "explorer": true, "merger": true,
-}
+// pairs, skills/flow-contracts/model-policy.md); the write side refuses any
+// other. Class folds a role to the coarse class the consumers that only need
+// "a reviewer" or "an implementer" test.
 
 // roleClass maps a roles-table role to its coarse class; a role absent from
-// it is its own class. dispatch_class (migrations/0094) is its SQL twin, and
-// a test holds the two equal.
+// it is its own class. The store's SQL tests a class through ClassRoles.
 var roleClass = map[string]string{
 	"panel-reviewer": "reviewer", "panel-rerun": "reviewer", "self-review-pass": "reviewer",
-	"loop-review-1": "reviewer", "loop-review-r": "reviewer",
-	"fixer": "panel-fix", "minor-fix": "panel-fix",
-	"operator-asked": "implementer", "loop-fix": "implementer",
-	"no-progress-fixer": "implementer",
-	"plan-designer":     "planner", "designer": "planner", "loop-plan": "planner",
-	// Retired roles (panel-merger, planner-short, and the self-review-* and
-	// pipeline-fix-* loop roles 0109 merged into loop-*): kept so their
-	// history rows fold as dispatch_class does.
-	"panel-merger": "merger", "planner-short": "planner",
-	"self-review-review-1": "reviewer", "self-review-review-r": "reviewer",
-	"pipeline-fix-review-1": "reviewer", "pipeline-fix-review-r": "reviewer",
-	"self-review-fix": "implementer", "pipeline-fix-fix": "implementer",
-	"self-review-plan": "planner", "pipeline-fix-plan": "planner",
+	"fixer":          "panel-fix",
+	"operator-asked": "implementer",
+	"designer":       "planner",
 }
 
-// Class is role's coarse class: reviewer, implementer, panel-fix, merger,
+// Class is role's coarse class: reviewer, implementer, panel-fix,
 // planner, or the role itself where it has none.
 func Class(role string) string {
 	if c, ok := roleClass[role]; ok {
@@ -48,76 +29,46 @@ func Class(role string) string {
 	return role
 }
 
-// RoleClasses returns every roles-table role Class folds, for the parity test
-// against dispatch_class.
-func RoleClasses() map[string]string {
-	out := make(map[string]string, len(roleClass))
-	for k, v := range roleClass {
-		out[k] = v
+// ClassRoles returns, sorted, every role whose Class is class: the roles
+// roleClass folds to it, plus class itself when roleClass does not fold it
+// elsewhere.
+func ClassRoles(class string) []string {
+	var out []string
+	if _, folded := roleClass[class]; !folded {
+		out = append(out, class)
 	}
+	for role, c := range roleClass {
+		if c == class {
+			out = append(out, role)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
-// IsLegacyRole is whether role is one of the coarse names rather than a
-// roles-table role.
-func IsLegacyRole(role string) bool { return legacyRoles[role] }
-
 var (
-	// launchTaskKey is a task row's key: task-<id>-implementer…; the +-joined ids are stored
-	// rows' (historical task groups; new runs key one task).
-	launchTaskKey       = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-implementer(.*)$`)
-	fixReviewKeyRE      = regexp.MustCompile(`^fix-[1-9][0-9]*-review$`)
-	fixImplementerKeyRE = regexp.MustCompile(`^fix-[1-9][0-9]*-implementer$`)
-	panelReviewKeyRE    = regexp.MustCompile(`^panel-[0-9]+-`)
+	slotPrefix    = regexp.MustCompile(`^(agents|gymie)-`)
+	slotAgentID   = regexp.MustCompile(` [0-9a-f]{17}$`)
+	slotSeparator = regexp.MustCompile(`[^a-z0-9+]+`)
 )
 
-// LaunchRoleID is the roles-table role a dispatch's role and key derive, or ""
-// where they derive none -- a self-review or pipeline-fix key among them. A
-// task's fixer and its re-commit run on the panel-fix pair. A role that is
-// already a roles-table role is its own. A task-<ids>-reviewer key, the
-// retired gated review's (0119), derives none.
-func LaunchRoleID(role, key string) string {
-	if role != "" && !IsLegacyRole(role) {
-		return role
-	}
-	if m := launchTaskKey.FindStringSubmatch(key); m != nil {
-		if strings.HasPrefix(m[2], "-fix-") || strings.HasPrefix(m[2], "-recommit-") {
-			return "panel-fix"
-		}
-		return "implementer"
-	}
-	switch {
-	case role == "panel-fix" && strings.HasPrefix(key, "panel-") && strings.HasSuffix(key, "-minor-fix"):
-		return "minor-fix"
-	case role == "panel-fix":
-		return "panel-fix"
-	case role == "reviewer" && fixReviewKeyRE.MatchString(key):
-		return "panel-reviewer"
-	case role == "implementer" && fixImplementerKeyRE.MatchString(key):
-		return "implementer"
-	case role == "planner" && strings.HasPrefix(key, "design-"):
-		return "plan-designer"
-	case role == "planner" && strings.HasPrefix(key, "designer-"):
-		return "designer"
-	case role == "implementer" && strings.HasPrefix(key, "operator-"):
-		return "operator-asked"
-	}
-	return ""
+// slotAliases folds the spellings a slot takes in agent descriptions to the
+// canonical slot.
+var slotAliases = map[string]string{
+	"codereviewlow": "code-review-low", "codereview": "code-review-low",
+	"primary-primary":     "primary",
+	"visual-verification": "visual-verify", "visualverify": "visual-verify",
+	"panelfix": "panel-fix",
 }
 
-// StoredRole is the role a dispatch row is written under: the roles-table role
-// its prompt's `Role:` line named (policyRole), else the one its role and key
-// derive, else role as typed.
-func StoredRole(role, key, policyRole string) string {
-	if policyRole != "" {
-		return policyRole
+// CanonicalSlot normalises a raw dispatch or finding slot: it strips a repo
+// prefix and a trailing agent id, lowercases, collapses every run of other
+// characters to one hyphen, trims hyphens, and folds known aliases.
+func CanonicalSlot(raw string) string {
+	s := slotAgentID.ReplaceAllString(slotPrefix.ReplaceAllString(raw, ""), "")
+	s = strings.Trim(slotSeparator.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if c, ok := slotAliases[s]; ok {
+		return c
 	}
-	if id := LaunchRoleID(role, key); id != "" {
-		return id
-	}
-	// A panel round's reviewer is panel-reviewer unless its prompt said it was a re-run (panel-rerun).
-	if role == "reviewer" && panelReviewKeyRE.MatchString(key) {
-		return "panel-reviewer"
-	}
-	return role
+	return s
 }

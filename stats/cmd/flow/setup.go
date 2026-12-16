@@ -12,36 +12,27 @@ package main
 
 import (
 	"bytes"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
 const (
 	claudeMDBegin = "<!-- flow:begin -->"
 	claudeMDEnd   = "<!-- flow:end -->"
-
-	// shimMarker is the second line of every exec shim an earlier install wrote into ~/.local/bin;
-	// only a file carrying it there is ever removed.
-	shimMarker = "# flow script shim — written by setup.sh global; do not edit"
 )
 
 // setupDie is a refusal: runSetup prints it as an ERROR line and exits 1, as setup.sh's die did.
@@ -50,7 +41,6 @@ type setupDie string
 type installer struct {
 	repo            string
 	exec            func(core.Call) core.Result // the git and go builds it runs
-	isGuardBuild    func(path string) bool      // path is a flow-guard build; nil reads its buildinfo
 	stdout, stderr  io.Writer
 	skipped         int    // items that could not be linked; a skip is never a complete install
 	rulesDisplayDir string // display path for rules pointers in the managed block (default ~/.claude/rules)
@@ -150,33 +140,12 @@ func (s *installer) run(args []string, getenv func(string) string) (code int) {
 	default:
 		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", pos[0])
 	}
-	warnLegacyJournals(fallback.StateRoot(getenv), stderr)
 	// A run that could not link something is not a successful install, and a caller (CI, a
 	// Makefile, a human reading $?) must be able to tell without parsing the output.
 	if s.skipped > 0 {
 		return 1
 	}
 	return 0
-}
-
-// warnLegacyJournals names every non-empty journal a CLI predating the
-// loud-failure change left under root: nothing replays them any more, so
-// their writes are lost unless the operator reads and re-records them.
-func warnLegacyJournals(root string, stderr io.Writer) {
-	var found []string
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.Contains(d.Name(), ".journal") ||
-			strings.HasSuffix(d.Name(), ".setaside") || strings.HasSuffix(d.Name(), ".lock") {
-			return nil
-		}
-		if fi, ierr := d.Info(); ierr == nil && fi.Size() > 0 {
-			found = append(found, path)
-		}
-		return nil
-	})
-	if len(found) > 0 {
-		fmt.Fprintf(stderr, "WARNING: %d legacy flow journal(s) hold writes nothing replays any more -- read each, re-record what it holds, then delete it:\n%s\n", len(found), strings.Join(found, "\n"))
-	}
 }
 
 // removeBootstrapBuild deletes the temporary directory setup.sh built this binary into — first
@@ -433,18 +402,6 @@ func (s *installer) installSkills(dest string) {
 	s.linkEntries(filepath.Join(s.repo, "skills"), dest, nil, true)
 }
 
-// installMods links each mods/<name>/ — a Claude Code plugin of function hooks — into the skills
-// folder, from which Claude Code auto-loads a plugin folder; it runs after installSkills on the
-// same folder, whose prune already dropped links to deleted mods.
-func (s *installer) installMods(dest string) {
-	if !isDir(filepath.Join(s.repo, "mods")) {
-		return
-	}
-	s.info("Installing mods into %s", dest)
-	s.mkdirAll(dest)
-	s.linkEntries(filepath.Join(s.repo, "mods"), dest, nil, true)
-}
-
 func (s *installer) installCommands(dest string) {
 	src := filepath.Join(s.repo, "commands-claude")
 	if !isDir(src) {
@@ -551,11 +508,10 @@ func hasLine(body, line string) bool {
 }
 
 // renderManagedBlock renders the always-on rules as the managed block's content: each rule's core
-// excerpt plus a `Full rule:` pointer.
+// body.
 //
 // It refuses a rule body carrying a delimiter on a line of its own: inlined, it would make the next
-// run count two begins and die on a file the installer itself corrupted. It refuses an unbalanced
-// core marker, which would render the wrong amount of text into every block.
+// run count two begins and die on a file the installer itself corrupted.
 func (s *installer) renderManagedBlock() string {
 	var b strings.Builder
 	b.WriteString(claudeMDBegin + "\n")
@@ -574,13 +530,6 @@ func (s *installer) renderManagedBlock() string {
 				"  later run die on a file this installer wrote. Indent or fence that line in\n"+
 				"  %s so it is no longer a bare delimiter, then re-run.", name, file)
 		}
-		open, close := hasLine(body, "<!-- core -->"), hasLine(body, "<!-- /core -->")
-		if open != close {
-			s.die("rule %s has an unbalanced core marker. <!-- core --> and <!-- /core -->\n"+
-				"  must both be present, each alone on its own line, or neither. One without the other\n"+
-				"  silently renders the wrong amount of text into every managed block this installer writes.\n"+
-				"  Fix %s, then re-run.", name, file)
-		}
 		fmt.Fprintf(&b, "\n<!-- rule: %s -->\n\n", name)
 		rulesDir := s.rulesDisplayDir
 		if rulesDir == "" {
@@ -588,12 +537,6 @@ func (s *installer) renderManagedBlock() string {
 		}
 		for _, l := range strings.Split(body, "\n") {
 			l = strings.TrimSuffix(l, "\r")
-			if open && l == "<!-- /core -->" {
-				break
-			}
-			if l == "<!-- core -->" || l == "<!-- /core -->" {
-				continue
-			}
 			if l == "<!-- include: agent-baseline.md -->" {
 				if base, err := os.ReadFile(filepath.Join(s.repo, "rules", "agent-baseline.md")); err == nil {
 					inRules := false
@@ -617,9 +560,6 @@ func (s *installer) renderManagedBlock() string {
 				l = strings.ReplaceAll(l, "~/.claude/rules/", rulesDir+"/")
 			}
 			b.WriteString(l + "\n")
-		}
-		if open {
-			fmt.Fprintf(&b, "Full rule: `%s/%s.md`.\n", rulesDir, strings.TrimSuffix(name, ".mdc"))
 		}
 	}
 	b.WriteString("\n" + claudeMDEnd + "\n")
@@ -785,42 +725,30 @@ func (s *installer) swapInto(target, content string) {
 
 // --- global ---
 
-// guardPkg is the package the `flow-guard` on PATH is built from; an install overwrites a
-// ~/.local/bin/flow-guard only when its build info names it.
-const guardPkg = "github.com/tweety53/agents/stats/cmd/flow-guard"
-
-// installGuardBinary builds cmd/flow-guard into bin (~/.local/bin, already on PATH), so the
-// `flow-guard <name>` the skills cite resolves onto the binary built from this checkout, refreshed
-// by every reinstall. Every exec shim an earlier install wrote (shimMarker) is removed first, and a
-// file in the binary's place that is not a flow-guard build is SKIPPED, never touched.
+// installGuardBinary builds cmd/flow into bin (~/.local/bin, already on PATH) and makes
+// bin/flow-guard a symlink to it, so the `flow-guard <name>` the skills cite runs the guard runner
+// of the binary built from this checkout, refreshed by every reinstall. A regular file in the
+// symlink's place is replaced. A failed build leaves flow-guard as it was: swapped to a link at a
+// flow that was not built, it would dangle or run a stale binary.
 func (s *installer) installGuardBinary(bin string) {
 	s.mkdirAll(bin)
-	for _, f := range glob(bin) {
-		if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		if b, err := os.ReadFile(f); err == nil && bytes.HasPrefix(b, []byte("#!/bin/sh\n"+shimMarker+"\n")) {
-			_ = os.Remove(f)
-		}
+	if !s.goBuild(filepath.Join(bin, "flow"), "./cmd/flow", "no `flow-guard <name>` the skills cite runs") {
+		return
 	}
-	dest := filepath.Join(bin, "flow-guard")
-	if _, err := os.Lstat(dest); err == nil {
-		if !s.guardBuild(dest) {
-			s.warn("%s already exists and is not a flow-guard build — SKIPPED, not rebuilt", dest)
-			s.skipped++
-			return
-		}
+	link := filepath.Join(bin, "flow-guard")
+	if to, err := os.Readlink(link); err == nil && to == "flow" {
+		return
 	}
-	s.goBuild(dest, "./cmd/flow-guard", "no `flow-guard <name>` the skills cite runs")
-}
-
-// guardBuild reports whether path is a flow-guard build, through s.isGuardBuild when set.
-func (s *installer) guardBuild(path string) bool {
-	if s.isGuardBuild != nil {
-		return s.isGuardBuild(path)
+	tmp := fmt.Sprintf("%s.%d", link, os.Getpid())
+	_ = os.Remove(tmp)
+	err := os.Symlink("flow", tmp)
+	if err == nil {
+		err = os.Rename(tmp, link)
 	}
-	info, err := buildinfo.ReadFile(path)
-	return err == nil && info.Path == guardPkg
+	if err != nil {
+		_ = os.Remove(tmp)
+		s.die("cannot link %s to flow: %v", link, err)
+	}
 }
 
 func (s *installer) installGlobal(home string, register bool) {
@@ -847,7 +775,6 @@ func (s *installer) installGlobal(home string, register bool) {
 	}
 
 	s.installSkills(filepath.Join(home, ".claude/skills"))
-	s.installMods(filepath.Join(home, ".claude/skills"))
 	s.installCommands(filepath.Join(home, ".claude/commands"))
 	s.installAgents(filepath.Join(home, ".claude/agents"))
 	// The links go in BEFORE the block, so a `Full rule:` pointer is never written to a path that
@@ -862,7 +789,6 @@ func (s *installer) installGlobal(home string, register bool) {
 	s.say(
 		"   Claude Code:",
 		"     Skills   → "+home+"/.claude/skills/",
-		"     Mods     → "+home+"/.claude/skills/ (Claude Code function-hooks plugins)",
 		"     Commands → "+home+"/.claude/commands/",
 		"     Agents   → "+home+"/.claude/agents/",
 		"     Rules    → the managed block in "+managed,
@@ -985,6 +911,9 @@ func antigravityFlowHooks() map[string]any {
 		"flow-block-unsafe-commands": map[string]any{
 			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands"),
 		},
+		"flow-steps-sync": map[string]any{
+			"PostToolUse": grouped("run_command", "steps-sync"),
+		},
 	}
 }
 
@@ -996,10 +925,6 @@ func mergeAntigravityHooksJSON(path string) error {
 		}
 	} else if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("cannot read %s: %v", path, err)
-	}
-	for _, old := range removedHooks {
-		delete(root, old)
-		delete(root, "flow-"+old)
 	}
 	for k, v := range antigravityFlowHooks() {
 		root[k] = v
@@ -1029,24 +954,17 @@ type hookReg struct {
 	timeout        int
 }
 
-// hookCheck is one registration check: identifier is what a registered entry's command (or, for
-// the permission, the allow list) contains; warning lines name the settings file as {settings}.
+// hookCheck is one registration check: identifier is what a registered entry's command contains; warning lines name the settings file as {settings}.
 type hookCheck struct {
 	identifier, label string
 	warning           []string
 	snippet           string
-	permission        string    // a permissions.allow entry, for the one check that is not a hook
 	regs              []hookReg // the hook entries the snippet registers
 }
 
 func hookCommand(name string) string {
 	return `"$HOME/.claude/hooks/flow-guard-hook" hook ` + name + " || true"
 }
-
-// removedHooks are hook names flow-guard-hook no longer has: --register-hooks removes their
-// registrations, and flow-guard-hook lets any event through that still names one.
-var removedHooks = []string{"enforce-agent-baseline", "enforce-loop-dispatch", "flow-active-change",
-	"flow-session-activity", "flow-skill-load", "await-own-agents"}
 
 var hookChecks = func() []hookCheck {
 	return []hookCheck{
@@ -1121,18 +1039,19 @@ func (s *installer) installHooks(claudeDir string, register bool) {
 }
 
 // goBuild builds pkg from this checkout's stats/ to dest — cmd/flow-guard-hook, the binary every
-// registration runs directly as `"<dest>" hook <name> || true`, and cmd/flow-guard, the
-// `flow-guard` on PATH. Each is built only from the main checkout this installer runs in, and every
+// registration runs directly as `"<dest>" hook <name> || true`, and cmd/flow, the `flow` on PATH
+// that `flow-guard` links to. Each is built only from the main checkout this installer runs in, and every
 // landing there is followed by this reinstall, so it needs no staleness check. The checkout is baked
 // in with -ldflags -X (builtRepoRoot), exported by the binary as FLOW_GUARD_REPO_ROOT. The build goes
 // to a pid-named file renamed into place, so nothing execs a half-written binary; GOOS, GOARCH and
 // GOFLAGS are removed, so a cross-compiling shell never installs a foreign binary. A failed build
-// warns with lost, what its absence costs, and leaves any earlier binary.
-func (s *installer) goBuild(dest, pkg, lost string) {
+// warns with lost, what its absence costs, and leaves any earlier binary; it reports whether dest
+// was built.
+func (s *installer) goBuild(dest, pkg, lost string) bool {
 	if _, err := exec.LookPath("go"); err != nil {
 		s.warn("no go on PATH — %s not built, so %s", dest, lost)
 		s.skipped++
-		return
+		return false
 	}
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
 	r := s.exec(core.Call{
@@ -1146,12 +1065,13 @@ func (s *installer) goBuild(dest, pkg, lost string) {
 	if r.Err == nil && r.Code == 0 {
 		if err := os.Rename(tmp, dest); err == nil {
 			s.info("Built %s", dest)
-			return
+			return true
 		}
 	}
 	_ = os.Remove(tmp)
 	s.warn("could not build %s from %s/stats — %s", dest, s.repo, lost)
 	s.skipped++
+	return false
 }
 
 func withoutEnv(env []string, names ...string) []string {
@@ -1187,31 +1107,17 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 		}
 		if bytes.Contains(b, []byte(c.identifier)) {
 			v, _ := decodeJSON(b)
-			root, _ := v.(map[string]any)
-			hooks, _ := root["hooks"].(map[string]any)
-			stale := false
-			for _, r := range c.regs {
-				if len(staleMatcherGroups(hooks[r.event], c.identifier, r.matcher)) > 0 {
-					warning = []string{
-						fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"matcher\": %q,", c.label, config, r.matcher),
-						"    so it misses calls it checks. Register it as:"}
-					stale = true
-					break
-				}
+			m := snippetTimeout.FindStringSubmatch(c.snippet)
+			if m == nil {
+				return
 			}
-			if !stale {
-				m := snippetTimeout.FindStringSubmatch(c.snippet)
-				if m == nil {
-					return
-				}
-				want, _ := strconv.ParseFloat(m[1], 64)
-				if hasTimeout(v, c.identifier, want) {
-					return
-				}
-				warning = []string{
-					fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"timeout\": %s,", c.label, config, m[1]),
-					"    so the harness may kill it mid-check. Register it as:"}
+			want, _ := strconv.ParseFloat(m[1], 64)
+			if hasTimeout(v, c.identifier, want) {
+				return
 			}
+			warning = []string{
+				fmt.Sprintf("  ⚠ The %s hook is registered in %s without \"timeout\": %s,", c.label, config, m[1]),
+				"    so the harness may kill it mid-check. Register it as:"}
 		}
 	}
 	fmt.Fprintln(s.stdout)
@@ -1219,47 +1125,6 @@ func (s *installer) warnUnregisteredHook(config string, c hookCheck) {
 		fmt.Fprintln(s.stdout, strings.ReplaceAll(l, "{settings}", config))
 	}
 	fmt.Fprintf(s.stdout, "%s\n\n", c.snippet)
-}
-
-// staleMatcherGroups is every group of groups (an event's hook list) holding an entry whose command
-// names identifier and whose "matcher" is not want; none when want is "".
-func staleMatcherGroups(groups any, identifier, want string) []map[string]any {
-	list, _ := groups.([]any)
-	var out []map[string]any
-	for _, g := range list {
-		m, _ := g.(map[string]any)
-		if want != "" && m != nil && m["matcher"] != want && len(commandObjects(m, identifier)) > 0 {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// splitForeign leaves group (one of an event's hook groups) without its entries naming identifier
-// and returns them when a hook not run by flow-guard-hook shares the group, so a matcher fix never
-// widens the user's own hook; nil, group untouched, when every entry is flow's.
-func splitForeign(group map[string]any, identifier string) []any {
-	list, _ := group["hooks"].([]any)
-	var mine, rest []any
-	foreign := false
-	for _, e := range list {
-		m, _ := e.(map[string]any)
-		cmd, _ := m["command"].(string)
-		switch {
-		case strings.Contains(cmd, identifier):
-			mine = append(mine, e)
-		case !strings.Contains(cmd, "flow-guard-hook"):
-			foreign = true
-			rest = append(rest, e)
-		default:
-			rest = append(rest, e)
-		}
-	}
-	if !foreign {
-		return nil
-	}
-	group["hooks"] = rest
-	return mine
 }
 
 // hasTimeout reports whether any object anywhere in v whose "command" names identifier carries
@@ -1400,37 +1265,12 @@ func writeAtomic(path string, b []byte, mode os.FileMode) error {
 // mergeRegistrations applies every registration to root, reporting each, and says whether any
 // changed it.
 func mergeRegistrations(root map[string]any, out io.Writer) bool {
-	changed := removeDeletedHooks(root, out)
+	changed := false
 	for _, c := range hookChecks {
-		if c.permission != "" {
-			perms := object(root, "permissions")
-			allow, _ := perms["allow"].([]any)
-			if slices.Contains(allow, any(c.permission)) {
-				fmt.Fprintf(out, "  – permissions.allow %s already present\n", c.permission)
-				continue
-			}
-			perms["allow"] = append(allow, c.permission)
-			fmt.Fprintf(out, "  ✓ added permissions.allow %s\n", c.permission)
-			changed = true
-			continue
-		}
 		for _, r := range c.regs {
 			hooks := object(root, "hooks")
 			groups, _ := hooks[r.event].([]any)
 			found := commandObjects(groups, c.identifier)
-			stale := staleMatcherGroups(groups, c.identifier, r.matcher)
-			for _, g := range stale {
-				if moved := splitForeign(g, c.identifier); moved != nil {
-					groups = append(groups, map[string]any{"matcher": r.matcher, "hooks": moved})
-					hooks[r.event] = groups
-				} else {
-					g["matcher"] = r.matcher
-				}
-			}
-			if len(stale) > 0 {
-				fmt.Fprintf(out, "  ✓ set \"matcher\": %q on %s hook %s\n", r.matcher, r.event, c.identifier)
-				changed = true
-			}
 			switch {
 			case len(found) == 0:
 				entry := map[string]any{"type": "command", "command": hookCommand(c.identifier)}
@@ -1450,70 +1290,12 @@ func mergeRegistrations(root map[string]any, out io.Writer) bool {
 				}
 				fmt.Fprintf(out, "  ✓ set \"timeout\": %d on %s hook %s\n", r.timeout, r.event, c.identifier)
 				changed = true
-			case len(stale) == 0:
+			default:
 				fmt.Fprintf(out, "  – %s hook %s already present\n", r.event, c.identifier)
 			}
 		}
 	}
 	return changed
-}
-
-// removeDeletedHooks drops every hook entry naming a removedHooks name, then any group left with no
-// entry and any event left with no group, reporting each removal in event order; it says whether
-// any was made.
-func removeDeletedHooks(root map[string]any, out io.Writer) bool {
-	hooks, ok := root["hooks"].(map[string]any)
-	if !ok {
-		return false
-	}
-	changed := false
-	for _, event := range slices.Sorted(maps.Keys(hooks)) {
-		groups, isList := hooks[event].([]any)
-		if !isList {
-			continue
-		}
-		kept := []any{}
-		for _, g := range groups {
-			group, ok := g.(map[string]any)
-			entries, isList := group["hooks"].([]any)
-			if !ok || !isList {
-				kept = append(kept, g)
-				continue
-			}
-			left := []any{}
-			for _, e := range entries {
-				if name := deletedHookName(e); name != "" {
-					fmt.Fprintf(out, "  ✓ removed %s hook %s\n", event, name)
-					changed = true
-					continue
-				}
-				left = append(left, e)
-			}
-			if len(left) > 0 || len(entries) == 0 {
-				group["hooks"] = left
-				kept = append(kept, group)
-			}
-		}
-		if len(kept) == 0 && len(groups) > 0 {
-			delete(hooks, event)
-			continue
-		}
-		hooks[event] = kept
-	}
-	return changed
-}
-
-// deletedHookCommand is a flow-guard-hook registration's command, its hook name captured whole.
-var deletedHookCommand = regexp.MustCompile(`flow-guard-hook"? hook ([a-z0-9-]+)(?:[\s"';|&]|$)`)
-
-// deletedHookName is the removedHooks name entry's command runs, "" for any other entry.
-func deletedHookName(entry any) string {
-	o, _ := entry.(map[string]any)
-	cmd, _ := o["command"].(string)
-	if m := deletedHookCommand.FindStringSubmatch(cmd); m != nil && slices.Contains(removedHooks, m[1]) {
-		return m[1]
-	}
-	return ""
 }
 
 // commandObjects lists every object under v whose "command" names identifier.

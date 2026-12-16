@@ -314,9 +314,7 @@ func (db dispatchBucket) servedModel() string {
 // method's own doc comment above), so this error reports an incomplete
 // result, not a failed one.
 //
-// Price also prices every entry under the metrics bag's "dispatches" key
-// (KAN-201, flow-stats-views spec.md's "Per-dispatch cost SHALL be
-// derived through the same pricing path every other cost figure uses"),
+// Price also prices every entry under the metrics bag's "dispatches" key,
 // writing "dispatches.<agentId>.cost_usd" through the identical rate
 // resolution and chargeableTokens.cost arithmetic used for "models.
 // <model>" above -- never an implied average rate scaled from a model
@@ -698,8 +696,7 @@ func (s *Store) PriceDispatch(ctx context.Context, dispatchID int64) error {
 	return err
 }
 
-// priceDispatch is PriceDispatch, reporting whether the row priced, which
-// RepriceSince counts.
+// priceDispatch is PriceDispatch, reporting whether the row priced.
 func (s *Store) priceDispatch(ctx context.Context, dispatchID int64) (bool, error) {
 	var (
 		metrics   []byte
@@ -744,52 +741,4 @@ func (s *Store) priceDispatch(ctx context.Context, dispatchID int64) (bool, erro
 		return false, fmt.Errorf("store: price dispatch %d: %w", dispatchID, err)
 	}
 	return true, nil
-}
-
-// RepriceSince runs Price over every stage run started at or after since
-// (decision reprice-command), so dispatches harvested before Price could
-// resolve their served model get their cost, then PriceDispatch over every
-// dispatch row started since (decision dispatch-cost-on-row-metrics). A run
-// Price refuses with ErrTokensUnavailable or ErrPricingNotFound, or a
-// dispatch row left unpriced, counts as skipped; any other error stops and
-// returns.
-func (s *Store) RepriceSince(ctx context.Context, since time.Time) (priced, skipped int, err error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM stage_runs WHERE started_at >= $1 ORDER BY id`, since)
-	if err != nil {
-		return 0, 0, fmt.Errorf("store: reprice since %s: %w", since, err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return 0, 0, fmt.Errorf("store: reprice since %s: %w", since, err)
-	}
-	for _, id := range ids {
-		switch err := s.Price(ctx, id); {
-		case err == nil:
-			priced++
-		case errors.Is(err, ErrTokensUnavailable), errors.Is(err, ErrPricingNotFound):
-			skipped++
-		default:
-			return priced, skipped, err
-		}
-	}
-	rows, err = s.pool.Query(ctx, `SELECT id FROM dispatches WHERE started_at >= $1 ORDER BY id`, since)
-	if err != nil {
-		return priced, skipped, fmt.Errorf("store: reprice dispatches since %s: %w", since, err)
-	}
-	dispatchIDs, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return priced, skipped, fmt.Errorf("store: reprice dispatches since %s: %w", since, err)
-	}
-	for _, id := range dispatchIDs {
-		ok, err := s.priceDispatch(ctx, id)
-		if err != nil {
-			return priced, skipped, err
-		}
-		if ok {
-			priced++
-		} else {
-			skipped++
-		}
-	}
-	return priced, skipped, nil
 }

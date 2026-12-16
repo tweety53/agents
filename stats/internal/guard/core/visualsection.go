@@ -113,7 +113,7 @@ func TrimCell(c string) string {
 // runs collapsed to one space — the shape a header or a `Setting`/`Command`
 // name is compared in.
 func FoldCell(c string) string {
-	return strings.Join(strings.FieldsFunc(AwkLower(TrimCell(c)), func(r rune) bool {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(TrimCell(c)), func(r rune) bool {
 		return r < 0x80 && strings.ContainsRune(CSpace, r)
 	}), " ")
 }
@@ -148,7 +148,7 @@ func TextLines(text string) []string {
 func HeadingCount(text string) int {
 	n := 0
 	for _, l := range TextLines(text) {
-		if Heading.MatchString(AwkLower(l)) {
+		if Heading.MatchString(strings.ToLower(l)) {
 			n++
 		}
 	}
@@ -167,7 +167,7 @@ func SectionLines(text string) []Line {
 	in := false
 	for i, l := range TextLines(text) {
 		if vvHeadingLine.MatchString(l) {
-			own := Heading.MatchString(AwkLower(l))
+			own := Heading.MatchString(strings.ToLower(l))
 			level := len(l) - len(strings.TrimLeft(l, "#"))
 			if !(in && !own && level > 2) {
 				in = own

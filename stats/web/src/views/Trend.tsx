@@ -21,17 +21,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { TrendChange } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { Panel } from "../components/Panel";
-import { formatUsdCompact, sum } from "../format";
+import { QueryState } from "../components/QueryState";
+import { PERIOD_WEEKS, type WeekPeriodChip, formatUsdCompact, sum, weekWindowFor } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
-import { weekWindow } from "../lib/weekWindow";
-
-const PERIOD_WEEKS = { "8w": 8, "12w": 12, "26w": 26 } as const;
-type PeriodChip = keyof typeof PERIOD_WEEKS;
 
 interface Filters {
-  period: PeriodChip;
+  period: WeekPeriodChip;
   command: string;
   project: string | null;
   from: Date;
@@ -39,12 +35,7 @@ interface Filters {
   weeks: string[];
 }
 
-// Computed only when a Period chip is chosen.
-function windowFor(period: PeriodChip): Pick<Filters, "period" | "from" | "to" | "weeks"> {
-  return { period, ...weekWindow(PERIOD_WEEKS[period], Date.now()) };
-}
-
-const defaults = (): Filters => ({ ...windowFor("12w"), command: "/flow", project: null });
+const defaults = (): Filters => ({ ...weekWindowFor("12w"), command: "/flow", project: null });
 
 function median(xs: number[]): number | null {
   if (!xs.length) return null;
@@ -218,8 +209,8 @@ export function Trend() {
       </div>
       <div className="lb-fbar" role="toolbar" aria-label="Filters">
         <ChipGroup name="Period">
-          {(Object.keys(PERIOD_WEEKS) as PeriodChip[]).map((p) => (
-            <Chip key={p} on={f.period === p} onClick={() => setF({ ...f, ...windowFor(p) })}>
+          {(Object.keys(PERIOD_WEEKS) as WeekPeriodChip[]).map((p) => (
+            <Chip key={p} on={f.period === p} onClick={() => setF({ ...f, ...weekWindowFor(p) })}>
               {p}
             </Chip>
           ))}
@@ -250,10 +241,7 @@ export function Trend() {
         )}
       </div>
       {!ready ? (
-        // Loading, error, not-recorded and unmeasured read as Panel renders them.
-        <Panel title="Cost per finished change, by week" state={state}>
-          {() => null}
-        </Panel>
+        <QueryState title="Cost per finished change, by week" state={state} />
       ) : (
         <>
           <div className="tr-tiles">

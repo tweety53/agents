@@ -28,14 +28,11 @@ import (
 // one of panel-reviewer's base pairs. The decider is asked once: an answer breaking a rule, or a call that fails, falls back to
 // `primary` on panel-reviewer's first base pair.
 //
-// Each slot gets <session-worktree>/.superpowers/sdd/pair-judge/panel-<round>-<id>.pick, the line
-// `<model> <effort> <decider|fallback> slot <id>: <reason>`, which flow-guard hook
-// dispatch-tracker records as the dispatch's -pair-pick; stdout is `panel-<round>-<id>
-// <pair>` per slot.
+// Stdout is `panel-<round>-<id> <pair>` per slot.
 //
 // Exit 0 decided or skipped. Exit 2: usage (reason usage), an unreadable brief or diff
-// (input-unreadable), no pairs to read (policy-unreadable), no panel-reviewer base pair
-// (candidates-empty), or a pick that cannot be written (cannot-write-result).
+// (input-unreadable), no pairs to read (policy-unreadable), or no panel-reviewer base pair
+// (candidates-empty).
 //
 // Go, in flow-guard (stats/internal/guard/plans/reviewdecide.go).
 func init() { core.Registry["review-decide"] = reviewDecide }
@@ -89,7 +86,7 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 		b, rerr := os.ReadFile(filepath.Join(env.Getenv("FLOW_GUARD_REPO_ROOT"), "skills", f))
 		if rerr != nil {
 			cause := "review-decide prompt unreadable: " + rerr.Error()
-			return rdWrite(env, wt, round, rdFallback(base, cause), "fallback", cause, stdout, stderr)
+			return rdPrint(round, rdFallback(base, cause), cause, stdout, stderr)
 		}
 		system += string(b) + "\n"
 	}
@@ -99,13 +96,13 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	a, cause := rdAsk(env, rows, system, digest, base)
 	if a == nil {
-		return rdWrite(env, wt, round, rdFallback(base, cause), "fallback", cause, stdout, stderr)
+		return rdPrint(round, rdFallback(base, cause), cause, stdout, stderr)
 	}
 	if len(a.Panel) == 0 {
 		fmt.Fprintf(stdout, "review-decide: skip — %s\n", strings.TrimSpace(a.Reason))
 		return 0
 	}
-	return rdWrite(env, wt, round, a.Panel, "decider", "", stdout, stderr)
+	return rdPrint(round, a.Panel, "", stdout, stderr)
 }
 
 // rdAsk runs the decider once; a nil answer comes with the cause it cannot be used.
@@ -163,26 +160,13 @@ func rdFallback(base map[string][]string, cause string) []core.DecisionEntry {
 	return []core.DecisionEntry{{Slots: []string{"primary"}, Pair: base[core.BundleRole][0], Reason: cause}}
 }
 
-// rdWrite saves one pick per slot and prints its key and pair.
-func rdWrite(env core.Env, wt string, round int, panel []core.DecisionEntry, source, cause string, stdout, stderr io.Writer) int {
-	dir := filepath.Join(core.SDDDir(wt), "pair-judge")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fmt.Fprintln(stderr, "review-decide: "+err.Error())
-		core.Reason(env, "cannot-write-result")
-		return 2
-	}
+// rdPrint prints each slot's key and pair.
+func rdPrint(round int, panel []core.DecisionEntry, cause string, stdout, stderr io.Writer) int {
 	if cause != "" {
 		fmt.Fprintln(stderr, "review-decide: no usable decision, falling back — "+cause)
 	}
 	for _, p := range panel {
-		c, _ := pjParse(p.Pair)
 		key := fmt.Sprintf("panel-%d-%s", round, p.Slots[0])
-		line := c.line(source, "slot "+p.Slots[0]+": "+p.Reason) + "\n"
-		if err := os.WriteFile(filepath.Join(dir, key+".pick"), []byte(line), 0o644); err != nil {
-			fmt.Fprintln(stderr, "review-decide: "+err.Error())
-			core.Reason(env, "cannot-write-result")
-			return 2
-		}
 		fmt.Fprintf(stdout, "%s %s\n", key, p.Pair)
 	}
 	return 0

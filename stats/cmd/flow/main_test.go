@@ -43,3 +43,19 @@ func TestRunReadsTheEnvironmentItIsGiven(t *testing.T) {
 		t.Errorf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
+
+func TestInvokedAsGuardByArgv0(t *testing.T) {
+	t.Parallel()
+	for argv0, want := range map[string]bool{
+		"flow-guard":                    true,
+		"/home/u/.local/bin/flow-guard": true,
+		"flow":                          false,
+		"/home/u/.local/bin/flow":       false,
+		"/home/u/flow-guard/flow":       false,
+		"flow-guard-hook":               false,
+	} {
+		if got := invokedAsGuard(argv0); got != want {
+			t.Errorf("invokedAsGuard(%q) = %v, want %v", argv0, got, want)
+		}
+	}
+}

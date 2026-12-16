@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -26,7 +26,7 @@ func TestIngestGuardRuns(t *testing.T) {
 		}
 		return ".git\n", nil
 	}
-	key, _, err := fallback.ProjectKeyFrom(repo, commonDir)
+	key, _, err := config.ProjectKeyFrom(repo, commonDir)
 	if err != nil {
 		t.Fatal(err)
 	}

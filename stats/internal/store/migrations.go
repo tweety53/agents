@@ -43,11 +43,11 @@ func EmbeddedMigrationCount() (int, error) {
 const migrationsLockKey = 725_016_001
 
 // dbConn is satisfied by both *pgxpool.Pool and *pgxpool.Conn, so
-// migrationApplied and applyMigration can run either against the pool or
+// appliedMigrations and applyMigration can run either against the pool or
 // against the single connection RunMigrations holds the advisory lock on.
 type dbConn interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
@@ -105,12 +105,13 @@ func (s *Store) RunMigrations(ctx context.Context) (err error) {
 	}
 	sort.Strings(names)
 
+	applied, appliedErr := appliedMigrations(ctx, conn)
+	if appliedErr != nil {
+		return appliedErr
+	}
+
 	for _, name := range names {
-		applied, appliedErr := migrationApplied(ctx, conn, name)
-		if appliedErr != nil {
-			return appliedErr
-		}
-		if applied {
+		if applied[name] {
 			continue
 		}
 
@@ -127,15 +128,20 @@ func (s *Store) RunMigrations(ctx context.Context) (err error) {
 	return nil
 }
 
-func migrationApplied(ctx context.Context, conn dbConn, name string) (bool, error) {
-	var exists bool
-	err := conn.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1)", name,
-	).Scan(&exists)
+func appliedMigrations(ctx context.Context, conn dbConn) (map[string]bool, error) {
+	rows, err := conn.Query(ctx, "SELECT filename FROM schema_migrations")
 	if err != nil {
-		return false, fmt.Errorf("store: check migration %s: %w", name, err)
+		return nil, fmt.Errorf("store: load applied migrations: %w", err)
 	}
-	return exists, nil
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("store: load applied migrations: %w", err)
+	}
+	applied := make(map[string]bool, len(names))
+	for _, n := range names {
+		applied[n] = true
+	}
+	return applied, nil
 }
 
 func applyMigration(ctx context.Context, conn dbConn, name, sqlText string) error {

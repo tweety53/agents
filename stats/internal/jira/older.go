@@ -9,7 +9,7 @@ package jira
 //
 // A line some bucket already carries is not added again, so a replay after
 // a lost response -- the retry ladder re-runs the whole read-write sequence,
-// as Transition's does -- files each line once.
+// files each line once.
 
 import (
 	"context"
@@ -117,8 +117,7 @@ type bucket struct {
 }
 
 // FileOlder files lines into project's buckets and answers the key each line
-// landed in, aligned with lines. It retries transient failures as Transition
-// does.
+// landed in, aligned with lines. It retries transient failures as the rest of the client does.
 func (c *Client) FileOlder(ctx context.Context, project string, lines []string) ([]string, error) {
 	if !projectKeyRE.MatchString(project) {
 		return nil, fmt.Errorf("jira: %q is not a project key", project)

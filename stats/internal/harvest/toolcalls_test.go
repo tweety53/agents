@@ -251,40 +251,6 @@ func TestTranscriptGapsLastGapReachesTrailingMetaLine(t *testing.T) {
 	}
 }
 
-// TestTokenTranscriptPath: a cc- token names its agent's transcript -- the
-// session's own file for main, the agent's subagents file otherwise -- and
-// an mf-/fi- token names none.
-func TestTokenTranscriptPath(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	sess := "75ff2114-8338-4a5e-8d6d-462e72ab97c5"
-	main := filepath.Join(root, "proj", sess+".jsonl")
-	agent := filepath.Join(root, "proj", sess, "subagents", "agent-a18f.jsonl")
-	for _, p := range []string{main, agent} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range []struct {
-		token, path string
-		ok, found   bool
-	}{
-		{"cc-" + sess + "-main", main, true, true},
-		{"cc-" + sess + "-a18f", agent, true, true},
-		{"cc-" + sess + "-absent", "", true, false},
-		{"mf-7c3a91e2", "", false, false},
-		{"fi-7c3a91e2", "", false, false},
-	} {
-		path, ok, found, err := harvest.TokenTranscriptPath(root, c.token)
-		if err != nil || path != c.path || ok != c.ok || found != c.found {
-			t.Errorf("%s: path=%q ok=%v found=%v err=%v, want %q %v %v", c.token, path, ok, found, err, c.path, c.ok, c.found)
-		}
-	}
-}
-
 // TestTranscriptGapsKeyBashByItsCommand: a Bash call is filed under the
 // first word of the command it runs, past a leading cd and variable
 // assignments, so `cd <dir> && go test` is Bash go, not Bash cd.

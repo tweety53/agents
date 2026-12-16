@@ -30,7 +30,7 @@ func unfinishedTree(t *testing.T, findings string, files map[string]string) (str
 
 func TestUnfinished(t *testing.T) {
 	t.Parallel()
-	const plan = "spectre/changes/demo/tasks.md"
+	const plan = ".flow/changes/demo/tasks.md"
 	for _, c := range []struct {
 		name, findings string
 		files          map[string]string
@@ -69,12 +69,12 @@ func TestUnfinished(t *testing.T) {
 // one whose canonical plan cannot be reached is an error, never a verdict.
 func TestUnfinishedSatellite(t *testing.T) {
 	t.Parallel()
-	const link = "spectre/changes/demo/link.md"
+	const link = ".flow/changes/demo/link.md"
 	wt, env := unfinishedTree(t, `[]`, map[string]string{link: "## Part of\n\n`peer:canon-demo`\n"})
 	if got, err := Unfinished(env, wt, "demo", ""); err == nil {
 		t.Fatalf("an unresolvable satellite answered %q, want an error", got)
 	}
-	canon, _ := unfinishedTree(t, `[]`, map[string]string{"spectre/changes/canon-demo/tasks.md": "- [ ] 1\n"})
+	canon, _ := unfinishedTree(t, `[]`, map[string]string{".flow/changes/canon-demo/tasks.md": "- [ ] 1\n"})
 	got, err := Unfinished(env, wt, "demo", canon)
 	if err != nil || len(got) != 1 || !strings.Contains(got[0], canon) {
 		t.Fatalf("reasons %q, err %v; want the canonical plan's unchecked item", got, err)
@@ -83,7 +83,7 @@ func TestUnfinishedSatellite(t *testing.T) {
 
 func TestUnfinishedCannotTell(t *testing.T) {
 	t.Parallel()
-	const plan = "spectre/changes/demo/tasks.md"
+	const plan = ".flow/changes/demo/tasks.md"
 	for _, c := range []struct {
 		name, change, findings string
 		findErr                error

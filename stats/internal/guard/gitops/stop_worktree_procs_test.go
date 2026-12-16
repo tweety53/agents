@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,24 +69,28 @@ func swpEnv(t *testing.T, out string) *fx {
 	return newFx(t.TempDir(), answers, map[string]string{"PATH": bin})
 }
 
+// stop runs StopProcesses over the worktrees and returns its count, its NA reason and its output.
+func (f *fx) stop(wts ...string) (int, string, string) {
+	var o bytes.Buffer
+	n, na := StopProcesses(f.env, wts, &o)
+	return n, na, o.String()
+}
+
 // A process whose cwd is inside the worktree is SIGTERMed; one outside it is not.
 func TestStopWorktreeProcesses(t *testing.T) {
 	wt := t.TempDir()
 	wt, _ = filepath.EvalSymlinks(wt)
 	kills := swpFake(t, map[int]int{7: 7, 8: 8})
 	f := swpEnv(t, "p7\nn"+wt+"/src/app\np8\nn/elsewhere\n")
-	rc, out, errb := f.run(stopWorktreeProcesses, wt)
-	if rc != 0 {
-		t.Fatalf("exit %d: %s", rc, errb)
+	n, na, out := f.stop(wt)
+	if na != "" || n != 1 {
+		t.Fatalf("stopped %d, na %q", n, na)
 	}
 	if strings.Join(*kills, ",") != "terminated 7" {
 		t.Errorf("kills %q, want only pid 7 terminated", *kills)
 	}
-	if out != "STOPPED: 7 "+wt+" — sleep 300\nSTOP-WORKTREE-PROCESSES-OK: 1 stopped\n" {
+	if out != "STOPPED: 7 "+wt+" — sleep 300\n" {
 		t.Errorf("output %q", out)
-	}
-	if rc, _, _ := f.run(stopWorktreeProcesses); rc != 2 {
-		t.Errorf("no argument: exit %d, want 2", rc)
 	}
 }
 
@@ -97,9 +102,9 @@ func TestStopWorktreeProcessesSparesItsOwnPipeline(t *testing.T) {
 	wt, _ = filepath.EvalSymlinks(wt)
 	kills := swpFake(t, map[int]int{7: syscall.Getpgrp()})
 	f := swpEnv(t, "p7\nn"+wt+"\np9\nn"+wt+"\n")
-	rc, out, _ := f.run(stopWorktreeProcesses, wt)
-	if rc != 0 || len(*kills) != 0 || out != "STOP-WORKTREE-PROCESSES-OK: 0 stopped\n" {
-		t.Errorf("rc %d, kills %q, output %q", rc, *kills, out)
+	n, _, out := f.stop(wt)
+	if n != 0 || len(*kills) != 0 || out != "" {
+		t.Errorf("n %d, kills %q, output %q", n, *kills, out)
 	}
 
 	// The guard's own process and its ancestors (via `ps -o ppid=`) are
@@ -109,22 +114,22 @@ func TestStopWorktreeProcessesSparesItsOwnPipeline(t *testing.T) {
 	f = swpEnv(t, "p"+strconv.Itoa(self)+"\nn"+wt+"\np"+strconv.Itoa(parent)+"\nn"+wt+"\n")
 	f.fe.Answers["ps -o ppid= -p "+strconv.Itoa(self)] = ok(strconv.Itoa(parent) + "\n")
 	f.fe.Answers["ps -o ppid= -p "+strconv.Itoa(parent)] = ok("1\n")
-	rc, out, _ = f.run(stopWorktreeProcesses, wt)
-	if rc != 0 || len(*kills) != 0 || out != "STOP-WORKTREE-PROCESSES-OK: 0 stopped\n" {
-		t.Errorf("ancestors: rc %d, kills %q, output %q", rc, *kills, out)
+	n, _, out = f.stop(wt)
+	if n != 0 || len(*kills) != 0 || out != "" {
+		t.Errorf("ancestors: n %d, kills %q, output %q", n, *kills, out)
 	}
 }
 
-// No lsof on PATH is NA, exit 0; a failing lsof with no output is NA too.
+// No lsof on PATH is NA; a failing lsof with no output is NA too.
 func TestStopWorktreeProcessesNA(t *testing.T) {
 	f := newFx(t.TempDir(), nil, map[string]string{"PATH": t.TempDir()})
-	if rc, out, _ := f.run(stopWorktreeProcesses, "wt"); rc != 0 || out != "STOP-WORKTREE-PROCESSES-NA: lsof is not on PATH\n" {
-		t.Errorf("no lsof: rc %d, output %q", rc, out)
+	if _, na, _ := f.stop("wt"); na != "lsof is not on PATH" {
+		t.Errorf("no lsof: na %q", na)
 	}
 	bin := t.TempDir()
 	onPath(t, bin+"/lsof")
 	f = newFx(t.TempDir(), map[string]core.Result{bin + "/lsof -nP -d cwd -Fpn": code(1)}, map[string]string{"PATH": bin})
-	if rc, out, _ := f.run(stopWorktreeProcesses, "wt"); rc != 0 || out != "STOP-WORKTREE-PROCESSES-NA: lsof failed: exit status 1\n" {
-		t.Errorf("lsof failed: rc %d, output %q", rc, out)
+	if _, na, _ := f.stop("wt"); na != "lsof failed: exit status 1" {
+		t.Errorf("lsof failed: na %q", na)
 	}
 }

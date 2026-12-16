@@ -21,11 +21,11 @@ const tasks: PlanTask[] = [
 
 describe("mainNow", () => {
   it("names a running implementer by its task title, time and model", () =>
-    expect(mainNow([run("flow.sdd-tdd", 0)], [d("task-3-implementer", 5, undefined, { taskId: "3", modelVersion: "claude-opus-5-5" })], tasks, false, T0 + 17 * 60000)).toBe(
+    expect(mainNow([run("flow.implement", 0)], [d("task-3-implementer", 5, undefined, { taskId: "3", modelVersion: "claude-opus-5-5" })], tasks, false, T0 + 17 * 60000)).toBe(
       'Implementing task 3 "Run view" · 12m · opus 5.5',
     ));
   it("names a running review round", () =>
-    expect(mainNow([run("flow.review-panel", 0)], [d("panel-2-primary", 1, undefined, { role: "reviewer" })], tasks, false, T0 + 3 * 60000)).toBe(
+    expect(mainNow([run("flow.review", 0)], [d("panel-2-primary", 1, undefined, { role: "reviewer" })], tasks, false, T0 + 3 * 60000)).toBe(
       "Code review round 2: primary · 2m · opus",
     ));
   it("names the open stage when no dispatch runs", () => expect(mainNow([run("flow.verify", 0)], [], tasks, false, T0 + 4 * 60000)).toBe("Verifying · 4m"));
@@ -38,7 +38,7 @@ describe("mainNow", () => {
 
 describe("mainProgress", () => {
   it("marks ran phases done, the open one current, the rest pending; Self-review between landing and cleanup", () => {
-    const p = mainProgress([run("flow.kickoff", 0, 1), run("flow.sdd-tdd", 2, 3), run("flow.review-panel", 4)]);
+    const p = mainProgress([run("flow.plan", 0, 1), run("flow.implement", 2, 3), run("flow.review", 4)]);
     expect(p.map((x) => `${x.phase}:${x.state}`)).toEqual([
       "Planning:done",
       "Implementation:done",

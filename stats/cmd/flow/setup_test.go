@@ -20,13 +20,10 @@ import (
 )
 
 // registrationCount is how many lines registerHooks prints per run besides its heading: one per
-// hook entry plus the permission.
+// hook entry.
 func registrationCount() int {
 	n := 0
 	for _, c := range hookChecks {
-		if c.permission != "" {
-			n++
-		}
 		n += len(c.regs)
 	}
 	return n
@@ -104,7 +101,7 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
   "hooks": {
     "PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh", "timeout": 5}]},
-      {"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true"}]}
+      {"matcher": "*", "hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true"}]}
     ],
     "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]
   },
@@ -120,9 +117,6 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 	if !strings.Contains(out, `  ✓ set "timeout": 300 on PreToolUse hook block-unsafe-commands`) {
 		t.Fatalf("the timeout-less block-unsafe hook was not fixed:\n%s", out)
 	}
-	if !strings.Contains(out, `  ✓ set "matcher": "*" on PreToolUse hook block-unsafe-commands`) {
-		t.Fatalf("the block-unsafe hook's narrow matcher was not widened:\n%s", out)
-	}
 	assertAllRegistered(t, path)
 	got, _ := os.ReadFile(path)
 	s := string(got)
@@ -136,9 +130,8 @@ func TestRegisterHooksKeepsForeignKeysAndHooks(t *testing.T) {
 	}
 }
 
-// withoutFlowHooks is settings b with the permissions hookChecks allow and every hook entry whose
-// command runs flow-guard-hook removed, then every group and event that removal empties — what is
-// left is the part no flow install owns.
+// withoutFlowHooks is settings b with every hook entry whose command runs flow-guard-hook removed,
+// then every group and event that removal empties — what is left is the part no flow install owns.
 func withoutFlowHooks(t *testing.T, b []byte) any {
 	t.Helper()
 	v, err := decodeJSON(b)
@@ -146,15 +139,6 @@ func withoutFlowHooks(t *testing.T, b []byte) any {
 		t.Fatalf("decode: %v\n%s", err, b)
 	}
 	root := v.(map[string]any)
-	if perms, ok := root["permissions"].(map[string]any); ok {
-		var allow []any
-		for _, a := range perms["allow"].([]any) {
-			if !slices.ContainsFunc(hookChecks, func(c hookCheck) bool { return c.permission != "" && a == c.permission }) {
-				allow = append(allow, a)
-			}
-		}
-		perms["allow"] = allow
-	}
 	hooks, _ := root["hooks"].(map[string]any)
 	for event, gs := range hooks {
 		var groups []any
@@ -188,7 +172,7 @@ func withoutFlowHooks(t *testing.T, b []byte) any {
 // TestRegisterHooksLeavesOtherToolsSettingsIntact: a settings.json carrying other tools' hooks
 // (on the events and matchers flow registers on too), plugins, a status line, odd numbers and
 // HTML-ish strings comes out of the merge with everything but its flow-guard-hook entries
-// unchanged — every key, value, matcher and array order — and a deleted flow hook gone.
+// unchanged — every key, value, matcher and array order.
 func TestRegisterHooksLeavesOtherToolsSettingsIntact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	in := `{
@@ -223,82 +207,6 @@ func TestRegisterHooksLeavesOtherToolsSettingsIntact(t *testing.T) {
 	for _, lit := range []string{"12345678901234567890", "1e-7", `"<a & b>"`} {
 		if !strings.Contains(string(got), lit) {
 			t.Errorf("%s not written as read:\n%s", lit, got)
-		}
-	}
-	if strings.Contains(string(got), "enforce-agent-baseline") {
-		t.Errorf("the deleted flow hook is still registered:\n%s", got)
-	}
-}
-
-// A registration of a hook flow-guard-hook no longer has is removed: its entry, its group once
-// empty, its event once empty. A foreign entry sharing the group stays.
-func TestRegisterHooksRemovesDeletedHooks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	cmd := func(name string) string {
-		return `{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook ` + name + ` || true"}`
-	}
-	in := `{"hooks": {
-    "PreToolUse": [
-      {"matcher": "Agent|Task", "hooks": [` + cmd("enforce-agent-baseline") + `]},
-      {"matcher": "Agent|Task", "hooks": [` + cmd("enforce-loop-dispatch") + `, {"type": "command", "command": "mine.sh"}]},
-      {"hooks": [` + cmd("flow-session-activity") + `]}
-    ],
-    "PostToolUse": [{"matcher": "Read|Skill", "hooks": [` + cmd("flow-skill-load") + `]}],
-    "UserPromptSubmit": [{"hooks": [` + cmd("flow-active-change") + `]}],
-    "SessionEnd": [{"hooks": [` + cmd("flow-session-activity") + `]}],
-    "SubagentStop": [{"hooks": [` + cmd("await-own-agents") + `]}]
-  }}`
-	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := runRegister(t, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(path)
-	s := string(got)
-	for _, name := range removedHooks {
-		if strings.Contains(s, " hook "+name+" ") {
-			t.Errorf("%s still registered:\n%s", name, s)
-		}
-	}
-	for _, want := range []string{"  ✓ removed SubagentStop hook await-own-agents", "  ✓ removed PreToolUse hook enforce-agent-baseline"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q line:\n%s", want, out)
-		}
-	}
-	for _, gone := range []string{`"UserPromptSubmit"`, `"SessionEnd"`} {
-		if strings.Contains(s, gone) {
-			t.Errorf("emptied event %s kept:\n%s", gone, s)
-		}
-	}
-	if !strings.Contains(s, `"command": "mine.sh"`) {
-		t.Errorf("foreign entry sharing a group lost:\n%s", s)
-	}
-	assertAllRegistered(t, path)
-}
-
-// A group that is no object is left as it is, and a deleted
-// hook's command ending at its name, with no `|| true`, is still removed.
-func TestRegisterHooksRemovesDeletedHooksFromOddShapes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	in := `{"hooks": {
-    "PreToolUse": ["x", {"hooks": [{"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook await-own-agents"}]}]
-  }}`
-	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runRegister(t, path); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(path)
-	s := string(got)
-	if strings.Contains(s, "hook await-own-agents") {
-		t.Errorf("await-own-agents still registered:\n%s", s)
-	}
-	for _, want := range []string{`"x"`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("user value %s lost:\n%s", want, s)
 		}
 	}
 }
@@ -387,12 +295,6 @@ func TestRunSetupRegisterHooksRefusesMalformedBeforeInstalling(t *testing.T) {
 // so each reg's command, matcher and timeout must be the ones its snippet shows.
 func TestHookChecksMatchTheirSnippets(t *testing.T) {
 	for _, c := range hookChecks {
-		if c.permission != "" {
-			if !strings.Contains(c.snippet, `"`+c.permission+`"`) {
-				t.Errorf("%s: snippet lacks %q", c.label, c.permission)
-			}
-			continue
-		}
 		if !strings.Contains(c.snippet, strings.ReplaceAll(hookCommand(c.identifier), `"`, `\"`)) {
 			t.Errorf("%s: snippet lacks the command", c.label)
 		}
@@ -408,112 +310,16 @@ func TestHookChecksMatchTheirSnippets(t *testing.T) {
 	}
 }
 
-// TestLegacyJournalsWarnNamesEachFile: `flow setup global` warns, naming
-// each file, while a pre-removal CLI's non-empty journal sits under the
-// state root -- nothing replays it any more -- and stays silent for an
-// empty one, a .setaside or a .lock.
-func TestLegacyJournalsWarnNamesEachFile(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "proj-1234abcd")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{
-		"kan-1.journal": "{}\n", "kan-1.journal.stage": "{}\n", "kan-2.journal.record": "{}\n",
-		"kan-3.journal": "", "kan-4.journal.setaside": "{}\n", "kan-5.journal.lock": "x",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var stderr bytes.Buffer
-	warnLegacyJournals(root, &stderr)
-	got := stderr.String()
-	for _, want := range []string{"kan-1.journal\n", "kan-1.journal.stage\n", "kan-2.journal.record\n"} {
-		if !strings.Contains(got, filepath.Join(dir, want)) {
-			t.Errorf("warning %q does not name %s", got, want)
-		}
-	}
-	for _, not := range []string{"kan-3", "kan-4", "kan-5"} {
-		if strings.Contains(got, not) {
-			t.Errorf("warning %q names %s", got, not)
-		}
-	}
-	stderr.Reset()
-	warnLegacyJournals(t.TempDir(), &stderr)
-	if stderr.Len() != 0 {
-		t.Errorf("an empty state root warned: %q", stderr.String())
-	}
-}
-
-// A hook registered under a narrower matcher than its check's is warned about with the snippet.
-func TestWarnUnregisteredHookNamesANarrowMatcher(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	in := `{"hooks": {"PreToolUse": [{"matcher": "Edit|Bash", "hooks": [{"type": "command", "command": "` +
-		`\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true", "timeout": 300}]}]}}`
-	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	s := &installer{stdout: &out, stderr: &out}
-	for _, c := range hookChecks {
-		if c.identifier == "block-unsafe-commands" {
-			s.warnUnregisteredHook(path, c)
-		}
-	}
-	if !strings.Contains(out.String(), `without "matcher": "*"`) {
-		t.Fatalf("no matcher warning:\n%s", out.String())
-	}
-}
-
-// A narrow-matcher group the user's own hook shares keeps its matcher and that hook; the flow
-// entry moves to its own "*" group.
-func TestRegisterHooksSplitsASharedNarrowGroup(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	in := `{"hooks": {"PreToolUse": [{"matcher": "Edit|Bash", "hooks": [
-  {"type": "command", "command": "mine.sh"},
-  {"type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook block-unsafe-commands || true", "timeout": 300}]}]}}`
-	if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runRegister(t, path); err != nil {
-		t.Fatal(err)
-	}
-	assertAllRegistered(t, path)
-	b, _ := os.ReadFile(path)
-	v, err := decodeJSON(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	groups, _ := v.(map[string]any)["hooks"].(map[string]any)["PreToolUse"].([]any)
-	var user, flow map[string]any
-	for _, g := range groups {
-		m := g.(map[string]any)
-		if len(commandObjects(m, "mine.sh")) > 0 {
-			user = m
-		}
-		if len(commandObjects(m, "block-unsafe-commands")) > 0 {
-			flow = m
-		}
-	}
-	if user == nil || user["matcher"] != "Edit|Bash" || len(user["hooks"].([]any)) != 1 {
-		t.Fatalf("the user's group changed: %s", b)
-	}
-	if flow == nil || flow["matcher"] != "*" || len(flow["hooks"].([]any)) != 1 {
-		t.Fatalf("the flow entry is not alone in a \"*\" group: %s", b)
-	}
-}
-
 // --- runSetup end to end, in process ---
 //
 // Every case runs runSetup against a temp HOME with a getenv map, so nothing reads or writes the
 // operator's home, and with setupFakes for its subprocesses: `go build -o dest` writes a stub
-// flow-guard to dest, and `git rev-parse` answers from linkedWorktrees. The real build and git, and
+// flow to dest, and `git rev-parse` answers from linkedWorktrees. The real build and git, and
 // the hooks the installer registers actually running, are covered by stats/internal/setuptest
 // (integration).
 
-// fakeGuard is the stub `go build` writes; setupFakes' isGuardBuild recognises it.
-const fakeGuard = "#!/bin/sh\n# fake flow-guard build\n"
+// fakeGuard is the stub `go build` writes.
+const fakeGuard = "#!/bin/sh\n# fake flow build\n"
 
 // linkedWorktrees maps a fixtureWorktree to its main checkout's git common dir.
 var linkedWorktrees sync.Map
@@ -542,10 +348,6 @@ func setupFakes(s *installer) *installer {
 			return core.Result{Stdout: []byte(common.(string) + "/worktrees/wt\n")}
 		}
 		return core.Result{Code: 2, Stderr: []byte(fmt.Sprintf("unexpected %s %v\n", c.Name, c.Args))}
-	}
-	s.isGuardBuild = func(path string) bool {
-		b, err := os.ReadFile(path)
-		return err == nil && string(b) == fakeGuard
 	}
 	return s
 }
@@ -608,8 +410,7 @@ func fixtureRepo(t *testing.T, badRule bool) string {
 		"rules/unterminated.mdc": "---\ndescription: fixture unterminated frontmatter\nalwaysApply: true\n\n# Unterminated\nBODY-UNTERMINATED\n",
 		// A value that merely starts with `true` must not be read as `true`.
 		"rules/tricky-prefix.mdc": "---\ndescription: fixture tricky value\nalwaysApply: true_for_kotlin_only\n---\n\n# Tricky\nBODY-TRICKY-PREFIX\n",
-		// An always-on rule carrying a CORE excerpt: the block gets the core plus a pointer.
-		"rules/cored.mdc":         "---\ndescription: fixture rule with a core excerpt\nalwaysApply: true\n---\n\n# Cored\n<!-- core -->\nBODY-CORE-EXCERPT\n<!-- /core -->\n\n## Detail\nBODY-AFTER-CORE\n",
+		"rules/cored.mdc":         "---\ndescription: fixture always-on rule\nalwaysApply: true\n---\n\n# Cored\nBODY-CORE-EXCERPT\n\n## Detail\nBODY-AFTER-CORE\n",
 		"rules/agent-baseline.md": "# fixture agent baseline\n",
 	}
 	if badRule {
@@ -720,9 +521,8 @@ func TestSetupGlobalInstallsFixtureRepo(t *testing.T) {
 		mustContain(t, "the managed block", block, "BODY-GOOD-ALWAYS")
 		mustNotContain(t, "the managed block", block, "BODY-OPT-IN", "BODY-UNTERMINATED", "BODY-TRICKY-PREFIX")
 	})
-	t.Run("a core excerpt goes in the block and the full text is linked", func(t *testing.T) {
-		mustContain(t, "the managed block", block, "BODY-CORE-EXCERPT", "Full rule: `~/.claude/rules/cored.md`.")
-		mustNotContain(t, "the managed block", block, "BODY-AFTER-CORE", "<!-- core -->")
+	t.Run("an always-on rule goes in the block whole and its full text is linked", func(t *testing.T) {
+		mustContain(t, "the managed block", block, "BODY-CORE-EXCERPT", "BODY-AFTER-CORE")
 		mustSymlink(t, filepath.Join(rules, "cored.md"), filepath.Join(rules, "agent-baseline.md"))
 		mustContain(t, "the linked full text", readFile(t, filepath.Join(rules, "cored.md")), "BODY-AFTER-CORE")
 	})
@@ -739,8 +539,8 @@ func TestSetupGlobalInstallsFixtureRepo(t *testing.T) {
 		ag := filepath.Join(home, ".gemini/config")
 		mustSymlink(t, filepath.Join(home, ".claude/skills/demo-skill"), filepath.Join(ag, "skills/demo-skill"), filepath.Join(ag, "rules/agent-baseline.md"))
 		mustExecutable(t, filepath.Join(ag, "hooks/flow-guard-hook"), filepath.Join(home, ".local/bin/flow-guard"))
-		mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "Full rule: `~/.gemini/config/rules/cored.md`.")
-		mustContain(t, "hooks.json", readFile(t, filepath.Join(ag, "hooks.json")), "flow-dispatch-tracker")
+		mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "BODY-AFTER-CORE")
+		mustContain(t, "hooks.json", readFile(t, filepath.Join(ag, "hooks.json")), "flow-dispatch-tracker", "flow-steps-sync")
 	})
 	t.Run("no retired harness directory is written", func(t *testing.T) {
 		mustBeAbsent(t, filepath.Join(home, ".cursor"), filepath.Join(home, ".codex"))
@@ -767,9 +567,9 @@ func TestSetupGlobalInstallsTheRealRepo(t *testing.T) {
 	repo, home := repoRoot(t), t.TempDir()
 	mustInstall(t, repo, home, "global")
 
-	t.Run("every skill and mod links and resolves", func(t *testing.T) {
+	t.Run("every skill links and resolves", func(t *testing.T) {
 		var want []string
-		for _, dir := range []string{"skills", "mods"} {
+		for _, dir := range []string{"skills"} {
 			for _, n := range entries(filepath.Join(repo, dir)) {
 				if isDir(filepath.Join(repo, dir, n)) {
 					want = append(want, n)
@@ -809,7 +609,6 @@ func TestSetupGlobalInstallsTheRealRepo(t *testing.T) {
 		block := readFile(t, filepath.Join(home, ".claude/CLAUDE.md"))
 		mustContain(t, "the managed block", block, "Commit scope names the module moved")
 		mustNotContain(t, "the managed block", block, "Full rule: `~/.claude/rules/")
-		mustSymlink(t, filepath.Join(home, ".claude/rules/global.md"))
 	})
 	t.Run("the flow-<effort> agents install without model and without forking tools", func(t *testing.T) {
 		agents := filepath.Join(home, ".claude/agents")
@@ -869,12 +668,12 @@ func TestSetupAntigravityInstallsSkillsRulesAndHooks(t *testing.T) {
 	ag := filepath.Join(home, ".gemini/config")
 	mustSymlink(t, filepath.Join(ag, "skills/demo-skill"), filepath.Join(ag, "rules/agent-baseline.md"))
 	mustExecutable(t, filepath.Join(ag, "hooks/flow-guard-hook"), filepath.Join(home, ".local/bin/flow-guard"))
-	mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "Full rule: `~/.gemini/config/rules/cored.md`.")
+	mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "BODY-AFTER-CORE")
 	var hooks map[string]any
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(ag, "hooks.json"))), &hooks); err != nil {
 		t.Fatalf("hooks.json invalid JSON: %v", err)
 	}
-	for _, k := range []string{"flow-dispatch-tracker", "flow-block-unsafe-commands"} {
+	for _, k := range []string{"flow-dispatch-tracker", "flow-block-unsafe-commands", "flow-steps-sync"} {
 		if _, ok := hooks[k]; !ok {
 			t.Errorf("hooks.json missing %q", k)
 		}
@@ -882,18 +681,18 @@ func TestSetupAntigravityInstallsSkillsRulesAndHooks(t *testing.T) {
 	mustBeAbsent(t, filepath.Join(home, ".claude"))
 }
 
-func TestSetupAntigravityKeepsUserContentPrunesStaleHooksAndRefusesBadJSON(t *testing.T) {
+func TestSetupAntigravityKeepsUserContentAndRefusesBadJSON(t *testing.T) {
 	repo, home := fixtureRepo(t, false), t.TempDir()
 	ag := filepath.Join(home, ".gemini/config")
 	writeFile(t, filepath.Join(ag, "AGENTS.md"), 0o644, "# My personal notes\n")
-	writeFile(t, filepath.Join(ag, "hooks.json"), 0o644, `{"my-custom-hook":{"PreInvocation":[{"type":"command","command":"echo hi"}]},"flow-enforce-agent-baseline":{"PreToolUse":[]}}`+"\n")
+	writeFile(t, filepath.Join(ag, "hooks.json"), 0o644, `{"my-custom-hook":{"PreInvocation":[{"type":"command","command":"echo hi"}]}}`+"\n")
 	mustInstall(t, repo, home, "antigravity")
 	mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "# My personal notes", claudeMDBegin)
 	var hooks map[string]any
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(ag, "hooks.json"))), &hooks); err != nil {
 		t.Fatalf("hooks.json invalid JSON: %v", err)
 	}
-	for k, want := range map[string]bool{"my-custom-hook": true, "flow-enforce-agent-baseline": false, "flow-dispatch-tracker": true} {
+	for k, want := range map[string]bool{"my-custom-hook": true, "flow-dispatch-tracker": true} {
 		if _, ok := hooks[k]; ok != want {
 			t.Errorf("hooks.json key %q present = %v, want %v", k, ok, want)
 		}
@@ -1053,7 +852,6 @@ func TestSetupKeepsHandWrittenContentModeAndFirstBackup(t *testing.T) {
 func TestSetupAbortsBeforeInstallingAnything(t *testing.T) {
 	for _, c := range []struct{ name, file, body, offender string }{
 		{"a rule body carrying a delimiter", "", "", "bad-delimiter.mdc"},
-		{"an unbalanced core marker", "rules/unbalanced.mdc", "---\ndescription: fixture unbalanced core\nalwaysApply: true\n---\n\n# Unbalanced\n<!-- core -->\nBODY-UNBALANCED\n", "unbalanced.mdc"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo, home := fixtureRepo(t, c.file == ""), t.TempDir()
@@ -1139,40 +937,52 @@ func TestSetupRefusesRetiredModes(t *testing.T) {
 }
 
 func TestSetupInstallsTheGuardBinaryAndLeavesTheUsersOwnFiles(t *testing.T) {
-	const marker = "# flow script shim — written by setup.sh global; do not edit"
 	repo, home := fixtureRepo(t, false), t.TempDir()
 	bin := filepath.Join(home, ".local/bin")
-	writeFile(t, filepath.Join(bin, "check-plan-shape.sh"), 0o755, "#!/bin/sh\n"+marker+"\nexec '/old/scripts/check-plan-shape.sh' \"$@\"\n")
-	writeFile(t, filepath.Join(bin, "flow-guard"), 0o755, "#!/bin/sh\n"+marker+"\nexec '/old/scripts/flow-guard' \"$@\"\n")
 	own := "#!/bin/sh\necho mine\n"
 	writeFile(t, filepath.Join(bin, "mine.sh"), 0o755, own)
 
 	mustInstall(t, repo, home, "global")
-	for _, name := range entries(bin) {
-		if strings.Contains(readFile(t, filepath.Join(bin, name)), marker+"\n") {
-			t.Errorf("marked shim %s is left", name)
-		}
-	}
 	mustExecutable(t, filepath.Join(bin, "flow-guard"))
-	mustBeAbsent(t, filepath.Join(bin, "check-plan-shape.sh"))
 	if got := readFile(t, filepath.Join(bin, "mine.sh")); got != own {
-		t.Errorf("an unmarked file changed: %q", got)
+		t.Errorf("an unrelated file changed: %q", got)
 	}
 
-	// A user's file in flow-guard's place is skipped, never overwritten: the run fails, the file stays.
+	// A regular file in flow-guard's place is replaced by the symlink to flow; a re-run leaves it.
 	other := t.TempDir()
-	userOwn := "#!/bin/sh\necho users own flow-guard\n"
-	writeFile(t, filepath.Join(other, ".local/bin/flow-guard"), 0o755, userOwn)
-	if code, _ := install(t, repo, other, nil, "global"); code != 1 {
-		t.Errorf("a user's flow-guard: exit %d, want 1", code)
+	writeFile(t, filepath.Join(other, ".local/bin/flow-guard"), 0o755, "#!/bin/sh\necho users own flow-guard\n")
+	mustInstall(t, repo, other, "global")
+	link := filepath.Join(other, ".local/bin/flow-guard")
+	if to, err := os.Readlink(link); err != nil || to != "flow" {
+		t.Errorf("flow-guard = %q, %v; want a symlink to flow", to, err)
 	}
-	if got := readFile(t, filepath.Join(other, ".local/bin/flow-guard")); got != userOwn {
-		t.Errorf("the user's flow-guard changed: %q", got)
+	before, _ := os.Lstat(link)
+	mustInstall(t, repo, other, "global")
+	if after, _ := os.Lstat(link); !os.SameFile(before, after) {
+		t.Errorf("a re-run replaced the flow-guard symlink")
 	}
 
-	// guard-binary (make restart's call) installs flow-guard alone.
+	// guard-binary (make restart's call) installs flow and flow-guard alone.
 	alone := t.TempDir()
 	mustInstall(t, repo, alone, "guard-binary")
 	mustExecutable(t, filepath.Join(alone, ".local/bin/flow-guard"))
 	mustBeAbsent(t, filepath.Join(alone, ".claude"))
+}
+
+// A failed build of flow leaves the real flow-guard in place rather than swapping it for a link at
+// a flow that was not built.
+func TestInstallGuardBinaryKeepsFlowGuardWhenTheBuildFails(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	writeFile(t, filepath.Join(bin, "flow-guard"), 0o755, "old guard\n")
+	var out bytes.Buffer
+	s := &installer{repo: t.TempDir(), stdout: &out, stderr: &out}
+	s.exec = func(core.Call) core.Result { return core.Result{Code: 1, Stderr: []byte("build failed\n")} }
+	s.installGuardBinary(bin)
+	if _, err := os.Readlink(filepath.Join(bin, "flow-guard")); err == nil {
+		t.Fatalf("flow-guard became a link after a failed build: %s", out.String())
+	}
+	if got := readFile(t, filepath.Join(bin, "flow-guard")); got != "old guard\n" {
+		t.Errorf("flow-guard = %q, want the old guard kept", got)
+	}
 }

@@ -364,9 +364,6 @@ type BeginStageRequest struct {
 	Command      string
 	Stage        string
 	StartedAt    time.Time
-	// JiraKey, with ChangeName empty, records a /flow-plan session that
-	// has no change yet -- accepted for the plan.session stage only.
-	JiraKey string
 	// Request tags the run with the /flow-interactive request it works on
 	// (KAN-1061); nil for every other run.
 	Request *int
@@ -413,9 +410,6 @@ type EndStageRequest struct {
 	// outcome -- fix-rounds, panel-rounds and findings-by-severity travel
 	// this way from `stage end`'s own flags.
 	Metrics json.RawMessage
-	// JiraKey, with ChangeName empty, closes the open plan session for
-	// this Jira key instead of an open stage run for a change.
-	JiraKey string
 	// SessionToken, when set, makes the daemon close the open run begun
 	// under it before falling back to the highest open attempt.
 	SessionToken string
@@ -435,7 +429,6 @@ type beginStageWireRequest struct {
 	Command          string  `json:"command"`
 	Stage            string  `json:"stage"`
 	StartedAt        string  `json:"startedAt"`
-	JiraKey          string  `json:"jiraKey,omitempty"`
 	Request          *int    `json:"request,omitempty"`
 }
 
@@ -455,7 +448,6 @@ type endStageWireRequest struct {
 	EndedAt    string          `json:"endedAt"`
 	Outcome    string          `json:"outcome"`
 	Metrics    json.RawMessage `json:"metrics,omitempty"`
-	JiraKey    string          `json:"jiraKey,omitempty"`
 	// SessionToken is omitted when empty, so a no-token end reads exactly
 	// as before.
 	SessionToken string `json:"sessionToken,omitempty"`
@@ -548,7 +540,6 @@ func (c *Client) BeginStage(ctx context.Context, in BeginStageRequest) (BeginSta
 		Command:          in.Command,
 		Stage:            in.Stage,
 		StartedAt:        in.StartedAt.UTC().Format(time.RFC3339Nano),
-		JiraKey:          in.JiraKey,
 		Request:          in.Request,
 	}
 	respBody, status, err := c.sendJSON(ctx, http.MethodPost, c.stagesBeginURL(), wire)
@@ -587,7 +578,6 @@ func (c *Client) EndStage(ctx context.Context, in EndStageRequest) (BeginStageRe
 		EndedAt:      in.EndedAt.UTC().Format(time.RFC3339Nano),
 		Outcome:      in.Outcome,
 		Metrics:      in.Metrics,
-		JiraKey:      in.JiraKey,
 		SessionToken: in.SessionToken,
 		Request:      in.Request,
 	}
@@ -808,11 +798,8 @@ func (c *Client) RecordFinding(ctx context.Context, project, change string, in r
 	return out, status == http.StatusCreated, nil
 }
 
-// SetFindingStatus rewrites one finding's status, and its deferral
-// category -- the whole of what a fix round changes about a finding it has
-// resolved. The category rides beside a `deferred <reason>` status and is
-// omitted from the body when empty, which is also how a category an
-// earlier deferral set gets cleared. A ref the change holds no finding
+// SetFindingStatus rewrites one finding's status -- the whole of what a fix
+// round changes about a finding it has resolved. A ref the change holds no finding
 // under is ErrNotFound, never ErrUnavailable: the daemon answered, and a
 // mistyped ref is not an outage.
 // A `deferred <reason>` status against a finding whose severity is not
@@ -820,8 +807,8 @@ func (c *Client) RecordFinding(ctx context.Context, project, change string, in r
 // own doc comment -- the store having been reached and having refused, the
 // same reason 404 is not ErrUnavailable either. See RecordDispatch's doc
 // comment for how every other outcome is classified.
-func (c *Client) SetFindingStatus(ctx context.Context, project, change, ref, status, category string) error {
-	body := findingStatusWireRequest{Status: status, Category: category}
+func (c *Client) SetFindingStatus(ctx context.Context, project, change, ref, status string) error {
+	body := findingStatusWireRequest{Status: status}
 	_, err := c.writeRecord(ctx, http.MethodPatch,
 		c.recordsURL(project, change)+"/findings/"+url.PathEscape(ref), body,
 		map[int]bool{http.StatusNoContent: true}, nil)
@@ -924,25 +911,10 @@ func (c *Client) EndRequest(ctx context.Context, project, change string, in reco
 	return out, nil
 }
 
-// RecordVerifyRun records one verify run for project/change.
-func (c *Client) RecordVerifyRun(ctx context.Context, project, change string, in records.VerifyRun) (records.VerifyRun, error) {
-	var out records.VerifyRun
-	_, err := c.writeRecord(ctx, http.MethodPost, c.recordsURL(project, change)+"/runs", in,
-		map[int]bool{http.StatusCreated: true}, &out)
-	if err != nil {
-		return records.VerifyRun{}, err
-	}
-	return out, nil
-}
-
 // findingStatusWireRequest is the body PATCH .../findings/{ref} carries:
-// the status a fix round rewrites, plus the deferral category that rides
-// beside a deferred status. The category is omitempty so a category-less
-// write sends no key at all rather than an empty word -- an omitted key and
-// "the caller named none" are the same fact on this body.
+// the status a fix round rewrites.
 type findingStatusWireRequest struct {
-	Status   string `json:"status"`
-	Category string `json:"category,omitempty"`
+	Status string `json:"status"`
 }
 
 // writeRecord sends body as JSON through sendJSON and classifies the answer

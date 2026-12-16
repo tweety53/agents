@@ -7,22 +7,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/tweety53/agents/stats/internal/harvest"
+	"github.com/tweety53/agents/stats/internal/modelpolicy"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
-
-// *store.Store must satisfy harvest.SessionTokenBinder structurally; this is
-// the compile-time half of the wiring assertion cmd/flowd/main.go makes.
-var _ harvest.SessionTokenBinder = (*store.Store)(nil)
 
 // seedChange puts a minimal, valid change under projectKey/name.
 func seedChange(t *testing.T, st *store.Store, projectKey, name string) {
@@ -113,7 +113,7 @@ func baseFinding(ref string, round int) records.Finding {
 		Ref:      ref,
 		Round:    round,
 		Slot:     "principles",
-		Severity: "major",
+		Severity: "important",
 		Note:     "the handler swallows the decode error",
 		Status:   "open",
 	}
@@ -144,35 +144,6 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	if count != want {
 		t.Fatalf("schema_migrations has %d rows after two runs, want %d (one per embedded migration file)", count, want)
 	}
-
-	t.Run("dispatch_class matches records.Class", func(t *testing.T) { checkDispatchClass(t) })
-}
-
-// checkDispatchClass holds the SQL dispatch_class (0094) to records.Class: the
-// queries fold a stored roles-table role to its coarse class in SQL, the Go
-// consumers in Go, and the two must never disagree.
-func checkDispatchClass(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, newMigratedDatabase(t))
-	if err != nil {
-		t.Fatalf("open raw pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
-
-	roles := []string{"implementer", "reviewer", "visual-verifier", "explorer", "decider", "unknown-role"}
-	for role := range records.RoleClasses() {
-		roles = append(roles, role)
-	}
-	for _, role := range roles {
-		var got string
-		if err := pool.QueryRow(ctx, `SELECT dispatch_class($1::text)`, role).Scan(&got); err != nil {
-			t.Fatalf("dispatch_class(%q): %v", role, err)
-		}
-		if want := records.Class(role); got != want {
-			t.Errorf("dispatch_class(%q) = %q, records.Class = %q", role, got, want)
-		}
-	}
 }
 
 // TestRecordsInsertAndQuery covers the records family's critical insert and
@@ -192,7 +163,9 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 			seedChange(t, st, projectKey, "kan-1")
 			seedChange(t, st, projectKey, "kan-2")
 			for i, role := range []string{"implementer", "reviewer"} {
-				got, err := st.RecordDispatch(ctx, projectKey, "kan-1", baseDispatch(role, "opus"))
+				in := baseDispatch(role, "opus")
+				in.Key = role // keyless rows share one NULL key
+				got, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
 				if err != nil || got.Seq != i+1 {
 					t.Fatalf("dispatch %d: seq = %d, err = %v, want seq %d", i, got.Seq, err, i+1)
 				}
@@ -204,13 +177,13 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 
 			in := baseDispatch("panel-fix", "unknown (agent-defined)")
 			in.TaskID, in.Slot, in.CommitSHA, in.Outcome = "3.1", "principles", "abc1234", "completed"
-			in.SessionToken, in.Notes = "mf-round-trip", "second fix round"
+			in.SessionToken = "mf-round-trip"
 			got, err := st.RecordDispatch(ctx, projectKey, "kan-1", in)
 			if err != nil {
 				t.Fatalf("RecordDispatch: %v", err)
 			}
 			if got.Seq != 3 || got.TaskID != in.TaskID || got.Slot != in.Slot || got.CommitSHA != in.CommitSHA ||
-				got.Outcome != in.Outcome || got.SessionToken != in.SessionToken || got.Notes != in.Notes ||
+				got.Outcome != in.Outcome || got.SessionToken != in.SessionToken ||
 				got.Model != in.Model || !got.StartedAt.Equal(in.StartedAt) {
 				t.Errorf("RecordDispatch returned %+v, want every field of %+v round-tripped", got, in)
 			}
@@ -300,9 +273,9 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 		{"a deferral beside a non-Minor severity is refused and leaves no row", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			bad := baseFinding("F1", 0)
-			bad.Status, bad.Category = "deferred cosmetic dead-code removal only", "cosmetic"
+			bad.Status = "deferred cosmetic dead-code removal only"
 			if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", bad); !errors.Is(err, store.ErrDeferredNotMinor) {
-				t.Fatalf("deferred beside major: err = %v, want ErrDeferredNotMinor", err)
+				t.Fatalf("deferred beside important: err = %v, want ErrDeferredNotMinor", err)
 			}
 			var landed int
 			if err := pool.QueryRow(ctx,
@@ -313,7 +286,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 			}
 			for i, sev := range []string{"Minor", "minor"} {
 				ok := baseFinding(fmt.Sprintf("F%d", i+2), 0)
-				ok.Severity, ok.Status, ok.Category = sev, "deferred cosmetic dead-code removal only", "cosmetic"
+				ok.Severity, ok.Status = sev, "deferred cosmetic dead-code removal only"
 				if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", ok); err != nil {
 					t.Fatalf("deferred beside %q: %v", sev, err)
 				}
@@ -323,6 +296,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 			seedChange(t, st, projectKey, "kan-1")
 			for i, role := range []string{"implementer", "reviewer", "panel-fix"} {
 				in := baseDispatch(role, "opus")
+				in.Key = role
 				in.StartedAt = in.StartedAt.Add(time.Duration(-i) * time.Hour)
 				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
 					t.Fatalf("RecordDispatch %s: %v", role, err)
@@ -367,7 +341,7 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 
 // TestStageRunLifecycle covers the stage-run family's critical paths: attempt
 // allocation, session-token binding and supersede, metrics merge, end and
-// re-end refusal, the repo-root foreign key, plan sessions, StageCompleted
+// re-end refusal, the repo-root foreign key, StageCompleted
 // and request_n. Every instant is explicit. A new or changed stage-run write
 // adds a case here.
 func TestStageRunLifecycle(t *testing.T) {
@@ -401,49 +375,60 @@ func TestStageRunLifecycle(t *testing.T) {
 				t.Fatalf("unknown change: err = %v, want ErrChangeNotFound", err)
 			}
 		}},
-		{"a token binds every run sharing it, once, and a bound token resolves at begin", func(t *testing.T, projectKey string) {
+		{"QueryStageRuns filters by each field, orders by start and pages", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
+			seedChange(t, st, projectKey, "kan-2")
+			in1 := baseBeginInput(projectKey, "kan-1", "/flow", "a")
+			in1.SessionID, in1.SessionToken, in1.RequestN = ptr("s1"), ptr("tok1"), ptr(3)
+			in2 := baseBeginInput(projectKey, "kan-1", "/flow-fast", "b")
+			in2.SessionID, in2.StartedAt = ptr("s2"), in1.StartedAt.Add(time.Hour)
+			in3 := baseBeginInput(projectKey, "kan-2", "/flow", "a")
+			in3.SessionID, in3.StartedAt = ptr("s1"), in1.StartedAt.Add(2*time.Hour)
 			var ids []int64
-			for i, stage := range []string{"a", "b"} {
-				in := baseBeginInput(projectKey, "kan-1", "/flow", stage)
-				in.SessionID, in.SessionToken = nil, ptr("mf-bind")
-				in.StartedAt = in.StartedAt.Add(time.Duration(i) * time.Hour)
+			for _, in := range []store.BeginStageInput{in3, in1, in2} {
 				run, err := st.BeginStage(ctx, in)
 				if err != nil {
-					t.Fatalf("BeginStage %s: %v", stage, err)
+					t.Fatalf("BeginStage %s/%s: %v", in.ChangeName, in.Stage, err)
 				}
 				ids = append(ids, run.ID)
 			}
-			tokens, err := st.UnresolvedSessionTokens(ctx)
-			if err != nil {
-				t.Fatalf("UnresolvedSessionTokens: %v", err)
+			id3, id1, id2 := ids[0], ids[1], ids[2]
+			if err := st.EndStage(ctx, id2, in2.StartedAt.Add(time.Minute), "completed"); err != nil {
+				t.Fatalf("EndStage: %v", err)
 			}
-			var awaiting bool
-			for _, tok := range tokens {
-				awaiting = awaiting || tok == "mf-bind"
-			}
-			if !awaiting {
-				t.Errorf("UnresolvedSessionTokens = %v, want mf-bind listed", tokens)
-			}
-			bound, err := st.BindSession(ctx, "mf-bind", "session-bound")
-			if err != nil || bound != 2 {
-				t.Fatalf("BindSession: bound = %d, err = %v, want 2", bound, err)
-			}
-			if again, err := st.BindSession(ctx, "mf-bind", "session-other"); err != nil || again != 0 {
-				t.Errorf("second BindSession: bound = %d, err = %v, want 0 (one-way)", again, err)
-			}
-			for _, id := range ids {
-				got, err := st.GetStageRun(ctx, id)
-				if err != nil || got.SessionID == nil || *got.SessionID != "session-bound" {
-					t.Errorf("run %d: SessionID = %v, err = %v, want session-bound", id, got.SessionID, err)
+
+			for _, tc := range []struct {
+				name string
+				f    store.StageRunFilter
+				want []int64
+			}{
+				{"no filter orders by start", store.StageRunFilter{ProjectKey: projectKey}, []int64{id1, id2, id3}},
+				{"project", store.StageRunFilter{ProjectKey: "other-project"}, nil},
+				{"change name", store.StageRunFilter{ProjectKey: projectKey, ChangeName: "kan-1"}, []int64{id1, id2}},
+				{"command", store.StageRunFilter{ProjectKey: projectKey, Command: "/flow"}, []int64{id1, id3}},
+				{"stage", store.StageRunFilter{ProjectKey: projectKey, Stage: "b"}, []int64{id2}},
+				{"session id", store.StageRunFilter{ProjectKey: projectKey, SessionID: "s1"}, []int64{id1, id3}},
+				{"session token", store.StageRunFilter{ProjectKey: projectKey, SessionToken: "tok1"}, []int64{id1}},
+				{"request", store.StageRunFilter{ProjectKey: projectKey, RequestN: ptr(3)}, []int64{id1}},
+				{"open only", store.StageRunFilter{ProjectKey: projectKey, OpenOnly: true}, []int64{id1, id3}},
+				{"newest first", store.StageRunFilter{ProjectKey: projectKey, Newest: true}, []int64{id3, id2, id1}},
+			} {
+				got, total, err := st.QueryStageRuns(ctx, tc.f)
+				if err != nil {
+					t.Fatalf("%s: QueryStageRuns: %v", tc.name, err)
+				}
+				var gotIDs []int64
+				for _, r := range got {
+					gotIDs = append(gotIDs, r.ID)
+				}
+				if !slices.Equal(gotIDs, tc.want) || total != len(tc.want) {
+					t.Errorf("%s: ids = %v total = %d, want %v", tc.name, gotIDs, total, tc.want)
 				}
 			}
-			late := baseBeginInput(projectKey, "kan-1", "/flow", "c")
-			late.SessionID, late.SessionToken = nil, ptr("mf-bind")
-			late.StartedAt = late.StartedAt.Add(3 * time.Hour)
-			run, err := st.BeginStage(ctx, late)
-			if err != nil || run.SessionID == nil || *run.SessionID != "session-bound" {
-				t.Errorf("BeginStage on a bound token: SessionID = %v, err = %v, want session-bound", run.SessionID, err)
+
+			page, total, err := st.QueryStageRuns(ctx, store.StageRunFilter{ProjectKey: projectKey, Limit: 1, Offset: 1})
+			if err != nil || total != 3 || len(page) != 1 || page[0].ID != id2 {
+				t.Errorf("page = %v total = %d err = %v, want the second run and total 3", page, total, err)
 			}
 		}},
 		{"a begin supersedes only an earlier open run of its own session and request", func(t *testing.T, projectKey string) {
@@ -603,64 +588,32 @@ func TestStageRunLifecycle(t *testing.T) {
 				t.Errorf("StageCompleted(other stage) = %v, err = %v, want false", done, err)
 			}
 		}},
-		{"repo_root must name one of the change's repos or be null", func(t *testing.T, projectKey string) {
-			bare := baseChange(projectKey, "kan-bare")
-			bare.Repos = nil
-			if err := st.PutChange(ctx, bare); err != nil {
-				t.Fatalf("PutChange: %v", err)
+		{"the board derives a change's repo roots from its worktrees keys", func(t *testing.T, projectKey string) {
+			for name, worktrees := range map[string]json.RawMessage{
+				"kan-two":   json.RawMessage(`{"/wt/b":null,"/wt/a":"` + strings.Repeat("a", 40) + `"}`),
+				"kan-null":  json.RawMessage(`null`),
+				"kan-empty": json.RawMessage(`{}`),
+			} {
+				c := baseChange(projectKey, name)
+				c.Worktrees = worktrees
+				if err := st.PutChange(ctx, c); err != nil {
+					t.Fatalf("PutChange %s: %v", name, err)
+				}
 			}
-			in := baseBeginInput(projectKey, "kan-bare", "/flow", "SDD + TDD per task")
-			if _, err := st.BeginStage(ctx, in); err != nil {
-				t.Fatalf("null repo_root without change_repos rows: %v", err)
+			period := store.Period{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+			rows, err := st.LiveStateBoard(ctx, period, &projectKey, nil)
+			if err != nil {
+				t.Fatalf("LiveStateBoard: %v", err)
 			}
-			withRepo := baseChange(projectKey, "kan-repo")
-			withRepo.Repos = []store.Repo{{RepoRoot: "/repo/a"}}
-			if err := st.PutChange(ctx, withRepo); err != nil {
-				t.Fatalf("PutChange: %v", err)
+			main := "/Users/tweety53/Projects/" + projectKey
+			want := map[string][]string{"kan-two": {"/wt/a", "/wt/b", main}, "kan-null": {main}, "kan-empty": {main}}
+			if len(rows) != len(want) {
+				t.Fatalf("LiveStateBoard = %d rows, want %d", len(rows), len(want))
 			}
-			in = baseBeginInput(projectKey, "kan-repo", "/flow", "SDD + TDD per task")
-			in.RepoRoot = ptr("/repo/a")
-			if _, err := st.BeginStage(ctx, in); err != nil {
-				t.Fatalf("repo_root naming a change repo: %v", err)
-			}
-			in.RepoRoot = ptr("/repo/does-not-exist")
-			if _, err := st.BeginStage(ctx, in); err == nil {
-				t.Errorf("repo_root absent from change_repos was accepted, want a foreign-key rejection")
-			}
-		}},
-		{"a plan session has no change and a jira key needs a project key", func(t *testing.T, projectKey string) {
-			in := store.BeginStageInput{
-				ProjectKey: projectKey, MainCheckoutPath: "/tmp/" + projectKey, JiraKey: "KAN-900",
-				Harness: "claude-code", SessionToken: ptr("fp-plan-token"), Command: "/flow-plan",
-				Stage: "plan.session", StartedAt: time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC),
-			}
-			run, err := st.BeginStage(ctx, in)
-			if err != nil || run.ChangeID != 0 || run.Attempt != 1 {
-				t.Fatalf("BeginStage plan session: %+v, err = %v, want attempt 1 with no change", run, err)
-			}
-			second, err := st.BeginStage(ctx, in)
-			if err != nil || second.Attempt != 2 {
-				t.Fatalf("second plan session: %+v, err = %v, want attempt 2", second, err)
-			}
-			if _, err := st.BindSession(ctx, "fp-plan-token", "sess-plan"); err != nil {
-				t.Fatalf("BindSession: %v", err)
-			}
-			open, _, err := st.QueryStageRuns(ctx, store.Query{
-				Filters: []store.Filter{
-					{Field: "project_key", Op: store.OpEq, Value: projectKey},
-					{Field: "jira_key", Op: store.OpEq, Value: "KAN-900"},
-					{Field: "ended_at", Op: store.OpNull},
-				},
-				Sort:  []store.SortKey{{Field: "attempt", Desc: true}},
-				Limit: 1,
-			})
-			if err != nil || len(open) != 1 || open[0].ID != second.ID || open[0].ChangeName != nil {
-				t.Errorf("open plan session = %+v, err = %v, want the second row with a nil change name", open, err)
-			}
-			bad := baseBeginInput("", "", "/flow-plan", "plan.session")
-			bad.JiraKey = "KAN-1"
-			if _, err := st.BeginStage(ctx, bad); err == nil {
-				t.Errorf("a jira key without a project key was accepted, want a refusal")
+			for _, r := range rows {
+				if !slices.Equal(r.RepoRoots, want[r.Name]) {
+					t.Errorf("%s RepoRoots = %v, want %v", r.Name, r.RepoRoots, want[r.Name])
+				}
 			}
 		}},
 		{"request_n round-trips and stays null when absent", func(t *testing.T, projectKey string) {
@@ -721,15 +674,15 @@ func TestStatsAggregates(t *testing.T) {
 			at := store.Period{From: boundary, To: boundary.Add(time.Hour)}
 			views := map[string]func(p store.Period) (int, error){
 				"cost-per-change": func(p store.Period) (int, error) {
-					rows, err := st.CostPerChange(ctx, p, &projectKey, nil, nil)
+					rows, err := st.CostPerChange(ctx, p, &projectKey, nil)
 					return len(rows), err
 				},
 				"stage-leaderboard": func(p store.Period) (int, error) {
-					rows, err := st.StageLeaderboard(ctx, p, &projectKey, nil)
+					rows, err := st.StageLeaderboard(ctx, p, &projectKey)
 					return len(rows), err
 				},
 				"weekly-costs": func(p store.Period) (int, error) {
-					rows, err := st.WeeklyCosts(ctx, p, &projectKey, nil)
+					rows, err := st.WeeklyCosts(ctx, p, &projectKey)
 					n := 0
 					for _, r := range rows {
 						if r.OverallUSD != nil && *r.OverallUSD > 0 {
@@ -748,13 +701,12 @@ func TestStatsAggregates(t *testing.T) {
 				}
 			}
 			empty := store.Period{From: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2020, 2, 1, 0, 0, 0, 0, time.UTC)}
-			if rows, err := st.CostPerChange(ctx, empty, &projectKey, nil, nil); err != nil || len(rows) != 0 {
+			if rows, err := st.CostPerChange(ctx, empty, &projectKey, nil); err != nil || len(rows) != 0 {
 				t.Errorf("CostPerChange(empty period) = %d rows, err = %v, want none and no error", len(rows), err)
 			}
 		}},
 		{"a two-repo change is one row with summed cost, and change alone filters", func(t *testing.T, projectKey string) {
 			two := baseChange(projectKey, "kan-1")
-			two.Repos = []store.Repo{{RepoRoot: "/repos/a"}, {RepoRoot: "/repos/b"}}
 			if err := st.PutChange(ctx, two); err != nil {
 				t.Fatalf("PutChange: %v", err)
 			}
@@ -769,11 +721,11 @@ func TestStatsAggregates(t *testing.T) {
 			}
 			costed(t, projectKey, "kan-2", "SDD + TDD per task", at, `{"cost_usd":9}`)
 
-			rows, err := st.CostPerChange(ctx, june, &projectKey, nil, nil)
+			rows, err := st.CostPerChange(ctx, june, &projectKey, nil)
 			if err != nil || len(rows) != 2 {
 				t.Fatalf("CostPerChange = %d rows, err = %v, want one per change", len(rows), err)
 			}
-			rows, err = st.CostPerChange(ctx, june, &projectKey, nil, ptr("kan-1"))
+			rows, err = st.CostPerChange(ctx, june, &projectKey, ptr("kan-1"))
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("CostPerChange(change=kan-1) = %d rows, err = %v, want 1 (two repos are one row)", len(rows), err)
 			}
@@ -788,7 +740,7 @@ func TestStatsAggregates(t *testing.T) {
 			costed(t, projectKey, "kan-1", "measured-a", at.Add(time.Hour), `{"tokens":{"main":{"input":300}}}`)
 			costed(t, projectKey, "kan-1", "measured-a", at.Add(2*time.Hour), `{"tokens_available":false}`)
 			costed(t, projectKey, "kan-1", "split", at, `{"tokens":{"main":{"input":1000},"sidechain":{"input":4000}}}`)
-			rows, err := st.CostPerChange(ctx, june, &projectKey, nil, nil)
+			rows, err := st.CostPerChange(ctx, june, &projectKey, nil)
 			if err != nil || len(rows) != 2 {
 				t.Fatalf("CostPerChange = %d rows, err = %v, want 2 stages", len(rows), err)
 			}
@@ -814,7 +766,7 @@ func TestStatsAggregates(t *testing.T) {
 			for i, cost := range []int{10, 20, 30, 40, 50} {
 				costed(t, projectKey, "kan-1", "SDD + TDD per task", time.Date(2026, 6, 10, i, 0, 0, 0, time.UTC), fmt.Sprintf(`{"cost_usd":%d}`, cost))
 			}
-			rows, err := st.StageLeaderboard(ctx, june, &projectKey, nil)
+			rows, err := st.StageLeaderboard(ctx, june, &projectKey)
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("StageLeaderboard = %d rows, err = %v, want 1", len(rows), err)
 			}
@@ -847,20 +799,16 @@ func ptr[T any](v T) *T { return &v }
 // so every test starts from a record with every field set.
 func baseChange(projectKey, name string) store.Change {
 	return store.Change{
-		ProjectKey:        projectKey,
-		MainCheckoutPath:  "/Users/tweety53/Projects/" + projectKey,
-		Name:              name,
-		State:             store.StateStarted,
-		Branch:            ptr("kan-16-flow-stats-app"),
-		Worktrees:         json.RawMessage(`{"do":"/tmp/wt-do"}`),
-		ArtifactURL:       ptr("https://claude.ai/artifacts/abc"),
-		JiraIssue:         ptr("KAN-16"),
-		PlanningEffort:    ptr("standard"),
-		Models:            json.RawMessage(`{"implementer":"opus","panel":"sonnet"}`),
-		ReviewPanelRoster: ptr("light"),
-		PRURL:             ptr("https://github.com/example/agents/pull/1"),
-		UpdatedAt:         time.Date(2026, 8, 13, 12, 0, 0, 0, time.UTC),
-		UpdatedBy:         "flow-do",
+		ProjectKey:       projectKey,
+		MainCheckoutPath: "/Users/tweety53/Projects/" + projectKey,
+		Name:             name,
+		State:            store.StateStarted,
+		Branch:           ptr("kan-16-flow-stats-app"),
+		Worktrees:        json.RawMessage(`{"do":"/tmp/wt-do"}`),
+		JiraIssue:        ptr("KAN-16"),
+		PRURL:            ptr("https://github.com/example/agents/pull/1"),
+		UpdatedAt:        time.Date(2026, 8, 13, 12, 0, 0, 0, time.UTC),
+		UpdatedBy:        "flow-do",
 	}
 }
 
@@ -872,6 +820,29 @@ func TestChangeStateUpsert(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
+
+	t.Run("ListChanges and FindChangesByName order by project then name", func(t *testing.T) {
+		for _, c := range [][2]string{{"proj-b", "shared-list"}, {"proj-a", "shared-list"}, {"proj-a", "only-list"}} {
+			seedChange(t, st, c[0], c[1])
+		}
+		all, err := st.ListChanges(ctx)
+		if err != nil {
+			t.Fatalf("ListChanges: %v", err)
+		}
+		var keys []string
+		for _, c := range all {
+			if strings.HasSuffix(c.Name, "-list") {
+				keys = append(keys, c.ProjectKey+"/"+c.Name)
+			}
+		}
+		if want := []string{"proj-a/only-list", "proj-a/shared-list", "proj-b/shared-list"}; !slices.Equal(keys, want) {
+			t.Errorf("ListChanges = %v, want %v", keys, want)
+		}
+		named, err := st.FindChangesByName(ctx, "shared-list")
+		if err != nil || len(named) != 2 || named[0].ProjectKey != "proj-a" || named[1].ProjectKey != "proj-b" {
+			t.Errorf("FindChangesByName = %+v, err = %v, want proj-a then proj-b", named, err)
+		}
+	})
 
 	t.Run("withdrawn outside finished is refused and writes nothing", func(t *testing.T) {
 		c := baseChange("agents", "withdraw-refused")
@@ -1120,40 +1091,6 @@ func TestRequestLifecycle(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("repair writes", func(t *testing.T) {
-		received := time.Date(2026, 10, 31, 10, 27, 31, 0, time.UTC)
-		endedAt := time.Date(2026, 10, 31, 10, 28, 5, 0, time.UTC)
-		if err := st.PutRequest(ctx, project, change, records.Request{N: 1, Title: "right", ReceivedAt: received, EndedAt: &endedAt, Outcome: "answered"}); err != nil {
-			t.Fatalf("PutRequest overwrite: %v", err)
-		}
-		if err := st.PutRequest(ctx, project, change, records.Request{N: 31, Title: "moved", ReceivedAt: received, EndedAt: &endedAt, Outcome: "landed", CommitSHA: "c9", BaseSHA: "b9"}); err != nil {
-			t.Fatalf("PutRequest insert: %v", err)
-		}
-		list, err := st.ListRequests(ctx, project, change)
-		if err != nil {
-			t.Fatalf("ListRequests: %v", err)
-		}
-		if r := list[0]; r.N != 1 || r.Title != "right" || r.Outcome != "answered" || r.CommitSHA != "" || !r.ReceivedAt.Equal(received) {
-			t.Errorf("row 1 = %+v, want it overwritten whole", r)
-		}
-		if r := list[len(list)-1]; r.N != 31 || r.CommitSHA != "c9" {
-			t.Errorf("last row = %+v, want the inserted request 31", r)
-		}
-		if err := st.PutRequest(ctx, project, change, records.Request{N: 2, Title: "t", ReceivedAt: received, EndedAt: &endedAt, Outcome: "landed"}); !errors.Is(err, store.ErrInvalidRequest) {
-			t.Errorf("PutRequest landed with no commit: err = %v, want ErrInvalidRequest", err)
-		}
-		run, err := st.BeginStage(ctx, baseBeginInput(project, change, "/flow-interactive", "flow.sdd-tdd"))
-		if err != nil {
-			t.Fatalf("BeginStage: %v", err)
-		}
-		if err := st.SetStageRunRequest(ctx, run.ID, 0); !errors.Is(err, store.ErrInvalidRequest) {
-			t.Errorf("SetStageRunRequest n 0: err = %v, want ErrInvalidRequest", err)
-		}
-		if err := st.SetStageRunRequest(ctx, -1, 7); err == nil {
-			t.Error("SetStageRunRequest unknown id: err = nil, want an error")
-		}
-	})
 }
 
 // silentStage begins a stage run started two hours before now, which the
@@ -1400,53 +1337,14 @@ func TestPricingAndCostApportioning(t *testing.T) {
 		wantCost(t, id, 10)
 	})
 
-	t.Run("a restamp replaces the cost", func(t *testing.T) {
+	t.Run("an inline restamp replaces the cost", func(t *testing.T) {
 		const doubled = `{"tokens":{"main":{"output":2000000}}}`
-		agent := record("restamp-agent", opus+dispatchTokens[1:])
 		inline := record("restamp-inline", opus+dispatchTokens[1:])
-		price(t, agent)
 		price(t, inline)
-		if err := st.RestampDispatch(ctx, agent, "agent-x", json.RawMessage(doubled)); err != nil {
-			t.Fatalf("RestampDispatch: %v", err)
-		}
 		if err := st.RestampInlineDispatch(ctx, inline, json.RawMessage(doubled)); err != nil {
 			t.Fatalf("RestampInlineDispatch: %v", err)
 		}
-		wantCost(t, agent, 20)
 		wantCost(t, inline, 20)
-	})
-
-	t.Run("a dropped row's tokens are priced on the kept row", func(t *testing.T) {
-		keep := record("keep", `{"modelVersion":"claude-opus-5-5"}`)
-		drop := record("drop", opus+dispatchTokens[1:])
-		if err := st.DropDispatch(ctx, drop, keep); err != nil {
-			t.Fatalf("DropDispatch: %v", err)
-		}
-		wantCost(t, keep, 10)
-	})
-
-	t.Run("a model-version backfill prices a row its label could not", func(t *testing.T) {
-		id := record("backfill", dispatchTokens)
-		agent := fmt.Sprintf("agent-backfill-%d", id)
-		if _, err := pool.Exec(ctx, `UPDATE dispatches SET agent_id = $2 WHERE id = $1`, id, agent); err != nil {
-			t.Fatalf("set agent: %v", err)
-		}
-		if _, err := st.BackfillModelVersions(ctx, func(a string) (string, bool) { return "claude-opus-5-5", a == agent }); err != nil {
-			t.Fatalf("BackfillModelVersions: %v", err)
-		}
-		wantCost(t, id, 10)
-	})
-
-	t.Run("reprice-since fixes a stale cost and counts unpriceable rows", func(t *testing.T) {
-		stale := record("reprice-stale", `{"modelVersion":"claude-opus-5-5","cost_usd":99,`+dispatchTokens[1:])
-		priced, skipped, err := st.RepriceSince(ctx, firstRateFrom)
-		if err != nil {
-			t.Fatalf("RepriceSince: %v", err)
-		}
-		if priced < 1 || skipped < 1 {
-			t.Errorf("RepriceSince = priced %d, skipped %d, want both at least 1", priced, skipped)
-		}
-		wantCost(t, stale, 10)
 	})
 }
 
@@ -1475,9 +1373,8 @@ func TestSelfReviewFindings(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("every disposition round-trips in order", func(t *testing.T) {
-		three := 3
 		in := []records.SelfReviewFinding{
-			{Change: "kan-1", Angle: "myflow-fix", Note: "guard misses a case", Disposition: "fixed", Ref: "abc1234", BlastRadius: &three},
+			{Change: "kan-1", Angle: "myflow-fix", Note: "guard misses a case", Disposition: "fixed", Ref: "abc1234"},
 			{Change: "kan-1", Angle: "myflow-cost", Note: "needs a redesign", Disposition: "filed", Ref: "KAN-9"},
 			{Change: "kan-1", Angle: "myflow-improvement", Note: "not worth it", Disposition: "declined"},
 			{Change: "kan-1", Angle: "myflow-improvement", Note: "the panel caught it early", Disposition: "noted"},
@@ -1502,15 +1399,11 @@ func TestSelfReviewFindings(t *testing.T) {
 				g.Disposition != want.Disposition || g.Ref != want.Ref {
 				t.Errorf("row %d = %+v, want %+v", i, g, want)
 			}
-			if (want.BlastRadius == nil) != (g.BlastRadius == nil) || (want.BlastRadius != nil && *g.BlastRadius != *want.BlastRadius) {
-				t.Errorf("row %d: BlastRadius = %v, want %v", i, g.BlastRadius, want.BlastRadius)
-			}
 		}
 	})
 
 	t.Run("a bad shape is refused and writes nothing", func(t *testing.T) {
 		const a, n = "myflow-fix", "a finding"
-		negative := -1
 		for name, f := range map[string]records.SelfReviewFinding{
 			"unknown disposition": {Change: "kan-3", Angle: a, Note: n, Disposition: "bogus"},
 			"fixed with a key":    {Change: "kan-3", Angle: a, Note: n, Disposition: "fixed", Ref: "KAN-9"},
@@ -1520,7 +1413,6 @@ func TestSelfReviewFindings(t *testing.T) {
 			"empty angle":         {Change: "kan-3", Note: n, Disposition: "declined"},
 			"empty note":          {Change: "kan-3", Angle: a, Disposition: "declined"},
 			"empty change":        {Angle: a, Note: n, Disposition: "declined"},
-			"negative blast":      {Change: "kan-3", Angle: a, Note: n, Disposition: "declined", BlastRadius: &negative},
 		} {
 			if _, err := st.RecordSelfReviewFinding(ctx, projectKey, f); !errors.Is(err, store.ErrSelfReviewFindingInvalid) {
 				t.Errorf("%s: err = %v, want ErrSelfReviewFindingInvalid", name, err)
@@ -1531,11 +1423,10 @@ func TestSelfReviewFindings(t *testing.T) {
 		}
 	})
 
-	t.Run("a repeat answers with the first row and fills a blast radius", func(t *testing.T) {
-		one := 1
+	t.Run("a repeat answers with the first row", func(t *testing.T) {
 		writes := []records.SelfReviewFinding{
 			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "14a900ef"},
-			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "14a900ef", BlastRadius: &one},
+			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "14a900ef"},
 			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "b0d0cdd5"},
 			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "noted"},
 			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "noted"},
@@ -1555,8 +1446,385 @@ func TestSelfReviewFindings(t *testing.T) {
 		if err != nil || len(got) != 3 {
 			t.Fatalf("ListSelfReviewFindings = %+v, %v, want 3 rows", got, err)
 		}
-		if got[0].BlastRadius == nil || *got[0].BlastRadius != 1 {
-			t.Errorf("first row's blast radius = %v, want 1 from the repeat", got[0].BlastRadius)
+	})
+
+	t.Run("theme counts cover the project's whole corpus, not the page", func(t *testing.T) {
+		st, pool, projectKey := newProjectStore(t)
+		other := projectKey + "-other"
+		if _, err := pool.Exec(ctx, `INSERT INTO projects (project_key, main_checkout_path) VALUES ($1, $2)`, other, t.TempDir()); err != nil {
+			t.Fatalf("seed project %s: %v", other, err)
+		}
+		for project, f := range map[string][]records.SelfReviewFinding{
+			projectKey: {
+				{Change: "kan-1", Angle: "flow-fix", Note: "[theme: guard-gap] one", Disposition: "fixed", Ref: "a1abcde1"},
+				{Change: "kan-2", Angle: "flow-fix", Note: "[theme: guard-gap] two", Disposition: "fixed", Ref: "a2abcde1"},
+				{Change: "kan-3", Angle: "flow-fix", Note: "detail-tagged only", Disposition: "suggested", Detail: "[theme: guard-gap] older body"},
+				{Change: "kan-4", Angle: "flow-fix", Note: "[theme: slow-run] four", Disposition: "fixed", Ref: "a4abcde1"},
+				{Change: "kan-5", Angle: "flow-fix", Note: "no theme", Disposition: "fixed", Ref: "a5abcde1"},
+			},
+			other: {{Change: "kan-9", Angle: "flow-fix", Note: "[theme: guard-gap] elsewhere", Disposition: "fixed", Ref: "b1abcde1"}},
+		} {
+			for _, in := range f {
+				if _, err := st.RecordSelfReviewFinding(ctx, project, in); err != nil {
+					t.Fatalf("RecordSelfReviewFinding(%s, %+v): %v", project, in, err)
+				}
+			}
+		}
+		period := store.Period{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour)}
+		page, err := st.SelfReviewFindingsPage(ctx, period, &projectKey, "fixed", "", 1, 0)
+		if err != nil {
+			t.Fatalf("SelfReviewFindingsPage: %v", err)
+		}
+		if want := map[string]int{"guard-gap": 2, "slow-run": 1}; !maps.Equal(page.ThemeCounts, want) || len(page.Rows) != 1 || page.Fixed != 4 {
+			t.Errorf("themeCounts = %v, rows %d, fixed %d, want %v over 1 row and 4 fixed", page.ThemeCounts, len(page.Rows), page.Fixed, want)
 		}
 	})
+}
+
+// squashCleanupScript is the one-time move onto the squashed baseline.
+const squashCleanupScript = "../../scripts/squash-cleanup.sql"
+
+// squashRoles are the 13 roles of the role_pairs table.
+var squashRoles = []string{
+	"decider", "designer", "explorer", "fixer", "general", "implementer", "operator-asked",
+	"pair-judge", "panel-rerun", "panel-reviewer", "planner", "self-review-pass", "visual-verifier",
+}
+
+// newPreSquashDatabase is an empty database carrying the pre-squash schema
+// (testdata/pre-squash-schema.sql), its 13 role_pairs rows, one project and
+// one change (id 1), plus seed's rows.
+func newPreSquashDatabase(t *testing.T, seed string) string {
+	t.Helper()
+	dsn := newTestDatabase(t)
+	schema, err := os.ReadFile("testdata/pre-squash-schema.sql")
+	if err != nil {
+		t.Fatalf("read pre-squash schema: %v", err)
+	}
+	rolePairs := make([]string, len(squashRoles))
+	for i, r := range squashRoles {
+		rolePairs[i] = fmt.Sprintf("('%s', 'base', 'opus/flow-low', 0)", r)
+	}
+	execSQL(t, dsn, string(schema))
+	execSQL(t, dsn, `
+		INSERT INTO role_pairs (role, tier, pair, position) VALUES `+strings.Join(rolePairs, ", ")+`;
+		INSERT INTO projects (project_key, main_checkout_path) VALUES ('p', '/p');
+		INSERT INTO changes (project_key, name, state, updated_at, updated_by)
+		VALUES ('p', 'c', 'STARTED', now(), 'test');
+		INSERT INTO schema_migrations (filename) VALUES ('0001_extensions.sql'), ('0146_finding_dispatch.sql');
+	`+seed)
+	return dsn
+}
+
+func execSQL(t *testing.T, dsn, sql string) {
+	t.Helper()
+	if err := execScript(dsn, sql); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+}
+
+// execScript runs sql on a connection of its own, closed afterwards, so a
+// script that fails inside its own BEGIN leaves no open transaction behind.
+func execScript(dsn, sql string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	_, err = conn.Exec(ctx, sql)
+	return err
+}
+
+func runSquashCleanup(t *testing.T, dsn string) error {
+	t.Helper()
+	script, err := os.ReadFile(squashCleanupScript)
+	if err != nil {
+		t.Fatalf("read squash-cleanup.sql: %v", err)
+	}
+	return execStatements(dsn, string(script))
+}
+
+// execStatements runs sql the way psql -v ON_ERROR_STOP=1 does: one
+// statement at a time on one connection, stopping at the first error, so
+// only the script's own BEGIN/COMMIT makes it atomic. A statement ends at a
+// line ending in ';' outside a $$ body.
+func execStatements(dsn, sql string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var stmt strings.Builder
+	inBody := false
+	for line := range strings.Lines(sql) {
+		stmt.WriteString(line)
+		if strings.Count(line, "$$")%2 == 1 {
+			inBody = !inBody
+		}
+		if inBody || !strings.HasSuffix(strings.TrimSpace(line), ";") {
+			continue
+		}
+		if _, err := conn.Exec(ctx, stmt.String()); err != nil {
+			return err
+		}
+		stmt.Reset()
+	}
+	return nil
+}
+
+// queryLines returns sql's single text column, in the order sql gives.
+func queryLines(t *testing.T, dsn, sql string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	rows, err := conn.Query(ctx, sql)
+	if err != nil {
+		t.Fatalf("query %q: %v", sql, err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("collect %q: %v", sql, err)
+	}
+	return out
+}
+
+// schemaShape is the public schema's tables and columns, constraints,
+// functions, triggers and indexes, one sorted line each.
+func schemaShape(t *testing.T, dsn string) []string {
+	t.Helper()
+	return queryLines(t, dsn, `
+		SELECT line FROM (
+			SELECT format('column %s.%s %s null=%s default=%s', table_name, column_name, data_type, is_nullable, column_default)
+			  FROM information_schema.columns WHERE table_schema = 'public'
+			UNION ALL
+			SELECT format('constraint %s.%s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
+			  FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+			UNION ALL
+			SELECT format('function %s(%s)', proname, pg_get_function_identity_arguments(oid))
+			  FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+			UNION ALL
+			SELECT format('trigger %s.%s %s', tgrelid::regclass, tgname, tgfoid::regproc)
+			  FROM pg_trigger WHERE NOT tgisinternal
+			UNION ALL
+			SELECT format('index %s', indexdef) FROM pg_indexes WHERE schemaname = 'public'
+		) s(line) ORDER BY line`)
+}
+
+// TestSquashCleanupNormalisesHistoryOntoTheBaseline runs squash-cleanup.sql
+// on a pre-squash database holding legacy stage, role and severity values:
+// the values come out canonical and the schema matches a fresh baseline's.
+func TestSquashCleanupNormalisesHistoryOntoTheBaseline(t *testing.T) {
+	t.Parallel()
+	dsn := newPreSquashDatabase(t, `
+		INSERT INTO change_repos (change_id, repo_root) VALUES (1, '/r');
+		INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at, repo_root) VALUES
+			(1, 'claude-code', 'flow', 'finish.write-in-progress', 1, now() - interval '6 min', '/r'),
+			(1, 'claude-code', 'flow', 'finish.sync-archive',      1, now() - interval '5 min', NULL),
+			(1, 'claude-code', 'flow', 'flow.sync-archive',        1, now() - interval '4 min', NULL),
+			(1, 'claude-code', 'flow', 'flow.push-archive',        1, now() - interval '3 min', NULL),
+			(1, 'claude-code', 'flow', 'do.review-panel',          1, now() - interval '2 min', NULL),
+			(1, 'claude-code', 'flow', 'start.brainstorm',         1, now() - interval '1 min', NULL);
+		INSERT INTO dispatches (change_id, seq, role, policy_role, model, started_at, dispatch_key) VALUES
+			(1, 1, '',            'loop-fix', 'opus', now(), 'k1'),
+			(1, 2, 'reviewer',    NULL,       'opus', now(), 'k2'),
+			(1, 3, 'loop-review-r', NULL,     'opus', now(), 'k3'),
+			(1, 4, 'runner',      NULL,       'opus', now(), 'k4'),
+			(1, 5, 'implementer', NULL,       'opus', now(), 'k5');
+		INSERT INTO findings (change_id, ref, round, slot, severity, note, status) VALUES
+			(1, 'F1', 1, 's', 'Blocking', 'n', 'open'),
+			(1, 'F2', 1, 's', 'High',     'n', 'open'),
+			(1, 'F3', 1, 's', 'moderate', 'n', 'open'),
+			(1, 'F4', 1, 's', 'nit',      'n', 'open'),
+			(1, 'F5', 1, 's', 'critical', 'n', 'open');
+	`)
+
+	if err := runSquashCleanup(t, dsn); err != nil {
+		t.Fatalf("squash-cleanup.sql: %v", err)
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{`SELECT stage || ' ' || attempt FROM stage_runs ORDER BY id`, []string{
+			"flow.verify 1", "flow.land 1", "flow.land 2", "flow.land 3", "flow.review 1", "flow.plan 1",
+		}},
+		{`SELECT role FROM dispatches ORDER BY seq`, []string{"fixer", "panel-reviewer", "panel-rerun", "general", "implementer"}},
+		{`SELECT severity FROM findings ORDER BY ref`, []string{"critical", "important", "important", "minor", "critical"}},
+		{`SELECT filename FROM schema_migrations`, []string{"0001_schema.sql"}},
+		{`SELECT count(*)::text FROM role_pairs`, []string{"13"}},
+	} {
+		if got := queryLines(t, dsn, tc.query); !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+
+	got, want := schemaShape(t, dsn), schemaShape(t, newMigratedDatabase(t))
+	for _, line := range want {
+		if !slices.Contains(got, line) {
+			t.Errorf("cleaned schema lacks baseline %q", line)
+		}
+	}
+	for _, line := range got {
+		if !slices.Contains(want, line) {
+			t.Errorf("cleaned schema has non-baseline %q", line)
+		}
+	}
+}
+
+// TestSquashCleanupMapsEveryLegacyValue seeds one row per legacy stage, role
+// and severity squash-cleanup.sql maps and asserts each comes out as the
+// canonical value written here.
+func TestSquashCleanupMapsEveryLegacyValue(t *testing.T) {
+	t.Parallel()
+	stages := map[string]string{
+		"plan.session": "flow.plan", "flow.design-approval": "flow.plan", "flow.plan-review": "flow.plan",
+		"flow.kickoff": "flow.plan", "flow.brainstorm": "flow.plan", "flow.create-artifacts": "flow.plan",
+		"flow.writing-plans": "flow.plan", "flow.decide": "flow.plan", "flow.resolve-change": "flow.plan",
+		"flow.load-context": "flow.implement", "flow.pipeline-fix": "flow.implement",
+		"flow.isolate-workspace": "flow.implement", "flow.document-fix": "flow.implement",
+		"flow.sdd-tdd": "flow.implement", "do.sdd-tdd": "flow.implement",
+		"do.load-context": "flow.implement", "do.isolate-workspace": "flow.implement",
+		"do.document-fix": "flow.implement", "do.workspace-export": "flow.implement",
+		"do.state-gate": "flow.implement", "flow.review-panel": "flow.review",
+		"do.review-panel": "flow.review", "flow.visual-verify": "flow.verify",
+		"flow.stage-diff": "flow.verify", "flow.run-instructions": "flow.verify",
+		"flow.write-in-progress": "flow.verify", "do.lint-and-test": "flow.verify",
+		"do.stage-diff": "flow.verify", "do.run-instructions": "flow.verify",
+		"do.write-in-progress": "flow.verify", "finish.write-in-progress": "flow.verify",
+		"flow.preflight": "flow.land", "flow.unfinished-work-gate": "flow.land",
+		"flow.landing-question": "flow.land", "flow.preserve-sessions": "flow.land",
+		"flow.commit-two": "flow.land", "flow.landing-routes": "flow.land",
+		"flow.commit-archive": "flow.land", "flow.sync-archive": "flow.land",
+		"flow.push-archive": "flow.land", "finish.preflight": "flow.land",
+		"finish.unfinished-work-gate": "flow.land", "finish.landing-question": "flow.land",
+		"finish.preserve-sessions": "flow.land", "finish.commit-two": "flow.land",
+		"finish.landing-routes": "flow.land", "finish.commit-archive": "flow.land",
+		"finish.push-archive": "flow.land", "finish.sync-archive": "flow.land",
+		"finish.move-in-review": "flow.land", "flow.verify-merge": "flow.cleanup",
+		"flow.write-finished": "flow.cleanup", "flow.refresh-main-checkout": "flow.cleanup",
+		"flow.verify-cleanup": "flow.cleanup", "finish.verify-merge": "flow.cleanup",
+		"finish.write-finished": "flow.cleanup", "finish.verify-cleanup": "flow.cleanup",
+		"finish.cleanup": "flow.cleanup", "finish.self-review": "flow.self-review",
+		"start.anything": "flow.plan",
+	}
+	roles := map[string]string{
+		"reviewer": "panel-reviewer", "loop-review-1": "panel-reviewer", "pipeline-fix-review-1": "panel-reviewer",
+		"pipeline-fix-review-r": "panel-rerun", "loop-review-r": "panel-rerun",
+		"panel-fix": "fixer", "minor-fix": "fixer", "no-progress-fixer": "fixer", "loop-fix": "fixer",
+		"pipeline-fix-fix": "fixer", "plan-designer": "designer",
+		"runner": "general", "conductor": "general", "red-partner": "general", "panel-merger": "general",
+	}
+	severities := map[string]string{
+		"Critical": "critical", "blocking": "critical", " severe ": "critical",
+		"Important": "important", "major": "important", "high": "important", "medium": "important", "moderate": "important",
+		"Minor": "minor", "nit": "minor", "low": "minor",
+	}
+
+	var seed strings.Builder
+	var wantStages, wantRoles, wantSeverities []string
+	for _, old := range slices.Sorted(maps.Keys(stages)) {
+		fmt.Fprintf(&seed, "INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at) VALUES (1, 'claude-code', 'flow', '%s', 1, now());\n", old)
+		wantStages = append(wantStages, old+" "+stages[old])
+	}
+	for i, old := range slices.Sorted(maps.Keys(roles)) {
+		fmt.Fprintf(&seed, "INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key) VALUES (1, %d, '%s', 'opus', now(), 'k%d');\n", i+1, old, i+1)
+		wantRoles = append(wantRoles, roles[old])
+	}
+	for i, old := range slices.Sorted(maps.Keys(severities)) {
+		fmt.Fprintf(&seed, "INSERT INTO findings (change_id, ref, round, slot, severity, note, status) VALUES (1, 'F%02d', 1, 's', '%s', 'n', 'open');\n", i+1, old)
+		wantSeverities = append(wantSeverities, severities[old])
+	}
+	dsn := newPreSquashDatabase(t, seed.String())
+	// stage_runs ids follow insertion order; tag each row with its legacy stage first.
+	legacy := queryLines(t, dsn, `SELECT stage FROM stage_runs ORDER BY id`)
+
+	if err := runSquashCleanup(t, dsn); err != nil {
+		t.Fatalf("squash-cleanup.sql: %v", err)
+	}
+
+	gotStages := queryLines(t, dsn, `SELECT stage FROM stage_runs ORDER BY id`)
+	for i := range gotStages {
+		gotStages[i] = legacy[i] + " " + gotStages[i]
+	}
+	for _, tc := range []struct {
+		name      string
+		got, want []string
+	}{
+		{"stages", gotStages, wantStages},
+		{"roles", queryLines(t, dsn, `SELECT role FROM dispatches ORDER BY seq`), wantRoles},
+		{"severities", queryLines(t, dsn, `SELECT severity FROM findings ORDER BY ref`), wantSeverities},
+	} {
+		if !slices.Equal(tc.got, tc.want) {
+			t.Errorf("%s = %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// TestSquashCleanupAbortsAndRollsBack holds every refusal of
+// squash-cleanup.sql: the script raises naming the offending value, and
+// neither the schema nor any row changes.
+func TestSquashCleanupAbortsAndRollsBack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, seed, wantErr string
+	}{
+		{"unmapped stage", `
+			INSERT INTO stage_runs (change_id, harness, command, stage, attempt, started_at)
+			VALUES (1, 'claude-code', 'flow', 'flow.mystery', 1, now()), (1, 'claude-code', 'flow', 'start.kickoff', 1, now());`,
+			"'flow.mystery'"},
+		{"unmapped role", `
+			INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key)
+			VALUES (1, 1, 'wizard', 'opus', now(), 'k1'), (1, 2, 'reviewer', 'opus', now(), 'k2');`,
+			"'wizard'"},
+		{"duplicate dispatch key", `
+			INSERT INTO dispatches (change_id, seq, role, model, started_at, dispatch_key)
+			VALUES (1, 1, 'reviewer', 'opus', now(), 'dup'), (1, 2, 'reviewer', 'opus', now(), 'dup');`,
+			"(1, , dup, )"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dsn := newPreSquashDatabase(t, tc.seed)
+			rowsSQL := `SELECT line FROM (
+				SELECT 'stage ' || stage FROM stage_runs
+				UNION ALL SELECT 'role ' || role FROM dispatches
+				UNION ALL SELECT 'migration ' || filename FROM schema_migrations
+			) s(line) ORDER BY line`
+			schemaBefore, rowsBefore := schemaShape(t, dsn), queryLines(t, dsn, rowsSQL)
+
+			err := runSquashCleanup(t, dsn)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("squash-cleanup.sql error = %v, want one naming %s", err, tc.wantErr)
+			}
+			if got := schemaShape(t, dsn); !slices.Equal(got, schemaBefore) {
+				t.Errorf("schema changed after the abort")
+			}
+			if got := queryLines(t, dsn, rowsSQL); !slices.Equal(got, rowsBefore) {
+				t.Errorf("rows = %v after the abort, want %v", got, rowsBefore)
+			}
+		})
+	}
+}
+
+// TestRoleCatalogueMatchesRolePairs: modelpolicy.Roles names exactly the
+// roles the migrated baseline seeds into role_pairs.
+func TestRoleCatalogueMatchesRolePairs(t *testing.T) {
+	t.Parallel()
+	var want []string
+	for _, e := range modelpolicy.Roles {
+		want = append(want, e.Role)
+	}
+	slices.Sort(want)
+	got := queryLines(t, newMigratedDatabase(t), `SELECT DISTINCT role FROM role_pairs ORDER BY role`)
+	if !slices.Equal(got, want) {
+		t.Errorf("role_pairs roles = %v, modelpolicy.Roles = %v", got, want)
+	}
 }

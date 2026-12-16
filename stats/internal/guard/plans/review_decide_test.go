@@ -23,32 +23,16 @@ func rdFixture(t *testing.T) (wt string, args []string) {
 	return wt, []string{wt, "3", brief, diff}
 }
 
-func rdPick(t *testing.T, wt, id string) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(wt, ".flow", "sdd", "pair-judge", "panel-3-"+id+".pick"))
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-// TestReviewDecideWritesOnePickPerSlot: the decider is shown the catalog, the allowed pairs, the
-// request and the diff; each slot it picks gets a pick file the hook records as
-// `decider: slot <id>: <reason>`.
-func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
+// TestReviewDecidePrintsOnePairPerSlot: the decider is shown the catalog, the allowed pairs, the
+// request and the diff; each slot it picks is printed with its pair.
+func TestReviewDecidePrintsOnePairPerSlot(t *testing.T) {
 	t.Parallel()
-	wt, args := rdFixture(t)
+	_, args := rdFixture(t)
 	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"},`+
 		`{"slots":["performance"],"pair":"opus/flow-low","reason":"adds a cache"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	if got := rdPick(t, wt, "primary"); got != "opus medium decider slot primary: core\n" {
-		t.Errorf("primary pick %q", got)
-	}
-	if got := rdPick(t, wt, "performance"); got != "opus low decider slot performance: adds a cache\n" {
-		t.Errorf("performance pick %q", got)
 	}
 	if r.Out != "panel-3-primary opus/flow-medium\npanel-3-performance opus/flow-low" {
 		t.Errorf("stdout %q", r.Out)
@@ -64,22 +48,19 @@ func TestReviewDecideWritesOnePickPerSlot(t *testing.T) {
 	}
 }
 
-// TestReviewDecideSkip: an empty panel writes no pick and prints the skip.
+// TestReviewDecideSkip: an empty panel prints the skip.
 func TestReviewDecideSkip(t *testing.T) {
 	t.Parallel()
-	wt, args := rdFixture(t)
+	_, args := rdFixture(t)
 	stub := newPJStub(t, pjJSON(`{"panel":[],"reason":"a comment typo"}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 || r.Out != "review-decide: skip — a comment typo" {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
-	if rdPick(t, wt, "primary") != "" {
-		t.Error("a skip wrote a pick")
-	}
 }
 
 // TestReviewDecideRefusesAndFallsBack: an answer breaking a rule is never asked again; it falls
-// back to primary on panel-reviewer's first base pair, the pick
+// back to primary on panel-reviewer's first base pair, stderr
 // naming the cause.
 func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 	t.Parallel()
@@ -95,7 +76,7 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			wt, args := rdFixture(t)
+			_, args := rdFixture(t)
 			stub := newPJStub(t, pjJSON(`{"panel":[`+c.panel+`]}`, ""))
 			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 			if r.Rc != 0 {
@@ -104,8 +85,8 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 			if strings.Contains(stub.stdin(t), "unusable") {
 				t.Error("the decider was asked a second time")
 			}
-			if got := rdPick(t, wt, "primary"); !strings.HasPrefix(got, "opus low fallback slot primary: ") || !strings.Contains(got, c.cause) {
-				t.Errorf("primary pick %q, want the fallback naming the cause", got)
+			if !strings.HasSuffix(r.Out, "\npanel-3-primary opus/flow-low") || !strings.Contains(r.Out, c.cause) {
+				t.Errorf("out %q err %q, want the fallback naming the cause", r.Out, r.Err)
 			}
 		})
 	}

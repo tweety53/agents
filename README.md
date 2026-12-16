@@ -22,38 +22,9 @@ make -C stats restart    # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 
 ## Harness support
 
-| Feature | Claude Code | Antigravity CLI (`agy`) |
-|---------|-------------|-------------------------|
-| Skills | ✅ `~/.claude/skills/` | ✅ `~/.gemini/config/skills/` |
-| Slash commands | ✅ `~/.claude/commands/` | ✅ `~/.gemini/config/skills/` (`/flow`, `/flow-interactive`) |
-| Rules | ✅ `~/.claude/CLAUDE.md` + `rules/` | ✅ `~/.gemini/config/AGENTS.md` + `rules/` |
-| Hooks | ✅ `~/.claude/hooks/` + `settings.json` | ✅ `~/.gemini/config/hooks/` + `hooks.json` |
-| Agent definitions | ✅ `~/.claude/agents/` | — (native `invoke_subagent`) |
-| Mods (plugins) | ✅ `~/.claude/skills/` | — |
-| `flow-guard` binary (built from `stats/cmd/flow-guard`) | ✅ `~/.local/bin/flow-guard` | ✅ `~/.local/bin/flow-guard` |
-| Statistics & transcript harvesting | ✅ `flowd` + web UI | ✅ `flowd` + web UI |
-| User-level install | `./setup.sh global` | `./setup.sh global` or `./setup.sh antigravity` |
+Claude Code (`~/.claude`) and Antigravity CLI (`~/.gemini/config`) both get skills, rules, hooks and the `flow-guard` symlink to the `flow` binary (`stats/cmd/flow`) in `~/.local/bin`; slash commands install for both, agent definitions for Claude Code only. `./setup.sh antigravity` installs only the latter. `flowd` harvests transcripts from both.
 
-## How it fits together
-
-```mermaid
-flowchart LR
-    setup["setup.sh"] --> inst["rules · skills · commands<br/>agents · hooks · mods"]
-    cc["Claude Code / agy"] -- reads --> inst
-    inst -- calls --> cli["flow CLI"]
-    inst -- calls --> fg["flow-guard"]
-    cli --> flowd["flowd<br/>127.0.0.1:4173"]
-    fg --> flowd
-    flowd --> pg[("PostgreSQL<br/>:5433")]
-    flowd --> ui["web UI"]
-    cc -- writes --> tr["Session transcripts<br/>~/.claude/projects<br/>~/.gemini/antigravity-cli/brain"]
-    tr -- read --> hv["harvester<br/>inside flowd"]
-    hv --> pg
-```
-
-`setup.sh` installs, the harness reads, and every check and record goes through `flowd`, whose harvester also reads Claude Code and Antigravity CLI session transcripts and stores their tokens, models and tool signals in PostgreSQL.
-
-## How a change really flows
+## How a change flows
 
 Orange boxes are your decisions, blue are agents, purple are one-shot read-only model calls
 ("headless"), green are guards: code whose exit code decides.
@@ -103,111 +74,18 @@ flowchart TD
     classDef store fill:#eee,stroke:#666,color:#111
 ```
 
-## The good parts
-
-- **The plan is read cold.** The finished plan is reviewed by a model that never saw
-  the conversation, which also decides how the work is split and reviewed.
-- **A review panel on every change.** Seven reviewers (primary, principles, test-sanity,
-  performance, failure-modes, security, mutation), each with one job and its own fresh agent; the
-  plan review picks the ones the change gives something to read, and `/flow-interactive` reviews
-  each request with `primary` plus at most one more.
-- **Every agent has a role, and each role its own models.** You list the model and effort pairs a
-  role may run on; a small judge call picks one for each task, so cheap work runs on a cheap model.
-- **Visual verify.** When a change touches the UI, an agent runs the app, screenshots it and compares
-  each screen with the mockup, side by side; a difference sends the change back to be fixed.
-- **Each change works in its own space.** Its own git worktree, and where the project declares
-  `## workspace isolation`, its own database, storage bucket, cache index and ports, so changes can
-  run without touching each other or your main checkout.
-- **Guards decide, not agents.** Every check that matters is tested code whose exit code is the
-  verdict; nothing rests on an agent saying it behaved.
-- **A dashboard of every run.** State, cost, time, reviewers and guard results for every change, in a
-  local web page.
-- **Self-review after every change.** Once a change lands, the pipeline reviews its own run: what
-  went wrong, what went well, and which instruction would have saved a fix round. It fixes nothing:
-  at most three high-impact findings wait for you to approve or decline.
-- **A run never patches its own tooling.** A run blocked by a defect in the flow tooling stops and
-  reports `BLOCKED`; the fix is a change of its own.
-- **A conversational mode.** `/flow-interactive` takes a stream of requests; each is implemented,
-  checked, reviewed and landed on its own by one subagent in its own worktree, up to three at once.
-
-## How a /flow-interactive session flows
-
-Same colours. The session you talk to is the coordinator; each code request goes to one executor
-subagent in its own worktree, up to three at once; the coordinator reviews each one before it lands,
-and steps 5–7 run under a landing grant one executor holds at a time.
-
-```mermaid
-flowchart TD
-    start["Session start<br/>Jira · worktree · flow.plan"]:::agent
-    rec["Record the request"]:::agent
-    look["1 · Look<br/>live state, then code"]:::agent
-    big{{"Big request?<br/>run here or file Jira"}}:::you
-    bs{{"2 · Brainstorm, rarely"}}:::you
-    exec["3 · Execute<br/>request worktree + brief"]:::agent
-    impl["3a · Implement<br/>test-first"]:::agent
-    ver["4 · Lint + targeted tests<br/>ready:"]:::guard
-    rd["4b · review-decide (headless)<br/>skip, or primary + at most one"]:::head
-    rv["4b · Review<br/>one fresh reviewer per slot"]:::agent
-    fixr["Executor fixes the findings"]:::agent
-    grant{"Landing grant free?"}:::guard
-    land["5 · Land<br/>merge and push"]:::guard
-    rei["6 · Reinstall"]:::guard
-    trig{"UI files changed?"}:::guard
-    ui["7 · UI check<br/>live page screenshot"]:::agent
-    endr["8 · End<br/>request-end guard · worktree removed"]:::guard
-    stop{{"Explicit stop"}}:::you
-    sr["Self-review"]:::agent
-    done["Cleanup · Jira Done · FINISHED"]:::guard
-
-    start --> rec --> look
-    look -- big --> big
-    big -- "run here" --> bs
-    big -- "file Jira" --> endr
-    look -- "needs a brainstorm" --> bs --> exec
-    look -- "changes code" --> exec
-    look -- "no code · answered" --> endr
-    exec --> impl --> ver
-    ver -. red .-> impl
-    ver --> rd
-    rd -- skip --> grant
-    rd -- "panel" --> rv
-    rv -- "findings" --> fixr --> ver
-    rv -- "clean" --> grant
-    grant -- "no · wait" --> grant
-    grant -- yes --> land --> rei --> trig
-    trig -- yes --> ui --> endr
-    trig -- no --> endr
-    ui -. defect .-> fixr
-    endr -- "next message" --> rec
-    endr --> stop --> sr --> done
-
-    pj["pair-judge (headless)<br/>picks model + effort<br/>for each executor"]:::head
-    pj -.-> exec
-    done -.-> flowd[("flowd<br/>records every request")]:::store
-
-    classDef you fill:#fde3cf,stroke:#c2410c,color:#111
-    classDef agent fill:#dbe7fb,stroke:#1a5fd0,color:#111
-    classDef head fill:#e6dcf7,stroke:#6d3fc0,color:#111
-    classDef guard fill:#d9f0e1,stroke:#1f7a45,color:#111
-    classDef store fill:#eee,stroke:#666,color:#111
-```
-
-A new session's start mark is denied without a Jira-keyed name (`interactive-jira-missing`; override `-no-jira`) or
-beside an idle open session (`interactive-session-idle`; override `-new-session '<reason>'`); resuming is never denied.
-Until the session holds that mark and an open request, every tool call outside the start sequence is denied
-(`interactive-session-missing`, `interactive-request-missing`), so every ask is recorded.
-
-Canonical: `skills/flow-interactive/SKILL.md`.
+`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` plus at most one more) and landed by one subagent in its own worktree, up to three at once. Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
 
 `<name>` is optional everywhere: with one open change it is picked, otherwise you are asked. The
-one flag is `--base <branch>` on the run that creates a change (`/flow`).
+one flag is `--base <branch>` (bare branch name, no remote prefix) on the run that creates a change (`/flow`).
 
 | Command | What it does |
 |---------|--------------|
 | `/flow <name>` | The whole pipeline, one command, re-entrant |
 | `/flow-interactive [key or name]` | A conversational session: each request is implemented, verified and landed on its own; an explicit stop self-reviews and cleans up |
+
 
 ## The pipeline in three states
 
@@ -219,9 +97,7 @@ one flag is `--base <branch>` on the run that creates a change (`/flow`).
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
-- **A plan check** (`flow-guard plan-check`) reviews a compact plan summary (tool-less) and decides each task's dependencies and
-  paths, the review panel and visual verification — each dispatch's model is picked right before it runs; nothing in a
-  project configures them.
+- **Plan check** (`flow-guard plan-check`) is a tool-less review that decides each task's dependencies and paths, the review panel and visual verification.
 
 Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land.md`
 (landing and cleanup).
@@ -250,9 +126,8 @@ fails if it drifts from the code, so edit both together.
 | `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
 | `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive`. Required: without them `/flow` is an unknown command |
 | `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
-| `agents/` | Subagent types `flow-{low,medium,high,xhigh}` and `flow-planner` (its effort set at dispatch) |
+| `agents/` | Subagent types `flow-{low,medium,high,xhigh}` |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` and `~/.gemini/config/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
-| `mods/` | Claude Code plugins, e.g. `flow-task-list` |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 

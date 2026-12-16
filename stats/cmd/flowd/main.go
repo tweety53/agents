@@ -4,14 +4,10 @@
 // gracefully: in-flight requests complete before the connection pool
 // closes.
 //
-// It claims its port before its database. acquireStartup below validates
-// the configuration, checks the pidfile named after the resolved port,
-// opens the listener and only then records that pidfile -- all before
-// store.Open is reached, so a start refused because another daemon
-// already holds that port or that pidfile runs no migration, seeds no
-// pricing and harvests no transcript
-// (the single-instance requirement: "a refused start touches
-// no database").
+// It claims its port before its database: run validates the configuration
+// and opens the listener before store.Open is reached, so a start refused
+// because another daemon holds the port runs no migration, seeds no
+// pricing and harvests no transcript.
 package main
 
 import (
@@ -24,18 +20,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime/debug"
-	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/api"
 	"github.com/tweety53/agents/stats/internal/config"
-	"github.com/tweety53/agents/stats/internal/fallback"
 	"github.com/tweety53/agents/stats/internal/harvest"
-	"github.com/tweety53/agents/stats/internal/modelpolicy/embedded"
-	"github.com/tweety53/agents/stats/internal/pidfile"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 	"github.com/tweety53/agents/stats/internal/web"
@@ -107,116 +98,6 @@ func sweepEnabled(getenv func(string) string) bool {
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	if len(os.Args) > 1 && os.Args[1] == "backfill-models" {
-		if err := backfillModels(os.Args[2:]); err != nil {
-			logger.Error("flowd backfill-models failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "restamp-dispatch" {
-		if err := restampDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd restamp-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "restamp-stage" {
-		if err := restampStage(os.Args[2:]); err != nil {
-			logger.Error("flowd restamp-stage failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "restamp-ends" {
-		if err := restampEnds(os.Args[2:]); err != nil {
-			logger.Error("flowd restamp-ends failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "reoutcome-dispatch" {
-		if err := reoutcomeDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd reoutcome-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "put-request" {
-		if err := putRequest(os.Args[2:]); err != nil {
-			logger.Error("flowd put-request failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "set-stage-request" {
-		if err := setStageRequest(os.Args[2:]); err != nil {
-			logger.Error("flowd set-stage-request failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "reslot-dispatch" {
-		if err := reslotDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd reslot-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "rekey-dispatch" {
-		if err := rekeyDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd rekey-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "drop-dispatch" {
-		if err := dropDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd drop-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "drop-pass" {
-		if err := dropPass(os.Args[2:]); err != nil {
-			logger.Error("flowd drop-pass failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "fold-dispatch" {
-		if err := foldDispatch(os.Args[2:]); err != nil {
-			logger.Error("flowd fold-dispatch failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "clip-abandoned" {
-		if err := clipAbandoned(); err != nil {
-			logger.Error("flowd clip-abandoned failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	if len(os.Args) > 1 && os.Args[1] == "retoken-stage-run" {
-		if err := retokenStageRun(os.Args[2:]); err != nil {
-			logger.Error("flowd retoken-stage-run failed", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
 	if err := run(logger); err != nil {
 		logger.Error("flowd exiting", "error", err)
 		os.Exit(1)
@@ -232,19 +113,16 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	// The prelude, before anything opens the database: the loopback rule,
-	// the pidfile check, the listener, then the pidfile write. Everything
-	// below this point runs only once this daemon holds the port it is
-	// about to serve.
-	lock, ln, err := acquireStartup(cfg, logger, nil)
-	if err != nil {
+	// Before anything opens the database: the loopback rule, then the
+	// listener. Everything below runs only once this daemon holds the port
+	// it is about to serve.
+	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	defer func() {
-		if err := lock.Release(logger); err != nil {
-			logger.Error("flowd could not remove its pidfile", "error", err)
-		}
-	}()
+	ln, err := net.Listen("tcp", cfg.Addr())
+	if err != nil {
+		return fmt.Errorf("flowd: listen on %s: %w", cfg.Addr(), err)
+	}
 	// This covers the window between the listener opening and srv.Serve
 	// taking ownership of it: store.Open, the migrations, the seeding,
 	// web.FS and api.New below each return with the port still held
@@ -285,7 +163,7 @@ func run(logger *slog.Logger) error {
 	// write derives. A failure is logged, never fatal: the daemon then
 	// starts exactly as it did before this seed existed.
 	if seedsWorkspaceProject(cfg.DSN) {
-		if key, mainCheckout, err := fallback.ProjectKey("."); err != nil {
+		if key, mainCheckout, err := config.ProjectKey("."); err != nil {
 			logger.Warn("flowd did not seed the workspace project row", "error", err)
 		} else if err := st.EnsureProject(ctx, key, mainCheckout); err != nil {
 			logger.Warn("flowd did not seed the workspace project row", "project_key", key, "error", err)
@@ -299,7 +177,7 @@ func run(logger *slog.Logger) error {
 	// comment), which is this task's "fails loudly at compile time, not
 	// silently at runtime" requirement. cmd/flowd is therefore the one
 	// package in this daemon that requires `vite build` to have run
-	// first; internal/api's own tests do not, since api.WithSPA is the
+	// first; internal/api's own tests do not, since api.ServerConfig.SPA is the
 	// only place that dependency is wired in.
 	distFS, err := web.FS()
 	if err != nil {
@@ -321,14 +199,23 @@ func run(logger *slog.Logger) error {
 		}
 		return at, found
 	}
-	restampRecentEnds(ctx, st, time.Now(), agentEnd, logger)
-	srv, err := api.New(cfg, st, st, st, st, logger, api.WithSPA(spaHandler), api.WithChangeFiles(st), api.WithRunTimings(st), api.WithStateRoot(fallback.StateRoot(os.Getenv)), api.WithTranscriptsRoot(transcriptsRoot), api.WithRepricer(st), api.WithQuotaSnapshots(st), api.WithPolicy(st, embedded.Table), api.WithRoleCosts(st, roleCostsSince),
-		api.WithCommitBase(commitBaseFromRemote(originRemote())), api.WithBuild(buildIdentity()),
-		api.WithAgentEnds(agentEnd))
+	srv, err := api.New(cfg, st, st, st, st, logger, api.ServerConfig{
+		SPA:             spaHandler,
+		ChangeFiles:     st,
+		RunTimings:      st,
+		TranscriptsRoot: transcriptsRoot,
+		QuotaSnapshots:  st,
+		Policy:          st,
+		RoleCosts:       st,
+		RoleCostsSince:  roleCostsSince,
+		CommitBase:      commitBaseFromRemote(originRemote()),
+		Build:           buildIdentity(),
+		AgentEnd:        agentEnd,
+	})
 	if err != nil {
 		// api.New calls config.Config.Validate itself, which keeps
 		// internal/api correct for any other caller, but the loopback
-		// rule is no longer enforced here for this daemon: acquireStartup
+		// rule is no longer enforced here for this daemon: run
 		// above already refused a non-loopback FLOWD_HOST, before the
 		// listener it hands to Serve below was opened.
 		return err
@@ -337,11 +224,8 @@ func run(logger *slog.Logger) error {
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
 	if isDevWorkspaceDB(cfg.DSN) {
-		// The hook-runs and guard-runs files lie under the same shared
-		// state root: only the dev workspace's daemon collects them.
-		go runIngest(watchCtx, "hook-runs", records.HookRunsPath(os.Getenv), func(ctx context.Context, path string) error {
-			return ingestHookRuns(ctx, path, st.RecordHookRuns)
-		}, harvestInterval, logger)
+		// The guard-runs file lies under the shared state root: only
+		// the dev workspace's daemon collects it.
 		go runIngest(watchCtx, "guard-runs", records.GuardRunsPath(os.Getenv), func(ctx context.Context, path string) error {
 			return ingestGuardRuns(ctx, path, nil, st.RecordGuardRuns)
 		}, harvestInterval, logger)
@@ -367,23 +251,7 @@ func run(logger *slog.Logger) error {
 	// matches it (compile-time check below) -- so, like HarvestSink, no
 	// adapter is needed here.
 	watcher := newTranscriptWatcher(transcriptsRoot, st, attributor, logger)
-	// The one-shot stage-gap back-fill runs before the watcher's first
-	// cycle, in the watcher's own goroutine so the listener below is not
-	// held while it reads every transcript on disk: it reads only bytes
-	// already harvested, and the watcher then resumes from the stored
-	// offsets, so nothing is counted twice (decision
-	// gap-backfill-once-at-startup). A failure is logged and harvesting
-	// starts anyway; the marker stays unset and the next startup retries
-	// (decision backfill-one-transaction).
-	go func() {
-		if err := watcher.BackfillStageGaps(watchCtx, st); err != nil {
-			logger.Error("flowd stage-gap back-fill failed, will retry at the next startup", "error", err)
-		} else {
-			logger.Info("flowd stage-gap back-fill done")
-		}
-		watcher.Run(watchCtx, harvestInterval)
-	}()
-	go runTimeSplitHarvest(watchCtx, transcriptsRoot, st, harvestInterval, logger)
+	go watcher.Run(watchCtx, harvestInterval)
 
 	// Close stage runs whose session has gone silent past sweepSilenceTimeout,
 	// with outcome "abandoned" -- design.md's "Stage marks". A failed pass is
@@ -421,85 +289,14 @@ func run(logger *slog.Logger) error {
 	return <-serveErr
 }
 
-// acquireStartup claims the daemon's port, then records the pidfile,
-// before anything touches the database. On any failure it releases
-// whatever it already claimed and returns no listener.
-//
-// Its steps run in one order and only one: cfg.Validate, pidfile.Check,
-// net.Listen, pidfile.Write. **The write comes after the bind, and that
-// is the point.** The pidfile race and the bind race are independent, so
-// a daemon that checked and wrote before binding could be the one that
-// then loses the bind -- and its own pid-matched Release would delete the
-// pidfile of the daemon actually holding the port, disarming the refusal
-// for every later start. Writing only after the bind removes the case
-// outright: a bind-loser has written nothing and has nothing to release,
-// and the daemon named in the file is by construction the one holding the
-// port.
-//
-// The ordering is also KAN-170's second defect: a start refused because
-// another daemon holds the port, or holds the pidfile named after it,
-// must run no migration, seed no pricing and harvest no transcript into a
-// database a live daemon is already writing
-// (the single-instance requirement: "a refused start touches
-// no database"). Extracting the prelude out of run is what makes that
-// testable: wiring_test.go calls this directly, with no database
-// anywhere, exactly as it calls newTranscriptWatcher below.
-//
-// cfg.Validate is called here explicitly even though api.New calls it
-// too, because api.New now runs after the listener is open: without this
-// call the loopback-only rule would be enforced only once a non-loopback
-// listener already existed.
-//
-// probe is the pidfile's process-name lookup; nil is the real one. Tests
-// inject one so the refusal path spawns no ps.
-func acquireStartup(cfg config.Config, logger *slog.Logger, probe func(pid int) (string, error)) (*pidfile.Lock, net.Listener, error) {
-	if err := cfg.Validate(); err != nil {
-		return nil, nil, err
-	}
-
-	path := pidfile.Path(cfg.Port)
-	if err := pidfile.CheckWith(path, logger, probe); err != nil {
-		return nil, nil, err
-	}
-
-	ln, err := net.Listen("tcp", cfg.Addr())
-	if err != nil {
-		// Nothing to undo: Check wrote nothing, so a daemon that loses
-		// this bind leaves the winner's pidfile exactly as it found it.
-		return nil, nil, fmt.Errorf("flowd: listen on %s: %w", cfg.Addr(), err)
-	}
-
-	lock, err := pidfile.Write(path)
-	if err != nil {
-		// The listener goes back before the error does: this process is
-		// about to exit, and a held port it never serves would refuse
-		// the next start for no reason.
-		if closeErr := ln.Close(); closeErr != nil {
-			logger.Error("flowd could not close its listener after failing to write its pidfile", "error", closeErr)
-		}
-		return nil, nil, err
-	}
-
-	return lock, ln, nil
-}
-
 // newTranscriptWatcher builds the harvest.Watcher the daemon runs, over the
 // Claude Code transcripts root.
-// Extracted out of run (KAN-172, task 7) so wiring_test.go can call it
-// directly and assert on the *constructed* Watcher -- originally through
-// Watcher.HasPricer and Watcher.HasSessionTokenBinder, now (KAN-173)
-// through TestDaemonWiresTheRealStore's reflection over Watcher's deps
-// field -- rather than on this file's own source text, which a refactor
-// could keep unchanged while silently dropping a dependency.
-//
-// This is the wiring that KAN-172 task 7 once got wrong: the daemon built
-// this watcher with harvest.WithPricer(st) but no
-// harvest.WithSessionTokenBinder(st), so pendingSessionTokens always
-// returned nil and no stage run was ever bound, despite tasks 1-6 all
-// working and 329 Go tests staying green throughout. KAN-173 closes the
-// class of defect, not just this instance: harvest.Deps collapses every
-// dependency into one required NewWatcher parameter, so dropping one here
-// is now a compile error rather than a silently inert option. st (a
+// Extracted out of run so wiring_test.go can call it directly and assert on
+// the *constructed* Watcher through TestDaemonWiresTheRealStore's
+// reflection over Watcher's deps field, rather than on this file's own
+// source text. harvest.Deps collapses every dependency into one required
+// NewWatcher parameter, so dropping one here is a compile error rather than
+// a silently inert option. st (a
 // *store.Store) satisfies harvest.Deps whole, with no adapter --
 // DispatchWindowsForSession returns harvest.DispatchWindow and
 // MergeDispatchMetrics matches harvest.DispatchMetricsSink, exactly like
@@ -546,8 +343,7 @@ func newTranscriptWatcher(transcriptsRoot string, st *store.Store, attributor *h
 // never imports internal/store (its own package doc explains why --
 // TestHarvestNeedsNoDatabase exercises the harvester with no database at
 // all). This is the only place in the daemon that turns a session id into
-// a store.Query -- QueryStageRuns' session_id filter (added to
-// internal/store/query.go's allowlist by this same task) -- so a stage
+// a store.StageRunFilter -- QueryStageRuns' SessionID field -- so a stage
 // run's identity never crosses into internal/harvest as anything but the
 // harvest.Window shape attribution actually needs. Each window's
 // ChangeFinishedAt comes from one FinishedAtByChange lookup per session
@@ -556,15 +352,12 @@ type storeWindowSource struct{ st windowStore }
 
 // windowStore is the slice of *store.Store storeWindowSource reads.
 type windowStore interface {
-	QueryStageRuns(ctx context.Context, q store.Query) ([]store.StageRun, int, error)
+	QueryStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, int, error)
 	FinishedAtByChange(ctx context.Context, changeIDs []int64) (map[int64]time.Time, error)
 }
 
 func (s storeWindowSource) WindowsForSession(ctx context.Context, sessionID string) ([]harvest.Window, error) {
-	runs, _, err := s.st.QueryStageRuns(ctx, store.Query{
-		Filters: []store.Filter{{Field: "session_id", Op: store.OpEq, Value: sessionID}},
-		Limit:   store.NoLimit,
-	})
+	runs, _, err := s.st.QueryStageRuns(ctx, store.StageRunFilter{SessionID: sessionID})
 	if err != nil {
 		return nil, err
 	}
@@ -605,26 +398,15 @@ var (
 	_ harvest.HarvestSink  = (*store.Store)(nil)
 	_ harvest.WindowSource = storeWindowSource{}
 	_ harvest.Pricer       = (*store.Store)(nil)
-	_ harvest.BackfillSink = (*store.Store)(nil)
 	// Unlike storeWindowSource above, the dispatch-grain window source
 	// needs no adapter: store.DispatchWindowsForSession already answers in
 	// harvest.DispatchWindow, its own doc comment explaining why the type
 	// crosses that way round.
 	_ harvest.DispatchWindowSource = (*store.Store)(nil)
 	_ harvest.DispatchMetricsSink  = (*store.Store)(nil)
-	// *store.Store satisfies harvest.SessionTokenBinder (task 6,
-	// kan-212-persist-per-dispatch-cost-tokens-model-and-role) with no
-	// adapter either: RecordSessionTokenGiveUp, PersistedGiveUps and
-	// MarkDispatchesUnattributed are written to match it exactly,
-	// PersistedGiveUps returning harvest.GiveUp directly for the same
-	// reason DispatchWindowsForSession returns harvest.DispatchWindow
-	// directly, above. (Its MarkDispatchesUnattributedByID sibling left
-	// the interface with KAN-414, when the dispatch-grain ambiguity it
-	// stamped became an apportionment; the store method went with it.)
-	_ harvest.SessionTokenBinder = (*store.Store)(nil)
-	// harvest.Deps composes Pricer, SessionTokenBinder,
-	// DispatchMetricsSink and DispatchWindowSource -- the four checks
-	// above -- into the one required NewWatcher parameter (KAN-173).
+	// harvest.Deps composes Pricer, DispatchMetricsSink and
+	// DispatchWindowSource -- the checks above -- into the one required
+	// NewWatcher parameter (KAN-173).
 	// This guard is what proves *store.Store satisfies it whole, with
 	// no adapter, before task 2 makes that the daemon's only option.
 	_ harvest.Deps = (*store.Store)(nil)
@@ -632,7 +414,7 @@ var (
 
 // isDevWorkspaceDB reports whether dsn names the dev workspace's own
 // `flow` database, the one store the shared hook-runs and guard-runs files
-// under fallback.StateRoot(os.Getenv) are ingested into. A workspace
+// under config.StateRoot(os.Getenv) are ingested into. A workspace
 // database (flow_<id>) never is.
 func isDevWorkspaceDB(dsn string) bool {
 	u, err := url.Parse(dsn)
@@ -713,478 +495,4 @@ func formatBuild(settings []debug.BuildSetting) string {
 		out += ", modified"
 	}
 	return out + ")"
-}
-
-// restampDispatch implements `flowd restamp-dispatch [-ended-at <RFC 3339>] <dispatch-id>
-// <agent-transcript | parent-transcript>`. Given an agent transcript, it
-// names the row's agent from the file name and replaces the row's figures
-// with that whole transcript's usage (store.Store.RestampDispatch) -- the
-// repair for a row the harvester stamped with the wrong agent. Given a
-// parent transcript, it first marks an agentless row inline
-// (store.Store.MarkDispatchInline), then replaces the inline row's figures
-// with the share the dispatch attributor gives it over the whole transcript,
-// zero tokens when it has none (harvest.ClosedInlinePatch,
-// store.Store.RestampInlineDispatch) -- the repair for a back-filled inline
-// row or one begun without -agent-id inline; a row naming another agent is
-// refused. A leading `-ended-at <RFC 3339>` first moves the closed row's
-// ended_at to that instant (store.Store.RestampDispatchEnd), so the restamp
-// reads the corrected window -- the repair for a row ended by hand long after
-// its run died (kan-1099 self-review, F11). It talks to the database directly, so it needs no running
-// daemon.
-func restampDispatch(args []string) error {
-	var endedAt time.Time
-	if len(args) == 4 && args[0] == "-ended-at" {
-		t, err := time.Parse(time.RFC3339, args[1])
-		if err != nil {
-			return fmt.Errorf("-ended-at %q: %w", args[1], err)
-		}
-		endedAt, args = t, args[2:]
-	}
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd restamp-dispatch [-ended-at <RFC 3339>] <dispatch-id> <agent-transcript.jsonl | parent-transcript.jsonl (marks an agentless row inline)>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("dispatch id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	if !endedAt.IsZero() {
-		if err := st.RestampDispatchEnd(ctx, id, endedAt); err != nil {
-			return err
-		}
-	}
-	agentID, ok := harvest.AgentIDFromTranscriptPath(args[1])
-	if !ok {
-		raw, err := os.ReadFile(args[1])
-		if err != nil {
-			return err
-		}
-		if _, err := st.MarkDispatchInline(ctx, id); err != nil {
-			return err
-		}
-		patch, err := harvest.ClosedInlinePatch(ctx, st, raw, id)
-		if err != nil {
-			return err
-		}
-		return st.RestampInlineDispatch(ctx, id, patch)
-	}
-	patch, err := harvest.AgentFileDispatchPatch(args[1])
-	if err != nil {
-		return err
-	}
-	return st.RestampDispatch(ctx, id, agentID, patch)
-}
-
-// restampStage implements `flowd restamp-stage <stage-run-id> <outcome>`:
-// the repair for a stage run closed under the wrong outcome. It replaces the
-// closed run's outcome and keeps its ended_at (store.Store.RestampStageOutcome),
-// refusing an open or missing run and an empty outcome. Like
-// restamp-dispatch it talks to the database directly, so it needs no running
-// daemon.
-func restampStage(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd restamp-stage <stage-run-id> <outcome>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("stage run id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.RestampStageOutcome(ctx, id, args[1])
-}
-
-// backfillModels implements `flowd backfill-models`: it stamps every
-// dispatch that carries an agent id and no modelVersion with the model its
-// agent transcript names (model-version-split), printing how many rows it
-// stamped. Like restamp-dispatch it talks to the database directly, so it
-// needs no running daemon.
-func backfillModels(args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("usage: flowd backfill-models")
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	root, err := harvest.DefaultTranscriptsRoot()
-	if err != nil {
-		return err
-	}
-	versions, err := harvest.AgentModelVersions(root)
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	n, err := st.BackfillModelVersions(ctx, func(agentID string) (string, bool) {
-		v, ok := versions[agentID]
-		return v, ok
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("stamped: %d\n", n)
-	return nil
-}
-
-// foldDispatch implements `flowd fold-dispatch <keep-id> <drop-id>`
-// (store.Store.FoldDispatch): the repair for a dispatch row whose
-// -diff-base a second, agentless row was back-filled to correct. It talks
-// to the database directly, so it needs no running daemon.
-func foldDispatch(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd fold-dispatch <keep-id> <drop-id>")
-	}
-	var ids [2]int64
-	for i, a := range args {
-		id, err := strconv.ParseInt(a, 10, 64)
-		if err != nil {
-			return fmt.Errorf("dispatch id %q: %w", a, err)
-		}
-		ids[i] = id
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.FoldDispatch(ctx, ids[0], ids[1])
-}
-
-// clipAbandoned implements `flowd clip-abandoned`
-// (store.Store.ClipAbandonedStageRuns): the repair for abandoned stage runs
-// the sweep ended past the change's next stage (kan-1024's self-review). It
-// talks to the database directly, so it needs no running daemon.
-func clipAbandoned() error {
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	n, err := st.ClipAbandonedStageRuns(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("clipped: %d\n", n)
-	return nil
-}
-
-// retokenStageRun implements `flowd retoken-stage-run <stage-run-id>
-// <session-token>` (store.Store.RetokenStageRun): the repair for a stage run
-// begun under a placeholder token (kan-1029's self-review). It talks to the
-// database directly, so it needs no running daemon.
-func retokenStageRun(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd retoken-stage-run <stage-run-id> <session-token>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("stage run id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.RetokenStageRun(ctx, id, args[1])
-}
-
-// rekeyDispatch implements `flowd rekey-dispatch <dispatch-id> <key>`
-// (store.Store.RekeyDispatch): the repair for a row whose key's suffix
-// expanded to nothing (kan-1009's self-review). It talks to the database
-// directly, so it needs no running daemon.
-func rekeyDispatch(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd rekey-dispatch <dispatch-id> <key>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("dispatch id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.RekeyDispatch(ctx, id, args[1])
-}
-
-// dropPass implements `flowd drop-pass <pass-id>` (store.Store.DropPass):
-// the repair for a pass-log line recorded twice (kan-1040). It talks to the
-// database directly, so it needs no running daemon.
-func dropPass(args []string) error {
-	if len(args) != 1 {
-		return fmt.Errorf("usage: flowd drop-pass <pass-id>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("pass id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.DropPass(ctx, id)
-}
-
-// dropDispatch implements `flowd drop-dispatch <drop-id> <keep-id>`
-// (store.Store.DropDispatch): the repair for a task's work recorded on two
-// rows (kan-1044 self-review, F1-b). It talks to the database directly.
-func dropDispatch(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd drop-dispatch <drop-id> <keep-id>")
-	}
-	var ids [2]int64
-	for i, a := range args {
-		id, err := strconv.ParseInt(a, 10, 64)
-		if err != nil {
-			return fmt.Errorf("dispatch id %q: %w", a, err)
-		}
-		ids[i] = id
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.DropDispatch(ctx, ids[0], ids[1])
-}
-
-// reoutcomeDispatch implements `flowd reoutcome-dispatch <dispatch-id>
-// <outcome> [<cause>]` (store.Store.SetDispatchOutcome): the repair for a
-// row a hand-run end closed with the wrong outcome (kan-1017). The outcome
-// is one of flow record dispatch end's closed set, and a cause is accepted
-// with blocked only.
-func reoutcomeDispatch(args []string) error {
-	if len(args) != 2 && len(args) != 3 {
-		return fmt.Errorf("usage: flowd reoutcome-dispatch <dispatch-id> <outcome> [<cause>]")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("dispatch id %q: %w", args[0], err)
-	}
-	outcome, cause := args[1], ""
-	if len(args) == 3 {
-		cause = args[2]
-	}
-	if !slices.Contains([]string{"completed", "clean", "fix", "blocked", "aborted", "fallback", "timed-out", "skipped"}, outcome) {
-		return fmt.Errorf("outcome %q is not a dispatch outcome", outcome)
-	}
-	if cause != "" && outcome != "blocked" {
-		return fmt.Errorf("a cause is recorded with outcome blocked only, not %q", outcome)
-	}
-	if cause != "" && !slices.Contains([]string{"environment", "test-failure", "missing-fixture"}, cause) {
-		return fmt.Errorf("cause %q is not a dispatch cause", cause)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.SetDispatchOutcome(ctx, id, outcome, cause)
-}
-
-// putRequest implements `flowd put-request <project> <change> <n> <outcome>
-// <received-at> <ended-at> <title> [<commit> <base>]` (store.Store.PutRequest,
-// instants RFC 3339): the repair for request rows a second session
-// overwrote (kan-1070 self-review, F2).
-func putRequest(args []string) error {
-	if len(args) != 7 && len(args) != 9 {
-		return fmt.Errorf("usage: flowd put-request <project> <change> <n> <outcome> <received-at> <ended-at> <title> [<commit> <base>]")
-	}
-	n, err := strconv.Atoi(args[2])
-	if err != nil {
-		return fmt.Errorf("request n %q: %w", args[2], err)
-	}
-	received, err := time.Parse(time.RFC3339Nano, args[4])
-	if err != nil {
-		return fmt.Errorf("received-at %q: %w", args[4], err)
-	}
-	ended, err := time.Parse(time.RFC3339Nano, args[5])
-	if err != nil {
-		return fmt.Errorf("ended-at %q: %w", args[5], err)
-	}
-	r := records.Request{N: n, Outcome: args[3], ReceivedAt: received, EndedAt: &ended, Title: args[6]}
-	if len(args) == 9 {
-		r.CommitSHA, r.BaseSHA = args[7], args[8]
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.PutRequest(ctx, args[0], args[1], r)
-}
-
-// setStageRequest implements `flowd set-stage-request <stage-run-id> <n>`
-// (store.Store.SetStageRunRequest): the repair for a stage run recorded
-// under the wrong request, or none (kan-1070 self-review, F2 and F3).
-func setStageRequest(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd set-stage-request <stage-run-id> <n>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("stage run id %q: %w", args[0], err)
-	}
-	n, err := strconv.Atoi(args[1])
-	if err != nil {
-		return fmt.Errorf("request n %q: %w", args[1], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.SetStageRunRequest(ctx, id, n)
-}
-
-// reslotDispatch implements `flowd reslot-dispatch <dispatch-id> <slot>`
-// (store.Store.SetDispatchSlot): the repair for a panel reviewer row recorded
-// under a slot its key does not name (kan-1061's self-review).
-func reslotDispatch(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: flowd reslot-dispatch <dispatch-id> <slot>")
-	}
-	id, err := strconv.ParseInt(args[0], 10, 64)
-	if err != nil {
-		return fmt.Errorf("dispatch id %q: %w", args[0], err)
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	return st.SetDispatchSlot(ctx, id, args[1])
-}
-
-// startupRestampWindow is how far back restampRecentEnds looks: long enough
-// to cover a daemon left running on an older build between `make restart`s.
-const startupRestampWindow = 7 * 24 * time.Hour
-
-// restampRecentEnds moves every agent row ended within startupRestampWindow
-// of now whose end the daemon stamped back to its agent transcript's end
-// (kan-1048 self-review, 1-F: a daemon older than kan-1044's fix stamped
-// round-0 panel ends at its own close time). An error is logged and never
-// stops startup. It returns the number of rows moved.
-func restampRecentEnds(ctx context.Context, st endRestamper, now time.Time, agentEnd func(string) (time.Time, bool), logger *slog.Logger) int {
-	since := now.Add(-startupRestampWindow)
-	n, err := st.RestampStampedEnds(ctx, since, agentEnd)
-	if err != nil {
-		logger.Warn("flowd restamp of stamped dispatch ends failed", "since", since, "error", err)
-	}
-	logger.Info("flowd restamped stamped dispatch ends", "count", n, "since", since)
-	return n
-}
-
-// endRestamper is the slice of *store.Store restampRecentEnds calls.
-type endRestamper interface {
-	RestampStampedEnds(ctx context.Context, since time.Time, agentEnd func(agentID string) (time.Time, bool)) (int, error)
-}
-
-// restampEnds implements `flowd restamp-ends <since>`
-// (store.Store.RestampStampedEnds): the repair for agent rows whose daemon
-// stamp a closed row kept instead of the agent's last transcript write
-// (kan-1044 self-review, F1-a). It talks to the database directly.
-func restampEnds(args []string) error {
-	if len(args) != 1 {
-		return fmt.Errorf("usage: flowd restamp-ends <since RFC3339>")
-	}
-	since, err := time.Parse(time.RFC3339, args[0])
-	if err != nil {
-		return fmt.Errorf("since %q: %w", args[0], err)
-	}
-	root, err := harvest.DefaultTranscriptsRoot()
-	if err != nil {
-		return err
-	}
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DSN)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	n, err := st.RestampStampedEnds(ctx, since, func(agentID string) (time.Time, bool) {
-		at, found, err := harvest.AgentTranscriptEnd(root, agentID)
-		return at, err == nil && found
-	})
-	fmt.Printf("restamped: %d\n", n)
-	return err
 }

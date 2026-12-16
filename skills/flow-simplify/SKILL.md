@@ -11,9 +11,9 @@ Read-only audit. Edit nothing.
 Arguments: `/flow-simplify [conservative|radical] [target]`
 - `conservative` (default): keep behavior identical; propose only behavior-preserving simplifications.
 - `radical`: behavior changes are allowed — also identify features, options, compatibility shims, fallback paths, abstractions, contracts, or workflows whose complexity outweighs their value and can be cut, merged, or redesigned for disproportionate simplicity, speed, or deletion.
-- If the first word is `conservative` or `radical`, strip it as the mode and use any remaining text as the free-form target; otherwise default to `conservative` and treat all arguments as the free-form target. When no target is given, audit the current repository.
+- A leading `conservative`/`radical` is the mode; the rest is a free-form target (none → the current repository).
 
-Measure before judging: inspect the target's structure, code, dependencies, build, test suites, app performance, and runtime/disk footprint (never search from `/` or `~`). Identify anything unnecessary, redundant, slow, or overcomplicated that can be removed, collapsed, or sped up within the chosen mode.
+Measure before judging: structure, code, dependencies, build, test suites, app performance, runtime/disk footprint (never search from `/` or `~`).
 
 Output:
 - Group concrete findings by category, ranked by impact within each category, numbered sequentially across the whole report (`1.`, `2.`, `3.`, ...) with no artificial cap.

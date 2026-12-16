@@ -93,7 +93,7 @@ const (
 type ChangeStore interface {
 	GetChange(ctx context.Context, projectKey, name string) (store.Change, error)
 	PutChange(ctx context.Context, c store.Change) error
-	QueryChanges(ctx context.Context, q store.Query) ([]store.Change, int, error)
+	ListChanges(ctx context.Context) ([]store.Change, error)
 	// FindChangesByName backs GET /api/v1/changes/find -- the one
 	// cross-project lookup. Records are keyed by project and name together
 	// (skills/flow-contracts/core.md), so the answer is every
@@ -103,9 +103,8 @@ type ChangeStore interface {
 	// changes, or every change under a name prefix, names and states only.
 	ListChangeHeads(ctx context.Context, projectKey, prefix string) ([]store.ChangeHead, error)
 	// projectResolver backs resolveProjectParam (stats.go), which
-	// parseChangeQuery (changes.go) uses to resolve the changes list's own
-	// "project" filter -- the same rule every stats view applies to its
-	// own "project" parameter. Embedded rather than spelling
+	// resolves the heads route's "project" parameter -- the same rule every
+	// stats view applies to its own "project" parameter. Embedded rather than spelling
 	// ProjectKeysByDisplayName's signature out a second time (panel round
 	// 1, F2) -- see StatsStore's own embedding (stats.go) for the same
 	// reasoning.
@@ -186,91 +185,36 @@ type Server struct {
 	logger     *slog.Logger
 }
 
-// Option configures an optional part of New's behaviour. Every existing
-// caller that passes no Option at all (every test in this package,
-// predating this type) keeps building exactly the API-only mux it always
-// has, with no SPA route mounted and nothing else changed.
-type Option func(*serverOptions)
-
-// serverOptions holds what the variadic Option parameters on New configure.
-// It exists as its own type, rather than fields tacked onto Server, so a
-// caller reads what New optionally accepts in one place.
-type serverOptions struct {
-	spa             http.Handler
-	repricer        Repricer
-	quotaSnapshots  QuotaSnapshotStore
-	policy          PolicyStore
-	roleCosts       RoleCostsStore
-	roleCostsSince  time.Time
-	changeFiles     ChangeFileStore
-	runTimings      RunTimingsStore
-	stateRoot       string
-	transcriptsRoot string
-	// git runs the self-review bundle's git reads; nil means the real git.
-	git        selfreview.Runner
-	rolesTable []byte
-	commitBase string
-	build      string
-	agentEnd   func(agentID string) (time.Time, bool)
-	// statsTimeout replaces statsWriteTimeout when set -- by tests alone
-	// (export_test.go's WithStatsTimeout), so a timeout test need not wait
-	// the real 20s out.
-	statsTimeout time.Duration
-	// jira replaces the client built from cfg.Jira when set -- by tests
-	// alone (export_test.go's WithJiraTransitioner).
-	jira JiraTransitioner
-}
-
-// WithSPA mounts h at "/" as the daemon's user interface, task 12's
-// embedded SPA (internal/web.Handler) in production. internal/api itself
-// never imports internal/web -- that dependency, and the requirement that
-// building it needs `vite build` to have already run, belongs to whichever
-// caller wants the SPA served, not to every test in this package that
-// exercises only the API surface. Passing no WithSPA option (as every
-// existing test here does) leaves "/" unmounted: a request to it 404s
-// exactly as it always has.
-func WithSPA(h http.Handler) Option {
-	return func(o *serverOptions) {
-		o.spa = h
-	}
-}
-
-// WithCommitBase sets the URL a fixed self-review finding's sha is appended
-// to in the self-review stats view -- "https://github.com/<owner>/<repo>/commit"
-// in production, derived from the daemon checkout's origin remote. Passing
-// none, or "", renders every ref as plain text.
-func WithCommitBase(base string) Option {
-	return func(o *serverOptions) {
-		o.commitBase = base
-	}
-}
-
-// WithBuild names the daemon's own build in every self-review bundle it
-// serves -- buildIdentity's answer in production (KAN-771). Passing none,
-// or "", renders no build note.
-func WithBuild(build string) Option {
-	return func(o *serverOptions) {
-		o.build = build
-	}
-}
-
-// WithSelfReviewGit serves the self-review bundle's git reads from g instead
-// of the real git. Passing nil keeps the real git.
-func WithSelfReviewGit(g selfreview.Runner) Option {
-	return func(o *serverOptions) {
-		o.git = g
-	}
-}
-
-// WithAgentEnds closes a dispatch row whose end names no instant at the
-// instant its own agent's transcript last wrote, where end answers one
-// (agentEndOf) -- harvest.AgentTranscriptEnd over the
-// daemon's transcripts root in production. Passing none leaves every such
-// end at the daemon's clock.
-func WithAgentEnds(end func(agentID string) (time.Time, bool)) Option {
-	return func(o *serverOptions) {
-		o.agentEnd = end
-	}
+// ServerConfig holds New's optional parts. The zero value builds the
+// API-only mux: no SPA at "/", and every optional route (run timings, change
+// files, quota snapshots, role costs, role pairs) left unmounted.
+type ServerConfig struct {
+	// SPA is mounted at "/" as the daemon's user interface (internal/web.Handler
+	// in production). internal/api never imports internal/web, so a test of the
+	// API surface alone leaves it nil and "/" answers 404.
+	SPA            http.Handler
+	QuotaSnapshots QuotaSnapshotStore
+	Policy         PolicyStore
+	RoleCosts      RoleCostsStore
+	RoleCostsSince time.Time
+	ChangeFiles    ChangeFileStore
+	RunTimings     RunTimingsStore
+	// TranscriptsRoot is the Claude Code transcripts root the run-timings route
+	// reads session transcripts under for totals.idleSplit; empty omits the split.
+	TranscriptsRoot string
+	// Git runs the self-review bundle's git reads; nil means the real git.
+	Git selfreview.Runner
+	// CommitBase is the URL a fixed self-review finding's sha is appended to
+	// ("https://github.com/<owner>/<repo>/commit"); empty renders plain text.
+	CommitBase string
+	// Build names the daemon's own build in every self-review bundle; empty
+	// renders no build note.
+	Build string
+	// AgentEnd answers the instant an agent's transcript last wrote, closing a
+	// dispatch row whose end names none; nil leaves such ends at the daemon's clock.
+	AgentEnd func(agentID string) (time.Time, bool)
+	// StatsTimeout bounds a statistics query; zero means statsWriteTimeout.
+	StatsTimeout time.Duration
 }
 
 // apiPathPrefix is the prefix every route this daemon's API owns falls
@@ -281,7 +225,7 @@ func WithAgentEnds(end func(agentID string) (time.Time, bool)) Option {
 // falling through to the SPA route mounted at "/" and being "answered"
 // with index.html. Go's http.ServeMux resolves the most specific
 // registered pattern for a given request, so this prefix loses to every
-// exact route above it and wins over the catch-all "/" WithSPA mounts --
+// exact route above it and wins over the catch-all "/" ServerConfig.SPA mounts --
 // which is exactly the ordering task 12's "API paths must never be
 // swallowed by that fallback" requirement needs, achieved by mux
 // specificity rather than by handler order or by extra logic in the SPA
@@ -359,10 +303,8 @@ func rejectEncodedSlash(next http.Handler) http.Handler {
 // all five -- it satisfies ChangeStore, StageStore, StatsStore,
 // RecordStore and SettingsStore alike.
 //
-// opts is variadic and, absent WithSPA, changes nothing about the mux this
-// function has always built -- see WithSPA's own doc comment for why the
-// SPA route is opt-in here rather than a fixed part of every Server.
-func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs RecordStore, logger *slog.Logger, opts ...Option) (*Server, error) {
+// sc's zero value builds the API-only mux; see ServerConfig.
+func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs RecordStore, logger *slog.Logger, sc ServerConfig) (*Server, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
@@ -370,28 +312,24 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 		logger = slog.Default()
 	}
 
-	so := serverOptions{statsTimeout: statsWriteTimeout}
-	for _, opt := range opts {
-		opt(&so)
+	if sc.StatsTimeout == 0 {
+		sc.StatsTimeout = statsWriteTimeout
 	}
 
 	h := &changeHandler{store: cs, logger: logger}
 	sh := &stageHandler{store: ss, logger: logger}
-	sth := &statsHandler{store: sts, logger: logger, commitBase: so.commitBase, changeFiles: so.changeFiles}
-	rh := &recordHandler{store: rs, logger: logger, agentEnd: so.agentEnd}
-	stph := &stepsHandler{changes: cs, stats: sts, records: rs, changeFiles: so.changeFiles, logger: logger}
-	gitRunner := so.git
+	sth := &statsHandler{store: sts, logger: logger, commitBase: sc.CommitBase, changeFiles: sc.ChangeFiles}
+	rh := &recordHandler{store: rs, logger: logger, agentEnd: sc.AgentEnd}
+	stph := &stepsHandler{changes: cs, stats: sts, records: rs, changeFiles: sc.ChangeFiles, logger: logger}
+	gitRunner := sc.Git
 	if gitRunner == nil {
 		gitRunner = selfreview.ExecRunner{}
 	}
-	srb := &selfreviewHandler{store: rs, git: gitRunner, build: so.build, transcripts: so.transcriptsRoot, logger: logger}
+	srb := &selfreviewHandler{store: rs, git: gitRunner, build: sc.Build, transcripts: sc.TranscriptsRoot, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
-	// The Jira transition endpoint exists whenever the daemon has the
-	// FLOWD_JIRA_* block; without it the handler is built with a nil
-	// transitioner and answers 503 per request, keeping "no Jira access"
-	// a normal daemon state rather than a startup failure (see
-	// jiraHandler's doc comment).
-	var jiraTransitions JiraTransitioner
+	// Without the FLOWD_JIRA_* block the handler is built with a nil filer
+	// and answers 503 per request, keeping "no Jira access" a normal daemon
+	// state rather than a startup failure (see jiraHandler's doc comment).
 	var jiraOlder JiraOlderFiler
 	if cfg.Jira.Configured() {
 		client := jira.New(jira.Config{
@@ -399,18 +337,10 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 			Email:    cfg.Jira.Email,
 			APIToken: cfg.Jira.APIToken,
 		}, nil)
-		jiraTransitions, jiraOlder = client, client
+		jiraOlder = client
 	}
-	if so.jira != nil {
-		jiraTransitions = so.jira
-	}
-	jh := &jiraHandler{transitions: jiraTransitions, older: jiraOlder, changes: cs, records: rs, logger: logger}
+	jh := &jiraHandler{older: jiraOlder, changes: cs, records: rs, logger: logger}
 	mux := http.NewServeMux()
-	slots := cfg.HeavySlots
-	if slots == 0 {
-		slots = config.DefaultHeavySlots
-	}
-	newSlotHandler(slots).routes(mux)
 	mux.HandleFunc("GET /api/v1/changes", h.list)
 	mux.HandleFunc("GET /api/v1/changes/find", h.find)
 	mux.HandleFunc("GET /api/v1/changes/heads", h.heads)
@@ -421,12 +351,10 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/stages/end", sh.end)
 	mux.HandleFunc("GET /api/v1/stages/{project}/{change}/{stage}/completed", rh.stageCompleted)
 	mux.HandleFunc("GET /api/v1/stage-runs", sth.listStageRuns)
-	mux.Handle("GET /api/v1/stats/self-review-findings", http.TimeoutHandler(http.HandlerFunc(sth.selfReviewPage), so.statsTimeout, statsTimeoutMessage))
-	mux.Handle("GET /api/v1/stats/{view}", http.TimeoutHandler(http.HandlerFunc(sth.view), so.statsTimeout, statsTimeoutMessage))
-	mux.HandleFunc("GET /api/v1/models", sth.listModels)
+	mux.Handle("GET /api/v1/stats/self-review-findings", http.TimeoutHandler(http.HandlerFunc(sth.selfReviewPage), sc.StatsTimeout, statsTimeoutMessage))
+	mux.Handle("GET /api/v1/stats/{view}", http.TimeoutHandler(http.HandlerFunc(sth.view), sc.StatsTimeout, statsTimeoutMessage))
 	mux.HandleFunc("GET /api/v1/stages", listStages)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}", rh.runRecord)
-	mux.HandleFunc("GET /api/v1/records/{project}/{change}/cost-status", rh.costStatus)
 	mux.HandleFunc("GET /api/v1/self-review/{project}/{change}/bundle", srb.bundle)
 	mux.HandleFunc("POST /api/v1/self-review/{project}/{change}/findings", srb.recordFinding)
 	mux.HandleFunc("GET /api/v1/self-review/{project}/{change}/findings", srb.listFindings)
@@ -436,11 +364,8 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("GET /api/v1/projects", ph.projects)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches", withChangeProject(cs, logger, rh.recordDispatch))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/end", withChangeProject(cs, logger, rh.endDispatch))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/dispatches/retime", withChangeProject(cs, logger, rh.retimeDispatchRow))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/findings", withChangeProject(cs, logger, rh.recordFinding))
 	mux.HandleFunc("PATCH /api/v1/records/{project}/{change}/findings/{ref}", withChangeProject(cs, logger, rh.setFindingStatus))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/runs", withChangeProject(cs, logger, rh.recordVerifyRun))
-	mux.HandleFunc("GET /api/v1/records/{project}/{change}/runs", rh.listVerifyRuns)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/decisions", withChangeProject(cs, logger, rh.recordDecision))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/decisions", rh.listDecisions)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/requests", withChangeProject(cs, logger, rh.recordRequestBegin))
@@ -449,44 +374,37 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/passes", withChangeProject(cs, logger, rh.recordPass))
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/older", withChangeProject(cs, logger, rh.recordOlder))
 	mux.HandleFunc("GET /api/v1/older/{project}", rh.listOlder)
-	mux.HandleFunc("POST /api/v1/jira/transition", jh.transition)
 	mux.HandleFunc("POST /api/v1/jira/older", jh.fileOlder)
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})
-	if so.runTimings != nil {
-		rth := &runTimingsHandler{store: so.runTimings, stateRoot: so.stateRoot, transcripts: so.transcriptsRoot, now: time.Now, log: logger}
-		mux.Handle("GET /api/v1/stats/run/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(rth.get), so.statsTimeout, statsTimeoutMessage))
+	if sc.RunTimings != nil {
+		rth := &runTimingsHandler{store: sc.RunTimings, transcripts: sc.TranscriptsRoot, now: time.Now, log: logger}
+		mux.Handle("GET /api/v1/stats/run/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(rth.get), sc.StatsTimeout, statsTimeoutMessage))
 	}
-	if so.changeFiles != nil {
-		cfh := &changeFileHandler{store: so.changeFiles, logger: logger}
-		mux.HandleFunc("GET /api/v1/changes/{project}/{name}/files", cfh.saved)
+	if sc.ChangeFiles != nil {
+		cfh := &changeFileHandler{store: sc.ChangeFiles, logger: logger}
 		mux.HandleFunc("PUT /api/v1/changes/{project}/{name}/files/{path...}", cfh.put)
 		mux.HandleFunc("GET /api/v1/changes/{project}/{name}/files/{path...}", cfh.get)
 	}
-	if so.repricer != nil {
-		ph := &pricingHandler{store: so.repricer, logger: logger}
-		mux.HandleFunc("POST /api/v1/pricing/reprice", ph.reprice)
-	}
-	if so.quotaSnapshots != nil {
-		qh := &quotaSnapshotHandler{store: so.quotaSnapshots, logger: logger}
+	if sc.QuotaSnapshots != nil {
+		qh := &quotaSnapshotHandler{store: sc.QuotaSnapshots, logger: logger}
 		mux.HandleFunc("GET /api/v1/quota-snapshots", qh.list)
 		mux.HandleFunc("GET /api/v1/quota-snapshots/latest", qh.latest)
 		mux.HandleFunc("PUT /api/v1/quota-snapshots", qh.put)
 	}
-	if so.roleCosts != nil {
-		rch := &roleCostsHandler{store: so.roleCosts, since: so.roleCostsSince, table: so.rolesTable, log: logger}
-		mux.Handle("GET /api/v1/stats/role-costs", http.TimeoutHandler(http.HandlerFunc(rch.get), so.statsTimeout, statsTimeoutMessage))
+	if sc.RoleCosts != nil {
+		rch := &roleCostsHandler{store: sc.RoleCosts, since: sc.RoleCostsSince, log: logger}
+		mux.Handle("GET /api/v1/stats/role-costs", http.TimeoutHandler(http.HandlerFunc(rch.get), sc.StatsTimeout, statsTimeoutMessage))
 	}
-	if so.policy != nil {
-		eh := &policyHandler{store: so.policy, table: so.rolesTable, logger: logger}
+	if sc.Policy != nil {
+		eh := &policyHandler{store: sc.Policy, logger: logger}
 		mux.HandleFunc("GET /api/v1/policy", eh.policy)
-		mux.HandleFunc("PUT /api/v1/policy/roles/{role}", eh.putRole)
 		mux.HandleFunc("POST /api/v1/policy/roles", eh.putRoles)
 		mux.HandleFunc("GET /api/v1/roles", eh.roles)
 	}
-	if so.spa != nil {
-		mux.Handle("/", so.spa)
+	if sc.SPA != nil {
+		mux.Handle("/", sc.SPA)
 	}
 
 	return &Server{
@@ -616,11 +534,8 @@ func writeErrorWithCode(w http.ResponseWriter, status int, code, msg string) {
 // `deferred <reason>` write against a Critical or Important finding is the
 // store having been reached and having correctly refused, never a reason to
 // report the store unreachable and invite a re-run refused identically.
-// ErrCategoryNotDeferred is that refusal's category counterpart -- a
-// deferral category on a non-deferred status is the same class of
-// contradiction, and maps 409 for the same reason. ErrWithdrawnReasonMissing
-// (KAN-791) is the third of that family: a bare `withdrawn` refuses for the
-// same "reached and correctly refused" reason, 409.
+// ErrWithdrawnReasonMissing (KAN-791) is of that family: a bare `withdrawn`
+// refuses for the same "reached and correctly refused" reason, 409.
 //
 // Every other typed error below gets its own deliberate status rather than
 // folding into a blanket 500, chosen by what kind of failure it actually
@@ -649,18 +564,6 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrInvalidMainCheckoutPath):
 		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrInvalidMergeBase):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrDuplicateRepoRoot):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrUnknownField):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrUnknownFilterOp):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrInvalidMetricsKeyPath):
-		return http.StatusBadRequest, err.Error()
-	case errors.Is(err, store.ErrOffsetWithNoLimit):
-		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrTokensUnavailable):
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, store.ErrPricingNotFound):
@@ -671,21 +574,17 @@ func mapStoreError(logger *slog.Logger, action string, err error) (status int, m
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrDeferredNotMinor):
 		return http.StatusConflict, err.Error()
-	case errors.Is(err, store.ErrCategoryNotDeferred):
-		return http.StatusConflict, err.Error()
 	case errors.Is(err, store.ErrWithdrawnReasonMissing):
 		// KAN-791: a bare `withdrawn` is the same contradiction class as a
-		// category off deferral -- the store reached and correctly refused
+		// bare word -- the store reached and correctly refused
 		// a status the contract forbids -- so 409 here too, never a 5xx a
 		// client would report as the store unreachable.
 		return http.StatusConflict, err.Error()
-	case errors.Is(err, store.ErrFindingPatternInvalid):
-		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrSelfReviewFindingInvalid):
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrDispatchNotFound), errors.Is(err, store.ErrSelfReviewFindingNotSuggested), errors.Is(err, store.ErrSelfReviewFindingNotFound):
 		return http.StatusNotFound, err.Error()
-	case errors.Is(err, store.ErrAgentIDInvalid), errors.Is(err, store.ErrInvalidRetime):
+	case errors.Is(err, store.ErrAgentIDInvalid):
 		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, store.ErrInlineWindowTooShort), errors.Is(err, store.ErrDispatchWindowTooShort), errors.Is(err, store.ErrDispatchEndsBeforeStart), errors.Is(err, store.ErrInlineCommitMissing), errors.Is(err, store.ErrInlineBegunAfterCommit),
 		errors.Is(err, store.ErrTokensOnHarvestedSession), errors.Is(err, store.ErrPlannerKeyOutOfSequence),

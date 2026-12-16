@@ -248,44 +248,6 @@ func TestRecordInNoWindowFollowsTheGapRule(t *testing.T) {
 	}
 }
 
-func TestAttributeGapsKeepsOnlyFallbackRecords(t *testing.T) {
-	t.Parallel()
-	src := &fakeWindowSource{bySession: map[string][]harvest.Window{mainSessionID: {
-		gapWindow(t, 1, "10:00:00", "10:01:00", ""), gapWindow(t, 2, "10:05:00", "10:06:00", ""),
-	}}}
-	deltas, err := harvest.NewAttributor(src).AttributeGaps(context.Background(), []harvest.Record{
-		gapRecord(t, "09:59:00", 1), gapRecord(t, "10:00:30", 10), gapRecord(t, "10:03:00", 100), gapRecord(t, "10:05:30", 1000),
-	})
-	if err != nil {
-		t.Fatalf("AttributeGaps: %v", err)
-	}
-	if got, want := stageInput(deltas), map[int64]int64{1: 100}; !reflect.DeepEqual(got, want) {
-		t.Errorf("main input by run = %v, want %v", got, want)
-	}
-}
-
-// A run swept before its end mark was moved back already counted records
-// past it: back-filling them would count twice.
-func TestAttributeGapsSkipsRecordsPastAnAbandonedWindow(t *testing.T) {
-	t.Parallel()
-	for _, abandoned := range []bool{true, false} {
-		swept := gapWindow(t, 1, "09:00:00", "10:00:00", "")
-		swept.Abandoned = abandoned
-		src := &fakeWindowSource{bySession: map[string][]harvest.Window{mainSessionID: {swept, gapWindow(t, 2, "10:00:00", "10:01:00", "")}}}
-		deltas, err := harvest.NewAttributor(src).AttributeGaps(context.Background(), []harvest.Record{gapRecord(t, "10:30:00", 100)})
-		if err != nil {
-			t.Fatalf("AttributeGaps: %v", err)
-		}
-		want := map[int64]int64{2: 100}
-		if abandoned {
-			want = map[int64]int64{}
-		}
-		if got := stageInput(deltas); !reflect.DeepEqual(got, want) {
-			t.Errorf("abandoned=%v: main input by run = %v, want %v", abandoned, got, want)
-		}
-	}
-}
-
 func TestBoundaryStraddlingMessagesSplitByTimestamp(t *testing.T) {
 	t.Parallel()
 	boundary := mustParse(t, "2026-01-01T00:00:05Z") // between fixture messages 3 and 4
@@ -829,61 +791,12 @@ func TestAttributeDispatchesRoutesAgentFileBatchesDirectly(t *testing.T) {
 	}
 }
 
-func TestAgentFileModelVersions(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dir := filepath.Join(root, "-proj", "session-1", "subagents")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(id, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "agent-"+id+".jsonl"), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("abc", agentLine("2026-01-01T00:00:00Z", "s1", "abc", "claude-opus-5")+agentLine("2026-01-01T00:00:01Z", "s1", "abc", "claude-opus-5-5"))
-	write("def", agentLine("2026-01-01T00:00:00Z", "s1", "def", ""))
-
-	// The dispatch patch carries the newest line's model, and no key when none names one.
-	for id, want := range map[string]any{"abc": "claude-opus-5-5", "def": nil} {
-		raw, err := harvest.AgentFileDispatchPatch(filepath.Join(dir, "agent-"+id+".jsonl"))
-		if err != nil {
-			t.Fatalf("AgentFileDispatchPatch(%s): %v", id, err)
-		}
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatal(err)
-		}
-		if m["modelVersion"] != want {
-			t.Errorf("%s modelVersion = %v, want %v", id, m["modelVersion"], want)
-		}
-	}
-
-	// The backfill lookup leaves out an agent naming no model, skips an
-	// unreadable subdirectory and errors on a missing root.
-	locked := filepath.Join(root, "-locked")
-	if err := os.Mkdir(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-	if got, err := harvest.AgentModelVersions(root); err != nil || fmt.Sprint(got) != "map[abc:claude-opus-5-5]" {
-		t.Errorf("AgentModelVersions = %v, %v; want map[abc:claude-opus-5-5], nil", got, err)
-	}
-	if _, err := harvest.AgentModelVersions(filepath.Join(root, "missing")); err == nil {
-		t.Error("AgentModelVersions(missing root) = nil error, want one")
-	}
-}
-
 // internal/records restates the unattributed reason strings because it must
 // not import this package; a renamed reason would fall through to its verbatim branch.
 func TestUnattributedReasonStringsMatchTheLedgersCopy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ reason, extra, want string }{
-		{harvest.ReasonSessionNeverBoundForTest, "", "cost unattributed — session never bound"},
-		{harvest.ReasonSessionAmbiguousForTest, `,"candidates":2`, "cost unattributed — the session token matched 2 sessions"},
 		{harvest.ReasonSettleDroppedForTest, "", "cost unattributed — settle candidates overflowed"},
-		{harvest.ReasonStampPairingDroppedForTest, "", "cost unattributed — launch pairing overflowed"},
 		{harvest.ReasonDispatchMetaGaveUpForTest, "", "cost unattributed — dispatch-meta sidecar never arrived"},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {

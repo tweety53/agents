@@ -201,29 +201,27 @@ func Exec(dir string, out, errw io.Writer, args ...string) (string, int) {
 	}
 }
 
-// flow-guard ignore-scratch — keep a session's `.superpowers/` scratch out of
-// a worktree's commits (kan-1081 self-review, F2: a project that did not
-// ignore the directory tracked its edit scripts, and nothing in worktree
-// creation changed that).
+// flow-guard ignore-scratch — keep a session's `.flow/sdd/` and `.flow/changes/` scratch out of
+// a worktree's commits.
 //
 // Usage: flow-guard ignore-scratch <worktree>
 //
-// When `git -C <worktree> check-ignore -q --no-index .superpowers/` already
-// passes, nothing is written. Otherwise, in order:
+// When `git -C <worktree> check-ignore -q --no-index` already passes for both
+// paths, nothing is written. Otherwise, in order:
 //  1. a non-empty index (`git diff --cached --quiet` fails) is refused —
 //     the commit below commits the index, so a pre-staged path would ride
 //     along;
-//  2. `.superpowers/` is appended on its own line to `<worktree>/.gitignore`
+//  2. each missing path is appended on its own line to `<worktree>/.gitignore`
 //     (created when absent; a newline first when the file does not end in
 //     one);
 //  3. `git add .gitignore`, then `git rm -r -q --cached --ignore-unmatch
-//     .superpowers` — every tracked path under it untracked, the files kept
-//     on disk;
-//  4. `git commit -q -m "chore: ignore .superpowers/ scratch" -m "Flow-Key:
+//     .flow/sdd .flow/changes` — every tracked path under them untracked, the
+//     files kept on disk;
+//  4. `git commit -q -m "chore: ignore .flow/ scratch" -m "Flow-Key:
 //     flow.kickoff"` — the index, never a pathspec, since a pathspec commit
 //     re-reads the scratch from disk;
-//  5. one line on stdout: `ignore-scratch: committed <sha12> — .superpowers/
-//     ignored and untracked`.
+//  5. one line on stdout: `ignore-scratch: committed <sha12> — .flow/sdd/ and
+//     .flow/changes/ ignored and untracked`.
 //
 // Exit codes: 0 already ignored, or committed; 1 a git step failed or the
 // index was not clean (stderr names which; nothing committed); 2 usage (not

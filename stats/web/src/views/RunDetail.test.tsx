@@ -13,10 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type CostPerChangeRow,
   type ListStageRunsResponse,
+  type PlanTask,
   type StageRunDTO,
   type StatsResponse,
 } from "../api";
-import { RunDetail, residualCosts, unrecordedRole, closeOpen, plannerLine, panelBucketDispatches } from "./RunDetail";
+import { RunDetail, residualCosts, unrecordedRole, closeOpen, plannerLine, panelBucketDispatches, barWidth, requestCosts, topCosts, latestTasks, groupByStage, roleGroups, doneOf, requestLook, uniqueKeys, workStatus } from "./RunDetail";
 
 const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock, runRecordMock, findChangesMock, decisionsMock, fetchRolesMock, changeStepsMock } = vi.hoisted(() => ({
   fetchRolesMock: vi.fn((): Promise<unknown[]> => Promise.reject(new Error("no roles"))),
@@ -27,7 +28,7 @@ const { listStageRunsMock, fetchStatsViewMock, listStagesMock, listFindingsMock,
   runRecordMock: vi.fn((_project: string, _change: string) => Promise.resolve({ dispatches: [] as unknown[] })),
   listFindingsMock: vi.fn((_project: string, _change: string) => Promise.resolve([] as unknown[])),
   fetchStatsViewMock: vi.fn(),
-  listStagesMock: vi.fn(() => Promise.resolve({ stages: ["flow.kickoff", "flow.brainstorm", "flow.decide", "flow.sdd-tdd", "flow.review-panel", "flow.verify"] })),
+  listStagesMock: vi.fn(() => Promise.resolve({ stages: ["flow.plan", "flow.implement", "flow.review", "flow.verify"] })),
 }));
 
 vi.mock("../api", async (importOriginal) => {
@@ -239,12 +240,12 @@ describe("the reworked run view (kan-1048)", () => {
     ...extra,
   });
   const planning = [
-    run(1, "flow.kickoff", "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z", { sessionId: "s-a", metrics: { cost_usd: 1, effort: "medium", models: { "claude-opus-4-7": {} }, tokens: { main: { input: 50000, cache_read: 1000000, cache_creation: 200000 } } } }),
-    run(2, "flow.brainstorm", "2026-01-01T00:10:00Z", "2026-01-01T00:40:00Z", { sessionId: "s-a", metrics: { cost_usd: 2, models: { "claude-opus-4-7": {} } } }),
+    run(1, "flow.plan", "2026-01-01T00:00:00Z", "2026-01-01T00:10:00Z", { sessionId: "s-a", metrics: { cost_usd: 1, effort: "medium", models: { "claude-opus-4-7": {} }, tokens: { main: { input: 50000, cache_read: 1000000, cache_creation: 200000 } } } }),
+    run(2, "flow.plan", "2026-01-01T00:10:00Z", "2026-01-01T00:40:00Z", { sessionId: "s-a", metrics: { cost_usd: 2, models: { "claude-opus-4-7": {} } } }),
   ];
   const implementation = [
-    run(3, "flow.sdd-tdd", "2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z", { sessionId: "s-b", outcome: "failed", metrics: { cost_usd: 3, effort: "high", models: { "claude-opus-4-7": {} }, dispatches: { "agent-2": { description: "task-2-implementer board card wiring", model: "claude-opus-5-5" } } } }),
-    run(4, "flow.sdd-tdd", "2026-01-01T02:00:00Z", undefined, {
+    run(3, "flow.implement", "2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z", { sessionId: "s-b", outcome: "failed", metrics: { cost_usd: 3, effort: "high", models: { "claude-opus-4-7": {} }, dispatches: { "agent-2": { description: "task-2-implementer board card wiring", model: "claude-opus-5-5" } } } }),
+    run(4, "flow.implement", "2026-01-01T02:00:00Z", undefined, {
       sessionId: "s-b",
       metrics: {
         cost_usd: 0.5,
@@ -261,7 +262,6 @@ describe("the reworked run view (kan-1048)", () => {
     updatedAt: "2026-01-01T02:59:00Z",
     updatedBy: "alice",
     nextCommand: "/flow",
-    currentTasks: 11,
     doneTasks: 3,
     runCount: 2,
     fixRounds: 3,
@@ -279,11 +279,8 @@ describe("the reworked run view (kan-1048)", () => {
     costUsd: 6.5,
     wallClockMs: 0,
     errors: 0,
-    currentStage: "flow.sdd-tdd",
+    currentStage: "flow.implement",
     currentStageStartedAt: "2026-01-01T02:00:00Z",
-    activity: "question",
-    activityDetail: "Proceed?",
-    activitySince: "2026-01-01T02:58:00Z",
     tasks: [
       { n: 1, title: "Schema", state: "done" },
       { n: 2, title: "Board card", state: "in progress" },
@@ -307,7 +304,7 @@ describe("the reworked run view (kan-1048)", () => {
                 projectKey: PROJECT,
                 changeName: CHANGE,
                 command: "/flow",
-                stage: "flow.sdd-tdd",
+                stage: "flow.implement",
                 runCount: 4,
                 measuredRuns: 3,
                 totalTokensInput: 1250000,
@@ -421,7 +418,7 @@ describe("plannerLine", () => {
 
 describe("residualCosts", () => {
   const run = (id: number, hdr: number | null, bucket: Record<string, number>): StageRunDTO => ({
-    stageRunId: id, harness: "claude", command: "/flow", stage: "flow.review-panel", attempt: 1, startedAt: "2026-11-18T10:00:00Z",
+    stageRunId: id, harness: "claude", command: "/flow", stage: "flow.review", attempt: 1, startedAt: "2026-11-18T10:00:00Z",
     metrics: { ...(hdr === null ? {} : { cost_usd: hdr }), dispatches: Object.fromEntries(Object.entries(bucket).map(([k, v]) => [k, { cost_usd: v }])) },
   });
   it("leaves the buckets of a run with no measured header out of the main session's share", () => {
@@ -469,7 +466,7 @@ describe("closeOpen", () => {
 describe("residualCosts models", () => {
   it("labels an agent with no dispatch row by its model version, as a recorded row is", () => {
     const run: StageRunDTO = {
-      stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review-panel", attempt: 1, startedAt: "2026-11-18T10:00:00Z",
+      stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review", attempt: 1, startedAt: "2026-11-18T10:00:00Z",
       metrics: { cost_usd: 1, dispatches: { a: { cost_usd: 1, description: "runner-4 x", model: "haiku", modelVersion: "claude-haiku-5-5", agent_type: "flow-medium" } } },
     };
     const r = residualCosts([run], [], new Map([["a", 1]]));
@@ -479,7 +476,7 @@ describe("residualCosts models", () => {
 
 describe("panelBucketDispatches", () => {
   const run = (buckets: Record<string, unknown>): StageRunDTO => ({
-    stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review-panel", attempt: 1, startedAt: "2026-01-01T01:00:00Z", metrics: { dispatches: buckets },
+    stageRunId: 1, harness: "claude", command: "/flow", stage: "flow.review", attempt: 1, startedAt: "2026-01-01T01:00:00Z", metrics: { dispatches: buckets },
   });
   it("turns unclaimed panel buckets into reviewer rows keyed by their panel word, ordered by round", () => {
     const rows = panelBucketDispatches(
@@ -503,3 +500,73 @@ describe("panelBucketDispatches", () => {
   });
 });
 
+
+describe("histogram", () => {
+  it("topCosts drops free and unpriced entries, sorts, and folds the rest", () => {
+    const by = new Map([["a", 1], ["b", 5], ["c", 3], ["d", 0], ["e", 9]]);
+    const r = topCosts(by, new Set(["e"]), 2);
+    expect(r.shown).toEqual([["b", 5], ["c", 3]]);
+    expect(r.rest).toEqual([["a", 1]]);
+    expect(r.max).toBe(5);
+  });
+  it("requestCosts sums per request, costliest first", () => {
+    const r = requestCosts([{ request: 1, cost: 1 }, { request: 2, cost: 4 }, { request: 1, cost: 2 }, { cost: 9 }, { request: 3, cost: null }]);
+    expect(r).toEqual({ bars: [[2, 4], [1, 3]], max: 4 });
+  });
+  it("barWidth is zero against an empty max", () => {
+    expect(barWidth(1, 0)).toBe(0);
+    expect(barWidth(1, 4)).toBe(25);
+  });
+});
+
+const task = (n: number, state: PlanTask["state"]): PlanTask => ({ n, title: `t${n}`, state });
+const ns = (ts: PlanTask[]) => ts.map((t) => t.n);
+const plan = (done: number, current: number[], pending: number) => [
+  ...Array.from({ length: done }, (_, i) => task(i + 1, "done")),
+  ...current.map((n) => task(n, "in progress")),
+  ...Array.from({ length: pending }, (_, i) => task(done + current.length + i + 1, "pending")),
+];
+const inProgress = (t: PlanTask) => t.state === "in progress";
+
+describe("latestTasks", () => {
+  it("always shows the current tasks", () => expect(ns(latestTasks(plan(9, [10, 11, 12, 13, 14, 15, 16], 0), inProgress))).toEqual([10, 11, 12, 13, 14, 15, 16]));
+  it("fills up to five with the finished tasks of highest number, in plan order", () => expect(ns(latestTasks(plan(9, [10], 5), inProgress))).toEqual([6, 7, 8, 9, 10]));
+  it("hides pending tasks", () => expect(ns(latestTasks(plan(1, [2], 9), inProgress))).toEqual([1, 2]));
+  it("shows every non-pending task when fewer than five", () => expect(ns(latestTasks(plan(3, [], 4), inProgress))).toEqual([1, 2, 3]));
+  it("takes current from the predicate, not the task state", () => expect(ns(latestTasks(plan(8, [], 0), (t) => t.n === 2))).toEqual([2, 5, 6, 7, 8]));
+});
+
+const entry = (role: string, group: string) => ({ role, group, base: [], optin: [], does: "" });
+
+describe("runGroups", () => {
+  const groups = roleGroups([entry("main", "Main"), entry("planner", "Plan"), entry("reviewer", "Review")]);
+  it("orders groups by the table and skips main", () => {
+    expect(groups.order).toEqual(["Plan", "Review"]);
+    expect(groups.groupOf.has("main")).toBe(false);
+  });
+  it("groups rows in table order, unknown roles under Other, dropping empty groups", () => {
+    const rows = [{ role: "reviewer" }, { role: "mystery" }, { role: "planner" }, { role: "reviewer" }];
+    expect(groupByStage(rows, groups).map((g) => [g.name, g.rows.length])).toEqual([["Plan", 1], ["Review", 2], ["Other", 1]]);
+  });
+});
+
+describe("taskStates", () => {
+  it("workStatus is idle without runs, running while one is open, else done", () => {
+    expect(workStatus([])).toBe("idle");
+    expect(workStatus([{ endedAt: "x" }, {}])).toBe("running");
+    expect(workStatus([{ endedAt: "x" }])).toBe("done");
+  });
+  it("requestLook marks by state and outcome", () => {
+    const t = { n: 1, title: "t" };
+    expect(requestLook({ ...t, state: "in progress" })).toEqual({ cls: "current", mark: "●" });
+    expect(requestLook({ ...t, state: "pending" })).toEqual({ cls: "queued", mark: "○" });
+    expect(requestLook({ ...t, state: "done", outcome: "dropped" })).toEqual({ cls: "dropped", mark: "–" });
+    expect(requestLook({ ...t, state: "done" })).toEqual({ cls: "landed", mark: "✓" });
+  });
+  it("doneOf counts done tasks", () => expect(doneOf([{ n: 1, title: "a", state: "done" }, { n: 2, title: "b", state: "pending" }])).toBe("1/2"));
+  it("uniqueKeys suffixes only repeats", () => {
+    const keys = uniqueKeys(["1", "2", "1", "1"]);
+    expect(new Set(keys).size).toBe(4);
+    expect(keys.slice(0, 2)).toEqual(["1", "2"]);
+  });
+});

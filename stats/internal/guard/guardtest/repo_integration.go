@@ -66,7 +66,7 @@ func FixtureRepoWithOrigin(t *testing.T, dir, origin string, s RepoShape) {
 	}
 }
 
-// BuildGuard builds the flow-guard these sources make into dir, with this
+// BuildGuard builds the flow these sources make into dir, linked as flow-guard, with this
 // checkout baked in as setup.sh global bakes it, and returns its path.
 func BuildGuard(dir string) (string, error) {
 	root, _ := os.Getwd()
@@ -79,12 +79,15 @@ func BuildGuard(dir string) (string, error) {
 			break
 		}
 	}
-	bin := filepath.Join(dir, "flow-guard")
-	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+root+"'", "-o", bin, "./cmd/flow-guard")
+	flow, bin := filepath.Join(dir, "flow"), filepath.Join(dir, "flow-guard")
+	cmd := exec.Command("go", "build", "-ldflags", "-X 'main.builtRepoRoot="+root+"'", "-o", flow, "./cmd/flow")
 	cmd.Dir = filepath.Join(root, "stats")
 	cmd.Env = append(os.Environ(), "GOOS=", "GOARCH=", "GOFLAGS=")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("building flow-guard into %s: %v\n%s", bin, err, out)
+		return "", fmt.Errorf("building flow into %s: %v\n%s", flow, err, out)
+	}
+	if err := os.Symlink("flow", bin); err != nil {
+		return "", fmt.Errorf("linking %s to flow: %v", bin, err)
 	}
 	return bin, nil
 }

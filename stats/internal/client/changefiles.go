@@ -38,22 +38,3 @@ func (c *Client) GetChangeFile(ctx context.Context, project, change, path string
 	}
 	return string(body), nil
 }
-
-// HasChangeFiles reports whether any file of the change is saved.
-func (c *Client) HasChangeFiles(ctx context.Context, project, change string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.changeFilesURL(project, change), nil)
-	if err != nil {
-		return false, fmt.Errorf("%w: build request: %v", ErrUnavailable, err)
-	}
-	body, status, err := c.send(req)
-	if err != nil {
-		return false, err
-	}
-	var out struct {
-		Saved bool `json:"saved"`
-	}
-	if _, err := classifyRecordResponse(body, status, map[int]bool{http.StatusOK: true}, &out); err != nil {
-		return false, err
-	}
-	return out.Saved, nil
-}

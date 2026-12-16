@@ -21,8 +21,11 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +35,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	dsnutil "github.com/tweety53/agents/stats/internal/dsn"
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
@@ -57,7 +59,7 @@ func AdminDSN() string {
 // together. It panics rather than hand back a corrupted DSN: a test that
 // then connects reports whatever that connection says.
 func DSN(dbName string) string {
-	out, err := dsnutil.ForDatabase(AdminDSN(), dbName)
+	out, err := forDatabase(AdminDSN(), dbName)
 	if err != nil {
 		panic(fmt.Sprintf("deriving a per-test DSN: %v", err))
 	}
@@ -267,4 +269,84 @@ var nameSeq atomic.Int64
 // the same PID: the fixed-width nanosecond clock, then the sequence.
 func uniqueName(prefix string) string {
 	return fmt.Sprintf("%s_%d_%d%d", prefix, os.Getpid(), time.Now().UnixNano(), nameSeq.Add(1))
+}
+
+// errEmptyDSN is returned for an empty base DSN. It is a distinct error because an
+// empty DSN almost always means an environment variable was set to the empty
+// string rather than left unset, which is a configuration mistake worth naming
+// rather than folding into a generic parse failure.
+var errEmptyDSN = errors.New("storetest: base DSN is empty")
+
+// dbnameKeyword matches the `dbname=<value>` keyword of a libpq key=value
+// connection string. libpq accepts both URL and key=value forms, and the two
+// need different rewrites; the value is delimited by whitespace, since this
+// package does not attempt to support libpq's single-quoted values (see
+// forDatabase's refusal below).
+var dbnameKeyword = regexp.MustCompile(`(^|\s)dbname=([^\s]*)`)
+
+// forDatabase returns base with its database changed to dbName.
+//
+// It accepts both connection-string forms libpq accepts:
+//
+//   - a URL, `postgres://user:pass@host:port/dbname?params`, where the database
+//     is the path and everything else -- credentials, host, port, query -- is
+//     preserved exactly, including a query value that itself contains a slash;
+//   - a keyword string, `host=... dbname=... sslmode=...`, where only the
+//     `dbname` keyword's value is replaced.
+//
+// It returns an error rather than a best-effort string when it cannot do that
+// safely: an empty base, a base it cannot parse, or a keyword string carrying a
+// single-quoted or escaped `dbname` value, which this package deliberately does
+// not try to rewrite. Returning a wrong DSN is worse than refusing, because the
+// caller connects to it and reports whatever that connection says.
+func forDatabase(base, dbName string) (string, error) {
+	if strings.TrimSpace(base) == "" {
+		return "", errEmptyDSN
+	}
+	if dbName == "" {
+		return "", errors.New("storetest: database name is empty")
+	}
+
+	// Route on a LEADING SCHEME, never on `://` appearing anywhere: a keyword
+	// DSN can carry one inside a value.
+	if !strings.HasPrefix(base, "postgres://") && !strings.HasPrefix(base, "postgresql://") {
+		// Keyword form. Refuse only what actually blocks the rewrite -- the
+		// `dbname` value being quoted or escaped -- NOT a quote anywhere in the
+		// string.
+		return rewriteKeywordDBName(base, dbName)
+	}
+
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("storetest: parsing %q: %w", base, err)
+	}
+	// url.Parse keeps the leading slash in Path. Setting it this way replaces the
+	// database and leaves RawQuery, User and Host untouched, which is the whole
+	// point: a query value containing a slash is query, not path.
+	u.Path = "/" + dbName
+	return u.String(), nil
+}
+
+// rewriteKeywordDBName replaces the value of the first `dbname` keyword that is
+// not itself inside a quoted value.
+//
+// Quote position is what distinguishes the two cases the panel found. A quote
+// belonging to some OTHER keyword (`options='-c search_path=a/b'`) must not stop
+// the rewrite; a `dbname=` appearing INSIDE such a quoted value
+// (`application_name='x dbname=y' dbname=real`) must not be mistaken for the
+// real one. Both are decided by whether an odd number of quotes precedes the
+// match, so both fall out of one rule rather than two special cases.
+func rewriteKeywordDBName(base, dbName string) (string, error) {
+	for _, m := range dbnameKeyword.FindAllStringSubmatchIndex(base, -1) {
+		start, valStart, valEnd := m[0], m[4], m[5]
+		if strings.Count(base[:start], "'")%2 != 0 {
+			continue // this `dbname=` sits inside someone else's quoted value
+		}
+		value := base[valStart:valEnd]
+		if strings.HasPrefix(value, "'") || strings.Contains(value, `\`) {
+			return "", fmt.Errorf("storetest: refusing to rewrite a quoted or escaped dbname value in %q", base)
+		}
+		return base[:valStart] + dbName + base[valEnd:], nil
+	}
+	return "", fmt.Errorf("storetest: no unquoted dbname keyword to rewrite in %q", base)
 }

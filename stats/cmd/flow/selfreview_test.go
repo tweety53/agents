@@ -394,17 +394,17 @@ func TestSelfReviewFindingImplementCLI(t *testing.T) {
 	}
 }
 
-// linkedWorktree adds a worktree of repo on spectre/<name> and returns its
+// linkedWorktree adds a worktree of repo on flow/<name> and returns its
 // path: a /flow change's canonical worktree.
 func linkedWorktree(t *testing.T, repo, name string) string {
 	t.Helper()
-	return repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "spectre/"+name)
+	return repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "flow/"+name)
 }
 
 // TestSelfReviewBundleWritesTheContextFile drives the bundle end to end
 // from inside the change's worktree: the CLI asks the daemon to assemble
 // it (the assembly itself is internal/api's), prints the bundle and writes the same bytes to
-// .superpowers/sdd/<change>/self-review-context.md.
+// .flow/sdd/<change>/self-review-context.md.
 func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -474,7 +474,7 @@ func TestSelfReviewBundleWithoutWorktreeReadsTheSavedBundle(t *testing.T) {
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || len(paths) != 1 || !strings.HasSuffix(paths[0], "/demo/files/self-review-context.md") {
 		t.Errorf("another change's worktree: exit = %d requests = %v, want the saved bundle only", code, paths)
 	}
-	if _, err := os.Stat(filepath.Join(other, ".superpowers/sdd/demo/self-review-context.md")); err == nil {
+	if _, err := os.Stat(filepath.Join(other, ".flow/sdd/demo/self-review-context.md")); err == nil {
 		t.Errorf("another change's worktree gained a context file")
 	}
 

@@ -2,7 +2,6 @@ package plans
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -98,54 +97,6 @@ func TestPairJudgeSingle(t *testing.T) {
 	}
 	if stub.ran() {
 		t.Error("the judge ran for a single candidate")
-	}
-}
-
-// TestPairJudgeSavesThePickBesideTheDigest: the printed line is saved, byte
-// for byte, as <key>.pick beside the <key>.md digest, and a later run under
-// the same key overwrites it (decision pair-pick-file).
-func TestPairJudgeSavesThePickBesideTheDigest(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "pair-judge")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	digest := filepath.Join(dir, "task-1-implementer.md")
-	if err := os.WriteFile(digest, []byte("a plan"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pick := filepath.Join(dir, "task-1-implementer.pick")
-	stub := newPJStub(t, pjAnswer)
-	for _, pair := range []string{"opus/flow-low", "sonnet/flow-medium"} {
-		policy := pjPolicy(`"panel-fix":{"base":["` + pair + `"],"optin":[],"marked":[]}`)
-		r := runGuard("pair-judge", []string{"panel-fix", digest}, pjEnv(t, policy, stub))
-		if r.Rc != 0 {
-			t.Fatalf("%s: rc=%d out=%q, want 0", pair, r.Rc, r.Out)
-		}
-		if got := mustRead(t, pick); got != r.Stdout {
-			t.Errorf("%s: %s = %q, want the printed line %q", pair, pick, got, r.Stdout)
-		}
-	}
-}
-
-// TestPairJudgeRefusalSavesNoPick: a refused call (exit 2) writes no .pick and
-// leaves no earlier run's .pick under the key.
-func TestPairJudgeRefusalSavesNoPick(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	digest := filepath.Join(dir, "x.md")
-	if err := os.WriteFile(digest, []byte("a plan"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "x.pick"), []byte("opus low judge stale\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stub := newPJStub(t, pjAnswer)
-	if r := runGuard("pair-judge", []string{"pair-judge", digest}, pjEnv(t, guardtest.TestPolicy, stub)); r.Rc != 2 {
-		t.Fatalf("rc=%d out=%q, want 2", r.Rc, r.Out)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "x.pick")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("x.pick: stat err = %v, want not exist", err)
 	}
 }
 
@@ -646,9 +597,6 @@ func TestPairJudgeOperatorOptIn(t *testing.T) {
 			stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
 			digest := pjDigest(t, c.digest)
 			r := runGuard("pair-judge", []string{"operator-asked", digest}, pjEnv(t, pjPolicy(c.policy), stub))
-			if saved := mustRead(t, strings.TrimSuffix(digest, ".md")+".pick"); saved != r.Stdout {
-				t.Errorf("saved pick %q, want the printed %q", saved, r.Stdout)
-			}
 			if r.Rc != 0 || !strings.HasPrefix(r.Stdout, c.want) || !strings.Contains(r.Stdout, c.reasonY) {
 				t.Errorf("rc=%d stdout=%q, want 0 opening %q carrying %q", r.Rc, r.Stdout, c.want, c.reasonY)
 			}

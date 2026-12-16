@@ -59,13 +59,11 @@ func (c *ic) drift(m string) (Drift, error) {
 }
 
 // onRecordedBase: branch b is the base the change records
-// (branch.spectre/<name>.flowBase) in any of its main checkouts.
+// (branch.flow/<name>.flowBase) in any of its main checkouts.
 func (c *ic) onRecordedBase(b string) bool {
 	for _, k := range c.mains {
-		for _, br := range []string{core.ChangeBranch(c.name), core.LegacyChangeBranchPrefix + c.name} {
-			if base, ok := c.gitQuiet("-C", k, "config", "--get", "branch."+br+".flowBase"); ok && base == b {
-				return true
-			}
+		if base, ok := c.gitQuiet("-C", k, "config", "--get", "branch."+core.ChangeBranch(c.name)+".flowBase"); ok && base == b {
+			return true
 		}
 	}
 	return false
@@ -203,7 +201,7 @@ func (c *ic) prepare() error {
 			fmt.Fprintf(c.stderr, "integrate-change: %v\n", err)
 		}
 		c.say("WORKTREE: " + c.wt[i] + " — base " + c.bases[i] + ", reshape base " + rb)
-		sp := core.SpecRootLeaf(c.wt[i], c.stderr)
+		sp := ".flow"
 		c.gitPass("-C", c.wt[i], "diff", "--no-renames", "--stat", rb, "--", ".", ":(exclude)"+sp+"/changes/")
 		others, _ := c.git("-C", c.wt[i], "ls-files", "--others", "--exclude-standard", "--", ".", ":(exclude)"+sp+"/changes/")
 		for _, l := range core.ReadLines(others) {

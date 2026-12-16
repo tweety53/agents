@@ -3,7 +3,6 @@ package harvest
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,11 +39,9 @@ func DefaultAntigravityRoot() (string, error) {
 // matched (never `transcript_full.jsonl`, which repeats the exact same turns).
 func NewAntigravitySource(root string) Source {
 	return Source{
-		Root:        root,
-		Match:       func(path string) bool { return filepath.Base(path) == "transcript.jsonl" },
-		ReadNew:     ReadNewAntigravityRecords,
-		ReadAllCmds: ReadAllAntigravityCommands,
-		Parse:       ParseAntigravityRecords,
+		Root:    root,
+		Match:   func(path string) bool { return filepath.Base(path) == "transcript.jsonl" },
+		ReadNew: ReadNewAntigravityRecords,
 	}
 }
 
@@ -163,12 +160,6 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 	return records, cmds
 }
 
-// ParseAntigravityRecords parses complete Antigravity transcript lines into Records.
-func ParseAntigravityRecords(complete []byte) []Record {
-	recs, _ := parseAntigravityComplete(complete, "")
-	return recs
-}
-
 // ReadNewAntigravityRecords reads complete lines appended to path since offset.
 func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Batch, error) {
 	if offset < 0 {
@@ -207,21 +198,4 @@ func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Ba
 		Commands:  cmds,
 		NewOffset: offset + int64(len(complete)),
 	}, nil
-}
-
-// ReadAllAntigravityCommands reads all run_command tool calls from an Antigravity transcript.
-func ReadAllAntigravityCommands(path string) ([]CommandRecord, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	complete, _ := SplitCompleteLines(raw)
-	if len(complete) == 0 {
-		return nil, nil
-	}
-	_, cmds := parseAntigravityComplete(complete, antigravitySessionID(path))
-	return cmds, nil
 }

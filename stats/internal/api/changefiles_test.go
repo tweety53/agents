@@ -49,19 +49,6 @@ func (f *fakeChangeFiles) GetChangeFile(_ context.Context, project, change, path
 	return body, nil
 }
 
-func (f *fakeChangeFiles) HasChangeFiles(_ context.Context, project, change string) (bool, error) {
-	if err := f.known(project, change); err != nil {
-		return false, err
-	}
-	prefix := changeKey(project, change) + "/"
-	for k := range f.files {
-		if strings.HasPrefix(k, prefix) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // newChangeFilesServer wires the change-file routes against a fake holding
 // the one change project/name.
 func newChangeFilesServer(t *testing.T, project, name string) *inprocServer {
@@ -70,7 +57,7 @@ func newChangeFilesServer(t *testing.T, project, name string) *inprocServer {
 	fs.changes[changeKey(project, name)] = store.Change{ProjectKey: project, Name: name, State: store.StateInProgress}
 	cf := &fakeChangeFiles{changes: fs, files: map[string]string{}}
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.WithChangeFiles(cf))
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{ChangeFiles: cf})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -94,30 +81,13 @@ func doRequest(t *testing.T, method, url string, body []byte) (int, string, []by
 	return resp.StatusCode, resp.Header.Get("Content-Type"), out
 }
 
-// TestChangeFilePutThenGetServesBody pins the round trip: the saved
-// listing is false before a PUT, the PUT answers 204, the GET serves the
-// body byte for byte as text/markdown, and the listing turns true.
+// TestChangeFilePutThenGetServesBody pins the round trip: the PUT answers 204
+// and the GET serves the body byte for byte as text/markdown.
 func TestChangeFilePutThenGetServesBody(t *testing.T) {
 	t.Parallel()
 	projectKey := "proj"
 	ts := newChangeFilesServer(t, projectKey, "kan-1073")
 	base := ts.URL + "/api/v1/changes/" + projectKey + "/kan-1073/files"
-
-	saved := func() bool {
-		t.Helper()
-		status, _, body := doRequest(t, http.MethodGet, base, nil)
-		if status != http.StatusOK {
-			t.Fatalf("GET listing status %d, body %s", status, body)
-		}
-		var out struct{ Saved bool }
-		if err := json.Unmarshal(body, &out); err != nil {
-			t.Fatalf("decode listing %s: %v", body, err)
-		}
-		return out.Saved
-	}
-	if saved() {
-		t.Fatal("saved = true before any PUT")
-	}
 
 	want := "# plan\n\n- [ ] 1. a task\n"
 	raw, _ := json.Marshal(map[string]string{"body": want})
@@ -133,9 +103,6 @@ func TestChangeFilePutThenGetServesBody(t *testing.T) {
 	}
 	if ctype != "text/markdown; charset=utf-8" {
 		t.Errorf("Content-Type = %q", ctype)
-	}
-	if !saved() {
-		t.Error("saved = false after a PUT")
 	}
 }
 
@@ -172,7 +139,7 @@ func TestBodyCapsGenericRoutesRefuseAndChangeFilePutOutranksThem(t *testing.T) {
 	fs.changes[changeKey("proj", "kan-1160")] = store.Change{ProjectKey: "proj", Name: "kan-1160", State: store.StateInProgress}
 	cf := &fakeChangeFiles{changes: fs, files: map[string]string{}}
 	cfg := config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}
-	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.WithChangeFiles(cf), api.WithRepricer(&fakeRepricer{}))
+	srv, err := api.New(cfg, fs, fs, fs, fs, nil, api.ServerConfig{ChangeFiles: cf})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -191,7 +158,7 @@ func TestBodyCapsGenericRoutesRefuseAndChangeFilePutOutranksThem(t *testing.T) {
 		wantTooLarge       bool
 	}{
 		{"change PUT over the generic cap", http.MethodPut, "changes/proj/kan-1160", pad(2 << 10), http.StatusBadRequest, true},
-		{"generic JSON route over the generic cap", http.MethodPost, "pricing/reprice", pad(2 << 10), http.StatusBadRequest, true},
+		{"generic JSON route over the generic cap", http.MethodPost, "records/proj/kan-1160/decisions", pad(2 << 10), http.StatusBadRequest, true},
 		{"file PUT over the generic cap, within its own", http.MethodPut, "changes/proj/kan-1160/files/reports.md", pad(8 << 10), http.StatusNoContent, false},
 		{"file PUT over its own cap", http.MethodPut, "changes/proj/kan-1160/files/reports.md", pad(128 << 10), http.StatusBadRequest, true},
 	}

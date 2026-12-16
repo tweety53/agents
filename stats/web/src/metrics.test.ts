@@ -12,7 +12,6 @@ import {
   readInputTokens,
   readMainTokens,
   readModels,
-  readOutputTokens,
   readSidechainTokens,
 } from "./metrics";
 // The one committed copy of the wire shape internal/harvest.MetricsPatch
@@ -102,13 +101,8 @@ describe("token readers", () => {
 
   it("sum a present numeric field across both buckets, for each per-field key", () => {
     expect(readInputTokens(bag)).toBe(main.input + sidechain.input);
-    expect(readOutputTokens(bag)).toBe(main.output + sidechain.output);
     expect(readCacheReadTokens(bag)).toBe(main.cache_read + sidechain.cache_read);
     expect(readCacheCreationTokens(bag)).toBe(main.cache_creation + sidechain.cache_creation);
-  });
-
-  it("read output as recorded when an older harvest stamped output_unmeasured", () => {
-    expect(readOutputTokens({ tokens: { main: { output: 9, output_unmeasured: 1 }, sidechain: { output: 184, output_unmeasured: 1 } } })).toBe(193);
   });
 
   it("sum each bucket's own fields into that bucket's grand total", () => {
@@ -142,7 +136,6 @@ describe("token readers", () => {
 
   it("return null for every token reader when the nested tokens object is missing entirely -- a run with wall-clock time but no token metrics", () => {
     expect(readInputTokens({})).toBeNull();
-    expect(readOutputTokens({})).toBeNull();
     expect(readCacheReadTokens({})).toBeNull();
     expect(readCacheCreationTokens({})).toBeNull();
     expect(readMainTokens({})).toBeNull();

@@ -43,22 +43,12 @@ var ErrStageRunAlreadyClosed = errors.New("store: stage run already closed")
 
 // stageRunsAttemptConstraint is the name given, explicitly, to the
 // UNIQUE (change_id, command, stage, attempt) constraint in
-// 0003_stage_runs.sql. BeginStage checks for this exact constraint name
+// 0001_schema.sql. BeginStage checks for this exact constraint name
 // rather than any unique-violation, so it never mistakes an unrelated
 // conflict (for example on the stage_runs_repo_root_fk foreign key, which
 // pgx also reports through the same error type) for the attempt race it
 // knows how to retry.
 const stageRunsAttemptConstraint = "stage_runs_attempt_key"
-
-// stageRunsPlanAttemptConstraint is stageRunsAttemptConstraint's
-// counterpart for an unattached plan session: stage_runs_attempt_key's
-// UNIQUE (change_id, command, stage, attempt) never fires for two such
-// rows, since Postgres treats every NULL change_id as distinct from every
-// other. stage_runs_plan_attempt_key (0023_plan_sessions.sql) is the
-// partial unique index -- keyed on (project_key, jira_key, command, stage,
-// attempt) WHERE change_id IS NULL -- that insertPlanStageRun's retry loop
-// actually relies on.
-const stageRunsPlanAttemptConstraint = "stage_runs_plan_attempt_key"
 
 // maxAttemptRetries bounds how many times BeginStage retries after losing
 // an attempt-number race before giving up with
@@ -77,7 +67,7 @@ const maxAttemptRetries = 100
 // as "superseded" (insertStageRunAndSupersede). BeginStage reports these
 // so the marking slip a supersession records -- this session opened a
 // stage while an earlier one of its own was still open -- is visible at
-// write time (KAN-618), not only to a later reader of the ledger.
+// write time, not only to a later reader of the ledger.
 type SupersededRun struct {
 	ID      int64
 	Command string
@@ -106,22 +96,21 @@ const stageRunSupersedeLockNamespace = 185_004
 type StageRun struct {
 	ID int64
 	// ChangeID is 0 for a plan session not yet attached to a change
-	// (0023_plan_sessions.sql).
+	// (0001_schema.sql).
 	ChangeID int64
 	RepoRoot *string
 	Harness  string
 	// ChangeName and ProjectKey are the owning change's public identity,
-	// read back by QueryStageRuns through its changes join (KAN-537).
+	// read back by QueryStageRuns through its changes join.
 	// ProjectKey is the shared projectKeyExpr the allowlist's "project_key"
-	// filter entry maps too, so an unattached plan session reports the
-	// project it was opened against. Both are nil from
-	// any read that does not join changes -- GetStageRun today -- and from
-	// an unattached plan session's ChangeName.
+	// filter entry maps too, so a run of no change reports its own
+	// project. Both are nil from any read that does not join changes --
+	// GetStageRun today -- and ChangeName from a run of no change.
 	ChangeName *string
 	ProjectKey *string
 	SessionID  *string
 	// SessionToken is the literal, unique correlator `stage begin` wrote
-	// (KAN-172, task 1) -- present whenever SessionID is not yet resolved,
+	// -- present whenever SessionID is not yet resolved,
 	// and left in place, unused, once binding has happened, since binding
 	// is one-way (design.md's kan-172 "unbinding never happens"). A nil
 	// value means this run predates the sessionToken column (the store's own
@@ -139,11 +128,11 @@ type StageRun struct {
 	// while the change had no open stage run (openAutoStageRun).
 	AutoOpened bool
 	// RequestN is the /flow-interactive request this run worked on
-	// (0056_requests.sql), nil for a run of no request.
+	// (0001_schema.sql), nil for a run of no request.
 	RequestN *int
 	// TranscriptPath and TimeSplit are the run's transcript link and its
-	// stored harvest.TimeSplit (0115_time_splits.sql), read by
-	// stageRunSelect only; nil until flowd's harvest tick sets them.
+	// stored harvest.TimeSplit (0001_schema.sql), read by
+	// stageRunSelect only; nil where none was stored.
 	TranscriptPath *string
 	TimeSplit      json.RawMessage
 	// SupersededRuns is set only by BeginStage, naming the still-open runs
@@ -159,15 +148,6 @@ type StageRun struct {
 type BeginStageInput struct {
 	ProjectKey string
 	ChangeName string
-	// MainCheckoutPath bootstraps the project row for a plan session, the
-	// way PutChange's own bootstrap does for a change; ignored once the
-	// project exists and ignored entirely when ChangeName is set.
-	MainCheckoutPath string
-	// JiraKey, with ChangeName empty, records a /flow-plan session that
-	// has no change yet (0023_plan_sessions.sql). The row attaches to the
-	// change carrying this jira_issue at insert time if one exists, and
-	// PutChange backfills it otherwise.
-	JiraKey string
 	// RepoRoot is set when this stage ran inside one repository of a
 	// multi-repository change, and left nil when it belongs to the change
 	// as a whole.
@@ -176,7 +156,7 @@ type BeginStageInput struct {
 	SessionID *string
 	// SessionToken is the literal correlator to persist alongside the run,
 	// so a later harvest cycle can find it in a transcript and bind
-	// SessionID (KAN-172, task 2). Whether it is required at all is an
+	// SessionID. Whether it is required at all is an
 	// application-layer decision (internal/api and cmd/flow both enforce
 	// it); the store persists whatever it is given, nil included.
 	SessionToken *string
@@ -184,7 +164,7 @@ type BeginStageInput struct {
 	Stage        string
 	StartedAt    time.Time
 	// RequestN tags the run with the /flow-interactive request it works on
-	// (KAN-1061); nil for every other run. Whether a command may carry one
+	//; nil for every other run. Whether a command may carry one
 	// is an application-layer decision; the store persists what it is given.
 	RequestN *int
 }
@@ -197,10 +177,6 @@ type BeginStageInput struct {
 // "superseded" -- the only caller-visible surface of design.md's
 // begin-supersedes-open-runs decision; insertStageRunAndSupersede's own
 // doc comment carries the reasoning for why and how, not repeated here.
-// That supersede runs on the change-attached path only: a plan session
-// (ChangeName empty, JiraKey set) routes to insertPlanStageRun, which
-// supersedes nothing and reports no SupersededRuns, because a plan
-// session's token is shared with nothing else (its own doc comment).
 //
 // The change lookup and the attempt allocation both happen inside one
 // INSERT ... SELECT statement -- there is no separate read of the current
@@ -214,28 +190,6 @@ type BeginStageInput struct {
 // bootstrap: let the database detect the race and report it as a typed,
 // retryable condition, instead of a client-side check-then-act.
 func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, error) {
-	if in.ChangeName == "" && in.JiraKey != "" {
-		if in.ProjectKey == "" {
-			return StageRun{}, fmt.Errorf("store: begin plan session: project key is required")
-		}
-		for range maxAttemptRetries {
-			run, err := s.insertPlanStageRun(ctx, in)
-			if err == nil {
-				return run, nil
-			}
-			// A plan session racing another plan session for the same
-			// (project_key, jira_key, command, stage) collides on
-			// stageRunsPlanAttemptConstraint; one that resolved the same
-			// existing change at insert time collides on
-			// stageRunsAttemptConstraint instead, exactly as
-			// insertStageRunAndSupersede's own callers do below.
-			if isUniqueViolation(err, stageRunsPlanAttemptConstraint) || isUniqueViolation(err, stageRunsAttemptConstraint) {
-				continue
-			}
-			return StageRun{}, err
-		}
-		return StageRun{}, fmt.Errorf("%w: %s/%s %s/%s", ErrTooManyAttemptCollisions, in.ProjectKey, in.JiraKey, in.Command, in.Stage)
-	}
 	for range maxAttemptRetries {
 		run, err := s.insertStageRunAndSupersede(ctx, in)
 		if err == nil {
@@ -267,9 +221,7 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // The insert's session_id is computed inside the same INSERT ... SELECT
 // as the attempt number: the caller-supplied SessionID ($5) wins when
 // given, otherwise this looks for a session already bound to the same
-// session_token by an earlier run (KAN-172, task 4b's "a mark arriving
-// with an already-bound token is bound at write time, doing no
-// resolution work at all") -- one run's own token is shared, unchanged,
+// session_token by an earlier run -- one run's own token is shared, unchanged,
 // by every mark that run makes (design.md's "one token per session, not
 // one per mark"), so a second or later mark for a run whose token the
 // harvester has already resolved gets its session_id at insert time and
@@ -281,7 +233,7 @@ func (s *Store) BeginStage(ctx context.Context, in BeginStageInput) (StageRun, e
 // this run's own session_token that started no later than it. It matches
 // on session_token, never session_id: a session's marks are sequential,
 // so a begin is proof that whatever that session had open before it is
-// over, and session_id is bound after the fact (KAN-172) -- routinely
+// over, and session_id is bound after the fact -- routinely
 // NULL at begin time, so matching on it would silently do nothing on
 // exactly the marks that need this rule. As with the insert's own
 // subquery above, a NULL session_token matches no row through SQL's `=`,
@@ -423,7 +375,7 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 	}
 
 	// The UPDATE's RETURNING clause reports exactly which open rows it
-	// closed (KAN-618): a supersession is a marking slip -- this session
+	// closed: a supersession is a marking slip -- this session
 	// opened a stage while an earlier one of its own was still open -- and
 	// handing the closed runs back is what lets the daemon warn at write
 	// time instead of leaving superseded rows for a deferred pass to
@@ -466,102 +418,6 @@ func (s *Store) insertStageRunAndSupersede(ctx context.Context, in BeginStageInp
 		return StageRun{}, err
 	}
 
-	run.SessionID = sessionID
-	run.SessionToken = sessionToken
-	run.Metrics = metrics
-	return run, nil
-}
-
-// insertPlanStageRun records a stage run identified by (project_key,
-// jira_key) rather than by change. No supersede: a plan session marks one
-// stage and its own token is shared with nothing else.
-//
-// The attempt number is computed inside the same INSERT ... SELECT as the
-// resolved change id, exactly as insertStageRunAndSupersede's own comment
-// describes for the ordinary path: no separate read-then-insert, so two
-// concurrent callers can still compute the same next attempt before either
-// commits. When that happens the loser's insert collides with a UNIQUE
-// constraint and BeginStage's plan-session branch retries. Which
-// constraint depends on whether this row resolves to an existing change at
-// insert time (resolved_change.id below):
-//   - unattached (resolved_change.id IS NULL): the attempt series is per
-//     (project_key, jira_key, command, stage), enforced by the partial
-//     index stage_runs_plan_attempt_key (0023_plan_sessions.sql) --
-//     stage_runs_attempt_key's own UNIQUE (change_id, command, stage,
-//     attempt) never fires here, since Postgres treats every NULL
-//     change_id as distinct from every other.
-//   - attached at insert (resolved_change.id IS NOT NULL): the attempt
-//     series is per (change_id, command, stage), the same series
-//     insertStageRunAndSupersede computes and stage_runs_attempt_key
-//     enforces -- so a plan session attaching to a change that also has
-//     ordinary stage runs still gets a collision-free attempt number
-//     against that same series, not a separate one.
-//
-// resolved_change is a CTE containing exactly one row whose id is NULL
-// when no change carries this jira_issue yet, rather than a bare subquery
-// in the FROM clause: a bare correlated subquery returning zero rows would
-// make the whole INSERT ... SELECT produce zero rows too, silently
-// dropping the insert instead of recording an unattached plan session.
-func (s *Store) insertPlanStageRun(ctx context.Context, in BeginStageInput) (StageRun, error) {
-	if in.SessionToken != nil && *in.SessionToken == "" {
-		in.SessionToken = nil
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return StageRun{}, fmt.Errorf("store: begin plan session: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if err := ensureProject(ctx, tx, in.ProjectKey, in.MainCheckoutPath); err != nil {
-		return StageRun{}, err
-	}
-
-	var (
-		run          StageRun
-		metrics      []byte
-		sessionID    *string
-		sessionToken *string
-	)
-	err = tx.QueryRow(ctx, `
-		WITH resolved_change AS (
-			SELECT (
-				SELECT c.id FROM changes c
-				WHERE c.project_key = $1 AND c.jira_issue = $2
-				ORDER BY c.updated_at DESC LIMIT 1
-			) AS id
-		)
-		INSERT INTO stage_runs (
-			change_id, project_key, jira_key, repo_root, harness, session_id, session_token,
-			command, stage, attempt, started_at, metrics
-		)
-		SELECT
-			resolved_change.id,
-			$1, $2, $3, $4, $5, $6, $7, $8,
-			COALESCE(
-				(SELECT MAX(sr.attempt) FROM stage_runs sr
-				 WHERE sr.command = $7 AND sr.stage = $8
-				   AND (
-				     sr.change_id = resolved_change.id
-				     OR (resolved_change.id IS NULL AND sr.project_key = $1 AND sr.jira_key = $2)
-				   )
-				),
-				0
-			) + 1,
-			$9, '{}'::jsonb
-		FROM resolved_change
-		RETURNING id, COALESCE(change_id, 0), repo_root, harness, session_id, session_token, command, stage, attempt,
-		          started_at, ended_at, outcome, metrics
-	`, in.ProjectKey, in.JiraKey, in.RepoRoot, in.Harness, in.SessionID, in.SessionToken, in.Command, in.Stage, in.StartedAt).
-		Scan(
-			&run.ID, &run.ChangeID, &run.RepoRoot, &run.Harness, &sessionID, &sessionToken, &run.Command, &run.Stage,
-			&run.Attempt, &run.StartedAt, &run.EndedAt, &run.Outcome, &metrics,
-		)
-	if err != nil {
-		return StageRun{}, fmt.Errorf("store: begin plan session %s/%s: %w", in.ProjectKey, in.JiraKey, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return StageRun{}, fmt.Errorf("store: begin plan session: commit: %w", err)
-	}
 	run.SessionID = sessionID
 	run.SessionToken = sessionToken
 	run.Metrics = metrics
@@ -616,36 +472,9 @@ func (s *Store) EndStage(ctx context.Context, stageRunID int64, endedAt time.Tim
 	return nil
 }
 
-// RestampStageOutcome replaces a closed stage run's outcome, leaving its
-// ended_at as it is -- the repair for a stage run closed under the wrong
-// outcome (`flowd restamp-stage`). An empty outcome is refused; an open run
-// is refused and left open, and an unknown id returns ErrStageRunNotFound.
-func (s *Store) RestampStageOutcome(ctx context.Context, stageRunID int64, outcome string) error {
-	if outcome == "" {
-		return fmt.Errorf("store: restamp stage %d: empty outcome", stageRunID)
-	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE stage_runs SET outcome = $2 WHERE id = $1 AND ended_at IS NOT NULL
-	`, stageRunID, outcome)
-	if err != nil {
-		return fmt.Errorf("store: restamp stage %d: %w", stageRunID, err)
-	}
-	if tag.RowsAffected() == 0 {
-		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM stage_runs WHERE id = $1)`, stageRunID).Scan(&exists); err != nil {
-			return fmt.Errorf("store: restamp stage %d: check existence: %w", stageRunID, err)
-		}
-		if exists {
-			return fmt.Errorf("store: restamp stage %d: the run is still open", stageRunID)
-		}
-		return fmt.Errorf("%w: %d", ErrStageRunNotFound, stageRunID)
-	}
-	return nil
-}
-
 // MergeMetrics merges patch into a stage run's metrics bag and never
 // replaces it. The merge is recursive (jsonb_deep_merge, defined in
-// 0003_stage_runs.sql), not a top-level JSONB concatenation: the bag is
+// 0001_schema.sql), not a top-level JSONB concatenation: the bag is
 // nested -- every token figure lives under one "tokens" object -- so a
 // shallow `metrics || patch` would replace "tokens" wholesale on any write
 // that touches it, discarding sibling keys an earlier, unrelated write
@@ -721,27 +550,13 @@ func (s *Store) GetStageRun(ctx context.Context, id int64) (StageRun, error) {
 	return run, nil
 }
 
-// QueryStageRuns returns the page of stage runs matching q -- its
-// filters, free-text search, sort and page -- against the fixed allowlist
-// in query.go, along with the total count of matching rows (ignoring q's
-// page). Every stage run is joined to its owning change, so a filter,
-// sort or search term naming one of the change's own fields (project,
-// name, state, branch, jira_issue, planning_effort, review_panel_roster,
-// pr_url, updated_at, updated_by) resolves against that join, exactly as
-// it would against QueryChanges. A field query.go's allowlist does not
-// recognise rejects the request with ErrUnknownField before any query
-// runs.
-//
-// The count and the page are read inside one transaction, opened with
-// queryTxOptions() -- see its doc comment, and QueryChanges', for why
-// REPEATABLE READ is load-bearing here and why the 40001 serialization
-// failure that isolation level can raise cannot occur on this read-only
-// transaction.
-func (s *Store) QueryStageRuns(ctx context.Context, q Query) ([]StageRun, int, error) {
-	where, whereArgs, order, orderArgs, err := q.buildClauses(stageRunQueryable)
-	if err != nil {
-		return nil, 0, err
-	}
+// QueryStageRuns returns the page of stage runs matching f, ordered by
+// start time then id (descending when f.Newest), with the total count of matching rows (ignoring f's
+// page). Each run is joined to its owning change, so ChangeName and
+// ProjectKey resolve against that join. The count and the page are read in
+// one transaction (queryTxOptions) so total agrees with the page.
+func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRun, int, error) {
+	where, args := f.where()
 
 	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
 	if err != nil {
@@ -754,28 +569,27 @@ func (s *Store) QueryStageRuns(ctx context.Context, q Query) ([]StageRun, int, e
 
 	var total int
 	countSQL := "SELECT COUNT(*) FROM stage_runs sr LEFT JOIN changes c ON c.id = sr.change_id " + where
-	if err := tx.QueryRow(ctx, countSQL, whereArgs...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("store: query stage runs: count: %w", err)
 	}
 
-	args := append(append([]any{}, whereArgs...), orderArgs...)
-	limitClause := ""
-	if !q.unlimited() {
-		limit, offset := q.limit(), q.offset()
-		args = append(args, limit, offset)
-		limitClause = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(whereArgs)+len(orderArgs)+1, len(whereArgs)+len(orderArgs)+2)
+	page := ""
+	if f.Limit > 0 {
+		args = append(args, f.Limit, max(f.Offset, 0))
+		page = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	}
 
-	sqlText := fmt.Sprintf(`
+	order := "ORDER BY sr.started_at, sr.id"
+	if f.Newest {
+		order = "ORDER BY sr.started_at DESC, sr.id DESC"
+	}
+	rows, err := tx.Query(ctx, `
 		SELECT `+stageRunSelect+`
 		FROM stage_runs sr
 		LEFT JOIN changes c ON c.id = sr.change_id
-		%s
-		%s
-		%s
-	`, where, order, limitClause)
-
-	rows, err := tx.Query(ctx, sqlText, args...)
+		`+where+`
+		`+order+`
+		`+page, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: query stage runs: %w", err)
 	}
@@ -798,7 +612,7 @@ func (s *Store) QueryStageRuns(ctx context.Context, q Query) ([]StageRun, int, e
 // self-review bundle reads it to tell a records-source loss from a panel
 // that never ran: a change whose review-panel stage demonstrably completed
 // while the store holds no dispatch rows for it has lost those rows, not
-// skipped its panel (KAN-621). The outcome value is stages.OutcomeCompleted,
+// skipped its panel. The outcome value is stages.OutcomeCompleted,
 // the same constant `flow stage end` writes -- one spelling, or a writer
 // and a reader could drift apart and silence this predicate (F5).
 //
@@ -821,76 +635,6 @@ func (s *Store) StageCompleted(ctx context.Context, projectKey, change, stage st
 		return false, fmt.Errorf("store: stage completed for %s/%s stage %q: %w", projectKey, change, stage, err)
 	}
 	return completed, nil
-}
-
-// UnresolvedSessionTokens returns every stage run id and its session_token
-// for which session_id has not yet been bound (KAN-172, task 2; reworked
-// per-run rather than per-mark in task 4b). It is the harvester's sole
-// read path onto the correlator task 1 introduced -- exactly the rows
-// stage_runs_unresolved_session_token (migration 0008) indexes, so this
-// query costs nothing proportional to the table's full size.
-//
-// A run whose session_token is NULL (predates the column, or was marked
-// by a harness build that never sent one) is not returned: there is
-// nothing here for a harvest cycle to look for. Nor is a run whose token
-// insertStageRunAndSupersede already resolved at insert time (KAN-172,
-// task 4b) -- its session_id was never NULL to begin with, so it never
-// enters this pool at all, regardless of how many other runs share its
-// token.
-func (s *Store) UnresolvedSessionTokens(ctx context.Context) (map[int64]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, session_token FROM stage_runs
-		WHERE session_token IS NOT NULL AND session_id IS NULL
-	`)
-	if err != nil {
-		return nil, fmt.Errorf("store: unresolved session tokens: %w", err)
-	}
-	defer rows.Close()
-
-	out := make(map[int64]string)
-	for rows.Next() {
-		var (
-			id           int64
-			sessionToken string
-		)
-		if err := rows.Scan(&id, &sessionToken); err != nil {
-			return nil, fmt.Errorf("store: unresolved session tokens: scan: %w", err)
-		}
-		out[id] = sessionToken
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: unresolved session tokens: %w", err)
-	}
-	return out, nil
-}
-
-// BindSession sets session_id to sessionID on every stage run carrying
-// sessionToken that has not already been bound -- not just the one stage
-// run whose mark first revealed the token to the harvester (KAN-172, task
-// 4b's "a resolving token binds every run carrying it, not just the one
-// that revealed it" -- the whole economy of moving from one correlator per
-// mark to one per session). The UPDATE's own WHERE session_id IS NULL is
-// what makes binding one-way per row: a run that already carries a
-// session_id -- bound by an earlier cycle, resolved at insert time
-// (insertStageRunAndSupersede's own doc comment), or (in principle) by a
-// concurrent harvester -- is left untouched rather than overwritten. This
-// is the same "let the database detect and report the race, don't
-// check-then-act in Go" shape BeginStage's attempt allocation already
-// uses.
-//
-// bound reports how many rows this call actually updated. Zero, with no
-// error, is not a failure: every run carrying the token may already have
-// been bound (by an earlier cycle, or because every later mark for that
-// run resolved its session_id at insert time and never needed this path
-// at all) -- there is nothing left to retry.
-func (s *Store) BindSession(ctx context.Context, sessionToken string, sessionID string) (bound int64, err error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE stage_runs SET session_id = $2 WHERE session_token = $1 AND session_id IS NULL
-	`, sessionToken, sessionID)
-	if err != nil {
-		return 0, fmt.Errorf("store: bind session for session token: %w", err)
-	}
-	return tag.RowsAffected(), nil
 }
 
 // SweepAbandoned closes every stage run that is still open (no end mark)
@@ -933,35 +677,6 @@ func (s *Store) SweepAbandoned(ctx context.Context, silentBefore time.Time) (int
 const nextStageStart = `(SELECT min(s2.started_at) FROM stage_runs s2
 		WHERE s2.change_id = stage_runs.change_id AND s2.id <> stage_runs.id
 		AND s2.started_at > stage_runs.started_at)`
-
-// ClipAbandonedStageRuns applies SweepAbandoned's bound to rows already
-// abandoned: an ended_at past the next stage's start is moved back to it.
-// It returns how many rows it changed -- the repair for rows the sweep
-// wrote before the bound existed.
-func (s *Store) ClipAbandonedStageRuns(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE stage_runs SET ended_at = `+nextStageStart+`
-		WHERE outcome = 'abandoned' AND `+nextStageStart+` < ended_at
-	`)
-	if err != nil {
-		return 0, fmt.Errorf("store: clip abandoned stages: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-// RetokenStageRun sets a stage run's session_token -- the repair for a row
-// begun under a placeholder token (kan-1029's self-review: rows 17078 and
-// 17079 carry `mf-k1029-PLACEHOLDER`). An unknown id is ErrStageRunNotFound.
-func (s *Store) RetokenStageRun(ctx context.Context, id int64, sessionToken string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE stage_runs SET session_token = $2 WHERE id = $1`, id, sessionToken)
-	if err != nil {
-		return fmt.Errorf("store: retoken stage run %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrStageRunNotFound, id)
-	}
-	return nil
-}
 
 // stageRunSelect is the column list scanStageRuns scans, over stage_runs sr
 // LEFT JOIN changes c.

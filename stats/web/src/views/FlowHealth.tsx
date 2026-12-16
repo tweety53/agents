@@ -23,8 +23,8 @@
 import { useState } from "react";
 import type { GuardHealthRow, GuardProject } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { Panel } from "../components/Panel";
-import { PERIOD_DAYS, type PeriodChip, windowFor } from "../format";
+import { QueryState } from "../components/QueryState";
+import { PERIOD_DAYS, type PeriodChip, int, windowFor } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
 
@@ -46,7 +46,6 @@ interface Filters {
 
 const defaults = (): Filters => ({ ...windowFor("7d"), project: null });
 
-const int = (v: number) => v.toLocaleString("en-US");
 const pct = (v: number) => (v === 0 ? "0%" : v < 0.001 ? "<0.1%" : v < 0.1 ? `${(v * 100).toFixed(1)}%` : `${Math.round(v * 100)}%`);
 const dur = (ms: number) => {
   if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`;
@@ -65,7 +64,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
   "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
   "prepare-workspace": { does: "Validates ## workspace isolation and exports per-worktree env vars", approved: true },
-  "workspace": { does: "Runs a project's ## workspace isolation create or remove command", approved: true },
   "workspace-remove": { does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", approved: true },
   "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
   "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
@@ -76,7 +74,6 @@ const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
   "review-decide": { does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", approved: true },
   "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
   "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
-  "stop-worktree-processes": { does: "Stops every process running inside a worktree, before the worktree is removed", approved: false },
 };
 
 /** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
@@ -86,7 +83,7 @@ const GROUPS: { title: string; guards: string[] }[] = [
   { title: "Mockups and frames", guards: ["render-frames"] },
   {
     title: "Workspace and git",
-    guards: ["kickoff-worktree", "prepare-workspace", "workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff", "stop-worktree-processes"],
+    guards: ["kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff"],
   },
   { title: "Pipeline orchestration", guards: ["integrate-change", "older-file", "plan-check", "review-decide", "pair-judge"] },
 ];
@@ -289,10 +286,7 @@ export function FlowHealth() {
         </p>
       )}
       {!ready ? (
-        // Loading, error, not-recorded and unmeasured read as Panel renders them.
-        <Panel title="Flow guards" state={state}>
-          {() => null}
-        </Panel>
+        <QueryState title="Flow guards" state={state} />
       ) : !rows.length ? (
         <div className="lb-panel">
           <div className="sl-empty">No guard runs in this period.</div>

@@ -16,23 +16,23 @@ import (
 // guards catch something, which never fire, and what each costs in run time
 // (GuardHealth, one row per guard; GuardHealthProjects, the per-project run
 // counts its Project chips show) -- plus the one write both read
-// (RecordGuardRun).
+// (RecordGuardRuns).
 
 // ErrProjectNotFound is returned by a project-scoped write naming a project
-// the store holds no row for. RecordGuardRun is its caller: a guard run
+// the store holds no row for. RecordGuardRuns is its caller: a guard run
 // inside a test fixture's throwaway repository names such a project, and
 // flowd's guard-runs ingestion drops the refusal rather than recording it.
 var ErrProjectNotFound = errors.New("store: project not found")
 
-// ErrInvalidGuardRun is returned by RecordGuardRun for a run outside what
-// 0032_guard_runs.sql accepts -- an empty guard or worktree, an outcome
+// ErrInvalidGuardRun is returned by RecordGuardRuns for a run outside what
+// 0001_schema.sql accepts -- an empty guard or worktree, an outcome
 // outside records.GuardRunOutcomes, a negative duration, or an empty
-// reason id (0064_guard_run_reasons.sql) -- checked here
+// reason id (0001_schema.sql) -- checked here
 // so the caller gets a 400 naming the field rather than a constraint
 // violation.
 var ErrInvalidGuardRun = errors.New("store: invalid guard run")
 
-// RecordGuardRun records one flow-guard invocation against projectKey.
+// recordGuardRun records one flow-guard invocation against projectKey.
 // Every call inserts a new row. A key the store does
 // not hold falls back to the project of the newest change whose worktrees map
 // names the run's worktree, a directory under it: a
@@ -41,15 +41,12 @@ var ErrInvalidGuardRun = errors.New("store: invalid guard run")
 // dropped. Any other unknown project is
 // ErrProjectNotFound: the INSERT ... SELECT inserts nothing, rather than
 // tripping the foreign key, so the refusal is a sentinel and not a 500.
-func (s *Store) RecordGuardRun(ctx context.Context, projectKey string, in records.GuardRun) (records.GuardRun, error) {
-	return recordGuardRun(ctx, s.pool, projectKey, in)
-}
 
 // RecordGuardRuns records runs[i] against projectKeys[i], as RecordGuardRun
 // does each, in one transaction: a run RecordGuardRun refuses with
 // ErrProjectNotFound or ErrInvalidGuardRun is skipped, and any other failure
 // records none of them, so the caller can retry the whole batch without a
-// duplicate row. flowd's guard-runs ingestion (cmd/flowd/hookruns.go) is its
+// duplicate row. flowd's guard-runs ingestion (cmd/flowd/ingest.go) is its
 // caller.
 func (s *Store) RecordGuardRuns(ctx context.Context, projectKeys []string, runs []records.GuardRun) error {
 	if len(runs) == 0 {
@@ -66,12 +63,7 @@ func (s *Store) RecordGuardRuns(ctx context.Context, projectKeys []string, runs 
 	})
 }
 
-// rowQuerier is satisfied by both *pgxpool.Pool and pgx.Tx.
-type rowQuerier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in records.GuardRun) (records.GuardRun, error) {
+func recordGuardRun(ctx context.Context, q pgx.Tx, projectKey string, in records.GuardRun) (records.GuardRun, error) {
 	if in.Guard == "" || in.Worktree == "" {
 		return records.GuardRun{}, fmt.Errorf("%w: guard and worktree are both required", ErrInvalidGuardRun)
 	}
@@ -80,9 +72,6 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 	}
 	if in.DurationMS < 0 {
 		return records.GuardRun{}, fmt.Errorf("%w: durationMs must not be negative", ErrInvalidGuardRun)
-	}
-	if in.WaitMS < 0 || in.WaitMS > in.DurationMS {
-		return records.GuardRun{}, fmt.Errorf("%w: waitMs must lie between 0 and durationMs", ErrInvalidGuardRun)
 	}
 	if slices.Contains(in.Reasons, "") {
 		return records.GuardRun{}, fmt.Errorf("%w: reasons must not hold an empty id", ErrInvalidGuardRun)
@@ -108,8 +97,8 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 	out := in
 	err := q.QueryRow(ctx, `
 		INSERT INTO guard_runs (project_key, guard, worktree, exit_code, outcome, duration_ms, recorded_at, reasons,
-			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, wait_ms, change)
-		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, '')
+			headless_role, headless_model, headless_effort, headless_cost_usd, headless_ms, change)
+		SELECT p.project_key, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')
 		FROM projects p
 		WHERE p.project_key = COALESCE(
 			(SELECT project_key FROM projects WHERE project_key = $1),
@@ -118,7 +107,7 @@ func recordGuardRun(ctx context.Context, q rowQuerier, projectKey string, in rec
 				ORDER BY c.id DESC LIMIT 1))
 		RETURNING id, recorded_at, reasons
 	`, projectKey, in.Guard, in.Worktree, in.ExitCode, in.Outcome, in.DurationMS, recordedAt, reasons,
-		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.WaitMS, in.Change).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
+		hl.role, hl.model, hl.effort, hl.cost, hl.ms, in.Change).Scan(&out.ID, &out.RecordedAt, &out.Reasons)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.GuardRun{}, fmt.Errorf("%w: %s", ErrProjectNotFound, projectKey)
@@ -149,7 +138,7 @@ type GuardHealthRow struct {
 
 // GuardHealth reports one row per guard that ran in period, optionally
 // restricted to one project, ordered by guard. records.GuardHelpers are
-// marked Helper; records.RetiredGuards are left out, as rows and as parents.
+// marked Helper.
 // Runs with an empty worktree are left out too: 0136 and 0139 copied old
 // dispatch rows' timing into them, no guard recorded them.
 func (s *Store) GuardHealth(ctx context.Context, period Period, project *string) ([]GuardHealthRow, error) {
@@ -161,14 +150,14 @@ func (s *Store) GuardHealth(ctx context.Context, period Period, project *string)
 			ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms))::bigint,
 			SUM(duration_ms)::bigint,
 			MAX(recorded_at) FILTER (WHERE outcome = 'fired'),
-			guard = ANY($5::text[])
+			guard = ANY($4::text[])
 		FROM guard_runs
 		WHERE recorded_at >= $1 AND recorded_at < $2
 		  AND ($3::text IS NULL OR project_key = $3)
-		  AND guard <> ALL($4::text[]) AND worktree <> ''
+		  AND worktree <> ''
 		GROUP BY guard
 		ORDER BY guard
-	`, period.From, period.To, project, records.RetiredGuards, records.GuardHelpers)
+	`, period.From, period.To, project, records.GuardHelpers)
 	if err != nil {
 		return nil, fmt.Errorf("store: guard health: %w", err)
 	}
@@ -191,9 +180,9 @@ func (s *Store) GuardHealth(ctx context.Context, period Period, project *string)
 	runs, err := s.pool.Query(ctx, `
 		SELECT guard, worktree, duration_ms, recorded_at FROM guard_runs
 		WHERE recorded_at >= $1 AND recorded_at < $2 AND ($3::text IS NULL OR project_key = $3)
-		  AND guard <> ALL($4::text[]) AND worktree <> ''
+		  AND worktree <> ''
 		ORDER BY worktree, recorded_at
-	`, period.From, period.To, project, records.RetiredGuards)
+	`, period.From, period.To, project)
 	if err != nil {
 		return nil, fmt.Errorf("store: guard health: parents: %w", err)
 	}
@@ -235,7 +224,7 @@ func (s *Store) GuardHealthProjects(ctx context.Context, period Period) ([]Proje
 		  AND guard <> ALL($3::text[]) AND worktree <> ''
 		GROUP BY project_key
 		ORDER BY 2 DESC, 1
-	`, period.From, period.To, hiddenGuards())
+	`, period.From, period.To, records.GuardHelpers)
 	if err != nil {
 		return nil, fmt.Errorf("store: guard health projects: %w", err)
 	}
@@ -333,11 +322,6 @@ func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]Change
 		return nil, fmt.Errorf("store: unclaimed guard runs: %w", err)
 	}
 	return out, nil
-}
-
-// hiddenGuards is every name the guard-health views leave out: the helpers and the retired guards.
-func hiddenGuards() []string {
-	return append(slices.Clone(records.GuardHelpers), records.RetiredGuards...)
 }
 
 // guardSpan is one guard run as an interval: it ended at end and began ms earlier.

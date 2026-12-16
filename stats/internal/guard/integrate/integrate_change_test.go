@@ -256,9 +256,9 @@ func TestFindCanonical(t *testing.T) {
 	if c.findCanonical() {
 		t.Fatalf("found %q with no plan on disk", c.canon)
 	}
-	guardtest.WriteFile(t, wt+"/spectre/changes/demo/tasks.md", "# Tasks\n")
-	if !c.findCanonical() || c.canon != wt || c.spec != "spectre" {
-		t.Fatalf("canon %q spec %q, want %q spectre", c.canon, c.spec, wt)
+	guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n")
+	if !c.findCanonical() || c.canon != wt || c.spec != ".flow" {
+		t.Fatalf("canon %q spec %q, want %q .flow", c.canon, c.spec, wt)
 	}
 }
 

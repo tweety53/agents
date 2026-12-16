@@ -1,47 +1,30 @@
 // health.go serves the flow-health dashboard: the guard-health view over
 // store/health.go -- one row per guard, helpers excluded. The runs it reads
 // reach the store through flowd's ingestion of the file flow-guard appends
-// them to (cmd/flowd/hookruns.go).
+// them to (cmd/flowd/ingest.go).
 package api
 
 import (
 	"context"
-	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/store"
 )
 
-// isHealthView reports whether name is the guard-health view or the
-// self-review view: neither counts a token measurement nor carries a model.
+// isHealthView reports whether name is the guard-health view, which counts
+// guard runs rather than a token measurement.
 func isHealthView(name viewName) bool {
-	return name == viewGuardHealth || name == viewSelfReview
+	return name == viewGuardHealth
 }
 
-// healthRows answers the guard-health view and the self-review view.
-// Neither takes a model restriction: a guard run and a self-review finding
-// carry no model, so a model filter is refused rather than silently ignored.
-func (h *statsHandler) healthRows(ctx context.Context, name viewName, period store.Period, project, model *string) (rows any, status int, msg string) {
-	if model != nil {
-		return nil, http.StatusBadRequest, fmt.Sprintf("view %q counts across every model, so a model restriction cannot apply here", name)
+// healthRows answers the guard-health view.
+func (h *statsHandler) healthRows(ctx context.Context, period store.Period, project *string) (rows any, status int, msg string) {
+	got, err := h.store.GuardHealth(ctx, period, project)
+	if err != nil {
+		s, m := mapStoreError(h.logger, "guard health", err)
+		return nil, s, m
 	}
-	switch name {
-	case viewSelfReview:
-		got, err := h.store.SelfReviewFindingsInPeriod(ctx, period, project)
-		if err != nil {
-			s, m := mapStoreError(h.logger, "self-review findings", err)
-			return nil, s, m
-		}
-		return toSelfReviewDTOs(got, h.commitBase), 0, ""
-	default: // viewGuardHealth
-		got, err := h.store.GuardHealth(ctx, period, project)
-		if err != nil {
-			s, m := mapStoreError(h.logger, "guard health", err)
-			return nil, s, m
-		}
-		return toGuardHealthDTOs(got), 0, ""
-	}
+	return toGuardHealthDTOs(got), 0, ""
 }
 
 // guardHealthDTO is one guard-health row (store.GuardHealthRow). LastFiredAt

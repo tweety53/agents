@@ -80,8 +80,6 @@ const fixtures: Record<
       updatedAt: "2026-01-15T10:00:00Z",
       updatedBy: "alice",
       nextCommand: "/flow-fast",
-      plannedTasks: 22,
-      currentTasks: 46,
       runCount: 7,
       fixRounds: 5,
       reviewerRuns: 14,
@@ -93,7 +91,7 @@ const fixtures: Record<
       cost30d: 2,
       wallClockMs: 5400000,
       errors: 3,
-      currentStage: "flow.sdd-tdd",
+      currentStage: "flow.implement",
       currentStageStartedAt: "2026-01-15T11:30:00Z",
       doneTasks: 20,
       selfReviewTasks: [
@@ -105,9 +103,6 @@ const fixtures: Record<
         { role: "reviewer", model: "opus", startedAt: "2026-01-15T11:55:00Z" },
         { role: "implementer", model: "opus", startedAt: "2026-01-15T11:56:00Z", inline: true },
       ],
-      activity: "working",
-      activityDetail: "2 subagents running",
-      activitySince: "2026-01-15T11:59:00Z",
     },
     {
       projectKey: "kan-16-stats-app",
@@ -123,11 +118,8 @@ const fixtures: Record<
       cost30d: 2,
       wallClockMs: 0,
       errors: 0,
-      currentStage: "flow.brainstorm",
+      currentStage: "flow.plan",
       currentStageStartedAt: "2026-01-15T11:50:00Z",
-      activity: "question",
-      activityDetail: "Which layout?",
-      activitySince: "2026-01-15T11:57:00Z",
     },
     {
       projectKey: "gymie-7c1f238a",
@@ -155,8 +147,6 @@ const fixtures: Record<
       updatedAt: "2026-01-15T08:00:00Z",
       updatedBy: "carol",
       nextCommand: "/flow",
-      plannedTasks: 46,
-      currentTasks: 22,
       runCount: 2,
       costUsd: 1.25,
       cost24h: 0,
@@ -209,11 +199,11 @@ const fixtures: Record<
     gh("check-no-bash", 35, 0, 0, 95, 3421, null),
   ]),
   "self-review": envelope("self-review", [
-    { id: 1, recordedAt: "2026-01-12T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-fix", note: "[theme: guard-false-pass] guard misses a case", disposition: "fixed", ref: "abc1234", blastRadius: 3, severity: "important", detail: "## Why\nthe guard skips empty input", reviewStatus: "", reason: "", theme: "guard-false-pass", effort: "", commitUrl: "https://github.com/o/r/commit/abc1234" },
-    { id: 2, recordedAt: "2026-01-11T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-cost", note: "cheaper reviewer", disposition: "fixed", ref: "def5678", blastRadius: null, severity: "minor", detail: "", reviewStatus: "", commitUrl: "https://github.com/o/r/commit/def5678" },
-    { id: 3, recordedAt: "2026-01-10T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-speed", note: "[theme: guard-false-pass] cache the guard", disposition: "suggested", ref: "", blastRadius: null, severity: "minor", detail: "## Proposal\nCache the guard result.\n\n## What happened\nThe guard re-ran on every call.\n\n## Examples\n- task 3 — ran 40 times\n\n## Effort and risk\nEffort: S\nTouches: 1 file\nRisk: Low\nGuard: extends check-references\n\n## Done when\n- [ ] faster", reviewStatus: "to-review", reason: "", theme: "guard-false-pass", effort: "S", commitUrl: "" },
-    { id: 4, recordedAt: "2026-01-09T10:00:00Z", project: "agents", change: "kan-2", angle: "flow-improvement", note: "split the brief", disposition: "suggested", ref: "", blastRadius: null, severity: "minor", detail: "## Why\nlong", reviewStatus: "declined", reason: "too noisy", theme: "", effort: "", commitUrl: "" },
-    { id: 5, recordedAt: "2026-01-08T10:00:00Z", project: "agents", change: "kan-2", angle: "flow-improvement", note: "panel caught it early", disposition: "noted", ref: "", blastRadius: null, severity: "", detail: "", reviewStatus: "", commitUrl: "" },
+    { id: 1, recordedAt: "2026-01-12T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-fix", note: "[theme: guard-false-pass] guard misses a case", disposition: "fixed", ref: "abc1234", severity: "important", detail: "## Why\nthe guard skips empty input", reviewStatus: "", reason: "", theme: "guard-false-pass", effort: "", commitUrl: "https://github.com/o/r/commit/abc1234" },
+    { id: 2, recordedAt: "2026-01-11T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-cost", note: "cheaper reviewer", disposition: "fixed", ref: "def5678", severity: "minor", detail: "", reviewStatus: "", commitUrl: "https://github.com/o/r/commit/def5678" },
+    { id: 3, recordedAt: "2026-01-10T10:00:00Z", project: "agents", change: "kan-1", angle: "flow-speed", note: "[theme: guard-false-pass] cache the guard", disposition: "suggested", ref: "", severity: "minor", detail: "## Proposal\nCache the guard result.\n\n## What happened\nThe guard re-ran on every call.\n\n## Examples\n- task 3 — ran 40 times\n\n## Effort and risk\nEffort: S\nTouches: 1 file\nRisk: Low\nGuard: extends check-references\n\n## Done when\n- [ ] faster", reviewStatus: "to-review", reason: "", theme: "guard-false-pass", effort: "S", commitUrl: "" },
+    { id: 4, recordedAt: "2026-01-09T10:00:00Z", project: "agents", change: "kan-2", angle: "flow-improvement", note: "split the brief", disposition: "suggested", ref: "", severity: "minor", detail: "## Why\nlong", reviewStatus: "declined", reason: "too noisy", theme: "", effort: "", commitUrl: "" },
+    { id: 5, recordedAt: "2026-01-08T10:00:00Z", project: "agents", change: "kan-2", angle: "flow-improvement", note: "panel caught it early", disposition: "noted", ref: "", severity: "", detail: "", reviewStatus: "", commitUrl: "" },
   ]),
 };
 
@@ -334,7 +324,9 @@ describe("views render their fixture response's actual values", () => {
     pageMock.mockImplementation(async (q: { show: string; status?: string; limit: number; offset: number }) => {
       const list = rows.filter((r) => (q.show === "fixed" ? r.disposition === "fixed" : r.reviewStatus === q.status));
       const n = (s: string) => rows.filter((r) => r.reviewStatus === s).length;
-      return { total: list.length, toReview: n("to-review"), approved: n("approved"), declined: n("declined"), limit: q.limit, offset: q.offset, rows: list.slice(q.offset, q.offset + q.limit) };
+      const themeCounts: Record<string, number> = {};
+      for (const r of rows) if (r.theme) themeCounts[r.theme] = (themeCounts[r.theme] ?? 0) + 1;
+      return { total: list.length, toReview: n("to-review"), approved: n("approved"), declined: n("declined"), fixed: rows.filter((r) => r.disposition === "fixed").length, themeCounts, limit: q.limit, offset: q.offset, rows: list.slice(q.offset, q.offset + q.limit) };
     });
   const fixtureRows = () => (fixtures["self-review"].rows as unknown as SelfReviewRow[]);
 
@@ -349,7 +341,8 @@ describe("views render their fixture response's actual values", () => {
     expect(screen.getByText("The guard re-ran on every call.")).toBeInTheDocument();
     expect(screen.getByText("2× (theme)")).toBeInTheDocument();
     expect(screen.getByText("extends check-references")).toBeInTheDocument(); // a guard finding says new or an extension
-    expect(screen.getByText("guard misses a case", { exact: false })).toBeInTheDocument(); // same theme before
+    expect(pageMock).toHaveBeenCalledTimes(1); // the counts come with the page, no corpus fetches
+    expect(screen.getByRole("button", { name: /Auto-fixed 2/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "abc1234" })).not.toBeInTheDocument();
 
     // The identifier an agent is given, and the copyable line that carries it.
@@ -379,10 +372,8 @@ describe("interactive session card", () => {
     state: "STARTED",
     command: "/flow-interactive",
     costUsd: 1.87,
-    lastStage: "flow.visual-verify",
+    lastStage: "flow.verify",
     lastStageEndedAt: minutesAgo(6),
-    activity: "idle",
-    activitySince: minutesAgo(6),
     tasks: [
       { n: 1, title: "Show the streak", state: "done", outcome: "landed", commit: "1111111" },
       { n: 2, title: "Widen the chart", state: "done", outcome: "landed", commit: "2222222" },
@@ -396,7 +387,7 @@ describe("interactive session card", () => {
     state: "STARTED",
     command: "/flow",
     costUsd: 9.4,
-    currentStage: "flow.sdd-tdd",
+    currentStage: "flow.implement",
     currentStageStartedAt: minutesAgo(12),
     tasks: [
       { n: 1, title: "One", state: "done" },
@@ -406,17 +397,16 @@ describe("interactive session card", () => {
     ],
   };
 
-  it("an interactive session whose harness session ended reads closed, not waiting", async () => {
-    fetchStatsViewMock.mockImplementation(() => Promise.resolve(envelope("state-board", [{ ...waiting, activity: "ended" }])));
+  it("an interactive session between requests reads waiting for the next request", async () => {
+    fetchStatsViewMock.mockImplementation(() => Promise.resolve(envelope("state-board", [waiting])));
     render(<StateBoard />);
     const w = await screen.findByTestId("running-card");
-    expect(within(w).getByText("Session closed").nextSibling).toHaveTextContent("· 6m");
-    expect(w).not.toHaveTextContent("Waiting for the next request");
-    expect(w).not.toHaveClass("awaiting");
+    expect(w).toHaveTextContent("Waiting for the next request");
+    expect(w).toHaveClass("awaiting");
   });
 
   it("a /flow change whose planning ended asks for /clear and the implementing run, and needs the operator", async () => {
-    const planned = { ...flow, currentStage: undefined, currentStageStartedAt: undefined, lastStage: "flow.plan", lastStageEndedAt: minutesAgo(4), activity: "idle", activitySince: minutesAgo(4), sessionSeenAt: minutesAgo(3) };
+    const planned = { ...flow, currentStage: undefined, currentStageStartedAt: undefined, lastStage: "flow.plan", lastStageEndedAt: minutesAgo(4), sessionSeenAt: minutesAgo(3) };
     fetchStatsViewMock.mockImplementation(() => Promise.resolve(envelope("state-board", [planned])));
     render(<StateBoard />);
     const c = await screen.findByTestId("running-card");

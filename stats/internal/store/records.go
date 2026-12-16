@@ -42,17 +42,9 @@ var ErrDeferredNotMinor = errors.New("store: deferred status is Minor-only")
 // guesswork this column exists to end.
 var ErrFindingLinkInvalid = errors.New("store: finding lineage link is invalid")
 
-// ErrCategoryNotDeferred is returned by SetFindingStatus and UpsertFinding
-// when a non-empty deferral category rides on a status that is not
-// `deferred`. The category names the mechanism a finding was deferred for
-// (0025_finding_deferral_category.sql), so on any other status it is a
-// contradiction rather than a value -- refused here, where this package's
-// own cross-column rules live, so no write can land one.
-var ErrCategoryNotDeferred = errors.New("store: deferral category is deferred-only")
-
 // ErrWithdrawnReasonMissing is returned by SetFindingStatus and
 // UpsertFinding when a status is the bare word `withdrawn` -- no reason
-// after it, or only whitespace (KAN-791). A finding leaves the board only
+// after it, or only whitespace. A finding leaves the board only
 // into `fixed` or `withdrawn <reason>`, and a reasonless withdrawal is the
 // silent drop the contract forbids: the CLI's validateFindingStatus refuses
 // the same shape, but every HTTP write lands here, not in the validator, so the store refuses it too rather than storing a
@@ -64,7 +56,7 @@ var ErrWithdrawnReasonMissing = errors.New("store: withdrawn status carries no r
 // `withdrawn` -- a prefix match whose remainder, whitespace-trimmed, is
 // empty. A value like `withdrawnfoo` carries text and stays the CLI's
 // spacing rule to refuse; the store's line is the missing reason, and the
-// guards' open-finding predicates draw it in the same place (KAN-791).
+// guards' open-finding predicates draw it in the same place.
 func withdrawnWithoutReason(status string) bool {
 	rest, ok := strings.CutPrefix(status, "withdrawn")
 	if !ok {
@@ -73,13 +65,6 @@ func withdrawnWithoutReason(status string) bool {
 	return strings.TrimSpace(rest) == ""
 }
 
-// ErrFindingPatternInvalid is returned by UpsertFinding when a finding's
-// pattern names nothing: a value that normalizes to the empty string --
-// punctuation, separators only -- would label an occurrence the registry's
-// every query filters by a name it cannot match, so the write is refused
-// here rather than landing a row only a hand-written SQL query could find.
-var ErrFindingPatternInvalid = errors.New("store: finding pattern normalizes to nothing")
-
 // ErrDispatchNotFound is returned by MergeDispatchMetrics when no dispatch
 // exists under the given id, and by EndDispatch when the change holds no
 // dispatch under the given session token and key.
@@ -87,10 +72,10 @@ var ErrDispatchNotFound = errors.New("store: dispatch not found")
 
 // ErrAgentIDInvalid is returned by RecordDispatch and EndDispatch when a
 // non-empty agent id is a placeholder word or a malformed shape -- refused
-// at write time rather than stored (KAN-560). The refusal exists because
+// at write time rather than stored. The refusal exists because
 // the daemon stamps a launch identifier only onto a row whose agent_id is
 // still empty (StampDispatchAgent), so a placeholder a dispatcher typed
-// before the launch -- KAN-469's `-agent-id pending` -- would sit on the
+// before the launch -- an `-agent-id pending` -- would sit on the
 // row forever, block the real identifier from ever being stamped, and
 // leave the dispatch's attribution to the interval rule alone. It is
 // typed so internal/api answers 400, the same caller-mistake treatment
@@ -142,7 +127,7 @@ var ErrInlineCommitMissing = errors.New("store: inline task dispatch closed with
 // so the harvester's window misses the work entirely. It covers every row,
 // inline or not (kan-1083 self-review, F13: row 9825 was not inline at its
 // end), and keeps its name for its HTTP mapping; its message's
-// remedy is flowd's dispatches/retime endpoint with the real instants.
+// remedy is to record the begin when the work starts.
 var ErrInlineBegunAfterCommit = errors.New("store: inline dispatch begun after its commit")
 
 // minInlineWindow is the shortest window an inline row may close with.
@@ -181,7 +166,7 @@ var agentIDPlaceholders = []string{
 // StampDispatchAgent deliberately does not call this: it stores verbatim
 // what a harness transcript itself carried (its own doc comment records
 // why), and both harness shapes above pass this charset anyway -- the
-// refusal is aimed at the dispatcher-typed paths the KAN-469 placeholder
+// refusal is aimed at the dispatcher-typed paths the placeholder
 // rode in on.
 func validateAgentID(agentID string) error {
 	if agentID == "" {
@@ -251,7 +236,7 @@ var operatorKey = regexp.MustCompile(`^operator-([0-9]+)$`)
 // a first begin of a key with no request. A replay or re-begin under the same
 // token passes.
 func checkOperatorAsked(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) error {
-	if records.StoredRole(in.Role, in.Key, in.PolicyRole) != "operator-asked" {
+	if in.Role != "operator-asked" {
 		return nil
 	}
 	var same, other bool
@@ -288,7 +273,7 @@ func checkOperatorAsked(ctx context.Context, tx pgx.Tx, projectKey, change strin
 var ErrTooManyDispatchSeqCollisions = errors.New("store: too many concurrent collisions allocating a dispatch seq")
 
 // dispatchesSeqConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, seq) constraint in 0010_run_records.sql.
+// UNIQUE (change_id, seq) constraint in 0001_schema.sql.
 // RecordDispatch checks for this exact constraint name rather than for any
 // unique violation, so it never mistakes an unrelated conflict for the seq
 // race it knows how to retry -- the same reasoning
@@ -296,40 +281,36 @@ var ErrTooManyDispatchSeqCollisions = errors.New("store: too many concurrent col
 const dispatchesSeqConstraint = "dispatches_seq_key"
 
 // dispatchesKeyConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, session_token, dispatch_key, request_key) constraint
-// 0012_dispatch_key.sql added and 0137_dispatch_key_per_request.sql widened. RecordDispatch names it in its ON CONFLICT clause
+// UNIQUE NULLS NOT DISTINCT (change_id, session_token, dispatch_key, request)
+// constraint in 0001_schema.sql. RecordDispatch names it in its ON CONFLICT clause
 // so that recording a dispatch is idempotent under replay -- see that
 // method's own doc comment. Naming the constraint rather than listing the
 // columns is the same call findingsRefConstraint records.
 const dispatchesKeyConstraint = "dispatches_key_key"
 
 // findingsRefConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, ref) constraint in 0010_run_records.sql. UpsertFinding
+// UNIQUE (change_id, ref) constraint in 0001_schema.sql. UpsertFinding
 // names it in its ON CONFLICT clause, so a fix round updates the existing
 // row rather than being refused, and the record of a change's findings
 // never accumulates a second row for one ref.
 const findingsRefConstraint = "findings_ref_key"
 
-// findingsSupersedesFK, findingsRegressionOfFK,
-// findingsSupersedesNotSelfCheck and findingsRegressionOfNotSelfCheck are
-// the names given, explicitly, to the two lineage foreign keys and the two
-// self-link CHECKs in 0024_finding_lineage.sql. UpsertFinding checks for
-// these exact constraint names when it translates a foreign-key or CHECK
-// violation into ErrFindingLinkInvalid, so it knows WHICH link was refused
-// and can name the ref that hop carried -- the same
-// constraint-name-is-contract reasoning findingsRefConstraint records. All
-// four are constants, not literals at the switch: a migration renaming a
+// findingsSupersedesFK and findingsSupersedesNotSelfCheck are the names
+// given, explicitly, to the supersedes foreign key and the self-link CHECK
+// in 0001_schema.sql. UpsertFinding checks for these exact
+// constraint names when it translates a foreign-key or CHECK violation into
+// ErrFindingLinkInvalid, so it can name the ref that hop carried -- the same
+// constraint-name-is-contract reasoning findingsRefConstraint records. Both
+// are constants, not literals at the switch: a migration renaming a
 // constraint then fails here as a wrong-name mismatch the tests catch,
 // never as a silently unmatched case that surfaces as a 500.
 const (
-	findingsSupersedesFK             = "findings_supersedes_fk"
-	findingsRegressionOfFK           = "findings_regression_of_fk"
-	findingsSupersedesNotSelfCheck   = "findings_supersedes_not_self"
-	findingsRegressionOfNotSelfCheck = "findings_regression_of_not_self"
+	findingsSupersedesFK           = "findings_supersedes_fk"
+	findingsSupersedesNotSelfCheck = "findings_supersedes_not_self"
 )
 
 // decisionsSessionConstraint is the name given, explicitly, to the
-// UNIQUE (change_id, session_token) constraint in 0019_decisions.sql.
+// UNIQUE (change_id, session_token) constraint in 0001_schema.sql.
 // RecordDecision names it in its ON CONFLICT clause for the same reason
 // findingsRefConstraint is named rather than left as a column list: a
 // replayed write reaches the row a run already recorded instead of being
@@ -427,8 +408,8 @@ func (s *Store) RecordDispatch(ctx context.Context, projectKey, change string, i
 // sixteenth to one and not the other compiles cleanly and silently reads
 // the wrong column into the wrong field.
 const dispatchColumns = `id, seq, stage_run_id, task_id, role, slot, model, commit_sha, outcome,
-	          cause, session_token, started_at, ended_at, metrics, notes, agent_id, dispatch_key,
-	          diff_base, effort, round_base, pair_pick, request, retimed, policy_role, cause_detail, time_split`
+	          cause, session_token, started_at, ended_at, metrics, agent_id, dispatch_key,
+	          effort, request, retimed, time_split`
 
 // qualifiedDispatchColumns is dispatchColumns with every name qualified by
 // alias, for the one statement that needs it -- an UPDATE ... FROM, where
@@ -441,18 +422,11 @@ func qualifiedDispatchColumns(alias string) string {
 	return strings.Join(cols, ", ")
 }
 
-// dispatchRowScanner is the one method scanDispatchRow needs, satisfied by
-// both pgx.Row (a QueryRow result) and pgx.Rows (one row of a Query
-// result), so the insert path and the read path share one decode.
-type dispatchRowScanner interface {
-	Scan(dest ...any) error
-}
-
 // prefixScanner scans a row's leading column into first, then the rest
 // through the wrapped scanner's caller -- a batch read's change_id ahead
 // of a shared column list.
 type prefixScanner struct {
-	row   dispatchRowScanner
+	row   pgx.Row
 	first any
 }
 
@@ -470,7 +444,7 @@ func (p prefixScanner) Scan(dest ...any) error {
 // leaves the other reading a row whose shape it no longer matches, or --
 // worse -- reading the right shape into the wrong fields. One decode, named
 // by one column list, cannot drift from itself.
-func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
+func scanDispatchRow(row pgx.Row) (records.Dispatch, error) {
 	var (
 		d            records.Dispatch
 		agentID      *string
@@ -480,21 +454,15 @@ func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
 		outcome      *string
 		cause        *string
 		sessionToken *string
-		notes        *string
 		dispatchKey  *string
-		diffBase     *string
-		roundBase    *string
-		pairPick     *string
-		policyRole   *string
-		causeDetail  *string
 		bag          []byte
 		retimed      []byte
 		timeSplit    []byte
 	)
 	if err := row.Scan(
 		&d.ID, &d.Seq, &d.StageRunID, &taskID, &d.Role, &slot, &d.Model, &commitSHA, &outcome,
-		&cause, &sessionToken, &d.StartedAt, &d.EndedAt, &bag, &notes, &agentID, &dispatchKey,
-		&diffBase, &d.Effort, &roundBase, &pairPick, &d.Request, &retimed, &policyRole, &causeDetail, &timeSplit,
+		&cause, &sessionToken, &d.StartedAt, &d.EndedAt, &bag, &agentID, &dispatchKey,
+		&d.Effort, &d.Request, &retimed, &timeSplit,
 	); err != nil {
 		return records.Dispatch{}, err
 	}
@@ -510,14 +478,8 @@ func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
 	d.CommitSHA = derefOrEmpty(commitSHA)
 	d.Outcome = derefOrEmpty(outcome)
 	d.Cause = derefOrEmpty(cause)
-	d.CauseDetail = derefOrEmpty(causeDetail)
 	d.SessionToken = derefOrEmpty(sessionToken)
-	d.Notes = derefOrEmpty(notes)
 	d.Key = derefOrEmpty(dispatchKey)
-	d.DiffBase = derefOrEmpty(diffBase)
-	d.RoundBase = derefOrEmpty(roundBase)
-	d.PairPick = derefOrEmpty(pairPick)
-	d.PolicyRole = derefOrEmpty(policyRole)
 	d.Metrics = bag
 	d.TimeSplit = storedSplit(timeSplit)
 	return d, nil
@@ -546,7 +508,7 @@ func scanDispatchRow(row dispatchRowScanner) (records.Dispatch, error) {
 //
 // A repeated begin takes the new begin's slot, model and effort, last begin
 // wins -- a re-sent begin carries the same values, so it stays a no-op -- so
-// a re-dispatch on a new pair never keeps the stale one (KAN-912).
+// a re-dispatch on a new pair never keeps the stale one.
 const reBegin = `(EXCLUDED.ended_at IS NULL AND (dispatches.outcome = 'aborted' OR EXCLUDED.started_at > dispatches.ended_at))`
 
 // autoStageLockNamespace serialises openAutoStageRun per change, so two
@@ -603,7 +565,7 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 	}
 	if in.StageRunID == nil {
 		// The stage run holding the begin instant, by the rule
-		// 0069_dispatch_stage_run.sql states -- among the runs of the
+		// 0001_schema.sql states -- among the runs of the
 		// dispatch's own request when it carries one, so executors in flight
 		// together never link into each other's runs; NULL (or an unknown
 		// change, which insertDispatch reports) falls through to the auto run.
@@ -629,7 +591,7 @@ func (s *Store) recordDispatchTx(ctx context.Context, projectKey, change string,
 	return out, tx.Commit(ctx)
 }
 
-// requestStageRun is dispatch_stage_run's rule (0069_dispatch_stage_run.sql)
+// requestStageRun is dispatch_stage_run's rule (0001_schema.sql)
 // over the change's runs of request $5, or over its request-less runs when
 // none of request $5 holds the instant -- never another request's.
 const requestStageRun = `
@@ -684,7 +646,7 @@ func autoStageFor(key string) string {
 // begin on the change supersedes it (insertStageRunAndSupersede). A
 // dispatch begun at an instant some recorded stage run already covers to its
 // end opens nothing: the watcher has committed past that time and would never
-// fill the run (KAN-1071; the empty runs 18126, 18225, 18245).
+// fill the run.
 func openAutoStageRun(ctx context.Context, tx pgx.Tx, projectKey, change string, in records.Dispatch) (*int64, error) {
 	var changeID int64
 	err := tx.QueryRow(ctx, `SELECT id FROM changes WHERE project_key = $1 AND name = $2`, projectKey, change).Scan(&changeID)
@@ -761,13 +723,13 @@ func insertDispatch(ctx context.Context, q interface {
 	return scanDispatchRow(q.QueryRow(ctx, `
 		INSERT INTO dispatches (
 			change_id, stage_run_id, seq, task_id, role, slot, model, commit_sha, outcome,
-			session_token, started_at, ended_at, metrics, notes, agent_id, dispatch_key,
-			diff_base, effort, session_id, round_base, pair_pick, request, policy_role
+			session_token, started_at, ended_at, metrics, agent_id, dispatch_key,
+			effort, session_id, request
 		)
 		SELECT
 			c.id, $3,
 			COALESCE((SELECT MAX(d.seq) FROM dispatches d WHERE d.change_id = c.id), 0) + 1,
-			$4, $5, canonical_slot($6), $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
+			$4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18
 		FROM changes c
 		WHERE c.project_key = $1 AND c.name = $2
 		ON CONFLICT ON CONSTRAINT `+dispatchesKeyConstraint+` DO UPDATE SET
@@ -777,22 +739,17 @@ func insertDispatch(ctx context.Context, q interface {
 			started_at = CASE WHEN `+reBegin+` THEN EXCLUDED.started_at WHEN dispatches.ended_at IS NULL AND dispatches.outcome IS NULL AND EXCLUDED.started_at < dispatches.started_at THEN EXCLUDED.started_at ELSE dispatches.started_at END,
 			ended_at = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.ended_at END,
 			cause = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.cause END,
-			cause_detail = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.cause_detail END,
 			outcome = CASE WHEN `+reBegin+` THEN NULL ELSE dispatches.outcome END,
 			agent_id = CASE WHEN `+reBegin+` THEN EXCLUDED.agent_id ELSE dispatches.agent_id END,
-			diff_base = CASE WHEN `+reBegin+` THEN COALESCE(EXCLUDED.diff_base, dispatches.diff_base) ELSE dispatches.diff_base END,
 			slot = EXCLUDED.slot,
 			model = EXCLUDED.model,
-			effort = EXCLUDED.effort,
-			pair_pick = EXCLUDED.pair_pick,
-			policy_role = COALESCE(EXCLUDED.policy_role, dispatches.policy_role)
+			effort = EXCLUDED.effort
 		RETURNING `+dispatchColumns+`
 	`,
-		projectKey, change, in.StageRunID, nullIfEmpty(in.TaskID), in.Role, nullIfEmpty(in.Slot),
+		projectKey, change, in.StageRunID, nullIfEmpty(in.TaskID), in.Role, nullIfEmpty(records.CanonicalSlot(in.Slot)),
 		in.Model, nullIfEmpty(in.CommitSHA), nullIfEmpty(in.Outcome), nullIfEmpty(in.SessionToken),
-		in.StartedAt, in.EndedAt, metrics, nullIfEmpty(in.Notes), nullIfEmpty(in.AgentID),
-		nullIfEmpty(in.Key), nullIfEmpty(in.DiffBase), effort, nullIfEmpty(in.SessionID),
-		nullIfEmpty(in.RoundBase), nullIfEmpty(in.PairPick), in.Request, nullIfEmpty(in.PolicyRole),
+		in.StartedAt, in.EndedAt, metrics, nullIfEmpty(in.AgentID),
+		nullIfEmpty(in.Key), effort, nullIfEmpty(in.SessionID), in.Request,
 	))
 }
 
@@ -831,10 +788,9 @@ func insertDispatch(ctx context.Context, q interface {
 // beside an outcome of `blocked`, so it takes the outcome's own plain
 // last-write-wins SET rather than agent_id's COALESCE -- an end that
 // records a non-blocked outcome with no cause clears a stale cause, and a
-// row never goes on claiming a block its outcome no longer reports
-// (KAN-510).
+// row never goes on claiming a block its outcome no longer reports.
 //
-// A caller-reported token report (KAN-525) is written into the bag in the
+// A caller-reported token report is written into the bag in the
 // same statement, when in.Tokens is non-nil: "tokens.main" is set to the
 // marshalled report and the top-level "reported" stamp to true, and where
 // there is no report the parameter is a real NULL so the whole expression
@@ -858,7 +814,7 @@ func insertDispatch(ctx context.Context, q interface {
 //
 // A closed row keeps its end: a second end -- the run's re-point after an
 // autosquash -- updates its commit and outcome only, and a closed row's end
-// moves only through flowd's dispatches/retime endpoint (kan-1046 self-review, 1a).
+// moves only through a second end (kan-1046 self-review, 1a).
 func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in records.DispatchEnd) (records.Dispatch, error) {
 	// Held as a string, never a []byte: pgx binds a []byte as bytea, and a
 	// bytea reaching the statement's tokens cast reads as NULL -- the
@@ -878,7 +834,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	// a placeholder id is the caller's mistake however the lookup lands,
 	// and refusing here leaves the row begin wrote untouched -- the
 	// window stays open and the daemon's stamp can still fill the
-	// identifier (KAN-560).
+	// identifier.
 	if err := validateAgentID(in.AgentID); err != nil {
 		return records.Dispatch{}, fmt.Errorf("store: end dispatch %q for %s/%s: %w", in.Key, projectKey, change, err)
 	}
@@ -893,7 +849,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 			return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q -- session token %q runs on a harness whose transcript the harvester reads; drop -tokens, and end an inline row with -agent-id inline -commit <sha>", ErrTokensOnHarvestedSession, projectKey, change, in.Key, in.SessionToken)
 		}
 	}
-	// The row this end closes: the key holds one row per request (0137), so
+	// The row this end closes: the key holds one row per request, so
 	// the named request's, else one whose agent this end names or that
 	// carries no request, else the open one, else the latest.
 	var rowID int64
@@ -934,7 +890,7 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	// recorded after the work it opens (kan-1083 self-review, F13: row 9825
 	// was not inline at its end, and nothing refused it).
 	if readErr == nil && in.CommitAt != nil && in.CommitAt.Before(startedAt.Truncate(time.Second)) {
-		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, its commit made %s -- record begin when the work starts, or correct it with flowd's dispatches/retime endpoint and the real instants", ErrInlineBegunAfterCommit, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339), in.CommitAt.UTC().Format(time.RFC3339))
+		return records.Dispatch{}, fmt.Errorf("%w: %s/%s key %q begun %s, its commit made %s -- record begin when the work starts", ErrInlineBegunAfterCommit, projectKey, change, in.Key, startedAt.UTC().Format(time.RFC3339), in.CommitAt.UTC().Format(time.RFC3339))
 	}
 	if in.Outcome == "completed" {
 		err := readErr
@@ -963,8 +919,8 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 	// GREATEST skips a NULL.
 	out, err := scanDispatchRow(s.pool.QueryRow(ctx, `
 		UPDATE dispatches d
-		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $12 THEN $7 WHEN d.agent_id = $8 AND d.agent_id <> 'inline' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, end_written_at = now(), started_at = COALESCE($13, d.started_at), agent_id = COALESCE($8, d.agent_id),
-		    cause = $9, cause_detail = $14, diff_base = COALESCE($11, d.diff_base),
+		SET commit_sha = $5, outcome = $6, ended_at = CASE WHEN $11 THEN $7 WHEN d.agent_id = $8 AND d.agent_id <> 'inline' THEN GREATEST(d.ended_at, $7) ELSE COALESCE(d.ended_at, $7) END, started_at = COALESCE($12, d.started_at), agent_id = COALESCE($8, d.agent_id),
+		    cause = $9,
 		    metrics = CASE WHEN $10::text IS NULL THEN d.metrics
 		               ELSE jsonb_set(
 		                     d.metrics || jsonb_build_object(
@@ -976,12 +932,12 @@ func (s *Store) EndDispatch(ctx context.Context, projectKey, change string, in r
 		       END
 		FROM changes c
 		WHERE c.id = d.change_id AND c.project_key = $1 AND c.name = $2
-		  AND d.session_token = $3 AND d.dispatch_key = $4 AND d.id = $15
+		  AND d.session_token = $3 AND d.dispatch_key = $4 AND d.id = $13
 		RETURNING `+qualifiedDispatchColumns("d"),
 		projectKey, change, in.SessionToken, in.Key,
 		nullIfEmpty(in.CommitSHA), nullIfEmpty(in.Outcome), in.EndedAt, nullIfEmpty(in.AgentID),
 		nullIfEmpty(in.Cause),
-		reportParam, nullIfEmpty(in.DiffBase), in.ReEnd, movedStart, nullIfEmpty(in.CauseDetail), rowID,
+		reportParam, in.ReEnd, movedStart, rowID,
 	))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1044,22 +1000,13 @@ func severityIsMinor(severity string) bool {
 // instead of quietly matching some other unique index that happens to cover
 // the same columns.
 //
-// A finding recorded with a deferral category whose status is not
-// `deferred` is refused with ErrCategoryNotDeferred before the statement
-// runs: the category names the mechanism a finding was deferred for, so on
-// any other status it is a caller contradiction, the same shape of mistake
-// the store's Minor-only rule refuses one layer out. The conflict update
-// rewrites the column from EXCLUDED like every other restated field, so a
-// fix round restating F1 as fixed clears a category an earlier deferral
-// had set.
-//
 // dispatch_id is resolved from in.DispatchSeq in the same statement, by a
 // scalar subquery over the same change's dispatches. Seq is the only
 // identifier a caller has -- the row id is this package's own bookkeeping,
 // and internal/api never sees one -- so the translation belongs here
 // rather than in a caller that would have to query for it first. A nil
 // DispatchSeq, or a seq the change holds no dispatch under, falls back to
-// finding_dispatch (0146_finding_dispatch.sql): the one panel dispatch of
+// finding_dispatch (0001_schema.sql): the one panel dispatch of
 // the change whose key names the finding's round and whose slots include
 // its slot, since the coordinator recording a panel's findings never sees
 // the hook-recorded dispatch's seq. No such single dispatch leaves the
@@ -1069,8 +1016,8 @@ func severityIsMinor(severity string) bool {
 // dispatch keeps the link the row already holds.
 //
 // A status that is the bare word `withdrawn` is refused with
-// ErrWithdrawnReasonMissing before the statement runs (KAN-791), the same
-// before-the-statement posture the category rule above takes: a
+// ErrWithdrawnReasonMissing before the statement runs, the same
+// before-the-statement posture the Minor-only rule above takes: a
 // reasonless withdrawal is the silent drop the finding-status contract
 // forbids, and the raise path must no more land one than the update path
 // may rewrite into one.
@@ -1081,15 +1028,10 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 		location    *string
 		reproducer  *string
 		supersedes  *string
-		regression  *string
-		category    *string
 		taskID      *string
 		created     bool
 	)
 
-	if in.Category != "" && !strings.HasPrefix(in.Status, "deferred") {
-		return records.Finding{}, false, fmt.Errorf("%w: %s in %s/%s", ErrCategoryNotDeferred, in.Ref, projectKey, change)
-	}
 	// The raise path carries both severity and status in the one row, so
 	// the update path's Minor-only rule (SetFindingStatus's ILIKE clause)
 	// is checkable here before the statement runs: a deferral raised
@@ -1105,15 +1047,15 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO findings (
-			change_id, dispatch_id, ref, round, slot, severity, location, note, status, deferral_category, reproducer,
-			supersedes, regression_of, task_id
+			change_id, dispatch_id, ref, round, slot, severity, location, note, status, reproducer,
+			supersedes, task_id
 		)
 		SELECT
 			c.id,
 			COALESCE(
 				(SELECT d.id FROM dispatches d WHERE d.change_id = c.id AND d.seq = $4::int),
-				finding_dispatch(c.id, $5, canonical_slot($6))),
-			$3, $5, canonical_slot($6), $7, $8, $9, $10, $12, $11, $13, $14, $15
+				finding_dispatch(c.id, $5, $6)),
+			$3, $5, $6, $7, $8, $9, $10, $11, $12, $13
 		FROM changes c
 		WHERE c.project_key = $1 AND c.name = $2
 		ON CONFLICT ON CONSTRAINT `+findingsRefConstraint+` DO UPDATE SET
@@ -1124,23 +1066,20 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 			location      = EXCLUDED.location,
 			note          = EXCLUDED.note,
 			status        = EXCLUDED.status,
-			deferral_category = EXCLUDED.deferral_category,
 			reproducer    = EXCLUDED.reproducer,
 			supersedes    = EXCLUDED.supersedes,
-			regression_of = EXCLUDED.regression_of,
 			task_id       = EXCLUDED.task_id
 		RETURNING
 			ref,
 			(SELECT d.seq FROM dispatches d WHERE d.id = findings.dispatch_id),
-			round, slot, severity, location, note, status, deferral_category, reproducer, supersedes, regression_of,
+			round, slot, severity, location, note, status, reproducer, supersedes,
 			task_id, xmax = 0
 	`,
-		projectKey, change, in.Ref, in.DispatchSeq, in.Round, in.Slot, in.Severity,
+		projectKey, change, in.Ref, in.DispatchSeq, in.Round, records.CanonicalSlot(in.Slot), in.Severity,
 		nullIfEmpty(in.Location), in.Note, in.Status, nullIfEmpty(in.Reproducer),
-		nullIfEmpty(in.Category), nullIfEmpty(in.Supersedes), nullIfEmpty(in.RegressionOf),
-		nullIfEmpty(in.TaskID),
+		nullIfEmpty(in.Supersedes), nullIfEmpty(in.TaskID),
 	).Scan(&out.Ref, &dispatchSeq, &out.Round, &out.Slot, &out.Severity, &location,
-		&out.Note, &out.Status, &category, &reproducer, &supersedes, &regression, &taskID, &created)
+		&out.Note, &out.Status, &reproducer, &supersedes, &taskID, &created)
 	if err != nil {
 		// A lineage link the change cannot honour is the caller's typo,
 		// not the store's failure: the FK refuses a ref the change does
@@ -1153,12 +1092,8 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 			switch {
 			case pgErr.Code == "23503" && pgErr.ConstraintName == findingsSupersedesFK:
 				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s supersedes %s, which this change does not hold", ErrFindingLinkInvalid, in.Ref, projectKey, change, in.Supersedes)
-			case pgErr.Code == "23503" && pgErr.ConstraintName == findingsRegressionOfFK:
-				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s is a regression of %s, which this change does not hold", ErrFindingLinkInvalid, in.Ref, projectKey, change, in.RegressionOf)
 			case pgErr.Code == "23514" && pgErr.ConstraintName == findingsSupersedesNotSelfCheck:
 				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s cannot supersede itself", ErrFindingLinkInvalid, in.Ref, projectKey, change)
-			case pgErr.Code == "23514" && pgErr.ConstraintName == findingsRegressionOfNotSelfCheck:
-				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s cannot be a regression of itself", ErrFindingLinkInvalid, in.Ref, projectKey, change)
 			}
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1170,77 +1105,15 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 	out.DispatchSeq = dispatchSeq
 	out.Location = derefOrEmpty(location)
 	out.Reproducer = derefOrEmpty(reproducer)
-	out.Category = derefOrEmpty(category)
 	out.Supersedes = derefOrEmpty(supersedes)
-	out.RegressionOf = derefOrEmpty(regression)
 	out.TaskID = derefOrEmpty(taskID)
-
-	// The pattern occurrence is its own statement, not a CTE folded into
-	// the finding upsert: each half converges on its own named constraint
-	// -- (change_id, ref) and (change_id, finding_ref) -- so a replayed
-	// write lands the same two rows the first attempt did, and a finding
-	// whose occurrence write failed has the finding row a retry can
-	// relabel. A re-sent pattern relabels the occurrence, last-write-wins
-	// -- the same semantics every other finding column's update path has.
-	if in.Pattern != "" {
-		pattern := normalizePattern(in.Pattern)
-		if pattern == "" {
-			return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s carries pattern %q",
-				ErrFindingPatternInvalid, in.Ref, projectKey, change, in.Pattern)
-		}
-		tag, err := s.pool.Exec(ctx, `
-			INSERT INTO finding_patterns (pattern, change_id, finding_ref)
-			SELECT $3, c.id, $4
-			FROM changes c
-			WHERE c.project_key = $1 AND c.name = $2
-			ON CONFLICT ON CONSTRAINT finding_patterns_occurrence_key DO UPDATE SET
-				pattern = EXCLUDED.pattern
-		`, projectKey, change, pattern, in.Ref)
-		if err != nil {
-			return records.Finding{}, false, fmt.Errorf("store: link finding %s to pattern %s for %s/%s: %w", in.Ref, pattern, projectKey, change, err)
-		}
-		if tag.RowsAffected() == 0 {
-			return records.Finding{}, false, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
-		}
-		out.Pattern = pattern
-	}
 	return out, created, nil
 }
 
-// normalizePattern folds a pattern name to the registry's canonical form:
-// lowercase, every run of non-alphanumeric characters folded to a single
-// `-`, no leading or trailing `-` -- so "Restyled Row Loses its Handler!"
-// and "restyled row loses its handler" label one pattern rather than two.
-// A caller typing a pattern twice under two spellings is exactly the
-// recurrence miscount this registry exists to prevent.
-func normalizePattern(s string) string {
-	var b strings.Builder
-	dashed := true
-	for _, r := range strings.ToLower(s) {
-		alnum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		switch {
-		case alnum:
-			b.WriteRune(r)
-			dashed = false
-		case !dashed:
-			b.WriteByte('-')
-			dashed = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-// SetFindingStatus updates one finding's status and its deferral category,
-// and nothing else -- the whole of what a fix round changes about a finding
-// it has resolved. A ref the change holds no finding under is
+// SetFindingStatus updates one finding's status, and nothing else -- the
+// whole of what a fix round changes about a finding it has resolved. A ref the change holds no finding under is
 // ErrFindingNotFound, not a silent no-op, so a caller's typo is reported
 // rather than looking like a successful update.
-//
-// The category rides beside a `deferred <reason>` status and nowhere else:
-// a non-empty category on any other status is refused with
-// ErrCategoryNotDeferred before the statement runs, and a category-less
-// call clears whatever an earlier deferral wrote, since the column's only
-// meaning is the one its status gives it.
 //
 // A `deferred <reason>` status carries the extra `AND f.severity ILIKE 'Minor'`
 // clause design.md's `deferred <reason>` section requires, so the update
@@ -1255,18 +1128,14 @@ func normalizePattern(s string) string {
 // case already returns.
 //
 // A status that is the bare word `withdrawn` is refused with
-// ErrWithdrawnReasonMissing before the statement runs (KAN-791): a
+// ErrWithdrawnReasonMissing before the statement runs: a
 // reasonless withdrawal is the silent drop the finding-status contract
 // forbids, and this function -- not the CLI's validator -- is the last
 // gate an HTTP write crosses, so the store
 // refuses the shape too rather than storing a status the next pass cannot
 // audit.
-func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, status, category string) error {
+func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, status string) error {
 	deferred := strings.HasPrefix(status, "deferred")
-
-	if category != "" && !deferred {
-		return fmt.Errorf("%w: %s in %s/%s", ErrCategoryNotDeferred, ref, projectKey, change)
-	}
 
 	if withdrawnWithoutReason(status) {
 		return fmt.Errorf("%w: %s in %s/%s", ErrWithdrawnReasonMissing, ref, projectKey, change)
@@ -1274,14 +1143,14 @@ func (s *Store) SetFindingStatus(ctx context.Context, projectKey, change, ref, s
 
 	query := `
 		UPDATE findings f
-		SET status = $4, deferral_category = $5
+		SET status = $4
 		FROM changes c
 		WHERE c.id = f.change_id AND c.project_key = $1 AND c.name = $2 AND f.ref = $3`
 	if deferred {
 		query += ` AND f.severity ILIKE 'Minor'`
 	}
 
-	tag, err := s.pool.Exec(ctx, query, projectKey, change, ref, status, nullIfEmpty(category))
+	tag, err := s.pool.Exec(ctx, query, projectKey, change, ref, status)
 	if err != nil {
 		return fmt.Errorf("store: set finding %s status for %s/%s: %w", ref, projectKey, change, err)
 	}
@@ -1389,36 +1258,12 @@ func (s *Store) ListDecisions(ctx context.Context, projectKey, change string) ([
 	return out, nil
 }
 
-// ChangeSummary reads a change's recorded summary -- the row the
-// self-review bundle serves as its first source. A change with no recorded
-// summary, like an unknown change, is ErrChangeNotFound rather than an
-// empty row: the bundle's "a missing source is never fatal" rule reads the
-// sentinel and reports the source skipped, never a blank that reads as the
-// change having said nothing on purpose.
-func (s *Store) ChangeSummary(ctx context.Context, projectKey, change string) (records.ChangeSummary, error) {
-	var out records.ChangeSummary
-	err := s.pool.QueryRow(ctx, `
-		SELECT cs.id, cs.summary, cs.recorded_at
-		FROM change_summaries cs
-		JOIN changes c ON c.id = cs.change_id
-		WHERE c.project_key = $1 AND c.name = $2
-	`, projectKey, change).
-		Scan(&out.ID, &out.Summary, &out.RecordedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return records.ChangeSummary{}, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
-		}
-		return records.ChangeSummary{}, fmt.Errorf("store: change summary for %s/%s: %w", projectKey, change, err)
-	}
-	return out, nil
-}
-
 // MergeDispatchMetrics merges patch into a dispatch's metrics bag and never
 // replaces it, recursively and as one atomic UPDATE rather than a
 // caller-side read-modify-write -- see MergeMetrics' doc comment for why a
 // stage run's bag needs both, which this column needs for the same reasons.
 //
-// The merge is jsonb_deep_add (0005_jsonb_deep_add.sql), not
+// The merge is jsonb_deep_add (0001_schema.sql), not
 // jsonb_deep_merge: structurally the same recursive merge, with the one
 // added case that two numbers at the same key sum instead of the second
 // replacing the first. That case is the whole difference between a
@@ -1462,244 +1307,6 @@ func (s *Store) MergeDispatchMetrics(ctx context.Context, dispatchID int64, patc
 	return nil
 }
 
-// RestampDispatch names dispatch id's agent outright and replaces the
-// row's harvested "tokens" and "signals" with patch -- the repair for a row
-// the harvester stamped with another agent's id, whose figures therefore
-// came from that other agent's transcript. Unlike StampDispatchAgent it
-// overwrites an existing agent_id, and unlike MergeDispatchMetrics it
-// replaces rather than adds: patch is the true agent's whole usage, not a
-// batch delta. Every other key of the bag is kept.
-func (s *Store) RestampDispatch(ctx context.Context, dispatchID int64, agentID string, patch json.RawMessage) error {
-	if patch == nil {
-		return ErrNilMetricsPatch
-	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE dispatches
-		SET agent_id = $2, metrics = (metrics - 'tokens' - 'signals') || $3::jsonb
-		WHERE id = $1
-	`, dispatchID, agentID, string(patch))
-	if err != nil {
-		return fmt.Errorf("store: restamp dispatch %d: %w", dispatchID, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, dispatchID)
-	}
-	if err := s.PriceDispatch(ctx, dispatchID); err != nil {
-		return fmt.Errorf("store: restamp dispatch %d: price: %w", dispatchID, err)
-	}
-	return nil
-}
-
-// ErrInvalidRetime is returned by RetimeDispatch for a retime with no
-// reason, or one whose start falls after its end: an unaudited or inverted
-// retime changes nothing.
-var ErrInvalidRetime = errors.New("store: invalid retime")
-
-// RetimeDispatch sets row in.ID's started_at and ended_at outright, and its
-// commit_sha when in.CommitSHA is set -- the repair for a row whose begin or
-// end was recorded after the work (kan-1003) -- and records the retime in
-// the row's retimed audit: the reason and instant of this retime, and the
-// instants the first retime replaced, kept across later ones (decision
-// retime-jsonb-drop-old). The row must belong to projectKey/change; any
-// other id is ErrDispatchNotFound.
-func (s *Store) RetimeDispatch(ctx context.Context, projectKey, change string, in records.DispatchRetime) (records.Dispatch, error) {
-	if strings.TrimSpace(in.Reason) == "" {
-		return records.Dispatch{}, fmt.Errorf("%w: dispatch %d: a reason is required", ErrInvalidRetime, in.ID)
-	}
-	if in.StartedAt.After(in.EndedAt) {
-		return records.Dispatch{}, fmt.Errorf("%w: dispatch %d: started %s after ended %s", ErrInvalidRetime, in.ID, in.StartedAt.Format(time.RFC3339), in.EndedAt.Format(time.RFC3339))
-	}
-	out, err := scanDispatchRow(s.pool.QueryRow(ctx, `
-		UPDATE dispatches d SET
-			started_at = $4,
-			ended_at = $5,
-			stage_run_id = dispatch_stage_run(d.change_id, d.session_token, $4),
-			commit_sha = COALESCE(NULLIF($6, ''), d.commit_sha),
-			retimed = jsonb_build_object(
-				'reason', $7::text,
-				'at', now(),
-				'startedAt', COALESCE(d.retimed -> 'startedAt', to_jsonb(d.started_at)),
-				'endedAt', COALESCE(d.retimed -> 'endedAt', to_jsonb(d.ended_at)))
-		FROM changes c
-		WHERE d.id = $1 AND d.change_id = c.id AND c.project_key = $2 AND c.name = $3
-		RETURNING `+qualifiedDispatchColumns("d"), in.ID, projectKey, change, in.StartedAt, in.EndedAt, in.CommitSHA, in.Reason))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return records.Dispatch{}, fmt.Errorf("%w: %d in %s/%s", ErrDispatchNotFound, in.ID, projectKey, change)
-	}
-	if err != nil {
-		return records.Dispatch{}, fmt.Errorf("store: retime dispatch %d: %w", in.ID, err)
-	}
-	return out, nil
-}
-
-// RestampStampedEnds moves every non-inline agent row ended at or after since
-// whose end carries sub-millisecond digits -- the daemon's own stamp;
-// transcript ends are millisecond and CLI ends whole-second -- to its agent's
-// last transcript write, when that write is before the end and not before
-// the start, as api's agentEndOf judges a live end (kan-1044 self-review,
-// F1-a). It returns the number of rows moved.
-func (s *Store) RestampStampedEnds(ctx context.Context, since time.Time, agentEnd func(agentID string) (time.Time, bool)) (int, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, agent_id, started_at, ended_at FROM dispatches
-		WHERE ended_at >= $1 AND agent_id IS NOT NULL AND agent_id <> 'inline'
-		  AND ended_at <> date_trunc('milliseconds', ended_at)`, since)
-	if err != nil {
-		return 0, fmt.Errorf("store: restamp stamped ends: %w", err)
-	}
-	type cand struct {
-		id           int64
-		agent        string
-		started, end time.Time
-	}
-	var cands []cand
-	for rows.Next() {
-		var c cand
-		if err := rows.Scan(&c.id, &c.agent, &c.started, &c.end); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("store: restamp stamped ends: %w", err)
-		}
-		cands = append(cands, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("store: restamp stamped ends: %w", err)
-	}
-	n := 0
-	for _, c := range cands {
-		at, ok := agentEnd(c.agent)
-		if !ok || !at.Before(c.end) || at.Before(c.started) {
-			continue
-		}
-		if _, err := s.pool.Exec(ctx, `UPDATE dispatches SET ended_at = $2 WHERE id = $1`, c.id, at); err != nil {
-			return n, fmt.Errorf("store: restamp dispatch %d: %w", c.id, err)
-		}
-		n++
-	}
-	return n, nil
-}
-
-// DropDispatch deletes dispatch dropID, first moving its metrics.tokens onto
-// keepID when keepID carries none and re-pointing any finding at keepID --
-// the repair for a task's work recorded on two rows (kan-1044 self-review,
-// F1-b). Two rows of different changes are refused and change nothing.
-func (s *Store) DropDispatch(ctx context.Context, dropID, keepID int64) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("store: drop dispatch %d: %w", dropID, err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var same bool
-	if err := tx.QueryRow(ctx, `
-		SELECT d.change_id = k.change_id FROM dispatches d, dispatches k
-		WHERE d.id = $1 AND k.id = $2`, dropID, keepID).Scan(&same); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: %d or %d", ErrDispatchNotFound, dropID, keepID)
-		}
-		return fmt.Errorf("store: drop dispatch %d: %w", dropID, err)
-	}
-	if !same || dropID == keepID {
-		return fmt.Errorf("store: drop dispatch %d: keep row %d is the same row or another change's", dropID, keepID)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE dispatches k SET metrics = k.metrics || jsonb_build_object('tokens', d.metrics->'tokens')
-		FROM dispatches d
-		WHERE k.id = $2 AND d.id = $1 AND k.metrics->'tokens' IS NULL AND d.metrics->'tokens' IS NOT NULL`, dropID, keepID); err != nil {
-		return fmt.Errorf("store: drop dispatch %d: move tokens: %w", dropID, err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE findings SET dispatch_id = $2 WHERE dispatch_id = $1`, dropID, keepID); err != nil {
-		return fmt.Errorf("store: drop dispatch %d: re-point findings: %w", dropID, err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM dispatches WHERE id = $1`, dropID); err != nil {
-		return fmt.Errorf("store: drop dispatch %d: %w", dropID, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: drop dispatch %d: %w", dropID, err)
-	}
-	if err := s.PriceDispatch(ctx, keepID); err != nil {
-		return fmt.Errorf("store: drop dispatch %d: price kept row %d: %w", dropID, keepID, err)
-	}
-	return nil
-}
-
-// SetDispatchOutcome sets dispatch id's outcome and cause outright -- the
-// repair for a row a hand-run end closed with the wrong outcome (kan-1017's
-// self-review). An empty cause is stored as NULL.
-func (s *Store) SetDispatchOutcome(ctx context.Context, id int64, outcome, cause string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE dispatches SET outcome = $2, cause = $3 WHERE id = $1`, id, outcome, nullIfEmpty(cause))
-	if err != nil {
-		return fmt.Errorf("store: reoutcome dispatch %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, id)
-	}
-	return nil
-}
-
-// SetDispatchSlot sets reviewer dispatch id's slot -- the repair for a panel
-// row recorded under one role of its joined key (kan-1061's self-review). A
-// slot the row's key does not name (records.PanelKeyNamesSlot) is refused and
-// changes nothing; an unknown id or a non-reviewer row is ErrDispatchNotFound.
-func (s *Store) SetDispatchSlot(ctx context.Context, id int64, slot string) error {
-	var key string
-	err := s.pool.QueryRow(ctx, `SELECT dispatch_key FROM dispatches WHERE id = $1 AND dispatch_class(role) = 'reviewer'`, id).Scan(&key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, id)
-	}
-	if err != nil {
-		return fmt.Errorf("store: reslot dispatch %d: %w", id, err)
-	}
-	if !records.PanelKeyNamesSlot(key, slot) {
-		return fmt.Errorf("store: reslot dispatch %d: key %q does not name slot %q", id, key, slot)
-	}
-	if _, err := s.pool.Exec(ctx, `UPDATE dispatches SET slot = $2 WHERE id = $1 AND dispatch_class(role) = 'reviewer'`, id, slot); err != nil {
-		return fmt.Errorf("store: reslot dispatch %d: %w", id, err)
-	}
-	return nil
-}
-
-// RekeyDispatch sets dispatch id's dispatch_key outright -- the repair for a
-// row whose key's suffix expanded to nothing (kan-1009's self-review). A key
-// another row of the run holds violates the run's key uniqueness and changes
-// nothing.
-func (s *Store) RekeyDispatch(ctx context.Context, id int64, key string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE dispatches SET dispatch_key = $2 WHERE id = $1`, id, key)
-	if err != nil {
-		return fmt.Errorf("store: rekey dispatch %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, id)
-	}
-	return nil
-}
-
-// FoldDispatch moves the diff base of drop -- an agentless row back-filled
-// only to correct keep's -diff-base, before `dispatch end` took one -- onto
-// keep, and deletes drop (kan-1008's self-review: rows 48 and 49). Both must
-// be rows of one change under one session token, drop carrying a diff base
-// and no agent id; anything else is ErrDispatchNotFound and changes nothing.
-func (s *Store) FoldDispatch(ctx context.Context, keep, drop int64) error {
-	var id int64
-	err := s.pool.QueryRow(ctx, `
-		WITH src AS (
-			SELECT id, change_id, session_token, diff_base FROM dispatches
-			WHERE id = $2 AND agent_id IS NULL AND diff_base IS NOT NULL
-		), upd AS (
-			UPDATE dispatches k SET diff_base = src.diff_base FROM src
-			WHERE k.id = $1 AND k.id <> src.id AND k.change_id = src.change_id
-			  AND k.session_token IS NOT DISTINCT FROM src.session_token
-			RETURNING k.id
-		)
-		DELETE FROM dispatches d USING upd WHERE d.id = $2 RETURNING d.id
-	`, keep, drop).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: fold %d into %d -- want two rows of one change and session token, %d agentless with a diff base", ErrDispatchNotFound, drop, keep, drop)
-	}
-	if err != nil {
-		return fmt.Errorf("store: fold dispatch %d into %d: %w", drop, keep, err)
-	}
-	return nil
-}
-
 // InlineDispatchID returns the latest inline row recorded under
 // (sessionToken, key) -- an inline row, `-agent-id inline`. No such row is (0, false, nil).
 func (s *Store) InlineDispatchID(ctx context.Context, sessionToken, key string) (int64, bool, error) {
@@ -1719,29 +1326,10 @@ func (s *Store) InlineDispatchID(ctx context.Context, sessionToken, key string) 
 	return id, true, nil
 }
 
-// RestampDispatchEnd moves closed dispatch id's ended_at to t -- the repair
-// for a row ended by hand long after the run that owned it died (kan-1099
-// self-review, F11). An open row, an unknown id and a t before the row's
-// started_at match nothing: ErrDispatchNotFound.
-func (s *Store) RestampDispatchEnd(ctx context.Context, dispatchID int64, t time.Time) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE dispatches SET ended_at = $2
-		WHERE id = $1 AND ended_at IS NOT NULL AND started_at <= $2
-	`, dispatchID, t)
-	if err != nil {
-		return fmt.Errorf("store: restamp dispatch end %d: %w", dispatchID, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %d", ErrDispatchNotFound, dispatchID)
-	}
-	return nil
-}
-
 // RestampInlineDispatch replaces an inline row's harvested "tokens" and
 // "signals" with patch, keeping every other key but the write-once
-// attributor's stale "apportioned" (kan-1099 self-review, F11) --
-// RestampDispatch's replacement for a row whose agent is the parent itself,
-// so agent_id is never changed. A row that is not inline is ErrDispatchNotFound and is
+// attributor's stale "apportioned" (kan-1099 self-review, F11); the row's
+// agent_id is never changed. A row that is not inline is ErrDispatchNotFound and is
 // left untouched.
 func (s *Store) RestampInlineDispatch(ctx context.Context, dispatchID int64, patch json.RawMessage) error {
 	if patch == nil {
@@ -1764,55 +1352,10 @@ func (s *Store) RestampInlineDispatch(ctx context.Context, dispatchID int64, pat
 	return nil
 }
 
-// MarkDispatchesUnattributed stamps every dispatch recorded under token
-// with the reason its session's cost could not be attributed --
-// RecordSessionTokenGiveUp's dispatch-grain counterpart
-// (0013_session_token_giveups.sql). Zero dispatches under token is not an
-// error: a give-up can be recorded before any dispatch under that token
-// was ever written.
-//
-// The stamp merges via the jsonb "||" operator, not jsonb_deep_add: || is a
-// top-level, non-recursive merge, so it replaces the whole "unattributed"
-// key wholesale while leaving "tokens" and every other sibling key
-// untouched -- an existing tokens figure survives, exactly as it did under
-// jsonb_deep_add, so a dispatch that was measured and then had its session
-// given up is still not resolved by destroying the measurement.
-// unattributed.candidates is a snapshot fact, not a delta: this method
-// fires again on a retried give-up still ambiguous after a restart, and a
-// repeat stamp with the same candidates count must leave it unchanged
-// rather than summing it, which is exactly what jsonb_deep_add did instead
-// (F18, review panel round 1) -- "||" is idempotent under an identical
-// repeat stamp, and a later stamp with a different reason replaces the
-// stale reason and candidates together rather than merging them.
-//
-// candidates is included in the payload only when positive -- it names how
-// many sessions an ambiguous match was torn between, and is meaningless
-// for a give-up that never found a candidate at all. A non-positive value
-// omits the key entirely rather than writing a 0 that would read as a
-// measurement.
-func (s *Store) MarkDispatchesUnattributed(ctx context.Context, token, reason string, candidates int) error {
-	unattributed := map[string]any{"reason": reason}
-	if candidates > 0 {
-		unattributed["candidates"] = candidates
-	}
-	patch, err := json.Marshal(map[string]any{"unattributed": unattributed})
-	if err != nil {
-		return fmt.Errorf("store: marshal unattributed patch for session token %s: %w", token, err)
-	}
-
-	if _, err := s.pool.Exec(ctx, `
-		UPDATE dispatches SET metrics = metrics || $2::jsonb WHERE session_token = $1
-	`, token, patch); err != nil {
-		return fmt.Errorf("store: mark dispatches unattributed for session token %s: %w", token, err)
-	}
-	return nil
-}
-
-// MarkDispatchUnattributed is MarkDispatchesUnattributed for one row: it
-// stamps dispatch id with reason, the same "||" patch, for a harvest give-up
-// that holds the row rather than its session token. A row already carrying
-// tokens is left alone -- its measurement is the answer, and a stamp there
-// would only be a stale contradiction.
+// MarkDispatchUnattributed stamps dispatch id with reason, merged by the
+// jsonb "||" operator so every sibling key survives, for a harvest give-up.
+// A row already carrying tokens is left alone -- its measurement is the
+// answer, and a stamp there would only be a stale contradiction.
 func (s *Store) MarkDispatchUnattributed(ctx context.Context, id int64, reason string) error {
 	patch, err := json.Marshal(map[string]any{"unattributed": map[string]any{"reason": reason}})
 	if err != nil {
@@ -1874,7 +1417,7 @@ func (s *Store) ClosedUnmeasuredInlineRows(ctx context.Context, sessionID string
 // dispatching session's token and not a token of the subagent's own -- a
 // subagent's usage is written into its dispatcher's transcript, so that is
 // the session whose records can ever fall inside this window. The token is
-// bound to a session id on stage_runs alone (0008_stage_run_session_token.sql),
+// bound to a session id on stage_runs alone (0001_schema.sql),
 // by the harvester itself, so this reads the binding back from there
 // rather than duplicating it onto dispatches: one fact, one place, and a
 // dispatch recorded before its token bound becomes attributable the moment
@@ -2013,75 +1556,6 @@ func (s *Store) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]
 	return out, nil
 }
 
-// StampDispatchAgent fills an empty agent_id on the dispatch row the
-// (sessionToken, key) pair names -- KAN-322's automatic capture of the id
-// the harness reports in a launch's own tool result. The caller is the
-// harvester, which reads that tool result out of the parent transcript
-// the dispatch itself was recorded from, so the row is identified by the
-// two literals its begin command carried and by nothing else: no
-// session-id resolution, no window inference, no change name.
-//
-// IT FILLS ONLY AN EMPTY COLUMN. A begin that carried -agent-id, or an
-// end that supplied one, recorded what the harness reported by hand --
-// recorded intent -- and this call never overwrites it: the WHERE clause
-// requires COALESCE(agent_id, ”) = ”, so a row already named is
-// untouchable here and the method reports false rather than restamping.
-// An agent id another row of the change already holds is never stamped
-// either: a stopped attempt's late launch stamp must not land on its
-// restart's row once -supersedes moved the stopped row off the key. The
-// loop and session stamps below carry the same guard.
-//
-// That is also what makes the stamp idempotent under the harvester's own
-// failure modes: a replayed batch, a doubled launch line, or a second
-// daemon racing the first all land on an already-filled row and change
-// nothing.
-//
-// The agent id is stored verbatim -- never normalised, never validated
-// against a shape this package does not own. A launch naming a row that
-// does not exist (a begin that never reached the store, a mention-shaped
-// command the pairing should have refused, a token this store never
-// heard) affects no row and reports false: silence, not an error, because
-// there is nothing to retry and nothing the caller could do with one.
-//
-// The bool is rows-affected, and it exists for the watcher's log: a true
-// return is the ordinary case, a false one the three ordinary cases above
-// -- nothing stamps, and no warning is owed either way.
-func (s *Store) StampDispatchAgent(ctx context.Context, sessionToken, key, agentID string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE dispatches d
-		SET agent_id = $3
-		WHERE d.id = (SELECT l.id FROM dispatches l
-		              WHERE l.session_token = $1 AND l.dispatch_key = $2
-		              ORDER BY l.started_at DESC, l.id DESC LIMIT 1)
-		  AND COALESCE(d.agent_id, '') = ''
-		  AND NOT EXISTS (SELECT 1 FROM dispatches o WHERE o.change_id = d.change_id AND o.id <> d.id AND o.agent_id = $3)
-	`, sessionToken, key, agentID)
-	if err != nil {
-		return false, fmt.Errorf("store: stamp dispatch agent for key %q: %w", key, err)
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
-// DispatchStartedAt reads the started_at of the latest row recorded under
-// (sessionToken, key) -- harvest.DispatchAgentStamper's anchor for a lone
-// begin. found is false, with a nil error, while no such row exists.
-func (s *Store) DispatchStartedAt(ctx context.Context, sessionToken, key string) (time.Time, bool, error) {
-	var at time.Time
-	err := s.pool.QueryRow(ctx, `
-		SELECT started_at FROM dispatches
-		WHERE session_token = $1 AND dispatch_key = $2
-		ORDER BY started_at DESC, id DESC
-		LIMIT 1
-	`, sessionToken, key).Scan(&at)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, false, nil
-	}
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("store: dispatch started_at for key %q: %w", key, err)
-	}
-	return at, true, nil
-}
-
 // DispatchEndedAt reads the id, ended_at and agent id of the latest row
 // recorded under (sessionToken, key) -- harvest.DispatchAgentStamper's
 // answer to the settle pass. endedAt is zero while the row is open, and
@@ -2111,7 +1585,7 @@ func (s *Store) DispatchEndedAt(ctx context.Context, sessionToken, key string) (
 }
 
 // MarkDispatchInline sets agent_id to inline on row id when it names no
-// agent, reporting whether it did -- flowd restamp-dispatch's repair for
+// agent, reporting whether it did -- the repair for
 // an inline row begun without -agent-id inline. A row naming an agent is
 // never touched.
 func (s *Store) MarkDispatchInline(ctx context.Context, id int64) (bool, error) {
@@ -2222,17 +1696,13 @@ func (s *Store) RunRecord(ctx context.Context, projectKey, change string) (recor
 	if err != nil {
 		return records.Run{}, fmt.Errorf("store: run record for %s/%s: %w", projectKey, change, err)
 	}
-	mutations, err := readPanelMutations(ctx, tx, changeID)
-	if err != nil {
-		return records.Run{}, fmt.Errorf("store: run record for %s/%s: %w", projectKey, change, err)
-	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return records.Run{}, fmt.Errorf("store: run record for %s/%s: commit: %w", projectKey, change, err)
 	}
 
 	return records.Run{Change: change, Dispatches: dispatches, Findings: findings,
-		Passes: passes, Mutations: mutations}, nil
+		Passes: passes}, nil
 }
 
 // RecordPass records one pass-log entry -- a pass-by-pass metadata line of
@@ -2271,20 +1741,6 @@ func (s *Store) RecordPass(ctx context.Context, projectKey, change string, in re
 	return out, nil
 }
 
-// DropPass deletes one panel_passes row by id -- the repair for a pass line
-// recorded twice before RecordPass dropped identical notes (kan-1040). An
-// unknown id is an error and changes nothing.
-func (s *Store) DropPass(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM panel_passes WHERE id = $1`, id)
-	if err != nil {
-		return fmt.Errorf("store: drop pass %d: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("store: drop pass %d: no such pass", id)
-	}
-	return nil
-}
-
 // readPanelPasses reads a change's pass-log entries in (round, id) order,
 // inside the caller's transaction -- RunRecord's REPEATABLE READ, so a
 // pass recorded mid-read cannot appear in a record whose other rows
@@ -2311,34 +1767,6 @@ func readPanelPasses(ctx context.Context, tx pgx.Tx, changeID int64) ([]records.
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read panel passes: %w", err)
-	}
-	return out, nil
-}
-
-// readPanelMutations is readPanelPasses' mutation-proof counterpart: a
-// change's fix-mutation rows in (round, id) order, same transaction.
-func readPanelMutations(ctx context.Context, tx pgx.Tx, changeID int64) ([]records.Mutation, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT id, round, path, mutated, test
-		FROM panel_mutations
-		WHERE change_id = $1
-		ORDER BY round, id
-	`, changeID)
-	if err != nil {
-		return nil, fmt.Errorf("read panel mutations: %w", err)
-	}
-	defer rows.Close()
-
-	var out []records.Mutation
-	for rows.Next() {
-		var m records.Mutation
-		if err := rows.Scan(&m.ID, &m.Round, &m.Path, &m.Mutated, &m.Test); err != nil {
-			return nil, fmt.Errorf("read panel mutations: scan: %w", err)
-		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read panel mutations: %w", err)
 	}
 	return out, nil
 }
@@ -2398,11 +1826,10 @@ func readFindings(ctx context.Context, tx pgx.Tx, changeID int64) ([]records.Fin
 // by change id, each in readFindings' order.
 func readFindingsOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[int64][]records.Finding, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT f.change_id, f.ref, d.seq, f.round, f.slot, f.severity, f.location, f.note, f.status, f.deferral_category, f.reproducer,
-		       f.supersedes, f.regression_of, fp.pattern, f.task_id
+		SELECT f.change_id, f.ref, d.seq, f.round, f.slot, f.severity, f.location, f.note, f.status, f.reproducer,
+		       f.supersedes, f.task_id
 		FROM findings f
 		LEFT JOIN dispatches d ON d.id = f.dispatch_id
-		LEFT JOIN finding_patterns fp ON fp.change_id = f.change_id AND fp.finding_ref = f.ref
 		WHERE f.change_id = ANY($1)
 		ORDER BY f.change_id, NULLIF(regexp_replace(f.ref, '\D', '', 'g'), '')::int NULLS LAST, f.ref
 	`, changeIDs)
@@ -2420,86 +1847,21 @@ func readFindingsOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[int6
 			location    *string
 			reproducer  *string
 			supersedes  *string
-			regression  *string
-			category    *string
-			pattern     *string
 			taskID      *string
 		)
 		if err := rows.Scan(&changeID, &f.Ref, &dispatchSeq, &f.Round, &f.Slot, &f.Severity, &location,
-			&f.Note, &f.Status, &category, &reproducer, &supersedes, &regression, &pattern, &taskID); err != nil {
+			&f.Note, &f.Status, &reproducer, &supersedes, &taskID); err != nil {
 			return nil, fmt.Errorf("read findings: scan: %w", err)
 		}
 		f.DispatchSeq = dispatchSeq
 		f.Location = derefOrEmpty(location)
 		f.Reproducer = derefOrEmpty(reproducer)
-		f.Category = derefOrEmpty(category)
 		f.Supersedes = derefOrEmpty(supersedes)
-		f.RegressionOf = derefOrEmpty(regression)
-		f.Pattern = derefOrEmpty(pattern)
 		f.TaskID = derefOrEmpty(taskID)
 		out[changeID] = append(out[changeID], f)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read findings: %w", err)
-	}
-	return out, nil
-}
-
-// verifyRunColumns is the column list every read of a verify_runs row
-// selects, in the order scanVerifyRun scans them.
-const verifyRunColumns = `id, kind, label, seconds, tests, failed, exit_code, flaky, recorded_at`
-
-func scanVerifyRun(row dispatchRowScanner) (records.VerifyRun, error) {
-	var v records.VerifyRun
-	err := row.Scan(&v.ID, &v.Kind, &v.Label, &v.Seconds, &v.Tests, &v.Failed, &v.ExitCode, &v.Flaky, &v.RecordedAt)
-	return v, err
-}
-
-// RecordVerifyRun records one verify run against a change; every call
-// inserts a new row. An unknown (projectKey, change) pair is
-// ErrChangeNotFound.
-func (s *Store) RecordVerifyRun(ctx context.Context, projectKey, change string, in records.VerifyRun) (records.VerifyRun, error) {
-	row := s.pool.QueryRow(ctx, `
-		INSERT INTO verify_runs (change_id, kind, label, seconds, tests, failed, exit_code, flaky, recorded_at)
-		SELECT c.id, $3, $4, $5, $6, $7, $8, $10, $9
-		FROM changes c
-		WHERE c.project_key = $1 AND c.name = $2
-		RETURNING `+verifyRunColumns,
-		projectKey, change, in.Kind, in.Label, in.Seconds, in.Tests, in.Failed, in.ExitCode, in.RecordedAt, in.Flaky)
-	out, err := scanVerifyRun(row)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return records.VerifyRun{}, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
-		}
-		return records.VerifyRun{}, fmt.Errorf("store: record verify run for %s/%s: %w", projectKey, change, err)
-	}
-	return out, nil
-}
-
-// ListVerifyRuns reads a change's verify runs, oldest first. An unknown
-// (projectKey, change) pair reads as no runs.
-func (s *Store) ListVerifyRuns(ctx context.Context, projectKey, change string) ([]records.VerifyRun, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT v.id, v.kind, v.label, v.seconds, v.tests, v.failed, v.exit_code, v.flaky, v.recorded_at
-		FROM verify_runs v
-		JOIN changes c ON c.id = v.change_id
-		WHERE c.project_key = $1 AND c.name = $2
-		ORDER BY v.recorded_at, v.id
-	`, projectKey, change)
-	if err != nil {
-		return nil, fmt.Errorf("store: list verify runs for %s/%s: %w", projectKey, change, err)
-	}
-	defer rows.Close()
-	var out []records.VerifyRun
-	for rows.Next() {
-		v, err := scanVerifyRun(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list verify runs for %s/%s: scan: %w", projectKey, change, err)
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: list verify runs for %s/%s: %w", projectKey, change, err)
 	}
 	return out, nil
 }
@@ -2523,4 +1885,13 @@ func derefOrEmpty(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// storedSplit is a time_split column as read: nil for SQL NULL and for the
+// JSON null of a row whose transcript was never found.
+func storedSplit(b []byte) json.RawMessage {
+	if b == nil || string(b) == "null" {
+		return nil
+	}
+	return b
 }

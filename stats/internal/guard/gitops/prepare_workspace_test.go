@@ -138,7 +138,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			}},
 			{"2: the cache index row is not among the exported KEY=value lines", func(r pwResult) bool { return !strings.Contains(r.out, "CACHE_INDEX") }},
 			{"2: the cache index row is reported by name on stderr", func(r pwResult) bool {
-				return strings.Contains(r.err, "prepare-workspace: `CACHE_INDEX` (cache index) is claimed by probing the project's own cache, not derived from the workspace id — per the registry in skills/flow-contracts/artifacts-registry.md, `/flow` claims it, by probing, when it exports the workspace's variables. This script does not carry a client for the project's cache, so this row is reported rather than exported; claim it against the real service before anything reads `CACHE_INDEX`.\n")
+				return strings.Contains(r.err, "prepare-workspace: `CACHE_INDEX` (cache index) is claimed by probing the project's own cache, not derived from the workspace id — `/flow` claims it, by probing, when it exports the workspace's variables. This script does not carry a client for the project's cache, so this row is reported rather than exported; claim it against the real service before anything reads `CACHE_INDEX`.\n")
 			}},
 		}},
 		{"3", func(t *testing.T) pwResult {

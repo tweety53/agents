@@ -24,9 +24,7 @@ import (
 // dropped; marked and opt-in pairs are never judge candidates, but an operator `Pair:` line can
 // select an opt-in pair (source operator).
 //
-// Prints one line, `<model> <effort> <judge|fallback|single|operator> <reason>`, and saves it, overwriting,
-// beside the digest as `<digest less its extension>.pick`, the row's -pair-pick dispatch-tracker
-// reads; a failed save is one stderr line and leaves the exit 0.
+// Prints one line, `<model> <effort> <judge|fallback|single|operator> <reason>`.
 //
 //   - single: one candidate, no model call;
 //   - judge: the judge answered `PAIR: <one candidate, verbatim>` and `REASON: <one line>`;
@@ -39,7 +37,7 @@ import (
 // pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
 // cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
 // (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
-// from model-policy.md under FLOW_GUARD_REPO_ROOT and the candidates, and the digest on stdin: the
+// from modelpolicy.Roles and the candidates, and the digest on stdin: the
 // prompt file, followed by the plan summary and tasks.md of the one change in the worktree holding it
 // (planContext; none for a /flow-interactive session), cut at 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
 //
@@ -153,10 +151,6 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 2
 	}
 	role := pos[0]
-	// A stale pick from an earlier run under the key must not outlive this one's refusal.
-	if err := os.Remove(strings.TrimSuffix(pos[1], filepath.Ext(pos[1])) + ".pick"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(stderr, "pair-judge: %v\n", err)
-	}
 	if role == "pair-judge" { // the judge's own pair is never judged: it would pick itself
 		fmt.Fprintln(stderr, "pair-judge: the pair-judge role is not judged")
 		core.Reason(env, "role-not-judged")
@@ -202,10 +196,6 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 	}
 	line += "\n"
-	pickFile := strings.TrimSuffix(pos[1], filepath.Ext(pos[1])) + ".pick"
-	if err := os.WriteFile(pickFile, []byte(line), 0o644); err != nil {
-		fmt.Fprintf(stderr, "pair-judge: could not save %s: %v\n", pickFile, err)
-	}
 	fmt.Fprint(stdout, line)
 	return 0
 }
@@ -298,7 +288,7 @@ func pjCandidatesForHarness(rows map[string][]core.PolicyRow, role, harness stri
 
 // pjAsk runs the judge; a non-empty cause is why its answer cannot be used.
 func pjAsk(env core.Env, rows map[string][]core.PolicyRow, role string, cands []pjCandidate, digest []byte) (pjCandidate, string, string) {
-	result, spend, cause := pjRun(env, rows, "pair-judge", pjSystemPrompt(env, role, cands), digest, "", pjDefaultLimit)
+	result, spend, cause := pjRun(env, rows, "pair-judge", pjSystemPrompt(role, cands), digest, "", pjDefaultLimit)
 	if cause != "" {
 		return pjCandidate{}, "", cause
 	}
@@ -399,9 +389,9 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 }
 
 // pjSystemPrompt fills pjPrompt for role.
-func pjSystemPrompt(env core.Env, role string, cands []pjCandidate) string {
+func pjSystemPrompt(role string, cands []pjCandidate) string {
 	does := ""
-	if d := pjDoes(env, role); d != "" {
+	if d := modelpolicy.Does(role); d != "" {
 		does = " It: " + d
 	}
 	var list strings.Builder
@@ -409,27 +399,6 @@ func pjSystemPrompt(env core.Env, role string, cands []pjCandidate) string {
 		list.WriteString("- " + c.pair + "\n")
 	}
 	return fmt.Sprintf(pjPrompt, role, does, list.String())
-}
-
-// pjDoes is role's Does line from the roles table under FLOW_GUARD_REPO_ROOT;
-// "" when the root is unset or the table or the role's row cannot be read.
-func pjDoes(env core.Env, role string) string {
-	root := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	if root == "" {
-		return ""
-	}
-	b, err := os.ReadFile(filepath.Join(root, modelpolicy.File))
-	if err != nil {
-		return ""
-	}
-	entries, err := modelpolicy.Rows(b)
-	if err != nil {
-		return ""
-	}
-	if i := slices.IndexFunc(entries, func(e modelpolicy.Entry) bool { return e.Role == role }); i >= 0 {
-		return entries[i].Does
-	}
-	return ""
 }
 
 // pjAnthropicBase reports whether the child environment's last

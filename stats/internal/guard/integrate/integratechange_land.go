@@ -35,7 +35,7 @@ func (c *ic) ghPRCreate(w string) (string, bool) {
 	return lines[len(lines)-1], r.Code == 0
 }
 
-// ghPRView is the URL of spectre/<name>'s open PR as gh in w reports it,
+// ghPRView is the URL of flow/<name>'s open PR as gh in w reports it,
 // and whether gh found one.
 func (c *ic) ghPRView(w string) (string, bool) {
 	out, rc := c.out(w, "gh", "pr", "view", c.branchOf(w), "--json", "url", "-q", ".url")

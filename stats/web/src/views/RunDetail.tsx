@@ -14,7 +14,7 @@
 // The KPI strip's cost and input-token figures come from useRunDetail's
 // cost-per-change aggregate, never from summing the stage runs this
 // component renders -- see hooks/useRunDetail.ts's own header comment for
-// why that matters. State, last update and session activity come from the
+// why that matters. State and last update come from the
 // change's state board row.
 import { Fragment, createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { StageRunTable, groupSessions, readDispatchRows, runEnd } from "../components/StageRunTable";
@@ -25,19 +25,123 @@ import { asObject, readCacheReadTokens, readCostUsd, readEffort, readMainModels,
 import { projectLabel } from "../lib/projectLabel";
 import { describeDispatch } from "../lib/describeDispatch";
 import { DecisionsPanel, type Decision } from "../components/DecisionsPanel";
-import { agentsDone, dispatchTasks, mainAction } from "../lib/runningTask";
-import { effectiveActivity, sessionAlive } from "../lib/sessionAlive";
+import { agentsDone, dispatchTasks } from "../lib/runningTask";
 import { stageLabel } from "../lib/stageLabel";
 import { StatePill } from "./StateBoard";
 import { SR_STEPS, selfReviewNow, srStep, type SrStep } from "../lib/selfReviewNow";
-import { canonicalStage, stagePhase, type Phase } from "../lib/phase";
+import { stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
 import { focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
-import { roleGroups, groupByStage, type RoleGroups } from "../lib/runGroups";
-import { latestTasks, LATEST_ROWS } from "../lib/latestTasks";
-import { STEP_CLASS, STEP_MARK, TASK_MARK, doneOf, requestLook, uniqueKeys, workStatus, type PhaseStatus } from "../lib/taskStates";
-import { barWidth, requestCosts, topCosts } from "../lib/histogram";
-import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type SelfReviewFinding, type StageRunDTO } from "../api";
+import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type RoleEntry, type SelfReviewFinding, type StageRunDTO } from "../api";
+
+/** One bar of a cost histogram. */
+export type CostBar = [label: string, cost: number];
+
+/** The costliest `top` priced entries of `byKey` (costing something, not in `unpriced`), costliest first, the rest, and the longest bar's cost. */
+export function topCosts(byKey: Map<string, number>, unpriced: Set<string>, top: number): { shown: CostBar[]; rest: CostBar[]; max: number } {
+  const all = [...byKey].filter(([k, v]) => v > 0 && !unpriced.has(k)).sort((a, b) => b[1] - a[1]);
+  const shown = all.slice(0, top);
+  return { shown, rest: all.slice(top), max: Math.max(0, ...shown.map(([, v]) => v)) };
+}
+
+/** Each request's summed cost, costliest first, free ones dropped, and the longest bar's cost. */
+export function requestCosts(runs: { request?: number; cost: number | null }[]): { bars: [number, number][]; max: number } {
+  const by = new Map<number, number>();
+  for (const r of runs) if (r.request !== undefined) by.set(r.request, (by.get(r.request) ?? 0) + (r.cost ?? 0));
+  const bars = [...by].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  return { bars, max: Math.max(0, ...bars.map(([, v]) => v)) };
+}
+
+/** A bar's width as a percentage of the longest. */
+export const barWidth = (cost: number, max: number) => (max ? (cost / max) * 100 : 0);
+
+
+/** Rows a collapsed plan shows. */
+export const LATEST_ROWS = 5;
+
+/**
+ * The rows a collapsed plan shows, in plan order: every current task, then the finished ones with the highest numbers
+ * until `LATEST_ROWS`. Pending tasks are left out.
+ */
+export function latestTasks(tasks: PlanTask[], isCurrent: (t: PlanTask) => boolean): PlanTask[] {
+  const current = tasks.filter(isCurrent);
+  const room = Math.max(0, LATEST_ROWS - current.length);
+  const finished = tasks
+    .filter((t) => !isCurrent(t) && t.state === "done")
+    .sort((a, b) => b.n - a.n)
+    .slice(0, room);
+  const shown = new Set([...current, ...finished]);
+  return tasks.filter((t) => shown.has(t));
+}
+
+
+/** Each role's pipeline-stage group and the groups in the roles table's order (GET /api/v1/roles). */
+export type RoleGroups = { groupOf: Map<string, string>; order: string[] };
+
+export function roleGroups(entries: RoleEntry[]): RoleGroups {
+  const groupOf = new Map<string, string>();
+  const order: string[] = [];
+  for (const e of entries) {
+    if (e.role === "main") continue;
+    groupOf.set(e.role, e.group);
+    if (!order.includes(e.group)) order.push(e.group);
+  }
+  return { groupOf, order };
+}
+
+/** `rows` under one heading per stage group, in the table's order; a role the table lacks goes under "Other". Empty groups are dropped. */
+export function groupByStage<T extends { role: string }>(rows: T[], groups: RoleGroups): { name: string; rows: T[] }[] {
+  return [...groups.order, "Other"]
+    .map((name) => ({ name, rows: rows.filter((r) => (groups.groupOf.get(r.role) ?? "Other") === name) }))
+    .filter((g) => g.rows.length > 0);
+}
+
+
+export const TASK_MARK: Record<PlanTask["state"], string> = { done: "✔", "in progress": "◼", pending: "◻" };
+
+export const STEP_MARK: Record<ChangeStep["status"], string> = {
+  done: "✔",
+  in_progress: "●",
+  pending: "◻",
+  skipped: "–",
+  failed: "✕",
+};
+
+export const STEP_CLASS: Record<ChangeStep["status"], string> = {
+  done: "done",
+  in_progress: "current",
+  pending: "pending",
+  skipped: "skipped",
+  failed: "failed",
+};
+
+export type PhaseStatus = "running" | "done" | "idle";
+
+/** A panel's status from its stage runs: idle with none, running while one is open, done after. */
+export function workStatus(runs: { endedAt?: string }[]): PhaseStatus {
+  return runs.length === 0 ? "idle" : runs.some((r) => !r.endedAt) ? "running" : "done";
+}
+
+/** A request's mark and the class its line takes, by its state and outcome. */
+export function requestLook(t: PlanTask): { cls: string; mark: string } {
+  if (t.state === "in progress") return { cls: "current", mark: "●" };
+  if (t.state === "pending") return { cls: "queued", mark: "○" };
+  return t.outcome === "dropped" ? { cls: "dropped", mark: "–" } : { cls: t.outcome ?? "landed", mark: "✓" };
+}
+
+/** "done/total" of a plan's tasks. */
+export const doneOf = (tasks: PlanTask[]) => `${tasks.filter((t) => t.state === "done").length}/${tasks.length}`;
+
+/** A list key unique within `keys`: a repeat of an earlier key takes its position as a suffix. */
+export function uniqueKeys(keys: string[]): string[] {
+  const seen = new Set<string>();
+  return keys.map((k, i) => {
+    const key = seen.has(k) ? `${k}#${i}` : k;
+    seen.add(key);
+    return key;
+  });
+}
+
 
 export interface RunDetailProps {
   project: string;
@@ -118,7 +222,7 @@ function panelSlot(role: string, key: string | undefined, slot?: string): string
   return PANEL_ROLES.has(role) ? /^panel-\d+-([a-z][a-z0-9+-]*)$/.exec(key ?? "")?.[1] : undefined;
 }
 
-type Step = ActiveSubagent & { policyRole?: string; slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
+type Step = ActiveSubagent & { slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
 
 /** Each dispatch as a step of the phase whose stage run was the latest to start at or before it (production dispatches carry no stage run id). */
 function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
@@ -132,9 +236,7 @@ function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
     out.push({
       phase,
       agentId: d.agentId,
-      policyRole: d.policyRole || undefined,
-      // The self-review's analysis pass records as a reviewer; "reviewer" names the code-review slots.
-      role: d.role === "reviewer" && /-pass$/.test(d.key ?? "") ? "analyzer" : d.role,
+      role: d.role,
       key: d.key || undefined,
       slot: panelSlot(d.role, d.key, d.slot),
       taskId: d.taskId || undefined,
@@ -177,10 +279,9 @@ function measuredSum(values: (number | null | undefined)[]): number | null {
 /** One line per role of a phase's dispatches -- a review panel's slots share their role's line, as in any run: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
 function roleSummary(steps: Step[], costs: Map<string, number>, versionOf: (model: string) => string = formatModel) {
   const byRole = new Map<string, Step[]>();
-  // The roles table names a role finer than the store's coarse one (a runner is not a visual verifier).
   const groupOf = new Map<string, string>();
   for (const d of steps) {
-    const group = d.policyRole ?? d.role;
+    const group = d.role;
     const line = group;
     groupOf.set(line, group);
     byRole.set(line, [...(byRole.get(line) ?? []), d]);
@@ -421,8 +522,8 @@ export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<str
  * dispatch is recorded (a change planned by a subagent).
  */
 export function plannerLine(runs: StageRunDTO[], steps: Step[]): { count: number; models: string; cost: number | null; running: boolean } | null {
-  const plans = runs.filter((r) => r.command === "/flow" && canonicalStage(r.stage) === "flow.plan");
-  if (plans.length === 0 || steps.some((d) => (d.policyRole ?? d.role) === "planner")) return null;
+  const plans = runs.filter((r) => r.command === "/flow" && r.stage === "flow.plan");
+  if (plans.length === 0 || steps.some((d) => (d.role) === "planner")) return null;
   const pairs = new Map<string, number>();
   for (const r of plans) {
     const effort = readEffort(r.metrics);
@@ -1057,16 +1158,16 @@ export function RunDetail({ project, change }: RunDetailProps) {
           const words = new Map<string, string>();
           for (const r of runs) for (const row of readDispatchRows(r.metrics)) if (row.description) words.set(row.description.split(/\s/)[0], row.description);
           const inline = board?.subagents?.find((d) => d.inline);
-          // Between stages the main session still counts while it works or waits on you.
-          const lastRun = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-          const betweenStages = !openRun && lastRun && board !== undefined && (sessionAlive(board, now) || board.activity === "question" || board.activity === "permission");
-          const mainRun = openRun ?? (betweenStages ? lastRun : undefined);
           // An interactive session with no request in progress and no stage open waits for the operator's next one.
           const waitingNext = interactive && interactiveWaiting(board);
+          // Between stages the main session still counts while a dispatch runs or it waits for the next request.
+          const lastRun = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+          const betweenStages = !openRun && lastRun && board !== undefined && ((board.subagents?.length ?? 0) > 0 || waitingNext);
+          const mainRun = openRun ?? (betweenStages ? lastRun : undefined);
           // A stage the session just opened carries no harvested metrics yet: main keeps the latest measured run's model and effort.
           const mainMetrics = [mainRun, ...[...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))].find((r) => r && readMainModels(r.metrics))?.metrics;
           const mainAgent = mainRun && {
-            what: waitingNext ? "waiting for the next request" : inline ? inlineWhat(inline, board?.tasks) : openRun ? `${stageLabel(openRun.stage)}${board && mainAction(board) ? ` · ${mainAction(board)}` : board && agentsDone(board) ? ", wrapping up after its agents" : ""}` : (board?.activity === "working" && board.activityDetail ? board.activityDetail : `between stages, after ${stageLabel(mainRun.stage)}`),
+            what: waitingNext ? "waiting for the next request" : inline ? inlineWhat(inline, board?.tasks) : openRun ? `${stageLabel(openRun.stage)}${board && agentsDone(board) ? ", wrapping up after its agents" : ""}` : `between stages, after ${stageLabel(mainRun.stage)}`,
             // The inline dispatch's pair is the one it was asked for, not the main session's own: measured models lead.
             model: readMainModels(mainMetrics)?.map(formatModel).join(", ") ?? (inline ? formatModel(inline.modelVersion ?? inline.model) : "—"),
             effort: readEffort(mainMetrics) ?? undefined,
@@ -1075,13 +1176,9 @@ export function RunDetail({ project, change }: RunDetailProps) {
           const agentCount = subagents.length + (mainAgent ? 1 : 0);
           const mainStatus: AgentStatus = waitingNext
             ? "idle"
-            : board?.activity === "question" || board?.activity === "permission"
-              ? "needs-you"
-              : board !== undefined && effectiveActivity(board) === "idle"
-                ? "idle"
-                : !inline && subagents.length > 0
-                  ? "waiting"
-                  : "running";
+            : !inline && subagents.length > 0
+              ? "waiting"
+              : "running";
           // The self-review sub-run is this change's work, recorded under its own change: Total carries it once.
           const subCost = measuredSum((sub?.runs ?? []).map((r) => readCostUsd(r.metrics)));
           // The change's headless calls run outside every stage run: Total carries them once, as Main's header does.
@@ -1093,8 +1190,8 @@ export function RunDetail({ project, change }: RunDetailProps) {
           if (!isSub)
             for (const r of runs) {
               const cost = readCostUsd(r.metrics);
-              if (cost === null && hasUsage(r)) unpricedStages.add(canonicalStage(r.stage));
-              byStage.set(canonicalStage(r.stage), (byStage.get(canonicalStage(r.stage)) ?? 0) + (cost ?? 0));
+              if (cost === null && hasUsage(r)) unpricedStages.add(r.stage);
+              byStage.set(r.stage, (byStage.get(r.stage) ?? 0) + (cost ?? 0));
             }
           // Total carries the sub-run too, so its unpriced runs leave Total unpriced as well.
           const unpricedTotal = [...unpricedStages].map(stageLabel);
@@ -1297,13 +1394,6 @@ export function RunDetail({ project, change }: RunDetailProps) {
                             <td className="r lb-num">{formatSpan(now - Date.parse(d.startedAt))}</td>
                           </tr>
                         ))}
-                        {agentCount === 0 && (
-                          <tr>
-                            <td colSpan={5} className="lb-muted">
-                              None right now.
-                            </td>
-                          </tr>
-                        )}
                       </tbody>
                     </table>
                   </section>

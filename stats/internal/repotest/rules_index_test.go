@@ -70,17 +70,13 @@ func TestAgentBaselineIsSelfContained(t *testing.T) {
 	}
 }
 
-// TestRenderedCoreUnderCeiling mirrors `flow setup`'s renderManagedBlock (stats/cmd/flow/setup.go): a rule's
-// core is its body up to <!-- /core --> with the markers dropped; an unmarked
-// rule renders whole.
+// TestRenderedCoreUnderCeiling: the always-on rules render whole into the managed block, so their
+// bodies together stay under the ceiling.
 func TestRenderedCoreUnderCeiling(t *testing.T) {
 	t.Parallel()
 	total := 0
 	for _, body := range alwaysOnRules(t) {
-		if i := strings.Index(body, "\n<!-- /core -->\n"); i >= 0 {
-			body = body[:i+1]
-		}
-		total += len(strings.ReplaceAll(body, "<!-- core -->\n", ""))
+		total += len(body)
 	}
 	if total > coreBytesCeiling {
 		t.Errorf("always-on rule core is %d bytes, over the %d-byte ceiling", total, coreBytesCeiling)

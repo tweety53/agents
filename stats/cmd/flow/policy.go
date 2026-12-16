@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/client"
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 )
 
 const policyUsage = `usage: flow policy get [-addr url] [-timeout dur]
@@ -40,7 +40,7 @@ func registerStoreConnFlags(fset *flag.FlagSet, f *storeConnFlags, getenv func(s
 
 // policyCachePath is where `flow policy get` keeps its last good answer.
 func policyCachePath(getenv func(string) string) string {
-	return filepath.Join(fallback.StateRoot(getenv), "policy-cache.json")
+	return filepath.Join(config.StateRoot(getenv), "policy-cache.json")
 }
 
 func runPolicy(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {

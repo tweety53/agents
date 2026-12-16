@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/tweety53/agents/stats/internal/fallback"
+	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
@@ -124,7 +124,7 @@ func TestCmdDepsRunsGitThroughExec(t *testing.T) {
 	if got, err := deps.gitRoot("/anywhere"); err != nil || got != "/stub/wt" {
 		t.Errorf("gitRoot = %q, %v, want /stub/wt", got, err)
 	}
-	if key, main, err := deps.projectKey("/anywhere"); err != nil || main != "/stub/main" || key != fallback.CheckoutKey("/stub/main") {
+	if key, main, err := deps.projectKey("/anywhere"); err != nil || main != "/stub/main" || key != config.CheckoutKey("/stub/main") {
 		t.Errorf("projectKey = %q, %q, %v, want /stub/main's key", key, main, err)
 	}
 	if _, err := deps.git("/elsewhere", "status"); err == nil || err.Error() != "exit status 128" {

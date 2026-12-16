@@ -11,9 +11,9 @@ Load `skills/flow-contracts/core.md` first. Argument is empty, a first request, 
 
 ## Session start & resume
 
-Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Until the `flow.plan` mark below and an open request (`flow record request begin`) exist, every tool call outside the start sequence is denied (`interactive-session-missing`, `interactive-request-missing`), so every ask is tracked. So the request is recorded right after the mark (`<n>` = highest + 1, `1` for a new session; an empty argument records `session start`), before worktree setup and reading the project config. An ask to preview, draft, or confirm first holds only the edit: start the session, record the request, show the draft in step 1 (Look), then wait.
+Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Start order: the `flow.plan` mark below, then an open request (`flow record request begin`), before any other tool call, so every ask is tracked. `<n>` = highest + 1 (`1` for a new session; an empty argument records `session start`). An ask to preview, draft, or confirm first holds only the edit: start the session, record the request, show the draft in step 1 (Look), then wait.
 
-A name or key matching `flow state list` resumes (**Resume**; `flow state get <key>` `FINISHED` ends in one line). Name a new session `<lowercased-key>-<slug>` after its Jira issue (key in args, else latest In Progress `Interactive session`, else create `Interactive session <YYYY-MM-DD>`, no description, In Progress); the mark's deny text (`interactive-jira-missing`, `interactive-session-idle`) names the rest (`-no-jira` with `interactive-<YYYYMMDD-HHMM>`, `-new-session '<reason>'`; Jira failure: `⚠ Jira: skipped — <reason>`).
+A name or key matching `flow state list` resumes (**Resume**; `flow state get <key>` `FINISHED` ends in one line). Name a new session `<lowercased-key>-<slug>` after its Jira issue (key in args, else latest In Progress `Interactive session`, else create `Interactive session <YYYY-MM-DD>`, no description, In Progress); with no Jira issue, name it `interactive-<YYYYMMDD-HHMM>` (Jira failure: `⚠ Jira: skipped — <reason>`).
 
 ```bash
 flow stage mark -command '/flow-interactive' -stages flow.plan <name>
@@ -26,7 +26,7 @@ git -C <project>-worktrees/<name> push -u origin <name>
 ```
 When the operator names a base other than the default, record it: `git -C <project>-worktrees/<name> config branch.<name>.flowBase <base>` (request branches inherit it).
 
-Route must be `merge and push` and `handoff` not `required` (else stop naming the section). Run `## worktree setup`, `mkdir -p <changeRoot>` (`<project>-worktrees/<name>/.flow/sdd/<name>/`), and read `## lint`, `## test`, `## visual verification`, `## run` once.
+Route must be `merge and push` and `handoff` not `required` (else stop naming the section). Run `## worktree setup`, `mkdir -p <changeRoot>` (`<changeRoot>` = `<project>-worktrees/<name>/.flow/sdd/<name>/`), and read `## lint`, `## test`, `## visual verification`, `## run` once.
 
 **Resume:** mark `flow.plan` and record the request as above, reuse/recreate session worktree from remote branch else `origin/<base>`, continue numbering, and dispatch open requests (`GET /api/v1/records/<project>/<change>/requests` with no `outcome`) to fresh executors.
 
@@ -48,7 +48,7 @@ Take recommended options unasked (**Auto-resolution**, `core.md`).
    - Executor setup: `## worktree setup`, `flow-guard prepare-workspace --create <wt-n>` (export vars).
    - **3a. Implement** (`flow.implement -request <n>`): rebase onto `origin/<base>`, failing test first, one local commit on `<name>-r<n>` (module scope, no trailer/Task-Id). Report `Red: <test> — <failure>` (or `none — <why>`).
 4. **Verify** (`flow.verify -request <n>`, `end` always takes `-outcome completed|failed`, must show in flowd before `ready:`): `flow-guard run-verify-list <wt-n> lint <change>`, `## test`, and on `ui paths` diff `flow-guard run-verify-list <wt-n> visual <change>` (`skills/flow/visual-verify.md`). Fix failures and re-run; never land red. Return `ready: request-<n> <sha>` + `Red:` lines (on a `ui paths` diff, also the checklist item lines).
-   - **4b. Review** (coordinator, as `skills/flow/review-panel.md`, except `review-decide` picks `primary` + ≤1 slot or skips, no `mutation`, executor fixes): `<round>` is `flow record next-round -change <name>`, read once per review and used for `review-decide`, the dispatch key `panel-<round>-<id>` and the skip pass, and re-read after a fix round, so keys, pair-pick files and pass rounds never repeat across requests:
+   - **4b. Review** (coordinator, as `skills/flow/review-panel.md`, except `review-decide` picks `primary` + ≤1 slot or skips, no `mutation`, executor fixes): `<round>` is `flow record next-round -change <name>`, read once per review (re-read after a fix round) and used for `review-decide`, the key `panel-<round>-<id>` and the skip pass:
      ```bash
      flow-guard review-diff <wt-n>/.flow/sdd/final-review.diff <wt-n>:<merge-base>
      flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.flow/sdd/pair-judge/operator-<k>.md <wt-n>/.flow/sdd/final-review.diff

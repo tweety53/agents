@@ -49,8 +49,7 @@ import (
 //     worktree path passes. A store that does not answer the request list lets the dispatch through.
 //     The key is dtKey's; the role the prompt's `Role:` line, else -- for a flow-* type -- the one
 //     role its key's shape names (dtKeyRoles), else explorer (Explore) or general, mapped to the row
-//     role dtRowRole gives it; the token caller.For the session and the payload's agent_id; the
-//     pair pick the `.superpowers/sdd/pair-judge/<key>.pick` flow-guard pair-judge saved. The row's
+//     role it names; the token caller.For the session and the payload's agent_id. The row's
 //     project is cwd's checkout's when its key is the stage run's, else the `<main>-worktrees/`
 //     checkout the prompt names under that key, else the one the store holds (dtChangeMain).
 //
@@ -66,10 +65,6 @@ import (
 //     one inherits the session's. A missing `model` matches no pair. The deny names the role, what
 //     was passed and every allowed subagent_type/model/effort; an operator's other pair is added to
 //     the role's allowed pairs first, there is no override. An unreadable store or policy passes.
-//     An allowed pair is also the pair `flow-guard pair-judge` picked: the dispatch's key must have
-//     the `.superpowers/sdd/pair-judge/<key>.pick` that command saved, naming this model and effort
-//     (pair-pick-missing, pair-pick-mismatch); a `self-review-` key, whose skill picks and records
-//     its own pair, and an unreadable worktree pass.
 //
 // SubagentStop: the stopping agent's row is ended `completed` with `flow record dispatch end`,
 // under its request (as begin reads it) and the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
@@ -118,16 +113,10 @@ var (
 	dtAgentTranscript = regexp.MustCompile(`^agent-(a[0-9a-f]{16})\.jsonl$`)
 )
 
-// dtRowRole maps a prompt's `Role:` id to the row role `flow record dispatch begin -role` takes:
-// the inverse of launchRoleID (stats/cmd/flow/record.go).
-var dtRowRole = map[string]string{
-	"implementer": "implementer", "operator-asked": "implementer",
-	"panel-reviewer": "reviewer", "panel-rerun": "reviewer",
-	"fixer":           "panel-fix",
-	"visual-verifier": "visual-verifier",
-	"planner":         "planner", "designer": "planner",
-	"explorer": "explorer", "general": "general",
-}
+// dtRowRoles are the `Role:` ids a begun row records as its role: the dispatch roles of the
+// allowed-pairs table. Any other id (a policy role no dispatch row records) begins no row.
+var dtRowRoles = []string{"implementer", "operator-asked", "panel-reviewer", "panel-rerun", "fixer",
+	"visual-verifier", "planner", "designer", "explorer", "general"}
 
 // dtKeyRoles maps a dispatch key's shape (dtKey) to the one role that dispatch site sends, for a
 // flow-* prompt with no `Role:` line; first match wins.
@@ -191,7 +180,10 @@ func dispatchTracker(env core.Env, payload map[string]any, stdout, _ io.Writer) 
 func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	prompt, typ := strOf(in["prompt"]), strOf(in["subagent_type"])
 	roleID := dtRoleID(prompt, strOf(in["description"]), typ)
-	role := dtRowRole[roleID]
+	role := ""
+	if slices.Contains(dtRowRoles, roleID) {
+		role = roleID
+	}
 	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
 	unkeyed := strings.HasPrefix(key, "agent-") && typ != "Explore" && typ != "Plan" && role != "explorer" && role != "general"
 	session, cwd := strOf(payload["session_id"]), strOf(payload["cwd"])
@@ -224,7 +216,7 @@ func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	}
 	supersedes := ""
 	for _, r := range rows {
-		// A key holds one row per request (0137): another request's row under it is not this one's.
+		// A key holds one row per request: another request's row under it is not this one's.
 		if r["key"] != key || strOf(r["sessionToken"]) != token || dtRowRequest(r) != request {
 			continue
 		}
@@ -275,10 +267,7 @@ func dtBegin(env core.Env, payload, in map[string]any, run dtRun) []string {
 	if request != "" {
 		args = append(args, "-request", request)
 	}
-	args = append(args, "-key", key, "-session-token", caller.For(session, strOf(payload["agent_id"])), "-policy-role", roleID)
-	if pick := dtReadPick(core.SDDReadPath(filepath.Join(main+"-worktrees", run.change), "pair-judge", key+".pick")); pick != "" {
-		args = append(args, "-pair-pick", pick)
-	}
+	args = append(args, "-key", key, "-session-token", caller.For(session, strOf(payload["agent_id"])))
 	if supersedes != "" {
 		args = append(args, "-supersedes", supersedes)
 	}
@@ -458,7 +447,7 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 				continue // another harness's pair
 			}
 			if model != "" && strings.EqualFold(pm, model) && pt == typ && (effort == pe || (fixed && effort == "")) {
-				return dtPickDeny(env, payload, in, run, role, typ, model, effort)
+				return ""
 			}
 			if fixed {
 				pe = "(none, or " + pe + ")"
@@ -481,44 +470,11 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	}
 	return "Dispatch blocked (pair-not-allowed): this dispatch is role " + role + ", and subagent_type " + typ +
 		", model " + passedModel + ", effort " + passedEffort + " is none of its allowed pairs.\n\n" +
-		"Every dispatch runs on a pair its role allows (`flow policy get`, skills/flow-contracts/model-policy.md); " +
+		"Every dispatch runs on a pair its role allows (`flow policy get`); " +
 		"pick one with `flow-guard pair-judge " + role + " <prompt file>` and re-send this call with exactly one of:\n\n" +
 		strings.Join(lines, "\n") + "\n\n" +
 		"`model` is required; an Explore or `@<effort>` type takes `effort` explicitly, else it inherits the session's. " +
 		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
-}
-
-// dtPickDeny is the deny reason for an allowed pair that is not the one flow-guard pair-judge picked
-// for the dispatch's key, "" when it is (see the header's step 5).
-func dtPickDeny(env core.Env, payload, in map[string]any, run dtRun, role, typ, model, effort string) string {
-	prompt := strOf(in["prompt"])
-	key := dtKey(prompt, strOf(in["description"]), typ, strOf(payload["tool_use_id"]))
-	if strings.HasPrefix(key, "self-review-") {
-		return ""
-	}
-	main, _ := dtChangeMain(env, strOf(payload["cwd"]), run.project, prompt)
-	if main == "" {
-		return ""
-	}
-	if effort == "" {
-		if m := dtFlowEffort.FindStringSubmatch(typ); m != nil {
-			effort = m[1]
-		}
-	}
-	path := core.SDDReadPath(filepath.Join(main+"-worktrees", run.change), "pair-judge", key+".pick")
-	how := "write the prompt to " + strings.TrimSuffix(path, ".pick") + ".md, run `flow-guard pair-judge " + role + " " +
-		strings.TrimSuffix(path, ".pick") + ".md`, carry a column-0 `Key: " + key + "` line in the prompt, and dispatch on the pair it prints"
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "Dispatch blocked (pair-pick-missing): this dispatch is role " + role + " and key " + key + ", and flow-guard pair-judge has not picked its pair.\n\n" +
-			"Every dispatch runs on the pair pair-judge picks, never one chosen by hand: " + how + "."
-	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	if f := strings.Fields(line); len(f) >= 2 && strings.EqualFold(f[0], model) && f[1] == effort {
-		return ""
-	}
-	return "Dispatch blocked (pair-pick-mismatch): this dispatch is role " + role + " and key " + key + " on model " + model + ", effort " + effort +
-		", but flow-guard pair-judge picked `" + line + "`.\n\nRe-send it on the picked pair, or re-run the pick: " + how + "."
 }
 
 // dtKey is a dispatch's row key: the prompt's column-0 `Key:` line, else the description's
@@ -707,21 +663,6 @@ func dtFinished(env core.Env, project, main, change string) bool {
 	v, err := core.GetJSON(env, "/api/v1/changes/"+url.PathEscape(project)+"/"+url.PathEscape(change), hookBound(env, 2*time.Second))
 	m, _ := v.(map[string]any)
 	return err == nil && m["state"] == "FINISHED"
-}
-
-// dtReadPick is the `<source>: <reason>` of the `<model> <effort> <source> <reason…>` line
-// flow-guard pair-judge saved, "" when the file is absent or its first line does not parse.
-func dtReadPick(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	f := strings.Fields(line)
-	if len(f) < 4 {
-		return ""
-	}
-	return f[2] + ": " + strings.Join(f[3:], " ")
 }
 
 // realpath is p with every symlink resolved; a tail that does not exist is kept below its nearest

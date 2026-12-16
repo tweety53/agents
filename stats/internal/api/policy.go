@@ -25,23 +25,6 @@ type rolePairsDTO struct {
 	Optin []string `json:"optin"`
 }
 
-// tableRoles is the role ids of the roles table, nil when it is unwired or
-// unreadable -- every role then passes.
-func tableRoles(table []byte) map[string]bool {
-	if table == nil {
-		return nil
-	}
-	rows, err := modelpolicy.Rows(table)
-	if err != nil {
-		return nil
-	}
-	out := map[string]bool{}
-	for _, r := range rows {
-		out[r.Role] = true
-	}
-	return out
-}
-
 // policyError writes err's status: a malformed pair 400, anything else mapStoreError's answer.
 func (h *policyHandler) policyError(w http.ResponseWriter, action string, err error) {
 	switch {
@@ -63,27 +46,6 @@ func (h *policyHandler) policy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-// putRole serves PUT /api/v1/policy/roles/{role}: replaces the role's base
-// and opt-in pairs whole. A role the roles table lacks is 400, as is a
-// malformed pair.
-func (h *policyHandler) putRole(w http.ResponseWriter, r *http.Request) {
-	role := r.PathValue("role")
-	if known := tableRoles(h.table); known != nil && !known[role] {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("role %q is not in the Allowed pairs table", role))
-		return
-	}
-	var dto rolePairsDTO
-	if err := decodeJSONBody(w, r, &dto); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := h.store.ReplaceRolePairs(r.Context(), role, dto.Base, dto.Optin); err != nil {
-		h.policyError(w, "replace role pairs", err)
-		return
-	}
-	h.policy(w, r)
-}
-
 type rolesEditDTO struct {
 	Roles map[string]rolePairsDTO `json:"roles"`
 }
@@ -101,10 +63,9 @@ func (h *policyHandler) putRoles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no roles to edit")
 		return
 	}
-	known := tableRoles(h.table)
 	roles := make([]string, 0, len(dto.Roles))
 	for role, p := range dto.Roles {
-		if role == "main" || (known != nil && !known[role]) {
+		if role == "main" || modelpolicy.Does(role) == "" {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("role %q is not an editable row of the Allowed pairs table", role))
 			return
 		}

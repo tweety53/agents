@@ -25,8 +25,8 @@
 import { useState } from "react";
 import type { ReviewKind, ReviewerProject, ReviewerRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { Panel } from "../components/Panel";
-import { FINDING_WEIGHTS_TEXT, PERIOD_DAYS, type PeriodChip, formatUsdCompact, sum, weightedOf, windowFor } from "../format";
+import { QueryState } from "../components/QueryState";
+import { FINDING_WEIGHTS_TEXT, PERIOD_DAYS, type PeriodChip, formatUsdCompact, int, pct, sum, weightedOf, windowFor } from "../format";
 import { type StatsViewState, useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
 
@@ -57,8 +57,6 @@ interface Slot {
   share: number | null;
 }
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const int = (v: number) => v.toLocaleString("en-US");
 
 function valueOf(costUsd: number, priced: number, weighted: number, dispatches: number): number | null {
   if (!priced || !weighted || !dispatches) return null;
@@ -300,10 +298,7 @@ function KindPanel({ title, rank, state }: { title: string; rank: Rank; state: S
         </div>
         <div className="lb-scroll">
           {!ready ? (
-            // Loading, error, not-recorded and unmeasured read as Panel renders them.
-            <Panel title={TITLE[rank]} state={state}>
-              {() => null}
-            </Panel>
+            <QueryState title={TITLE[rank]} state={state} />
           ) : !slots.length ? (
             <div className="sl-empty">No reviewer dispatches in this period.</div>
           ) : (

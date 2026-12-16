@@ -23,10 +23,7 @@ import (
 const tasksUsage = `usage: flow tasks tick [-C dir] <change> <task-id>
 
 tasks tick flips one task's own checkbox and every step checkbox in its
-body from "[ ]" to "[x]" in <dir>/<spec-root>/changes/<change>/tasks.md,
-where <spec-root> is "spectre" when <dir>/spectre/changes exists,
-"openspec" when only <dir>/openspec/changes does, and "spectre"
-otherwise. It refuses (exit 1) rather than silently no-opping when the
+body from "[ ]" to "[x]" in <dir>/.flow/changes/<change>/tasks.md. It refuses (exit 1) rather than silently no-opping when the
 task is already ticked, or when no task with that id exists in the
 plan. <task-id> must be a bare non-negative integer (exit 2 otherwise).
 `
@@ -59,7 +56,7 @@ func planPath(dir, change string) (string, error) {
 	if !core.PlainChangeName(change) {
 		return "", fmt.Errorf("change name %q must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
 	}
-	return filepath.Join(plans.ChangeDir(filepath.Join(dir, core.SpecRootLeaf(dir, io.Discard), "changes"), change), "tasks.md"), nil
+	return filepath.Join(plans.ChangeDir(filepath.Join(dir, ".flow", "changes"), change), "tasks.md"), nil
 }
 
 func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) int {

@@ -55,9 +55,9 @@ func TestSelfReviewBundleHandlerServesAssembledBundle(t *testing.T) {
 }
 
 // A missing source is never fatal: a change the store has never heard of
-// still serves a bundle reporting its ledger, panel and summary skipped. The
+// still serves a bundle reporting its ledger and panel skipped. The
 // caller's own mistakes (no repo, a relative repo) are 400, and a store read
-// failing for a real reason (run record, summary, stage-completed) is a 5xx,
+// failing for a real reason (run record, stage-completed) is a 5xx,
 // never a bundle a caller could mistake for the change's own.
 func TestSelfReviewBundleHandlerResponses(t *testing.T) {
 	t.Parallel()
@@ -68,14 +68,10 @@ func TestSelfReviewBundleHandlerResponses(t *testing.T) {
 		has                []string
 	}{
 		{name: "unknown change", change: "never-heard", status: 200, has: []string{
-			"skipped: .flow/sdd/ledgers/never-heard.md (absent)", "skipped: .flow/sdd/reviews/never-heard-panel.md (absent)", "skipped: change summary (absent)"}},
-		{name: "recorded summary comes before the ledger", change: "kan-1", status: 200,
-			setup: func(fs *fakeStore) { fs.recordedSummary, fs.summaryFound = "what changed and why", true },
-			has:   []string{"## change summary", "what changed and why"}},
+			"skipped: .flow/sdd/ledgers/never-heard.md (absent)", "skipped: .flow/sdd/reviews/never-heard-panel.md (absent)"}},
 		{name: "relative repo", change: "kan-1", repo: "relative/path", status: 400},
 		{name: "repo required", change: "kan-1", repo: "-", status: 400, has: []string{"repo is required"}},
 		{name: "run record read fails", change: "kan-1", status: 500, setup: func(fs *fakeStore) { fs.runRecordErr = errors.New("boom") }},
-		{name: "summary read fails", change: "kan-1", status: 500, setup: func(fs *fakeStore) { fs.changeSummaryErr = errors.New("boom") }},
 		{name: "stage read fails", change: "kan-1", status: 500, setup: func(fs *fakeStore) { fs.stageCompletedErr = errors.New("boom") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,9 +95,6 @@ func TestSelfReviewBundleHandlerResponses(t *testing.T) {
 					t.Errorf("bundle lacks %q:\n%s", want, body)
 				}
 			}
-			if i, j := strings.Index(body, "## change summary"), strings.Index(body, "## .flow/sdd/ledgers/"); i != -1 && j != -1 && j < i {
-				t.Errorf("ledger section precedes the change summary:\n%s", body)
-			}
 		})
 	}
 }
@@ -119,11 +112,11 @@ func TestGitBoundInsideWriteBudget(t *testing.T) {
 }
 
 // A records loss is named only when a stage that proves a panel ran
-// completed (flow.review or its retired alias flow.review-panel) while no
+// completed (flow.review) while no
 // dispatch rows exist; a stage-completed read failing is a 5xx.
 func TestSelfReviewBundleHandlerPanelKeys(t *testing.T) {
 	t.Parallel()
-	for key, want := range map[string]bool{"flow.review": true, "flow.review-panel": true, "flow.plan": false} {
+	for key, want := range map[string]bool{"flow.review": true, "flow.plan": false} {
 		ts, fs := recordTestServer(t, "proj", "kan-1")
 		fs.stageCompletedKeys = map[string]bool{key: true}
 		code, body := doGet(t, ts, selfReviewPath("proj", "kan-1", t.TempDir()))
@@ -179,7 +172,7 @@ func TestSelfReviewFindingsEndpoint(t *testing.T) {
 	url := ts.URL + "/api/v1/self-review/proj/kan-1/findings"
 
 	for _, body := range []map[string]any{
-		{"angle": "myflow-fix", "note": "guard gap", "disposition": "fixed", "ref": "abc1234", "blastRadius": 2},
+		{"angle": "myflow-fix", "note": "guard gap", "disposition": "fixed", "ref": "abc1234"},
 		{"angle": "myflow-cost", "note": "redesign", "disposition": "filed", "ref": "KAN-9"},
 	} {
 		resp, raw := postJSON(t, url, body)
@@ -211,9 +204,8 @@ func TestSelfReviewFindingsEndpoint(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatalf("decode GET body: %v", err)
 	}
-	if len(got) != 2 || got[0].Disposition != "fixed" || got[1].Disposition != "filed" ||
-		got[0].BlastRadius == nil || *got[0].BlastRadius != 2 {
-		t.Errorf("GET = %+v, want the fixed row (blast radius 2) then the filed row", got)
+	if len(got) != 2 || got[0].Disposition != "fixed" || got[1].Disposition != "filed" {
+		t.Errorf("GET = %+v, want the fixed row then the filed row", got)
 	}
 }
 
@@ -235,7 +227,7 @@ func TestSelfReviewBundleReadsRequests(t *testing.T) {
 	repo := t.TempDir()
 	fs := newFakeStore()
 	fs.changes[changeKey("proj", "kan-1")] = store.Change{ProjectKey: "proj", Name: "kan-1", State: store.StateInProgress}
-	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, fs, fs, fs, fs, nil, api.WithSelfReviewGit(repoGit{}))
+	srv, err := api.New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, fs, fs, fs, fs, nil, api.ServerConfig{Git: repoGit{}})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}

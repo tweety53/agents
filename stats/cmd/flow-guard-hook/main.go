@@ -1,7 +1,7 @@
 // Command flow-guard-hook runs the Claude Code hooks, called as
 // `flow-guard-hook hook <name>` — the one call every registration `setup.sh global`
 // prints makes, `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`
-// (install_hook_binary). It is cmd/flow-guard's `hook` dispatch alone, linking
+// (install_hook_binary). It is cmd/flow's flow-guard `hook` dispatch alone, linking
 // guard/core and guard/hook and no other guard family, so the start-up every
 // tool call pays carries no guard a hook never runs
 // (TestFlowGuardHookLinksOnlyTheHookFamily, stats/internal/repotest). The hook
@@ -19,12 +19,11 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	_ "github.com/tweety53/agents/stats/internal/guard/hook" // registers core.Registry["hook"]
-	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // builtRepoRoot is the checkout setup.sh global built this binary from, set
 // with -ldflags -X, exported as FLOW_GUARD_REPO_ROOT over any inherited
-// value, as cmd/flow-guard does.
+// value, as cmd/flow does.
 var builtRepoRoot string
 
 func main() {
@@ -46,6 +45,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return core.CannotAnswer("hook")
 	}
 	env := core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd, Stdin: stdin,
-		Reasons: &core.Reasons{}, SlotGate: true, HookRuns: records.HookRunsPath(os.Getenv)}
+		Reasons: &core.Reasons{}}
 	return core.Registry["hook"](args[1:], env, stdout, stderr)
 }

@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,44 +48,36 @@ const boundaryConvention = "a stage run is attributed to the period containing i
 // database.
 type StatsStore interface {
 	LiveStateBoard(ctx context.Context, period store.Period, project, change *string) ([]store.LiveStateRow, error)
-	CostPerChange(ctx context.Context, period store.Period, project, model, change *string) ([]store.CostPerChangeRow, error)
-	StageLeaderboard(ctx context.Context, period store.Period, project, model *string) ([]store.StageLeaderboardRow, error)
+	CostPerChange(ctx context.Context, period store.Period, project, change *string) ([]store.CostPerChangeRow, error)
+	StageLeaderboard(ctx context.Context, period store.Period, project *string) ([]store.StageLeaderboardRow, error)
 	// StageLeaderboardProjects backs the stage-leaderboard response's projects (decision leaderboard-project-spend-method).
 	StageLeaderboardProjects(ctx context.Context, period store.Period) ([]store.ProjectSpend, error)
 	// TrendFinishedChanges backs the "trend" view (decision
 	// trend-endpoint-per-change-rows): every project's finished changes.
 	TrendFinishedChanges(ctx context.Context, period store.Period) ([]store.TrendChange, error)
-	WeeklyCosts(ctx context.Context, period store.Period, project, model *string) ([]store.WeeklyCostPoint, error)
+	WeeklyCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyCostPoint, error)
 	// DailyCosts backs the "daily-costs" view: WeeklyCosts per 24-hour bucket from period.From.
-	DailyCosts(ctx context.Context, period store.Period, project, model *string) ([]store.WeeklyCostPoint, error)
+	DailyCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyCostPoint, error)
 	// WeeklyModelEffortCosts backs the "weekly-model-effort-costs" view
 	// (decision model-effort-view): the request's project, no model filter.
 	WeeklyModelEffortCosts(ctx context.Context, period store.Period, project *string) ([]store.WeeklyModelEffortPoint, error)
 	// Reviewers backs the "reviewers" view (design.md's "Stats views ›
 	// reviewers", task 16): one row per review-panel slot's dispatch and
 	// finding record within period.
-	Reviewers(ctx context.Context, period store.Period, project, model *string, kind string) ([]store.ReviewerRow, error)
+	Reviewers(ctx context.Context, period store.Period, project *string, kind string) ([]store.ReviewerRow, error)
 	// ReviewerProjects backs the reviewers response's projects (decision reviewers-projects-dispatch-count).
 	ReviewerProjects(ctx context.Context, period store.Period) ([]store.ProjectDispatches, error)
-	QueryStageRuns(ctx context.Context, q store.Query) ([]store.StageRun, int, error)
+	QueryStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, int, error)
 	// GuardHealth backs the flow-health view's "guard-health" rows: one
 	// per guard that ran in the window and project (store/health.go).
 	GuardHealth(ctx context.Context, period store.Period, project *string) ([]store.GuardHealthRow, error)
 	// GuardHealthProjects backs the guard-health response's projects: the
 	// flow-health view's Project chips (decision guard-health-projects-param).
 	GuardHealthProjects(ctx context.Context, period store.Period) ([]store.ProjectGuardRuns, error)
-	// SelfReviewFindingsInPeriod backs the "self-review" view: every
-	// self-review finding recorded in the period, newest first.
-	SelfReviewFindingsInPeriod(ctx context.Context, period store.Period, project *string) ([]store.SelfReviewFindingRow, error)
 	// SelfReviewFindingsPage backs GET /api/v1/stats/self-review-findings: one page, never all rows.
 	SelfReviewFindingsPage(ctx context.Context, period store.Period, project *string, show, status string, limit, offset int) (store.SelfReviewPage, error)
 	// ReviewDynamics backs the "review-dynamics" view.
 	ReviewDynamics(ctx context.Context, period store.Period, project *string, kind string) (store.ReviewDynamics, error)
-	// CountRunsWithoutModel and ListModels back task 21's model filter:
-	// the former only called when a model filter is set (statsResponse's
-	// ExcludedNoModel), the latter GET /api/v1/models's only source.
-	CountRunsWithoutModel(ctx context.Context, period store.Period, project *string) (int, error)
-	ListModels(ctx context.Context, period store.Period, project *string) ([]string, error)
 	// AllRecordedRunsUnmeasured backs statsResponse's Unmeasured, below:
 	// the third arm between "not recorded" and "recorded as zero"
 	// (design.md, "the third arm of the absence distinction"). Called only
@@ -112,10 +103,10 @@ var _ StatsStore = (*store.Store)(nil)
 type statsHandler struct {
 	store  StatsStore
 	logger *slog.Logger
-	// changeFiles is WithChangeFiles' store: a finished change's saved plan.
+	// changeFiles is ServerConfig.ChangeFiles' store: a finished change's saved plan.
 	// Nil reads none.
 	changeFiles ChangeFileStore
-	// commitBase is WithCommitBase's value: the URL a fixed self-review
+	// commitBase is ServerConfig.CommitBase's value: the URL a fixed self-review
 	// finding's sha is appended to, or "" for no link.
 	commitBase string
 }
@@ -134,7 +125,6 @@ const (
 	viewWeeklyModelEffort viewName = "weekly-model-effort-costs"
 	viewReviewers         viewName = "reviewers"
 	viewGuardHealth       viewName = "guard-health"
-	viewSelfReview        viewName = "self-review"
 	viewReviewDynamics    viewName = "review-dynamics"
 )
 
@@ -145,7 +135,7 @@ const (
 var knownViews = []viewName{
 	viewStateBoard, viewCostPerChange, viewStageLeaderboard, viewTrend, viewWeeklyCosts, viewDailyCosts,
 	viewWeeklyModelEffort, viewReviewers,
-	viewGuardHealth, viewSelfReview, viewReviewDynamics,
+	viewGuardHealth, viewReviewDynamics,
 }
 
 func acceptedViewNames() string {
@@ -163,7 +153,7 @@ func acceptedViewNames() string {
 // surface) to "an unknown query *parameter*" on a route that has no
 // filter/sort surface of its own to delegate that check to.
 var statsQueryParams = map[string]bool{
-	"from": true, "to": true, "project": true, "change": true, "model": true,
+	"from": true, "to": true, "project": true, "change": true,
 	// "projects=1" asks stage-leaderboard or weekly-costs for its
 	// per-project spend, reviewers for its per-project dispatch count, and
 	// guard-health for its per-project guard-run count;
@@ -178,7 +168,7 @@ var statsQueryParams = map[string]bool{
 // unrecognised-parameter error message -- kept as one literal alongside the
 // map it names, rather than duplicated at each call site, so adding a
 // parameter to the map cannot silently leave the error message stale.
-const acceptedStatsQueryParamNames = "from, to, project, change, model, kind"
+const acceptedStatsQueryParamNames = "from, to, project, change, kind"
 
 // statsResponse is the JSON envelope every view answers with: the request
 // that was actually served (never merely echoed -- From/To are the parsed
@@ -189,13 +179,6 @@ const acceptedStatsQueryParamNames = "from, to, project, change, model, kind"
 // been recorded in the requested scope, before anything at all) -- see
 // (*statsHandler).recorded's doc comment for exactly what this does and
 // does not claim.
-// statsResponse's ExcludedNoModel is an *int, not an int with omitempty: an
-// int with omitempty would drop a genuinely-zero exclusion count from the
-// wire indistinguishably from "no filter was applied", which is exactly
-// the absence-is-never-zero confusion task 21 exists to avoid. A *int with
-// omitempty omits only a nil pointer -- absent means "no filter" -- and
-// still encodes a pointer to zero as an explicit 0, per this file's own
-// header comment on why no metric field here uses plain omitempty.
 //
 // Unmeasured is task 5's third arm, added deliberately alongside Recorded
 // rather than folded into it: Recorded carries one fact ("this period is
@@ -212,11 +195,9 @@ type statsResponse struct {
 	From               string   `json:"from"`
 	To                 string   `json:"to"`
 	Project            *string  `json:"project,omitempty"`
-	Model              *string  `json:"model,omitempty"`
 	BoundaryConvention string   `json:"boundaryConvention"`
 	Recorded           bool     `json:"recorded"`
 	Unmeasured         bool     `json:"unmeasured"`
-	ExcludedNoModel    *int     `json:"excludedNoModel,omitempty"`
 	Rows               any      `json:"rows"`
 	Projects           any      `json:"projects,omitempty"`
 }
@@ -314,8 +295,7 @@ type projectResolver interface {
 // resolveProjectParam is the one place a "project" query parameter is
 // turned into the project key a store query actually filters on. It is
 // shared by parsePeriodAndProject (every stats view, plus GET
-// /api/v1/models) and changes.go's parseChangeQuery (the changes list's
-// own "project" filter) so the stats-views requirement "The project
+// /api/v1/models) and the change heads route, so the stats-views requirement "The project
 // parameter accepts a display name" is applied identically at both call
 // sites rather than reimplemented at either.
 //
@@ -336,15 +316,15 @@ type projectResolver interface {
 // straight from projectResolver.ProjectKeysByDisplayName -- a store
 // failure, not a caller mistake -- so it can be told apart from every
 // other error resolveProjectParam and its two callers (parsePeriodAndProject
-// above, parseChangeQuery in changes.go) can return: a malformed period, a
+// above, the heads route) can return: a malformed period, a
 // missing "from"/"to", an ambiguous display name. All of those are genuine
 // client errors and stay 400; a *projectResolverError is a store call that
 // failed one line earlier than every other store call in these handlers,
 // and deserves the identical treatment: routed through mapStoreError via
 // writeParseOrStoreError below, for the same logged 500 and generic body.
 //
-// Before this existed, list() (changes.go), view() and listModels()
-// (stats.go) classified *any* error out of parseChangeQuery /
+// Before this existed, view() and listModels()
+// (stats.go) classified *any* error out of
 // parsePeriodAndProject as a 400, so a database failure here -- as opposed
 // to one line later, inside the store call each handler itself makes --
 // produced an unlogged 400 whose body carried the store's raw internal
@@ -357,8 +337,8 @@ type projectResolverError struct {
 func (e *projectResolverError) Error() string { return e.err.Error() }
 func (e *projectResolverError) Unwrap() error { return e.err }
 
-// writeParseOrStoreError reports the error parseChangeQuery or
-// parsePeriodAndProject returned: a *projectResolverError is unwrapped and
+// writeParseOrStoreError reports the error parsePeriodAndProject or
+// resolveProjectParam returned: a *projectResolverError is unwrapped and
 // routed through mapStoreError, exactly as every other store failure in
 // these handlers is; anything else is the client error it already was and
 // stays a 400 with its own message intact.
@@ -392,16 +372,7 @@ func resolveProjectParam(ctx context.Context, resolver projectResolver, value st
 
 // parseLimit parses a "limit" query value shared by both list-shaped
 // endpoints (this file's parseStageRunQuery and changes.go's
-// parseChangeQuery), rejecting a negative number -- store.NoLimit (-1) is
-// an internal sentinel that disables paging entirely, documented as such
-// on the Query type itself, and was never meant to be reachable by a
-// caller-supplied HTTP value. Before this existed, a caller sending
-// literal "-1" resolved to that exact sentinel and got every matching row
-// back with no LIMIT clause at all -- a real, reproduced gap (post-commit
-// review finding F3) in both list endpoints, not merely this task's new
-// one: the zero value ("limit unset") was already guarded by
-// Query.limit()'s own default, but an *explicit* negative value sent over
-// the wire never was.
+// parseStageRunFilter), rejecting a negative number.
 func parseLimit(v string) (int, error) {
 	n, err := strconv.Atoi(v)
 	if err != nil {
@@ -439,45 +410,16 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var model *string
-	if m := firstValue(values, "model"); m != "" {
-		model = &m
-	}
-	// The live state board's rows are changes, not stage runs: it has no
-	// model to restrict by. Rejecting outright, before this handler does
-	// any other work, is the one outcome the round's own spec allows --
-	// silently accepting and ignoring the parameter would make the
-	// control inert without saying so (the stats-views requirement,
-	// "A model restriction on the live state board").
-	if model != nil && name == viewStateBoard {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf(
-			"view %q does not accept a model restriction: its rows are changes, not stage runs", name))
-		return
-	}
 	// The trend view's rows are every project's finished changes, which its
-	// Flow changes landed figure needs, and a whole-life cost has no model:
-	// both restrictions are refused rather than silently ignored (decision
-	// trend-endpoint-refuses-filters).
-	if name == viewTrend && model != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf(
-			"view %q does not accept a model restriction: its rows are whole-life change costs", name))
-		return
-	}
+	// Flow changes landed figure needs: a project restriction is refused
+	// rather than silently ignored (decision trend-endpoint-refuses-filters).
 	if name == viewTrend && project != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf(
 			"view %q does not accept a project restriction: its rows span every project", name))
 		return
 	}
-	// Review dynamics splits its own series by model, so a restriction
-	// would hide the comparison the view exists to draw.
-	if model != nil && name == viewReviewDynamics {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf(
-			"view %q does not accept a model restriction: it compares models itself", name))
-		return
-	}
-
 	// The review kind only splits the two reviewer views; elsewhere it would
-	// be an inert control, so it is refused as a model restriction is.
+	// be an inert control, so it is refused as a project restriction on the trend view is.
 	switch kind := firstValue(values, "kind"); {
 	case kind == "":
 	case name != viewReviewers && name != viewReviewDynamics:
@@ -519,29 +461,12 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 		From:               period.From.UTC().Format(time.RFC3339Nano),
 		To:                 period.To.UTC().Format(time.RFC3339Nano),
 		Project:            project,
-		Model:              model,
 		BoundaryConvention: boundaryConvention,
 		Recorded:           recorded,
 		Unmeasured:         unmeasured,
 	}
 
-	// ExcludedNoModel is computed -- and only present on the wire -- when a
-	// model filter was actually applied (statsResponse's own doc comment):
-	// an unfiltered request pays nothing for this extra query, and a
-	// filtered one always reports the count, including the genuinely-zero
-	// case, rather than leaving a reader to wonder whether zero was
-	// computed or simply omitted.
-	if model != nil {
-		excluded, err := h.store.CountRunsWithoutModel(r.Context(), period, project)
-		if err != nil {
-			status, msg := mapStoreError(h.logger, "count runs without model for "+string(name), err)
-			writeError(w, status, msg)
-			return
-		}
-		resp.ExcludedNoModel = &excluded
-	}
-
-	rows, status, msg := h.rowsFor(r.Context(), name, period, project, model, values)
+	rows, status, msg := h.rowsFor(r.Context(), name, period, project, values)
 	if status != 0 {
 		writeError(w, status, msg)
 		return
@@ -591,11 +516,7 @@ func (h *statsHandler) view(w http.ResponseWriter, r *http.Request) {
 
 // rowsFor dispatches to the one view name names, returning either the
 // view's rows (status == 0) or the status and message to report instead.
-//
-// model is already known not to be set when name is viewStateBoard --
-// view rejects that combination before rowsFor is ever called -- so every
-// case below is free to pass it straight through.
-func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.Period, project, model *string, values map[string][]string) (rows any, status int, msg string) {
+func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.Period, project *string, values map[string][]string) (rows any, status int, msg string) {
 	switch name {
 	case viewStateBoard:
 		// "change" scopes the board to one change, server-side: the run
@@ -621,7 +542,7 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		if v := firstValue(values, "change"); v != "" {
 			changeName = &v
 		}
-		cost, err := h.store.CostPerChange(ctx, period, project, model, changeName)
+		cost, err := h.store.CostPerChange(ctx, period, project, changeName)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "cost per change", err)
 			return nil, s, m
@@ -629,7 +550,7 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		return toCostPerChangeDTOs(cost), 0, ""
 
 	case viewStageLeaderboard:
-		board, err := h.store.StageLeaderboard(ctx, period, project, model)
+		board, err := h.store.StageLeaderboard(ctx, period, project)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "stage leaderboard", err)
 			return nil, s, m
@@ -645,7 +566,7 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		return toTrendDTOs(trend), 0, ""
 
 	case viewWeeklyCosts:
-		weekly, err := h.store.WeeklyCosts(ctx, period, project, model)
+		weekly, err := h.store.WeeklyCosts(ctx, period, project)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "weekly costs", err)
 			return nil, s, m
@@ -653,7 +574,7 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 		return toWeeklyCostDTOs(weekly), 0, ""
 
 	case viewDailyCosts:
-		daily, err := h.store.DailyCosts(ctx, period, project, model)
+		daily, err := h.store.DailyCosts(ctx, period, project)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "daily costs", err)
 			return nil, s, m
@@ -674,15 +595,15 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 
 	case viewReviewers:
 		kind := firstValue(values, "kind")
-		reviewers, err := h.store.Reviewers(ctx, period, project, model, kind)
+		reviewers, err := h.store.Reviewers(ctx, period, project, kind)
 		if err != nil {
 			s, m := mapStoreError(h.logger, "reviewers", err)
 			return nil, s, m
 		}
 		return toReviewerDTOs(reviewers), 0, ""
 
-	case viewGuardHealth, viewSelfReview:
-		return h.healthRows(ctx, name, period, project, model)
+	case viewGuardHealth:
+		return h.healthRows(ctx, period, project)
 
 	case viewReviewDynamics:
 		d, err := h.store.ReviewDynamics(ctx, period, project, firstValue(values, "kind"))
@@ -711,20 +632,14 @@ func (h *statsHandler) rowsFor(ctx context.Context, name viewName, period store.
 // absence-is-not-a-value requirement both name: a period *before* the store
 // held anything is not a zero at all, and must not read as one.
 //
-// The earliest instant is resolved through QueryStageRuns -- sorted by
-// started_at ascending, limited to one row -- rather than a bespoke SQL
-// method, per the query-allowlist design: this file builds no SQL of its
-// own anywhere.
+// The earliest instant is the first row of QueryStageRuns, which orders by
+// started_at ascending.
 func (h *statsHandler) recorded(ctx context.Context, period store.Period, project *string) (bool, error) {
-	var filters []store.Filter
+	f := store.StageRunFilter{Limit: 1}
 	if project != nil {
-		filters = append(filters, store.Filter{Field: "project", Op: store.OpEq, Value: *project})
+		f.ProjectKey = *project
 	}
-	runs, _, err := h.store.QueryStageRuns(ctx, store.Query{
-		Filters: filters,
-		Sort:    []store.SortKey{{Field: "started_at"}},
-		Limit:   1,
-	})
+	runs, _, err := h.store.QueryStageRuns(ctx, f)
 	if err != nil {
 		return false, err
 	}
@@ -752,12 +667,6 @@ type stateBoardRowDTO struct {
 	UpdatedBy   string `json:"updatedBy"`
 	NextCommand string `json:"nextCommand"`
 
-	// PlannedTasks and CurrentTasks are the change's first and latest
-	// task-count observations (KAN-415) -- nil together when the change
-	// was never observed, absence-is-never-zero as the store states it.
-	PlannedTasks *int `json:"plannedTasks,omitempty"`
-	CurrentTasks *int `json:"currentTasks,omitempty"`
-
 	// RunCount, CostUsd, WallClockMs and Errors are the change's whole-life
 	// run totals (store.LiveStateRow).
 	RunCount    int     `json:"runCount"`
@@ -768,8 +677,7 @@ type stateBoardRowDTO struct {
 	WallClockMs int64   `json:"wallClockMs"`
 	Errors      int     `json:"errors"`
 
-	// The open stage run, the done-task count and the open run's session
-	// activity (store.LiveStateRow), each omitted when absent.
+	// The open stage run, and the done-task count (store.LiveStateRow), each omitted when absent.
 	CurrentStage          *string `json:"currentStage,omitempty"`
 	CurrentStageStartedAt *string `json:"currentStageStartedAt,omitempty"`
 	LastStage             *string `json:"lastStage,omitempty"`
@@ -784,10 +692,7 @@ type stateBoardRowDTO struct {
 	// SessionSeenAt is when the session last wrote to its transcript.
 	SessionSeenAt *string `json:"sessionSeenAt,omitempty"`
 	// OpenStageDispatches counts the dispatches begun in the open stage.
-	OpenStageDispatches int     `json:"openStageDispatches,omitempty"`
-	Activity            *string `json:"activity,omitempty"`
-	ActivityDetail      *string `json:"activityDetail,omitempty"`
-	ActivitySince       *string `json:"activitySince,omitempty"`
+	OpenStageDispatches int `json:"openStageDispatches,omitempty"`
 	// Command is the command of the change's latest stage run (KAN-1061),
 	// omitted without one.
 	Command string `json:"command,omitempty"`
@@ -896,7 +801,7 @@ func planTasks(r store.LiveStateRow, saved savedFile) []taskDTO {
 	})
 }
 
-// selfReviewTasks reads the self-review's own plan, the spectre
+// selfReviewTasks reads the self-review's own plan, the
 // change self-review-<name>, from that sub-run's own worktrees first, then
 // the change's. A task is done when
 // ticked, pending otherwise: a running dispatch's task id does not say which
@@ -935,10 +840,8 @@ func readPlan(r store.LiveStateRow, name string, saved savedFile, untick func(n 
 // worktrees are gone. saved is nil where no saved copy may be read.
 func readPlanFile(r store.LiveStateRow, name string, saved savedFile) ([]byte, bool) {
 	for _, root := range r.RepoRoots {
-		for _, changesDir := range []string{filepath.Join(root, ".flow", "changes"), filepath.Join(root, "spectre", "changes")} {
-			if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(changesDir, name), "tasks.md")); err == nil {
-				return b, true
-			}
+		if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, ".flow", "changes"), name), "tasks.md")); err == nil {
+			return b, true
 		}
 	}
 	if saved == nil {
@@ -982,21 +885,19 @@ func toStateBoardDTOs(rows []store.LiveStateRow, saved savedFile) []stateBoardRo
 			command = *r.Command
 		}
 		out[i] = stateBoardRowDTO{
-			ProjectKey:   r.ProjectKey,
-			Name:         r.Name,
-			State:        string(r.State),
-			UpdatedAt:    r.UpdatedAt.UTC().Format(time.RFC3339Nano),
-			UpdatedBy:    r.UpdatedBy,
-			NextCommand:  nextCommandFor(r.State),
-			PlannedTasks: r.PlannedTasks,
-			CurrentTasks: r.CurrentTasks,
-			RunCount:     r.RunCount,
-			CostUsd:      r.CostUsd,
-			Cost24h:      r.Cost24h,
-			Cost7d:       r.Cost7d,
-			Cost30d:      r.Cost30d,
-			WallClockMs:  r.WallClockMs,
-			Errors:       r.Errors,
+			ProjectKey:  r.ProjectKey,
+			Name:        r.Name,
+			State:       string(r.State),
+			UpdatedAt:   r.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			UpdatedBy:   r.UpdatedBy,
+			NextCommand: nextCommandFor(r.State),
+			RunCount:    r.RunCount,
+			CostUsd:     r.CostUsd,
+			Cost24h:     r.Cost24h,
+			Cost7d:      r.Cost7d,
+			Cost30d:     r.Cost30d,
+			WallClockMs: r.WallClockMs,
+			Errors:      r.Errors,
 
 			CurrentStage:          r.CurrentStage,
 			CurrentStageStartedAt: rfc3339OrNil(r.CurrentStageStartedAt),
@@ -1008,9 +909,6 @@ func toStateBoardDTOs(rows []store.LiveStateRow, saved savedFile) []stateBoardRo
 			Subagents:             r.Subagents,
 			SessionSeenAt:         rfc3339OrNil(r.SessionSeenAt),
 			OpenStageDispatches:   r.OpenStageDispatches,
-			Activity:              r.Activity,
-			ActivityDetail:        r.ActivityDetail,
-			ActivitySince:         rfc3339OrNil(r.ActivitySince),
 			Command:               command,
 
 			FixRounds:              r.FixRounds,
@@ -1223,9 +1121,9 @@ type stageRunDTO struct {
 	// ChangeName and ProjectKey are the owning change's public identity,
 	// read through the query's changes join (KAN-537), so a caller that
 	// can filter stage runs by session learns the change without a second
-	// lookup. ChangeName is nil -- omitted -- for an unattached plan
-	// session; ProjectKey falls back to the plan session's own project,
-	// the same COALESCE the allowlist's project_key filter entry maps.
+	// lookup. ChangeName is nil -- omitted -- for a run of no change;
+	// ProjectKey falls back to the run's own project, the same COALESCE
+	// the allowlist's project_key filter entry maps.
 	ChangeName *string `json:"changeName,omitempty"`
 	ProjectKey *string `json:"projectKey,omitempty"`
 	// AutoOpened marks a run the store opened for a dispatch that began
@@ -1266,25 +1164,25 @@ type listStageRunsResponse struct {
 	StageRuns []stageRunDTO `json:"stageRuns"`
 }
 
-// listStageRuns serves GET /api/v1/stage-runs?filter...&q=&sort=&limit=&offset=,
-// the stage-run counterpart of (*changeHandler).list: task 3.1's filter,
-// search, sort and page surface had store.QueryStageRuns as its only
-// implementation but no HTTP caller before this task (see this file's own
-// package doc comment). This handler is deliberately parallel to
-// (*changeHandler).list/parseChangeQuery rather than sharing code with it:
-// the two exist in separate files with separate review histories
-// (changes.go predates this task), and query.go's own allowlist -- not this
-// handler -- is what actually decides which field names either accepts, so
-// the duplication here is a thin, mechanical request-to-store.Query
-// translation, not a second copy of the logic that matters.
+// Page size for GET /api/v1/stage-runs: a request without "limit" gets
+// defaultStageRunLimit rows, and none gets more than maxStageRunLimit.
+const (
+	defaultStageRunLimit = 50
+	maxStageRunLimit     = 500
+)
+
+// listStageRuns serves GET /api/v1/stage-runs?<filters>&limit=&offset=,
+// oldest first, or newest first for sort=-started_at. The equality filters
+// are project (or project_key), name, command, stage and session_id; any
+// other parameter but the ignored "q" (and any other sort) is a 400.
 func (h *statsHandler) listStageRuns(w http.ResponseWriter, r *http.Request) {
-	q, err := parseStageRunQuery(r)
+	f, err := parseStageRunFilter(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	runs, total, err := h.store.QueryStageRuns(r.Context(), q)
+	runs, total, err := h.store.QueryStageRuns(r.Context(), f)
 	if err != nil {
 		status, msg := mapStoreError(h.logger, "list stage runs", err)
 		writeError(w, status, msg)
@@ -1298,110 +1196,49 @@ func (h *statsHandler) listStageRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listStageRunsResponse{Total: total, StageRuns: dtos})
 }
 
-// parseStageRunQuery turns r's query string into a store.Query -- see
-// parseChangeQuery (changes.go) for the identical shape this mirrors.
-func parseStageRunQuery(r *http.Request) (store.Query, error) {
+// parseStageRunFilter turns r's query string into a store.StageRunFilter.
+func parseStageRunFilter(r *http.Request) (store.StageRunFilter, error) {
 	values := r.URL.Query()
-	q := store.Query{Search: values.Get("q")}
+	f := store.StageRunFilter{Limit: defaultStageRunLimit}
 
-	if sortParam := values.Get("sort"); sortParam != "" {
-		for _, field := range strings.Split(sortParam, ",") {
-			field = strings.TrimSpace(field)
-			if field == "" {
-				continue
-			}
-			desc := false
-			if strings.HasPrefix(field, "-") {
-				desc = true
-				field = field[1:]
-			}
-			q.Sort = append(q.Sort, store.SortKey{Field: field, Desc: desc})
-		}
-	}
-
-	if v := values.Get("limit"); v != "" {
-		n, err := parseLimit(v)
-		if err != nil {
-			return store.Query{}, err
-		}
-		q.Limit = n
-	}
-	if v := values.Get("offset"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return store.Query{}, fmt.Errorf("invalid offset %q: must be an integer", v)
-		}
-		q.Offset = n
-	}
-
-	for field, vals := range values {
-		if reservedQueryParams[field] || len(vals) == 0 || vals[0] == "" {
+	for param, vals := range values {
+		if len(vals) == 0 || vals[0] == "" {
 			continue
 		}
-		q.Filters = append(q.Filters, store.Filter{Field: field, Op: store.OpEq, Value: vals[0]})
-	}
-	sort.Slice(q.Filters, func(i, j int) bool { return q.Filters[i].Field < q.Filters[j].Field })
-
-	return q, nil
-}
-
-// --- GET /api/v1/models ---
-
-// modelsQueryParams are the only parameters GET /api/v1/models interprets
-// -- "from", "to" and "project", exactly parsePeriodAndProject's own
-// surface -- rejecting anything else with 400 naming it, the same posture
-// statsQueryParams already takes on the view endpoint (this file's own
-// header comment).
-var modelsQueryParams = map[string]bool{"from": true, "to": true, "project": true}
-
-// modelsResponse is GET /api/v1/models's envelope: the period actually
-// applied (echoed back, like statsResponse's own From/To) and the distinct
-// models recorded in it, sorted, task 21's own source for "the set of
-// models offered" (the stats-views requirement) rather than a
-// hard-coded list this build would need rebuilding to extend.
-type modelsResponse struct {
-	From    string   `json:"from"`
-	To      string   `json:"to"`
-	Project *string  `json:"project,omitempty"`
-	Models  []string `json:"models"`
-}
-
-// listModels serves GET /api/v1/models?from=&to=&project=. It goes through
-// withDaemonHeader like every other route on this mux (server.go wraps the
-// whole mux, not each route individually), so a caller can still tell the
-// daemon's own answer from a proxy's.
-func (h *statsHandler) listModels(w http.ResponseWriter, r *http.Request) {
-	values := r.URL.Query()
-	for param := range values {
-		if !modelsQueryParams[param] {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf(
-				"unrecognised query parameter %q; accepted: from, to, project", param))
-			return
+		v := vals[0]
+		switch param {
+		case "project", "project_key":
+			f.ProjectKey = v
+		case "name":
+			f.ChangeName = v
+		case "command":
+			f.Command = v
+		case "stage":
+			f.Stage = v
+		case "session_id":
+			f.SessionID = v
+		case "limit":
+			n, err := parseLimit(v)
+			if err != nil {
+				return store.StageRunFilter{}, err
+			}
+			if n > 0 {
+				f.Limit = min(n, maxStageRunLimit)
+			}
+		case "offset":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return store.StageRunFilter{}, fmt.Errorf("invalid offset %q: must be a non-negative integer", v)
+			}
+			f.Offset = n
+		case "sort":
+			f.Newest = v == "-started_at"
+		case "q":
+		default:
+			return store.StageRunFilter{}, fmt.Errorf("unknown parameter %q", param)
 		}
 	}
-
-	period, project, err := parsePeriodAndProject(r.Context(), h.store, values)
-	if err != nil {
-		writeParseOrStoreError(w, h.logger, "resolve project for list models", err)
-		return
-	}
-
-	models, err := h.store.ListModels(r.Context(), period, project)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, "list models", err)
-		writeError(w, status, msg)
-		return
-	}
-	if models == nil {
-		models = []string{}
-	}
-
-	writeJSON(w, http.StatusOK, modelsResponse{
-		From:    period.From.UTC().Format(time.RFC3339Nano),
-		To:      period.To.UTC().Format(time.RFC3339Nano),
-		Project: project,
-		Models:  models,
-	})
+	return f, nil
 }
 
 type selfReviewRowDTO struct {
@@ -1413,7 +1250,6 @@ type selfReviewRowDTO struct {
 	Note        string `json:"note"`
 	Disposition string `json:"disposition"`
 	Ref         string `json:"ref"`
-	BlastRadius *int   `json:"blastRadius"`
 	Severity    string `json:"severity"`
 	// Detail is the finding's full markdown body; ReviewStatus is a suggestion's to-review, approved or declined.
 	Detail       string `json:"detail"`
@@ -1454,7 +1290,6 @@ func toSelfReviewDTOs(rows []store.SelfReviewFindingRow, commitBase string) []se
 			Note:         r.Note,
 			Disposition:  r.Disposition,
 			Ref:          r.Ref,
-			BlastRadius:  r.BlastRadius,
 			Kind:         r.Kind,
 			Impact:       r.Impact,
 			Evidence:     r.Evidence,

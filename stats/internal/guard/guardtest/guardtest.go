@@ -57,7 +57,7 @@ const ProjectCommands = `
 | ` + "`remove`" + ` | ` + "`./scripts/workspace remove`" + ` |
 `
 
-// TestPolicy is `flow policy get` as 0061_role_pairs.sql seeds it: the
+// TestPolicy is `flow policy get` as 0001_schema.sql seeds it: the
 // Allowed pairs table as it stood when the pairs moved into flowd
 // (testdata/policy.json, which cmd/flow's and internal/api's tests read too).
 // Embedded, not read off the working directory, so it needs no locating.

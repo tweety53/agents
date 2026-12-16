@@ -87,29 +87,28 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		g(work, "init", "-q", "--bare", "-b", "main", origin)
 		g(work, "init", "-q", "-b", "main", main)
 		write(main+"/base.txt", "base\n", 0o644)
-		write(main+"/.gitignore", ".flow/sdd/\n.flow/changes/\n.superpowers/\nspectre/changes/\n", 0o644)
+		write(main+"/.gitignore", ".flow/sdd/\n.flow/changes/\n", 0o644)
 		if r == "a" {
 			write(main+"/.flow/project.md", "# project\n\n## default landing route\n\nmerge and push\n", 0o644)
-			write(main+"/spectre/peers", "b ../b\n", 0o644)
+			write(main+"/.flow/peers", "b ../b\n", 0o644)
 		}
 		g(main, "add", "-A")
 		g(main, "commit", "-qm", "base")
 		g(main, "remote", "add", "origin", origin)
 		g(main, "push", "-q", "-u", "origin", "main")
 		g(main, "remote", "set-head", "origin", "main")
-		g(main, "worktree", "add", "-q", "-b", "spectre/demo", wt, "main")
+		g(main, "worktree", "add", "-q", "-b", "flow/demo", wt, "main")
 		write(wt+"/work-"+r+".txt", "work in "+r+"\n", 0o644)
 		g(wt, "add", "-A")
 		g(wt, "commit", "-qm", "feat("+r+"): task 1", "-m", "Task-Id: 1")
 		worktrees[wt] = g(main, "rev-parse", "main")
 	}
-	c := work + "/a-worktrees/demo/spectre/changes/demo"
+	c := work + "/a-worktrees/demo/.flow/changes/demo"
 	write(c+"/tasks.md", "# Tasks\n\n- [x] 1. Do the work\n", 0o644)
 	write(c+"/link.md", "# demo\n\n## Parts\n\n`b:demo`\n\n## Branch\n\nmain\n\n## Merge order\n\n1. `b`\n2. `.`\n", 0o644)
 	write(work+"/bin/flow", landFlowStub, 0o755)
-	write(work+"/bin/spectre", "#!/usr/bin/env bash\nexit 1\n", 0o755)
 	write(work+"/statedir/.keep", "", 0o644)
-	rec, _ := json.Marshal(map[string]any{"state": "IN_PROGRESS", "branch": "spectre/demo", "worktrees": worktrees,
+	rec, _ := json.Marshal(map[string]any{"state": "IN_PROGRESS", "branch": "flow/demo", "worktrees": worktrees,
 		"jiraIssue": "KAN-1", "prUrl": nil, "updatedBy": "/flow"})
 	write(work+"/state.json", string(rec)+"\n", 0o644)
 
@@ -147,7 +146,7 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		if files := g(work, "--git-dir", work+"/"+r+"-origin.git", "ls-tree", "--name-only", "main"); !strings.Contains(files, "work-"+r+".txt") {
 			t.Errorf("origin %s main holds %q, want the change's work-%s.txt", r, files, r)
 		}
-		if g(wt, "config", "branch.spectre/demo.flowLandBase") == "" {
+		if g(wt, "config", "branch.flow/demo.flowLandBase") == "" {
 			t.Errorf("%s: no flowLandBase recorded", wt)
 		}
 	}

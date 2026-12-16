@@ -92,10 +92,9 @@ Work only in `COPIES:`, never `git worktree add`; compare against base via `git 
 Batch all planned mutants per package/module in **one edit pass** behind `FLOW_MUTANT=1..N` (flip
 condition, drop guard, move boundary, remove branch), verify the edits landed (`git diff`), and
 confirm `FLOW_MUTANT=0` passes before judging survivors. Compile **once** per package/module (never
-repo-wide or concurrent builds) — e.g. `go test -c -o /tmp/pkg.test ./pkg` — then run
-`FLOW_MUTANT=1..N` **in parallel** in a single shell command, uncached, fail-fast (`-test.failfast`
-/ `--bail=1`), filtered by covering test name prefix (for non-compiled suites, run `FLOW_MUTANT=1..N`
-in one parallel/batched command with fail-fast and file/name filtering). **Fast tests first:** run
+repo-wide or concurrent builds; e.g. `go test -c -o /tmp/pkg.test ./pkg`), then run `FLOW_MUTANT=1..N`
+**in parallel** in one shell command, uncached, fail-fast (`-test.failfast` / `--bail=1`), filtered by
+covering test name. **Fast tests first:** run
 unit tests against every mutant, and run slower database-backed or integration tests only for
 mutants that survive them. Fall back to single-edit mutation only when an edit cannot be guarded by
 an env var (struct tags, signatures, schema). Uncaught mutant = finding with a single-mutation

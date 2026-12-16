@@ -27,8 +27,8 @@
 import { useState } from "react";
 import type { StageLeaderboardRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
-import { Panel } from "../components/Panel";
-import { PERIOD_DAYS, type PeriodChip, formatUsdCompact, sum, windowFor } from "../format";
+import { QueryState } from "../components/QueryState";
+import { PERIOD_DAYS, type PeriodChip, formatUsdCompact, pct, sum, windowFor } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
 import { stageLabel } from "../lib/stageLabel";
@@ -49,7 +49,6 @@ interface Ranked {
   prev: number | null;
 }
 
-const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
 const key = (r: StageLeaderboardRow) => `${r.command}\u0000${r.stage}`;
 
 // The change against the previous window; null ("new") without a previous spend.
@@ -181,7 +180,7 @@ export function StageLeaderboard() {
           </div>
           <div className="lb-tile sl-t-top">
             <span className="lb-lbl">Top 3 stages</span>
-            <span className="lb-val">{total ? pct(sum(top3.map((r) => r.row.totalCostUsd)), total) : "0%"}</span>
+            <span className="lb-val">{total ? pct(sum(top3.map((r) => r.row.totalCostUsd)) / total) : "0%"}</span>
             <span className="sl-note">of the spend</span>
             <ol className="sl-list">
               {top3.map((r, i) => (
@@ -191,7 +190,7 @@ export function StageLeaderboard() {
                     <StageCell stage={r.row.stage} command={cmdNote(r.row)} />
                   </div>
                   <span className="sl-num">{formatUsdCompact(r.row.totalCostUsd)}</span>
-                  <span className="sl-num lb-muted">{pct(r.row.totalCostUsd, total)}</span>
+                  <span className="sl-num lb-muted">{pct(r.row.totalCostUsd / total)}</span>
                 </li>
               ))}
             </ol>
@@ -221,10 +220,7 @@ export function StageLeaderboard() {
         </div>
         <div className="lb-scroll">
           {!ready ? (
-            // Loading, error, not-recorded and unmeasured read as Panel renders them.
-            <Panel title="Top 10 stages by spend" state={cur.status === "ready" && prev.status !== "ready" ? prev : cur}>
-              {() => null}
-            </Panel>
+            <QueryState title="Top 10 stages by spend" state={cur.status === "ready" && prev.status !== "ready" ? prev : cur} />
           ) : !rs.length ? (
             <div className="sl-empty">No costed stage runs in this period.</div>
           ) : (
@@ -252,7 +248,7 @@ export function StageLeaderboard() {
                     </td>
                     <td className="sl-cmd">{r.command}</td>
                     <td className="r">{bar(r.totalCostUsd)}</td>
-                    <td className="r">{pct(r.totalCostUsd, total)}</td>
+                    <td className="r">{pct(r.totalCostUsd / total)}</td>
                     <td className="r">
                       <Delta cur={r.totalCostUsd} prev={p} />
                     </td>
@@ -268,7 +264,7 @@ export function StageLeaderboard() {
                     <td>Other {rest.length} stages</td>
                     <td></td>
                     <td className="r">{bar(restTotal)}</td>
-                    <td className="r">{pct(restTotal, total)}</td>
+                    <td className="r">{pct(restTotal / total)}</td>
                     <td className="r">
                       <Delta cur={restTotal} prev={sum(rest.map((r) => r.prev ?? 0))} />
                     </td>

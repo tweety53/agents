@@ -211,8 +211,7 @@ func transcriptLine(r flagged, root string) string {
 		key, d.Role, request, outcome, cost, strings.Join(r.reasons, ", "), transcriptOf(d, root))
 }
 
-// transcriptOf is the dispatch's transcript path under root, derived the way
-// flowd's time-split harvest derives it: an inline row's work is its
+// transcriptOf is the dispatch's transcript path under root, derived: an inline row's work is its
 // session's own transcript, any other row's its agent's
 // subagents/agent-<id>.jsonl, looked for under its session first.
 func transcriptOf(d records.Dispatch, root string) string {
