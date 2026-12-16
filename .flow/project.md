@@ -52,6 +52,30 @@ cd stats && make -s web-dist && cd web && npx tsc -b
 
 Auto-fix (Go only): `cd stats && gofmt -w .`.
 
+## visual verification
+
+`ui paths` names the SPA source (`stats/web/**`) and the package that embeds and serves its build
+(`stats/internal/web/**`); Go API code draws no frame. The app under test is the live dev stack at
+`http://127.0.0.1:4173`, which a capture never stops or restarts; it serves the main checkout's
+build, so a change's own look shows once it has landed and `make -C stats restart` has run (step 7
+of `/flow-interactive`). `capture` (`stats/web/scripts/capture.mjs`) opens the dashboard home, the
+run page of the first listed change and Daily costs headless, light theme, 1440x900, full page,
+waits for network idle and for every "Loading…" to clear, and writes `stats/web/.captures/*.png` (git-ignored). It exits non-zero when
+the app is down, a request fails or a page errors, or a PNG is missing. There are no mockups or
+baselines: the screenshots go to the verifier, who checks them against the operator's ask.
+`<specs>` is accepted and ignored; the route list is fixed.
+
+| Setting | Value |
+|---------|-------|
+| `ui paths` | `stats/web/**`, `stats/internal/web/**` |
+| `screenshots` | `stats/web/.captures` |
+
+| Command | Runs |
+|---------|------|
+| `setup` | `cd stats/web && npm ci && npx playwright install chromium` |
+| `verify` | `cd stats/web && node scripts/capture.mjs <specs>` |
+| `capture` | `cd stats/web && node scripts/capture.mjs` |
+
 ## stop
 
 No command. Never stop or drop `flowd` (`127.0.0.1:4173`), `flow-postgres` (port `5433`), or the `flow` database. The only sanctioned restart is `make -C <main>/stats restart` after landing a `stats/` change.

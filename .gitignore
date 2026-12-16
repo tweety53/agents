@@ -18,6 +18,8 @@ stats/web/node_modules/
 node_modules/
 /.playwright-mcp/
 stats/web/dist/
+# The visual verifier's screenshots (stats/web/scripts/capture.mjs): replaced every run, never baselines.
+stats/web/.captures/
 # The Vite build's actual outDir (stats/web/vite.config.ts): inside
 # internal/web, not stats/web/dist, so //go:embed can reach it without a
 # "../" pattern (see internal/web/embed.go's own doc comment). Not
