@@ -208,11 +208,12 @@ func hasSDDMarker(wt, change string) bool {
 
 // gateLandedRequest is design.md's Request-end guard, run in-process before
 // the write, after the change's project lookup: the
-// change's checkout (the linked worktree on branch <change>-r<n>, marker or
-// not, else the first linked worktree carrying .superpowers/sdd/<change>/, else the
-// main checkout when it carries it), commit an ancestor of
-// origin/<base> and base an ancestor of commit, .superpowers/ gitignored in
-// that checkout and tracked at commit by no path, commit the sha the
+// change's checkout (the linked worktree on branch <change>-r<n>, found with
+// or without the sdd marker for a same-repo request, else the first linked
+// worktree carrying .superpowers/sdd/<change>/, else the main checkout when
+// it carries it), commit an ancestor of
+// origin/<base> and base an ancestor of commit, the scratch directory
+// gitignored in the session's marker-carrying checkout and tracked at commit by no path, commit the sha the
 // checkout's flow-lint-green holds when it declares a `## lint` list (a
 // green lint list stamped it — kan-1081 self-review, F1), the request's
 // latest /flow-interactive flow.verify run ended completed, and -- when
@@ -221,7 +222,8 @@ func hasSDDMarker(wt, change string) bool {
 // names a file modified between the run's begin and end; no duration is
 // evidence. A request landed in another repository (crossRepo: -C's
 // project is not the change's) whose checkout carries no
-// .superpowers/sdd/<change>/ is checked in -C's checkout itself, without
+// .superpowers/sdd/<change>/ (a markerless -r<n> worktree there does not
+// count) is checked in -C's checkout itself, without
 // the .superpowers/ checks: the session's scratch lives in the session's
 // repository, not that one. 0 passes; 1
 // refuses with one line naming the failed check.
@@ -230,27 +232,35 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
 		return 1
 	}
-	wt := requestWorktree(deps, f.dir, f.change, n)
-	if wt == "" {
-		if main, carrying, err := changeCheckouts(deps, f.dir, f.change); err == nil {
-			for _, c := range carrying {
-				if !hasSDDMarker(c, f.change) {
-					continue
+	// session is the change's marker-carrying checkout; req is request n's
+	// own worktree. Lint and stamp are read in req; the scratch ignore check
+	// runs in the checkout that carries the scratch.
+	session := ""
+	if main, carrying, err := changeCheckouts(deps, f.dir, f.change); err == nil {
+		for _, c := range carrying {
+			if !hasSDDMarker(c, f.change) {
+				continue
+			}
+			if c != main {
+				if session == "" || session == main {
+					session = c
 				}
-				if c != main {
-					if wt == "" || wt == main {
-						wt = c
-					}
-					continue
-				}
-				if wt == "" {
-					wt = c
-				}
+				continue
+			}
+			if session == "" {
+				session = c
 			}
 		}
 	}
-	scratch := wt != "" && hasSDDMarker(wt, f.change)
-	if !scratch && crossRepo {
+	wt, scratchWT := session, session
+	if req := requestWorktree(deps, f.dir, f.change, n); req != "" {
+		if hasSDDMarker(req, f.change) {
+			wt, scratchWT = req, req
+		} else if !crossRepo {
+			wt = req
+		}
+	}
+	if scratchWT == "" && crossRepo {
 		if top, err := deps.gitRoot(f.dir); err == nil {
 			wt = top
 		}
@@ -274,13 +284,13 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	// The session's edit scripts live under .superpowers/sdd/<change>/ in
 	// this checkout: a project that does not ignore the directory lands them
 	// on its default branch with the first request (kan-1080 self-review, F3).
-	if scratch {
+	if scratchWT != "" {
 		checkDir := ".flow/sdd/"
-		if fi, err := os.Stat(filepath.Join(wt, ".flow/sdd", f.change)); err != nil || !fi.IsDir() {
+		if fi, err := os.Stat(filepath.Join(scratchWT, ".flow/sdd", f.change)); err != nil || !fi.IsDir() {
 			checkDir = ".superpowers/"
 		}
-		if _, err := deps.git(wt, "check-ignore", "-q", "--no-index", checkDir); err != nil {
-			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, wt)
+		if _, err := deps.git(scratchWT, "check-ignore", "-q", "--no-index", checkDir); err != nil {
+			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, scratchWT)
 		}
 	}
 	first, err := scratchTracked(deps, wt, commit)

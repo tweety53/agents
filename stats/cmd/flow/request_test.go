@@ -679,6 +679,11 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 	if code, stderr := end("5"); code != 0 || d.count("POST") != 1 {
 		t.Errorf("markerless -r5 worktree: exit=%d writes=%d stderr=%q, want 0 from the -r5 worktree", code, d.count("POST"), stderr)
 	}
+	// The scratch ignore check still runs, against the session's checkout.
+	fx.unignore(t)
+	if code, stderr := end("5"); code != 1 || !strings.Contains(stderr, "is not gitignored") || d.count("POST") != 0 {
+		t.Errorf("markerless -r5, scratch not ignored: exit=%d writes=%d stderr=%q, want 1 naming not gitignored", code, d.count("POST"), stderr)
+	}
 }
 
 // TestRecordRequestEndReadsTheChangesProject pins a request landed in
