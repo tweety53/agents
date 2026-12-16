@@ -3,6 +3,7 @@
 // decision names no model: each line shows the pair the run's own dispatch for that point was given
 // (matched by its key), else the pair the decision names for it, else "not run yet".
 
+import { useState } from "react";
 import type { RecordDispatch } from "../api";
 
 // Older rows hold `pairs` as prose rather than a list; this panel ignores those.
@@ -120,20 +121,27 @@ function lines(d: Decision, dispatches: RecordDispatch[], titles: Map<string, st
 const versioned = (pairs: string, versionOf: (model: string) => string) => pairs.replace(/(^| \/ )(\S+)(?= · | \/ | \(|$)/g, (_, sep, model) => sep + versionOf(model));
 
 export function DecisionsPanel({ decision, dispatches = [], versionOf = (m) => m, titles = new Map() }: { decision: Decision; dispatches?: RecordDispatch[]; versionOf?: (model: string) => string; titles?: Map<string, string> }) {
+  const [open, setOpen] = useState(false);
+  const rows = lines(decision, dispatches, titles);
   return (
     <section className="lb-panel" aria-label="Decisions">
       <div className="lb-panel-h">
         <span>Decisions</span>
         {decision.class && <span className="lb-panel-note">{[decision.class, decision.execution].filter(Boolean).join(" · ")}</span>}
+        <button type="button" className="lb-plan-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide" : `Show ${rows.length}`}
+        </button>
       </div>
-      <div className="lb-panel-b lb-decisions">
-        {lines(decision, dispatches, titles).map((l, i) => (
-          <div key={i} className="lb-decision" data-testid="decision-row" title={l.reason}>
-            <span className="lb-n">{l.role}</span>
-            <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>{versioned(l.model, versionOf)}</span>
-          </div>
-        ))}
-      </div>
+      {open && (
+        <div className="lb-panel-b lb-decisions">
+          {rows.map((l, i) => (
+            <div key={i} className="lb-decision" data-testid="decision-row" title={l.reason}>
+              <span className="lb-n">{l.role}</span>
+              <span className={l.model === "not run yet" ? "lb-muted r" : "r"}>{versioned(l.model, versionOf)}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
