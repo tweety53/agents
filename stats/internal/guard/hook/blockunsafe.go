@@ -27,10 +27,6 @@ import (
 //   - a bare `git stash pop|apply|drop|branch`, one naming no `stash@{N}`;
 //   - a `git worktree add` whose target is relative or holds `~`, a variable or a substitution, or
 //     lies inside a main checkout on any branch;
-//   - from a subagent, in a task worktree (a linked worktree on a `<change>-t<digits>` branch; the cwd
-//     moved by `cd`), a file edit by `sed -i`, `perl -i`
-//     or a python/node heredoc, -c or -e body that writes (task-worktree-script-edit; use Edit/Write,
-//     or mark a bulk transform with `# bulk-transform`). A command after a `|` is a filter and passes;
 //   - an unscoped full test suite: `gradlew`/`gradle` running `test`, `allTests`, `check`, `build`,
 //     `assemble`, `desktopTest` or `wasmJsBrowserTest` (bare or `:<module>:`-qualified) with no
 //     `--tests` selector, `--dry-run` or `-m`; `playwright test` naming no spec, `--grep` or
@@ -186,9 +182,6 @@ func bucBashDenial(env core.Env, command, cwd, agent string) string {
 			}
 			i = j
 		}
-	}
-	if agent != "" {
-		return bucTaskShellDenial(env, lines, cwd)
 	}
 	return ""
 }
