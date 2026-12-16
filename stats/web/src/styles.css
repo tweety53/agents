@@ -1197,3 +1197,10 @@ td.lb-clip { max-width: 0; width: 100%; }
 .sr-actions input { flex: 1; font: inherit; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-1); color: var(--text-primary); }
 .sr-err { color: var(--danger, #c0392b); }
 
+
+/* Run detail: one dense strip of inline label/value pairs; hints ride the cell's title tooltip. */
+.lb-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; padding: 6px 14px; }
+.lb-strip-main { display: contents; }
+.lb-strip .lb-kpi { display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0; }
+.lb-strip .lb-kpi-val { font-size: 15px; padding: 0; }
+.lb-strip .lb-hint { display: none; }

@@ -25,15 +25,14 @@ import { asObject, readCacheReadTokens, readCostUsd, readEffort, readMainModels,
 import { projectLabel } from "../lib/projectLabel";
 import { describeDispatch } from "../lib/describeDispatch";
 import { DecisionsPanel, type Decision } from "../components/DecisionsPanel";
-import { agentsDone, dispatchTasks, mainAction, runningTask } from "../lib/runningTask";
+import { agentsDone, dispatchTasks, mainAction } from "../lib/runningTask";
 import { effectiveActivity, sessionAlive } from "../lib/sessionAlive";
 import { stageLabel } from "../lib/stageLabel";
-import { ActivityBadge, StatePill } from "./StateBoard";
-import { taskCount } from "../lib/taskCount";
+import { StatePill } from "./StateBoard";
 import { SR_STEPS, selfReviewNow, srStep, type SrStep } from "../lib/selfReviewNow";
 import { canonicalStage, stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
-import { currentRequest, focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
+import { focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
 import { roleGroups, groupByStage, type RoleGroups } from "../lib/runGroups";
 import { STEP_CLASS, STEP_MARK, TASK_MARK, doneOf, requestLook, uniqueKeys, workStatus, type PhaseStatus } from "../lib/taskStates";
 import { barWidth, requestCosts, topCosts } from "../lib/histogram";
@@ -44,13 +43,13 @@ export interface RunDetailProps {
   change: string;
 }
 
-function Kpi({ label, value, hint, children }: { label: string; value: ReactNode; hint?: ReactNode; children?: ReactNode }) {
+function Kpi({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
+  const tip = typeof hint === "string" ? hint : undefined;
   return (
-    <div className="lb-kpi" role="group" aria-label={label}>
+    <div className="lb-kpi" role="group" aria-label={label} title={tip}>
       <span className="lb-lbl">{label}</span>
       <span className="lb-kpi-val">{value}</span>
       {hint && <span className="lb-hint">{hint}</span>}
-      {children}
     </div>
   );
 }
@@ -1056,9 +1055,6 @@ export function RunDetail({ project, change }: RunDetailProps) {
             effort: readEffort(mainMetrics) ?? undefined,
             since: inline?.startedAt ?? (openRun ? openRun.startedAt : (mainRun.endedAt ?? mainRun.startedAt)),
           };
-          const request = interactive ? currentRequest(board) : undefined;
-          const nowTask = request ? `Request ${request.n}: ${request.title}` : board ? runningTask(board) : null;
-          const count = board && taskCount(board);
           const agentCount = subagents.length + (mainAgent ? 1 : 0);
           const mainStatus: AgentStatus = waitingNext
             ? "idle"
@@ -1207,40 +1203,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
 
           return (
             <>
-              <section className="lb-panel lb-kpis" aria-label="Run totals">
-                <Kpi
-                  label="Now running"
-                  value={
-                    openRun ? (
-                      <>
-                        <span className="lb-live-dot" /> <span title={openRun.stage}>{stageLabel(openRun.stage)}</span>
-                      </>
-                    ) : waitingNext ? (
-                      <>
-                        <span className="lb-ring" /> {board?.activity === "ended" ? "Session closed" : "Waiting for the next request"}
-                      </>
-                    ) : betweenStages ? (
-                      <>
-                        <span className="lb-live-dot" /> Working between stages
-                      </>
-                    ) : (
-                      <span className="lb-muted">—</span>
-                    )
-                  }
-                  hint={
-                    <>
-                      {openRun &&
-                        !interactive &&
-                        `for ${formatSpan(now - Date.parse(openRun.startedAt))}${
-                          count?.total !== undefined ? ` · tasks ${count.done}/${count.total}` : ""
-                        }`}
-                      {nowTask && <div className="lb-task-now">{nowTask}</div>}
-                      {board && !waitingNext && (mainAction(board) ? <div className="lb-task-now">{mainAction(board)}</div> : agentsDone(board) && <div className="lb-task-now">Agents done, main is wrapping up the stage</div>)}
-                    </>
-                  }
-                >
-                  {(openRun || betweenStages) && !waitingNext && board && <ActivityBadge row={board} now={now} />}
-                </Kpi>
+              <section className="lb-panel lb-strip" aria-label="Run totals">
                 <Kpi
                   label="Total cost"
                   value={<span className="lb-num">{unpricedTotal.length ? "unpriced" : totalCost === null ? "—" : formatUsd(totalCost)}</span>}
@@ -1252,22 +1215,15 @@ export function RunDetail({ project, change }: RunDetailProps) {
                   value={<span className="lb-num">{measured.length === 0 ? "—" : `${(input / 1e6).toFixed(2)}M`}</span>}
                   hint={input > 0 ? `cache reads ${Math.round((cached / input) * 100)}%` : undefined}
                 />
+                {board && (
+                  <span className="lb-strip-main" role="group" aria-label="Main totals">
+                    <Kpi label="Fix rounds" value={<span className="lb-num">{board.fixRounds}</span>} />
+                    <Kpi label="Full panel runs" value={<span className="lb-num">{board.fullPanelRuns}</span>} hint={`of ${board.panelRuns} panel rounds`} />
+                    <Kpi label="Reviewer runs" value={<span className="lb-num">{board.reviewerRuns}</span>} />
+                    <Kpi label="Findings" value={<Cim c={board.critical} i={board.important} m={board.minor} />} />
+                  </span>
+                )}
               </section>
-              {board && (
-                <div className="lb-kpi-groups">
-                  <section className="lb-panel" aria-label="Main totals">
-                    <div className="lb-panel-h">
-                      <span>Main</span>
-                    </div>
-                    <div className="lb-kpis">
-                      <Kpi label="Fix rounds" value={<span className="lb-num">{board.fixRounds}</span>} />
-                      <Kpi label="Full panel runs" value={<span className="lb-num">{board.fullPanelRuns}</span>} hint={`of ${board.panelRuns} panel rounds`} />
-                      <Kpi label="Reviewer runs" value={<span className="lb-num">{board.reviewerRuns}</span>} />
-                      <Kpi label="Findings" value={<Cim c={board.critical} i={board.important} m={board.minor} />} />
-                    </div>
-                  </section>
-                </div>
-              )}
 
               {/* Two independent stacks right under the KPI strip -- agents and work panels left, their plans right -- each card its own height; an interactive session's stage runs and cost rail join them. */}
               <div className={`lb-work${interactive ? " lb-work-interactive" : ""}`}>

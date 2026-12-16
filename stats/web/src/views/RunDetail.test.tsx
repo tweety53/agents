@@ -219,6 +219,8 @@ describe("a change with more stage runs than one page holds", () => {
     const totalCost = await screen.findByRole("group", { name: "Total cost" });
     expect(within(totalCost).getByText("$99.99")).toBeInTheDocument();
     expect(within(totalCost).queryByText("$2.00")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Now running" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Run totals" })).getByRole("group", { name: "Active time" })).toBeInTheDocument();
   });
 });
 
