@@ -616,6 +616,15 @@ describe("daily costs", () => {
     await userEvent.click(later);
     await waitFor(() => expect(lastParams().to.getTime()).toBe(now.to.getTime()));
   });
+
+  it("daily costs counts a reset day's use before and after the reset", async () => {
+    // 06-18 ends at 95; on 06-19 the quota peaks at 100, resets, and reads 10: (100 - 95) + 10.
+    const at = (day: number, h: number, pct: number) => ({ takenAt: new Date(2026, 5, day, h).toISOString(), pct });
+    quotaGetMock.mockResolvedValue([at(18, 22, 95), at(19, 6, 100), at(19, 9, 10)]);
+    await renderDaily();
+    const last = (await screen.findAllByTestId("dc-bar")).at(-1)!;
+    expect(await within(last).findByText("+15%")).toBeInTheDocument();
+  });
 });
 
 describe("AgentRoles", () => {

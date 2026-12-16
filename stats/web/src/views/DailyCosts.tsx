@@ -5,9 +5,10 @@
 // from one daily-costs fetch over the whole recorded span, so it does not move
 // with Range. Each bar carries the quota % that day used and the day's dollars
 // per 1 % of quota, derived from the hourly weekly-quota snapshots
-// `flow quota snapshot` stores: the day's last snapshot less the day before's
-// last, or the day's last itself when it dropped, a new quota week. A day with
-// no snapshot, or whose day before has none, shows no note.
+// `flow quota snapshot` stores: the sum of each snapshot's step from the one
+// before it (the day before's last for the first), a step being the rise, or
+// the new reading itself when it dropped, a new quota week. A day with no
+// snapshot, or whose day before has none, shows no note.
 import { useEffect, useState } from "react";
 import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
@@ -77,7 +78,7 @@ export function DailyCosts() {
   const dayTotals = (rows ?? []).map((r) => r.overallUsd ?? 0);
   const means = WEEKDAYS.map((w) => meanOf(w) ?? 0);
 
-  // Snapshots from the day before the window's first day to the end of its last: a day's use is its last snapshot less the day before's.
+  // Snapshots from the day before the window's first day to the end of its last: a day's use is the steps between its snapshots, the first from the day before's last.
   const qFrom = dayIsos.length ? (() => {
     const d = localDay(new Date(dayIsos[0]));
     d.setDate(d.getDate() - 1);
@@ -107,13 +108,21 @@ export function DailyCosts() {
   }, [qFrom, qTo]);
   // Snapshots arrive in time order, so the last one set per local day wins.
   const dayEnd = new Map(snapshots.map((s) => [ymd(new Date(s.takenAt)), s.pct]));
+  // A day's use sums each snapshot's step from the one before, so a peak before a reset still counts.
+  const dayUsed = new Map<string, number>();
+  snapshots.forEach((s, i) => {
+    if (i === 0) return;
+    const prevPct = snapshots[i - 1].pct;
+    const key = ymd(new Date(s.takenAt));
+    dayUsed.set(key, (dayUsed.get(key) ?? 0) + (s.pct >= prevPct ? s.pct - prevPct : s.pct));
+  });
   const quota = dayIsos.map((iso, i) => {
     const day = localDay(new Date(iso));
     const own = dayEnd.get(ymd(day));
     day.setDate(day.getDate() - 1);
     const prev = dayEnd.get(ymd(day));
     if (own === undefined || prev === undefined) return null;
-    const used = own >= prev ? own - prev : own;
+    const used = dayUsed.get(ymd(localDay(new Date(iso)))) ?? 0;
     return { reading: own, used, perPct: used ? dayTotals[i] / used : null };
   });
   return (
