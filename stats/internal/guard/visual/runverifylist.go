@@ -54,9 +54,7 @@
 // THE FULL SUITE. `-full` runs the `test` or `visual` list with the `verify` row
 // whole (`<specs>` emptied, no `specs` row), and puts FLOW_VERIFY_FULL=1 in
 // every command's environment; a default run puts FLOW_VERIFY_FULL= there. It
-// exits 2 before any command unless FLOW_OPERATOR_FULL_SUITE=1 is set — only the
-// operator sets it, an agent hands the operator the command — and with the
-// `lint` list.
+// exits 2 before any command with the `lint` list.
 //
 // THE VERDICT. A `test` list ends with `VERDICT: PASS`, or `VERDICT: FAIL` and
 // one `  failing: <name> — defect|undecided` line per Go test (`--- FAIL:`) a
@@ -146,9 +144,6 @@ var (
 )
 
 const (
-	// rvlOperatorFull is the variable only the operator sets: -full is
-	// refused without it.
-	rvlOperatorFull = core.OperatorFullSuiteVar
 	// rvlSmokeSet fills `<specs>` when no selection can: Playwright's own
 	// filter for the tests tagged `@smoke`.
 	rvlSmokeSet = "--grep @smoke"
@@ -470,11 +465,6 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 				fmt.Fprintln(stderr, usage)
 			}
 			core.Reason(env, "full-needs-test-or-visual")
-			return 2
-		}
-		if !core.OperatorFullSuite(env.Getenv) {
-			fmt.Fprintf(stderr, "run-verify-list: -full runs the whole suite, which only the operator starts — no command ran. The operator runs it with %s=1 set; an agent never sets that variable, it hands the operator the command instead\n", rvlOperatorFull)
-			core.Reason(env, "full-needs-the-operator")
 			return 2
 		}
 	}

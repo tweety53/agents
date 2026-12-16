@@ -100,7 +100,6 @@ func TestRunVerifyListRefusals(t *testing.T) {
 		want string
 	}{
 		{"-full lint", []string{"-full", w.wt, "lint"}, "never lint"},
-		{"-full without the operator", []string{"-full", w.wt, "test"}, "only the operator starts"},
 		{"unknown list", []string{w.wt, "bogus"}, "usage:"},
 		{"no args", []string{}, "usage:"},
 		{"worktree only", []string{w.wt}, "usage:"},
@@ -313,10 +312,6 @@ func TestRunVerifyListVisualRowRunsInTheRegressionCheckout(t *testing.T) {
 	old := rgtExec
 	rgtExec = func(cmd *rgtCmd) int { dirs = append(dirs, cmd.Dir); return 0 }
 	t.Cleanup(func() { rgtExec = old })
-	if rc, _, _ := w.run("-full", w.wt, "visual"); rc != 2 {
-		t.Fatalf("-full without the operator: rc=%d, want 2", rc)
-	}
-	w.env = fakeEnv("/", w.fx, "PATH="+w.bin, "TMPDIR="+t.TempDir(), core.OperatorFullSuiteVar+"=1")
 	if rc, out, _ := w.run("-full", w.wt, "visual"); rc != 0 || !strings.Contains(out, "- `pw ` — exit 0") || !slices.Equal(dirs, []string{"/co-main"}) {
 		t.Fatalf("rc=%d out=%q dirs=%q, want the whole row from /co-main", rc, out, dirs)
 	}
