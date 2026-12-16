@@ -515,7 +515,7 @@ func rvlRun(args []string, env core.Env, stdout, stderr io.Writer, into *[]strin
 		}
 		return rc
 	}
-	if (len(args) > 4 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
+	if len(args) < 2 || (len(args) > 4 && len(args) != 7 && len(args) != 8) || (args[1] != "lint" && args[1] != "test" && args[1] != "visual") {
 		fmt.Fprintln(stderr, usage)
 		core.Reason(env, "usage")
 		return 2

@@ -102,6 +102,8 @@ func TestRunVerifyListRefusals(t *testing.T) {
 		{"-full lint", []string{"-full", w.wt, "lint"}, "never lint"},
 		{"-full without the operator", []string{"-full", w.wt, "test"}, "only the operator starts"},
 		{"unknown list", []string{w.wt, "bogus"}, "usage:"},
+		{"no args", []string{}, "usage:"},
+		{"worktree only", []string{w.wt}, "usage:"},
 		{"no worktree", []string{"/nonexistent", "test"}, "usage:"},
 		{"no canonical worktree", []string{w.wt, "test", "ch", "/nonexistent"}, "is no directory"},
 		{"template line", []string{w.wt, "lint"}, "is a template, not a command"},
