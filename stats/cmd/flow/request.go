@@ -175,10 +175,41 @@ func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, geten
 	return classifyRecordWrite(callErr, "request-end", stderr)
 }
 
+// requestWorktree is the linked worktree on branch <change>-r<n>, found from
+// git worktree list in dir with no sdd marker needed ("" for none).
+func requestWorktree(deps cmdDeps, dir, change string, n int) string {
+	out, err := deps.git(dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	want := fmt.Sprintf("branch refs/heads/%s-r%d", change, n)
+	wt := ""
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\n")
+		if next, ok := strings.CutPrefix(line, "worktree "); ok {
+			wt = next
+		} else if line == want {
+			return wt
+		}
+	}
+	return ""
+}
+
+// hasSDDMarker reports whether wt carries .flow/sdd/<change>/ or
+// .superpowers/sdd/<change>/.
+func hasSDDMarker(wt, change string) bool {
+	for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
+		if fi, err := os.Stat(filepath.Join(wt, sdd, change)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // gateLandedRequest is design.md's Request-end guard, run in-process before
 // the write, after the change's project lookup: the
-// change's checkout (the carrying linked worktree on branch <change>-r<n>,
-// else the first linked worktree carrying .superpowers/sdd/<change>/, else the
+// change's checkout (the linked worktree on branch <change>-r<n>, marker or
+// not, else the first linked worktree carrying .superpowers/sdd/<change>/, else the
 // main checkout when it carries it), commit an ancestor of
 // origin/<base> and base an ancestor of commit, .superpowers/ gitignored in
 // that checkout and tracked at commit by no path, commit the sha the
@@ -199,38 +230,26 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
 		return 1
 	}
-	wt := ""
-	if main, carrying, err := changeCheckouts(deps, f.dir, f.change); err == nil {
-		for _, c := range carrying {
-			hasSDD := false
-			for _, sdd := range []string{".flow/sdd", ".superpowers/sdd"} {
-				if fi, err := os.Stat(filepath.Join(c, sdd, f.change)); err == nil && fi.IsDir() {
-					hasSDD = true
-					break
+	wt := requestWorktree(deps, f.dir, f.change, n)
+	if wt == "" {
+		if main, carrying, err := changeCheckouts(deps, f.dir, f.change); err == nil {
+			for _, c := range carrying {
+				if !hasSDDMarker(c, f.change) {
+					continue
 				}
-			}
-			if !hasSDD {
-				continue
-			}
-			if c != main {
-				// Request n's parallel executor worktree, on <change>-r<n>,
-				// wins over the session worktree listed before it.
-				head, _ := deps.git(c, "symbolic-ref", "--short", "HEAD")
-				if strings.TrimSpace(head) == fmt.Sprintf("%s-r%d", f.change, n) {
-					wt = c
-					break
+				if c != main {
+					if wt == "" || wt == main {
+						wt = c
+					}
+					continue
 				}
-				if wt == "" || wt == main {
+				if wt == "" {
 					wt = c
 				}
-				continue
-			}
-			if wt == "" {
-				wt = c
 			}
 		}
 	}
-	scratch := wt != ""
+	scratch := wt != "" && hasSDDMarker(wt, f.change)
 	if !scratch && crossRepo {
 		if top, err := deps.gitRoot(f.dir); err == nil {
 			wt = top

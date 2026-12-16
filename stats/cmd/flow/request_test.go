@@ -667,6 +667,18 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 	if code, stderr := end("3"); code != 0 || d.count("POST") != 1 {
 		t.Errorf("stamp in -r3: exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
 	}
+
+	// A -r5 worktree without the sdd marker is still request 5's checkout.
+	bare := fx.addWorktree(t, filepath.Join(root, "c"), fx.name+"-r5")
+	if err := os.RemoveAll(filepath.Join(bare, ".superpowers")); err != nil {
+		t.Fatal(err)
+	}
+	d.runs = strings.Replace(d.runs, `"request":4`, `"request":5`, 1)
+	stamp(session, base)
+	stamp(bare, docs)
+	if code, stderr := end("5"); code != 0 || d.count("POST") != 1 {
+		t.Errorf("markerless -r5 worktree: exit=%d writes=%d stderr=%q, want 0 from the -r5 worktree", code, d.count("POST"), stderr)
+	}
 }
 
 // TestRecordRequestEndReadsTheChangesProject pins a request landed in
