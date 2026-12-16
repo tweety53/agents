@@ -343,6 +343,21 @@ describe("the reworked run view (kan-1048)", () => {
   });
 
 
+  it("the Tasks panel shows the latest rows and a toggle expands it to the whole plan", async () => {
+    const plan = Array.from({ length: 12 }, (_, i) => ({ n: i + 1, title: `Step ${i + 1}`, state: i < 9 ? "done" : i === 9 ? "in progress" : "pending" }));
+    fetchStatsViewMock.mockImplementation((view: string) =>
+      Promise.resolve(view === "state-board" ? { ...aggregateEnvelope([]), view, rows: [{ ...boardRow, tasks: plan }] } : aggregateEnvelope([])),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const panel = await screen.findByRole("region", { name: "Tasks" });
+    expect(within(panel).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["✔ 6. Step 6", "✔ 7. Step 7", "✔ 8. Step 8", "✔ 9. Step 9", "● 10. Step 10"]);
+    const toggle = within(panel).getByRole("button", { name: "Show all 12" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await act(async () => toggle.click());
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(12);
+    expect(within(panel).getByRole("button", { name: "Show latest" })).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("run detail still shows its stage runs when the board row fails to load", async () => {
     fetchStatsViewMock.mockImplementation((view: string) =>
       view === "state-board" ? Promise.reject(new Error("board down")) : Promise.resolve(aggregateEnvelope([])),

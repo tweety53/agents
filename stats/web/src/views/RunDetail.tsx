@@ -34,6 +34,7 @@ import { canonicalStage, stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
 import { focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
 import { roleGroups, groupByStage, type RoleGroups } from "../lib/runGroups";
+import { latestTasks, LATEST_ROWS } from "../lib/latestTasks";
 import { STEP_CLASS, STEP_MARK, TASK_MARK, doneOf, requestLook, uniqueKeys, workStatus, type PhaseStatus } from "../lib/taskStates";
 import { barWidth, requestCosts, topCosts } from "../lib/histogram";
 import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type SelfReviewFinding, type StageRunDTO } from "../api";
@@ -695,15 +696,28 @@ function StepsPanel({ steps, order }: { steps: ChangeStep[]; order: number }) {
   );
 }
 
-/** A work panel's plan as its own card, closed to its header while its panel is. */
+/** A header toggle between a plan's latest rows and all of them; absent when the plan fits the latest rows. */
+function PlanToggle({ total, all, onToggle }: { total: number; all: boolean; onToggle: () => void }) {
+  if (total <= LATEST_ROWS) return null;
+  return (
+    <button type="button" className="lb-plan-toggle" aria-expanded={all} onClick={onToggle}>
+      {all ? "Show latest" : `Show all ${total}`}
+    </button>
+  );
+}
+
+/** A work panel's plan as its own card, closed to its header while its panel is; collapsed to its latest rows until expanded. */
 function TasksPanel({ title, tasks, current, open = true, order }: { title: string; tasks: PlanTask[]; current: number[]; open?: boolean; order: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? tasks : latestTasks(tasks, (t) => current.includes(t.n));
   return (
     <section className={`lb-panel lb-tasks-panel${open ? "" : " collapsed"}`} aria-label={title} style={{ order }}>
       <div className="lb-panel-h">
         <span>{title}</span>
         <span className="lb-panel-note">{doneOf(tasks)}</span>
+        {open && <PlanToggle total={tasks.length} all={all} onToggle={() => setAll(!all)} />}
       </div>
-      {open && <TaskList tasks={tasks} current={current} />}
+      {open && <TaskList tasks={shown} current={current} />}
     </section>
   );
 }
@@ -730,15 +744,18 @@ function TaskList({ tasks, current }: { tasks: PlanTask[]; current: number[] }) 
 
 /** An interactive session's requests in the Tasks slot (KAN-1061): each with its mark, its short commit or outcome, and its brainstorm reason under it. */
 function RequestsPanel({ tasks, order }: { tasks: PlanTask[]; order: number }) {
-  const keys = uniqueKeys(tasks.map((t) => String(t.n)));
+  const [all, setAll] = useState(false);
+  const shown = all ? tasks : latestTasks(tasks, (t) => t.state === "in progress");
+  const keys = uniqueKeys(shown.map((t) => String(t.n)));
   return (
     <section className="lb-panel lb-tasks-panel" aria-label="Requests" style={{ order }}>
       <div className="lb-panel-h">
         <span>Requests</span>
         <span className="lb-panel-note">{doneOf(tasks)}</span>
+        <PlanToggle total={tasks.length} all={all} onToggle={() => setAll(!all)} />
       </div>
       <ul className="lb-reqs">
-        {tasks.map((t, i) => {
+        {shown.map((t, i) => {
           const { cls, mark } = requestLook(t);
           return (
             <li key={keys[i]} className={cls} aria-current={cls === "current" ? "step" : undefined}>
