@@ -1058,10 +1058,15 @@ func severityIsMinor(severity string) bool {
 // identifier a caller has -- the row id is this package's own bookkeeping,
 // and internal/api never sees one -- so the translation belongs here
 // rather than in a caller that would have to query for it first. A nil
-// DispatchSeq, and a seq the change holds no dispatch under, both leave
-// the column NULL: a finding no single dispatch raised is a legitimate
-// case, and this column records the raising slot where it is known rather
-// than refusing the finding where it is not.
+// DispatchSeq, or a seq the change holds no dispatch under, falls back to
+// finding_dispatch (0146_finding_dispatch.sql): the one panel dispatch of
+// the change whose key names the finding's round and whose slots include
+// its slot, since the coordinator recording a panel's findings never sees
+// the hook-recorded dispatch's seq. No such single dispatch leaves the
+// column NULL: a finding no single dispatch raised is a legitimate case,
+// and this column records the raising slot where it is known rather than
+// refusing the finding where it is not. A restatement that resolves no
+// dispatch keeps the link the row already holds.
 //
 // A status that is the bare word `withdrawn` is refused with
 // ErrWithdrawnReasonMissing before the statement runs (KAN-791), the same
@@ -1105,12 +1110,14 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 		)
 		SELECT
 			c.id,
-			(SELECT d.id FROM dispatches d WHERE d.change_id = c.id AND d.seq = $4::int),
+			COALESCE(
+				(SELECT d.id FROM dispatches d WHERE d.change_id = c.id AND d.seq = $4::int),
+				finding_dispatch(c.id, $5, canonical_slot($6))),
 			$3, $5, canonical_slot($6), $7, $8, $9, $10, $12, $11, $13, $14, $15
 		FROM changes c
 		WHERE c.project_key = $1 AND c.name = $2
 		ON CONFLICT ON CONSTRAINT `+findingsRefConstraint+` DO UPDATE SET
-			dispatch_id   = EXCLUDED.dispatch_id,
+			dispatch_id   = COALESCE(EXCLUDED.dispatch_id, findings.dispatch_id),
 			round         = EXCLUDED.round,
 			slot          = EXCLUDED.slot,
 			severity      = EXCLUDED.severity,

@@ -1189,6 +1189,7 @@ func runRecordFindingFrom(ctx context.Context, deps cmdDeps, path string, rest [
 	if code != 0 {
 		return code
 	}
+	var unlinked []string
 	for i, line := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -1220,11 +1221,13 @@ func runRecordFindingFrom(ctx context.Context, deps cmdDeps, path string, rest [
 				return 2
 			}
 		}
-		if code := runRecordFinding(ctx, deps, args, getenv, stdout, stderr); code != 0 {
+		if code := recordOneFinding(ctx, deps, args, getenv, stdout, stderr, &unlinked); code != 0 {
+			warnUnlinkedFindings(stderr, unlinked)
 			fmt.Fprintf(stderr, "flow: -from %s:%d: not recorded; the lines after it were not tried\n", path, i+1)
 			return code
 		}
 	}
+	warnUnlinkedFindings(stderr, unlinked)
 	return 0
 }
 
@@ -1351,6 +1354,25 @@ func runRecordFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	if path, rest, ok := splitFromFlag(args); ok {
 		return runRecordFindingFrom(ctx, deps, path, rest, stdout, stderr, getenv)
 	}
+	var unlinked []string
+	code := recordOneFinding(ctx, deps, args, getenv, stdout, stderr, &unlinked)
+	warnUnlinkedFindings(stderr, unlinked)
+	return code
+}
+
+// warnUnlinkedFindings prints the one warning line naming every finding the
+// store linked to no dispatch: neither a -dispatch-seq nor the panel
+// dispatch its round and slot name resolved one, so the Reviewers pages
+// count it nowhere.
+func warnUnlinkedFindings(stderr io.Writer, refs []string) {
+	if len(refs) > 0 {
+		fmt.Fprintf(stderr, "flow: warning: no single dispatch raised %s -- no panel-<round>-<slot> dispatch of that round and slot, or several; pass -dispatch-seq to link it\n", strings.Join(refs, ", "))
+	}
+}
+
+// recordOneFinding records one finding from its flags, appending its ref to
+// unlinked when the store linked it to no dispatch.
+func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer, unlinked *[]string) int {
 	fset := flag.NewFlagSet("flow record finding", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -1370,7 +1392,7 @@ func runRecordFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	// A dispatch's seq starts at 1, so 0 is an unambiguous "not given":
 	// a finding no single dispatch raised leaves dispatch_id NULL, which
 	// design.md names as the legitimate case rather than a missing value.
-	dispatchSeq := fset.Int("dispatch-seq", 0, "the seq of the dispatch that raised it, where one did")
+	dispatchSeq := fset.Int("dispatch-seq", 0, "the seq of the dispatch that raised it; omitted, the store links the one panel dispatch whose key names this round and slot")
 	// Lineage (KAN-507): both flags name an EARLIER finding's ref in the
 	// same change. The store, not this command, is what refuses a link
 	// naming nothing -- the FK over (change_id, ref) knows what exists,
@@ -1465,11 +1487,16 @@ func runRecordFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 		in.DispatchSeq = dispatchSeq
 	}
 
+	var linked bool
 	created, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
-		_, created, err := cl.RecordFinding(ctx, projectKey, f.change, in)
+		got, created, err := cl.RecordFinding(ctx, projectKey, f.change, in)
+		linked = got.DispatchSeq != nil
 		return created, err
 	})
 	if callErr == nil {
+		if !linked {
+			*unlinked = append(*unlinked, *ref)
+		}
 		if created {
 			fmt.Fprintf(stdout, "recorded: %s\n", *ref)
 		} else {

@@ -260,6 +260,43 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 				t.Fatalf("RunRecord findings = %+v, err = %v, want one row with the second note", rec.Findings, err)
 			}
 		}},
+		{"a finding with no dispatch seq links to the one panel dispatch of its round and slot", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			for _, d := range []struct{ role, slot, key, token string }{
+				{"panel-reviewer", "primary+principles", "panel-2-primary+principles", "s1"},
+				{"panel-rerun", "principles", "panel-3-principles", "s1"},
+				{"panel-reviewer", "principles", "panel-4-principles", "s1"},
+				{"panel-reviewer", "principles", "panel-4-principles", "s2"},
+			} {
+				in := baseDispatch(d.role, "opus")
+				in.Slot, in.Key, in.SessionToken = d.slot, d.key, d.token
+				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", d.key, err)
+				}
+			}
+			for _, tc := range []struct {
+				ref   string
+				round int
+				want  string
+			}{{"F1", 2, "1"}, {"F2", 3, "2"}, {"F3", 4, "<nil>"}, {"F4", 5, "<nil>"}} {
+				got, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", baseFinding(tc.ref, tc.round))
+				if err != nil {
+					t.Fatalf("UpsertFinding %s: %v", tc.ref, err)
+				}
+				seq := "<nil>"
+				if got.DispatchSeq != nil {
+					seq = fmt.Sprint(*got.DispatchSeq)
+				}
+				if seq != tc.want {
+					t.Errorf("%s round %d: dispatch seq = %s, want %s", tc.ref, tc.round, seq, tc.want)
+				}
+			}
+			restated := baseFinding("F1", 9)
+			restated.Status = "fixed"
+			if got, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", restated); err != nil || got.DispatchSeq == nil || *got.DispatchSeq != 1 {
+				t.Errorf("restated F1 with no match: seq = %v, err = %v, want the link kept at 1", got.DispatchSeq, err)
+			}
+		}},
 		{"a deferral beside a non-Minor severity is refused and leaves no row", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			bad := baseFinding("F1", 0)

@@ -102,9 +102,9 @@ func TestRecordWritePrintsOneLineAndExitsZero(t *testing.T) {
 			want: map[string]any{"role": "implementer", "model": "unknown (agent-defined)", "taskId": "6", "key": "task-6-implementer",
 				"sessionToken": "mf-record-dispatch-ok", "startedAt": "0001-01-01T00:00:00Z"},
 			absent: []string{"commitSha", "outcome"}},
-		{name: "finding created", args: finding, status: 201, resp: `{"ref":"F1"}`, stdout: "recorded: F1\n", method: "POST", path: "/kan-258/findings",
+		{name: "finding created", args: finding, status: 201, resp: `{"ref":"F1","dispatchSeq":2}`, stdout: "recorded: F1\n", method: "POST", path: "/kan-258/findings",
 			want: map[string]any{"ref": "F1", "slot": "principles", "severity": "major", "note": "the note", "status": "open"}},
-		{name: "finding updated", args: finding, status: 200, resp: `{"ref":"F1"}`, stdout: "updated: F1\n", method: "POST", path: "/kan-258/findings"},
+		{name: "finding updated", args: finding, status: 200, resp: `{"ref":"F1","dispatchSeq":2}`, stdout: "updated: F1\n", method: "POST", path: "/kan-258/findings"},
 		{name: "status", args: []string{"record", "status", "-change", "kan-258", "-ref", "F1", "-status", "fixed"},
 			status: 204, stdout: "updated: F1\n", method: "PATCH", path: "/kan-258/findings/F1", want: map[string]any{"status": "fixed"}},
 		{name: "pass", args: []string{"record", "pass", "-change", "kan-258", "-round", "1", "-note", "not re-run — nothing new since its last read"},
@@ -1067,6 +1067,9 @@ func TestRecordFindingFromFile(t *testing.T) {
 	}
 	if got := posted[1]; got.Round != 0 || got.TaskID != "" {
 		t.Errorf("F2 = %+v, want round 0 and no task", got)
+	}
+	if warn := stderr.String(); strings.Count(warn, "\n") != 1 || !strings.Contains(warn, "warning: no single dispatch raised F2") || strings.Contains(warn, "F1") {
+		t.Errorf("stderr = %q, want one warning line naming F2 alone as unlinked", warn)
 	}
 
 	if err := os.WriteFile(file, []byte(`{"ref":"F3","slot":"primary","severity":"Minor","status":"open","reproducer":"none — x","note":"ok"}`+"\n{not json\n"), 0o644); err != nil {
