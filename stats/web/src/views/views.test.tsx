@@ -625,6 +625,15 @@ describe("daily costs", () => {
     const last = (await screen.findAllByTestId("dc-bar")).at(-1)!;
     expect(await within(last).findByText("+15%")).toBeInTheDocument();
   });
+
+  it("daily costs counts only the net rise over jitter dips", async () => {
+    // 06-18 ends at 13; on 06-19 stale sessions dip 16 -> 13 -> 16 -> 17: only 17 - 13 counts.
+    const at = (day: number, h: number, pct: number) => ({ takenAt: new Date(2026, 5, day, h).toISOString(), pct });
+    quotaGetMock.mockResolvedValue([at(18, 22, 13), at(19, 4, 16), at(19, 6, 13), at(19, 8, 16), at(19, 9, 17)]);
+    await renderDaily();
+    const last = (await screen.findAllByTestId("dc-bar")).at(-1)!;
+    expect(await within(last).findByText("+4%")).toBeInTheDocument();
+  });
 });
 
 describe("AgentRoles", () => {

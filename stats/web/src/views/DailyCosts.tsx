@@ -5,10 +5,12 @@
 // from one daily-costs fetch over the whole recorded span, so it does not move
 // with Range. Each bar carries the quota % that day used and the day's dollars
 // per 1 % of quota, derived from the hourly weekly-quota snapshots
-// `flow quota snapshot` stores: the sum of each snapshot's step from the one
-// before it (the day before's last for the first), a step being the rise, or
-// the new reading itself when it dropped, a new quota week. A day with no
-// snapshot, or whose day before has none, shows no note.
+// `flow quota snapshot` stores: the sum of each snapshot's step against a
+// running peak, the highest reading since the last reset. A reading above the
+// peak steps by the part above it; one below half the peak is a new quota week
+// and steps by itself; any other lower reading is a stale session's jitter and
+// steps by 0, leaving the peak. A day with no snapshot, or whose day before has
+// none, shows no note.
 import { useEffect, useState } from "react";
 import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../api";
 import { formatUsd } from "../format";
@@ -110,11 +112,13 @@ export function DailyCosts() {
   const dayEnd = new Map(snapshots.map((s) => [ymd(new Date(s.takenAt)), s.pct]));
   // A day's use sums each snapshot's step from the one before, so a peak before a reset still counts.
   const dayUsed = new Map<string, number>();
+  let peak = snapshots[0]?.pct ?? 0;
   snapshots.forEach((s, i) => {
     if (i === 0) return;
-    const prevPct = snapshots[i - 1].pct;
+    const step = s.pct >= peak ? s.pct - peak : s.pct < peak / 2 ? s.pct : 0;
+    if (s.pct >= peak || s.pct < peak / 2) peak = s.pct;
     const key = ymd(new Date(s.takenAt));
-    dayUsed.set(key, (dayUsed.get(key) ?? 0) + (s.pct >= prevPct ? s.pct - prevPct : s.pct));
+    dayUsed.set(key, (dayUsed.get(key) ?? 0) + step);
   });
   const quota = dayIsos.map((iso, i) => {
     const day = localDay(new Date(iso));
