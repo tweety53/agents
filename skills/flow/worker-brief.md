@@ -16,8 +16,8 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 - **TARGETED TESTS:** Run only the tests covering the task via the test-selection tool the project's `## test` names (e.g. rts), which also selects the callers of the code you touch; a project that names none uses the build tool's selector (RED, GREEN, and after source edits).
 - **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break (those `tasks.md` names) before writing all the new tests.
 - **FORMAT ONCE:** If the project's `## lint` has an auto-formatter, run it once before the final test run.
-- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. Pathspec-scoped commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`, never `git add -A`/`.`/`-a`, never `.flow/changes/` or `.flow/sdd/`):
-  `git -C <wt> add -- <changed files> && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>" -- <changed files>`
+- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. One commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`):
+  `git -C <wt> add -A && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>"`
 - **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
