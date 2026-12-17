@@ -21,7 +21,7 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 - **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
 - **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
-- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <id> <sha>` (one per commit, `<sha>` the full 40-hex `git rev-parse HEAD` of that repo's worktree), `report: <abs path>`, and any open `question:`.
+- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <sha>` (one per commit, `<sha>` the full 40-hex `git rev-parse HEAD` of that repo's worktree), `report: <abs path>`, and any open `question:`.
 
 ## Fix mode
 

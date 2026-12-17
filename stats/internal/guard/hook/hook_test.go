@@ -197,7 +197,7 @@ func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
 	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
 		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
-			map[string]any{"type": "text", "text": "done\ncommit: task-1 " + sha}}}}) + "\n"
+			map[string]any{"type": "text", "text": "done\ncommit: " + sha}}}}) + "\n"
 	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -449,9 +449,9 @@ func TestDispatchTrackerEndsFromTheReportsStatusAndFullCommit(t *testing.T) {
 	full := fixtureSHA
 	token := caller.For("s1", "")
 	for _, c := range []struct{ name, report, tail string }{
-		{"blocked, full sha", "status: DONE\n- status: BLOCKED\ncommit: 1 " + full, " -outcome aborted -request 2 -agent-id a0123456789abcdef -commit " + full},
-		{"done, full sha of another repo", "status: DONE\ncommit: 1 " + strings.Repeat("ab", 20), " -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + strings.Repeat("ab", 20)},
-		{"short sha", "status: DONE\ncommit: 1 " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef"},
+		{"blocked, full sha", "status: DONE\n- status: BLOCKED\ncommit: " + full, " -outcome aborted -request 2 -agent-id a0123456789abcdef -commit " + full},
+		{"done, full sha of another repo", "status: DONE\ncommit: " + strings.Repeat("ab", 20), " -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + strings.Repeat("ab", 20)},
+		{"short sha", "status: DONE\ncommit: " + full[:7], " -outcome completed -request 2 -agent-id a0123456789abcdef"},
 	} {
 		h := trackerStore(t, main)
 		prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer

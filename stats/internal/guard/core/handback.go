@@ -11,9 +11,9 @@ import (
 var (
 	// KeyLine is a prompt's column-0 `Key: <key>` line.
 	KeyLine = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
-	// CommitLine is a report's `commit: <id> <sha>` line, the sha as recorded, full
+	// CommitLine is a report's `commit: <sha>` line, the sha as recorded, full
 	// (40 hex); an abbreviated one (7-39 hex) also matches and dtCommit ignores it.
-	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*\S+[ \t]+([0-9a-f]{7,40})\b`)
+	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*([0-9a-f]{7,40})\b`)
 	// StatusLine is a report's `status: <word>` line, bulleted or not.
 	StatusLine = regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?status:[ \t]*(\S+)`)
 )

@@ -69,7 +69,7 @@ import (
 // SubagentStop: the stopping agent's row is ended `completed` with `flow record dispatch end`,
 // under its request (as begin reads it) and the key its transcript's last prompt carrying a `Key:` line names, else dtKey off its
 // meta sidecar, its dispatcher's token (caller.For the session and the sidecar's parentAgentId),
-// its agent id and the last `commit: <id> <sha>` line of its final message (the payload's
+// its agent id and the last `commit: <sha>` line of its final message (the payload's
 // last_assistant_message, else the transcript's). A self-review key is ended by its
 // skill, and a stop with no final message, or one owing the SubagentHandback its harness asked for
 // (core.OwesHandback), leaves the row open.
