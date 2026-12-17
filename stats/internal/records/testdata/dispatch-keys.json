@@ -320,5 +320,68 @@
     "opener": "",
     "category": "minor-fixer",
     "describe": "Code review round 1: minor fix (stopped)"
+  },
+  {
+    "key": "fix-1",
+    "role": "fixer",
+    "opener": "",
+    "category": "verify-fixer",
+    "describe": "Fixing defect, round 1"
+  },
+  {
+    "key": "fix-18-admin",
+    "role": "fixer",
+    "opener": "",
+    "category": "verify-fixer",
+    "describe": "Fixing defect, round 18 · admin"
+  },
+  {
+    "key": "fix-16-hygiene",
+    "role": "fixer",
+    "opener": "",
+    "category": "verify-fixer",
+    "describe": "Fixing defect, round 16 · hygiene"
+  },
+  {
+    "key": "test-fix-1",
+    "role": "fixer",
+    "opener": "",
+    "category": "test-fixer",
+    "describe": "Fixing test failures, round 1"
+  },
+  {
+    "key": "minor-fix-2",
+    "role": "fixer",
+    "opener": "",
+    "category": "minor-fixer",
+    "describe": "Fixing minor review findings, round 2"
+  },
+  {
+    "key": "fix-review-2",
+    "role": "panel-reviewer",
+    "opener": "",
+    "category": "fix-reviewer",
+    "describe": "Reviewing fix round 2"
+  },
+  {
+    "key": "recommit-7-1",
+    "role": "fixer",
+    "opener": "",
+    "category": "recommit-fixer",
+    "describe": "Re-committing task 7, attempt 1"
+  },
+  {
+    "key": "designer-1",
+    "role": "designer",
+    "opener": "",
+    "category": "designer",
+    "describe": "Designing, round 1"
+  },
+  {
+    "key": "triage-1",
+    "role": "general",
+    "opener": "",
+    "category": "triage",
+    "describe": "Triaging a failing check, round 1"
   }
 ]

@@ -30,7 +30,7 @@ var Categories = []CategoryRow{
 	{ID: "planned-implementer", Label: "planned implementer", Key: regexp.MustCompile(`^tasks?-[\d+]+(?:-implementer|$)`)},
 	{ID: "panel-fixer", Label: "panel fixer", Key: regexp.MustCompile(`^panel-fix-`)},
 	{ID: "merger", Label: "merger", Key: regexp.MustCompile(`^panel-\d+-merger`)},
-	{ID: "minor-fixer", Label: "minor fixer", Key: regexp.MustCompile(`^panel-\d+-minor-fix$`)},
+	{ID: "minor-fixer", Label: "minor fixer", Key: regexp.MustCompile(`^(panel-\d+-minor-fix|minor-fix-\d+)$`)},
 	// A task-<ids>-reviewer key is the retired per-task review's, folded into the panel's.
 	{ID: "panel-reviewer", Label: "panel reviewer", Key: regexp.MustCompile(`^(panel-\d+-|tasks?-[\d+]+-reviewer)`)},
 	{ID: "runner", Label: "runner", Key: regexp.MustCompile(`^runner-\d+$`)},
@@ -38,7 +38,13 @@ var Categories = []CategoryRow{
 	{ID: "planner", Label: "planner", Key: regexp.MustCompile(`^(plan|design)-\d+$`)},
 	{ID: "planner-short", Label: "short planner", Key: regexp.MustCompile(`^plan-short-\d+$`)},
 	{ID: "fix-implementer", Label: "fix implementer", Key: regexp.MustCompile(`^fix-\d+-implementer$`)},
-	{ID: "fix-reviewer", Label: "fix reviewer", Key: regexp.MustCompile(`^fix-\d+-review$`)},
+	{ID: "fix-reviewer", Label: "fix reviewer", Key: regexp.MustCompile(`^fix-(\d+-review|review-\d+)$`)},
+	// verify.md's fixer: fix-<k>, a parallel fixer in a round adding a suffix (fix-18-admin).
+	{ID: "verify-fixer", Label: "verify fixer", Key: regexp.MustCompile(`^fix-\d+(-.+)?$`)},
+	{ID: "test-fixer", Label: "test fixer", Key: regexp.MustCompile(`^test-fix-\d+$`)},
+	{ID: "recommit-fixer", Label: "recommit fixer", Key: regexp.MustCompile(`^recommit-\d+-\d+$`)},
+	{ID: "designer", Label: "designer", Key: regexp.MustCompile(`^designer-\d+$`)},
+	{ID: "triage", Label: "triage", Key: regexp.MustCompile(`^triage-\d+$`)},
 	{ID: "explorer", Label: "explorer", Key: regexp.MustCompile(`^explore-\d+$`)},
 	{ID: "visual-verifier", Label: "visual verifier", Key: regexp.MustCompile(`^visual-verify`)},
 	{ID: "verify-list", Label: "verify list", Key: regexp.MustCompile(`^verify`)},

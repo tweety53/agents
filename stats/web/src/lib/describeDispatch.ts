@@ -1,6 +1,6 @@
 // Plain words for what a running dispatch does, read from its dispatch key's
 // documented shapes (task-, panel-, self-review-, pipeline-fix-, verify,
-// visual-verify, explore-, agent-); a key matching none falls back to itself, a
+// visual-verify, explore-, fix-, test-fix-, minor-fix-, recommit-, designer-, triage-, agent-); a key matching none falls back to itself, a
 // missing one to the role.
 export function describeDispatch(key: string | undefined, role: string): string {
   if (!key) return role;
@@ -15,7 +15,8 @@ export function describeDispatch(key: string | undefined, role: string): string 
   if ((m = /^tasks?-([\d+-]+)-reviewer(?:-fix-(\d+))?$/.exec(key))) return `Reviewing ${taskWord(m[1])}${after(m[2])}`;
   if ((m = /^panel-fix-(\d+)$/.exec(key))) return `Fixing code review findings, round ${m[1]}`;
   if ((m = /^minor-fix-(\d+)$/.exec(key))) return `Fixing minor review findings, round ${m[1]}`;
-  if ((m = /^fix-(\d+)$/.exec(key))) return `Fixing defect, round ${m[1]}`;
+  if ((m = /^fix-(\d+)(?:-(?!implementer$|review$)(.+))?$/.exec(key)))
+    return `Fixing defect, round ${m[1]}${m[2] ? ` · ${m[2]}` : ""}`;
   if ((m = /^fix-review-(\d+)$/.exec(key))) return `Reviewing fix round ${m[1]}`;
   if ((m = /^panel-(\d+)-(.+)$/.exec(key))) return `Code review round ${m[1]}: ${m[2].replace(/\+/g, ", ").replace(/-/g, " ")}`;
   if ((m = /^test-fix-(\d+)$/.exec(key))) return `Fixing test failures, round ${m[1]}`;
@@ -35,6 +36,8 @@ export function describeDispatch(key: string | undefined, role: string): string 
   if ((m = /^visual-verify(?:-fix-(\d+))?(-full)?(?:-(.+))?$/.exec(key)))
     return `Checking the UI${m[2] ? " in full" : ""}${after(m[1])}${m[3] ? ` · ${m[3]}` : ""}`;
   if ((m = /^verify(?:-fix-(\d+))?(?:-(.+))?$/.exec(key))) return `Running lint and tests${after(m[1])}${m[2] ? ` · ${m[2]}` : ""}`;
+  if ((m = /^designer-(\d+)$/.exec(key))) return `Designing, round ${m[1]}`;
+  if ((m = /^triage-(\d+)$/.exec(key))) return `Triaging a failing check, round ${m[1]}`;
   if (/^explore-\d+$/.test(key)) return "Exploring the code";
   if (/^plan-\d+$/.test(key)) return "Planning the change";
   // An `agent-<tool_use_id>` key names no work: its role does.
