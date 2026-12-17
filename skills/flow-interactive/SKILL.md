@@ -13,7 +13,7 @@ Load `skills/flow-contracts/core.md` first. Argument is empty, a first request, 
 
 Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Start order: the `flow.plan` mark below, then an open request (`flow record request begin`), before any other tool call, so every ask is tracked. `<n>` = highest + 1 (`1` for a new session; an empty argument records `session start`). An ask to preview, draft, or confirm first holds only the edit: start the session, record the request, show the draft in step 1 (Look), then wait.
 
-A name or key matching `flow state list` resumes (**Resume**; `flow state get <key>` `FINISHED` ends in one line). Name a new session `<lowercased-key>-<slug>` after its Jira issue (key in args, else latest In Progress `Interactive session`, else create `Interactive session <YYYY-MM-DD>`, no description, In Progress); with no Jira issue, name it `interactive-<YYYYMMDD-HHMM>` (Jira failure: `⚠ Jira: skipped — <reason>`).
+Before `flow.plan`, look a name or key up in every project with `flow state find <name>`: an open match resumes (**Resume**, `-C` its project); a `FINISHED` one is never marked or reused — name a new session instead. Name a new session `<lowercased-key>-<slug>` after its Jira issue (key in args, else latest In Progress `Interactive session`, else create `Interactive session <YYYY-MM-DD>`, no description, In Progress); with no Jira issue, name it `interactive-<YYYYMMDD-HHMM>` (Jira failure: `⚠ Jira: skipped — <reason>`).
 
 ```bash
 flow stage mark -command '/flow-interactive' -stages flow.plan <name>
