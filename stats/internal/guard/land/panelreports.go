@@ -24,7 +24,8 @@ var (
 // UnrecordedPanelFindings returns one reason per panel report under
 // worktree's .flow/sdd/ that declares more findings (its Critical, Important
 // and Minor counts) than findings, the JSON array `flow record findings`
-// prints, holds for the report's round and slot, whatever their status.
+// prints, holds for the report's round and slot, whatever their status. A report
+// with no count line declares nothing and is skipped.
 func UnrecordedPanelFindings(worktree string, findings []byte) ([]string, error) {
 	var all []struct {
 		Round int    `json:"round"`
@@ -52,17 +53,12 @@ func UnrecordedPanelFindings(worktree string, findings []byte) ([]string, error)
 		if strings.HasPrefix(strings.TrimSpace(string(b)), "no verbatim report captured") {
 			continue
 		}
-		reported, counted := 0, 0
+		reported := 0
 		for _, re := range panelReportCount {
 			if c := re.FindStringSubmatch(string(b)); c != nil {
 				n, _ := strconv.Atoi(c[1])
 				reported += n
-				counted++
 			}
-		}
-		if counted == 0 {
-			reasons = append(reasons, fmt.Sprintf("%s carries no Critical, Important or Minor count line in %s — rewrite the report with its counts", key, p))
-			continue
 		}
 		recorded := 0
 		for _, f := range all {

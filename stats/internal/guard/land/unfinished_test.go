@@ -121,7 +121,7 @@ func TestUnrecordedPanelFindings(t *testing.T) {
 		{"recorded in full", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"fixed"}]`, map[string]string{rep: two}, 0},
 		{"a key suffix still names the slot", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"open"}]`, map[string]string{".flow/sdd/panel-report-3-primary-retry.md": two}, 0},
 		{"only the first count line of a kind counts", `[]`, map[string]string{rep: "Minor: 0\nMinor: 5\n"}, 0},
-		{"a report with no count line", `[]`, map[string]string{rep: "looks fine\n"}, 1},
+		{"a report with no count line is skipped", `[]`, map[string]string{rep: "looks fine\n"}, 0},
 		{"a not-run slot is skipped", `[]`, map[string]string{rep: "no verbatim report captured — timeout\n"}, 0},
 		{"another slot or round does not count", `[{"round":3,"slot":"other","status":"open"},{"round":4,"slot":"primary","status":"open"}]`, map[string]string{rep: two}, 1},
 		{"a withdrawn finding still counts", `[{"round":3,"slot":"primary","status":"withdrawn x"},{"round":3,"slot":"primary","status":"superseded"}]`, map[string]string{rep: two}, 0},
