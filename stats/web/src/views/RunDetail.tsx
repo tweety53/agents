@@ -738,6 +738,7 @@ function withSplit(hint: string, s?: TimeSplit): ReactNode {
 // figure is the server's (the payload's timings), each carrying its definition
 // and kind as a `src` badge.
 function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<string, string> }) {
+  const [open, setOpen] = useState(false);
   const [group, setGroup] = useState<Group>("category");
   const t = run.totals;
   const wall = t.wallClockMs.value;
@@ -756,7 +757,14 @@ function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<strin
 
   return (
     <section className="lb" aria-label="Time & cost breakdown">
-      <h3>Time & cost breakdown</h3>
+      <div className="lb-panel-h">
+        <h3>Time & cost breakdown</h3>
+        <button type="button" className="lb-fchip" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide" : "Show"}
+        </button>
+      </div>
+      {open && (
+      <>
       <div className="lb-2">
         <section className="lb-panel" aria-label="Time & cost">
           <div className="lb-panel-h"><span>Time & cost</span></div>
@@ -929,6 +937,8 @@ function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<strin
           </table>
         </div>
       </section>
+      </>
+      )}
     </section>
   );
 }

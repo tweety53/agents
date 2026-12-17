@@ -519,8 +519,18 @@ describe("the Time & cost breakdown section", () => {
   const section = async () => {
     getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement")], { stateBoard: board }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
-    return screen.findByRole("region", { name: "Time & cost breakdown" });
+    const root = await screen.findByRole("region", { name: "Time & cost breakdown" });
+    await act(async () => within(root).getByRole("button", { name: "Show" }).click());
+    return root;
   };
+
+  it("is collapsed on first render, with only its header and a Show toggle", async () => {
+    getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement")], { stateBoard: board }));
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    const root = await screen.findByRole("region", { name: "Time & cost breakdown" });
+    expect(within(root).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(root).queryByRole("region")).toBeNull();
+  });
 
   it("sits at the bottom of the run page, expanded, with no button to a separate page", async () => {
     const root = await section();
