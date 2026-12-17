@@ -23,7 +23,7 @@ import (
 )
 
 // hookNames is every Go hook setup.sh prints a registration snippet for.
-var hookNames = []string{"dispatch-tracker", "block-unsafe-commands", "steps-sync"}
+var hookNames = []string{"dispatch-tracker", "block-unsafe-commands"}
 
 // snippetCommand matches a printed snippet's `"command": "<json string>"`.
 var snippetCommand = regexp.MustCompile(`"command": ("(?:[^"\\]|\\.)*")`)

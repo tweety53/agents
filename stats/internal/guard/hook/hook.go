@@ -14,9 +14,8 @@ import (
 // flow-guard hook <name> — run the Claude Code hook <name> on the event payload on stdin. Each
 // hook is registered on ~/.claude/hooks/flow-guard-hook, the binary `setup.sh global` builds from
 // stats/cmd/flow-guard-hook (install_hook_binary), as
-// `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`. Three hooks exist:
-// block-unsafe-commands (blockunsafe.go), dispatch-tracker (dispatchtracker.go) and steps-sync
-// (stepsync.go, PostToolUse, also registered for Antigravity); a hook's
+// `"$HOME/.claude/hooks/flow-guard-hook" hook <name> || true`. Two hooks exist:
+// block-unsafe-commands (blockunsafe.go) and dispatch-tracker (dispatchtracker.go); a hook's
 // contract is the leading comment of its file. Every hook writes its JSON with hookJSON and exits
 // 0: a hook fault, a panic included, lets the event through.
 //

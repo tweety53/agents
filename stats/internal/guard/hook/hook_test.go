@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -776,117 +775,6 @@ func TestDispatchTrackerDeniesAnUnresolvableFlowDispatch(t *testing.T) {
 	for _, typ := range []string{"Explore", "general-purpose", "fork"} {
 		if out := send(typ, "do the thing"); strings.Contains(out, "deny") {
 			t.Errorf("%s: out %q, want no deny", typ, out)
-		}
-	}
-}
-
-func TestStepsSync_EmitsAdditionalContext(t *testing.T) {
-	t.Parallel()
-	store := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Host != "records.test": // FLOW_ADDR, read by mistake
-			w.WriteHeader(http.StatusBadGateway)
-		case r.URL.Path == "/api/v1/stage-runs":
-			// The session's runs oldest first, as the store serves them without sort=-started_at;
-			// only the newest (kan-1) is the session's current change.
-			runs := []map[string]any{
-				{"projectKey": "agents", "changeName": "kan-0", "stage": "flow.plan"},
-				{"projectKey": "agents", "changeName": "kan-1", "stage": "flow.implement"},
-			}
-			if r.URL.Query().Get("sort") == "-started_at" {
-				slices.Reverse(runs)
-			}
-			if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n < len(runs) {
-				runs = runs[:n]
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"stageRuns": runs})
-		case r.URL.Path == "/api/v1/changes/agents/kan-1/steps":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"steps": []map[string]any{
-					{"id": "plan", "title": "Plan & plan-check", "status": "done"},
-					{"id": "implement", "title": "Implement tasks (2/4)", "status": "in_progress"},
-				},
-			})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
-
-	env := core.Env{
-		HTTP: guardtest.Handler{Handler: store},
-		Getenv: func(k string) string {
-			if k == "FLOW_RECORDS_ADDR" {
-				return "http://records.test"
-			}
-			if k == "FLOW_ADDR" {
-				return "http://flowd.test" // answers nothing if mistakenly used
-			}
-			return ""
-		},
-		LookupEnv: func(k string) (string, bool) {
-			if k == "FLOW_RECORDS_ADDR" {
-				return "http://records.test", true
-			}
-			return "", false
-		},
-	}
-
-	var out bytes.Buffer
-	stepsSync(env, map[string]any{
-		"session_id": "sess-1",
-		"tool_name":  "Bash",
-		"tool_input": map[string]any{"command": "flow tasks tick kan-1 2"},
-	}, &out, &bytes.Buffer{})
-
-	var decoded struct {
-		HSO struct {
-			Event string `json:"hookEventName"`
-			Ctx   string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
-		t.Fatalf("decode %q: %v", out.String(), err)
-	}
-	if decoded.HSO.Event != "PostToolUse" {
-		t.Fatalf("event = %q, want PostToolUse", decoded.HSO.Event)
-	}
-	if !strings.Contains(decoded.HSO.Ctx, "[in_progress] Implement tasks (2/4)") {
-		t.Fatalf("unexpected context: %q", decoded.HSO.Ctx)
-	}
-
-	// Subagent calls (agent_id set) produce no output.
-	out.Reset()
-	stepsSync(env, map[string]any{
-		"session_id": "sess-1",
-		"agent_id":   "sub-1",
-		"tool_name":  "Bash",
-		"tool_input": map[string]any{"command": "flow record finding -change kan-1"},
-	}, &out, &bytes.Buffer{})
-	if out.Len() != 0 {
-		t.Fatalf("expected empty output for subagent call, got %q", out.String())
-	}
-
-	// flow interactive land matches.
-	out.Reset()
-	stepsSync(env, map[string]any{
-		"session_id": "sess-1",
-		"tool_name":  "Bash",
-		"tool_input": map[string]any{"command": "cd /tmp && flow interactive land -change kan-1 -n 1"},
-	}, &out, &bytes.Buffer{})
-	if out.Len() == 0 {
-		t.Fatalf("expected output for flow interactive land")
-	}
-
-	// Non-flow bash commands and commit messages mentioning flow produce no output.
-	for _, nonCmd := range []string{"git status", `git commit -m "fix: flow stage handling"`} {
-		out.Reset()
-		stepsSync(env, map[string]any{
-			"session_id": "sess-1",
-			"tool_name":  "Bash",
-			"tool_input": map[string]any{"command": nonCmd},
-		}, &out, &bytes.Buffer{})
-		if out.Len() != 0 {
-			t.Fatalf("expected empty output for %q, got %q", nonCmd, out.String())
 		}
 	}
 }

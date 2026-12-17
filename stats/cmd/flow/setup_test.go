@@ -540,7 +540,7 @@ func TestSetupGlobalInstallsFixtureRepo(t *testing.T) {
 		mustSymlink(t, filepath.Join(home, ".claude/skills/demo-skill"), filepath.Join(ag, "skills/demo-skill"), filepath.Join(ag, "rules/agent-baseline.md"))
 		mustExecutable(t, filepath.Join(ag, "hooks/flow-guard-hook"), filepath.Join(home, ".local/bin/flow-guard"))
 		mustContain(t, "AGENTS.md", readFile(t, filepath.Join(ag, "AGENTS.md")), "BODY-AFTER-CORE")
-		mustContain(t, "hooks.json", readFile(t, filepath.Join(ag, "hooks.json")), "flow-dispatch-tracker", "flow-steps-sync")
+		mustContain(t, "hooks.json", readFile(t, filepath.Join(ag, "hooks.json")), "flow-dispatch-tracker")
 	})
 	t.Run("no retired harness directory is written", func(t *testing.T) {
 		mustBeAbsent(t, filepath.Join(home, ".cursor"), filepath.Join(home, ".codex"))
@@ -673,7 +673,7 @@ func TestSetupAntigravityInstallsSkillsRulesAndHooks(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(ag, "hooks.json"))), &hooks); err != nil {
 		t.Fatalf("hooks.json invalid JSON: %v", err)
 	}
-	for _, k := range []string{"flow-dispatch-tracker", "flow-block-unsafe-commands", "flow-steps-sync"} {
+	for _, k := range []string{"flow-dispatch-tracker", "flow-block-unsafe-commands"} {
 		if _, ok := hooks[k]; !ok {
 			t.Errorf("hooks.json missing %q", k)
 		}

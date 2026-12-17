@@ -15,7 +15,7 @@ Every `/flow*` command loads this first; where a skill disagrees, this file wins
 ## Stage marks, records, and worktrees
 
 - **Stage marks**: passive (`flow stage begin|end -command '<cmd>' -stage <key> [-outcome completed|stopped|failed] <name>`); never branch on exit code.
-- **Abstract step list**: derived in `flowd` (`flow steps [-json] [<name>]`, `GET /api/v1/changes/<project>/<name>/steps`, capped at 12 items). On start, resume, and after stage/task/round transitions (or whenever Claude Code's `steps-sync` PostToolUse hook surfaces an updated list), mirror it into the harness's live checklist (`update_steps` on Antigravity; `TaskCreate`/`TaskUpdate` on Claude Code) in parallel with the next tool call.
+- **Abstract step list**: derived in `flowd` (`flow steps [-json] [<name>]`, `GET /api/v1/changes/<project>/<name>/steps`, capped at 12 items).
 - **State record**: `flow state get [-C dir] <name>` / `printf '%s' "$JSON" | flow state set [-C dir] <name>` (preserve unowned fields: `state`, `branch`, `worktrees`, `jiraIssue`, `prUrl`, `updatedAt`, `updatedBy`).
 - **Change name**: `flow state list -C <main-checkout>` (open changes); one match used, several asked.
 - **Worktrees**: live at `<project>-worktrees/<name>` on `flow/<name>`, resolved from the record's `worktrees` keys else `git worktree list --porcelain`; drop absent paths, never guess, empty set stops.

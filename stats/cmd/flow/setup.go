@@ -911,9 +911,6 @@ func antigravityFlowHooks() map[string]any {
 		"flow-block-unsafe-commands": map[string]any{
 			"PreToolUse": grouped("edit_file|write_file|run_command", "block-unsafe-commands"),
 		},
-		"flow-steps-sync": map[string]any{
-			"PostToolUse": grouped("run_command", "steps-sync"),
-		},
 	}
 }
 
@@ -1002,19 +999,6 @@ var hookChecks = func() []hookCheck {
         ]
       }`,
 			regs: []hookReg{{event: "PreToolUse", matcher: "*", timeout: 300}}},
-		{identifier: "steps-sync", label: "steps-sync",
-			warning: []string{
-				"  ⚠ The steps-sync hook is installed but NOT registered, so flow step updates",
-				"    will not be surfaced automatically after flow CLI calls.",
-				"    Add this entry to \"PostToolUse\" in {settings}:"},
-			snippet: `
-      {
-        "matcher": "Bash",
-        "hooks": [
-          { "type": "command", "command": "\"$HOME/.claude/hooks/flow-guard-hook\" hook steps-sync || true", "timeout": 30 }
-        ]
-      }`,
-			regs: []hookReg{{event: "PostToolUse", matcher: "Bash", timeout: 30}}},
 	}
 }()
 
