@@ -761,7 +761,6 @@ export interface RunTimings {
     dispatches: number;
     noTokens: number;
     parentCommandRuns: number;
-    unclaimedGuardRuns: number;
     agentTimeSplit?: TimeSplit;
     idleSplit?: TimeSplit;
   };

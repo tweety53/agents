@@ -75,7 +75,6 @@ function timingsFixture(): RunTimings {
       dispatches: 183,
       noTokens: 2,
       parentCommandRuns: 412,
-      unclaimedGuardRuns: 0,
     },
     lanes: [
       { label: "flow.brainstorm", kind: "stage", intervals: [{ from: at(0), to: at(2), class: "completed" }] },
@@ -115,7 +114,6 @@ function timingsFixture(): RunTimings {
       { id: "unreadable-openers", label: "unreadable openers", count: 0, detail: [] },
       { id: "unreconciled-cost", label: "unreconciled cost", count: 1, detail: [] },
       { id: "retimed", label: "retimed dispatch rows", count: 0, detail: [] },
-      { id: "unclaimed-guard-runs", label: "unclaimed guard runs", count: 0, detail: [] },
     ],
     definitions: [],
   };

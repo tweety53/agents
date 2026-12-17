@@ -295,8 +295,8 @@ func TestRunTimingsRepoFromTheKeySuffix(t *testing.T) {
 
 // rtDataQualityInput is rtInput carrying every gap data quality names (open,
 // aborted and blocked rows, fix rounds, rows without tokens, an unlinked row,
-// a retimed row, open and superseded stage runs, unclaimed guard runs, no
-// tasks.md). openCost prices the open stage run: at 2.5 the stage runs' cost
+// a retimed row, open and superseded stage runs, no tasks.md). openCost prices
+// the open stage run: at 2.5 the stage runs' cost
 // equals the dispatch rows' $12.50.
 func rtDataQualityInput(openCost string) runInput {
 	in := rtInput()
@@ -321,7 +321,6 @@ func rtDataQualityInput(openCost string) runInput {
 	superseded := rtStage("flow.implement", 0, 10, "0")
 	superseded.ID, superseded.Outcome = 4, new("superseded")
 	in.Stages = append(in.Stages, open, superseded)
-	in.Unclaimed = 3
 	in.Findings = []records.Finding{{Severity: "Critical"}, {Severity: "important"}, {Severity: "Minor"}, {Severity: "minor"}}
 	in.Departures = []roundDepartures{{Round: "visual-verify-1-gymie", Departures: 3}}
 	in.PlanRead = false
@@ -355,13 +354,9 @@ func TestRunTimingsCountsAndDataQuality(t *testing.T) {
 	if len(c.Departures.Value) != 1 || c.Departures.Value[0].Departures != 3 {
 		t.Errorf("departures = %+v", c.Departures.Value)
 	}
-	if out.Totals.UnclaimedGuardRuns != 3 {
-		t.Errorf("unclaimed guard runs total = %d, want 3", out.Totals.UnclaimedGuardRuns)
-	}
 	want := map[string]int{
 		"open-stage-runs": 1, "superseded-stage-runs": 1, "unlinked": 1, "no-tokens": 3, "aborted-ran": 1,
 		"uncategorised": 1, "unreadable-openers": 8, "unreconciled-cost": 0, "retimed": 1,
-		"unclaimed-guard-runs": 3,
 	}
 	got := rtDataQuality(out)
 	if len(out.DataQuality) != len(want) {

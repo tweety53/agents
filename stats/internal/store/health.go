@@ -252,22 +252,18 @@ type GuardWindow struct {
 
 // ChangeGuards is the guard runs one GuardWindow holds.
 type ChangeGuards struct {
-	Claimed   []records.GuardRun
-	Unclaimed int
+	Claimed []records.GuardRun
 }
 
-// ChangeGuardRuns reads the guard runs each window holds, in two queries
+// ChangeGuardRuns reads the guard runs each window holds, in one query
 // whatever the number of windows (decision parent-time-guard-runs).
 // Claimed are the runs that name the change (guard_runs.change, in
 // ProjectKey) and every project's runs naming none whose worktree carries
 // the path segment -worktrees/<change> followed by "/" or the end -- any
 // repository's worktree directory of the change -- and whose
 // [recorded_at - duration_ms, recorded_at) overlaps [From, To), oldest
-// first. Unclaimed counts ProjectKey's runs in the same window whose
-// worktree carries no -worktrees/ segment and that name no change:
-// main-checkout runs no change can claim. The result is in ws' order.
+// first. The result is in ws' order.
 func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]ChangeGuards, error) {
-	const inWindow = `g.recorded_at > w.f AND g.recorded_at - g.duration_ms * interval '1 millisecond' < w.t`
 	segs, keys, changes := make([]string, len(ws)), make([]string, len(ws)), make([]string, len(ws))
 	froms, tos := make([]time.Time, len(ws)), make([]time.Time, len(ws))
 	for i, w := range ws {
@@ -277,7 +273,7 @@ func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]Change
 	rows, err := s.pool.Query(ctx, `
 		SELECT w.i, g.id, g.guard, g.worktree, g.exit_code, g.outcome, g.duration_ms, g.recorded_at, g.reasons, COALESCE(g.change, '')
 		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[], $4::text[], $5::text[]) WITH ORDINALITY AS w(seg, f, t, pk, ch, i)
-		JOIN guard_runs g ON `+inWindow+`
+		JOIN guard_runs g ON g.recorded_at > w.f AND g.recorded_at - g.duration_ms * interval '1 millisecond' < w.t
 		  AND (g.change IS NULL OR g.change = w.ch)
 		  AND (g.change IS NOT NULL AND g.project_key = w.pk
 		    OR strpos(g.worktree, w.seg || '/') > 0 OR right(g.worktree, length(w.seg)) = w.seg)
@@ -299,27 +295,6 @@ func (s *Store) ChangeGuardRuns(ctx context.Context, ws []GuardWindow) ([]Change
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: change guard runs: %w", err)
-	}
-	counts, err := s.pool.Query(ctx, `
-		SELECT w.i, COUNT(g.id)::int
-		FROM unnest($1::text[], $2::timestamptz[], $3::timestamptz[]) WITH ORDINALITY AS w(pk, f, t, i)
-		JOIN guard_runs g ON `+inWindow+` AND g.project_key = w.pk AND strpos(g.worktree, '-worktrees/') = 0 AND g.change IS NULL
-		GROUP BY w.i
-	`, keys, froms, tos)
-	if err != nil {
-		return nil, fmt.Errorf("store: unclaimed guard runs: %w", err)
-	}
-	defer counts.Close()
-	for counts.Next() {
-		var i int64
-		var n int
-		if err := counts.Scan(&i, &n); err != nil {
-			return nil, fmt.Errorf("store: unclaimed guard runs: scan: %w", err)
-		}
-		out[i-1].Unclaimed = n
-	}
-	if err := counts.Err(); err != nil {
-		return nil, fmt.Errorf("store: unclaimed guard runs: %w", err)
 	}
 	return out, nil
 }

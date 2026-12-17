@@ -96,9 +96,6 @@ type runTotals struct {
 	Dispatches        int             `json:"dispatches"`
 	NoTokens          int             `json:"noTokens"`
 	ParentCommandRuns int             `json:"parentCommandRuns"`
-	// UnclaimedGuardRuns counts the project's main-checkout guard runs in
-	// the window that no change could claim.
-	UnclaimedGuardRuns int `json:"unclaimedGuardRuns"`
 	// AgentTimeSplit sums every dispatch's stored time split (its agent
 	// transcript inside its own window, by harvest.TimeSplit's rule) into
 	// llm, tool (per tool, Bash by command word) and human time. A dispatch
@@ -162,9 +159,8 @@ type runInput struct {
 	Dispatches []records.Dispatch
 	Stages     []store.StageRun
 	Guards     []records.GuardRun // the change's claimed guard runs
-	Unclaimed  int
-	Openers    map[string]string // task id -> **Opener:**
-	Repos      []string          // the change's repository names
+	Openers    map[string]string  // task id -> **Opener:**
+	Repos      []string           // the change's repository names
 	Findings   []records.Finding
 	PlanRead   bool // tasks.md was read, live or saved
 	Departures []roundDepartures
@@ -258,19 +254,18 @@ func computeRun(in runInput, now time.Time) RunTimings {
 	out := RunTimings{
 		From: time.UnixMilli(wall.from).UTC(), To: time.UnixMilli(wall.to).UTC(), Open: open,
 		Totals: runTotals{
-			WallClockMs:        metric[int64]{wallMs, "First stage begin to last stage end (now while a stage is open).", kindDerived},
-			AgentTimeMs:        metric[int64]{agent, "Union of every dispatch row's [begin, end) — overlapping dispatches count once.", kindDerived},
-			ParentCommandsMs:   metric[int64]{parentMs, "Union of recorded parent-side runs (flow-guard commands) outside every dispatch and lint & test.", kindMeasured},
-			IdleMs:             metric[int64]{idleMs, "Wall clock minus the union of dispatches, lint & test and parent commands: the parent's own turns, plan edits and waits.", kindDerived},
-			Cost:               metric[usd]{total, "Sum of every dispatch row's priced cost_usd plus the parent session's own cost.", kindMeasured},
-			ParentSessionCost:  metric[usd]{parentSession, "Stage-run cost minus the dispatch rows' cost, floored at zero.", kindDerived},
-			VisualVerifyShare:  metric[float64]{visualShare(rows, wallMs), "Union of visual verifier rows, in-run fixes from visual verify and their gated reviewers, over wall clock.", kindDerived},
-			Dispatches:         len(rows),
-			NoTokens:           noTokens,
-			ParentCommandRuns:  parentRuns,
-			UnclaimedGuardRuns: in.Unclaimed,
-			AgentTimeSplit:     agentTimeSplit(in.Dispatches),
-			IdleSplit:          idleSplit(in.ParentGaps, idleSegs),
+			WallClockMs:       metric[int64]{wallMs, "First stage begin to last stage end (now while a stage is open).", kindDerived},
+			AgentTimeMs:       metric[int64]{agent, "Union of every dispatch row's [begin, end) — overlapping dispatches count once.", kindDerived},
+			ParentCommandsMs:  metric[int64]{parentMs, "Union of recorded parent-side runs (flow-guard commands) outside every dispatch and lint & test.", kindMeasured},
+			IdleMs:            metric[int64]{idleMs, "Wall clock minus the union of dispatches, lint & test and parent commands: the parent's own turns, plan edits and waits.", kindDerived},
+			Cost:              metric[usd]{total, "Sum of every dispatch row's priced cost_usd plus the parent session's own cost.", kindMeasured},
+			ParentSessionCost: metric[usd]{parentSession, "Stage-run cost minus the dispatch rows' cost, floored at zero.", kindDerived},
+			VisualVerifyShare: metric[float64]{visualShare(rows, wallMs), "Union of visual verifier rows, in-run fixes from visual verify and their gated reviewers, over wall clock.", kindDerived},
+			Dispatches:        len(rows),
+			NoTokens:          noTokens,
+			ParentCommandRuns: parentRuns,
+			AgentTimeSplit:    agentTimeSplit(in.Dispatches),
+			IdleSplit:         idleSplit(in.ParentGaps, idleSegs),
 		},
 		Breakdowns:         map[string]breakdown{},
 		CostPerTask:        costPerTask(rows),
@@ -833,7 +828,7 @@ func computeTimings(ref store.ChangeRef, roots []string, in store.RunInputs, gua
 		openers = records.TaskOpeners(b)
 	}
 	out := computeRun(runInput{
-		Dispatches: in.Dispatches, Stages: in.Stages, Guards: guards.Claimed, Unclaimed: guards.Unclaimed,
+		Dispatches: in.Dispatches, Stages: in.Stages, Guards: guards.Claimed,
 		Openers: openers, Repos: repoNames(paths),
 		Findings: in.Findings, PlanRead: planRead,
 		Departures: departures(project, change, in.Dispatches, roots, saved),
@@ -1001,9 +996,7 @@ func dataQuality(in runInput, rows []row, dispatchCost, stageCost usd) []dqItem 
 	if dispatchCost-stageCost >= unreconciledAt {
 		add(&unreconciled, fmt.Sprintf("dispatch rows $%.2f · stage runs $%.2f", float64(dispatchCost)/1e6, float64(stageCost)/1e6))
 	}
-	unclaimed := item("unclaimed-guard-runs", "main-checkout guard runs no change claimed")
-	unclaimed.Count = in.Unclaimed
-	return []dqItem{open, superseded, unlinked, noTokens, abortedRan, other, openers, unreconciled, retimed, unclaimed}
+	return []dqItem{open, superseded, unlinked, noTokens, abortedRan, other, openers, unreconciled, retimed}
 }
 
 // runDefinitions lists every term the result serves once: the prototype's

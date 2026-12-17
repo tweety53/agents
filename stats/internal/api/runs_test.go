@@ -169,7 +169,7 @@ func (f *runsFake) ChangeGuardRuns(_ context.Context, ws []store.GuardWindow) ([
 	if f.failed("ChangeGuardRuns") {
 		return nil, errRunsFake
 	}
-	return []store.ChangeGuards{{Claimed: rtInput().Guards, Unclaimed: 1}}, nil
+	return []store.ChangeGuards{{Claimed: rtInput().Guards}}, nil
 }
 
 func getRunPath(t *testing.T, f *runsFake, path string) (int, []byte) {
@@ -275,7 +275,7 @@ func TestRunRouteServesEverySource(t *testing.T) {
 	wantJSON(t, "timings", got["timings"], computeTimings(
 		store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}, nil,
 		store.RunInputs{Dispatches: in.Dispatches, Stages: in.Stages, Files: map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}},
-		store.ChangeGuards{Claimed: in.Guards, Unclaimed: 1}, nil, time.Now()))
+		store.ChangeGuards{Claimed: in.Guards}, nil, time.Now()))
 }
 
 // The page's "Time & cost breakdown" section reads the payload's timings; the
@@ -490,7 +490,7 @@ func TestRunRouteTimesTheStageRunsInIDOrder(t *testing.T) {
 	f := newRunsFake()
 	f.stages = []store.StageRun{early, late}
 	files := map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}
-	guards := store.ChangeGuards{Claimed: in.Guards, Unclaimed: 1}
+	guards := store.ChangeGuards{Claimed: in.Guards}
 	ref := store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}
 	now := time.Now()
 	want := computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: byID, Files: files}, guards, nil, now)
