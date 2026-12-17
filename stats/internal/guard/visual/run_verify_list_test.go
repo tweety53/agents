@@ -306,6 +306,53 @@ func TestRunVerifyListVisualRowNotRun(t *testing.T) {
 	}
 }
 
+// A `regression checkout` cell runs the `specs` and `verify` rows from that
+// checkout's worktree on the worktree's branch, not from the worktree.
+func TestRunVerifyListVisualRowsRunFromTheRegressionCheckout(t *testing.T) {
+	w := rvlSetup(t, nil)
+	rc, rcwt := t.TempDir(), t.TempDir()
+	w.visual(t, rvlVisualCfg+"| `regression checkout` | `"+rc+"` |\n", "web/a.tsx")
+	w.fx.Answers["git -C "+rc+" worktree list --porcelain"] = ok("worktree " + rc + "\nbranch refs/heads/other\n\nworktree " + rcwt + "\nbranch refs/heads/main\n")
+	var dirs, pwds []string
+	old := rgtExec
+	rgtExec = func(cmd *rgtCmd) int {
+		dirs = append(dirs, cmd.Dir)
+		for _, kv := range cmd.Env {
+			if strings.HasPrefix(kv, "PWD=") {
+				pwds = append(pwds, kv)
+			}
+		}
+		if strings.HasPrefix(cmd.Args[2], "{ map ") {
+			io.WriteString(cmd.Stdout, "a.spec\n")
+		}
+		return 0
+	}
+	t.Cleanup(func() { rgtExec = old })
+	if code, out, _ := w.run(w.wt, "visual", "ch", w.wt); code != 0 || !strings.Contains(out, "- `pw a.spec` — exit 0") {
+		t.Fatalf("rc=%d out=%q", code, out)
+	}
+	if !slices.Equal(dirs, []string{rcwt, rcwt}) {
+		t.Errorf("rows ran from %q, want both from the regression worktree %s", dirs, rcwt)
+	}
+	if want := "PWD=" + rcwt; len(pwds) != 2 || pwds[len(pwds)-1] != want {
+		t.Errorf("PWD %q, want %s", pwds, want)
+	}
+}
+
+// A `regression checkout` holding no worktree on the branch fails the section
+// and runs no row.
+func TestRunVerifyListVisualRegressionCheckoutWithoutWorktree(t *testing.T) {
+	w := rvlSetup(t, nil)
+	rc := t.TempDir()
+	w.visual(t, rvlVisualCfg+"| `regression checkout` | `"+rc+"` |\n", "web/a.tsx")
+	w.fx.Answers["git -C "+rc+" worktree list --porcelain"] = ok("worktree " + rc + "\nbranch refs/heads/other\n")
+	w.commands(t, func(string) (string, int) { t.Error("a command ran"); return "", 0 })
+	code, out, _ := w.run(w.wt, "visual", "ch", w.wt)
+	if code != 1 || !strings.Contains(out, "holds no worktree on this branch") || !strings.Contains(out, "failing: `pw <specs>` — visual") {
+		t.Fatalf("rc=%d out=%q", code, out)
+	}
+}
+
 // -full runs the whole row from the worktree, no `specs` row.
 func TestRunVerifyListVisualFullRunsTheWholeRow(t *testing.T) {
 	w := rvlSetup(t, nil)

@@ -32,6 +32,10 @@
 // filling `<frontend-root>` and `<merge-base>`. One whose diff cannot be
 // answered (no base, git failing) runs the row as well. A `visual` section
 // runs that row alone; skipped, it prints `- visual verify — not run: …`.
+// The `specs` and `verify` rows run from <worktree>, or with a `regression
+// checkout` cell from that checkout's worktree on <worktree>'s branch, PWD its
+// path; a checkout holding none, or whose worktrees cannot be listed, runs no
+// row and fails the section.
 //
 // THE SELECTION. The `specs` row runs first, its stdout filling the `verify`
 // row's `<specs>`. A `specs` row that maps no spec runs no `verify` row. A
@@ -240,6 +244,29 @@ func rvlVisualVerify(env core.Env, wt string, cells map[string]string, full bool
 		specs = strings.NewReplacer("<frontend-root>", root, "<merge-base>", base).Replace(s)
 	}
 	return cells["verify"], specs, true
+}
+
+// rvlRowDir is the directory THE VISUAL TAIL's rows run from: wt, or with a
+// `regression checkout` cell (absolute, or relative to wt) that checkout's
+// worktree on wt's branch, since its main checkout holds a build that is not
+// the change's. refuse, when set, is why that checkout cannot host the rows.
+func rvlRowDir(env core.Env, wt string, cells map[string]string) (dir, refuse string) {
+	c := cells["regression checkout"]
+	if c == "" {
+		return wt, ""
+	}
+	if dir = c; !filepath.IsAbs(c) {
+		dir = filepath.Join(wt, c)
+	}
+	r := vvRun(env, core.GitCall(env, nil, "-C", dir, "worktree", "list", "--porcelain"))
+	if err := core.ResultErr(r); err != nil {
+		return "", fmt.Sprintf("`regression checkout` %s: cannot list its worktrees (%v); fix it, then re-run", dir, err)
+	}
+	branch, _ := core.GitOut(env, "-C", wt, "branch", "--show-current")
+	if w := worktreeOn(string(r.Stdout), strings.TrimSpace(branch)); branch != "" && w != "" {
+		return w, ""
+	}
+	return "", fmt.Sprintf("`regression checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run", dir)
 }
 
 // rvlParse reads a verify list out of `project-get <worktree> <list>`'s
@@ -585,7 +612,13 @@ func (s rvlSection) run(list, outDir string, res *rvlSectionResult) {
 		flush()
 	}
 	if list != "lint" {
-		runOne := func(tag, cmd string) rgtJob { return runAll(tag, []string{cmd}, 1)[0] }
+		// runOne runs one command from dir, PWD its logical path.
+		runOne := func(tag, dir, cmd string) rgtJob {
+			oneEnv := slices.DeleteFunc(slices.Clone(cmdEnv), func(kv string) bool { return strings.HasPrefix(kv, "PWD=") })
+			tmp := filepath.Join(outDir, tag)
+			os.MkdirAll(tmp, 0o777)
+			return rgtRun(context.Background(), [][]string{bash(cmd)}, 1, tmp, dir, append(oneEnv, "PWD="+dir))[0]
+		}
 		s.visualTail(list, report, fail, runOne, outDir, stdout)
 	}
 	if greenSHA != "" && res.rc == 0 && clean() {
@@ -594,18 +627,26 @@ func (s rvlSection) run(list, outDir string, res *rvlSectionResult) {
 }
 
 // visualTail runs THE VISUAL TAIL of a test or visual section.
-func (s rvlSection) visualTail(list string, report func(shown string, rc int, file, name string), fail func(string), runOne func(tag, cmd string) rgtJob, outDir string, stdout io.Writer) {
+func (s rvlSection) visualTail(list string, report func(shown string, rc int, file, name string), fail func(string), runOne func(tag, dir, cmd string) rgtJob, outDir string, stdout io.Writer) {
 	var cells map[string]string
 	if b, err := os.ReadFile(filepath.Join(s.wt, ".flow", "project.md")); err == nil {
 		cells = core.Cells(string(b))
 	}
 	rawVerify := cells["verify"]
 	cmd, specs, ok := rvlVisualVerify(s.env, s.wt, cells, s.full, s.change, s.canon, stdout)
+	var dir, refuse string
+	if ok {
+		dir, refuse = rvlRowDir(s.env, s.wt, cells)
+	}
 	switch {
 	case !ok:
 		if list == "visual" {
 			fmt.Fprintln(stdout, "- visual verify — not run: no `verify` row, `visual.verify` skipped, or no `ui paths` change")
 		}
+		return
+	case refuse != "":
+		fail("`" + rawVerify + "` — visual")
+		fmt.Fprintf(stdout, "- visual verify — not run: %s\n", refuse)
 		return
 	case s.full:
 	case !strings.Contains(rawVerify, "<specs>"):
@@ -620,7 +661,7 @@ func (s rvlSection) visualTail(list string, report func(shown string, rc int, fi
 		fmt.Fprintln(stdout, "- visual verify — not run: no merge base to scope the `specs` row to; the whole suite runs only when the operator asks")
 		return
 	default:
-		r := runOne("specs", rvlStdoutOnly(specs, outDir))
+		r := runOne("specs", dir, rvlStdoutOnly(specs, outDir))
 		out, _ := os.ReadFile(r.out)
 		tokens := strings.Fields(string(out))
 		switch {
@@ -640,7 +681,7 @@ func (s rvlSection) visualTail(list string, report func(shown string, rc int, fi
 		}
 		cmd = strings.ReplaceAll(rawVerify, "<specs>", strings.Join(tokens, " "))
 	}
-	r := runOne("visual", cmd)
+	r := runOne("visual", dir, cmd)
 	report(cmd, r.rc, r.out, list+"-visual")
 	if r.rc != 0 {
 		fail("`" + cmd + "` — visual")
