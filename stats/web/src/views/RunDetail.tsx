@@ -712,12 +712,12 @@ function Lbl({ name, m }: { name: string; m: RunMetric<unknown> }) {
   );
 }
 
-// BreakdownKpi is one labelled figure: a totals-strip tile, or (bare) a counts-panel cell.
-function BreakdownKpi({ name, m, value, hint, bare }: { name: string; m: RunMetric<unknown>; value: ReactNode; hint?: ReactNode; bare?: boolean }) {
+// BreakdownFig is one labelled figure row of a summary panel: label left, value right, hint beneath.
+function BreakdownFig({ name, m, value, hint }: { name: string; m: RunMetric<unknown>; value: ReactNode; hint?: ReactNode }) {
   return (
-    <div className={bare ? undefined : "lb-kpi"}>
+    <div className="lb-fig">
       <Lbl name={name} m={m} />
-      <span className="lb-kpi-val lb-num">{value}</span>
+      <span className="lb-fig-val lb-num">{value}</span>
       {hint !== undefined && <span className="lb-hint">{hint}</span>}
     </div>
   );
@@ -757,16 +757,28 @@ function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<strin
   return (
     <section className="lb" aria-label="Time & cost breakdown">
       <h3>Time & cost breakdown</h3>
-      <section className="lb-panel" aria-label="Breakdown totals">
-        <div className="lb-kpis">
-          <BreakdownKpi name="Wall clock" m={t.wallClockMs} value={hm(wall)} hint={`${stamp(run.from)} → ${stamp(run.to)}`} />
-          <BreakdownKpi name="Agent time" m={t.agentTimeMs} value={hm(t.agentTimeMs.value)} hint={withSplit(`sum ${hm(laneSum)} · ${pct(share(t.agentTimeMs.value))} of wall`, t.agentTimeSplit)} />
-          <BreakdownKpi name="Parent commands" m={t.parentCommandsMs} value={hm(t.parentCommandsMs.value)} hint={`${t.parentCommandRuns} runs · ${pct(share(t.parentCommandsMs.value))}`} />
-          <BreakdownKpi name="Idle / parent" m={t.idleMs} value={hm(t.idleMs.value)} hint={withSplit(`${pct(share(t.idleMs.value))} of wall`, t.idleSplit)} />
-          <BreakdownKpi name="Cost" m={t.cost} value={formatUsd(t.cost.value)} hint={`${t.dispatches} dispatches · ${t.noTokens} unpriced`} />
-          <BreakdownKpi name="Visual-verify loops" m={t.visualVerifyShare} value={pct(t.visualVerifyShare.value)} hint={`${hm(t.visualVerifyShare.value * wall)} · ${formatUsd(vvCost)}`} />
-        </div>
-      </section>
+      <div className="lb-2">
+        <section className="lb-panel" aria-label="Time & cost">
+          <div className="lb-panel-h"><span>Time & cost</span></div>
+          <div className="lb-figs">
+          <BreakdownFig name="Wall clock" m={t.wallClockMs} value={hm(wall)} hint={`${stamp(run.from)} → ${stamp(run.to)}`} />
+          <BreakdownFig name="Agent time" m={t.agentTimeMs} value={hm(t.agentTimeMs.value)} hint={withSplit(`sum ${hm(laneSum)} · ${pct(share(t.agentTimeMs.value))} of wall`, t.agentTimeSplit)} />
+          <BreakdownFig name="Parent commands" m={t.parentCommandsMs} value={hm(t.parentCommandsMs.value)} hint={`${t.parentCommandRuns} runs · ${pct(share(t.parentCommandsMs.value))}`} />
+          <BreakdownFig name="Idle / parent" m={t.idleMs} value={hm(t.idleMs.value)} hint={withSplit(`${pct(share(t.idleMs.value))} of wall`, t.idleSplit)} />
+          <BreakdownFig name="Cost" m={t.cost} value={formatUsd(t.cost.value)} hint={`${t.dispatches} dispatches · ${t.noTokens} unpriced`} />
+          <BreakdownFig name="Visual-verify loops" m={t.visualVerifyShare} value={pct(t.visualVerifyShare.value)} hint={`${hm(t.visualVerifyShare.value * wall)} · ${formatUsd(vvCost)}`} />
+          </div>
+        </section>
+        <section className="lb-panel" aria-label="Counts">
+          <div className="lb-panel-h"><span>Counts</span></div>
+          <div className="lb-figs">
+          <BreakdownFig name="Fix rounds" m={c.fixRounds} value={`${c.fixRounds.value.verify} · ${c.fixRounds.value.panel}`} hint="verify / visual · panel" />
+          <BreakdownFig name="Departures / visual round" m={c.departures} value={deps.length ? `${deps[0]} → ${deps[deps.length - 1]}` : "—"} hint={deps.join(" · ")} />
+          <BreakdownFig name="Findings" m={c.findings} value={`${c.findings.value.critical} · ${c.findings.value.important} · ${c.findings.value.minor}`} hint="critical · important · minor" />
+          <BreakdownFig name="Rows open · aborted · blocked" m={c.rows} value={`${c.rows.value.open} · ${c.rows.value.aborted} · ${c.rows.value.blocked}`} />
+          </div>
+        </section>
+      </div>
 
       <div className="lb-2">
         <section className="lb-panel" aria-label="Time and cost by">
@@ -857,16 +869,6 @@ function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<strin
           </div>
         </section>
       </div>
-
-      <section className="lb-panel" aria-label="Counts">
-        <div className="lb-panel-h"><span>Counts</span></div>
-        <div className="counts">
-          <BreakdownKpi bare name="Fix rounds" m={c.fixRounds} value={`${c.fixRounds.value.verify} · ${c.fixRounds.value.panel}`} hint="verify / visual · panel" />
-          <BreakdownKpi bare name="Departures / visual round" m={c.departures} value={deps.length ? `${deps[0]} → ${deps[deps.length - 1]}` : "—"} hint={deps.join(" · ")} />
-          <BreakdownKpi bare name="Findings" m={c.findings} value={`${c.findings.value.critical} · ${c.findings.value.important} · ${c.findings.value.minor}`} hint="critical · important · minor" />
-          <BreakdownKpi bare name="Rows open · aborted · blocked" m={c.rows} value={`${c.rows.value.open} · ${c.rows.value.aborted} · ${c.rows.value.blocked}`} />
-        </div>
-      </section>
 
       {/* Full width: a task row carries its title, too wide for half a row. */}
       <section className="lb-panel" aria-label="Cost per task">

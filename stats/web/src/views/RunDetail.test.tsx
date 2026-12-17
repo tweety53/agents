@@ -532,14 +532,12 @@ describe("the Time & cost breakdown section", () => {
 
   it("draws the totals strip with its src badges", async () => {
     const root = await section();
-    const totals = within(root).getByRole("region", { name: "Breakdown totals" });
-    const labels = [...totals.querySelectorAll(".lb-kpi > .lb-lbl")].map((l) => l.firstChild?.textContent);
+    const totals = within(root).getByRole("region", { name: "Time & cost" });
+    const labels = [...totals.querySelectorAll(".lb-fig > .lb-lbl")].map((l) => l.firstChild?.textContent);
     expect(labels).toEqual(["Wall clock", "Agent time", "Parent commands", "Idle / parent", "Cost", "Visual-verify loops"]);
-    // The counts panel's cells are bare, not totals-strip tiles.
-    expect(within(root).getByRole("region", { name: "Counts" }).querySelector(".lb-kpi")).toBeNull();
-    const vals = [...totals.querySelectorAll(".lb-kpi-val")].map((v) => v.textContent);
+    const vals = [...totals.querySelectorAll(".lb-fig-val")].map((v) => v.textContent);
     expect(vals).toEqual(["49h 21m", "30h 00m", "6h 12m", "12h 28m", "$348.51", "28%"]);
-    const wall = totals.querySelector(".lb-kpi .src");
+    const wall = totals.querySelector(".lb-fig .src");
     expect(wall).toHaveTextContent("derived");
     expect(wall).toHaveAttribute("title", "First stage begin to last stage end (now while a stage is open).");
     expect(within(totals).getByText("183 dispatches · 2 unpriced")).toBeInTheDocument();
@@ -560,7 +558,7 @@ describe("the Time & cost breakdown section", () => {
     expect(within(dq).getByText("unreconciled cost")).toBeInTheDocument();
     expect(within(dq).queryByText("unreadable openers")).toBeNull();
     const counts = within(root).getByRole("region", { name: "Counts" });
-    expect([...counts.querySelectorAll(".lb-kpi-val")].map((v) => v.textContent)).toEqual(["13 · 3", "9 → 0", "2 · 11 · 19", "0 · 5 · 15"]);
+    expect([...counts.querySelectorAll(".lb-fig-val")].map((v) => v.textContent)).toEqual(["13 · 3", "9 → 0", "2 · 11 · 19", "0 · 5 · 15"]);
   });
 
   it("lists each task's cost, its title beneath, and each verify round's", async () => {
