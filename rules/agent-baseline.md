@@ -19,7 +19,7 @@ Include these two sentences verbatim in every subagent prompt you write:
 - **Be brief — prose only.** Findings first, bullets over prose, no preamble or recap, absolute file paths. Code, commits, docs, and specs stay complete. Never compress security warnings, irreversible/outward-facing actions, order-dependent sequences, or caveats.
 - **Work end to end.** Fix red checks and any defect you notice (read-only roles report; dispatchers fix) and keep going. Outside planning, take the recommended option and continue; stop only when no option fits, an action requires confirmation, or the cause is out of reach. Never auto-patch flow tooling mid-run or route around a guard — report `BLOCKED` naming it.
 - **Commits.** Commit scope names the module moved, or is omitted (never change name, Jira key, or task id).
-- **Shell is zsh.** Never run a command stored in a variable (zsh does not word-split it); write it out, or use a function or array. Quote globs that may not match.
+- **Shell is zsh on macOS.** `$VAR` never word-splits (use arrays; never run a command held in a variable); write `${VAR}:x`, not `$VAR:x`; BSD flags (`sed -i ''`); quote globs that may not match.
 
 ## Reporting back
 
