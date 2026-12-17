@@ -273,7 +273,7 @@ func TestRunRouteServesEverySource(t *testing.T) {
 		policy:   map[string][]string{"explorer": {"sonnet/Explore@low"}},
 	}))
 	wantJSON(t, "timings", got["timings"], computeTimings(
-		store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"},
+		store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}, nil,
 		store.RunInputs{Dispatches: in.Dispatches, Stages: in.Stages, Files: map[string]string{"tasks.md": "- [x] 1. One\n- [ ] 2. Two\n"}},
 		store.ChangeGuards{Claimed: in.Guards, Unclaimed: 1}, nil, time.Now()))
 }
@@ -493,8 +493,8 @@ func TestRunRouteTimesTheStageRunsInIDOrder(t *testing.T) {
 	guards := store.ChangeGuards{Claimed: in.Guards, Unclaimed: 1}
 	ref := store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}
 	now := time.Now()
-	want := computeTimings(ref, store.RunInputs{Dispatches: in.Dispatches, Stages: byID, Files: files}, guards, nil, now)
-	unsorted := computeTimings(ref, store.RunInputs{Dispatches: in.Dispatches, Stages: f.stages, Files: files}, guards, nil, now)
+	want := computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: byID, Files: files}, guards, nil, now)
+	unsorted := computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: f.stages, Files: files}, guards, nil, now)
 	if reflect.DeepEqual(want, unsorted) {
 		t.Fatal("fixture does not depend on the stage-run order")
 	}

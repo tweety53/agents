@@ -664,3 +664,26 @@ func TestTranscriptGapsDoesNotCacheAFailedRead(t *testing.T) {
 		t.Errorf("cache holds %d, want the failure left out", n)
 	}
 }
+
+// A live change's tasks.md sits under one of its recorded worktrees, not in the
+// saved files: its openers are read from there.
+func TestComputeTimingsReadsTheLiveTasksFromTheChangeWorktrees(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, ".flow", "changes", "kan-1-a")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tasks.md"), []byte("- [ ] 1. One\n**Opener:** verify-gymie\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := rtInput()
+	ref := store.ChangeRef{ProjectKey: "p", Name: "kan-1-a"}
+	unreadable := func(out RunTimings) int { return rtDataQuality(out)["unreadable-openers"].Count }
+	if got := unreadable(computeTimings(ref, nil, store.RunInputs{Dispatches: in.Dispatches, Stages: in.Stages}, store.ChangeGuards{}, nil, rtAt(200))); got == 0 {
+		t.Fatal("fixture has no task rows to read an opener for")
+	}
+	if got := unreadable(computeTimings(ref, []string{root}, store.RunInputs{Dispatches: in.Dispatches, Stages: in.Stages}, store.ChangeGuards{}, nil, rtAt(200))); got != 0 {
+		t.Errorf("unreadable openers with the worktree root = %d, want 0", got)
+	}
+}

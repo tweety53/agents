@@ -815,16 +815,11 @@ func parentGaps(root string, stages []store.StageRun, cache *transcriptGaps, log
 }
 
 // computeTimings is one change's result from its stored rows and its parent
-// transcripts' gaps.
-func computeTimings(ref store.ChangeRef, in store.RunInputs, guards store.ChangeGuards, gaps []harvest.Gap, now time.Time) RunTimings {
+// transcripts' gaps; roots are the change's recorded worktrees, where a live
+// change's tasks.md is read.
+func computeTimings(ref store.ChangeRef, roots []string, in store.RunInputs, guards store.ChangeGuards, gaps []harvest.Gap, now time.Time) RunTimings {
 	project, change := ref.ProjectKey, ref.Name
-	var roots, paths []string
-	for _, s := range in.Stages {
-		if s.RepoRoot != nil && !slices.Contains(roots, *s.RepoRoot) {
-			roots = append(roots, *s.RepoRoot)
-		}
-	}
-	paths = append(paths, roots...)
+	paths := slices.Clone(roots)
 	for _, g := range guards.Claimed {
 		paths = append(paths, g.Worktree)
 	}

@@ -142,7 +142,7 @@ func (h *runHandler) run(ctx context.Context, project, change string) (runDTO, e
 	secondary(h, &degraded, &rolePairs, err, "role pairs", key)
 	sub, err := h.subRun(ctx, change)
 	secondary(h, &degraded, &sub, err, "self-review sub-run", key)
-	timings := h.timings(ctx, store.ChangeRef{ProjectKey: project, Name: change}, record, runs, files, now, &degraded)
+	timings := h.timings(ctx, store.ChangeRef{ProjectKey: project, Name: change}, worktreeRoots(ch), record, runs, files, now, &degraded)
 
 	saved := savedOf(change, files)
 	var row *stateBoardRowDTO
@@ -227,7 +227,7 @@ func (s *subRun) close() {
 
 // timings is computeRun over the rows the run route already read; a failed
 // guard-run read leaves the guards out, logged.
-func (h *runHandler) timings(ctx context.Context, ref store.ChangeRef, record records.Run, runs []store.StageRun, files map[string]string, now time.Time, degraded *[]string) RunTimings {
+func (h *runHandler) timings(ctx context.Context, ref store.ChangeRef, roots []string, record records.Run, runs []store.StageRun, files map[string]string, now time.Time, degraded *[]string) RunTimings {
 	// The per-run computation reads stage runs in id order (timings ties break on it).
 	stages := slices.Clone(runs)
 	slices.SortStableFunc(stages, func(a, b store.StageRun) int { return cmp.Compare(a.ID, b.ID) })
@@ -238,7 +238,7 @@ func (h *runHandler) timings(ctx context.Context, ref store.ChangeRef, record re
 	if secondary(h, degraded, &gs, err, "guard runs", ref.ProjectKey+"/"+ref.Name); len(gs) > 0 {
 		guards = gs[0]
 	}
-	return computeTimings(ref, in, guards, parentGaps(h.transcripts, in.Stages, &h.gaps, h.log), now)
+	return computeTimings(ref, roots, in, guards, parentGaps(h.transcripts, in.Stages, &h.gaps, h.log), now)
 }
 
 // secondary leaves a secondary read's value as read, or logs its failure,
