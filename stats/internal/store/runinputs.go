@@ -23,49 +23,6 @@ type RunInputs struct {
 	Files map[string]string
 }
 
-// RunInputs reads every ref's RunInputs in one transaction of six queries,
-// whatever the number of refs, in refs' order. A ref naming no change is
-// ErrChangeNotFound.
-func (s *Store) RunInputs(ctx context.Context, refs []ChangeRef) ([]RunInputs, error) {
-	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: begin: %w", err)
-	}
-	// Rollback after a successful Commit is a documented no-op in pgx; its
-	// error carries nothing actionable here, so it is discarded explicitly
-	// rather than checked.
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	ids, err := changeIDsOf(ctx, tx, refs)
-	if err != nil {
-		return nil, err
-	}
-	dispatches, err := readDispatchesOf(ctx, tx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: %w", err)
-	}
-	findings, err := readFindingsOf(ctx, tx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: %w", err)
-	}
-	stages, err := readStageRunsOf(ctx, tx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: %w", err)
-	}
-	files, err := readRunFilesOf(ctx, tx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: run inputs: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("store: run inputs: commit: %w", err)
-	}
-	out := make([]RunInputs, len(ids))
-	for i, id := range ids {
-		out[i] = RunInputs{Dispatches: dispatches[id], Findings: findings[id], Stages: stages[id], Files: files[id]}
-	}
-	return out, nil
-}
-
 // changeIDsOf resolves refs to change ids, in refs' order.
 func changeIDsOf(ctx context.Context, tx pgx.Tx, refs []ChangeRef) ([]int64, error) {
 	keys, names := make([]string, len(refs)), make([]string, len(refs))
@@ -100,29 +57,6 @@ func changeIDsOf(ctx context.Context, tx pgx.Tx, refs []ChangeRef) ([]int64, err
 	return ids, nil
 }
 
-func readStageRunsOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64][]StageRun, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT `+stageRunSelect+`
-		FROM stage_runs sr
-		LEFT JOIN changes c ON c.id = sr.change_id
-		WHERE sr.change_id = ANY($1)
-		ORDER BY sr.change_id, sr.id
-	`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("read stage runs: %w", err)
-	}
-	defer rows.Close()
-	runs, err := scanStageRuns(rows)
-	if err != nil {
-		return nil, fmt.Errorf("read stage runs: %w", err)
-	}
-	out := map[int64][]StageRun{}
-	for _, r := range runs {
-		out[r.ChangeID] = append(out[r.ChangeID], r)
-	}
-	return out, nil
-}
-
 // readRunFilesOf reads the saved files a run reads: tasks.md and the
 // reports.* copies.
 func readRunFilesOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]map[string]string, error) {
@@ -152,4 +86,29 @@ func readRunFilesOf(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]map[
 		return nil, fmt.Errorf("read change files: %w", err)
 	}
 	return out, nil
+}
+
+// RunFiles reads the saved files one change's run reads: tasks.md and the
+// reports.* copies, by path. An unknown change is ErrChangeNotFound.
+func (s *Store) RunFiles(ctx context.Context, projectKey, change string) (map[string]string, error) {
+	tx, err := s.pool.BeginTx(ctx, queryTxOptions())
+	if err != nil {
+		return nil, fmt.Errorf("store: run files: begin: %w", err)
+	}
+	// Rollback after a successful Commit is a documented no-op in pgx; its
+	// error carries nothing actionable here.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	ids, err := changeIDsOf(ctx, tx, []ChangeRef{{ProjectKey: projectKey, Name: change}})
+	if err != nil {
+		return nil, err
+	}
+	files, err := readRunFilesOf(ctx, tx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("store: run files: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("store: run files: commit: %w", err)
+	}
+	return files[ids[0]], nil
 }

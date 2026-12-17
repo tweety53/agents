@@ -1,4 +1,4 @@
-// The stacked-bar chart panel Weekly costs and Daily costs share: a titled panel, a legend, a
+// The stacked-bar chart panel Spend over time draws, by week and by day: a titled panel, a legend, a
 // fixed-size SVG with a bar per slot and a segment per series, the Y axis on tickStep, the total
 // above each bar and a hover tooltip. `partial` is the slot drawn translucent and dashed.
 import { useState } from "react";

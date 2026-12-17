@@ -362,32 +362,18 @@ function StageRunRow({ run, now, records, showStage, requests }: { run: StageRun
 
 export interface StageRunTableProps {
   stageRuns: StageRunDTO[];
-  /** True when the change has more stage runs than the fetched page held
-   * (useRunDetail's own `truncated`) -- task 25, step 4: rather than
-   * silently rendering a short list that looks complete, this states the
-   * shortfall directly above the table. */
-  truncated?: boolean;
-  /** The server's own total stage-run count for this change, reported
-   * alongside `truncated`. */
-  totalStageRuns?: number;
   /** The change's recorded dispatches, which give a dispatch row its key, outcome and timing. */
   records?: RecordDispatch[];
   /** A /flow-interactive session's table (KAN-1061): a leading Request column reading R<n>, rows newest first with no session group rows. */
   requests?: boolean;
 }
 
-export function StageRunTable({ stageRuns, truncated, totalStageRuns, records = [], requests = false }: StageRunTableProps) {
+export function StageRunTable({ stageRuns, records = [], requests = false }: StageRunTableProps) {
   const now = Date.now();
   const columns = requests ? 8 : 7;
   const byAgent = new Map(records.filter((d) => d.agentId).map((d) => [d.agentId!, d]));
   return (
     <>
-      {truncated && (
-        <p role="status" className="stage-run-table-truncated">
-          Showing {stageRuns.length} of {totalStageRuns} stage runs recorded for this change — narrow the
-          period or view the change directly for the rest.
-        </p>
-      )}
       <div className="lb-scroll">
         <table className="lb-table lb-runs">
           <colgroup>

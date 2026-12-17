@@ -11,16 +11,17 @@
 // Agents, Main, the timeline and the latest six stage runs left, Requests and
 // Cost by stage right; each agent's status is its dot alone.
 //
-// The KPI strip's cost and input-token figures come from useRunDetail's
-// cost-per-change aggregate, never from summing the stage runs this
-// component renders -- see hooks/useRunDetail.ts's own header comment for
-// why that matters. State and last update come from the
-// change's state board row.
+// Everything comes from one polled read, GET /api/v1/runs/{project}/{change}
+// (hooks/useRunDetail.ts): the KPI strip's totals are its cost-per-change
+// summary, each work panel's cost lines its server-side attribution, and
+// state and last update the change's state board row.
+// The "Time & cost breakdown" section closing the page draws its timings.
 import { Fragment, createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { StageRunTable, groupSessions, readDispatchRows, runEnd } from "../components/StageRunTable";
+import { Chip } from "../components/Chip";
 import { StageTimeline } from "../components/StageTimeline";
 import { useRunDetail } from "../hooks/useRunDetail";
-import { formatModel, formatRelative, formatSpan, formatUsd } from "../format";
+import { formatModel, formatRelative, formatSpan, formatUsd, hm, pct } from "../format";
 import { asObject, readCacheReadTokens, readCostUsd, readEffort, readMainModels, readMainTokens, readSidechainTokens, readTotalInputTokens } from "../metrics";
 import { projectLabel } from "../lib/projectLabel";
 import { describeDispatch } from "../lib/describeDispatch";
@@ -32,7 +33,7 @@ import { SR_STEPS, selfReviewNow, srStep, type SrStep } from "../lib/selfReviewN
 import { stagePhase, type Phase } from "../lib/phase";
 import { mainNow, mainProgress, mainSummary, type ProgressState } from "../lib/mainNow";
 import { focusRequest, interactiveWaiting, isInteractive, requestSteps } from "../lib/interactive";
-import { fetchRoles, findChanges, getChangeSteps, getDecisions, getPolicy, getRunRecord, listSelfReviewFindings, listStageRuns, listStages, type ActiveSubagent, type ChangeStep, type HeadlessRow, type PlanTask, type RecordDispatch, type RoleEntry, type SelfReviewFinding, type StageRunDTO } from "../api";
+import { fetchRoles, findChanges, listSelfReviewFindings, listStages, NOT_CATEGORIES, type ActiveSubagent, type ChangeStep, type PanelCost, type PhaseStep, type PlanTask, type RecordDispatch, type RoleEntry, type RunMetric, type RunTimings, type SelfReviewFinding, type StageRunDTO, type TimeSplit } from "../api";
 
 /** One bar of a cost histogram. */
 export type CostBar = [label: string, cost: number];
@@ -210,9 +211,6 @@ const LATEST_RUNS = 5;
 /** An interactive session's Stage runs: the prototype's six latest rows. */
 const INTERACTIVE_RUNS = 6;
 
-/** The outcomes a dispatch ends on without finishing its work. */
-const FAILED_OUTCOMES = new Set(["failed", "blocked", "aborted", "timed-out", "cancelled", "stopped"]);
-
 /** The roles a review-panel slot's dispatch is recorded under: the store's coarse one, and the launch roles the record reads back. */
 const PANEL_ROLES = new Set(["reviewer", "panel-reviewer", "panel-rerun"]);
 
@@ -222,53 +220,40 @@ function panelSlot(role: string, key: string | undefined, slot?: string): string
   return PANEL_ROLES.has(role) ? /^panel-\d+-([a-z][a-z0-9+-]*)$/.exec(key ?? "")?.[1] : undefined;
 }
 
-type Step = ActiveSubagent & { slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; notes?: string; ownCostUsd?: number };
+type Step = ActiveSubagent & { slot?: string; phase: Phase; agentId?: string; endedAt?: string; outcome?: string; cause?: string; ownCostUsd?: number };
 
-/** Each dispatch as a step of the phase whose stage run was the latest to start at or before it (production dispatches carry no stage run id). */
-function phaseSteps(runs: StageRunDTO[], dispatches: RecordDispatch[]): Step[] {
-  const byStart = [...runs].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
-  const out: Step[] = [];
-  for (const d of [...dispatches].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))) {
-    const t = Date.parse(d.startedAt);
-    const run = byStart.filter((r) => Date.parse(r.startedAt) <= t).pop();
-    const phase = run && stagePhase(run.stage);
-    if (!phase) continue;
-    out.push({
-      phase,
-      agentId: d.agentId,
-      role: d.role,
-      key: d.key || undefined,
-      slot: panelSlot(d.role, d.key, d.slot),
-      taskId: d.taskId || undefined,
-      model: d.model,
-      modelVersion: d.metrics?.modelVersion,
-      effort: (d.effort && d.effort !== "default" ? d.effort : undefined) ?? d.metrics?.effort,
-      startedAt: d.startedAt,
-      endedAt: d.endedAt,
-      outcome: d.outcome,
-      cause: d.cause,
-      notes: d.notes,
-      ownCostUsd: typeof d.metrics?.cost_usd === "number" ? d.metrics.cost_usd : undefined,
-    });
-  }
-  return out;
+/** The server's phase steps as the page's steps, resolved against the payload's dispatches: each with its phase and its panel slot. */
+function phaseSteps(steps: PhaseStep[], dispatches: RecordDispatch[], subDispatches: RecordDispatch[]): Step[] {
+  return steps.flatMap((s) => {
+    const d = (s.sub ? subDispatches : dispatches)[s.dispatch];
+    if (!d) return [];
+    return [{
+    phase: stagePhase(s.stage) as Phase,
+    agentId: d.agentId,
+    role: d.role,
+    key: d.key || undefined,
+    slot: panelSlot(d.role, d.key, d.slot),
+    taskId: d.taskId || undefined,
+    model: d.model,
+    modelVersion: d.metrics?.modelVersion,
+    effort: s.effort,
+    startedAt: d.startedAt,
+    endedAt: d.endedAt,
+    outcome: d.outcome,
+    cause: d.cause,
+    ownCostUsd: typeof d.metrics?.cost_usd === "number" ? d.metrics.cost_usd : undefined,
+    }];
+  });
 }
+
+/** A panel with nothing attributed: the Self-review panel before the server sends one. */
+const EMPTY_PANEL: PanelCost = { cost: null, planner: null, roles: [], unrecorded: [], headless: [], unattributed: null, main: null };
+
+/** A stable empty list, so memoised steps do not recompute on every render before the first read. */
+const NONE_DISPATCHES: RecordDispatch[] = [];
+const NONE_STEPS: PhaseStep[] = [];
 
 const PHASE_STATUS_LABEL: Record<PhaseStatus, string> = { running: "running", done: "done", idle: "not started" };
-
-/** Each priced dispatch's own cost, keyed by agent id: the sum of its stage runs' `dispatches.<agentId>.cost_usd` (KAN-212). */
-function dispatchCosts(runs: StageRunDTO[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const r of runs) {
-    const buckets = asObject(asObject(r.metrics)?.dispatches);
-    for (const [id, b] of Object.entries(buckets ?? {})) {
-      const c = readCostUsd(b);
-      // An agent that spans stage runs has a bucket in each: its cost is their sum.
-      if (c !== null) out.set(id, (out.get(id) ?? 0) + c);
-    }
-  }
-  return out;
-}
 
 /** Cost of whatever was measured, null when nothing was -- never a fabricated 0. */
 function measuredSum(values: (number | null | undefined)[]): number | null {
@@ -276,122 +261,11 @@ function measuredSum(values: (number | null | undefined)[]): number | null {
   return known.length ? known.reduce((a, v) => a + v, 0) : null;
 }
 
-/** One line per role of a phase's dispatches -- a review panel's slots share their role's line, as in any run: how many, how many ran on each model · effort (most first), their summed cost, failures and whether any still runs -- costliest first, an unpriced role last. */
-function roleSummary(steps: Step[], costs: Map<string, number>, versionOf: (model: string) => string = formatModel) {
-  const byRole = new Map<string, Step[]>();
-  const groupOf = new Map<string, string>();
-  for (const d of steps) {
-    const group = d.role;
-    const line = group;
-    groupOf.set(line, group);
-    byRole.set(line, [...(byRole.get(line) ?? []), d]);
-  }
-  // A dispatch no stage run's bucket priced still carries its own `cost_usd` (KAN-1156: gated reviewers read "—").
-  // The main session ran an inline dispatch itself: its cost is in the "main session" line, never a bucket of its own --
-  // nor its own recorded `cost_usd`, which that line already holds.
-  const costOf = (ds: Step[]) => measuredSum(ds.map((d) => (d.agentId === "inline" ? undefined : ((d.agentId ? costs.get(d.agentId) : undefined) ?? d.ownCostUsd))));
-  // An unpriced group says why: run inline, never run (failed before any agent id), or no agent id to match a bucket by.
-  const unpriced = (ds: Step[]) =>
-    ds.every((d) => d.agentId === "inline")
-      ? "inline"
-      : ds.every((d) => !d.agentId && d.outcome && FAILED_OUTCOMES.has(d.outcome))
-        ? "never ran"
-        : ds.every((d) => !d.agentId)
-          ? "no agent id"
-          : "—";
-  const costLabel = (ds: Step[]) => ((c) => (c !== null ? formatUsd(c) : unpriced(ds)))(costOf(ds));
-  return [...byRole].map(([role, ds]) => {
-    const byModel = new Map<string, Step[]>();
-    for (const d of ds) byModel.set(modelEffortLabel(d, versionOf), [...(byModel.get(modelEffortLabel(d, versionOf)) ?? []), d]);
-    const models = [...byModel].sort((a, b) => b[1].length - a[1].length);
-    return {
-      role,
-      group: groupOf.get(role) ?? role,
-      count: ds.length,
-      models: models.map(([m, xs]) => `${m} ×${xs.length} (${costLabel(xs)})`).join(", "),
-      unpriced: unpriced(ds),
-      effortUnknown: ds.some((d) => !knownEffort(d.effort)),
-      cost: costOf(ds),
-      failures: ds.filter((d) => d.endedAt && d.outcome && FAILED_OUTCOMES.has(d.outcome)),
-      running: ds.some((d) => !d.endedAt),
-    };
-  })
-    .sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
-}
-
 /** A role's cost cell when none of its dispatches is priced, by why. */
 const UNPRICED_COST: Record<string, string> = { inline: "in main session", "never ran": "never ran", "no agent id": "unattributed", "—": "—" };
 
 /** An effort a dispatch row really records -- "default" is the recorder's placeholder, never an effort. */
 const knownEffort = (e: string | undefined) => (e && e !== "default" ? e : undefined);
-
-/** A dispatch's model as family and version, with its effort when one is known ("opus 5.5 · low"); a row naming only its
- * model's alias (`opus`) takes the version `versionOf` reads off the change's dispatches. */
-function modelEffortLabel(d: Step, versionOf: (model: string) => string = formatModel): string {
-  // An inline row's own model is a hand-typed label; only its served model is true.
-  if (d.agentId === "inline" && !d.modelVersion) return "main session";
-  if (!d.modelVersion && !d.model) return "unknown";
-  const e = knownEffort(d.effort);
-  return `${d.modelVersion ? formatModel(d.modelVersion) : versionOf(d.model!)}${e ? ` · ${e}` : ""}`;
-}
-
-/**
- * The cost lines under a panel's roles, so the lines add up to its header:
- * the priced agents no recorded dispatch of the panel claims (an explorer
- * or fixer dispatched without `flow record dispatch`), by their
- * descriptions, then "main session" for the runs' cost no bucket carries --
- * the main session's own turns. Null where nothing is left.
- */
-/** One line per role of a change's headless calls (pair-judge, decider): how many, on which model · effort, their summed cost. */
-export function headlessRoles(rows: HeadlessRow[], versionOf: (model: string) => string = formatModel): { role: string; count: number; models: string; cost: number | null }[] {
-  const by = new Map<string, { count: number; cost: number | null; pairs: Map<string, number> }>();
-  for (const r of rows) {
-    const g = by.get(r.role) ?? { count: 0, cost: null, pairs: new Map<string, number>() };
-    g.count += 1;
-    if (r.costUSD !== null) g.cost = (g.cost ?? 0) + r.costUSD;
-    const pair = `${versionOf(r.model)} · ${r.effort}`;
-    g.pairs.set(pair, (g.pairs.get(pair) ?? 0) + 1);
-    by.set(r.role, g);
-  }
-  return [...by].map(([role, g]) => ({ role, count: g.count, cost: g.cost, models: [...g.pairs].map(([p, n]) => `${p} ×${n}`).join(", ") }));
-}
-
-/** The agents no dispatch row claims, one row per role: an "explore…" description is an explorer, any other keeps its own name. */
-export type UnrecordedRole = { role: string; count: number; models: string; cost: number };
-
-/** Each unrecorded role folded into the recorded line of the same role (count and cost summed, its pairs marked `unrecorded`); `rest` is the unrecorded roles with no recorded line. */
-export function mergeUnrecorded<R extends { role: string; count: number; models: string; cost: number | null }>(roles: R[], unrecorded: UnrecordedRole[]): { roles: R[]; rest: UnrecordedRole[] } {
-  const byRole = new Map(unrecorded.map((u) => [u.role, u]));
-  const merged = roles.map((r) => {
-    const u = byRole.get(r.role);
-    if (!u) return r;
-    byRole.delete(r.role);
-    const models = u.models.split(", ").map((m) => `${m} unrecorded`).join(", ");
-    return { ...r, count: r.count + u.count, models: `${r.models}, ${models}`, cost: (r.cost ?? 0) + u.cost };
-  });
-  return { roles: merged, rest: [...byRole.values()] };
-}
-
-/** `xs` with every entry still open (no `endedAt`) ended at `at`. */
-export function closeOpen<T extends { endedAt?: string }>(xs: T[], at: string): T[] {
-  return xs.map((x) => (x.endedAt ? x : { ...x, endedAt: at }));
-}
-
-/** The role an unrecorded agent has, never its description: an Explore agent is an explorer, else its description's leading word says the role (`fix-visual-4 …` is a fixer, `panel-1-primary review r26` a panel reviewer, or a panel rerun when it says rerun), anything else is `other`. */
-export function unrecordedRole(desc: string, agentType?: string): string {
-  const d = desc.trim().toLowerCase();
-  if (agentType === "Explore" || d.startsWith("explor")) return "explorer";
-  if (/^(fix|rebaseline|recommit)\b/.test(d)) return "fixer";
-  if (/^pipeline-fix\b/.test(d)) return "pipeline-fix";
-  if (/^runner\b/.test(d)) return "runner";
-  if (/^live[ -]check\b/.test(d)) return "live-check";
-  if (/^panel-\d/.test(d)) return /\bre-?run\b/.test(d) ? "panel-rerun" : "panel-reviewer";
-  if (/^operator-\d/.test(d)) return "operator-asked";
-  if (/^designer-\d/.test(d)) return "designer";
-  if (/^visual-verify-\d/.test(d)) return "visual-verifier";
-  if (/^self-review-.*-pass\b/.test(d)) return "self-review-pass";
-  return "other";
-}
 
 const RoleGroupsContext = createContext<RoleGroups | null>(null);
 
@@ -406,138 +280,7 @@ export function groupedRows(rows: { role: string; node: ReactNode }[], groups: R
   ]);
 }
 
-let policyOnce: Promise<Record<string, { base: string[] }> | null> | undefined;
-/** The allowed pairs, fetched once per page load: they give an explorer's effort, which no dispatch row records. */
-function usePolicy(): Record<string, { base: string[] }> | null {
-  const [policy, setPolicy] = useState<Record<string, { base: string[] }> | null>(null);
-  useEffect(() => {
-    let live = true;
-    policyOnce ??= getPolicy().catch(() => null);
-    void policyOnce.then((p) => live && setPolicy(p));
-    return () => {
-      live = false;
-    };
-  }, []);
-  return policy;
-}
 
-/** The one effort the policy gives `role` on a model family (`sonnet/Explore@low`, `opus/flow-low`), else undefined. */
-export function policyEffort(policy: Record<string, { base: string[] }> | null, role: string, family: string): string | undefined {
-  const efforts = new Set(
-    (policy?.[role]?.base ?? [])
-      .filter((p) => p.startsWith(`${family}/`))
-      .map((p) => /@(\w+)$|flow-(?:planner-)?(\w+)$/.exec(p)?.slice(1).find(Boolean)),
-  );
-  return efforts.size === 1 ? [...efforts][0] : undefined;
-}
-
-/** A model alias (`opus`) as the change's own dispatches name its version (`opus 5.5`); the alias itself when none carries it. */
-export function versionResolver(steps: Step[], runs: StageRunDTO[] = []): (model: string) => string {
-  const bucketVersions = runs.flatMap((r) => Object.values(asObject(asObject(r.metrics)?.dispatches) ?? {}).map((b) => asObject(b)?.modelVersion));
-  const versions = [...steps.map((d) => d.modelVersion), ...bucketVersions].filter((v): v is string => typeof v === "string");
-  return (model) => formatModel(versions.find((v) => v.replace(/^claude-/, "").startsWith(`${model}-`)) ?? model);
-}
-
-/**
- * Panel reviewers a run never recorded a dispatch row for, rebuilt from their priced buckets (agent ids no recorded row claims) whose
- * description's first word is the panel key (`panel-0-primary review`, `panel-1-test-sanity rerun`). For the Decisions panel only:
- * the cost card already counts these buckets. A bucket carries no start time, so `startedAt` is the epoch plus the key's round in
- * seconds, which orders the rows by round -- all the Decisions panel's main/rerun pairing needs. Ids are negative: no row's own.
- */
-export function panelBucketDispatches(runs: StageRunDTO[], dispatches: RecordDispatch[]): RecordDispatch[] {
-  const claimed = new Set(dispatches.map((d) => d.agentId).filter((a): a is string => !!a));
-  const seen = new Set<string>();
-  const out: RecordDispatch[] = [];
-  for (const r of runs) {
-    for (const [agentId, b] of Object.entries(asObject(asObject(r.metrics)?.dispatches) ?? {})) {
-      const o = asObject(b);
-      const key = String(o?.description ?? "").trim().split(/\s+/)[0];
-      const round = /^panel-(\d+)-[a-z][a-z0-9+-]*$/.exec(key)?.[1];
-      if (round === undefined || claimed.has(agentId) || seen.has(agentId) || typeof o?.model !== "string" || o.model === "") continue;
-      seen.add(agentId);
-      out.push({
-        id: -(out.length + 1),
-        agentId,
-        key,
-        role: "reviewer",
-        model: o.model,
-        effort: /^flow-(low|medium|high|xhigh)$/.exec(String(o.agent_type ?? ""))?.[1],
-        startedAt: new Date(Number(round) * 1000).toISOString(),
-      });
-    }
-  }
-  return out.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
-}
-
-export function residualCosts(runs: StageRunDTO[], steps: Step[], costs: Map<string, number>, policy: Record<string, { base: string[] }> | null = null): { unattributed: number | null; unrecorded: UnrecordedRole[]; main: number | null } {
-  const header = measuredSum(runs.map((r) => readCostUsd(r.metrics)));
-  // A run with no measured header cost holds buckets the header never counted: they are no part of
-  // the main session's share, whose header is the other runs' alone (else it reads negative).
-  const headerAgents = new Set(dispatchCosts(runs.filter((r) => readCostUsd(r.metrics) !== null)).keys());
-  const claimed = new Set(steps.map((d) => d.agentId).filter((a): a is string => !!a));
-  let buckets = 0;
-  let unattributed = 0;
-  for (const [id, c] of costs) {
-    if (headerAgents.has(id)) buckets += c;
-    if (!claimed.has(id)) unattributed += c;
-  }
-  const byRole = new Map<string, { count: number; cost: number; models: Map<string, number> }>();
-  // An agent whose usage spans several runs has a bucket in each; costs holds its total, so it counts once.
-  const seen = new Set<string>();
-  for (const r of runs) {
-    for (const [id, b] of Object.entries(asObject(asObject(r.metrics)?.dispatches) ?? {})) {
-      if (!costs.has(id) || claimed.has(id) || seen.has(id)) continue;
-      seen.add(id);
-      const o = asObject(b);
-      const desc = String(o?.description ?? id);
-      const role = unrecordedRole(desc, typeof o?.agent_type === "string" ? o.agent_type : undefined);
-      const g = byRole.get(role) ?? { count: 0, cost: 0, models: new Map<string, number>() };
-      g.count += 1;
-      g.cost += costs.get(id) ?? 0;
-      const mv = [o?.modelVersion, o?.model].find((v): v is string => typeof v === "string" && v !== "");
-      // The effort rides in a flow agent's type (`flow-low`); an Explore or flow-planner agent's is
-      // set on the call and not recorded.
-      const effort = /^flow-(low|medium|high|xhigh)$/.exec(String(o?.agent_type ?? ""))?.[1];
-      const family = mv ? /^(?:claude-)?([a-z]+)/.exec(mv)?.[1] : undefined;
-      const shown = effort ?? (role === "explorer" && family ? policyEffort(policy, "explorer", family) : undefined);
-      const m = mv ? `${formatModel(mv)}${shown ? ` · ${shown}` : ""}` : "unknown";
-      g.models.set(m, (g.models.get(m) ?? 0) + 1);
-      byRole.set(role, g);
-    }
-  }
-  const unrecorded: UnrecordedRole[] = [...byRole].map(([role, g]) => ({
-    role,
-    count: g.count,
-    cost: g.cost,
-    models: [...g.models].map(([m, n]) => `${m} ×${n}`).join(", "),
-  }));
-  const keep = (v: number) => (Math.abs(v) >= 0.005 ? v : null);
-  return { unattributed: keep(unattributed), unrecorded, main: header === null ? null : keep(header - buckets) };
-}
-
-/**
- * `/flow` plans in the main session and records no dispatch for it, so the
- * planner line is derived: each flow.plan run's main-session share, with the
- * main thread's model and effort. Null with no such run, or when a planner
- * dispatch is recorded (a change planned by a subagent).
- */
-export function plannerLine(runs: StageRunDTO[], steps: Step[]): { count: number; models: string; cost: number | null; running: boolean } | null {
-  const plans = runs.filter((r) => r.command === "/flow" && r.stage === "flow.plan");
-  if (plans.length === 0 || steps.some((d) => (d.role) === "planner")) return null;
-  const pairs = new Map<string, number>();
-  for (const r of plans) {
-    const effort = readEffort(r.metrics);
-    const model = readMainModels(r.metrics)?.map(formatModel).join(", ");
-    const pair = model ? `${model}${effort ? ` · ${effort}` : ""}` : "main session";
-    pairs.set(pair, (pairs.get(pair) ?? 0) + 1);
-  }
-  return {
-    count: plans.length,
-    models: [...pairs].map(([p, n]) => `${p} ×${n}`).join(", "),
-    cost: measuredSum(plans.map((r) => residualCosts([r], steps, dispatchCosts([r])).main)),
-    running: plans.some((r) => !r.endedAt),
-  };
-}
 
 /** Self-review's one-line summary: its plan's done/total, its findings, and its highest fix round when one ran. */
 function selfReviewSummary(tasks: PlanTask[] | undefined, findings: number, steps: Step[]): string {
@@ -569,21 +312,19 @@ type Progress = { label: string; state: ProgressState }[];
 function WorkPanel({
   title,
   runs,
-  steps,
   now,
   extra,
   nowText,
   progress,
   summary,
   note,
-  headless,
+  costs,
   open = true,
   onToggle,
   order,
 }: {
   title: string;
   runs: StageRunDTO[];
-  steps: Step[];
   now: number;
   extra?: ReactNode;
   /** Absent for an interactive session's Main: no Now line and no progress. */
@@ -592,27 +333,17 @@ function WorkPanel({
   summary: string;
   /** A line under the Now line: Main's view of the self-review. */
   note?: ReactNode;
-  /** The change's headless calls: one role line per role, counted in the header. */
-  headless?: HeadlessRow[];
+  /** The server's attribution of this panel's cost: its header and the lines that add up to it. */
+  costs: PanelCost;
   open?: boolean;
   onToggle?: () => void;
   /** Its place in the single stack narrow widths fall back to. */
   order: number;
 }) {
-  const policy = usePolicy();
   const status = workStatus(runs);
   const active = runs.reduce((a, r) => a + runEnd(r, now) - Date.parse(r.startedAt), 0);
-  // Headless calls run outside every stage run: the panel carrying them adds their cost to its runs', so its lines still add up to its header.
-  const headlessLines = headlessRoles(headless ?? [], versionResolver(steps, runs));
-  const cost = measuredSum([...runs.map((r) => readCostUsd(r.metrics)), ...headlessLines.map((h) => h.cost)]);
-  // Costs are this panel's own runs' priced buckets, so its lines add up to its header.
-  const costs = dispatchCosts(runs);
-  const residual = residualCosts(runs, steps, costs, policy);
-  const { roles, rest: unrecorded } = mergeUnrecorded(roleSummary(steps, costs, versionResolver(steps, runs)), residual.unrecorded);
-  const planner = plannerLine(runs, steps);
-  // The planner's share leaves the "main session" line, so the lines still add up to the header.
-  const left = residual.main === null ? null : residual.main - (planner?.cost ?? 0);
-  const rest = { ...residual, unrecorded, main: left !== null && Math.abs(left) >= 0.005 ? left : null };
+  const { cost, planner, roles, headless: headlessLines } = costs;
+  const rest = { unrecorded: costs.unrecorded, main: costs.main };
   const groups = useContext(RoleGroupsContext);
   const rowItems: { role: string; node: ReactNode }[] = [
     ...(planner
@@ -640,7 +371,7 @@ function WorkPanel({
         ]
       : []),
     ...roles.map((r) => ({
-      role: r.group,
+      role: r.role,
       node: (
         <Fragment key={`role-${r.role}`}>
           <li data-testid="phase-role">
@@ -665,7 +396,6 @@ function WorkPanel({
             <li key={`${d.key ?? d.agentId}-${i}`} data-testid="phase-fail" className="lb-fail-why">
               {d.key ?? d.role} <span className="lb-err">{d.outcome}</span>
               {d.cause && ` (${d.cause})`}
-              {d.notes && `: ${d.notes}`}
             </li>
           ))}
         </Fragment>
@@ -950,6 +680,256 @@ function jiraKey(change: string): string | null {
   return m ? m[1].toUpperCase() : null;
 }
 
+const stamp = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).replace(",", "");
+
+const BREAKDOWN_GROUPS = [
+  ["category", "Category"],
+  ["role", "Role"],
+  ["model", "Model / effort"],
+  ["repo", "Repo"],
+  ["round", "Fix round"],
+] as const;
+type Group = (typeof BREAKDOWN_GROUPS)[number][0];
+
+// The rows the prototype always draws; any other gap shows only when present.
+const DQ_ALWAYS = new Set(["open-stage-runs", "unlinked", "no-tokens", "aborted-ran", "uncategorised", "retimed"]);
+
+function Src({ kind, title }: { kind: string; title?: string }) {
+  return (
+    <span className={`src ${kind}`} title={title}>
+      {kind}
+    </span>
+  );
+}
+
+function Lbl({ name, m }: { name: string; m: RunMetric<unknown> }) {
+  return (
+    <span className="lb-lbl">
+      {name}
+      <Src kind={m.kind} title={m.definition} />
+    </span>
+  );
+}
+
+// BreakdownKpi is one labelled figure: a totals-strip tile, or (bare) a counts-panel cell.
+function BreakdownKpi({ name, m, value, hint, bare }: { name: string; m: RunMetric<unknown>; value: ReactNode; hint?: ReactNode; bare?: boolean }) {
+  return (
+    <div className={bare ? undefined : "lb-kpi"}>
+      <Lbl name={name} m={m} />
+      <span className="lb-kpi-val lb-num">{value}</span>
+      {hint !== undefined && <span className="lb-hint">{hint}</span>}
+    </div>
+  );
+}
+
+// withSplit puts a stored time split under a figure's hint, as its own line.
+function withSplit(hint: string, s?: TimeSplit): ReactNode {
+  if (!s) return hint;
+  return (
+    <>
+      {hint}
+      <span className="lb-hint">{`llm ${hm(s.llmMs)} · tool ${hm(s.toolMs)} · human ${hm(s.humanMs)}`}</span>
+    </>
+  );
+}
+
+// TimeCostBreakdown is the run page's "Time & cost breakdown" section: every
+// figure is the server's (the payload's timings), each carrying its definition
+// and kind as a `src` badge.
+function TimeCostBreakdown({ run, titles }: { run: RunTimings; titles: Map<string, string> }) {
+  const [group, setGroup] = useState<Group>("category");
+  const t = run.totals;
+  const wall = t.wallClockMs.value;
+  const share = (ms: number) => (wall ? ms / wall : 0);
+  const laneSum = run.lanes.filter((l) => l.kind === "category").reduce((a, l) => a + l.intervals.reduce((b, iv) => b + Date.parse(iv.to) - Date.parse(iv.from), 0), 0);
+  const vvCost = run.costPerVerifyRound.filter((r) => r.round.startsWith("visual-verify")).reduce((a, r) => a + r.cost, 0);
+
+  const b = run.breakdowns[group];
+  const col = (name: string) => b.columns.find((c) => c.name === name);
+  const max = Math.max(0, ...b.rows.filter((r) => !NOT_CATEGORIES.has(r.label)).map((r) => r.cost));
+
+  const c = run.counts;
+  const deps = c.departures.value.map((d) => d.departures);
+  const tasks = [...run.costPerTask].sort((x, y) => y.cost - x.cost);
+  const dq = run.dataQuality.filter((d) => DQ_ALWAYS.has(d.id) || d.count > 0 || d.unknown);
+
+  return (
+    <section className="lb" aria-label="Time & cost breakdown">
+      <h3>Time & cost breakdown</h3>
+      <section className="lb-panel" aria-label="Breakdown totals">
+        <div className="lb-kpis">
+          <BreakdownKpi name="Wall clock" m={t.wallClockMs} value={hm(wall)} hint={`${stamp(run.from)} → ${stamp(run.to)}`} />
+          <BreakdownKpi name="Agent time" m={t.agentTimeMs} value={hm(t.agentTimeMs.value)} hint={withSplit(`sum ${hm(laneSum)} · ${pct(share(t.agentTimeMs.value))} of wall`, t.agentTimeSplit)} />
+          <BreakdownKpi name="Parent commands" m={t.parentCommandsMs} value={hm(t.parentCommandsMs.value)} hint={`${t.parentCommandRuns} runs · ${pct(share(t.parentCommandsMs.value))}`} />
+          <BreakdownKpi name="Idle / parent" m={t.idleMs} value={hm(t.idleMs.value)} hint={withSplit(`${pct(share(t.idleMs.value))} of wall`, t.idleSplit)} />
+          <BreakdownKpi name="Cost" m={t.cost} value={formatUsd(t.cost.value)} hint={`${t.dispatches} dispatches · ${t.noTokens} unpriced`} />
+          <BreakdownKpi name="Visual-verify loops" m={t.visualVerifyShare} value={pct(t.visualVerifyShare.value)} hint={`${hm(t.visualVerifyShare.value * wall)} · ${formatUsd(vvCost)}`} />
+        </div>
+      </section>
+
+      <div className="lb-2">
+        <section className="lb-panel" aria-label="Time and cost by">
+          <div className="lb-panel-h">
+            <span>Time and cost by</span>
+            <span className="lb-fgroup" role="group" aria-label="Group by">
+              {BREAKDOWN_GROUPS.map(([g, name]) => (
+                <Chip key={g} on={group === g} onClick={() => setGroup(g)}>
+                  {name}
+                </Chip>
+              ))}
+            </span>
+          </div>
+          <div className="lb-scroll">
+            <table className="lb-table">
+              <thead>
+                <tr>
+                  <th>{BREAKDOWN_GROUPS.find(([g]) => g === group)![1]}</th>
+                  <th className="r">Rows</th>
+                  <th className="r" title={col("Time share")?.definition}>Time share<Src kind={col("Time share")?.kind ?? "derived"} /></th>
+                  <th className="r" title={col("Busy")?.definition}>Busy<Src kind={col("Busy")?.kind ?? "derived"} /></th>
+                  <th className="r" title={col("Cost")?.definition}>Cost<Src kind={col("Cost")?.kind ?? "measured"} /></th>
+                  <th className="r">No tokens</th>
+                </tr>
+              </thead>
+              <tbody>
+                {b.rows.map((r) => (
+                  <tr key={r.label}>
+                    <td>{r.label}</td>
+                    <td className="r lb-num">{r.rows}</td>
+                    <td className="r lb-num">{hm(r.shareMs)}</td>
+                    <td className="r lb-num lb-muted">{hm(r.busyMs)}</td>
+                    <td className="r">
+                      {NOT_CATEGORIES.has(r.label) ? (
+                        <span className="lb-muted">—</span>
+                      ) : (
+                        <span className="lb-costcell">
+                          <span className="lb-num">{formatUsd(r.cost)}</span>
+                          <span className="lb-costbar"><span style={{ width: `${max ? (100 * r.cost) / max : 0}%` }} /></span>
+                        </span>
+                      )}
+                    </td>
+                    <td className={`r lb-num ${r.noTokens ? "lb-err" : "lb-muted"}`}>{r.noTokens}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td className="r lb-num">{b.total.rows}</td>
+                  <td className="r lb-num">{hm(b.total.shareMs)}</td>
+                  <td className="r lb-num lb-muted">—</td>
+                  <td className="r lb-num">{formatUsd(b.total.cost)}</td>
+                  <td className="r lb-num">{b.total.noTokens}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <section className="lb-panel dq" aria-label="Data quality">
+          <div className="lb-panel-h">
+            <span>Data quality</span>
+            <span className="lb-panel-note">every gap still present in this run</span>
+          </div>
+          <div className="lb-panel-b">
+            <ul>
+              {dq.map((d) => (
+                <li key={d.id}>
+                  <span className={`n lb-num ${d.count || d.unknown ? "lb-err" : "ok"}`}>{d.unknown ? "?" : d.count}</span>
+                  <span>
+                    {d.detail.length ? (
+                      <details>
+                        <summary>{d.label}</summary>
+                        <ul>
+                          {d.detail.map((x) => (
+                            <li key={x}>{x}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : (
+                      d.label
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <section className="lb-panel" aria-label="Counts">
+        <div className="lb-panel-h"><span>Counts</span></div>
+        <div className="counts">
+          <BreakdownKpi bare name="Fix rounds" m={c.fixRounds} value={`${c.fixRounds.value.verify} · ${c.fixRounds.value.panel}`} hint="verify / visual · panel" />
+          <BreakdownKpi bare name="Departures / visual round" m={c.departures} value={deps.length ? `${deps[0]} → ${deps[deps.length - 1]}` : "—"} hint={deps.join(" · ")} />
+          <BreakdownKpi bare name="Findings" m={c.findings} value={`${c.findings.value.critical} · ${c.findings.value.important} · ${c.findings.value.minor}`} hint="critical · important · minor" />
+          <BreakdownKpi bare name="Rows open · aborted · blocked" m={c.rows} value={`${c.rows.value.open} · ${c.rows.value.aborted} · ${c.rows.value.blocked}`} />
+        </div>
+      </section>
+
+      {/* Full width: a task row carries its title, too wide for half a row. */}
+      <section className="lb-panel" aria-label="Cost per task">
+        <div className="lb-panel-h">
+          <span>
+            Cost per task
+            <Src kind="derived" title="Every dispatch whose key names the task (implementer, fixer, reviewer) summed." />
+          </span>
+          <span className="lb-panel-note">{`${tasks.length} tasks`}</span>
+        </div>
+        <div className="lb-scroll">
+          <table className="lb-table">
+            <thead>
+              <tr><th>Task</th><th className="r">Time</th><th className="r">Cost</th></tr>
+            </thead>
+            <tbody>
+              {tasks.map((k) => (
+                <tr key={k.task}>
+                  <td>
+                    <div>{`Task ${k.task}`}</div>
+                    {titles.get(k.task) && <div className="lb-hint">{titles.get(k.task)}</div>}
+                  </td>
+                  <td className="r lb-num">{hm(k.shareMs)}</td>
+                  <td className="r lb-num">{formatUsd(k.cost)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="lb-panel" aria-label="Cost per verify round">
+        <div className="lb-panel-h">
+          <span>
+            Cost per verify round
+            <Src kind="derived" title="A round's verify rows plus the in-run fix tasks whose Opener names that round, with their gated reviewers." />
+          </span>
+          <span className="lb-panel-note">{`${run.costPerVerifyRound.length} rounds`}</span>
+        </div>
+        <div className="lb-scroll">
+          <table className="lb-table">
+            <thead>
+              <tr><th>Round</th><th className="r">Opener</th><th className="r">Departures</th><th className="r">Time</th><th className="r">Cost</th></tr>
+            </thead>
+            <tbody>
+              {run.costPerVerifyRound.map((r) => {
+                const dep = c.departures.value.find((d) => d.round === r.round || d.round.startsWith(`${r.round}-`));
+                return (
+                  <tr key={r.round}>
+                    <td>{/fix-(\d+)/.exec(r.round)?.[1] ?? r.round}</td>
+                    <td className="r lb-num">{r.round}</td>
+                    <td className="r lb-num">{dep ? dep.departures : "—"}</td>
+                    <td className="r lb-num">{hm(r.shareMs)}</td>
+                    <td className="r lb-num">{formatUsd(r.cost)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  );
+}
 
 export function RunDetail({ project, change }: RunDetailProps) {
   const state = useRunDetail(project, change);
@@ -989,10 +969,13 @@ export function RunDetail({ project, change }: RunDetailProps) {
       ? order.slice(furthest + 1).filter((s) => !ran.has(s))
       : [];
 
-  // The phase panels' dispatches and the self-review findings, refetched on the board's cadence.
-  const finished = board?.state === "FINISHED";
-  const [dispatches, setDispatches] = useState<RecordDispatch[]>([]);
-  const [headless, setHeadless] = useState<HeadlessRow[]>([]);
+  // The phase panels' records, the self-review sub-run and the cost attribution: all from the one polled read.
+  const run = state.status === "ready" ? state.run : undefined;
+  const dispatches = run?.dispatches ?? NONE_DISPATCHES;
+  const headless = run?.headless ?? [];
+  const findings = run?.findings ?? [];
+  const decision: Decision | null = run?.decisions?.[0]?.decision ?? null;
+  const changeSteps = run?.steps ?? [];
   const [groups, setGroups] = useState<RoleGroups | null>(null);
   useEffect(() => {
     let live = true;
@@ -1003,47 +986,14 @@ export function RunDetail({ project, change }: RunDetailProps) {
       live = false;
     };
   }, []);
-  const [findings, setFindings] = useState<SelfReviewFinding[]>([]);
-  const [decision, setDecision] = useState<Decision | null>(null);
-  const [changeSteps, setChangeSteps] = useState<ChangeStep[]>([]);
-  useEffect(() => {
-    let live = true;
-    const load = () => {
-      getDecisions(project, change)
-        .then((r) => live && setDecision(r?.[0]?.decision ?? null))
-        .catch(() => live && setDecision(null));
-      getChangeSteps(project, change)
-        .then((r) => live && setChangeSteps(r?.steps ?? []))
-        .catch(() => live && setChangeSteps([]));
-      getRunRecord(project, change)
-        .then((r) => {
-          if (!live) return;
-          setDispatches(r?.dispatches ?? []);
-          setHeadless(r?.headless ?? []);
-        })
-        .catch(() => {
-          if (!live) return;
-          setDispatches([]);
-          setHeadless([]);
-        });
-      listSelfReviewFindings(project, change)
-        .then((r) => live && setFindings(r ?? []))
-        .catch(() => live && setFindings([]));
-    };
-    load();
-    // A finished change's record no longer moves: read it once.
-    const id = finished ? undefined : setInterval(load, 5000);
-    return () => {
-      live = false;
-      clearInterval(id);
-    };
-  }, [project, change, finished]);
   const [allRuns, setAllRuns] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   // The self-review sub-run, change self-review-<name> in whichever project hosts the tooling: its
   // stage runs, dispatches and findings belong to this change's Self-review phase.
-  const [sub, setSub] = useState<{ project: string; name: string; runs: StageRunDTO[]; dispatches: RecordDispatch[]; findings: SelfReviewFinding[] } | null>(null);
-  // A sub-run's findings are recorded under the change it reviews, in whichever project hosts that.
+  const subRun = run?.selfReviewRun;
+  const sub = useMemo(() => (subRun ? { project: subRun.project, name: subRun.name, runs: subRun.stageRuns, dispatches: subRun.dispatches, findings: subRun.findings } : null), [subRun]);
+  // A sub-run's findings are recorded under the change it reviews, in whichever project hosts that;
+  // the run payload does not carry them, so they are read once per load.
   const [parentFindings, setParentFindings] = useState<SelfReviewFinding[]>([]);
   useEffect(() => {
     if (!isSub) return;
@@ -1059,39 +1009,14 @@ export function RunDetail({ project, change }: RunDetailProps) {
       live = false;
     };
   }, [change, isSub]);
-  useEffect(() => {
-    if (isSub) return setSub(null);
-    let live = true;
-    const load = () =>
-      findChanges(`self-review-${change}`)
-        .then(async (r) => {
-          const c = r?.records?.[0];
-          if (!c) return live && setSub(null);
-          const [rec, runs, found] = await Promise.all([
-            getRunRecord(c.projectKey, c.name).catch(() => ({ dispatches: [] })),
-            listStageRuns({ filters: { project: c.projectKey, name: c.name }, limit: 500 }).catch(() => ({ total: 0, stageRuns: [] })),
-            listSelfReviewFindings(c.projectKey, c.name).catch(() => []),
-          ]);
-          // A finished change has nothing running: whatever its self-review left open is closed at the finish.
-          const close = <T extends { endedAt?: string }>(xs: T[]) => (finished ? closeOpen(xs, c.updatedAt) : xs);
-          if (live) setSub({ project: c.projectKey, name: c.name, runs: close(runs.stageRuns), dispatches: close(rec.dispatches ?? []), findings: found ?? [] });
-        })
-        .catch(() => live && setSub(null));
-    load();
-    // A finished change's self-review ran before it finished: read it once.
-    const id = finished ? undefined : setInterval(load, 5000);
-    return () => {
-      live = false;
-      clearInterval(id);
-    };
-  }, [change, isSub, finished]);
   const phaseRuns = useMemo(() => [...runs0, ...(sub?.runs ?? [])], [runs0, sub]);
   const steps = useMemo(
-    () => [...phaseSteps(runs0, dispatches), ...phaseSteps(sub?.runs ?? [], sub?.dispatches ?? [])].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)),
-    [runs0, dispatches, sub],
+    () => phaseSteps(run?.costs.steps ?? NONE_STEPS, run?.dispatches ?? NONE_DISPATCHES, run?.selfReviewRun?.dispatches ?? NONE_DISPATCHES),
+    [run],
   );
   const allFindings = [...findings, ...(sub?.findings ?? [])];
-  const versionOf = versionResolver(steps, phaseRuns);
+  const models = run?.costs.models;
+  const versionOf = (model: string) => models?.[model] ?? formatModel(model);
   const srSteps = steps.filter((x) => x.phase === "Self-review");
   const srRuns = phaseRuns.filter((r) => stagePhase(r.stage) === "Self-review");
   const mainSteps = steps.filter((x) => x.phase !== "Self-review");
@@ -1105,7 +1030,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
   const srView = isSub
     ? selfReviewView(steps, board?.tasks, findings.length + parentFindings.length, srOpen, runs0.length > 0, now)
     : selfReviewView(srSteps, board?.selfReviewTasks, allFindings.length, srOpen, srStarted, now);
-  const srCost = measuredSum(srRuns.map((r) => readCostUsd(r.metrics)));
+  const srCost = run?.costs.selfReview?.cost ?? null;
   // The self-review panel and its tasks open while it runs, until the operator toggles them.
   const [srToggled, setSrToggled] = useState<boolean | null>(null);
   const srPanelOpen = srToggled ?? srOpen;
@@ -1120,9 +1045,6 @@ export function RunDetail({ project, change }: RunDetailProps) {
         <div className="lb-title">
           <h2>{change}</h2>
           {board && <StatePill row={board} />}
-          <button type="button" className="lb-fchip" onClick={() => (window.location.hash = `#/run-costs/${encodeURIComponent(project)}/${encodeURIComponent(change)}`)}>
-            Timings and costs →
-          </button>
         </div>
         {/* The header names the project (kan-183), it does not key it -- the
             section's own aria-label and useRunDetail's request keep the full
@@ -1247,8 +1169,6 @@ export function RunDetail({ project, change }: RunDetailProps) {
             </div>
             <StageRunTable
               stageRuns={allRuns ? runs : [...runs].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)).slice(-latestRuns)}
-              truncated={state.truncated}
-              totalStageRuns={state.totalStageRuns}
               records={dispatches}
               requests={interactive}
             />
@@ -1400,16 +1320,16 @@ export function RunDetail({ project, change }: RunDetailProps) {
               )}
 
                   {isSub ? (
-                    <WorkPanel title="Main" runs={runs0} steps={steps} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} headless={headless} order={1} />
+                    <WorkPanel title="Main" runs={runs0} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} costs={state.run.costs.main} order={1} />
                   ) : interactive ? (
                     <>
-                      <WorkPanel title="Main" runs={mainRuns} steps={mainSteps} now={now} order={1} headless={headless} summary="" />
+                      <WorkPanel title="Main" runs={mainRuns} now={now} order={1} costs={state.run.costs.main} summary="" />
                       {srStarted && (
                         <WorkPanel
                           title="Self-review"
                           runs={srRuns}
-                          steps={srSteps}
                           now={now}
+                          costs={state.run.costs.selfReview ?? EMPTY_PANEL}
                           order={3}
                           open={srPanelOpen}
                           onToggle={() => setSrToggled(!srPanelOpen)}
@@ -1424,10 +1344,9 @@ export function RunDetail({ project, change }: RunDetailProps) {
                       <WorkPanel
                         title="Main"
                         runs={mainRuns}
-                        steps={mainSteps}
                         now={now}
                         order={1}
-                        headless={headless}
+                        costs={state.run.costs.main}
                         nowText={srOpen ? "Running the self-review" : mainNow(mainRuns, mainSteps, board?.tasks, board?.state === "FINISHED", now)}
                         progress={mainProgress(mainRuns).map((x) => ({
                           label: x.phase.toLowerCase(),
@@ -1447,8 +1366,8 @@ export function RunDetail({ project, change }: RunDetailProps) {
                       <WorkPanel
                         title="Self-review"
                         runs={srRuns}
-                        steps={srSteps}
                         now={now}
+                        costs={state.run.costs.selfReview ?? EMPTY_PANEL}
                         order={3}
                         open={srPanelOpen}
                         onToggle={() => setSrToggled(!srPanelOpen)}
@@ -1481,11 +1400,12 @@ export function RunDetail({ project, change }: RunDetailProps) {
 
               {!interactive && (
                 <>
-                  {decision && <DecisionsPanel decision={decision} dispatches={[...dispatches, ...panelBucketDispatches(runs, dispatches)]} versionOf={versionOf} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />}
+                  {decision && <DecisionsPanel decision={decision} dispatches={[...dispatches, ...(state.run.costs.panelDispatches ?? [])]} versionOf={versionOf} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />}
                   {timelinePanel}
                   {stageRunsPanel}
                 </>
               )}
+              <TimeCostBreakdown run={state.run.timings} titles={new Map((board?.tasks ?? []).map((t) => [String(t.n), t.title]))} />
             </>
           );
         })()}

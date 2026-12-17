@@ -554,7 +554,8 @@ func (s *Store) GetStageRun(ctx context.Context, id int64) (StageRun, error) {
 // start time then id (descending when f.Newest), with the total count of matching rows (ignoring f's
 // page). Each run is joined to its owning change, so ChangeName and
 // ProjectKey resolve against that join. The count and the page are read in
-// one transaction (queryTxOptions) so total agrees with the page.
+// one transaction (queryTxOptions) so total agrees with the page; an
+// unpaged query (Limit 0) skips the count, its total being the rows read.
 func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRun, int, error) {
 	where, args := f.where()
 
@@ -567,14 +568,13 @@ func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRu
 	// rather than checked.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var total int
-	countSQL := "SELECT COUNT(*) FROM stage_runs sr LEFT JOIN changes c ON c.id = sr.change_id " + where
-	if err := tx.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("store: query stage runs: count: %w", err)
-	}
-
+	total := -1
 	page := ""
 	if f.Limit > 0 {
+		countSQL := "SELECT COUNT(*) FROM stage_runs sr LEFT JOIN changes c ON c.id = sr.change_id " + where
+		if err := tx.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("store: query stage runs: count: %w", err)
+		}
 		args = append(args, f.Limit, max(f.Offset, 0))
 		page = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	}
@@ -603,7 +603,9 @@ func (s *Store) QueryStageRuns(ctx context.Context, f StageRunFilter) ([]StageRu
 	if err := tx.Commit(ctx); err != nil {
 		return nil, 0, fmt.Errorf("store: query stage runs: commit: %w", err)
 	}
-
+	if total < 0 {
+		total = len(out)
+	}
 	return out, total, nil
 }
 

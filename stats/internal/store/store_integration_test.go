@@ -431,6 +431,36 @@ func TestStageRunLifecycle(t *testing.T) {
 				t.Errorf("page = %v total = %d err = %v, want the second run and total 3", page, total, err)
 			}
 		}},
+		{"QueryStageRuns with Limit 0 returns every row past a page", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			const rows = 201
+			for i := range rows {
+				if _, err := st.BeginStage(ctx, baseBeginInput(projectKey, "kan-1", "/flow", fmt.Sprintf("stage-%d", i))); err != nil {
+					t.Fatalf("BeginStage %d: %v", i, err)
+				}
+			}
+			got, total, err := st.QueryStageRuns(ctx, store.StageRunFilter{ProjectKey: projectKey, ChangeName: "kan-1", Limit: 0})
+			if err != nil || total != rows || len(got) != rows {
+				t.Fatalf("len = %d total = %d err = %v, want %d", len(got), total, err, rows)
+			}
+		}},
+		{"RunFiles reads one change's plan and reports", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			seedChange(t, st, projectKey, "kan-2")
+			for _, f := range []struct{ change, path string }{{"kan-1", "tasks.md"}, {"kan-1", "reports.gymie.r.md"}, {"kan-1", "plan.md"}, {"kan-2", "tasks.md"}} {
+				if err := st.SaveChangeFile(ctx, projectKey, f.change, f.path, f.change+" "+f.path); err != nil {
+					t.Fatalf("SaveChangeFile %s %s: %v", f.change, f.path, err)
+				}
+			}
+			got, err := st.RunFiles(ctx, projectKey, "kan-1")
+			want := map[string]string{"tasks.md": "kan-1 tasks.md", "reports.gymie.r.md": "kan-1 reports.gymie.r.md"}
+			if err != nil || !maps.Equal(got, want) {
+				t.Errorf("RunFiles = %v, %v, want %v", got, err, want)
+			}
+			if _, err := st.RunFiles(ctx, projectKey, "kan-404"); !errors.Is(err, store.ErrChangeNotFound) {
+				t.Errorf("unknown change: err = %v, want ErrChangeNotFound", err)
+			}
+		}},
 		{"a begin supersedes only an earlier open run of its own session and request", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			seedChange(t, st, projectKey, "kan-2")

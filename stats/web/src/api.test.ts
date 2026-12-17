@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
-  buildListQuery,
   buildStatsViewQuery,
   fetchStatsView,
-  listStageRuns,
+  getRun,
   reviewSelfReviewFinding,
 } from "./api";
 
@@ -95,40 +94,6 @@ describe("buildStatsViewQuery", () => {
   });
 });
 
-describe("buildListQuery", () => {
-  it("is empty for an empty query", () => {
-    const qs = buildListQuery({});
-    expect(qs.toString()).toBe("");
-  });
-
-  it("carries limit and offset", () => {
-    const qs = buildListQuery({
-      limit: 25,
-      offset: 50,
-    });
-    expect(qs.get("limit")).toBe("25");
-    expect(qs.get("offset")).toBe("50");
-  });
-
-  it("carries arbitrary filter fields as equality params", () => {
-    const qs = buildListQuery({ filters: { project: "kan-16-stats-app", state: "IN_PROGRESS" } });
-    expect(qs.get("project")).toBe("kan-16-stats-app");
-    expect(qs.get("state")).toBe("IN_PROGRESS");
-  });
-
-  it("rejects a filter field that collides with a reserved parameter", () => {
-    expect(() => buildListQuery({ filters: { limit: "5" } })).toThrow(/reserved query parameter/);
-  });
-
-  it("rejects a negative limit before any request is sent", () => {
-    expect(() => buildListQuery({ limit: -1 })).toThrow(/must not be negative/);
-  });
-
-  it("rejects a negative offset before any request is sent", () => {
-    expect(() => buildListQuery({ offset: -1 })).toThrow(/must not be negative/);
-  });
-});
-
 describe("fetch integration", () => {
   const originalFetch = globalThis.fetch;
 
@@ -173,21 +138,15 @@ describe("fetch integration", () => {
     expect(resp.rows).toEqual([{ name: "kan-16-stats-app" }]);
   });
 
-  it("listStageRuns builds one change's URL from project/name filters and a limit", async () => {
-    const fetchMock = vi.fn(
-      async () => new Response(JSON.stringify({ total: 0, stageRuns: [] }), { status: 200 }),
-    );
+  it("getRun requests one change's run page with its path segments encoded", async () => {
+    const body = { stageRuns: [], stateBoard: null };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await listStageRuns({
-      filters: { project: "kan-16-stats-app", name: "kan-16-stats-app" },
-      limit: 100,
-    });
+    await expect(getRun("my proj", "kan-1/x")).resolves.toEqual(body);
 
     const [url] = fetchMock.mock.calls[0] as unknown as [string];
-    expect(url).toBe(
-      "/api/v1/stage-runs?limit=100&project=kan-16-stats-app&name=kan-16-stats-app",
-    );
+    expect(url).toBe("/api/v1/runs/my%20proj/kan-1%2Fx");
   });
 
   it("throws ApiError with the server's message and code on a non-2xx response", async () => {

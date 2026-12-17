@@ -1,4 +1,4 @@
-// RangeStepper is the Range control Reviewer findings and Daily costs share:
+// RangeStepper is the Range control of Spend over time (by day):
 // a button per range length, then earlier/later steps by that length, never
 // past now (back 0), around the window's own label.
 export interface RangeStepperProps<D extends number> {

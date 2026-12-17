@@ -9,24 +9,24 @@ import type {
   HealthViewSlug,
   StatsResponse,
   StatsViewSlug,
+  SpendViewSlug,
   ViewName,
   WeeklyModelEffortViewSlug,
 } from "../api";
 import { App } from "../App";
 import { AgentRoles } from "./AgentRoles";
 import { FlowHealth, nested } from "./FlowHealth";
-import { DailyCosts } from "./DailyCosts";
 import { SelfReview } from "./SelfReview";
 import { StateBoard } from "./StateBoard";
 
-const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, quotaGetMock } = vi.hoisted(() => ({
-  quotaGetMock: vi.fn(),
+const { fetchStatsViewMock, fetchProjectsMock, fetchRolesMock, postRolesEditMock, reviewMock, pageMock, fetchGuardsMock } = vi.hoisted(() => ({
   reviewMock: vi.fn(() => Promise.resolve()),
   pageMock: vi.fn(),
   postRolesEditMock: vi.fn(),
   fetchStatsViewMock: vi.fn(),
   fetchProjectsMock: vi.fn(),
   fetchRolesMock: vi.fn(),
+  fetchGuardsMock: vi.fn(),
 }));
 
 vi.mock("../api", async (importOriginal) => {
@@ -36,10 +36,10 @@ vi.mock("../api", async (importOriginal) => {
     fetchStatsView: fetchStatsViewMock,
     fetchProjects: fetchProjectsMock,
     fetchRoles: fetchRolesMock,
+    fetchGuards: fetchGuardsMock,
     postRolesEdit: postRolesEditMock,
     reviewSelfReviewFinding: reviewMock,
     fetchSelfReviewPage: pageMock,
-    getQuotaSnapshots: quotaGetMock,
   };
 });
 
@@ -69,7 +69,7 @@ const gh = (guard: string, runs: number, fired: number, cannotAnswer: number, me
 });
 
 const fixtures: Record<
-  Exclude<ViewName, "flow-health" | "agent-roles" | "role-costs"> | HealthViewSlug | WeeklyModelEffortViewSlug,
+  Exclude<ViewName, "spend" | "spend-stages" | "flow-health" | "agent-roles"> | "stage-leaderboard" | SpendViewSlug | HealthViewSlug | WeeklyModelEffortViewSlug,
   StatsResponse<unknown, unknown>
 > = {
   "state-board": envelope("state-board", [
@@ -191,7 +191,6 @@ const fixtures: Record<
   "weekly-costs": envelope("weekly-costs", []),
   "weekly-model-effort-costs": envelope("weekly-model-effort-costs", []),
   reviewers: envelope("reviewers", []),
-  "review-dynamics": envelope("review-dynamics", []),
   "daily-costs": envelope("daily-costs", []),
   "guard-health": envelope("guard-health", [
     gh("check-plan-shape", 6794, 3403, 37, 102, 3798824, "2026-11-04T10:00:00Z"),
@@ -220,7 +219,6 @@ beforeEach(() => {
   fetchStatsViewMock.mockImplementation((view: keyof typeof fixtures) => Promise.resolve(fixtures[view]));
   fetchProjectsMock.mockReset();
   fetchProjectsMock.mockResolvedValue([]);
-  quotaGetMock.mockReset().mockResolvedValue([]);
 });
 
 describe("views render their fixture response's actual values", () => {
@@ -516,6 +514,34 @@ describe("routing", () => {
 
 describe("flow health", () => {
   const group = (name: string) => within(screen.getByRole("group", { name }));
+  const meta = {
+    groups: [{ title: "Checks", note: "gates that can refuse", guards: ["check-plan-shape", "check-references"] }],
+    guards: { "check-plan-shape": { does: "Checks a plan", approved: true } },
+  };
+  beforeEach(() => {
+    fetchGuardsMock.mockReset().mockResolvedValue({ groups: [], guards: {} });
+    fetchStatsViewMock.mockReset().mockImplementation(() => Promise.resolve(fixtures["guard-health"]));
+  });
+
+  it("draws the served groups, and a guard absent from /guards lands in Other", async () => {
+    fetchGuardsMock.mockResolvedValue(meta);
+    render(<FlowHealth />);
+    const checks = await screen.findByLabelText("Checks", { selector: ".lb-panel" });
+    expect(checks).toHaveTextContent("gates that can refuse");
+    expect(within(checks).getByRole("img", { name: "Checks a plan" })).toBeInTheDocument();
+    expect(within(checks).getByText("approved")).toBeInTheDocument();
+    const other = screen.getByLabelText("Other", { selector: ".lb-panel" });
+    expect(within(other).getByText("check-no-bash")).toBeInTheDocument();
+    expect(within(other).queryByRole("img")).not.toBeInTheDocument();
+    expect(fetchGuardsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the error state, not an ungrouped table, when /guards fails", async () => {
+    fetchGuardsMock.mockRejectedValue(new Error("boom"));
+    render(<FlowHealth />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load: boom");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
 
   it("flow health chips request the window and project, and Clear keeps the rank", async () => {
     const user = userEvent.setup();
@@ -560,69 +586,6 @@ describe("flow health", () => {
     await waitFor(() => expect(reqs().at(-1)).toMatchObject({ project: undefined }));
     expect([reqs().at(-1)!.from.getTime(), reqs().at(-1)!.to.getTime()]).toEqual([now - 7 * day, now]);
     expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
-  });
-});
-
-describe("daily costs", () => {
-  // Friday 2026-06-19, local noon: the default 7 days run Sat 06-13 .. Fri 06-19.
-  const DC_NOW = new Date(2026, 5, 19, 12);
-  // The window fetches span at most 14 days; the all-time fetch spans months.
-  const windowCalls = () =>
-    fetchStatsViewMock.mock.calls.map((c) => c[1] as { from: Date; to: Date }).filter((p) => p.to.getTime() - p.from.getTime() <= 15 * 86400000);
-  const lastParams = () => windowCalls().at(-1)!;
-  // One row per 24h from `from` to `to`, a day costing its day-of-month in dollars (planning $1 of it).
-  // Nothing is recorded before 06-01, and 06-10 is an empty day inside the recorded span (both cost 0).
-  const dailyRows = (p: { from: Date; to: Date }) => {
-    const rows = [];
-    for (let t = p.from.getTime(); t < p.to.getTime(); t += 86400000) {
-      const d = new Date(t);
-      const cost = d < new Date(2026, 5, 1) || (d.getMonth() === 5 && d.getDate() === 10) ? 0 : d.getDate();
-      rows.push({ week: d.toISOString(), overallUsd: cost, planningUsd: cost ? 1 : 0, implementationUsd: cost ? cost - 1 : 0, reviewUsd: null, selfReviewUsd: null, visualVerifyUsd: null, otherUsd: null });
-    }
-    return rows;
-  };
-  const renderDaily = async () => {
-    vi.useFakeTimers({ now: DC_NOW, toFake: ["Date"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    fetchStatsViewMock.mockImplementation((_v: string, p: { from: Date; to: Date }) => Promise.resolve(envelope("daily-costs", dailyRows(p))));
-    render(<DailyCosts />);
-    await screen.findAllByTestId("dc-bar");
-    await screen.findAllByTestId("dc-wbar");
-  };
-  const range = () => screen.getByRole("group", { name: "Range" });
-  const press = (name: string) => userEvent.click(within(range()).getByRole("button", { name }));
-
-  it("daily costs steps a window earlier and later, never past now", async () => {
-    await renderDaily();
-    const later = within(range()).getByRole("button", { name: "Later" });
-    expect(later).toBeDisabled();
-    const now = lastParams();
-    await press("Earlier");
-    await waitFor(() => expect(lastParams().to.getTime()).toBe(now.from.getTime()));
-    expect(screen.getAllByTestId("dc-bar")).toHaveLength(7);
-    expect(later).toBeEnabled();
-    await userEvent.click(later);
-    await waitFor(() => expect(lastParams().to.getTime()).toBe(now.to.getTime()));
-  });
-
-  it("daily costs counts a reset day's use before and after the reset", async () => {
-    // 06-18 ends at 95; on 06-19 the quota peaks at 100, resets, and reads 10: (100 - 95) + 10.
-    const at = (day: number, h: number, pct: number) => ({ takenAt: new Date(2026, 5, day, h).toISOString(), pct });
-    quotaGetMock.mockResolvedValue([at(18, 22, 95), at(19, 6, 100), at(19, 9, 10)]);
-    await renderDaily();
-    const last = (await screen.findAllByTestId("dc-bar")).at(-1)!;
-    expect(await within(last).findByText("+15%")).toBeInTheDocument();
-  });
-
-  it("daily costs counts only the net rise over jitter dips", async () => {
-    // 06-18 ends at 13; on 06-19 stale sessions dip 16 -> 13 -> 16 -> 17: only 17 - 13 counts.
-    const at = (day: number, h: number, pct: number) => ({ takenAt: new Date(2026, 5, day, h).toISOString(), pct });
-    quotaGetMock.mockResolvedValue([at(18, 22, 13), at(19, 4, 16), at(19, 6, 13), at(19, 8, 16), at(19, 9, 17)]);
-    await renderDaily();
-    const last = (await screen.findAllByTestId("dc-bar")).at(-1)!;
-    expect(await within(last).findByText("+4%")).toBeInTheDocument();
   });
 });
 

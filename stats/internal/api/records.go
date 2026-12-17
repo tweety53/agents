@@ -116,8 +116,8 @@ var ErrInvalidRecord = errors.New("api: invalid record")
 // experimental "exp-<name>" slot: the roster's primary and principles and
 // the always-on extra dispatches' slots. A gated per-task reviewer
 // (task-<n>-reviewer) or a self-review pass is a reviewer row with no slot;
-// a slot outside this set lands as its own row in the Review dynamics
-// heatmap.
+// a slot outside this set lands as its own row in the Reviewers view's
+// Dynamics heatmaps.
 var panelSlots = map[string]bool{
 	"primary": true, "principles": true, "test-sanity": true,
 	"performance": true, "failure-modes": true, "mutation": true, "security": true,

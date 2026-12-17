@@ -20,8 +20,8 @@
 // (panel-note-as-prototype); formats follow flow-health-display-formats;
 // loading, error, not-recorded and an empty window read as Reviewers renders
 // them (flow-health-empty-and-loading).
-import { useState } from "react";
-import type { GuardHealthRow, GuardProject } from "../api";
+import { useEffect, useState } from "react";
+import { fetchGuards, type GuardHealthRow, type GuardMeta, type GuardProject } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
 import { QueryState } from "../components/QueryState";
 import { PERIOD_DAYS, type PeriodChip, int, windowFor } from "../format";
@@ -57,48 +57,10 @@ const dur = (ms: number) => {
 };
 const total = (rows: GuardHealthRow[]) => rows.reduce((s, r) => s + r.totalMs, 0);
 
-/** What each guard does, and whether the operator approved it as useful. Edited by hand: a guard missing here shows neither. */
-const GUARD_INFO: Record<string, { does: string; approved: boolean }> = {
-  "render-frames": { does: "Renders the design repo's tagged frames a plan cites into the project's mockups folder", approved: true },
-  "check-visual-trigger": { does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", approved: true },
-  "visual-verdict": { does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", approved: true },
-  "kickoff-worktree": { does: "Creates a change's worktree on its own branch and records its base", approved: true },
-  "prepare-workspace": { does: "Validates ## workspace isolation and exports per-worktree env vars", approved: true },
-  "workspace-remove": { does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", approved: true },
-  "resolve-base-branch": { does: "The single place the base branch of a worktree is resolved; prints the bare branch name", approved: true },
-  "project-get": { does: "Reads one section of a project's .flow/project.md", approved: true },
-  "review-diff": { does: "Writes a combined panel review diff across worktree:base pairs, applying ## panel diff exclude globs", approved: true },
-  "integrate-change": { does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", approved: true },
-  "older-file": { does: "Files a landing project's recorded older defects into Jira Older issues buckets, never blocking the landing", approved: false },
-  "plan-check": { does: "Reviews an approved plan and decides its tasks' dependencies and paths, review panel and visual verdict in one headless call", approved: true },
-  "review-decide": { does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", approved: true },
-  "pair-judge": { does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", approved: true },
-  "run-verify-list": { does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", approved: true },
-};
-
-/** The panels the page draws, in order: every script of flow-guard by what it is for. A guard missing here lands in Other. */
-const GROUPS: { title: string; guards: string[] }[] = [
-  { title: "Checks", guards: ["check-visual-trigger"] },
-  { title: "Verify and test tooling", guards: ["run-verify-list", "visual-verdict"] },
-  { title: "Mockups and frames", guards: ["render-frames"] },
-  {
-    title: "Workspace and git",
-    guards: ["kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff"],
-  },
-  { title: "Pipeline orchestration", guards: ["integrate-change", "older-file", "plan-check", "review-decide", "pair-judge"] },
-];
-const GROUP_NOTE: Record<string, string> = {
-  Checks: "gates that can refuse",
-  "Verify and test tooling": "run, scope and prove the project's tests and captures",
-  "Mockups and frames": "render and compare the design frames a plan cites",
-  "Workspace and git": "worktrees, bases and the main checkout",
-  "Pipeline orchestration": "plan, land and tidy a change",
-  Other: "",
-};
-const groupOf = (guard: string) => GROUPS.find((g) => g.guards.includes(guard))?.title ?? "Other";
+const groupOf = (guard: string, groups: GuardMeta["groups"]) => groups.find((g) => g.guards.includes(guard))?.title ?? "Other";
 
 /** A guard that ran inside another guard's run belongs to its caller's panel, nested under it. */
-export function panelOf(r: GuardHealthRow, rows: GuardHealthRow[]): string {
+export function panelOf(r: GuardHealthRow, rows: GuardHealthRow[], groups: GuardMeta["groups"]): string {
   let cur = r;
   for (const seen = new Set([r.guard]); cur.parent; ) {
     const p = rows.find((x) => x.guard === cur.parent);
@@ -106,7 +68,7 @@ export function panelOf(r: GuardHealthRow, rows: GuardHealthRow[]): string {
     seen.add(p.guard);
     cur = p;
   }
-  return groupOf(cur.guard);
+  return groupOf(cur.guard, groups);
 }
 
 const byName = (a: GuardHealthRow, b: GuardHealthRow) => a.guard.localeCompare(b.guard);
@@ -130,7 +92,7 @@ export function nested(rows: GuardHealthRow[]): GuardHealthRow[] {
 
 const Slot = ({ name }: { name: string }) => <span className="rv-slot">{name}</span>;
 
-function Table({ rows, all, rank }: { rows: GuardHealthRow[]; all: number; rank: Rank }) {
+function Table({ rows, all, rank, info }: { rows: GuardHealthRow[]; all: number; rank: Rank; info: GuardMeta["guards"] }) {
   // A panel of helpers only leaves the fire columns blank (a helper refuses nothing) but keeps them, so every panel lines up.
   const fires = rows.some((r) => !r.helper);
   const sort = (k: Rank) => (k === rank ? "descending" : undefined);
@@ -180,9 +142,9 @@ function Table({ rows, all, rank }: { rows: GuardHealthRow[]; all: number; rank:
             <td style={r.parent && rows.some((p) => p.guard === r.parent) ? { paddingLeft: 24 } : undefined}>
               {r.parent && rows.some((p) => p.guard === r.parent) && <span className="lb-muted" title={`runs inside ${r.parent}`}>↳ </span>}
               <Slot name={r.guard} />
-              {GUARD_INFO[r.guard]?.approved && <span className="lb-pill fh-approved">approved</span>}
-              {GUARD_INFO[r.guard] && (
-                <span className="fh-info" role="img" tabIndex={0} title={GUARD_INFO[r.guard].does} aria-label={GUARD_INFO[r.guard].does}>
+              {info[r.guard]?.approved && <span className="lb-pill fh-approved">approved</span>}
+              {info[r.guard] && (
+                <span className="fh-info" role="img" tabIndex={0} title={info[r.guard].does} aria-label={info[r.guard].does}>
                   i
                 </span>
               )}
@@ -218,6 +180,23 @@ function Table({ rows, all, rank }: { rows: GuardHealthRow[]; all: number; rank:
   );
 }
 
+type MetaState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: GuardMeta };
+
+/** Guard metadata, fetched once per load of the view. */
+function useGuardMeta(): MetaState {
+  const [state, setState] = useState<MetaState>({ status: "loading" });
+  useEffect(() => {
+    let live = true;
+    fetchGuards()
+      .then((data) => live && setState({ status: "ready", data }))
+      .catch((err: Error) => live && setState({ status: "error", message: err.message }));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return state;
+}
+
 export function FlowHealth() {
   const [f, setF] = useState<Filters>(defaults);
   const [rank, setRank] = useState<Rank>("fires");
@@ -228,12 +207,15 @@ export function FlowHealth() {
     projects: true,
   });
 
+  const meta = useGuardMeta();
+
   const offDefaults = f.period !== "7d" || f.project !== null;
-  const ready = state.status === "ready" && state.data.recorded && !state.data.unmeasured;
+  const ready = state.status === "ready" && state.data.recorded && !state.data.unmeasured && meta.status === "ready";
+  const groups = meta.status === "ready" ? meta.data.groups : [];
   const rows = state.status === "ready" ? state.data.rows : [];
   const projects = state.status === "ready" ? (state.data.projects ?? []) : [];
-  const panels = [...GROUPS.map((g) => g.title), "Other"]
-    .map((title) => ({ title, rows: rows.filter((r) => panelOf(r, rows) === title) }))
+  const panels = [...groups, { title: "Other", note: "" }]
+    .map(({ title, note }) => ({ title, note, rows: rows.filter((r) => panelOf(r, rows, groups) === title) }))
     .filter((p) => p.rows.length > 0);
 
   return (
@@ -286,7 +268,7 @@ export function FlowHealth() {
         </p>
       )}
       {!ready ? (
-        <QueryState title="Flow guards" state={state} />
+        <QueryState title="Flow guards" state={meta.status === "ready" ? state : meta} />
       ) : !rows.length ? (
         <div className="lb-panel">
           <div className="sl-empty">No guard runs in this period.</div>
@@ -297,10 +279,10 @@ export function FlowHealth() {
             <div className="lb-panel" key={p.title} aria-label={p.title}>
               <div className="lb-panel-h">
                 <span>{p.title}</span>
-                <span className="lb-panel-note">{GROUP_NOTE[p.title]}</span>
+                <span className="lb-panel-note">{p.note}</span>
               </div>
               <div className="lb-scroll">
-                <Table rows={p.rows} all={total(p.rows)} rank={rank} />
+                <Table rows={p.rows} all={total(p.rows)} rank={rank} info={meta.status === "ready" ? meta.data.guards : {}} />
               </div>
             </div>
           );

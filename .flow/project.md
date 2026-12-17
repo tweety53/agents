@@ -54,7 +54,7 @@ Auto-fix (Go only): `cd stats && gofmt -w .`.
 
 ## visual verification
 
-The app under test is the live dev stack at `http://127.0.0.1:4173`, never stopped or restarted by a capture; it serves the main checkout's build, so a change shows once landed and `make -C stats restart` has run. `capture` (`stats/web/scripts/capture.mjs`) screenshots the dashboard home, the first change's run page and Daily costs (light theme, 1440x900, full page) into `stats/web/.captures/` (git-ignored) and exits non-zero when the app is down or a page errors. There are no mockups or baselines; `<specs>` is ignored.
+The app under test is the live dev stack at `http://127.0.0.1:4173`, never stopped or restarted by a capture; it serves the main checkout's build, so a change shows once landed and `make -C stats restart` has run. `capture` (`stats/web/scripts/capture.mjs`) screenshots the dashboard home, the first change's run page, Spend over time (day, week, and week split by model·effort and per change), Spend by stage, Reviewers and Flow guards (light theme, 1440x900, full page) into `stats/web/.captures/` (git-ignored) and exits non-zero when the app is down or a page errors. There are no mockups or baselines; `<specs>` is ignored.
 
 | Setting | Value |
 |---------|-------|

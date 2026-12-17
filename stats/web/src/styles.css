@@ -160,7 +160,7 @@ th button {
 .dynamics-inline { margin: 0; }
 
 .dynamics-panel { background: var(--surface-panel); border: 1px solid var(--border); border-radius: 4px; padding: 12px; min-width: 0; position: relative; }
-.dynamics-panel h2 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
+.dynamics-panel h4 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
 
 .dynamics-panel svg { width: 100%; height: auto; display: block; }
 
@@ -179,6 +179,7 @@ th button {
    rules stay untouched. */
 .lb { display: grid; gap: 14px; font-size: 13px; line-height: 1.45; }
 .lb h2 { font-size: 18px; margin: 0; font-weight: 600; }
+.lb h3 { font-size: 15px; margin: 0; font-weight: 600; }
 .lb-sub { color: var(--text-secondary); margin: 0; }
 .lb a { color: var(--series-1); text-decoration: none; }
 .lb a:hover { text-decoration: underline; }
@@ -257,6 +258,7 @@ th button {
 .lb-fchip { font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); cursor: pointer; }
 .lb-fchip:hover { border-color: var(--border-strong); color: var(--text-primary); }
 .lb-fchip[aria-pressed="true"] { background: color-mix(in srgb, var(--series-1) 18%, transparent); border-color: var(--series-1); color: var(--text-primary); }
+.lb-fchip:disabled { opacity: 0.5; cursor: default; }
 .lb-c { color: var(--text-muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .lb-fbar input { background: var(--surface-1); border: 1px solid var(--border); color: var(--text-primary); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; width: 220px; max-width: 100%; margin-left: auto; }
 .lb-fclear { font: inherit; font-size: 12px; background: none; border: 0; color: var(--series-1); cursor: pointer; }
@@ -739,7 +741,7 @@ td.lb-clip { max-width: 0; width: 100%; }
   outline: none;
 }
 
-/* Stage leaderboard (KAN-1052): the approved prototype's sl-* rules, with its
+/* Spend by stage's stage table (KAN-1052): the approved prototype's sl-* rules, with its
    .up / .down / tr.other scoped under the view. Tiles: one column on narrow screens (Spend,
    Top 3, Biggest riser); from 760px Spend stacked over Biggest riser in a
    narrower left column, Top 3 spanning both rows in a wider right one, so the
@@ -838,7 +840,7 @@ td.lb-clip { max-width: 0; width: 100%; }
   text-align: center;
 }
 
-/* Trend (KAN-1051): tr-* rules new to this view; everything else is the app's theme.css + styles.css. */
+/* Spend over time per change (KAN-1051): tr-* rules new to this view; everything else is the app's theme.css + styles.css. */
 .tr .up { color: var(--delta-up); }
 .tr .down { color: var(--delta-down); }
 .tr-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
@@ -874,7 +876,7 @@ td.lb-clip { max-width: 0; width: 100%; }
 .tr .lb-table td.r, .tr .lb-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
 .tr-empty { padding: 18px 12px; color: var(--text-muted); }
 
-/* Weekly costs (KAN-1057): wc-* rules for what the approved prototype draws that the
+/* Spend over time by week (KAN-1057): wc-* rules for what the approved prototype draws that the
    shared lb-* classes do not; everything else is theme.css + the lb-* rules above.
    The chart panel and What moved sit in one wrapping row, the chart at its fixed
    1140 x 300 and scrolling sideways where the row is narrower
@@ -931,9 +933,8 @@ td.lb-clip { max-width: 0; width: 100%; }
 .lb-pill.fh-approved { color: var(--status-ok); margin-left: 6px; }
 .fh-info { display: inline-block; width: 14px; height: 14px; margin-left: 6px; border: 1px solid var(--text-secondary); border-radius: 50%; font-size: 10px; font-style: italic; font-weight: 600; line-height: 12px; text-align: center; color: var(--text-secondary); cursor: help; vertical-align: 1px; }
 
-/* Role costs (#/role-costs), drawn as .superpowers/sdd/<change>/role-costs-prototype.html:
+/* Spend by stage's roles table (#/spend-stages):
    stage rows with a stage-coloured stripe, one-line role rows, a model · effort mix, the pair list on click. */
-.role-costs .lb-panel + .lb-panel { margin-top: 16px; }
 .rc-table tr.rc-stage td { background: rgba(127, 127, 127, 0.09); padding: 9px 12px; font-size: 12px; font-weight: 700; }
 .rc-table tr.rc-stage td:first-child { border-left: 3px solid var(--sc); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
 .rc-table tr.rc-stage td:first-child i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--sc); margin-right: 8px; vertical-align: -1px; }
@@ -957,19 +958,6 @@ td.lb-clip { max-width: 0; width: 100%; }
 .rc-unpriced { width: 300px; white-space: normal; font-size: 11px; margin-top: 2px; }
 .rc-track { height: 6px; border-radius: 3px; background: var(--border); }
 .rc-track div { height: 100%; border-radius: 3px; background: var(--text-secondary); }
-.rc-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 12px 4px; font-size: 12px; color: var(--text-secondary); }
-.rc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-.rc-week { display: grid; grid-template-columns: 96px 1fr 84px; gap: 12px; align-items: center; padding: 6px 12px; font-size: 12px; }
-.rc-week .r { text-align: right; }
-.rc-weekbar { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--border); }
-.rc-weekbar span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 600; overflow: hidden; white-space: nowrap; }
-.rc-weeks td { font-variant-numeric: tabular-nums; }
-.rc-weeks tr.rc-wstage td { font-weight: 600; border-top: 1px solid var(--border); }
-.rc-weeks tr.rc-wstage td:first-child i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-.rc-weeks tr.rc-wrole td { color: var(--text-secondary); font-size: 12px; }
-.rc-weeks tr.rc-wrole td:first-child { padding-left: 28px; }
-.rc-cell { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.rc-cell .rc-track { width: 60px; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .rc-model.opus { color: #fdba74; }
   :root:not([data-theme="light"]) .rc-model.sonnet { color: #93c5fd; }

@@ -1,10 +1,8 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/config"
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -293,69 +290,6 @@ func TestRunTimingsRepoFromTheKeySuffix(t *testing.T) {
 	got := computeRun(rtInput(), rtAt(200))
 	if r := rtRow(t, got.Breakdowns["repo"], "gymie-frontend"); r.Rows != 1 || r.Cost != 1_500_000 {
 		t.Errorf("gymie-frontend row = %+v", r)
-	}
-}
-
-// runTimingsFake serves rtInput for kan-1-a and its first three rows for
-// kan-2-b; gone lists a finished change no store holds.
-type runTimingsFake struct {
-	gone bool
-}
-
-func (f runTimingsFake) RunInputs(_ context.Context, refs []store.ChangeRef) ([]store.RunInputs, error) {
-	out := make([]store.RunInputs, len(refs))
-	for i, r := range refs {
-		ds := rtInput().Dispatches
-		switch r.Name {
-		case "kan-1-a":
-		case "kan-2-b":
-			ds = ds[:3]
-		default:
-			return nil, fmt.Errorf("%w: %s/%s", store.ErrChangeNotFound, r.ProjectKey, r.Name)
-		}
-		out[i] = store.RunInputs{Dispatches: ds, Stages: rtInput().Stages}
-	}
-	return out, nil
-}
-
-func (f runTimingsFake) ChangeGuardRuns(_ context.Context, ws []store.GuardWindow) ([]store.ChangeGuards, error) {
-	out := make([]store.ChangeGuards, len(ws))
-	for i := range out {
-		out[i] = store.ChangeGuards{Claimed: rtInput().Guards, Unclaimed: 1}
-	}
-	return out, nil
-}
-
-// TestRunTimingsRouteServesTheResult: the per-run route answers the
-// computed result, and 404 for a change the store does not hold.
-func TestRunTimingsRouteServesTheResult(t *testing.T) {
-	t.Parallel()
-	srv, err := New(config.Config{Host: "127.0.0.1", Port: 0, DSN: "unused"}, nil, nil, nil, nil, nil, ServerConfig{RunTimings: runTimingsFake{}})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	h := srv.Handler()
-
-	resp := serveGet(h, "/api/v1/stats/run/p/kan-1-a")
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d: %s", resp.StatusCode, body)
-	}
-	var got map[string]json.RawMessage
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	for _, k := range []string{"totals", "lanes", "breakdowns", "costPerTask", "costPerVerifyRound"} {
-		if v, ok := got[k]; !ok || string(v) == "null" {
-			t.Errorf("response lacks %s: %s", k, body)
-		}
-	}
-
-	resp = serveGet(h, "/api/v1/stats/run/p/kan-404")
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("unknown change: status %d, want 404", resp.StatusCode)
 	}
 }
 
@@ -658,13 +592,13 @@ func TestRunTimingsSplitsParentIdle(t *testing.T) {
 	}
 	s, gone := "s", "gone"
 	stages := []store.StageRun{{SessionID: &s, TranscriptPath: &sub}, {SessionID: &s}, {SessionID: &gone}, {}}
-	if gaps := parentGaps(root, stages, nil); len(gaps) != 1 || !gaps[0].To.Equal(rtAt(5)) {
+	if gaps := parentGaps(root, stages, &transcriptGaps{}, nil); len(gaps) != 1 || !gaps[0].To.Equal(rtAt(5)) {
 		t.Errorf("parentGaps = %+v, want the session transcript's one gap", gaps)
 	}
-	if gaps := parentGaps(root, stages[2:], nil); gaps != nil {
+	if gaps := parentGaps(root, stages[2:], &transcriptGaps{}, nil); gaps != nil {
 		t.Errorf("parentGaps with no session transcript = %+v, want nil", gaps)
 	}
-	if gaps := parentGaps("", stages, nil); gaps != nil {
+	if gaps := parentGaps("", stages, &transcriptGaps{}, nil); gaps != nil {
 		t.Errorf("parentGaps with no transcripts root = %+v, want nil", gaps)
 	}
 }
@@ -674,4 +608,59 @@ func serveGet(h http.Handler, path string) *http.Response {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec.Result()
+}
+
+// A transcript is re-parsed only once its size or mtime moves; the cache
+// stays bounded.
+func TestTranscriptGapsCachesByVersion(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	line := func(typ string, min float64) string {
+		return `{"type":"` + typ + `","timestamp":` + strconv.Quote(rtAt(min).Format(time.RFC3339Nano)) + `,"message":{"content":"x"}}` + "\n"
+	}
+	body := line("user", 0) + line("assistant", 5)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var c transcriptGaps
+	if gaps, fresh, err := c.read(path); err != nil || !fresh || len(gaps) != 1 {
+		t.Fatalf("first read = %+v fresh %v err %v", gaps, fresh, err)
+	}
+	if gaps, fresh, _ := c.read(path); fresh || len(gaps) != 1 {
+		t.Errorf("unchanged read = %+v fresh %v, want cached", gaps, fresh)
+	}
+	if err := os.WriteFile(path, []byte(body+line("user", 9)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if gaps, fresh, _ := c.read(path); !fresh || len(gaps) != 2 {
+		t.Errorf("grown read = %+v fresh %v, want re-parsed", gaps, fresh)
+	}
+	dir := t.TempDir()
+	for i := range maxCachedTranscripts + 3 {
+		p := filepath.Join(dir, strconv.Itoa(i)+".jsonl")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c.read(p)
+	}
+	if n := len(c.entries); n != maxCachedTranscripts {
+		t.Errorf("cache holds %d, want %d", n, maxCachedTranscripts)
+	}
+}
+
+// A failed read is not cached: the next poll reads the transcript again.
+func TestTranscriptGapsDoesNotCacheAFailedRead(t *testing.T) {
+	t.Parallel()
+	// A directory stats fine but fails to read as a transcript.
+	path := t.TempDir()
+	var c transcriptGaps
+	if _, _, err := c.read(path); err == nil {
+		t.Fatal("reading a directory succeeded, want an error")
+	}
+	if _, fresh, err := c.read(path); err == nil || !fresh {
+		t.Errorf("second read fresh %v err %v, want a fresh failing read", fresh, err)
+	}
+	if n := len(c.entries); n != 0 {
+		t.Errorf("cache holds %d, want the failure left out", n)
+	}
 }

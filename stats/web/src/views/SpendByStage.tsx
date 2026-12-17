@@ -1,19 +1,19 @@
-// Stage leaderboard -- "Which stages take the most of the spend, and which
-// are growing?" (decision leaderboard-spend-and-growth), built as the
-// approved prototype draws it.
+// Spend by stage -- "Which stages take the most of the spend, and which are
+// growing?" (decision leaderboard-spend-and-growth), and below it which roles
+// spent it: two tables over one Period and Project chip.
 //
 // The view owns its filters: a KAN-1048 chip bar of Period (7d / 30d / 90d,
-// a rolling window ending when the chip is chosen), Project and Command,
-// replacing the shared dashboard bar, so App's period and project props are
-// ignored (leaderboard-chip-filters). Project chips come from the response's
-// `projects` -- only projects with spend, by readable name and spend
-// (leaderboard-project-chips-with-spend). The Project chip reaches the
-// request; the Command chip filters the returned rows client-side.
+// a rolling window ending when the chip is chosen), Project and Command
+// (leaderboard-chip-filters). Project chips come from the leaderboard
+// response's `projects` -- only projects with spend, by readable name and
+// spend (leaderboard-project-chips-with-spend). Period and Project reach both
+// requests; the Command chip filters the leaderboard rows client-side and
+// leaves the roles table alone, a dispatch carrying no stage key.
 //
 // Rows and projects under half a cent are dropped, as the prototype does.
 //
-// Two requests -- the chosen window and the equal window before it -- are
-// joined on command/stage for each stage's growth
+// Two leaderboard requests -- the chosen window and the equal window before it
+// -- are joined on command/stage for each stage's growth
 // (leaderboard-previous-window-call). Their bounds are computed when a Period
 // chip is chosen, never per render: a per-render `new Date()` would refetch
 // forever.
@@ -28,9 +28,10 @@ import { useState } from "react";
 import type { StageLeaderboardRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
 import { QueryState } from "../components/QueryState";
+import { ProjectChips } from "../components/spend/ProjectChips";
+import { RoleTable } from "../components/spend/RoleTable";
 import { PERIOD_DAYS, type PeriodChip, formatUsdCompact, pct, sum, windowFor } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
-import { projectLabel } from "../lib/projectLabel";
 import { stageLabel } from "../lib/stageLabel";
 
 
@@ -84,7 +85,7 @@ function StageCell({ stage, command }: { stage: string; command?: string }) {
   );
 }
 
-export function StageLeaderboard() {
+export function SpendByStage() {
   const [f, setF] = useState<Filters>(defaults);
   const project = f.project ?? undefined;
   const length = f.to.getTime() - f.from.getTime();
@@ -126,9 +127,9 @@ export function StageLeaderboard() {
   );
 
   return (
-    <section aria-label="Stage leaderboard" className="dashboard lb sl">
+    <section aria-label="Spend by stage" className="dashboard lb sl">
       <div>
-        <h2>Stage leaderboard</h2>
+        <h2>Spend by stage</h2>
         <p className="lb-sub">Which stages take the most of the spend, and which are growing?</p>
       </div>
       <div className="lb-fbar" role="toolbar" aria-label="Filters">
@@ -139,17 +140,11 @@ export function StageLeaderboard() {
             </Chip>
           ))}
         </ChipGroup>
-        <ChipGroup name="Project">
-          <Chip on={f.project === null} onClick={() => setF({ ...f, project: null })}>
-            All
-          </Chip>
-          {projects.map((p) => (
-            <Chip key={p.projectKey} on={f.project === p.projectKey} onClick={() => setF({ ...f, project: p.projectKey })} title={p.projectKey}>
-              {projectLabel(p.projectKey)}
-              <span className="lb-c">{formatUsdCompact(p.totalCostUsd)}</span>
-            </Chip>
-          ))}
-        </ChipGroup>
+        <ProjectChips
+          listed={projects.map((p) => ({ key: p.projectKey, count: formatUsdCompact(p.totalCostUsd) }))}
+          selected={f.project}
+          onSelect={(project) => setF({ ...f, project })}
+        />
         <ChipGroup name="Command">
           <Chip on={f.command === null} onClick={() => setF({ ...f, command: null })}>
             All
@@ -279,6 +274,7 @@ export function StageLeaderboard() {
           )}
         </div>
       </div>
+      <RoleTable from={f.from} to={f.to} project={project} />
     </section>
   );
 }

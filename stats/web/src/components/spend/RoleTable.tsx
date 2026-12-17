@@ -1,19 +1,14 @@
-// RoleCosts is the Role costs view at #/role-costs, drawn as the approved
-// prototype (.superpowers/sdd/<change>/role-costs-prototype.html): the
-// Period and Project chips; each allowed-pairs role from GET
-// /api/v1/stats/role-costs under its pipeline stage -- spend, agent time,
+// Spend by stage's roles table: each allowed-pairs role from GET
+// /api/v1/stats/role-costs under its role group -- spend, agent time,
 // per-dispatch figures, failure rate and a model · effort mix, every pair on
-// click -- and the weekly spend split by stage.
+// click.
 import { Fragment, useEffect, useState } from "react";
-import { fetchProjects, fetchStatsView, type RoleCostsResult } from "../api";
-import { Chip, ChipGroup } from "../components/Chip";
-import { formatUsd as formatUsd2, hm, PERIOD_DAYS, sum, windowFor, type PeriodChip } from "../format";
-import { projectLabel } from "../lib/projectLabel";
-import { SHORT_DOES } from "./AgentRoles";
+import { fetchStatsView, type RoleCostsResult } from "../../api";
+import { formatUsd as formatUsd2, hm, sum } from "../../format";
+import { SHORT_DOES } from "../../views/AgentRoles";
 
 type Role = RoleCostsResult["roles"][number];
 
-const PERIOD_LABELS: Record<PeriodChip, string> = { "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 const STAGE_COLOUR: Record<string, string> = {
   Planning: "#d97706",
   Implementation: "#dc2626",
@@ -104,41 +99,22 @@ function Pairs({ r }: { r: Role }) {
   );
 }
 
-function Cell({ v, max, colour }: { v: number; max: number; colour: string }) {
-  if (!v) return <span className="rc-muted">—</span>;
-  return (
-    <div className="rc-cell">
-      <span>{formatUsd(v)}</span>
-      <div className="rc-track" aria-hidden="true">
-        <div style={{ width: `${(100 * v) / max}%`, background: colour }} />
-      </div>
-    </div>
-  );
-}
-
-export function RoleCosts() {
-  const [win, setWin] = useState(() => windowFor("7d"));
-  const [project, setProject] = useState<string | undefined>(undefined);
-  const [projects, setProjects] = useState<string[]>([]);
+export function RoleTable({ from, to, project }: { from: Date; to: Date; project: string | undefined }) {
   const [data, setData] = useState<RoleCostsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    fetchProjects().then(setProjects, () => setProjects([]));
-  }, []);
-
-  useEffect(() => {
     let live = true;
     setError(null);
-    fetchStatsView("role-costs", { from: win.from, to: win.to, project }).then(
+    fetchStatsView("role-costs", { from, to, project }).then(
       (d) => live && setData(d),
       (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       live = false;
     };
-  }, [win, project]);
+  }, [from, to, project]);
 
   const toggle = (role: string) =>
     setOpen((s) => {
@@ -150,37 +126,11 @@ export function RoleCosts() {
   const roles = data?.roles ?? [];
   const stages = byStage(roles);
   const total = sum(roles.map((r) => r.costUSD));
-  const weeks = data?.weeks ?? [];
-  const spent = (rs: Role[], w: (typeof weeks)[number]) => sum(rs.map((r) => w.roles[r.role] ?? 0));
-  const weekTotals = weeks.map((w) => spent(roles, w));
-  const weekMax = Math.max(0, ...weekTotals);
-  const stageMax = Math.max(0, ...stages.flatMap((s) => weeks.map((w) => spent(s.roles, w))));
-  const roleMax = Math.max(0, ...weeks.flatMap((w) => Object.values(w.roles)));
 
   return (
-    <section className="dashboard lb role-costs" aria-label="Role costs">
-      <div className="lb-fbar">
-        <ChipGroup name="Period">
-          {(Object.keys(PERIOD_DAYS) as PeriodChip[]).map((p) => (
-            <Chip key={p} on={win.period === p} onClick={() => setWin(windowFor(p))}>
-              {PERIOD_LABELS[p]}
-            </Chip>
-          ))}
-        </ChipGroup>
-        <ChipGroup name="Project">
-          <Chip on={project === undefined} onClick={() => setProject(undefined)}>
-            All
-          </Chip>
-          {projects.map((p) => (
-            <Chip key={p} on={project === p} onClick={() => setProject(p)} title={p}>
-              {projectLabel(p)}
-            </Chip>
-          ))}
-        </ChipGroup>
-      </div>
+    <>
       {error && <p className="lb-muted">{error}</p>}
-
-      <section className="lb-panel">
+      <section className="lb-panel role-costs">
         <div className="lb-panel-h">
           <span>Spend and agent time per role</span>
           <span className="lb-panel-note">agent time sums every dispatch, parallel agents adding up</span>
@@ -255,102 +205,6 @@ export function RoleCosts() {
         </div>
         {data && roles.length === 0 && <p className="lb-muted">No dispatches in this period.</p>}
       </section>
-
-      <section className="lb-panel">
-        <div className="lb-panel-h">
-          <span>Spend per week by stage</span>
-          <span className="lb-panel-note">each bar split by pipeline stage · hover a segment for its amount</span>
-        </div>
-        <div className="rc-legend">
-          {stages.map(({ stage }) => (
-            <span key={stage}>
-              <i style={{ background: STAGE_COLOUR[stage] ?? STAGE_COLOUR.Other }} />
-              {stage}
-            </span>
-          ))}
-        </div>
-        {weeks.map((w, i) => (
-          <div key={w.week} className="rc-week" role="group" aria-label={`Week of ${w.week}, ${formatUsd(weekTotals[i])}`}>
-            <span className="lb-num">Week of {w.week.slice(5)}</span>
-            <div className="rc-weekbar" style={{ width: `${(100 * weekTotals[i]) / weekMax}%` }}>
-              {stages.map(({ stage, roles: rs }) => {
-                const v = spent(rs, w);
-                if (!v) return null;
-                const share = (100 * v) / weekTotals[i];
-                return (
-                  <span
-                    key={stage}
-                    data-testid="stage-seg"
-                    title={`${stage} ${formatUsd(v)}`}
-                    style={{ width: `${share}%`, background: STAGE_COLOUR[stage] ?? STAGE_COLOUR.Other }}
-                  >
-                    {(share * weekTotals[i]) / weekMax >= 12 ? `${stage} ${formatUsd(v)}` : ""}
-                  </span>
-                );
-              })}
-            </div>
-            <span className="r lb-num">{formatUsd(weekTotals[i])}</span>
-          </div>
-        ))}
-        <div className="lb-scroll">
-          <table className="lb-table rc-weeks" aria-label="Spend per week by stage">
-            <thead>
-              <tr>
-                <th>Stage · role</th>
-                {weeks.map((w) => (
-                  <th key={w.week} className="r">
-                    Week of {w.week.slice(5)}
-                  </th>
-                ))}
-                <th className="r">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stages.map(({ stage, roles: rs }) => {
-                const colour = STAGE_COLOUR[stage] ?? STAGE_COLOUR.Other;
-                return (
-                  <Fragment key={stage}>
-                    <tr className="rc-wstage">
-                      <td>
-                        <i style={{ background: colour }} />
-                        {stage}
-                      </td>
-                      {weeks.map((w) => (
-                        <td key={w.week} className="r">
-                          <Cell v={spent(rs, w)} max={stageMax} colour={colour} />
-                        </td>
-                      ))}
-                      <td className="r">{formatUsd(sum(rs.map((r) => r.costUSD)))}</td>
-                    </tr>
-                    {rs.map((r) => (
-                      <tr key={r.role} className="rc-wrole">
-                        <td>
-                          <RoleName role={r.role} />
-                        </td>
-                        {weeks.map((w) => (
-                          <td key={w.week} className="r">
-                            <Cell v={w.roles[r.role] ?? 0} max={roleMax} colour={`${colour}99`} />
-                          </td>
-                        ))}
-                        <td className="r">{formatUsd(r.costUSD)}</td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                );
-              })}
-              <tr className="rc-wstage">
-                <td>Total</td>
-                {weekTotals.map((v, i) => (
-                  <td key={weeks[i].week} className="r">
-                    {formatUsd(v)}
-                  </td>
-                ))}
-                <td className="r">{formatUsd(total)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </section>
+    </>
   );
 }

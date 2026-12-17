@@ -186,7 +186,7 @@ type Server struct {
 }
 
 // ServerConfig holds New's optional parts. The zero value builds the
-// API-only mux: no SPA at "/", and every optional route (run timings, change
+// API-only mux: no SPA at "/", and every optional route (runs, change
 // files, quota snapshots, role costs, role pairs) left unmounted.
 type ServerConfig struct {
 	// SPA is mounted at "/" as the daemon's user interface (internal/web.Handler
@@ -198,9 +198,11 @@ type ServerConfig struct {
 	RoleCosts      RoleCostsStore
 	RoleCostsSince time.Time
 	ChangeFiles    ChangeFileStore
-	RunTimings     RunTimingsStore
-	// TranscriptsRoot is the Claude Code transcripts root the run-timings route
-	// reads session transcripts under for totals.idleSplit; empty omits the split.
+	// Runs backs the run page's one route; nil leaves it unmounted.
+	Runs RunStore
+	// TranscriptsRoot is the Claude Code transcripts root the run route
+	// reads session transcripts under for its timings' totals.idleSplit;
+	// empty omits the split.
 	TranscriptsRoot string
 	// Git runs the self-review bundle's git reads; nil means the real git.
 	Git selfreview.Runner
@@ -354,6 +356,8 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.Handle("GET /api/v1/stats/self-review-findings", http.TimeoutHandler(http.HandlerFunc(sth.selfReviewPage), sc.StatsTimeout, statsTimeoutMessage))
 	mux.Handle("GET /api/v1/stats/{view}", http.TimeoutHandler(http.HandlerFunc(sth.view), sc.StatsTimeout, statsTimeoutMessage))
 	mux.HandleFunc("GET /api/v1/stages", listStages)
+	mux.HandleFunc("GET /api/v1/slots", listSlots)
+	mux.HandleFunc("GET /api/v1/guards", listGuards)
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}", rh.runRecord)
 	mux.HandleFunc("GET /api/v1/self-review/{project}/{change}/bundle", srb.bundle)
 	mux.HandleFunc("POST /api/v1/self-review/{project}/{change}/findings", srb.recordFinding)
@@ -378,9 +382,9 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})
-	if sc.RunTimings != nil {
-		rth := &runTimingsHandler{store: sc.RunTimings, transcripts: sc.TranscriptsRoot, now: time.Now, log: logger}
-		mux.Handle("GET /api/v1/stats/run/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(rth.get), sc.StatsTimeout, statsTimeoutMessage))
+	if sc.Runs != nil {
+		runh := &runHandler{store: sc.Runs, transcripts: sc.TranscriptsRoot, now: time.Now, log: logger}
+		mux.Handle("GET /api/v1/runs/{project}/{change}", http.TimeoutHandler(http.HandlerFunc(runh.get), sc.StatsTimeout, statsTimeoutMessage))
 	}
 	if sc.ChangeFiles != nil {
 		cfh := &changeFileHandler{store: sc.ChangeFiles, logger: logger}

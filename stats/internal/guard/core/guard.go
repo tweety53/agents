@@ -75,7 +75,7 @@ func RecordChange(env Env, change string) {
 
 // Headless is the one headless model call a guard run made (pair-judge's
 // judge, plan-check's decider): flow-guard posts it with the run, and the
-// Role costs view counts it as a run of Role. CostUSD is nil when the
+// Spend by stage view counts it as a run of Role. CostUSD is nil when the
 // answer carried none.
 type Headless struct {
 	Role       string   `json:"role"`

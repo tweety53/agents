@@ -2,6 +2,9 @@
 // defects, and raise false alarms?" (decision reviewers-three-questions),
 // built as the approved prototype draws it.
 //
+// Below the tables, its Dynamics section (components/ReviewDynamics) draws the
+// review-dynamics heatmaps over the same Period and Project.
+//
 // The view owns its filters: a KAN-1048 chip bar of Period (7d / 30d / 90d,
 // a rolling window computed when the chip is chosen) and Project (from the
 // response's `projects`, each with its reviewer dispatch count), replacing the
@@ -26,6 +29,7 @@ import { useState } from "react";
 import type { ReviewKind, ReviewerProject, ReviewerRow } from "../api";
 import { Chip, ChipGroup } from "../components/Chip";
 import { QueryState } from "../components/QueryState";
+import { ReviewDynamics } from "../components/ReviewDynamics";
 import { FINDING_WEIGHTS_TEXT, PERIOD_DAYS, type PeriodChip, formatUsdCompact, int, pct, sum, weightedOf, windowFor } from "../format";
 import { type StatsViewState, useStatsView } from "../hooks/useStatsView";
 import { projectLabel } from "../lib/projectLabel";
@@ -361,6 +365,7 @@ export function Reviewers() {
       </div>
       <KindPanel title={TITLES.initial} rank={rank} state={initial} />
       <KindPanel title={TITLES.rerun} rank={rank} state={rerun} />
+      <ReviewDynamics {...range} />
     </section>
   );
 }

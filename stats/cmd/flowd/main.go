@@ -32,8 +32,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/web"
 )
 
-// roleCostsSince is when the Role costs view starts: the operator reset it on
-// 2026-11-20 to the start of the kan-1092 run (15:15 UTC), so the view ignores every
+// roleCostsSince is when the role-costs figures (Spend by stage's roles table) start: the operator reset it on
+// 2026-11-20 to the start of the kan-1092 run (15:15 UTC), so they ignore every
 // dispatch started earlier. Nothing is deleted; the Reviewers, findings and run views read the same rows in full.
 var roleCostsSince = time.Date(2026, 11, 20, 15, 15, 0, 0, time.UTC)
 
@@ -202,7 +202,7 @@ func run(logger *slog.Logger) error {
 	srv, err := api.New(cfg, st, st, st, st, logger, api.ServerConfig{
 		SPA:             spaHandler,
 		ChangeFiles:     st,
-		RunTimings:      st,
+		Runs:            st,
 		TranscriptsRoot: transcriptsRoot,
 		QuotaSnapshots:  st,
 		Policy:          st,

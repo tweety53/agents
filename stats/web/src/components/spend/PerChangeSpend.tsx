@@ -1,15 +1,11 @@
-// Trend over time -- "Is a finished change getting cheaper as flow
-// changes?" (decision trend-question-cost-per-change), built as the approved
-// prototype draws it: whole-life cost per finished change, by the Wednesday
-// week it finished.
+// Spend over time split Per change -- "Is a finished change getting cheaper as
+// flow changes?" (decision trend-question-cost-per-change), built as the
+// approved prototype draws it: whole-life cost per finished change, by the
+// Wednesday week it finished.
 //
-// The daily panels, the model filter and the shared dashboard bar are gone
-// (trend-drops-daily-views): App skips the bar here, and the view owns a
-// KAN-1048 chip bar of Period (8w / 12w / 26w, whole Wednesday weeks ending
-// with the current one -- trend-period-weeks), Command (exactly one always
-// selected, default /flow, no "All" -- trend-command-chip-single) and
-// Project. The window is computed when a Period chip is chosen and once at
-// mount, never per render: a per-render `new Date()` would refetch forever.
+// Command has exactly one chip selected, default /flow, no "All"
+// (trend-command-chip-single); Period is whole Wednesday weeks ending with the
+// current one (trend-period-weeks).
 //
 // One request returns every finished change in the window; the chips filter
 // it client-side. The tiles compare the window's latest half with its first
@@ -17,25 +13,16 @@
 // changes finished in the `agents` project, whatever the Command and Project
 // chips say (trend-flow-changes-agents-project). A week with no finished
 // change is a gap in both lines and "—" in the table, never $0.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { TrendChange } from "../api";
-import { Chip, ChipGroup } from "../components/Chip";
-import { QueryState } from "../components/QueryState";
-import { PERIOD_WEEKS, type WeekPeriodChip, formatUsdCompact, sum, weekWindowFor } from "../format";
-import { useStatsView } from "../hooks/useStatsView";
-import { projectLabel } from "../lib/projectLabel";
-
-interface Filters {
-  period: WeekPeriodChip;
-  command: string;
-  project: string | null;
-  from: Date;
-  to: Date;
-  weeks: string[];
-}
-
-const defaults = (): Filters => ({ ...weekWindowFor("12w"), command: "/flow", project: null });
+import type { TrendChange } from "../../api";
+import { formatUsdCompact, sum, type weekWindowFor } from "../../format";
+import { useStatsView } from "../../hooks/useStatsView";
+import { projectLabel } from "../../lib/projectLabel";
+import { DEFAULT_FILTERS, type SpendFilters } from "../../views/SpendOverTime";
+import { Chip, ChipGroup } from "../Chip";
+import { QueryState } from "../QueryState";
+import { ProjectChips } from "./ProjectChips";
 
 function median(xs: number[]): number | null {
   if (!xs.length) return null;
@@ -178,64 +165,43 @@ function Chart({ pts }: { pts: Point[] }) {
   );
 }
 
-export function Trend() {
-  const [f, setF] = useState<Filters>(defaults);
-  const state = useStatsView<TrendChange[]>("trend", { from: f.from, to: f.to });
+export function PerChangeSpend({ lead, filters: f, window: win, set }: { lead: ReactNode; filters: SpendFilters; window: ReturnType<typeof weekWindowFor>; set: (patch: Partial<SpendFilters>) => void }) {
+  const state = useStatsView<TrendChange[]>("trend", { from: win.from, to: win.to });
   const ready = state.status === "ready" && state.data.recorded && !state.data.unmeasured;
 
-  const inWin = ready ? state.data.rows.filter((c) => f.weeks.includes(c.week)) : [];
+  const inWin = ready ? state.data.rows.filter((c) => win.weeks.includes(c.week)) : [];
   const cmds = [...new Set(inWin.map((c) => c.command))];
   const byCmd = inWin.filter((c) => c.command === f.command);
   const projCounts = new Map<string, number>();
   for (const c of byCmd) projCounts.set(c.projectKey, (projCounts.get(c.projectKey) ?? 0) + 1);
   const rows = byCmd.filter((c) => f.project === null || c.projectKey === f.project);
-  const offDefaults = f.period !== "12w" || f.command !== "/flow" || f.project !== null;
+  const offDefaults = f.period !== DEFAULT_FILTERS.period || f.command !== DEFAULT_FILTERS.command || f.project !== null;
 
-  const pts: Point[] = f.weeks.map((w) => {
+  const pts: Point[] = win.weeks.map((w) => {
     const cs = rows.filter((c) => c.week === w).map((c) => c.costUsd);
     const fc = inWin.filter((c) => c.week === w && projectLabel(c.projectKey) === "agents").length;
     return { w, n: cs.length, med: median(cs), mean: mean(cs), total: sum(cs), fc };
   });
-  const half = f.weeks.length / 2;
-  const firstMed = median(rows.filter((c) => f.weeks.indexOf(c.week) < half).map((c) => c.costUsd));
-  const lastMed = median(rows.filter((c) => f.weeks.indexOf(c.week) >= half).map((c) => c.costUsd));
+  const half = win.weeks.length / 2;
+  const firstMed = median(rows.filter((c) => win.weeks.indexOf(c.week) < half).map((c) => c.costUsd));
+  const lastMed = median(rows.filter((c) => win.weeks.indexOf(c.week) >= half).map((c) => c.costUsd));
   const fcTotal = sum(pts.map((p) => p.fc));
 
   return (
-    <section aria-label="Trend over time" className="dashboard lb tr">
-      <div>
-        <h2>Trend over time</h2>
-        <p className="lb-sub">Is a finished change getting cheaper as flow changes?</p>
-      </div>
+    <>
       <div className="lb-fbar" role="toolbar" aria-label="Filters">
-        <ChipGroup name="Period">
-          {(Object.keys(PERIOD_WEEKS) as WeekPeriodChip[]).map((p) => (
-            <Chip key={p} on={f.period === p} onClick={() => setF({ ...f, ...weekWindowFor(p) })}>
-              {p}
-            </Chip>
-          ))}
-        </ChipGroup>
+        {lead}
         <ChipGroup name="Command">
           {cmds.map((c) => (
-            <Chip key={c} on={f.command === c} onClick={() => setF({ ...f, command: c, project: null })}>
+            <Chip key={c} on={f.command === c} onClick={() => set({ command: c, project: null })}>
               {c}
               <span className="lb-c">{inWin.filter((x) => x.command === c).length}</span>
             </Chip>
           ))}
         </ChipGroup>
-        <ChipGroup name="Project">
-          <Chip on={f.project === null} onClick={() => setF({ ...f, project: null })}>
-            All
-          </Chip>
-          {[...projCounts].map(([p, n]) => (
-            <Chip key={p} on={f.project === p} onClick={() => setF({ ...f, project: p })} title={p}>
-              {projectLabel(p)}
-              <span className="lb-c">{n}</span>
-            </Chip>
-          ))}
-        </ChipGroup>
+        <ProjectChips listed={[...projCounts].map(([key, count]) => ({ key, count }))} selected={f.project} onSelect={(project) => set({ project })} />
         {offDefaults && (
-          <button type="button" className="lb-fclear" onClick={() => setF(defaults())}>
+          <button type="button" className="lb-fclear" onClick={() => set({ period: DEFAULT_FILTERS.period, command: DEFAULT_FILTERS.command, project: null })}>
             Clear filters
           </button>
         )}
@@ -337,6 +303,6 @@ export function Trend() {
           </div>
         </>
       )}
-    </section>
+    </>
   );
 }

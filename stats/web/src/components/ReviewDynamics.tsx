@@ -1,41 +1,25 @@
-// ReviewDynamics -- the Reviewer findings view (#/review-dynamics): findings
-// weighted score per dispatch for each current review slot × model · effort, against the
-// range just before it of the same length. One Range control picks the last
-// 7, 14, 30 or 60 days and steps that window back and forth by its own
-// length, never past now; the view carries no other filter. The heatmap is
-// drawn twice over that range: initial review dispatches only, then fix-round
-// re-runs only.
-import { useState } from "react";
-import type { HeatCell, ReviewDynamicsRows } from "../api";
-import { DAY_MS, FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
-import { RangeStepper } from "../components/RangeStepper";
+// ReviewDynamics -- Reviewers' "Dynamics" section: findings weighted score per
+// dispatch for each current review slot × model · effort, against the range
+// just before it of the same length, over the view's Period and Project
+// (GET /api/v1/stats/review-dynamics). The heatmap is drawn twice over that
+// range: initial review dispatches only, then fix-round re-runs only. The
+// slots it shows are GET /api/v1/slots', so a retired slot is not drawn.
+import { useEffect, useState } from "react";
+import { fetchSlots, type HeatCell, type ReviewDynamicsRows } from "../api";
+import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";
 import { useStatsView } from "../hooks/useStatsView";
-
-const RANGES = [7, 14, 30, 60] as const;
-const mmdd = (d: Date) => d.toISOString().slice(5, 10);
+import { QueryState } from "./QueryState";
 
 // byEffort orders effort names low → medium → high (then anything else by
 // name), and any other names alphabetically.
 const EFFORTS = ["low", "medium", "high"];
-export function byEffort(a: string, b: string): number {
+function byEffort(a: string, b: string): number {
   const rank = (n: string) => {
     const i = EFFORTS.indexOf(n.split(" ").pop()!);
     return i < 0 ? EFFORTS.length : i;
   };
   return rank(a) - rank(b) || a.localeCompare(b);
 }
-
-// CURRENT_SLOTS is every slot the heatmap shows: the panel's current slots,
-// as the panelSlots internal/api records against -- a retired slot is not
-// shown.
-const CURRENT_SLOTS = new Set([
-  "primary",
-  "principles",
-  "test-sanity",
-  "performance",
-  "failure-modes",
-  "mutation",
-]);
 
 function Heatmap({ title, cells, previous }: { title: string; cells: HeatCell[]; previous: HeatCell[] }) {
   const rate = (c: HeatCell) => (c.dispatches === 0 ? 0 : weightedOf(c) / c.dispatches);
@@ -54,9 +38,7 @@ function Heatmap({ title, cells, previous }: { title: string; cells: HeatCell[];
 
   return (
     <div className="dynamics-panel" role="group" aria-label={title}>
-      <h2>
-        Weighted findings per dispatch: slot × model · effort — {title}
-      </h2>
+      <h4>Weighted findings per dispatch: slot × model · effort — {title}</h4>
       <p className="dynamics-sub">
         Weighted finding = {FINDING_WEIGHTS_TEXT}. Darker = higher weighted score per dispatch. Arrow: change against the
         range just before, of the same length. Hover a cell for its counts and score.
@@ -121,32 +103,45 @@ function Heatmap({ title, cells, previous }: { title: string; cells: HeatCell[];
   );
 }
 
-export function ReviewDynamics() {
-  // end is when the view opened: every window is counted back from it, so
-  // stepping later returns to exactly the windows stepped through.
-  const [end] = useState(() => Date.now());
-  const [days, setDays] = useState<(typeof RANGES)[number]>(7);
-  const [back, setBack] = useState(0);
-  const to = new Date(end - back * days * DAY_MS);
-  const from = new Date(to.getTime() - days * DAY_MS);
-  // The heatmap is drawn twice, once per kind, over the same range.
-  const initial = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, kind: "initial" });
-  const rerun = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, kind: "rerun" });
-  const shown = (c: HeatCell) => CURRENT_SLOTS.has(c.slot);
+type SlotsState = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; slots: Set<string> };
+
+/** The review-panel slots, fetched once per load of the view. */
+function useSlots(): SlotsState {
+  const [state, setState] = useState<SlotsState>({ status: "loading" });
+  useEffect(() => {
+    let live = true;
+    fetchSlots()
+      .then(({ slots }) => live && setState({ status: "ready", slots: new Set(slots) }))
+      .catch((err: Error) => live && setState({ status: "error", message: err.message }));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return state;
+}
+
+export function ReviewDynamics({ from, to, project }: { from: Date; to: Date; project?: string }) {
+  const slots = useSlots();
+  const initial = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, project, kind: "initial" });
+  const rerun = useStatsView<ReviewDynamicsRows>("review-dynamics", { from, to, project, kind: "rerun" });
 
   return (
-    <section aria-label="Reviewer findings" className="dashboard">
-      <RangeStepper ranges={RANGES} days={days} back={back} label={`${mmdd(from)} – ${mmdd(to)}`} onDays={setDays} onBack={setBack} />
-      {[
-        { title: "initial reviews only", state: initial },
-        { title: "re-runs only", state: rerun },
-      ].map(({ title, state }) => (
-        <div key={title}>
-          {state.status === "loading" && <p role="status">Loading…</p>}
-          {state.status === "error" && <p role="alert">Failed to load: {state.message}</p>}
-          {state.status === "ready" && <Heatmap title={title} cells={state.data.rows.heat.filter(shown)} previous={state.data.rows.previousHeat} />}
-        </div>
-      ))}
+    <section aria-label="Dynamics" className="rv-kind lb">
+      <h3>Dynamics</h3>
+      {slots.status !== "ready" ? (
+        <QueryState title="Review slots" state={slots} />
+      ) : (
+        [
+          { title: "initial reviews only", state: initial },
+          { title: "re-runs only", state: rerun },
+        ].map(({ title, state }) =>
+          state.status !== "ready" ? (
+            <QueryState key={title} title={title} state={state} />
+          ) : (
+            <Heatmap key={title} title={title} cells={state.data.rows.heat.filter((c) => slots.slots.has(c.slot))} previous={state.data.rows.previousHeat} />
+          ),
+        )
+      )}
     </section>
   );
 }

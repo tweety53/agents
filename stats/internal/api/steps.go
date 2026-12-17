@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,7 +98,17 @@ func (h *stepsHandler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tasks := h.loadPlanTasks(ctx, ch, runRec)
+	var saved savedFile
+	if h.changeFiles != nil {
+		saved = func(project, change, path string) ([]byte, bool) {
+			b, err := h.changeFiles.GetChangeFile(ctx, project, change, path)
+			if err != nil {
+				return nil, false
+			}
+			return []byte(b), true
+		}
+	}
+	tasks := loadPlanTasks(ch, runRec, saved)
 
 	resp := deriveSteps(stepsInput{
 		Change:    ch,
@@ -112,7 +121,7 @@ func (h *stepsHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *stepsHandler) loadPlanTasks(ctx context.Context, ch store.Change, runRec records.Run) []taskDTO {
+func loadPlanTasks(ch store.Change, runRec records.Run, saved savedFile) []taskDTO {
 	roots := worktreeRoots(ch)
 	var committed []string
 	var active []store.ActiveDispatch
@@ -132,16 +141,6 @@ func (h *stepsHandler) loadPlanTasks(ctx context.Context, ch store.Change, runRe
 		RepoRoots:      roots,
 		CommittedTasks: committed,
 		Subagents:      active,
-	}
-	var saved savedFile
-	if h.changeFiles != nil {
-		saved = func(project, change, path string) ([]byte, bool) {
-			b, err := h.changeFiles.GetChangeFile(ctx, project, change, path)
-			if err != nil {
-				return nil, false
-			}
-			return []byte(b), true
-		}
 	}
 	return planTasks(row, saved)
 }
@@ -211,7 +210,7 @@ func deriveSteps(in stepsInput) StepsResponse {
 
 func deriveInteractiveSteps(in stepsInput) []StepDTO {
 	finished := in.Change.State == store.StateFinished && !in.Change.Withdrawn
-	planSt := stageStatus(in.StageRuns, "flow.plan", finished || len(in.Requests) > 0)
+	planSt := stageStatus(in.StageRuns, planStage, finished || len(in.Requests) > 0)
 	if planSt == "pending" && len(in.StageRuns) == 0 {
 		planSt = "in_progress"
 	}
@@ -249,7 +248,7 @@ func deriveInteractiveSteps(in stepsInput) []StepDTO {
 		})
 	}
 
-	srSt := stageStatus(in.StageRuns, "flow.self-review", finished)
+	srSt := stageStatus(in.StageRuns, selfReviewStage, finished)
 	clSt := stageStatus(in.StageRuns, "flow.cleanup", finished)
 	steps = append(steps,
 		StepDTO{ID: "self-review", Title: "Self-review", Status: srSt},
@@ -266,7 +265,7 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 		})
 	}
 	stageStartedAfter := func(target string) bool {
-		order := []string{"flow.plan", "flow.implement", "flow.review", "flow.verify", "flow.land", "flow.self-review", "flow.cleanup"}
+		order := phaseStages
 		idx := slices.Index(order, target)
 		if idx < 0 {
 			return false
@@ -280,8 +279,8 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 	}
 
 	// 1. Plan & plan-check
-	planPassed := finished || stageStartedAfter("flow.plan") || in.Change.State == store.StateInProgress
-	planSt := stageStatus(in.StageRuns, "flow.plan", planPassed)
+	planPassed := finished || stageStartedAfter(planStage) || in.Change.State == store.StateInProgress
+	planSt := stageStatus(in.StageRuns, planStage, planPassed)
 	if planSt == "pending" && in.Change.State == store.StateStarted && len(in.Tasks) == 0 {
 		planSt = "in_progress"
 	}
@@ -389,8 +388,8 @@ func deriveFlowSteps(in stepsInput) []StepDTO {
 	})
 
 	// 9. Self-review
-	srPassed := finished || stageStartedAfter("flow.self-review")
-	srSt := stageStatus(in.StageRuns, "flow.self-review", srPassed)
+	srPassed := finished || stageStartedAfter(selfReviewStage)
+	srSt := stageStatus(in.StageRuns, selfReviewStage, srPassed)
 	steps = append(steps, StepDTO{
 		ID:     "self-review",
 		Title:  "Self-review",
@@ -652,8 +651,7 @@ func dispatchesStatus(ds []records.Dispatch) string {
 		}
 	}
 	for _, d := range live {
-		switch strings.ToLower(d.Outcome) {
-		case "failed", "blocked", "aborted", "timed-out", "cancelled", "stopped":
+		if slices.Contains(failedOutcomes, strings.ToLower(d.Outcome)) {
 			return "failed"
 		}
 	}

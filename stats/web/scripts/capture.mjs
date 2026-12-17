@@ -20,7 +20,13 @@ async function main() {
   const routes = [
     ["home", "state-board"],
     ["run-detail", run],
-    ["daily-costs", "daily-costs"],
+    ["spend-day", "spend?grain=day"],
+    ["spend-week", "spend?grain=week"],
+    ["spend-model-effort", "spend?grain=week&split=model-effort"],
+    ["spend-change", "spend?grain=week&split=change"],
+    ["spend-stages", "spend-stages"],
+    ["reviewers", "reviewers"],
+    ["flow-health", "flow-health"],
   ];
 
   await rm(outDir, { recursive: true, force: true });

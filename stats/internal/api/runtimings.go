@@ -1,9 +1,8 @@
 package api
 
 // runtimings.go computes one /flow run's time share, parent commands, idle,
-// cost and breakdowns from rows flowd already holds, and serves it at
-// GET /api/v1/stats/run/{project}/{change} -- the per-run page opened from
-// run detail (decision run-costs-separate-page).
+// cost and breakdowns from rows flowd already holds -- the timings of
+// GET /api/v1/runs/{project}/{change} (runs.go).
 //
 //   - time-share-sweep: each elementary segment of wall clock is split
 //     equally among the dispatch rows active in it and lint & test -- the
@@ -25,31 +24,22 @@ package api
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
 )
-
-// RunTimingsStore is what the per-run route reads.
-type RunTimingsStore interface {
-	RunInputs(ctx context.Context, refs []store.ChangeRef) ([]store.RunInputs, error)
-	ChangeGuardRuns(ctx context.Context, ws []store.GuardWindow) ([]store.ChangeGuards, error)
-}
-
-var _ RunTimingsStore = (*store.Store)(nil)
 
 // usd is an amount in micro-dollars, served as dollars.
 type usd int64
@@ -215,7 +205,7 @@ type row struct {
 	tasks    []string
 }
 
-// computeRun is the pure computation behind the per-run route. now closes
+// computeRun is the pure computation behind a run's timings. now closes
 // an open stage run and every open dispatch row.
 func computeRun(in runInput, now time.Time) RunTimings {
 	wall, open := wallClock(in.Stages, in.Dispatches, now)
@@ -709,25 +699,6 @@ func lanes(stages []store.StageRun, rows []row, checks, parent, idle []span, wal
 	return out
 }
 
-// runTimingsHandler serves the per-run route.
-type runTimingsHandler struct {
-	store       RunTimingsStore
-	transcripts string
-	now         func() time.Time
-	log         *slog.Logger
-}
-
-func (h *runTimingsHandler) get(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.PathValue("change")
-	out, err := h.runs(r.Context(), []store.ChangeRef{{ProjectKey: project, Name: change}})
-	if err != nil {
-		status, msg := mapStoreError(h.log, fmt.Sprintf("%s for %s/%s", err.what, project, change), err.err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out[0])
-}
-
 // agentTimeSplit sums ds' stored time splits; nil when none has one.
 func agentTimeSplit(ds []records.Dispatch) *harvest.TimeSplit {
 	var sum *harvest.TimeSplit
@@ -757,13 +728,63 @@ func idleSplit(gaps []harvest.Gap, idle []span) *harvest.TimeSplit {
 	return sum
 }
 
-// parentGaps reads the gaps of the session transcript under root of every
-// distinct session the stages were marked in -- the parent session's own,
-// whichever agent marked the stage -- logging and skipping one that fails
-// to read; nil without a root.
+// maxCachedTranscripts bounds transcriptGaps: a few live changes' parent
+// sessions each.
+const maxCachedTranscripts = 32
+
+// transcriptGaps caches parent session transcripts' gaps keyed on path, size
+// and mtime, so the run page's poll re-reads a transcript only once it has
+// grown. Safe for concurrent use; the zero value is ready.
+type transcriptGaps struct {
+	mu      sync.Mutex
+	entries map[string]transcriptGapsEntry
+}
+
+type transcriptGapsEntry struct {
+	size int64
+	mod  time.Time
+	gaps []harvest.Gap
+}
+
+// read is path's gaps; fresh reports a read made now, not served from cache.
+// A failed read is never cached, so the next poll tries again.
+func (c *transcriptGaps) read(path string) (gaps []harvest.Gap, fresh bool, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, true, err
+	}
+	c.mu.Lock()
+	e, ok := c.entries[path]
+	c.mu.Unlock()
+	if ok && e.size == info.Size() && e.mod.Equal(info.ModTime()) {
+		return e.gaps, false, nil
+	}
+	gaps, err = harvest.ReadTranscriptGaps(path)
+	if err != nil {
+		return nil, true, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]transcriptGapsEntry{}
+	}
+	if _, ok := c.entries[path]; !ok && len(c.entries) >= maxCachedTranscripts {
+		for k := range c.entries {
+			delete(c.entries, k)
+			break
+		}
+	}
+	c.entries[path] = transcriptGapsEntry{size: info.Size(), mod: info.ModTime(), gaps: gaps}
+	return gaps, true, nil
+}
+
+// parentGaps reads, through cache, the gaps of the session transcript under
+// root of every distinct session the stages were marked in -- the parent
+// session's own, whichever agent marked the stage -- logging and skipping one
+// that fails to read; nil without a root.
 // ponytail: two parent sessions overlapping in time both count; dedupe by
 // interval if a change ever runs two parents at once.
-func parentGaps(root string, stages []store.StageRun, log *slog.Logger) []harvest.Gap {
+func parentGaps(root string, stages []store.StageRun, cache *transcriptGaps, log *slog.Logger) []harvest.Gap {
 	if root == "" {
 		return nil
 	}
@@ -775,9 +796,12 @@ func parentGaps(root string, stages []store.StageRun, log *slog.Logger) []harves
 		}
 		seen[*s.SessionID] = true
 		path, found, err := harvest.SessionTranscriptPath(root, *s.SessionID)
+		if err == nil && !found {
+			continue
+		}
 		var gaps []harvest.Gap
-		if err == nil && found {
-			gaps, err = harvest.ReadTranscriptGaps(path)
+		if err == nil {
+			gaps, _, err = cache.read(path)
 		}
 		if err != nil {
 			if log != nil {
@@ -790,39 +814,9 @@ func parentGaps(root string, stages []store.StageRun, log *slog.Logger) []harves
 	return out
 }
 
-// runError names the read that failed computing one run.
-type runError struct {
-	what string
-	err  error
-}
-
-// runs computes each change's result from a fixed number of store reads,
-// whatever the number of changes: the per-run route and the run-costs fold
-// both call it, so the two never disagree.
-func (h *runTimingsHandler) runs(ctx context.Context, refs []store.ChangeRef) ([]RunTimings, *runError) {
-	ins, err := h.store.RunInputs(ctx, refs)
-	if err != nil {
-		return nil, &runError{"read the run inputs", err}
-	}
-	now := h.now()
-	ws := make([]store.GuardWindow, len(refs))
-	for i, in := range ins {
-		wall, _ := wallClock(in.Stages, in.Dispatches, now)
-		ws[i] = store.GuardWindow{ProjectKey: refs[i].ProjectKey, Change: refs[i].Name, From: time.UnixMilli(wall.from), To: time.UnixMilli(wall.to)}
-	}
-	guards, err := h.store.ChangeGuardRuns(ctx, ws)
-	if err != nil {
-		return nil, &runError{"read the guard runs", err}
-	}
-	out := make([]RunTimings, len(refs))
-	for i, in := range ins {
-		out[i] = h.compute(refs[i], in, guards[i], now)
-	}
-	return out, nil
-}
-
-// compute is one change's result from its stored rows.
-func (h *runTimingsHandler) compute(ref store.ChangeRef, in store.RunInputs, guards store.ChangeGuards, now time.Time) RunTimings {
+// computeTimings is one change's result from its stored rows and its parent
+// transcripts' gaps.
+func computeTimings(ref store.ChangeRef, in store.RunInputs, guards store.ChangeGuards, gaps []harvest.Gap, now time.Time) RunTimings {
 	project, change := ref.ProjectKey, ref.Name
 	var roots, paths []string
 	for _, s := range in.Stages {
@@ -848,7 +842,7 @@ func (h *runTimingsHandler) compute(ref store.ChangeRef, in store.RunInputs, gua
 		Openers: openers, Repos: repoNames(paths),
 		Findings: in.Findings, PlanRead: planRead,
 		Departures: departures(project, change, in.Dispatches, roots, saved),
-		ParentGaps: parentGaps(h.transcripts, in.Stages, h.log),
+		ParentGaps: gaps,
 	}, now)
 	out.Project, out.Change = project, change
 	return out

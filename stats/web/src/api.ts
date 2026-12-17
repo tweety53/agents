@@ -14,34 +14,26 @@ import type { Decision } from "./components/DecisionsPanel";
  * `ReworkRate` were cut). */
 export type ViewName =
   | "state-board"
-  | "stage-leaderboard"
-  | "trend"
-  | "weekly-costs"
-  | "daily-costs"
+  | "spend"
+  | "spend-stages"
   | "reviewers"
   | "flow-health"
   | "self-review"
-  | "review-dynamics"
-  | "role-costs"
   | "agent-roles";
 
 export const VIEW_NAMES: readonly ViewName[] = [
   "state-board",
-  "stage-leaderboard",
-  "trend",
-  "weekly-costs",
-  "daily-costs",
+  "spend",
+  "spend-stages",
   "reviewers",
   "flow-health",
   "self-review",
-  "review-dynamics",
-  "role-costs",
   "agent-roles",
 ];
 
 /** The "cost-per-change" statistics endpoint slug -- not a navigable
  * `ViewName` (its standalone dashboard was cut, design.md's `stats-ui-cut`),
- * but still called directly by `useRunDetail.ts` for a change's own
+ * but still a server view that can be scoped to one change's own
  * aggregate, so `fetchStatsView` keeps accepting it alongside `ViewName`. */
 type CostPerChangeViewSlug = "cost-per-change";
 
@@ -50,13 +42,32 @@ type CostPerChangeViewSlug = "cost-per-change";
  * navigable view of its own. */
 export type HealthViewSlug = "guard-health";
 
-/** The statistics endpoint the Weekly costs view's model·effort chart reads
+/** The statistics endpoints the "spend" view reads besides
+ * weekly-model-effort-costs -- none is a navigable view of its own. */
+export type SpendViewSlug = "weekly-costs" | "daily-costs" | "trend";
+
+/** The statistics endpoint Spend over time's model·effort chart reads
  * (decision model-effort-view) -- not a navigable view of its own. */
 export type WeeklyModelEffortViewSlug = "weekly-model-effort-costs";
 
+/** The statistics endpoints the "spend-stages" view reads -- neither is a
+ * navigable view of its own. */
+export type SpendStagesViewSlug = "stage-leaderboard" | "role-costs";
+
+/** The statistics endpoint Reviewers' Dynamics section reads besides
+ * reviewers -- not a navigable view of its own. */
+export type ReviewDynamicsViewSlug = "review-dynamics";
+
 /** Every slug GET /api/v1/stats/{view} is called with from this client. */
 /** Agent roles reads its own endpoint (fetchRoles), never /api/v1/stats/{view}. */
-export type StatsViewSlug = Exclude<ViewName, "agent-roles"> | CostPerChangeViewSlug | HealthViewSlug | WeeklyModelEffortViewSlug;
+export type StatsViewSlug =
+  | Exclude<ViewName, "agent-roles" | "spend" | "spend-stages">
+  | SpendViewSlug
+  | SpendStagesViewSlug
+  | CostPerChangeViewSlug
+  | HealthViewSlug
+  | ReviewDynamicsViewSlug
+  | WeeklyModelEffortViewSlug;
 
 /**
  * Parameters every statistics view accepts. "from" and "to" are both
@@ -87,9 +98,8 @@ export interface StatsViewParams {
    * see breakdown's own doc comment -- but also meaningful on its own on
    * "cost-per-change": the server accepts "change" alone there, filtering
    * to that one change's own rows server-side (internal/api/stats.go's
-   * rowsFor, task 21 step 5), which is what useRunDetail.ts relies on
-   * instead of fetching every change in the project and filtering
-   * client-side. Sending "change" alone to a view other than
+   * rowsFor, task 21 step 5), instead of fetching every change in the
+   * project and filtering client-side. Sending "change" alone to a view other than
    * cost-per-change is accepted by the server and simply has no effect,
    * the same way "breakdown" itself does on every view but cost-per-change.
    */
@@ -189,23 +199,6 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
-
-/** Query parameters the two list endpoints (changes, stage-runs) share, . */
-
-export interface ListQuery {
-  limit?: number;
-  offset?: number;
-  /**
-   * Equality filters, field name to value -- resolved (or rejected) by
-   * the server's own allowlist . This client
-   * invents no filtering of its own: every field here is sent as-is and
-   * the server decides whether it is known.
-   */
-  filters?: Record<string, string>;
-}
-
-/** Reserved list-query parameter names a filter field must not collide with -- pagination parameters. */
-const RESERVED_LIST_PARAMS: ReadonlySet<string> = new Set(["limit", "offset"]);
 
 export interface RepoDTO {
   repoRoot: string;
@@ -516,7 +509,7 @@ export function buildStatsViewQuery(params: StatsViewParams): URLSearchParams {
   }
   // "change" alone (no breakdown) is meaningful too -- task 21, step 5:
   // the server accepts it on cost-per-change to scope the view to one
-  // change, server-side, which is what useRunDetail.ts relies on. Only
+  // change, server-side. Only
   // the breakdown=repo pairing rule below stays fixed: command and stage
   // still require breakdown "repo" together with change, never change
   // alone.
@@ -559,36 +552,6 @@ export function buildStatsViewQuery(params: StatsViewParams): URLSearchParams {
   }
   if (params.kind) {
     qs.set("kind", params.kind);
-  }
-  return qs;
-}
-
-/**
- * Builds the query string the two list endpoints share, from an ListQuery.
- * A filter field colliding with a reserved parameter name is rejected here
- * -- before a request is sent -- rather than silently overwriting "limit" or "offset" in the resulting query string.
- */
-export function buildListQuery(query: ListQuery): URLSearchParams {
-  const qs = new URLSearchParams();
-  if (query.limit !== undefined) {
-    if (query.limit < 0) {
-      throw new Error(`limit must not be negative: ${query.limit}`);
-    }
-    qs.set("limit", String(query.limit));
-  }
-  if (query.offset !== undefined) {
-    if (query.offset < 0) {
-      throw new Error(`offset must not be negative: ${query.offset}`);
-    }
-    qs.set("offset", String(query.offset));
-  }
-  if (query.filters) {
-    for (const [field, value] of Object.entries(query.filters)) {
-      if (RESERVED_LIST_PARAMS.has(field)) {
-        throw new Error(`"${field}" is a reserved query parameter and cannot also be used as a filter field`);
-      }
-      qs.set(field, value);
-    }
   }
   return qs;
 }
@@ -681,11 +644,6 @@ export interface StageRunDTO {
   request?: number;
 }
 
-/** Mirrors internal/api/stats.go's listStageRunsResponse. */
-export interface ListStageRunsResponse {
-  total: number;
-  stageRuns: StageRunDTO[];
-}
 
 /**
  * One dispatch's contribution to a stage run, derived client-side
@@ -716,17 +674,6 @@ export interface DispatchRow {
   costUsd?: number;
 }
 
-/**
- * GET /api/v1/stage-runs?limit=&offset=&<filters> -- the
- * stage-run list, built on the same buildListQuery
- * this client already uses for the changes list. A filter on "name" or
- * "project" scopes the list to one change.
- */
-export async function listStageRuns(query: ListQuery = {}, init?: RequestInit): Promise<ListStageRunsResponse> {
-  const qs = buildListQuery(query);
-  const suffix = qs.toString();
-  return getJSON<ListStageRunsResponse>(`/api/v1/stage-runs${suffix ? `?${suffix}` : ""}`, init);
-}
 
 /** The fields the run view reads of a records.Dispatch, the run record's dispatch row. */
 export interface RecordDispatch {
@@ -741,9 +688,8 @@ export interface RecordDispatch {
   model: string;
   effort?: string;
   outcome?: string;
-  /** Why a blocked outcome happened, and the dispatcher's free-text notes. */
+  /** Why a blocked outcome happened. */
   cause?: string;
-  notes?: string;
   startedAt: string;
   endedAt?: string;
   /** The harvester's figures: the exact model, and an inline row's real effort (its own column records "default"). */
@@ -760,9 +706,6 @@ export interface HeadlessRow {
   recordedAt: string;
 }
 
-export function getRunRecord(project: string, change: string, init?: RequestInit): Promise<{ dispatches: RecordDispatch[]; headless?: HeadlessRow[] }> {
-  return getJSON<{ dispatches: RecordDispatch[]; headless?: HeadlessRow[] }>(`/api/v1/records/${encodeURIComponent(project)}/${encodeURIComponent(change)}`, init);
-}
 
 /** Mirrors api.metric: one figure with what it means and how it was obtained. */
 export interface RunMetric<T> {
@@ -800,7 +743,7 @@ export interface TimeSplit {
   byTool?: Record<string, number>;
 }
 
-/** Mirrors api.RunTimings, the per-run route's result. */
+/** Mirrors api.RunTimings, the run payload's timings. */
 export interface RunTimings {
   project: string;
   change: string;
@@ -836,15 +779,86 @@ export interface RunTimings {
   definitions: RunDefinition[];
 }
 
-/** GET /api/v1/stats/run/{project}/{change} -- one run's timings and costs. */
-export function getRunTimings(project: string, change: string, init?: RequestInit): Promise<RunTimings> {
-  return getJSON<RunTimings>(`/api/v1/stats/run/${encodeURIComponent(project)}/${encodeURIComponent(change)}`, init);
+/** The header totals over the change's cost-per-change rows: a metric no row carries is null, never 0. */
+export interface RunSummary {
+  runCount: number;
+  measuredRuns: number;
+  totalCostUsd: number | null;
+  totalTokensInput: number | null;
+  totalDurationMs: number | null;
+  mainTokens: number | null;
+  sidechainTokens: number | null;
 }
 
-/** GET /api/v1/records/{project}/{change}/decisions -- the change's recorded decisions, newest first. */
-export function getDecisions(project: string, change: string, init?: RequestInit): Promise<{ decision: Decision }[]> {
-  return getJSON<{ decision: Decision }[]>(`/api/v1/records/${encodeURIComponent(project)}/${encodeURIComponent(change)}/decisions`, init);
+/** One role line of a work panel: its dispatches' count, model · effort mix and summed cost. */
+export interface RunRoleCost {
+  role: string;
+  count: number;
+  models: string;
+  /** Why the line has no cost: "inline", "never ran", "no agent id" or "—". */
+  unpriced: string;
+  effortUnknown: boolean;
+  cost: number | null;
+  failures: { key?: string; agentId?: string; role: string; outcome: string; cause?: string }[];
+  running: boolean;
 }
+
+/** One work panel's header cost and the lines under it, which add up to it. */
+export interface PanelCost {
+  cost: number | null;
+  planner: { count: number; models: string; cost: number | null; running: boolean } | null;
+  roles: RunRoleCost[];
+  unrecorded: { role: string; count: number; models: string; cost: number }[];
+  headless: { role: string; count: number; models: string; cost: number | null }[];
+  unattributed: number | null;
+  main: number | null;
+}
+
+/**
+ * A dispatch as a step of the phase whose stage run it ran under: the index of
+ * its row in the payload's dispatches, or in selfReviewRun's when sub; effort
+ * is the one it really ran on.
+ */
+export interface PhaseStep {
+  dispatch: number;
+  sub?: boolean;
+  stage: string;
+  effort?: string;
+}
+
+/** GET /api/v1/runs/{project}/{change} -- everything the run page shows for one change. */
+export interface RunDetailResponse {
+  stageRuns: StageRunDTO[];
+  summary: RunSummary;
+  stateBoard: StateBoardRow | null;
+  decisions: { decision: Decision }[];
+  steps: ChangeStep[];
+  dispatches: RecordDispatch[];
+  headless: HeadlessRow[];
+  findings: SelfReviewFinding[];
+  /** The self-review-<change> sub-run; absent without one and on a self-review-* page. */
+  selfReviewRun?: { project: string; name: string; stageRuns: StageRunDTO[]; dispatches: RecordDispatch[]; findings: SelfReviewFinding[] };
+  costs: {
+    main: PanelCost;
+    /** Null on a self-review-* page, whose Main panel holds every phase. */
+    selfReview: PanelCost | null;
+    /** Panel reviewers rebuilt from priced buckets, for the Decisions panel only. */
+    panelDispatches: RecordDispatch[] | null;
+    /** The change's and its sub-run's dispatches in a phase, by start, as references to their rows, each with its stage run's stage and the effort it ran on. */
+    steps: PhaseStep[];
+    /** Each model alias the rows carry, named by its version (`opus` -> `opus 5.5`). */
+    models: Record<string, string>;
+  };
+  timings: RunTimings;
+  /** Each secondary read that failed and left its section empty; polling goes on until none is. */
+  degraded: string[];
+}
+
+/** GET /api/v1/runs/{project}/{change} -- one change's run page in one read. */
+export function getRun(project: string, change: string, init?: RequestInit): Promise<RunDetailResponse> {
+  return getJSON<RunDetailResponse>(`/api/v1/runs/${encodeURIComponent(project)}/${encodeURIComponent(change)}`, init);
+}
+
 
 /** GET /api/v1/changes/find?name= -- every project's record for one change name. */
 export function findChanges(name: string, init?: RequestInit): Promise<{ records: ChangeDTO[] }> {
@@ -870,6 +884,21 @@ export function listSelfReviewFindings(project: string, change: string, init?: R
 /** GET /api/v1/stages?command= -- the command's stage keys in the order a run marks them. */
 export function listStages(command: string, init?: RequestInit): Promise<{ stages: string[] }> {
   return getJSON<{ stages: string[] }>(`/api/v1/stages?command=${encodeURIComponent(command)}`, init);
+}
+
+/** GET /api/v1/slots (internal/api/slots.go): the review-panel slots, in name order. */
+export function fetchSlots(init?: RequestInit): Promise<{ slots: string[] }> {
+  return getJSON<{ slots: string[] }>("/api/v1/slots", init);
+}
+
+/** GET /api/v1/guards (internal/api/guards.go): the Flow guards panels in order, and what each guard does. */
+export interface GuardMeta {
+  groups: { title: string; note: string; guards: string[] }[];
+  guards: Record<string, { does: string; approved: boolean }>;
+}
+
+export function fetchGuards(init?: RequestInit): Promise<GuardMeta> {
+  return getJSON<GuardMeta>("/api/v1/guards", init);
 }
 
 /** One row of GET /api/v1/roles: a leading `main` entry, then every role of
@@ -962,16 +991,4 @@ export interface ChangeStep {
   dynamic?: boolean;
 }
 
-/** Wire response from GET /api/v1/changes/{project}/{name}/steps. */
-export interface ChangeStepsResponse {
-  projectKey: string;
-  name: string;
-  state: string;
-  interactive: boolean;
-  steps: ChangeStep[];
-}
 
-/** GET /api/v1/changes/{project}/{name}/steps -- the change's derived abstract step list. */
-export function getChangeSteps(project: string, name: string, init?: RequestInit): Promise<ChangeStepsResponse> {
-  return getJSON(`/api/v1/changes/${encodeURIComponent(project)}/${encodeURIComponent(name)}/steps`, init);
-}

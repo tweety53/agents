@@ -1,7 +1,7 @@
-// Daily costs -- "which day cost how much": Weekly costs' categories per
+// Spend over time at Grain Day -- "which day cost how much": the phases per
 // 24-hour day, the days starting at the client's local midnight. The Range
-// control mirrors Reviewer findings': 7 or 14 days, stepped earlier and
-// later by its own length, never past now. Below the days, each weekday's mean
+// control picks 7 or 14 days, stepped earlier and later by its own length,
+// never past now. Below the days, each weekday's mean
 // from one daily-costs fetch over the whole recorded span, so it does not move
 // with Range. Each bar carries the quota % that day used and the day's dollars
 // per 1 % of quota, derived from the hourly weekly-quota snapshots
@@ -10,13 +10,16 @@
 // peak steps by the part above it; one below half the peak is a new quota week
 // and steps by itself; any other lower reading is a stale session's jitter and
 // steps by 0, leaving the peak. A day with no snapshot, or whose day before has
-// none, shows no note.
-import { useEffect, useState } from "react";
-import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../api";
-import { formatUsd } from "../format";
-import { RangeStepper } from "../components/RangeStepper";
-import { StackedBars, type Series } from "../components/StackedBars";
-import { useStatsView } from "../hooks/useStatsView";
+// none, shows no note. A Project chip narrows the days and the weekday means;
+// quota is the account's, so its figures keep the account's dollars.
+import { useEffect, useState, type ReactNode } from "react";
+import { getQuotaSnapshots, type QuotaSnapshot, type WeeklyCostPoint } from "../../api";
+import { formatUsd } from "../../format";
+import { useStatsView } from "../../hooks/useStatsView";
+import type { SpendFilters } from "../../views/SpendOverTime";
+import { RangeStepper } from "../RangeStepper";
+import { StackedBars, type Series } from "../StackedBars";
+import { ProjectChips } from "./ProjectChips";
 
 const RANGES = [7, 14] as const;
 const CATEGORIES: { key: keyof Omit<WeeklyCostPoint, "week">; name: string }[] = [
@@ -53,15 +56,22 @@ const dayAfter = (iso: string) => {
 };
 const pct = (v: number) => `${+v.toFixed(1)}%`;
 
-export function DailyCosts() {
-  // end is when the view opened, as in Reviewer findings.
+export function DailySpend({ lead, project, set }: { lead: ReactNode; project: string | null; set: (patch: Partial<SpendFilters>) => void }) {
+  // end is when the grain opened: every window is counted back from it, so
+  // stepping later returns to exactly the windows stepped through.
   const [end] = useState(() => Date.now());
   const [range, setRange] = useState<(typeof RANGES)[number]>(7);
   const [back, setBack] = useState(0);
   const to = back === 0 ? new Date(end) : dayOffset(1 - back * range);
   const from = dayOffset(1 - back * range - range);
-  const state = useStatsView<WeeklyCostPoint[]>("daily-costs", { from, to });
-  const all = useStatsView<WeeklyCostPoint[]>("daily-costs", { from: ALL_TIME_FROM, to: new Date(end) });
+  const scope = project ?? undefined;
+  const state = useStatsView<WeeklyCostPoint[]>("daily-costs", { from, to, project: scope });
+  const all = useStatsView<WeeklyCostPoint[]>("daily-costs", { from: ALL_TIME_FROM, to: new Date(end), project: scope });
+  // Dollars per 1 % of quota divide the account's spend, so a Project needs the unrestricted days too.
+  const account = useStatsView<WeeklyCostPoint[]>("daily-costs", { from, to }, project !== null);
+  // weekly-costs' projects=1 answer lists the projects with spend in these days.
+  const listing = useStatsView<WeeklyCostPoint[]>("weekly-costs", { from, to, project: scope, projects: true });
+  const listed = listing.status === "ready" ? (listing.data.projects ?? []).map((p) => ({ key: p.projectKey })) : [];
 
   const rows = state.status === "ready" ? state.data.rows : null;
   const span = all.status === "ready" ? all.data.rows : null;
@@ -80,6 +90,9 @@ export function DailyCosts() {
   const daySeries: Series[] = parts.map(({ key, name }, i) => ({ name, color: `var(--series-${i + 1})`, v: (rows ?? []).map((r) => r[key] ?? 0) }));
   const dayTotals = (rows ?? []).map((r) => r.overallUsd ?? 0);
   const means = WEEKDAYS.map((w) => meanOf(w) ?? 0);
+
+  const accountRows = project === null ? rows : account.status === "ready" ? account.data.rows : null;
+  const accountUsd = new Map((accountRows ?? []).map((r) => [r.week, r.overallUsd ?? 0]));
 
   // Snapshots from the day before the window's first day to the end of its last: a day's use is the steps between its snapshots, the first from the day before's last.
   const qFrom = dayIsos.length ? (() => {
@@ -121,20 +134,21 @@ export function DailyCosts() {
     const key = ymd(new Date(s.takenAt));
     dayUsed.set(key, (dayUsed.get(key) ?? 0) + step);
   });
-  const quota = dayIsos.map((iso, i) => {
+  const quota = dayIsos.map((iso) => {
     const day = localDay(new Date(iso));
     const own = dayEnd.get(ymd(day));
     day.setDate(day.getDate() - 1);
     const prev = dayEnd.get(ymd(day));
     if (own === undefined || prev === undefined) return null;
     const used = dayUsed.get(ymd(localDay(new Date(iso)))) ?? 0;
-    return { reading: own, used, perPct: used ? dayTotals[i] / used : null };
+    const usdDay = accountUsd.get(iso);
+    return { reading: own, used, perPct: used && usdDay !== undefined ? usdDay / used : null };
   });
   return (
-    <section aria-label="Daily costs" className="dashboard lb">
-      <div>
-        <h2>Daily costs</h2>
-        <p className="lb-sub">Which day cost how much?</p>
+    <>
+      <div className="lb-fbar" role="toolbar" aria-label="Filters">
+        {lead}
+        <ProjectChips listed={listed} selected={project} onSelect={(p) => set({ project: p })} />
       </div>
       <RangeStepper
         ranges={RANGES}
@@ -184,6 +198,6 @@ export function DailyCosts() {
           aria={`Average cost per weekday: ${WEEKDAYS.map((w) => `${w} ${mean(w)}`).join(", ")}`}
         />
       )}
-    </section>
+    </>
   );
 }
