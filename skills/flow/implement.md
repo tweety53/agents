@@ -46,7 +46,7 @@ Once all tasks are ticked, run for each resolved worktree:
 flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 ```
 
-Lists run at once and print in list order; the exit code is the earliest-listed failing list's. Each worktree runs its own `## visual verification` `verify` row on the specs its `specs` row maps; a failing `specs` row fails the list; with no `specs` row the `verify` row does not run.
+Lists run at once and print in list order; the exit code is the earliest-listed failing list's. Each worktree runs the `## visual verification` `verify` row on the specs its `specs` row maps; a failing `specs` row fails the list; with no `specs` row the `verify` row does not run. A row that passed for the change is not run again while every worktree of the change stays clean at the same HEAD (`- visual verify — skipped, green for this change at these HEADs`).
 
 Handle failures per **Failing checks** (`skills/flow/verify.md`, fixing defects with `Role: fixer`, `Key: test-fix-<n>`, `--trailer "Flow-Key: test-fix-<n>"`); re-run only what failed. Never open a panel on a red branch.
 

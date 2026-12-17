@@ -35,7 +35,7 @@ func rvlSetup(t *testing.T, lists map[string]string, vars ...string) *rvlWorld {
 	a[g+"rev-parse HEAD"] = ok("h1\n")
 	a[g+"status --porcelain --untracked-files=all"] = ok("")
 	a[g+"branch --show-current"] = ok("main\n")
-	for _, f := range []string{"flow-lint-green", "flow-test-green", "flow-verify-failed", "flow-visual-row"} {
+	for _, f := range []string{"flow-lint-green", "flow-test-green", "flow-verify-failed", "flow-visual-green"} {
 		a[g+"rev-parse --path-format=absolute --git-path "+f] = ok(filepath.Join(w.gd, f) + "\n")
 	}
 	exe, err := os.Executable()
@@ -404,5 +404,90 @@ func TestRgtRunIndexesResults(t *testing.T) {
 		if res[i].rc != len(want) || guardtest.ReadString(res[i].out) != want {
 			t.Errorf("result %d = %+v (%q), want rc %d output %q", i, res[i], guardtest.ReadString(res[i].out), len(want), want)
 		}
+	}
+}
+
+// A passing row on mapped specs is not run again for the change while every
+// worktree's HEAD holds; a moved HEAD runs it again.
+func TestRunVerifyListVisualRunsOncePerChange(t *testing.T) {
+	w := rvlSetup(t, nil)
+	w.visual(t, rvlVisualCfg, "web/a.tsx")
+	w.commands(t, func(s string) (string, int) {
+		if strings.HasPrefix(s, "{ map ") {
+			return "a.spec\n", 0
+		}
+		return "", 0
+	})
+	rows := func() (n int) {
+		for _, s := range w.ran {
+			if strings.HasPrefix(s, "pw ") {
+				n++
+			}
+		}
+		return n
+	}
+	if rc, out, _ := w.run(w.wt, "visual", "ch", w.wt); rc != 0 || rows() != 1 {
+		t.Fatalf("first: rc=%d rows=%d out=%q", rc, rows(), out)
+	}
+	if rc, out, _ := w.run(w.wt, "visual", "ch", w.wt); rc != 0 || rows() != 1 || !strings.Contains(out, "- visual verify — skipped, green for this change at these HEADs") {
+		t.Fatalf("second: rc=%d rows=%d out=%q, want skipped", rc, rows(), out)
+	}
+	w.fx.Answers["git -C "+w.wt+" rev-parse -q --verify HEAD"] = ok("h2\n")
+	if rc, out, _ := w.run(w.wt, "visual", "ch", w.wt); rc != 0 || rows() != 2 {
+		t.Fatalf("moved HEAD: rc=%d rows=%d out=%q, want the row again", rc, rows(), out)
+	}
+}
+
+// A failing row, or one on a dirty tree, records nothing: the next tail runs it.
+func TestRunVerifyListVisualRecordsOnlyACleanPass(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+		rc     int
+	}{{"failing row", "", 1}, {"dirty tree", " M web/a.tsx\n", 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := rvlSetup(t, nil)
+			w.visual(t, rvlVisualCfg, "web/a.tsx")
+			w.fx.Answers["git -C "+w.wt+" status --porcelain --untracked-files=all"] = ok(tc.status)
+			w.commands(t, func(s string) (string, int) {
+				if strings.HasPrefix(s, "{ map ") {
+					return "a.spec\n", 0
+				}
+				return "", tc.rc
+			})
+			w.run(w.wt, "visual", "ch", w.wt)
+			w.run(w.wt, "visual", "ch", w.wt)
+			n := 0
+			for _, s := range w.ran {
+				if strings.HasPrefix(s, "pw ") {
+					n++
+				}
+			}
+			if n != 2 {
+				t.Fatalf("row ran %d times, want 2 (ran %q)", n, w.ran)
+			}
+		})
+	}
+}
+
+// A tree that moves while the row runs records nothing.
+func TestRunVerifyListVisualRecordsNothingWhenATreeMoves(t *testing.T) {
+	w := rvlSetup(t, nil)
+	w.visual(t, rvlVisualCfg, "web/a.tsx")
+	head := "git -C " + w.wt + " rev-parse -q --verify HEAD"
+	n := 0
+	w.commands(t, func(s string) (string, int) {
+		if strings.HasPrefix(s, "{ map ") {
+			return "a.spec\n", 0
+		}
+		n++
+		w.fx.Answers[head] = ok(fmt.Sprintf("h%d\n", 10+n))
+		return "", 0
+	})
+	w.run(w.wt, "visual", "ch", w.wt)
+	w.fx.Answers[head] = ok("h1\n")
+	w.run(w.wt, "visual", "ch", w.wt)
+	if n != 2 {
+		t.Fatalf("row ran %d times, want 2", n)
 	}
 }

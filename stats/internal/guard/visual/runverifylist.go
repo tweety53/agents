@@ -37,6 +37,16 @@
 // path; a checkout holding none, or whose worktrees cannot be listed, runs no
 // row and fails the section.
 //
+// ONCE PER CHANGE. The row's selection and stack are the change's, not the
+// worktree's: every worktree of the change maps the same specs and runs them
+// against the same stack. A row that exits 0 on mapped specs writes git file
+// `flow-visual-green` of <canonical-worktree> (else <worktree>): a hash of the
+// row as it ran and the HEAD of every worktree of the change and of the row
+// directory, each tree clean, read before the row and unmoved after it. A later
+// tail whose row and HEADs hash the same prints `- visual verify — skipped,
+// green for this change at these HEADs` and runs no row; a dirty tree, an
+// unreadable HEAD or any moved HEAD runs it. -full always runs it.
+//
 // THE SELECTION. The `specs` row runs first, its stdout filling the `verify`
 // row's `<specs>`. A `specs` row that maps no spec runs no `verify` row. A
 // `verify` cell with no `<specs>`, a `specs` row with no merge base, or a failing
@@ -87,9 +97,12 @@ package visual
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -681,11 +694,72 @@ func (s rvlSection) visualTail(list string, report func(shown string, rc int, fi
 		}
 		cmd = strings.ReplaceAll(rawVerify, "<specs>", strings.Join(tokens, " "))
 	}
+	key, stamp := "", ""
+	if !s.full {
+		key, stamp = s.changeKey(dir, cmd), s.visualStamp()
+		if b, err := os.ReadFile(stamp); key != "" && stamp != "" && err == nil && strings.TrimSpace(string(b)) == key {
+			fmt.Fprintln(stdout, "- visual verify — skipped, green for this change at these HEADs")
+			return
+		}
+	}
 	r := runOne("visual", dir, cmd)
 	report(cmd, r.rc, r.out, list+"-visual")
 	if r.rc != 0 {
 		fail("`" + cmd + "` — visual")
+		return
 	}
+	if key != "" && stamp != "" && s.changeKey(dir, cmd) == key {
+		os.WriteFile(stamp, []byte(key+"\n"), 0o666)
+	}
+}
+
+// changeKey hashes the visual row as it runs from dir and the HEAD of every
+// worktree of the change, of s.wt and of dir; "" when a HEAD cannot be read or
+// a tree is not clean (untracked files included).
+func (s rvlSection) changeKey(dir, cmd string) string {
+	canon := s.canon
+	if canon == "" {
+		canon = s.wt
+	}
+	worktrees, _ := rvlKickoffBases(s.env, s.change, canon)
+	seen := map[string]string{}
+	for _, w := range append([]string{s.wt, dir}, worktrees...) {
+		r := w
+		if e, err := filepath.EvalSymlinks(w); err == nil {
+			r = e
+		}
+		if _, ok := seen[r]; !ok {
+			seen[r] = w
+		}
+	}
+	var b strings.Builder
+	b.WriteString(cmd + "\n")
+	for _, r := range slices.Sorted(maps.Keys(seen)) {
+		h, ok := core.GitOut(s.env, "-C", seen[r], "rev-parse", "-q", "--verify", "HEAD")
+		if !ok || strings.TrimSpace(h) == "" {
+			return ""
+		}
+		if st, ok := core.GitOut(s.env, "-C", seen[r], "status", "--porcelain", "--untracked-files=all"); !ok || st != "" {
+			return ""
+		}
+		fmt.Fprintf(&b, "%s %s\n", r, strings.TrimSpace(h))
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+// visualStamp is git file `flow-visual-green` of the canonical worktree, the
+// one every worktree of the change names; "" when git cannot say.
+func (s rvlSection) visualStamp() string {
+	canon := s.canon
+	if canon == "" {
+		canon = s.wt
+	}
+	g, ok := core.GitOut(s.env, "-C", canon, "rev-parse", "--path-format=absolute", "--git-path", "flow-visual-green")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(g)
 }
 
 // rgtJob is one command's run: its exit code and the file its merged
