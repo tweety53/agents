@@ -202,8 +202,9 @@ func (s *Store) LiveStateBoard(ctx context.Context, period Period, project, chan
 			       ) ORDER BY d.started_at, d.id), '[]'::jsonb) AS list
 			FROM dispatches d
 			WHERE d.change_id = c.id AND d.started_at IS NOT NULL
-			  -- The plain qual runs before every subplan, so an ended row of a finished change or an inline one probes nothing.
-			  AND (d.ended_at IS NULL OR c.state <> 'FINISHED' AND d.agent_id <> 'inline')
+			  -- The plain quals run before every subplan, so a finished change's rows and an ended inline one probe nothing.
+			  AND c.state <> 'FINISHED'
+			  AND (d.ended_at IS NULL OR d.agent_id <> 'inline')
 			  AND (d.ended_at IS NULL
 			       OR EXISTS (SELECT 1 FROM harvest_offsets h
 			                  WHERE substring(h.transcript_path FROM '/agent-([0-9a-z]+)\.jsonl$') = d.agent_id

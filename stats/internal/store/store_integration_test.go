@@ -646,6 +646,26 @@ func TestStageRunLifecycle(t *testing.T) {
 				}
 			}
 		}},
+		{"a finished change serves no running subagent even when a dispatch row was never ended", func(t *testing.T, projectKey string) {
+			c := baseChange(projectKey, "kan-done")
+			c.State = store.StateFinished
+			if err := st.PutChange(ctx, c); err != nil {
+				t.Fatalf("PutChange: %v", err)
+			}
+			d := baseDispatch("implementer", "sonnet")
+			d.AgentID, d.Key = "a1", "task-33"
+			if _, err := st.RecordDispatch(ctx, projectKey, "kan-done", d); err != nil {
+				t.Fatalf("RecordDispatch: %v", err)
+			}
+			period := store.Period{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+			rows, err := st.LiveStateBoard(ctx, period, &projectKey, nil)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("LiveStateBoard = %d rows, err = %v, want 1", len(rows), err)
+			}
+			if got := rows[0].Subagents; len(got) != 0 {
+				t.Errorf("Subagents = %+v, want none for a FINISHED change", got)
+			}
+		}},
 		{"request_n round-trips and stays null when absent", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			tagged := baseBeginInput(projectKey, "kan-1", "/flow-interactive", "flow.sdd-tdd")
