@@ -21,6 +21,10 @@ export type RunDetailState =
     };
 
 export const REFRESH_MS = 5000;
+/** A finished change moves rarely (a resume), so it is polled slowly. */
+export const FINISHED_REFRESH_MS = 30_000;
+/** A refresh unanswered this long is aborted so the next tick retries. */
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 export function useRunDetail(project: string, change: string): RunDetailState {
   const [state, setState] = useState<RunDetailState>({ status: "loading" });
@@ -29,14 +33,13 @@ export function useRunDetail(project: string, change: string): RunDetailState {
   const inFlight = useRef(false);
 
   // Live like the state board: refetch every REFRESH_MS while the tab is
-  // shown, at once when it is shown again -- until the change is finished,
-  // when nothing it shows moves any more, and no section came back degraded
-  // (a failed secondary read the server left empty).
+  // shown, at once when it is shown again; every FINISHED_REFRESH_MS once the
+  // change is finished and no section came back degraded (a failed secondary
+  // read the server left empty), so a resumed change is still noticed.
   const finished = state.status === "ready" && state.board?.state === "FINISHED" && state.run.degraded.length === 0;
   useEffect(() => {
-    if (finished) return;
     const refresh = () => document.hidden || inFlight.current || setTick((t) => t + 1);
-    const id = setInterval(refresh, REFRESH_MS);
+    const id = setInterval(refresh, finished ? FINISHED_REFRESH_MS : REFRESH_MS);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       clearInterval(id);
@@ -50,6 +53,11 @@ export function useRunDetail(project: string, change: string): RunDetailState {
   useEffect(() => {
     const ctl = new AbortController();
     inFlight.current = true;
+    // A stalled request must not hold the next tick back forever.
+    const timeout = setTimeout(() => {
+      inFlight.current = false;
+      ctl.abort();
+    }, REQUEST_TIMEOUT_MS);
     getRun(project, change, { signal: ctl.signal })
       .then((run) => {
         if (ctl.signal.aborted) return;
@@ -60,10 +68,12 @@ export function useRunDetail(project: string, change: string): RunDetailState {
         if (!ctl.signal.aborted) setState((prev) => (prev.status === "ready" ? prev : { status: "error", message: err instanceof Error ? err.message : String(err) }));
       })
       .finally(() => {
+        clearTimeout(timeout);
         if (!ctl.signal.aborted) inFlight.current = false;
       });
     // Unmount or a new change aborts the poll in flight.
     return () => {
+      clearTimeout(timeout);
       ctl.abort();
       inFlight.current = false;
     };

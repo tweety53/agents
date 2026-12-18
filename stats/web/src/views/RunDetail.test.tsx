@@ -7,7 +7,7 @@
 // zero, an open run (no endedAt) reads as still running rather than
 // zero-length, the header totals and each panel's cost lines are the
 // server's own (GET /api/v1/runs), and that one read is polled while the
-// tab is shown and the change unfinished.
+// tab is shown (every 30 s once the change is finished).
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type PanelCost, type PlanTask, type RecordDispatch, type RunDetailResponse, type RunMetric, type RunTimings, type StageRunDTO, type StateBoardRow } from "../api";
@@ -406,20 +406,47 @@ describe("the run view stays live", () => {
     expect(getRunMock).toHaveBeenCalledTimes(3);
   });
 
-  it("stops once the change is FINISHED, and a visibility change does not restart it", async () => {
+  it("polls a FINISHED change every 30 seconds, not every 5, so a resumed change shows up", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     getRunMock.mockResolvedValue(payload([stageRun(1, "flow.implement")], { stateBoard: board("FINISHED") }));
     render(<RunDetail project={PROJECT} change={CHANGE} />);
     await settle();
     expect(getRunMock).toHaveBeenCalledTimes(1);
 
-    await act(async () => vi.advanceTimersByTime(15000));
-    hidden(true);
-    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-    hidden(false);
-    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => vi.advanceTimersByTime(25000));
     await settle();
     expect(getRunMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => vi.advanceTimersByTime(5000));
+    await settle();
+    expect(getRunMock).toHaveBeenCalledTimes(2);
+
+    hidden(true);
+    await act(async () => vi.advanceTimersByTime(60000));
+    await settle();
+    expect(getRunMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts a refresh that has not answered after 15 seconds, and the next tick refetches", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    getRunMock.mockResolvedValueOnce(payload([stageRun(1, "flow.plan")], { stateBoard: board("IN_PROGRESS") }));
+    const signals: AbortSignal[] = [];
+    getRunMock.mockImplementation((_p: string, _c: string, init?: RequestInit) => {
+      signals.push(init?.signal as AbortSignal);
+      return new Promise(() => {});
+    });
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+    await settle();
+
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(getRunMock).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTime(14000));
+    expect(signals[0].aborted).toBe(false);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(signals[0].aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(getRunMock).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps polling a FINISHED change while a section came back degraded, then stops", async () => {
