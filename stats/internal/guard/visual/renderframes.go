@@ -21,11 +21,11 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-// flow-guard render-frames — render the design repository's tagged frames a
+// renderFrames (run by `prepare-workspace --create`) — render the design repository's tagged frames a
 // plan or a sidecar cites into the project's `mockups` root, so every frame
 // guard resolves them like any committed frame (kan-1096, Q13, Q15, Q21).
 //
-// Usage: flow-guard render-frames <project root> <file>...
+// Arguments: <project root> <file>...
 //
 // <project root> is the directory `.flow/project.md` lives in; each <file> a
 // plan artifact (design.md, tasks.md) or a `<spec>.mockups` sidecar.
@@ -114,7 +114,51 @@ import (
 // Nothing read from the files is run through a shell: the tag and id pass
 // a strict pattern, and git and node take them as arguments.
 
-func init() { core.Registry["render-frames"] = renderFrames }
+func init() {
+	gitops.AfterCreate = renderChangeFrames
+}
+
+// renderChangeFrames is the render step of `prepare-workspace --create`: when
+// the project declares `design repo` and `mockups`, it renders the frames the
+// worktree's change plan and tasks cite, the change named by its branch. No
+// `design repo`, `mockups` or `regression checkout` row, no change name, or no plan or tasks
+// file (/flow-interactive has none), is a no-op. Output goes to stderr so
+// stdout stays the exported KEY=value lines.
+var rfExecutorSuffix = regexp.MustCompile(`-[rt][0-9]+$`)
+
+func renderChangeFrames(env core.Env, worktree string, stderr io.Writer) int {
+	root := gitops.WorkspaceAbs(env, worktree)
+	cfg, _ := os.ReadFile(filepath.Join(root, ".flow", "project.md"))
+	cells := core.Cells(string(cfg))
+	for _, k := range []string{"design repo", "mockups", "regression checkout"} {
+		if strings.TrimSpace(cells[k]) == "" {
+			return 0
+		}
+	}
+	branch, _ := core.Trimmed(core.Git(env, 0)("-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"))
+	name, ok := gitops.ChangeName(branch)
+	if !ok {
+		return 0
+	}
+	names := []string{name, rfExecutorSuffix.ReplaceAllString(name, "")}
+	files := []string{worktree}
+	for _, n := range names {
+		for _, dir := range []string{"changes", "sdd"} {
+			for _, f := range []string{"plan.md", "tasks.md"} {
+				if p := filepath.Join(root, ".flow", dir, n, f); core.IsFile(p) {
+					files = append(files, p)
+				}
+			}
+		}
+		if len(files) > 1 {
+			break
+		}
+	}
+	if len(files) == 1 {
+		return 0
+	}
+	return renderFrames(files, env, stderr, stderr)
+}
 
 var (
 	rfSidecarFrame = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_-]+)$`)
@@ -132,7 +176,7 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(args) < 2 {
-		return refuse("usage", "usage: flow-guard render-frames <project root> <file>...")
+		return refuse("usage", "usage: render-frames <project root> <file>...")
 	}
 	root := gitops.WorkspaceAbs(env, args[0])
 	cfg, _ := os.ReadFile(filepath.Join(root, ".flow", "project.md"))

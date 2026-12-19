@@ -12,7 +12,7 @@ Resolve worktrees (`core.md`), find the canonical one holding `<changeRoot>/task
 
 ## 2. Prepare workspace
 
-Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree. If both `design repo` and `mockups` are declared, run `flow-guard render-frames <worktree> <changeRoot>/plan.md <changeRoot>/tasks.md` (fix non-zero exit first).
+Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree.
 
 **Resume task worktrees:** for each repository worktree, list `git -C <worktree> branch --list '<name>-t*'`. A task branch whose task is unticked and that holds its `Task-Id:` commit is merged, checked and ticked as in §3 (in `tasks.md` order); every other one (ticked, or no commit) is removed as in §3. Then continue in §3.
 

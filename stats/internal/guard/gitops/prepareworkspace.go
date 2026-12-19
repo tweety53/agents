@@ -21,7 +21,14 @@ import (
 // flow-guard prepare-workspace — validate a worktree's `## workspace isolation`
 // declaration and export the workspace variables it derives.
 //
-// Usage: flow-guard prepare-workspace <worktree>
+// Usage: flow-guard prepare-workspace [--create] <worktree>
+//
+// With --create, after the create command succeeds, the guard also renders
+// the design frames the worktree's change plan and tasks cite (AfterCreate;
+// `design repo`, `mockups` and `regression checkout` declared, a plan or
+// tasks file present; else nothing). The render's output goes to stderr, a
+// render failure is that guard's non-zero exit (1 frames missing, 2 refused),
+// and the KEY=value lines are already printed by then.
 //
 // This is exactly what `/flow`'s implement phase used to do by hand, in prose:
 // validate the worktree's isolation table in-process first — fail loudly
@@ -107,6 +114,20 @@ type pwRow struct{ Res, Variable, Def, cell, value string }
 // arguments, the KEY=value lines, the cache-index exception and the exit
 // codes — is the script's header; the reasoning behind each step is here.
 func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int {
+	rc := prepareWorkspaceBase(args, env, stdout, stderr)
+	if rc == 0 && AfterCreate != nil && len(args) == 2 && args[0] == "--create" {
+		return AfterCreate(env, args[1], stderr)
+	}
+	return rc
+}
+
+// AfterCreate runs after a successful `prepare-workspace --create <worktree>`
+// and returns the guard's exit code. The visual package sets it to render the
+// change's design frames (it imports this package, so it cannot be called
+// directly).
+var AfterCreate func(env core.Env, worktree string, stderr io.Writer) int
+
+func prepareWorkspaceBase(args []string, env core.Env, stdout, stderr io.Writer) int {
 	runCreate := false
 	if len(args) > 0 && args[0] == "--create" {
 		runCreate = true

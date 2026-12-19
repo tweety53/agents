@@ -11,8 +11,8 @@ func TestGuardInfoNamesAreRegistered(t *testing.T) {
 }
 
 func TestEveryGroupedGuardHasInfo(t *testing.T) {
-	if len(Groups) != 5 {
-		t.Fatalf("groups = %d, want 5", len(Groups))
+	if len(Groups) != 4 {
+		t.Fatalf("groups = %d, want 4", len(Groups))
 	}
 	for _, g := range Groups {
 		if g.Title == "" || g.Note == "" {

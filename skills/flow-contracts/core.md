@@ -24,7 +24,7 @@ Every `/flow*` command loads this first; where a skill disagrees, this file wins
 - **Change dir**: `<worktree>/.flow/changes/<name>/` (never committed).
 - **Project config**: `<main-checkout>/.flow/project.md`, read via `flow-guard project-get <root> <key>`.
 - **Glossary** (optional `## glossary`): a worktree-relative path to the project's naming glossary (e.g. `CONTEXT.md`). It resolves in the `<project>` repo's worktree the agent works from (`/flow-interactive`: the request's `<wt-n>`, else the session worktree); absent key or file: skip. When present, only explorer, implementer, fixer, `operator-asked` and `primary`-slot reviewer dispatches carry `GLOSSARY: <abs path> — read before naming or judging; use its terms`; the planner reads it itself.
-- **Workspace isolation**: before starting app stacks, run `flow-guard prepare-workspace --create <worktree>` and export the `KEY=value` lines it prints (no-op if undeclared; cleanup removes it automatically).
+- **Workspace isolation**: before starting app stacks, run `flow-guard prepare-workspace --create <worktree>` and export the `KEY=value` lines it prints (no-op if undeclared; cleanup removes it automatically). `--create` also renders the change's design frames and fails if rendering fails.
 - **Git & trailers** (`/flow`): parent pushes change commits; task commits carry `Task-Id: <n>`, non-task commits carry `Flow-Key: <key>`.
 
 ## Dispatch envelope

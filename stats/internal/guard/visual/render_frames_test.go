@@ -103,7 +103,7 @@ func (w *rfWorld) run(t *testing.T, body string) (int, string) {
 	t.Helper()
 	f := filepath.Join(w.root, "design.md")
 	guardtest.WriteFile(t, f, body)
-	rc, out, errOut := runGuard("render-frames", []string{w.root, f}, w.env)
+	rc, out, errOut := runRender([]string{w.root, f}, w.env)
 	return rc, out + errOut
 }
 
@@ -157,7 +157,7 @@ func TestRenderFramesReadsSidecarFrames(t *testing.T) {
 	w := rfSetup(t, rfPage, rfPaint(t, 1))
 	f := filepath.Join(w.root, "home.mockups")
 	guardtest.WriteFile(t, f, "# comment\nframe file\nhome.spec t1/F2\n")
-	if rc, out, _ := runGuard("render-frames", []string{w.root, f}, w.env); rc != 0 || !strings.Contains(out, "1 rendered") || w.jobs[0].ID != "F2" {
+	if rc, out, _ := runRender([]string{w.root, f}, w.env); rc != 0 || !strings.Contains(out, "1 rendered") || w.jobs[0].ID != "F2" {
 		t.Fatalf("rc=%d out=%q jobs=%+v", rc, out, w.jobs)
 	}
 }
@@ -274,7 +274,7 @@ func TestRenderFramesCannotAnswer(t *testing.T) {
 			}
 		})
 	}
-	if rc, _, errOut := runGuard("render-frames", []string{"/"}, fakeEnv("/", &guardtest.FakeExec{})); rc != 2 || !strings.Contains(errOut, "usage") {
+	if rc, _, errOut := runRender([]string{"/"}, fakeEnv("/", &guardtest.FakeExec{})); rc != 2 || !strings.Contains(errOut, "usage") {
 		t.Errorf("one argument: rc=%d stderr=%q, want 2 usage", rc, errOut)
 	}
 }
@@ -332,4 +332,89 @@ func TestRfBlank(t *testing.T) {
 			t.Errorf("rfBlank(%s) = %v, want %v", name, got, want)
 		}
 	}
+}
+
+func (w *rfWorld) branch(name string) {
+	w.fx.Answers["git -C "+w.root+" symbolic-ref --quiet --short HEAD"] = ok("flow/" + name + "\n")
+}
+
+func (w *rfWorld) create(t *testing.T) (int, string, string) {
+	t.Helper()
+	return runGuard("prepare-workspace", []string{"--create", w.root}, w.env)
+}
+
+func TestPrepareWorkspaceCreateRendersChangeFrames(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), "- [ ] 1. x "+rfMockups+"/t1/F1.png\n")
+	rc, out, errOut := w.create(t)
+	if rc != 0 || out != "" || !strings.Contains(errOut, "1 rendered") || len(w.jobs) != 1 {
+		t.Fatalf("rc=%d out=%q err=%q jobs=%v", rc, out, errOut, w.jobs)
+	}
+	w.fx.Answers["git -C "+filepath.Join(w.root, rfMockups)+" rev-parse --show-toplevel"] = fail(128, "fatal: not a git repository\n")
+	w.jobs = nil
+	rc, _, errOut = w.create(t)
+	if rc != 0 || w.jobs != nil || !strings.Contains(errOut, "0 rendered, 1 already present") {
+		t.Fatalf("rerun rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
+	}
+}
+
+func TestPrepareWorkspaceCreateFailsWhenRenderFails(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t9/F1.png\n")
+	if rc, _, _ := w.create(t); rc == 0 {
+		t.Fatal("render failure must fail prepare-workspace --create")
+	}
+}
+
+func TestPrepareWorkspaceCreateWithoutPlanFilesSucceeds(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	if rc, _, errOut := w.create(t); rc != 0 || w.jobs != nil {
+		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
+	}
+}
+
+func TestPrepareWorkspaceCreateSkipsWithoutDesignRows(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "## lint\n\nx\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t9/F1.png\n")
+	if rc, _, errOut := w.create(t); rc != 0 || w.jobs != nil {
+		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
+	}
+}
+
+func TestPrepareWorkspaceCreateSkipsWithoutRegressionCheckout(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `mockups` | `"+rfMockups+"` |\n| `design repo` | `/design origin` |\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t9/F1.png\n")
+	if rc, _, errOut := w.create(t); rc != 0 || w.jobs != nil {
+		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
+	}
+}
+
+func TestPrepareWorkspaceCreateScopesToCurrentChange(t *testing.T) {
+	t.Parallel()
+	w := rfSetup(t, rfPage, rfPaint(t, 1))
+	w.branch("c")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t1/F1.png\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "other", "tasks.md"), rfMockups+"/t9/F1.png\n")
+	if rc, _, errOut := w.create(t); rc != 0 || len(w.jobs) != 1 {
+		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
+	}
+}
+
+// runRender runs renderFrames in process.
+func runRender(args []string, env core.Env) (rc int, stdout, stderr string) {
+	var o, e bytes.Buffer
+	rc = renderFrames(args, env, &o, &e)
+	return rc, o.String(), e.String()
 }
