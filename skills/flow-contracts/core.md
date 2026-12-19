@@ -42,4 +42,4 @@ Past the plan gate, resolve every choice by taking the recommended option, or th
 
 ## Handoff output
 
-Brief summary (what changed, caveats), then blocks (omit empty ones; legend once, first): 🤖 auto-decided (question → option, why); 🎨 designs drawn or ruled in implement/verify (key, verdict, frames, branch/tag, landed?, review page as absolute file path, never an unchecked `localhost` link); ❗ needs your approval or decision (what, where, choice). Then absolute paths, then `Next:` with the command in a plain fence. Nothing after it.
+Brief summary (what changed, caveats), then blocks (omit empty ones; legend once, first): 🤖 auto-decided (question → option, why); 🎨 designs drawn or ruled in implement/verify (key, verdict, frames, branch/tag, landed?, flow page link with `#<frame id>` anchors (a `localhost` link only after a `curl` answered; the round page is review-only and removed at landing)); ❗ needs your approval or decision (what, where, choice). Then absolute paths, then `Next:` with the command in a plain fence. Nothing after it.
