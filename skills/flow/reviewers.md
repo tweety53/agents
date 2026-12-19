@@ -89,8 +89,10 @@ and sinks first.
 
 ### mutation
 Work only in `COPIES:`, never `git worktree add`; compare against base via `git show`/`git diff`.
-Batch all planned mutants per package/module in **one edit pass** behind `FLOW_MUTANT=1..N` (flip
-condition, drop guard, move boundary, remove branch), verify the edits landed (`git diff`), and
+Mutate only lines the diff adds or changes (the range's diff file / `git diff` against base): plan
+mutants there (flip condition, drop guard, move boundary, remove branch) and run only the tests that
+cover those lines. Put the mutants in **one edit pass**
+behind `FLOW_MUTANT=1..N`, verify the edits landed (`git diff`), and
 confirm `FLOW_MUTANT=0` passes before judging survivors. Compile **once** per package/module (never
 repo-wide or concurrent builds; e.g. `go test -c -o /tmp/pkg.test ./pkg`), then run `FLOW_MUTANT=1..N`
 **in parallel** in one shell command, uncached, fail-fast (`-test.failfast` / `--bail=1`), filtered by
