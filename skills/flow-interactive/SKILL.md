@@ -38,7 +38,11 @@ flow record request begin -change <name> -n <n> -title '<one line>'
 ```
 Take recommended options unasked (**Auto-resolution**, `core.md`).
 
-1. **Look** (under `flow.plan -request <n>`): check live state then code. Big requests (restructuring, several modules, new schema): ask **Run it here** vs **File a Jira task** (if Jira, file it and end `answered`). Non-code asks end `answered` at step 8.
+1. **Look** (under `flow.plan -request <n>`): analysis is delegated by default.
+   - **Analysis** = reading code/docs/logs/stores, investigating a failure, answering a how/why/what-does-X-do question, analysing a self-review finding or a Jira/context lookup, scoping a request, researching options. Dispatch `explorer` (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<k>` with `<k>` = highest + 1 in the session, `Request: <n>`, `subagent_type: Explore`, read-only, `model:` on an allowed `flow policy get` pair): one question per dispatch, up to 3 in parallel for independent questions. The brief carries the question, the worktree/paths, what to return (findings with `file:line`, a recommendation, unknowns) and the baseline pointer. The coordinator keeps only the conclusion.
+   - **Inline** (no dispatch) only when the target is known and trivial: one file or one command, or a live-state check (`flow state`, `git status`, one grep).
+   - Non-code asks that end `answered` (questions, analysis, proposals) run their analysis in an explorer dispatch too; the coordinator relays its findings and recommendation.
+   - Explorer output feeds the rules below. Big requests (restructuring, several modules, new schema): ask **Run it here** vs **File a Jira task** (if Jira, file it and end `answered`). Non-code asks end `answered` at step 8.
 2. **Brainstorm** (rare — new table/endpoint/layout or materially different readings): record `-brainstorm-reason '<why>'` and ask via **AskUserQuestion**.
 3. **Execute:** code requests always run in a fresh `operator-asked` subagent (never coordinator). Create `<wt-n>` = `<project>-worktrees/<name>-r<n>` (`git -C <project> fetch origin && git -C <project> worktree add <wt-n> -b <name>-r<n> origin/<base>`). In-flight count is `git worktree list` entries on `refs/heads/<name>-r*`; dispatch while <3 and paths don't overlap an in-flight brief, else queue in number order.
    Dispatch using `core.md`'s **Dispatch envelope**:
