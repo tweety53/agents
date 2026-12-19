@@ -55,7 +55,6 @@ var (
 	pjAgyPairShape = regexp.MustCompile(`^agy/(inherit|flash_lite|flash|pro)$`)
 	pjSpace        = regexp.MustCompile(`\s+`)
 	pjPick         = regexp.MustCompile(`(?m)^PAIR:\s*(\S+)\s*$`)
-	pjPairLines    = regexp.MustCompile(`(?m)^Pair:(.*)$`)
 	pjWhy          = regexp.MustCompile(`(?m)^REASON:[ \t]*(\S.*)$`)
 )
 
@@ -162,7 +161,7 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "digest-unreadable")
 		return 2
 	}
-	pairLine := pjPairLines.FindAllSubmatch(digest, -1) // the operator's own text, before the plan is appended
+	pairLine := core.PairLines.FindAllSubmatch(digest, -1) // the operator's own text, before the plan is appended
 	// The prompt file lives at <worktree>/.flow/sdd/pair-judge/<key>.md.
 	wt := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(psAbs(env, pos[1])))))
 	if plans, _ := filepath.Glob(filepath.Join(wt, ".flow", "changes", "*", "tasks.md")); len(plans) == 1 {

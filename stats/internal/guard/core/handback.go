@@ -11,6 +11,9 @@ import (
 var (
 	// KeyLine is a prompt's column-0 `Key: <key>` line.
 	KeyLine = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
+	// PairLines matches each column-0 `Pair:` line of a prompt (group 1 is the rest of the line): the
+	// operator's explicit pick of a role's opt-in pair, read by pair-judge and the dispatch-tracker hook.
+	PairLines = regexp.MustCompile(`(?m)^Pair:(.*)$`)
 	// CommitLine is a report's `commit: <sha>` line, the sha as recorded, full
 	// (40 hex); an abbreviated one (7-39 hex) also matches and dtCommit ignores it.
 	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*([0-9a-f]{7,40})\b`)

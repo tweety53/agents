@@ -438,13 +438,21 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 	if err != nil || !ok {
 		return ""
 	}
+	// An opt-in pair is allowed only when the prompt's single `Pair: <model> <effort>` line names it.
+	var pick []string
+	if ls := core.PairLines.FindAllStringSubmatch(strOf(in["prompt"]), -1); len(ls) == 1 {
+		pick = strings.Fields(ls[0][1])
+	}
 	var lines []string
-	for _, list := range []any{row["base"], row["optin"]} {
+	for i, list := range []any{row["base"], row["optin"]} {
 		l, _ := list.([]any)
 		for _, p := range l {
 			pm, pt, pe, fixed, ok := core.ClaudePair(strOf(p))
 			if !ok {
 				continue // another harness's pair
+			}
+			if i == 1 && !(len(pick) == 2 && strings.EqualFold(pick[0], pm) && strings.EqualFold(pick[1], pe)) {
+				continue // opt-in pair the prompt does not name
 			}
 			if model != "" && strings.EqualFold(pm, model) && pt == typ && (effort == pe || (fixed && effort == "")) {
 				return ""
@@ -474,6 +482,7 @@ func dtPairDeny(env core.Env, payload, in map[string]any, run dtRun) string {
 		"pick one with `flow-guard pair-judge " + role + " <prompt file>` and re-send this call with exactly one of:\n\n" +
 		strings.Join(lines, "\n") + "\n\n" +
 		"`model` is required; an Explore or `@<effort>` type takes `effort` explicitly, else it inherits the session's. " +
+		"An opt-in pair of the role needs the operator's explicit ask, written as a `Pair: <model> <effort>` line in the prompt. " +
 		"To run this dispatch on another pair, the operator adds it to " + role + "'s allowed pairs in the Agent roles view first."
 }
 

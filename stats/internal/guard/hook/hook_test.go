@@ -614,7 +614,7 @@ func pairStore(t *testing.T, main, state string, policyStatus int) *hookFake {
 }
 
 // In a flow session whose change is not FINISHED, a dispatch whose subagent_type + model + effort
-// is none of its role's allowed pairs (base or opt-in, Claude Code shapes) is denied with the role,
+// is none of its role's allowed pairs (a base pair, or an opt-in pair the prompt's `Pair:` line names; Claude Code shapes) is denied with the role,
 // what was passed and every allowed triple. Forks, roles the policy does not hold, other sessions,
 // FINISHED changes and an unreadable policy pass.
 func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
@@ -639,7 +639,17 @@ func TestDispatchTrackerDeniesAPairItsRoleDoesNotAllow(t *testing.T) {
 		{"type not allowed", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: task-1\nRole: implementer", []string{"role implementer"}},
 		{"model missing", "s1", "IMPLEMENTING", 200, "flow-low", "", "", "Key: task-1\nRole: implementer",
 			[]string{"model (none)"}},
-		{"opt-in pair", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked", nil},
+		{"opt-in pair without a Pair line", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked",
+			[]string{"pair-not-allowed", "subagent_type: flow-low, model: sonnet", "needs the operator's explicit ask", "`Pair: <model> <effort>`"}},
+		{"opt-in pair with its Pair line", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: opus medium", nil},
+		{"opt-in pair with its Pair line and effort", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "medium", "Key: operator-3\nRole: operator-asked\nPair: Opus Medium", nil},
+		{"Pair line naming another pair", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: opus high", []string{"pair-not-allowed"}},
+		{"Pair line naming an unknown pair unlocks nothing", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: fable high", []string{"pair-not-allowed"}},
+		{"Pair line naming the base pair does not unlock the opt-in", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: sonnet low", []string{"pair-not-allowed"}},
+		{"two Pair lines ignored", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: opus medium\nPair: opus medium", []string{"pair-not-allowed"}},
+		{"Pair line with extra tokens ignored", "s1", "IMPLEMENTING", 200, "flow-medium", "opus", "", "Key: operator-3\nRole: operator-asked\nPair: opus medium now", []string{"pair-not-allowed"}},
+		{"base pair with a Pair line", "s1", "IMPLEMENTING", 200, "flow-low", "sonnet", "", "Key: operator-3\nRole: operator-asked\nPair: opus medium", nil},
+		{"base pair without a Pair line", "s1", "IMPLEMENTING", 200, "flow-low", "sonnet", "", "Key: operator-3\nRole: operator-asked", nil},
 		{"planner type@effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "medium", "Key: plan-1\nRole: planner", nil},
 		{"planner type without effort", "s1", "IMPLEMENTING", 200, "flow-planner", "opus", "", "Key: plan-1\nRole: planner", []string{"role planner"}},
 		{"general-purpose with no Role line", "s1", "IMPLEMENTING", 200, "general-purpose", "opus", "", "look around", []string{"role general"}},
