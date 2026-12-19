@@ -2,6 +2,8 @@
 
 Every `/flow*` command loads this first; where a skill disagrees, this file wins.
 
+`/flow` is a pipeline. Run every remaining stage to the handoff, stopping only at a human gate, a guard refusal, or an action that needs confirmation.
+
 ## States and transitions
 
 | `/flow` at | Runs | Ends at |
