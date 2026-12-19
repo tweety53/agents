@@ -37,7 +37,7 @@ Resolve in place keeping upstream *and* this change's intent, no conflict marker
 
 After `land`, in the canonical worktree, before cleanup (skip if `flow.self-review` is already completed): write `flow self-review bundle -C <canonical-wt> -change <name>` to `<sr-dir>/bundle.md`, run `skills/flow/self-review.md`, and end `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`. On a product defect, end `-outcome stopped` and enter a fix run.
 
-**Merge and push** continues into **Run 2**; **pull request** and **manual** stop with a brief handoff (change, route, PR URL, next step, `/clear`, `/flow <name>`).
+**Merge and push** continues into **Run 2**; **pull request** and **manual** stop with a brief handoff (change, route, PR URL, next step, `/flow <name>`).
 
 ## Run 2 — cleanup
 

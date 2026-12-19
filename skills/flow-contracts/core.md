@@ -8,7 +8,7 @@ Every `/flow*` command loads this first; where a skill disagrees, this file wins
 
 | `/flow` at | Runs | Ends at |
 |---|---|---|
-| no state / `synthetic` | creating run (`skills/flow/plan.md`) | `STARTED` (plan gate, `/clear` handoff) |
+| no state / `synthetic` | creating run (`skills/flow/plan.md`) | `STARTED` (plan gate handoff) |
 | `STARTED` | resume planning, or `skills/flow/implement.md` | `STARTED`, `IN_PROGRESS` (if `?` open), else integrate |
 | `IN_PROGRESS` + fix instructions | fix run (`skills/flow/verify.md`) | unchanged, then integrate unless `?` open |
 | `IN_PROGRESS` (bare or name) | integrate run (`skills/flow/land.md`) | `IN_PROGRESS` (run 1) or `FINISHED` (run 2) |
@@ -42,4 +42,4 @@ Past the plan gate, resolve every choice by taking the recommended option, or th
 
 ## Handoff output
 
-Brief summary (what changed, decisions, caveats/open items), absolute paths, then `Next:` with the command in a plain fence (`/clear` above it at `IN_PROGRESS` or planned `STARTED`). Nothing after it.
+Brief summary (what changed, caveats), then blocks (omit empty ones; legend once, first): 🤖 auto-decided (question → option, why); 🎨 designs drawn or ruled in implement/verify (key, verdict, frames, branch/tag, landed?, review page as absolute file path, never an unchecked `localhost` link); ❗ needs your approval or decision (what, where, choice). Then absolute paths, then `Next:` with the command in a plain fence. Nothing after it.
