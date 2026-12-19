@@ -238,8 +238,9 @@ func TestKickoffWorktree(t *testing.T) {
 			args: func(k kw) []string { return []string{"-C", k.project + "/state", k.project, kwName} },
 			over: func(k kw) map[string]core.Result {
 				return map[string]core.Result{
-					k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):          code(1),
-					k.f("state", "add-worktree", "-C", k.project+"/state", kwName, k.wt, "mb123"): ok(""),
+					k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):           code(1),
+					k.f("state", "add-worktree", "-C", k.project+"/state", kwName, k.wt, "mb123"):  ok(""),
+					k.g("-C", k.project+"/state", "config", "--get", "branch."+branch+".flowBase"): code(1),
 				}
 			}},
 		{name: "invalid base name: exit 2", wantRc: 2, reason: "base-branch-name-is-invalid", wantErr: "the base branch name is invalid",
@@ -382,4 +383,83 @@ func TestKickoffWorktreeProjectPaths(t *testing.T) {
 		t.Fatalf("an unresolvable path: rc=%d stderr=%q", rc, e.String())
 	}
 	f.wantReason(t, "cannot-resolve")
+}
+
+// TestKickoffWorktreePeerBase: a repository joining a change (-C names the
+// change's project) with no <base> is cut from the change's recorded base,
+// never its own default branch.
+func TestKickoffWorktreePeerBase(t *testing.T) {
+	branch := "flow/" + kwName
+	for _, tc := range []struct {
+		name     string
+		noC      bool     // the first worktree: no -C
+		extra    []string // arguments after <project> <name>
+		peerHas  bool     // origin/feature/x exists in the peer
+		rec      core.Result
+		resume   string // "ok" or "bad": origin/flow/<name> exists, descending from the base or not
+		wantRc   int
+		reason   string
+		wantErr  string
+		start    string // the ref the peer's branch is cut from
+		noLookup bool
+	}{
+		{name: "recorded base wins over the peer's default branch", peerHas: true, rec: ok("feature/x\n"), start: "origin/feature/x"},
+		{name: "explicit base wins and skips the lookup", extra: []string{"feature/y"}, peerHas: true, rec: ok("feature/x\n"), start: "origin/feature/y", noLookup: true},
+		{name: "first worktree skips the lookup", noC: true, peerHas: true, rec: ok("feature/x\n"), start: "origin/main", noLookup: true},
+		{name: "recorded base missing on the peer's origin is exit 2", rec: ok("feature/x\n"), wantRc: 2, reason: "base-missing-on-origin", wantErr: "recorded flowBase; an explicit <base> overrides it"},
+		{name: "unset base: the default branch", peerHas: true, rec: code(1), start: "origin/main"},
+		{name: "unreadable lookup is exit 2", peerHas: true, rec: code(128), wantRc: 2, reason: "recorded-base-unreadable"},
+		{name: "resume cut from the recorded base passes", peerHas: true, rec: ok("feature/x\n"), resume: "ok"},
+		{name: "resume from another base is exit 1", peerHas: true, rec: ok("feature/x\n"), resume: "bad", wantRc: 1, reason: "branch-not-cut-from-base"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKw(t, true)
+			main := filepath.Dir(k.project) + "/main"
+			guardtest.Mkdir(t, main)
+			answers := k.answers("")
+			recKey := k.g("-C", main, "config", "--get", "branch."+branch+".flowBase")
+			answers[recKey] = tc.rec
+			if !tc.noC {
+				delete(answers, k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"))
+				answers[k.f("state", "add-worktree", "-C", main, kwName, k.wt, "mb123")] = ok("")
+			}
+			answers[k.g("-C", k.project, "remote")] = ok("origin\n")
+			for _, b := range []string{"feature/x", "feature/y"} {
+				if tc.peerHas {
+					answers[k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+b)] = ok("sha\n")
+				} else {
+					answers[k.g("-C", k.project, "rev-parse", "-q", "--verify", "refs/remotes/origin/"+b)] = code(1)
+				}
+				answers[k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/"+b)] = ok("")
+				answers[k.g("-C", k.wt, "config", "branch."+branch+".flowBase", b)] = ok("")
+			}
+			if tc.resume != "" {
+				answers[k.g("-C", k.project, "rev-parse", "-q", "--verify", "origin/"+branch)] = ok("tip\n")
+				answers[k.g("-C", k.project, "worktree", "add", k.wt, branch)] = ok("")
+				answers[k.g("-C", k.project, "merge-base", "--is-ancestor", "origin/feature/x", "origin/"+branch)] = code(map[string]int{"ok": 0, "bad": 1}[tc.resume])
+			}
+			f := newFx(k.project, answers, nil)
+			args := append([]string{k.project, kwName}, tc.extra...)
+			if !tc.noC {
+				args = append([]string{"-C", main}, args...)
+			}
+			var o, e strings.Builder
+			rc := kickoffWorktree(args, k.env(f), &o, &e)
+			if rc != tc.wantRc || !strings.Contains(e.String(), tc.wantErr) {
+				t.Fatalf("rc=%d stderr=%q; want %d containing %q", rc, e.String(), tc.wantRc, tc.wantErr)
+			}
+			if tc.start != "" {
+				if add := k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, tc.start); !f.called(add) {
+					t.Errorf("did not run %q", add)
+				}
+			}
+			if tc.noLookup && f.called(recKey) {
+				t.Error("ran the recorded-base lookup")
+			}
+			if tc.wantRc != 0 && f.called(k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/main")) {
+				t.Error("cut the peer from its default branch")
+			}
+			f.wantReason(t, tc.reason)
+		})
+	}
 }

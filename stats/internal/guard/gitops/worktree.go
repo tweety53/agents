@@ -142,7 +142,8 @@ func cut(s string, n int) string {
 // for it) first pushes it from the default branch (one stderr line).
 //
 // -C <dir> names the change's project as `flow state` resolves it (default <project>), so a
-// worktree of another repository joins the change's existing record.
+// worktree of another repository joins the change's existing record; with <base> omitted it
+// is cut from the base recorded on the change's own worktree branch (an explicit <base> wins).
 //
 //  0. `flow` must be on PATH: a worktree step 2 could not persist is never created.
 //  2. `git fetch origin`; `git worktree add <project>-worktrees/<name>` on flow/<name>,
@@ -236,6 +237,21 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		core.Reason(env, "git-unresolved")
 		return 2
 	}
+	// A repository joining the change (-C names another project) with no
+	// <base> takes the base the change's own worktree branch recorded.
+	inherited := false
+	if base == "" && stateDir != project {
+		r := core.Runner(env)(core.Call{Name: git, Args: []string{"-C", stateDir, "config", "--get", "branch." + core.ChangeBranch(name) + ".flowBase"}, Dir: env.Dir})
+		switch {
+		case r.Err == nil && r.Code == 0:
+			base, inherited = strings.TrimSpace(string(r.Stdout)), true
+		case r.Err == nil && r.Code == 1: // unset: the peer's default branch, as for any change with no recorded base
+		default:
+			fmt.Fprintf(stderr, "%s: cannot read the change's recorded base in %s — pass <base> explicitly\n", self, stateDir)
+			core.Reason(env, "recorded-base-unreadable")
+			return 2
+		}
+	}
 	if base != "" {
 		for i := 0; i < len(base); i++ {
 			if !rbbNameByte(base[i], i > 0) {
@@ -301,7 +317,11 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 				}
 			}
 			if !createBase {
-				fmt.Fprintf(stderr, "%s: origin/%s does not exist in %s — check the branch name; pass --create-base only when the operator asked to create it from the default branch\n", self, base, project)
+				src := ""
+				if inherited {
+					src = " (the base is the change's recorded flowBase; an explicit <base> overrides it)"
+				}
+				fmt.Fprintf(stderr, "%s: origin/%s does not exist in %s%s — check the branch name; pass --create-base only when the operator asked to create it from the default branch\n", self, base, project, src)
 				core.Reason(env, "base-missing-on-origin")
 				return 2
 			}
