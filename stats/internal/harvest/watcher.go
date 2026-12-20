@@ -580,7 +580,7 @@ func (w *Watcher) attributeDispatches(ctx context.Context, records []Record, pat
 	}
 	if isAntigravityTranscriptPath(path) {
 		if agentID := antigravitySessionID(path); agentID != "" {
-			w.attributeAgentFile(ctx, records, path, agentID)
+			w.attributeAgentFile(ctx, asSidechainRecords(records, agentID), path, agentID)
 		}
 		return
 	}
@@ -1247,10 +1247,21 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 	var recs []Record
 	if ag {
 		recs, _, _ = parseAntigravityComplete(raw[:offset], agentID)
+		recs = asSidechainRecords(recs, agentID)
 	} else {
 		recs = ParseAssistantRecords(raw[:offset])
 	}
 	w.attributeAgentFile(ctx, recs, agentPath, agentID)
+}
+
+func asSidechainRecords(records []Record, agentID string) []Record {
+	out := make([]Record, len(records))
+	for i, r := range records {
+		r.IsSidechain = true
+		r.AgentID = agentID
+		out[i] = r
+	}
+	return out
 }
 
 // carriedMessage is the message a path's previous committed read ended

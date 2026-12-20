@@ -2,10 +2,12 @@ package harvest_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -813,4 +815,42 @@ func TestAntigravitySubagentLaunchAndTieredModel(t *testing.T) {
 	if len(cb.Records) != 1 || cb.Records[0].Model != "gemini-4-hydrogen" || cb.Records[0].Effort != "high" {
 		t.Fatalf("child Records = %+v, want model=gemini-4-hydrogen effort=high", cb.Records)
 	}
+
+	// End-to-end Watcher pass: child transcript attributes its tokens to the dispatch row
+	// whose agent_id matches childID (even though Antigravity JSONL carries no isSidechain field).
+	startedAt, _ := time.Parse(time.RFC3339, "2026-12-20T21:20:56Z")
+	endedAt, _ := time.Parse(time.RFC3339, "2026-12-20T21:22:00Z")
+	deps := &fakeAgDispatchDeps{
+		windows: map[string][]harvest.DispatchWindow{
+			childID: {{DispatchID: 42, AgentID: childID, StartedAt: startedAt, EndedAt: &endedAt}},
+		},
+		merged: map[int64][]json.RawMessage{},
+	}
+	sink := newFakeHarvestSink()
+	w := harvest.NewWatcher([]harvest.Source{harvest.NewAntigravitySource(root)}, sink, harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
+	if _, err := w.RunOnce(context.Background()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	patches := deps.merged[42]
+	if len(patches) != 1 {
+		t.Fatalf("merged patches for dispatch 42 = %d, want 1", len(patches))
+	}
+	if !strings.Contains(string(patches[0]), `"input":500`) || !strings.Contains(string(patches[0]), `"gemini-4-hydrogen"`) {
+		t.Errorf("patch = %s, want input=500 and gemini-4-hydrogen", patches[0])
+	}
+}
+
+type fakeAgDispatchDeps struct {
+	harvest.NoDeps
+	windows map[string][]harvest.DispatchWindow
+	merged  map[int64][]json.RawMessage
+}
+
+func (f *fakeAgDispatchDeps) DispatchWindowsForAgent(_ context.Context, agentID string) ([]harvest.DispatchWindow, error) {
+	return f.windows[agentID], nil
+}
+
+func (f *fakeAgDispatchDeps) MergeDispatchMetrics(_ context.Context, dispatchID int64, patch json.RawMessage) error {
+	f.merged[dispatchID] = append(f.merged[dispatchID], patch)
+	return nil
 }
