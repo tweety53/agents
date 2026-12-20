@@ -103,6 +103,18 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 	return len(found), ""
 }
 
+// StopDesignProcesses stops what still runs from change name's design worktree
+// (`<design clone>-worktrees/<name>`, the designer's `serve` server). The
+// worktree itself stays. A project with no `design repo` row has none.
+func StopDesignProcesses(env core.Env, main, name string, stdout io.Writer) {
+	cfg, _ := os.ReadFile(filepath.Join(main, ".flow", "project.md"))
+	clone, _, ok := core.DesignRepoRow(main, core.Cells(string(cfg)))
+	if !ok {
+		return
+	}
+	StopProcesses(env, []string{filepath.Join(clone+"-worktrees", name)}, stdout)
+}
+
 // swpAncestors is this process and every ancestor of it.
 func swpAncestors(run func(core.Call) core.Result) map[int]bool {
 	skip := map[int]bool{}

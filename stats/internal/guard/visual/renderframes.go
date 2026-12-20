@@ -181,7 +181,7 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 	root := gitops.WorkspaceAbs(env, args[0])
 	cfg, _ := os.ReadFile(filepath.Join(root, ".flow", "project.md"))
 	cells := core.Cells(string(cfg))
-	clone, remote, ok := designRepoRow(root, cells)
+	clone, remote, ok := core.DesignRepoRow(root, cells)
 	if !ok {
 		return refuse("design-repo-row-missing", "%s/.flow/project.md declares no `design repo` row of `<clone> <remote>` under `## visual verification`", args[0])
 	}
@@ -695,16 +695,6 @@ func rfBlank(path string) bool {
 		}
 	}
 	return diff*200 < total
-}
-
-// designRepoRow parses the project's `design repo` row, `<clone> <remote>`,
-// the clone resolved against root.
-func designRepoRow(root string, cells map[string]string) (clone, remote string, ok bool) {
-	f := strings.Fields(strings.ReplaceAll(cells["design repo"], "`", ""))
-	if len(f) != 2 {
-		return "", "", false
-	}
-	return cellPath(root, f[0]), f[1], true
 }
 
 // cellPath is a cell's path value, backticks dropped, resolved against w.

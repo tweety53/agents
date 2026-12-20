@@ -1,6 +1,7 @@
 package integrate
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -139,6 +140,10 @@ func (c *ic) cleanup() error {
 			return c.stopAs("worktree-removal-failed", "worktree-cleanup", fmt.Sprintf("remove-change-worktrees exit %d for %s — report its lines; every worktree it refused is left alone", c.rc, m))
 		}
 	}
+	// The design server outlives the landed change otherwise.
+	var stopped bytes.Buffer
+	gitops.StopDesignProcesses(c.env, c.main, c.name, &stopped)
+	c.relay(stopped.String())
 	id := gitops.WorkspaceID(c.name)
 	for _, m := range c.mains {
 		row, _ := c.removeWorkspace(m, id)
