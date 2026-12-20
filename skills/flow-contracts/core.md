@@ -42,4 +42,4 @@ Past the plan gate, resolve every choice by taking the recommended option, or th
 
 ## Handoff output
 
-Brief summary (what changed, caveats), then blocks (omit empty ones; legend once, first): 🤖 auto-decided (question → option, why); 🎨 designs drawn or ruled in implement/verify (key, verdict, frames, branch/tag, landed?, before/after diff URL as `skills/flow/designer-brief.md` defines it, never a list of frame links (a `localhost` link only after a `curl` answered)); ❗ needs your approval or decision (what, where, choice). Then absolute paths, then `Next:` with the command in a plain fence. Nothing after it.
+Brief summary (what changed, caveats), then blocks (omit empty ones; legend once, first): 🤖 auto-decided (question → option, why); 🎨 designs drawn or ruled in implement/verify (key, verdict, frames, branch/tag, landed?, one before/after diff URL covering the whole change's designs, as `skills/flow/designer-brief.md` defines it, never a list of frame links (a `localhost` link only after a `curl` answered)); ❗ needs your approval or decision (what, where, choice). Then absolute paths, then `Next:` with the command in a plain fence. Nothing after it.
