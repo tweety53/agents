@@ -102,7 +102,6 @@ type fakeHarvestSink struct {
 
 	commitCount     int
 	failNextCommits int
-	lastRecordAt    map[string]time.Time
 	failGetOffset   bool
 	forceLoseRace   bool
 }
@@ -113,7 +112,6 @@ func newFakeHarvestSink() *fakeHarvestSink {
 		totals:         map[int64]harvest.TokenDelta{},
 		modelTotals:    map[int64]map[string]harvest.TokenDelta{},
 		dispatchTotals: map[int64]map[string]harvest.DispatchBucket{},
-		lastRecordAt:   map[string]time.Time{},
 	}
 }
 
@@ -125,7 +123,7 @@ func (s *fakeHarvestSink) GetHarvestOffset(_ context.Context, path string) (int6
 	return off, ok, nil
 }
 
-func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage, lastRecordAt time.Time) (bool, error) {
+func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, expectedOffset int64, expectedFound bool, newOffset int64, deltas map[int64]json.RawMessage) (bool, error) {
 	if s.failNextCommits > 0 {
 		s.failNextCommits--
 		return false, errors.New("fake sink: commit unavailable")
@@ -139,9 +137,6 @@ func (s *fakeHarvestSink) CommitHarvestBatch(_ context.Context, path string, exp
 	}
 
 	s.commitCount++
-	if lastRecordAt.After(s.lastRecordAt[path]) {
-		s.lastRecordAt[path] = lastRecordAt
-	}
 	for stageRunID, patch := range deltas {
 		var mp harvest.MetricsPatch
 		if err := json.Unmarshal(patch, &mp); err != nil {
@@ -240,10 +235,6 @@ func TestRunsOverAnAlreadyHarvestedFileAddNothing(t *testing.T) {
 	commits := sink.commitCount
 	if commits == 0 {
 		t.Fatal("first RunOnce committed nothing")
-	}
-	// The commit carries the batch's latest record instant.
-	if got, want := sink.lastRecordAt[filepath.Join(dir, "session.jsonl")], time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC); !got.Equal(want) {
-		t.Errorf("lastRecordAt = %v, want %v", got, want)
 	}
 
 	fresh := harvest.NewWatcher([]harvest.Source{harvest.NewClaudeSource(dir)}, sink,

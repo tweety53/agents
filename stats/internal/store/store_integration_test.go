@@ -666,6 +666,32 @@ func TestStageRunLifecycle(t *testing.T) {
 				t.Errorf("Subagents = %+v, want none for a FINISHED change", got)
 			}
 		}},
+		{"the board lists a begun dispatch and drops an ended one even when its transcript has a record past the end", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-live")
+			start := time.Date(2026, 8, 22, 9, 0, 0, 0, time.UTC)
+			ended := start.Add(5 * time.Minute)
+			for _, d := range []records.Dispatch{
+				{Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a1", Key: "task-1", EndedAt: &ended},
+				{Role: "implementer", Model: "sonnet", StartedAt: start, AgentID: "a2", Key: "task-2"},
+			} {
+				if _, err := st.RecordDispatch(ctx, projectKey, "kan-live", d); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", d.Key, err)
+				}
+			}
+			// The ended agent's last transcript lines are read after its end mark.
+			if _, err := st.CommitHarvestBatch(ctx, "/t/"+projectKey+"/subagents/agent-a1.jsonl", 0, false, 10, nil); err != nil {
+				t.Fatalf("CommitHarvestBatch: %v", err)
+			}
+			period := store.Period{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+			rows, err := st.LiveStateBoard(ctx, period, &projectKey, nil)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("LiveStateBoard = %d rows, err = %v, want 1", len(rows), err)
+			}
+			subs := rows[0].Subagents
+			if len(subs) != 1 || subs[0].Key == nil || *subs[0].Key != "task-2" {
+				t.Errorf("Subagents = %+v, want only the open task-2", subs)
+			}
+		}},
 		{"request_n round-trips and stays null when absent", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			tagged := baseBeginInput(projectKey, "kan-1", "/flow-interactive", "flow.sdd-tdd")

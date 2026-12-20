@@ -559,8 +559,7 @@ CREATE TABLE harvest_backfills (
 CREATE TABLE harvest_offsets (
     transcript_path text NOT NULL,
     byte_offset bigint NOT NULL,
-    updated_at timestamp with time zone NOT NULL,
-    last_record_at timestamp with time zone
+    updated_at timestamp with time zone NOT NULL
 );
 
 CREATE TABLE hazards (
