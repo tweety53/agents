@@ -1,6 +1,6 @@
 // Plain words for what a running dispatch does, read from its dispatch key's
 // documented shapes (task-, panel-, self-review-, pipeline-fix-, verify,
-// visual-verify, explore-, fix-, test-fix-, minor-fix-, recommit-, designer-, triage-, agent-); a key matching none falls back to itself, a
+// visual-verify, graph-check-, explore-, fix-, test-fix-, minor-fix-, recommit-, designer-, triage-, agent-); a key matching none falls back to itself, a
 // missing one to the role.
 export function describeDispatch(key: string | undefined, role: string): string {
   if (!key) return role;
@@ -33,6 +33,7 @@ export function describeDispatch(key: string | undefined, role: string): string 
     const unit = { g: "group", v: "verify fix round" }[m[3] as "g"] ?? "round";
     return `Pipeline fix ${m[1]}: ${step}${m[4] ? `, ${unit} ${m[4]}` : ""}`;
   }
+  if (/^graph-check-\d+$/.test(key)) return "Checking the test graph";
   if ((m = /^visual-verify(?:-fix-(\d+))?(-full)?(?:-(.+))?$/.exec(key)))
     return `Checking the UI${m[2] ? " in full" : ""}${after(m[1])}${m[3] ? ` · ${m[3]}` : ""}`;
   if ((m = /^verify(?:-fix-(\d+))?(?:-(.+))?$/.exec(key))) return `Running lint and tests${after(m[1])}${m[2] ? ` · ${m[2]}` : ""}`;

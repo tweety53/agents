@@ -1,6 +1,6 @@
 # Verify, fix and hand off
 
-Loaded once `skills/flow/review-panel.md` closes clean, or for a fix run (`IN_PROGRESS` + fix instructions). Order: **verify → visual verify → stage → write `IN_PROGRESS`**. Parent edits no source outside the fix loop.
+Loaded once `skills/flow/review-panel.md` closes clean, or for a fix run (`IN_PROGRESS` + fix instructions). Order: **verify → visual verify → graph check → stage → write `IN_PROGRESS`**. Parent edits no source outside the fix loop.
 
 ## Verify
 
@@ -20,6 +20,8 @@ Run for each resolved worktree, as in `implement.md` §4 (`<name>` is the change
 ### Live check & visual verification
 - **Live check** (when `plan.md` has `### Live check`): start stack, exercise items, write before/after figures to `live-verification.md` (before from a detached merge-base worktree, then removed); failure enters **The fix loop**.
 - **Visual verification:** when the project declares `## visual verification` and `decision.json` does not set `visual.verify: skipped`, run `flow-guard visual-verdict -change <name> <wt> check` (it covers every change worktree whose diff touches `ui paths` or cannot be answered, and passes when none does). Exit 1: load `skills/flow/visual-verify.md` and run its loop (with an earlier PASS from the pre-panel run, limited to the screens/items the panel-fix diff touched, by step 4's scoped-re-run rule; a full run only when no earlier PASS exists), and re-run the check until it exits 0 before writing `IN_PROGRESS`. Exit 2: follow the guard's message (e.g. restore or drop a removed recorded worktree) and re-run; never treat it as a pass, and stop with `## Question` if it cannot be cleared.
+
+- **Graph check:** only for a worktree whose project declares `## graph check` (none declared: skip, not configured). Capture `changed=$(git -C <wt> -c core.quotePath=false diff --name-only <merge-base>..HEAD)` first (a failed `git diff` fails the step; never a bare pipe), then `printf '%s\n' "$changed" | flow-guard check-graph-trigger <wt>`: exit 0 → load `skills/flow/graph-check.md`, create its graph worktree and dispatch its one `graph-checker` with the app running per `## run`; exit 1 → skip; exit 2 with `GRAPH-TRIGGER-NOT-CONFIGURED` → skip; any other exit 2 → blocking (the declared section cannot be read): fix it and re-run. The graph commit and `newly failing:` tests join this verify, and `flow-guard check-tmp-log <wt>` must exit 0 in every touched worktree before `IN_PROGRESS`.
 
 ## The fix loop
 

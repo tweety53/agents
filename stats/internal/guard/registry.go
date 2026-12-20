@@ -8,6 +8,7 @@ import (
 	// Every family registers its guards from init(); the blank imports keep
 	// each registered even where guard uses nothing else of it.
 	_ "github.com/tweety53/agents/stats/internal/guard/gitops"
+	_ "github.com/tweety53/agents/stats/internal/guard/graph"
 	_ "github.com/tweety53/agents/stats/internal/guard/integrate"
 	_ "github.com/tweety53/agents/stats/internal/guard/plans"
 	_ "github.com/tweety53/agents/stats/internal/guard/visual"

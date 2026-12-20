@@ -145,10 +145,13 @@ func TextLines(text string) []string {
 // HeadingCount is how many lines of text (BOM stripped) are a
 // `## visual verification` heading — more than one is an ambiguous
 // declaration every caller refuses.
-func HeadingCount(text string) int {
+func HeadingCount(text string) int { return HeadingCountOf(text, Heading) }
+
+// HeadingCountOf is HeadingCount for any section heading pattern.
+func HeadingCountOf(text string, heading *regexp.Regexp) int {
 	n := 0
 	for _, l := range TextLines(text) {
-		if Heading.MatchString(strings.ToLower(l)) {
+		if heading.MatchString(strings.ToLower(l)) {
 			n++
 		}
 	}
@@ -162,12 +165,15 @@ var vvHeadingLine = regexp.MustCompile(`^#+[ \t\n\v\f\r]`)
 // section line; the section's own heading opens the section; any other
 // heading closes it — unless it is deeper than level 2 while inside, so a
 // `### sub` heading keeps the section open.
-func SectionLines(text string) []Line {
+func SectionLines(text string) []Line { return SectionLinesOf(text, Heading) }
+
+// SectionLinesOf is SectionLines for any section heading pattern.
+func SectionLinesOf(text string, heading *regexp.Regexp) []Line {
 	var out []Line
 	in := false
 	for i, l := range TextLines(text) {
 		if vvHeadingLine.MatchString(l) {
-			own := Heading.MatchString(strings.ToLower(l))
+			own := heading.MatchString(strings.ToLower(l))
 			level := len(l) - len(strings.TrimLeft(l, "#"))
 			if !(in && !own && level > 2) {
 				in = own

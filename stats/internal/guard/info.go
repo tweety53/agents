@@ -16,6 +16,8 @@ type Group struct {
 // Info is edited by hand: a guard missing here shows neither.
 var Info = map[string]Meta{
 	"check-visual-trigger": {Does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", Approved: true},
+	"check-graph-trigger":  {Does: "Tells the verify stage whether a diff touches graph check paths, so the graph-checker runs", Approved: true},
+	"check-tmp-log":        {Does: "Refuses a worktree whose tracked files still hold a graph check temporary log line", Approved: true},
 	"visual-verdict":       {Does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", Approved: true},
 	"kickoff-worktree":     {Does: "Creates a change's worktree on its own branch and records its base", Approved: true},
 	"prepare-workspace":    {Does: "Validates ## workspace isolation, exports per-worktree env vars; with --create also renders the change's design frames", Approved: true},
@@ -34,7 +36,7 @@ var Info = map[string]Meta{
 // Groups are the panels the page draws, in order: every script of flow-guard by
 // what it is for. A guard missing here lands in Other.
 var Groups = []Group{
-	{Title: "Checks", Note: "gates that can refuse", Guards: []string{"check-visual-trigger"}},
+	{Title: "Checks", Note: "gates that can refuse", Guards: []string{"check-visual-trigger", "check-graph-trigger", "check-tmp-log"}},
 	{Title: "Verify and test tooling", Note: "run, scope and prove the project's tests and captures", Guards: []string{"run-verify-list", "visual-verdict"}},
 	{Title: "Workspace and git", Note: "worktrees, bases and the main checkout", Guards: []string{"kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff"}},
 	{Title: "Pipeline orchestration", Note: "plan, land and tidy a change", Guards: []string{"integrate-change", "older-file", "plan-check", "review-decide", "pair-judge"}},

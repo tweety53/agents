@@ -168,6 +168,13 @@
     "describe": "Checking the UI after fix 2 · rest-gymie"
   },
   {
+    "key": "graph-check-1",
+    "role": "graph-checker",
+    "opener": "",
+    "category": "graph-checker",
+    "describe": "Checking the test graph"
+  },
+  {
     "key": "self-review-kan-1-pass",
     "role": "reviewer",
     "opener": "",

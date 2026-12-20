@@ -20,6 +20,7 @@ var Roles = []Entry{
 	{"panel-reviewer", "Review", "Reviews the branch on pass 1."},
 	{"panel-rerun", "Review", "Re-reviews the branch after a fix round."},
 	{"visual-verifier", "Verification", "Checks captured screenshots against mockups."},
+	{"graph-checker", "Verification", "Checks and fixes the test-selection graph links of changed backend files against the running app."},
 	{"self-review-pass", "Self-review", "Reviews a finished change and the run that built it."},
 	{"general", "General", "Triages `undecided` test failures and tasks no other role fits."},
 	{"pair-judge", "Pair choice", "Picks each dispatch's model and effort from its role's allowed pairs."},

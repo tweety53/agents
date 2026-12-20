@@ -59,6 +59,7 @@ var unrecordedRoles = []struct {
 	{regexp.MustCompile(`^operator-\d`), "operator-asked"},
 	{regexp.MustCompile(`^designer-\d`), "designer"},
 	{regexp.MustCompile(`^visual-verify-\d`), "visual-verifier"},
+	{regexp.MustCompile(`^graph-check-\d`), "graph-checker"},
 	{regexp.MustCompile(`^self-review-.*-pass\b`), "self-review-pass"},
 }
 
