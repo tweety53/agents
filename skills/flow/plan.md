@@ -3,6 +3,7 @@
 ## 1. Kickoff
 
 Jira key from args, else ask once (optional; a Jira failure never blocks: `⚠ Jira: skipped — <reason>`).
+**Base first:** the issue description's very first line must be `Base: <branch>` (bare branch name). Present → that branch is `<base>` for every repo of the change. Absent, unreadable, or no Jira issue → before anything else in planning (no explorer, no kickoff), ask the operator once which branch the change is cut from and lands on; never default to origin/HEAD silently.
 Name `<lowercased-key>-<slug>`, or `<slug>` without a key (slug `[a-z0-9-]+`, ≤48 chars); resume an existing `<lowercased-key>-*` match, ask if several. `STARTED` → **Resuming**.
 Transition issue to In Progress, begin stage, write `STARTED`, and create worktree (from here never touch the main checkout):
 
