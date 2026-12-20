@@ -108,5 +108,8 @@ func EnvHarness(env Env) string {
 	if env.Getenv("CLAUDECODE") == "1" {
 		return "claude-code"
 	}
+	if env.Getenv("ANTIGRAVITY_AGENT") == "1" || env.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+		return "antigravity"
+	}
 	return ""
 }

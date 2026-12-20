@@ -994,8 +994,12 @@ func checkDispatchEndFields(outcome, cause, tokens string, stderr io.Writer, get
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return nil, false
 	}
-	if tokens != "" && getenv("CLAUDE_CODE_SESSION_ID") != "" {
-		fmt.Fprintln(stderr, "flow: -tokens is refused where CLAUDE_CODE_SESSION_ID is set -- the harvester credits this row from the Claude Code transcript")
+	if tokens != "" && caller.SessionID(getenv) != "" {
+		if getenv("CLAUDE_CODE_SESSION_ID") != "" {
+			fmt.Fprintln(stderr, "flow: -tokens is refused where CLAUDE_CODE_SESSION_ID is set -- the harvester credits this row from the Claude Code transcript")
+		} else {
+			fmt.Fprintln(stderr, "flow: -tokens is refused where ANTIGRAVITY_CONVERSATION_ID is set -- the harvester credits this row from the Antigravity transcript")
+		}
 		return nil, false
 	}
 	return report, true

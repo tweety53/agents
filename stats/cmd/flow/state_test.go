@@ -68,7 +68,16 @@ func (e testEnv) stateRoot() string { return e["FLOW_STATE_DIR"] }
 // would otherwise leak that export into every test -- a test that wants one sets it.
 func newTestEnv(t *testing.T) testEnv {
 	t.Helper()
-	return testEnv{"FLOW_STATE_DIR": t.TempDir(), "FLOW_RECORDS_ADDR": "", "FLOW_ADDR": "", "CLAUDE_CODE_SESSION_ID": "", "FLOW_CALLER_AGENT": ""}
+	return testEnv{
+		"FLOW_STATE_DIR":              t.TempDir(),
+		"FLOW_RECORDS_ADDR":           "",
+		"FLOW_ADDR":                   "",
+		"CLAUDE_CODE_SESSION_ID":      "",
+		"CLAUDECODE":                  "",
+		"ANTIGRAVITY_CONVERSATION_ID": "",
+		"ANTIGRAVITY_AGENT":           "",
+		"FLOW_CALLER_AGENT":           "",
+	}
 }
 
 // deadPortAddr is a flowd address nothing serves: routedDeps refuses it the

@@ -135,7 +135,7 @@ func isOctal(c byte) bool { return c >= '0' && c <= '7' }
 
 // lookup is the agent the hook recorded for the shell this process runs under, "" when none is.
 func lookup(getenv func(string) string) string {
-	dir, session := Dir(getenv("HOME")), getenv(SessionEnv)
+	dir, session := Dir(getenv("HOME")), SessionID(getenv)
 	if dir == "" || session == "" {
 		return ""
 	}

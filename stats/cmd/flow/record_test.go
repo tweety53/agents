@@ -1539,7 +1539,7 @@ func TestInferChangeExecutorBranch(t *testing.T) {
 
 func TestResolveHarnessUnderClaudeCode(t *testing.T) {
 	t.Parallel()
-	env := testEnv{"FLOW_HARNESS": "", "CLAUDECODE": "1"}
+	env := testEnv{"FLOW_HARNESS": "", "CLAUDECODE": "1", "ANTIGRAVITY_AGENT": "", "ANTIGRAVITY_CONVERSATION_ID": ""}
 	if got := resolveHarness("", env.get); got != "claude-code" {
 		t.Errorf("resolveHarness under CLAUDECODE=1 = %q, want claude-code", got)
 	}
@@ -1549,6 +1549,10 @@ func TestResolveHarnessUnderClaudeCode(t *testing.T) {
 	env["CLAUDECODE"] = ""
 	if got := resolveHarness("", env.get); got != defaultHarness {
 		t.Errorf("resolveHarness outside a harness = %q, want %q", got, defaultHarness)
+	}
+	env["ANTIGRAVITY_CONVERSATION_ID"] = "ag-1"
+	if got := resolveHarness("", env.get); got != "antigravity" {
+		t.Errorf("resolveHarness under ANTIGRAVITY_CONVERSATION_ID = %q, want antigravity", got)
 	}
 }
 

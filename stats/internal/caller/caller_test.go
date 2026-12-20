@@ -22,6 +22,12 @@ func TestToken(t *testing.T) {
 	if got := For("s1", ""); got != main {
 		t.Errorf("For(s1, \"\") = %q, want %q", got, main)
 	}
+	if got := Token(env(map[string]string{AntigravitySessionEnv: "ag-1"})); got != "cc-ag-1-main" {
+		t.Errorf("antigravity token = %q, want cc-ag-1-main", got)
+	}
+	if got := SessionID(env(map[string]string{SessionEnv: "s1", AntigravitySessionEnv: "ag-1"})); got != "s1" {
+		t.Errorf("SessionID(both) = %q, want s1", got)
+	}
 }
 
 func TestStrip(t *testing.T) {

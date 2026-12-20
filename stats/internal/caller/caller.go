@@ -28,7 +28,15 @@ const (
 	AgentEnv = "FLOW_CALLER_AGENT"
 	// SessionEnv is the harness session id every agent of a session shares.
 	SessionEnv = "CLAUDE_CODE_SESSION_ID"
+	// AntigravitySessionEnv is Antigravity CLI's conversation id, shared by the session's shell calls.
+	AntigravitySessionEnv = "ANTIGRAVITY_CONVERSATION_ID"
 )
+
+// SessionID is the active harness's session id from the environment:
+// CLAUDE_CODE_SESSION_ID, else ANTIGRAVITY_CONVERSATION_ID, else "".
+func SessionID(getenv func(string) string) string {
+	return cmp.Or(getenv(SessionEnv), getenv(AntigravitySessionEnv))
+}
 
 // For is the token of agent (empty: the main thread) in session; empty when session is.
 func For(session, agent string) string {
@@ -44,11 +52,12 @@ func For(session, agent string) string {
 // Token is the calling agent's token: AgentEnv, else the agent the hook recorded for the shell
 // this process runs under (record.go), else the main thread.
 func Token(getenv func(string) string) string {
+	session := SessionID(getenv)
 	agent := getenv(AgentEnv)
-	if agent == "" && getenv(SessionEnv) != "" {
+	if agent == "" && session != "" {
 		agent = lookup(getenv)
 	}
-	return For(getenv(SessionEnv), agent)
+	return For(session, agent)
 }
 
 // Strip removes every leading `-caller-agent <id>` from args, returning the rest and the first

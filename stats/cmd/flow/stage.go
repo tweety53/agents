@@ -164,8 +164,9 @@ func finishStageIdentityFlags(deps cmdDeps, fset *flag.FlagSet, pos []string, f 
 }
 
 // resolveHarness returns harnessFlag if set, else FLOW_HARNESS, else
-// claude-code where Claude Code's CLAUDECODE=1 is set, else defaultHarness
-// -- never empty, since stage_runs.harness is NOT NULL.
+// claude-code where Claude Code's CLAUDECODE=1 is set, else antigravity where
+// Antigravity CLI's ANTIGRAVITY_AGENT=1 or ANTIGRAVITY_CONVERSATION_ID is set,
+// else defaultHarness -- never empty, since stage_runs.harness is NOT NULL.
 func resolveHarness(harnessFlag string, getenv func(string) string) string {
 	if harnessFlag != "" {
 		return harnessFlag
@@ -176,13 +177,16 @@ func resolveHarness(harnessFlag string, getenv func(string) string) string {
 	if getenv("CLAUDECODE") == "1" {
 		return "claude-code"
 	}
+	if getenv("ANTIGRAVITY_AGENT") == "1" || getenv("ANTIGRAVITY_CONVERSATION_ID") != "" {
+		return "antigravity"
+	}
 	return defaultHarness
 }
 
 // sessionIDFromEnv returns the harness session id from the environment
-// (CLAUDE_CODE_SESSION_ID), or nil when it is unset.
+// (CLAUDE_CODE_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID), or nil when unset.
 func sessionIDFromEnv(getenv func(string) string) *string {
-	if v := getenv("CLAUDE_CODE_SESSION_ID"); v != "" {
+	if v := caller.SessionID(getenv); v != "" {
 		return &v
 	}
 	return nil

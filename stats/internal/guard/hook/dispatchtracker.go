@@ -594,8 +594,14 @@ func dtSession(env core.Env, session, cwd, prompt string) dtRun {
 			continue
 		}
 		names := []string{branch}
+		if stripped := strings.TrimPrefix(branch, "flow/"); stripped != branch {
+			names = append(names, stripped)
+		}
 		if cut := dtRequestBranch.ReplaceAllString(branch, ""); cut != branch {
 			names = append(names, cut)
+			if stripped := strings.TrimPrefix(cut, "flow/"); stripped != cut {
+				names = append(names, stripped)
+			}
 		}
 		for _, name := range names {
 			if run, err := dtLatestRun(env, url.Values{"name": {name}, "project_key": {core.ProjectKey(main)}}, hookBound(env, 2*time.Second)); run.change != "" || err != nil {

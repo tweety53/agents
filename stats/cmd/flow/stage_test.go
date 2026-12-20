@@ -63,6 +63,8 @@ func TestStageBeginBody(t *testing.T) {
 			want: map[string]any{"changeName": "kan-16", "command": "/flow", "stage": "flow.implement", "harness": "claude-code", "sessionId": "sess-123", "sessionToken": tok}},
 		{name: "a default harness", env: map[string]string{"FLOW_HARNESS": ""}, extra: []string{"kan-16"}, set: []string{"harness"}},
 		{name: "session from the environment", env: map[string]string{"CLAUDE_CODE_SESSION_ID": ccSession}, extra: []string{"kan-16"}, want: map[string]any{"sessionId": ccSession}},
+		{name: "antigravity session and harness from the environment", env: map[string]string{"ANTIGRAVITY_AGENT": "1", "ANTIGRAVITY_CONVERSATION_ID": "ag-conv-1"}, noToken: true, extra: []string{"kan-16"},
+			want: map[string]any{"harness": "antigravity", "sessionId": "ag-conv-1", "sessionToken": "cc-ag-conv-1-main"}},
 		{name: "-session wins over the environment", env: map[string]string{"CLAUDE_CODE_SESSION_ID": ccSession}, extra: []string{"-session", "sess-flag", "kan-16"},
 			want: map[string]any{"sessionId": "sess-flag"}},
 		{name: "no session", extra: []string{"kan-16"}, absent: []string{"sessionId"}},
