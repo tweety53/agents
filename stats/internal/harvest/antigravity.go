@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,24 @@ func antigravitySessionID(path string) string {
 	return filepath.Base(filepath.Dir(path))
 }
 
+// isAntigravityTranscriptPath reports whether path is an Antigravity CLI
+// transcript (`<root>/<conversation-id>/.system_generated/logs/transcript.jsonl`).
+func isAntigravityTranscriptPath(path string) bool {
+	if filepath.Base(path) != "transcript.jsonl" {
+		return false
+	}
+	logsDir := filepath.Dir(path)
+	return filepath.Base(logsDir) == "logs" && filepath.Base(filepath.Dir(logsDir)) == ".system_generated"
+}
+
+// antigravitySiblingPath maps a parent Antigravity transcript path to another
+// conversation's transcript under the same brain root.
+func antigravitySiblingPath(parentPath, convID string) string {
+	// <root>/<parent-id>/.system_generated/logs/transcript.jsonl -> <root>/<convID>/.system_generated/logs/transcript.jsonl
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(parentPath))))
+	return filepath.Join(root, convID, ".system_generated", "logs", "transcript.jsonl")
+}
+
 type agLine struct {
 	StepIndex       int          `json:"step_index"`
 	Source          string       `json:"source"`
@@ -71,6 +90,7 @@ type agLine struct {
 	InputTokens     int64        `json:"input_tokens"`
 	CacheReadTokens int64        `json:"cache_read_tokens"`
 	OutputTokens    int64        `json:"output_tokens"`
+	Content         string       `json:"content"`
 	ToolCalls       []agToolCall `json:"tool_calls"`
 }
 
@@ -79,22 +99,58 @@ type agToolCall struct {
 	Args map[string]any `json:"args"`
 }
 
-// splitAntigravityModelEffort separates an Antigravity transcript's trailing
-// effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`, `medium`) so the
-// canonical model id matches a single pricing row while preserving effort.
-func splitAntigravityModelEffort(raw string) (model, effort string) {
-	m := strings.ToLower(strings.TrimSpace(raw))
-	for _, suf := range []string{"-minimal", "-low", "-medium", "-high"} {
-		if base, ok := strings.CutSuffix(m, suf); ok && base != "" {
-			return base, strings.TrimPrefix(suf, "-")
+var (
+	agSubagentConvID = regexp.MustCompile(`"conversationId"\s*:\s*"([0-9a-fA-F-]+)"`)
+	agPromptKeyLine  = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
+)
+
+func unquoteAgArg(v any) string {
+	s, _ := v.(string)
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		if uq, err := strconv.Unquote(s); err == nil {
+			s = strings.TrimSpace(uq)
 		}
 	}
-	return m, ""
+	return s
 }
 
-func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []CommandRecord) {
+func agInvokeKey(args map[string]any) string {
+	if prompt := unquoteAgArg(args["Prompt"]); prompt != "" {
+		if m := agPromptKeyLine.FindStringSubmatch(prompt); m != nil {
+			return m[1]
+		}
+	}
+	if role := unquoteAgArg(args["Role"]); role != "" {
+		if fields := strings.Fields(role); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+// splitAntigravityModelEffort separates an Antigravity transcript's trailing
+// effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`, `medium`) and
+// strips internal `-tiered` suffixes (`gemini-4-hydrogen-tiered-high` →
+// `gemini-4-hydrogen`, `high`) so the canonical model id matches pricing.
+func splitAntigravityModelEffort(raw string) (model, effort string) {
+	m := strings.ToLower(strings.TrimSpace(raw))
+	for _, suf := range []string{"-minimal", "-low", "-medium", "-xhigh", "-high", "-max"} {
+		if base, ok := strings.CutSuffix(m, suf); ok && base != "" {
+			m = base
+			effort = strings.TrimPrefix(suf, "-")
+			break
+		}
+	}
+	m = strings.TrimSuffix(m, "-tiered")
+	return m, effort
+}
+
+func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []CommandRecord, []AgentLaunch) {
 	var records []Record
 	var cmds []CommandRecord
+	var launches []AgentLaunch
+	var pendingSubagents []string
 	start := 0
 	for start < len(complete) {
 		idx := bytes.IndexByte(complete[start:], '\n')
@@ -109,6 +165,22 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 		}
 		var raw agLine
 		if err := json.Unmarshal(line, &raw); err != nil {
+			continue
+		}
+		if raw.Type == "GENERIC" {
+			if len(pendingSubagents) > 0 && strings.Contains(raw.Content, "Created the following subagent:") {
+				if m := agSubagentConvID.FindStringSubmatch(raw.Content); m != nil {
+					key := pendingSubagents[0]
+					pendingSubagents = pendingSubagents[1:]
+					if key != "" && sessionID != "" {
+						launches = append(launches, AgentLaunch{
+							SessionID: sessionID,
+							Key:       key,
+							AgentID:   m[1],
+						})
+					}
+				}
+			}
 			continue
 		}
 		if raw.Type != "PLANNER_RESPONSE" {
@@ -138,26 +210,24 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 			})
 		}
 		for _, tc := range raw.ToolCalls {
-			if tc.Name != "run_command" || tc.Args == nil {
+			if tc.Args == nil {
 				continue
 			}
-			cmdStr, _ := tc.Args["CommandLine"].(string)
-			cmdStr = strings.TrimSpace(cmdStr)
-			if len(cmdStr) >= 2 && cmdStr[0] == '"' && cmdStr[len(cmdStr)-1] == '"' {
-				if uq, err := strconv.Unquote(cmdStr); err == nil {
-					cmdStr = uq
+			switch tc.Name {
+			case "run_command":
+				if cmdStr := unquoteAgArg(tc.Args["CommandLine"]); cmdStr != "" {
+					cmds = append(cmds, CommandRecord{
+						Timestamp: ts,
+						SessionID: sessionID,
+						Command:   cmdStr,
+					})
 				}
-			}
-			if cmdStr != "" {
-				cmds = append(cmds, CommandRecord{
-					Timestamp: ts,
-					SessionID: sessionID,
-					Command:   cmdStr,
-				})
+			case "invoke_subagent":
+				pendingSubagents = append(pendingSubagents, agInvokeKey(tc.Args))
 			}
 		}
 	}
-	return records, cmds
+	return records, cmds, launches
 }
 
 // ReadNewAntigravityRecords reads complete lines appended to path since offset.
@@ -192,10 +262,11 @@ func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Ba
 		return Batch{NewOffset: offset}, nil
 	}
 	sid := antigravitySessionID(path)
-	recs, cmds := parseAntigravityComplete(complete, sid)
+	recs, cmds, launches := parseAntigravityComplete(complete, sid)
 	return Batch{
 		Records:   recs,
 		Commands:  cmds,
+		Launches:  launches,
 		NewOffset: offset + int64(len(complete)),
 	}, nil
 }

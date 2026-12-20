@@ -773,3 +773,44 @@ func TestReadNewAntigravityRecordsParsesUsageEffortAndCommands(t *testing.T) {
 		t.Errorf("RunOnce committed %d files, want 1 (transcript_full.jsonl must be ignored)", n)
 	}
 }
+
+func TestAntigravitySubagentLaunchAndTieredModel(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	parentID := "022ec15f-8934-4189-ab82-e699bd250eeb"
+	childID := "1a4a3dee-fecb-42a2-9f8a-874a8291e6a0"
+	parentDir := filepath.Join(root, parentID, ".system_generated", "logs")
+	childDir := filepath.Join(root, childID, ".system_generated", "logs")
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(childDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parentBody := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-20T21:20:50Z","model":"gemini-4-neon-medium","input_tokens":100,"output_tokens":20,"tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"explore-1 gymie items\"","Prompt":"\"Role: explorer\\nKey: explore-1\\nDo stuff\""}}]}` + "\n" +
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","created_at":"2026-12-20T21:20:56Z","content":"Created the following subagent:\n{\n  \"conversationId\": \"` + childID + `\"\n}"}` + "\n"
+	childBody := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-20T21:21:00Z","model":"gemini-4-hydrogen-tiered-high","input_tokens":500,"cache_read_tokens":2000,"output_tokens":90}` + "\n"
+	parentPath := filepath.Join(parentDir, "transcript.jsonl")
+	childPath := filepath.Join(childDir, "transcript.jsonl")
+	if err := os.WriteFile(parentPath, []byte(parentBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(childBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pb, err := harvest.ReadNewAntigravityRecords(parentPath, 0, nil)
+	if err != nil {
+		t.Fatalf("parent ReadNewAntigravityRecords: %v", err)
+	}
+	if len(pb.Launches) != 1 || pb.Launches[0].SessionID != parentID || pb.Launches[0].Key != "explore-1" || pb.Launches[0].AgentID != childID {
+		t.Fatalf("Launches = %+v, want [{SessionID:%s Key:explore-1 AgentID:%s}]", pb.Launches, parentID, childID)
+	}
+	cb, err := harvest.ReadNewAntigravityRecords(childPath, 0, nil)
+	if err != nil {
+		t.Fatalf("child ReadNewAntigravityRecords: %v", err)
+	}
+	if len(cb.Records) != 1 || cb.Records[0].Model != "gemini-4-hydrogen" || cb.Records[0].Effort != "high" {
+		t.Fatalf("child Records = %+v, want model=gemini-4-hydrogen effort=high", cb.Records)
+	}
+}

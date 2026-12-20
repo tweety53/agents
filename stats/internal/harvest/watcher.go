@@ -578,6 +578,12 @@ func (w *Watcher) attributeDispatches(ctx context.Context, records []Record, pat
 		w.attributeAgentFile(ctx, records, path, agentID)
 		return
 	}
+	if isAntigravityTranscriptPath(path) {
+		if agentID := antigravitySessionID(path); agentID != "" {
+			w.attributeAgentFile(ctx, records, path, agentID)
+		}
+		return
+	}
 
 	deltas, err := w.dispatchAttributor.Attribute(ctx, records)
 	if err != nil {
@@ -1219,8 +1225,11 @@ func (w *Watcher) stampLoopLaunches(ctx context.Context, path string, launches [
 // file, Claude keeping every agent of a session flat in one subagents/
 // directory; a path that names none is silence, like an unpaired launch.
 func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentID string) {
+	ag := isAntigravityTranscriptPath(parentPath)
 	agentPath := filepath.Join(strings.TrimSuffix(parentPath, ".jsonl"), subagentsDirName, "agent-"+agentID+".jsonl")
-	if IsAgentTranscriptPath(parentPath) {
+	if ag {
+		agentPath = antigravitySiblingPath(parentPath, agentID)
+	} else if IsAgentTranscriptPath(parentPath) {
 		agentPath = filepath.Join(filepath.Dir(parentPath), "agent-"+agentID+".jsonl")
 	}
 	offset, found, err := w.sink.GetHarvestOffset(ctx, agentPath)
@@ -1235,7 +1244,13 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 	if err != nil || int64(len(raw)) < offset {
 		return
 	}
-	w.attributeAgentFile(ctx, ParseAssistantRecords(raw[:offset]), agentPath, agentID)
+	var recs []Record
+	if ag {
+		recs, _, _ = parseAntigravityComplete(raw[:offset], agentID)
+	} else {
+		recs = ParseAssistantRecords(raw[:offset])
+	}
+	w.attributeAgentFile(ctx, recs, agentPath, agentID)
 }
 
 // carriedMessage is the message a path's previous committed read ended
