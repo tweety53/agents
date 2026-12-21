@@ -140,3 +140,16 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 
 	}
 }
+
+// TestPlanStageSavesThePlan pins that the plan stage keeps tasks.md in flowd
+// before it ends: the dashboard's task list falls back to that copy when a
+// live change's worktree loses .flow/changes/<name>/.
+func TestPlanStageSavesThePlan(t *testing.T) {
+	t.Parallel()
+	body := repoText(t, "skills/flow/plan.md")
+	save := strings.Index(body, "flow change save -C <abs-worktree> <name>")
+	end := strings.Index(body, "flow stage end -command '/flow' -stage flow.plan")
+	if save < 0 || end < 0 || save > end {
+		t.Errorf("skills/flow/plan.md: want `flow change save -C <abs-worktree> <name>` before the flow.plan stage end (save at %d, end at %d)", save, end)
+	}
+}

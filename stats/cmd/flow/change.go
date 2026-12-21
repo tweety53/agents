@@ -28,8 +28,9 @@ save keeps the files of a change that outlive its worktree in flowd
 change holding neither saves nothing and exits 0. It also keeps every *-report-*.md and
 visual-manifest-*.json under .flow/sdd/ of that worktree and of every
 other worktree the change's record names, each as
-reports.<repository>.<file>; one that cannot be read or saved is skipped. Every /flow* cleanup runs it once, before the
-worktrees are removed. A second save replaces the bodies.
+reports.<repository>.<file>; one that cannot be read or saved is skipped. The plan stage runs it once the plan is decided, so a
+live change whose worktree loses its plan still shows its tasks; every
+/flow* cleanup runs it once more, before the worktrees are removed. A second save replaces the bodies.
 
 file prints one saved file's body on stdout; exit 1 when flowd holds none.
 

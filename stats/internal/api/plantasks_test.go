@@ -184,3 +184,16 @@ func TestPlanTasksPrefersTheWorktreeOverTheSavedPlan(t *testing.T) {
 		t.Fatalf("planTasks = %+v, want the worktree's Live", got)
 	}
 }
+
+// TestPlanTasksLiveChangeFallsBackToTheSavedPlan pins that a live change
+// whose worktree lost its tasks.md reads the copy the plan stage saved, a
+// committed task done though the saved copy is unticked.
+func TestPlanTasksLiveChangeFallsBackToTheSavedPlan(t *testing.T) {
+	t.Parallel()
+	h, project := savedPlanStore(t, "kan-1", "- [ ] 1. One\n- [ ] 2. Two\n")
+	row := store.LiveStateRow{ProjectKey: project, Name: "kan-1", State: store.StateStarted, RepoRoots: []string{t.TempDir()}, CommittedTasks: []string{"1"}}
+	got := planTasks(row, h.savedFile(context.Background()))
+	if len(got) != 2 || got[0].State != "done" || got[1].State != "pending" {
+		t.Fatalf("planTasks = %+v, want 1 done, 2 pending", got)
+	}
+}

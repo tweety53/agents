@@ -50,8 +50,11 @@ Before running the commands below (also on resume here), leave nothing open: ask
 
 ```bash
 flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
+flow change save -C <abs-worktree> <name> || echo 'warning: plan not saved to flowd'
 flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```
+
+The plan save keeps `tasks.md` in flowd so the dashboard still lists the tasks if the worktree loses it; a failed save only warns and the stage still ends.
 
 ## Handoff
 
