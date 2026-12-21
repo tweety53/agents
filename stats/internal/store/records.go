@@ -1556,6 +1556,98 @@ func (s *Store) DispatchWindowsForAgent(ctx context.Context, agentID string) ([]
 	return out, nil
 }
 
+// antigravityAgentID matches an Antigravity conversation id, the agent id an
+// Antigravity subagent's row carries (a UUID; Claude's ids are bare hex).
+const antigravityAgentID = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+
+// harvesterOwnsEnd is the predicate on a dispatches row d that the
+// harvester's ends and reopens may touch: an end nobody set, or one the
+// harvester set itself. A hand-set outcome (blocked, failed, ...) stays.
+const harvesterOwnsEnd = `COALESCE(d.outcome, 'completed') = 'completed'`
+
+// EndAgentDispatch ends at endedAt every row carrying agentID begun by
+// endedAt that is still open, and extends to endedAt every one the
+// harvester ended earlier -- an Antigravity subagent's rows, which no hook
+// ever ends (harvest.DispatchAgentStamper). It writes ended_at, and outcome
+// completed where none is set, by row id and nothing else: no minimum window
+// applies, as the instant is the transcript's own. An auto-opened stage run
+// ends with its last open row, as EndDispatch ends it. ended is false, with
+// a nil error, when no row qualifies.
+func (s *Store) EndAgentDispatch(ctx context.Context, agentID string, endedAt time.Time) (bool, error) {
+	if agentID == "" || agentID == "inline" {
+		return false, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `
+		UPDATE dispatches d SET ended_at = $2, outcome = COALESCE(d.outcome, 'completed')
+		WHERE d.agent_id = $1 AND d.started_at <= $2
+		  AND (d.ended_at IS NULL OR (d.ended_at < $2 AND `+harvesterOwnsEnd+`))
+		RETURNING d.stage_run_id`, agentID, endedAt)
+	if err != nil {
+		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
+	}
+	runs, err := pgx.CollectRows(rows, pgx.RowTo[*int64])
+	if err != nil {
+		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
+	}
+	for _, run := range runs {
+		if run == nil {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE stage_runs sr SET ended_at = GREATEST($2, sr.started_at), outcome = 'completed'
+			WHERE sr.id = $1 AND sr.auto_opened AND sr.ended_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.stage_run_id = sr.id AND d.ended_at IS NULL)`,
+			*run, endedAt); err != nil {
+			return false, fmt.Errorf("store: end agent dispatch %s: close auto stage run: %w", agentID, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("store: end agent dispatch %s: %w", agentID, err)
+	}
+	return len(runs) > 0, nil
+}
+
+// ReopenAgentDispatch clears ended_at and outcome on every row carrying
+// agentID that began by at and that the harvester ended before it: an
+// Antigravity agent that took another model step after its final response
+// is running again. A hand-set outcome stays. An auto-opened stage run its
+// end closed stays closed.
+func (s *Store) ReopenAgentDispatch(ctx context.Context, agentID string, at time.Time) (bool, error) {
+	if agentID == "" || agentID == "inline" {
+		return false, nil
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE dispatches d SET ended_at = NULL, outcome = NULL
+		WHERE d.agent_id = $1 AND d.started_at <= $2 AND d.ended_at < $2 AND `+harvesterOwnsEnd, agentID, at)
+	if err != nil {
+		return false, fmt.Errorf("store: reopen agent dispatch %s: %w", agentID, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// OpenAgentDispatchIDs lists, in id order, up to limit distinct Antigravity
+// agent ids greater than after that open rows carry -- one page of the
+// harvester's rotating end sweep.
+func (s *Store) OpenAgentDispatchIDs(ctx context.Context, after string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT agent_id FROM dispatches
+		WHERE ended_at IS NULL AND agent_id > $1 AND agent_id ~ '`+antigravityAgentID+`'
+		ORDER BY agent_id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: open agent dispatch ids: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("store: open agent dispatch ids: %w", err)
+	}
+	return ids, nil
+}
+
 // DispatchEndedAt reads the id, ended_at and agent id of the latest row
 // recorded under (sessionToken, key) -- harvest.DispatchAgentStamper's
 // answer to the settle pass. endedAt is zero while the row is open, and

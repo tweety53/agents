@@ -35,6 +35,18 @@ type DispatchAgentStamper interface {
 	// no agent -- the settle pass stamps exactly the row DispatchEndedAt
 	// checked, never an older row sharing its key.
 	MarkDispatchInline(ctx context.Context, id int64) (marked bool, err error)
+	// EndAgentDispatch ends, outcome completed at endedAt, every row
+	// carrying agentID begun by endedAt that is open or ended earlier -- an
+	// Antigravity subagent's rows, which no hook ever ends
+	// (Watcher.syncAntigravityAgent).
+	EndAgentDispatch(ctx context.Context, agentID string, endedAt time.Time) (ended bool, err error)
+	// ReopenAgentDispatch clears the end of every row carrying agentID that
+	// ended before at: the agent acted again after its final response.
+	ReopenAgentDispatch(ctx context.Context, agentID string, at time.Time) (reopened bool, err error)
+	// OpenAgentDispatchIDs lists, in id order, up to limit distinct
+	// Antigravity agent ids after the id after that open rows carry
+	// (Watcher.sweepAntigravityEnds pages through them).
+	OpenAgentDispatchIDs(ctx context.Context, after string, limit int) ([]string, error)
 }
 
 // Deps is everything a Watcher needs beyond its root, its sink and its
@@ -154,6 +166,21 @@ func (NoDeps) DispatchEndedAt(ctx context.Context, sessionToken, key string) (id
 // MarkDispatchInline never marks a row.
 func (NoDeps) MarkDispatchInline(ctx context.Context, id int64) (marked bool, err error) {
 	return false, nil
+}
+
+// EndAgentDispatch never ends a row.
+func (NoDeps) EndAgentDispatch(ctx context.Context, agentID string, endedAt time.Time) (ended bool, err error) {
+	return false, nil
+}
+
+// ReopenAgentDispatch never reopens a row.
+func (NoDeps) ReopenAgentDispatch(ctx context.Context, agentID string, at time.Time) (reopened bool, err error) {
+	return false, nil
+}
+
+// OpenAgentDispatchIDs lists no agent.
+func (NoDeps) OpenAgentDispatchIDs(ctx context.Context, after string, limit int) ([]string, error) {
+	return nil, nil
 }
 
 // InlineDispatchID never finds a row.

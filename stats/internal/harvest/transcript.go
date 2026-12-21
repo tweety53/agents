@@ -672,7 +672,12 @@ type Batch struct {
 	Launches  []AgentLaunch
 	Denials   []time.Time
 	OpenCalls []string
-	NewOffset int64
+	// AgentEnd and AgentActive are an Antigravity conversation's agent
+	// finishing, or acting after it finished, in this batch
+	// (antigravityAgentState); zero when it did neither.
+	AgentEnd    time.Time
+	AgentActive time.Time
+	NewOffset   int64
 }
 
 // agentToolNames are the tool names whose tool_use dispatches a subagent,

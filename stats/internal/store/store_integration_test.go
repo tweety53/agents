@@ -188,6 +188,70 @@ func TestRecordsInsertAndQuery(t *testing.T) {
 				t.Errorf("RecordDispatch returned %+v, want every field of %+v round-tripped", got, in)
 			}
 		}},
+		{"an agent's rows end, extend and reopen by its agent id", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			n := time.Now().UnixNano()
+			agentID := fmt.Sprintf("%08x-1111-4111-8111-%012x", uint32(n), uint64(n)&0xffffffffffff)
+			claudeID := fmt.Sprintf("a%016x", uint64(n))
+			for i, key := range []string{"explore-1", "explore-1-blocked", "explore-1-resume", "claude-1"} {
+				in := baseDispatch("explorer", "gemini-4-neon")
+				in.Key, in.SessionToken, in.AgentID = key, "ag-session", agentID
+				if key == "claude-1" {
+					in.AgentID = claudeID
+				}
+				in.StartedAt = in.StartedAt.Add(time.Duration(i) * 30 * time.Second)
+				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", key, err)
+				}
+			}
+			start := baseDispatch("", "").StartedAt
+			if _, err := st.EndDispatch(ctx, projectKey, "kan-1", records.DispatchEnd{
+				SessionToken: "ag-session", Key: "explore-1-blocked", Outcome: "blocked", CommitSHA: "abc1234", EndedAt: start.Add(2 * time.Minute),
+			}); err != nil {
+				t.Fatalf("hand end: %v", err)
+			}
+			ids, err := st.OpenAgentDispatchIDs(ctx, "", 1000)
+			if err != nil || !slices.Contains(ids, agentID) || slices.Contains(ids, claudeID) {
+				t.Fatalf("OpenAgentDispatchIDs = %v, %v, want %s and never the Claude id %s", ids, err, agentID, claudeID)
+			}
+			if ids, err := st.OpenAgentDispatchIDs(ctx, agentID, 1000); err != nil || slices.Contains(ids, agentID) {
+				t.Fatalf("OpenAgentDispatchIDs after %s = %v, %v, want only later ids", agentID, ids, err)
+			}
+			if ended, err := st.EndAgentDispatch(ctx, agentID, start.Add(-time.Hour)); err != nil || ended {
+				t.Fatalf("end before any start: ended = %v, err = %v, want false, nil", ended, err)
+			}
+			ends := func() []string {
+				rows, err := pool.Query(ctx, `SELECT COALESCE(to_char(ended_at AT TIME ZONE 'UTC', 'HH24:MI:SS'), 'open') || ' ' || COALESCE(outcome, '-') || ' ' || COALESCE(commit_sha, '-') FROM dispatches WHERE agent_id = $1 ORDER BY started_at`, agentID)
+				if err != nil {
+					t.Fatalf("read rows: %v", err)
+				}
+				out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					t.Fatalf("read rows: %v", err)
+				}
+				return out
+			}
+			blocked := "09:02:00 blocked abc1234"
+			for _, step := range []struct {
+				name string
+				do   func() (bool, error)
+				want []string
+			}{
+				// The resume row began 1 s before this end: no minimum window applies.
+				{"end closes every open row", func() (bool, error) { return st.EndAgentDispatch(ctx, agentID, start.Add(61*time.Second)) }, []string{"09:01:01 completed -", blocked, "09:01:01 completed -"}},
+				{"activity reopens the harvester's ends only", func() (bool, error) { return st.ReopenAgentDispatch(ctx, agentID, start.Add(10*time.Minute)) }, []string{"open - -", blocked, "open - -"}},
+				{"a later end closes them again", func() (bool, error) { return st.EndAgentDispatch(ctx, agentID, start.Add(20*time.Minute)) }, []string{"09:20:00 completed -", blocked, "09:20:00 completed -"}},
+				{"an earlier end never shortens them", func() (bool, error) { return st.EndAgentDispatch(ctx, agentID, start.Add(15*time.Minute)) }, []string{"09:20:00 completed -", blocked, "09:20:00 completed -"}},
+				{"a later end extends them", func() (bool, error) { return st.EndAgentDispatch(ctx, agentID, start.Add(25*time.Minute)) }, []string{"09:25:00 completed -", blocked, "09:25:00 completed -"}},
+			} {
+				if _, err := step.do(); err != nil {
+					t.Fatalf("%s: %v", step.name, err)
+				}
+				if got := ends(); !slices.Equal(got, step.want) {
+					t.Fatalf("%s: rows = %v, want %v", step.name, got, step.want)
+				}
+			}
+		}},
 		{"a replayed dispatch key is one row", func(t *testing.T, projectKey string) {
 			seedChange(t, st, projectKey, "kan-1")
 			in := baseDispatch("implementer", "opus")

@@ -1,10 +1,12 @@
 package harvest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -160,6 +162,9 @@ type Source struct {
 	// contract (transcript.go): records and commands from the complete
 	// portion only, the new offset covering no partial trailing line.
 	ReadNew func(path string, offset int64, openAgentCalls map[string]bool) (Batch, error)
+	// Antigravity marks an Antigravity brain root, whose agents' open rows
+	// RunOnce sweeps for ends (Watcher.sweepAntigravityEnds).
+	Antigravity bool
 }
 
 // NewClaudeSource builds the source over a Claude Code transcripts root
@@ -273,6 +278,14 @@ type Watcher struct {
 	// dropped; a dropped candidate stays unsettled, the ordinary silence.
 	settleCandidates map[string][]dispatchBeginEvent
 	launchInstants   map[string][]time.Time
+	// agSwept is each open Antigravity agent's transcript size at its last
+	// sweep (sweepAntigravityEnds), so an unchanged file is not re-read.
+	agSwept map[string]int64
+	// agSweepFailed holds the agents whose sweep end failed and was warned.
+	agSweepFailed map[string]bool
+	// agSweepCursor is the last agent id the previous sweep page reached;
+	// empty starts from the first.
+	agSweepCursor string
 }
 
 // NewWatcher builds a Watcher over sources (each root scanned recursively
@@ -302,6 +315,8 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 		openAgentCalls:      make(map[string]map[string]bool),
 		settleCandidates:    make(map[string][]dispatchBeginEvent),
 		launchInstants:      make(map[string][]time.Time),
+		agSwept:             make(map[string]int64),
+		agSweepFailed:       make(map[string]bool),
 	}
 }
 
@@ -440,6 +455,7 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			// concurrent harvester is re-read from the same offset next cycle,
 			// so its launches are processed exactly once.
 			w.stampLaunches(ctx, path, launches)
+			w.syncAntigravityAgent(ctx, path, batch.AgentEnd, batch.AgentActive)
 			w.settleClosedRows(ctx, path, records, commands, launches, denials, newOffset)
 			w.rememberOpenAgentCalls(path, batch.OpenCalls)
 
@@ -517,6 +533,11 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 		}
 	}
 
+	for _, source := range w.sources {
+		if source.Antigravity {
+			w.sweepAntigravityEnds(ctx, source.Root)
+		}
+	}
 	return touchedFiles, nil
 }
 
@@ -1215,6 +1236,8 @@ func (w *Watcher) stampLoopLaunches(ctx context.Context, path string, launches [
 // transcript -- or, for a launch a subagent made, beside the launcher's own
 // file, Claude keeping every agent of a session flat in one subagents/
 // directory; a path that names none is silence, like an unpaired launch.
+// An Antigravity agent that already finished in those bytes has its row
+// ended here too, its final response being past the committed offset.
 func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentID string) {
 	ag := isAntigravityTranscriptPath(parentPath)
 	agentPath := filepath.Join(strings.TrimSuffix(parentPath, ".jsonl"), subagentsDirName, "agent-"+agentID+".jsonl")
@@ -1227,12 +1250,18 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 	if err != nil || !found || offset == 0 {
 		return
 	}
-	windows, err := w.deps.DispatchWindowsForAgent(ctx, agentID)
-	if err != nil || len(windows) != 1 {
-		return
-	}
 	raw, err := os.ReadFile(agentPath)
 	if err != nil || int64(len(raw)) < offset {
+		return
+	}
+	if ag {
+		// Ending never double-counts, so it is not gated on the sole-window
+		// rule below that guards the credit.
+		end, active := antigravityAgentState(raw[:offset])
+		w.syncAntigravityAgent(ctx, agentPath, end, active)
+	}
+	windows, err := w.deps.DispatchWindowsForAgent(ctx, agentID)
+	if err != nil || len(windows) != 1 {
 		return
 	}
 	var recs []Record
@@ -1243,6 +1272,136 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 		recs = ParseAssistantRecords(raw[:offset])
 	}
 	w.attributeAgentFile(ctx, recs, agentPath, agentID)
+}
+
+// syncAntigravityAgent applies an Antigravity agent's lifecycle, read from
+// its transcript at path, to its dispatch rows: end (its final response)
+// ends or extends them; otherwise active (activity after an end) reopens a
+// row ended before it. Both zero changes nothing. A failed write is warned
+// and stepped over; sweepAntigravityEnds retries an end the next cycle.
+func (w *Watcher) syncAntigravityAgent(ctx context.Context, path string, end, active time.Time) {
+	if !isAntigravityTranscriptPath(path) {
+		return
+	}
+	agentID := antigravitySessionID(path)
+	if agentID == "" {
+		return
+	}
+	switch {
+	case !end.IsZero():
+		if _, err := w.deps.EndAgentDispatch(ctx, agentID, end); err != nil {
+			w.warn("harvest: end antigravity agent dispatch failed, the sweep retries it", "path", path, "agent_id", agentID, "error", err)
+		}
+	case !active.IsZero():
+		if _, err := w.deps.ReopenAgentDispatch(ctx, agentID, active); err != nil {
+			w.warn("harvest: reopen antigravity agent dispatch failed, the row reads ended until its next end", "path", path, "agent_id", agentID, "error", err)
+		}
+	}
+}
+
+// agSweepLimit bounds how many open rows one sweep looks at, and
+// agSweepTail how much of each agent's transcript it reads.
+const (
+	agSweepLimit = 200
+	agSweepTail  = 64 << 10
+)
+
+// sweepAntigravityEnds ends the open dispatch rows of Antigravity agents
+// whose transcript under root already ends on a final response: rows whose
+// end was harvested before the harvester read ends, or whose end write
+// failed. Each cycle takes the next page of open agents after the last one
+// swept, wrapping around, so rows that cannot end never starve the rest.
+// Only the transcript's tail is read, and only when its size changed since
+// this Watcher last swept it; a failed write is retried each cycle and
+// warned once per agent.
+func (w *Watcher) sweepAntigravityEnds(ctx context.Context, root string) {
+	after := w.agSweepCursor
+	ids, err := w.deps.OpenAgentDispatchIDs(ctx, after, agSweepLimit)
+	if err != nil {
+		w.warn("harvest: list open agent dispatches failed, the sweep retries next cycle", "error", err)
+		return
+	}
+	// The page covers (after, last]; a short page covers the rest. Drop
+	// cached agents in that range that are no longer open.
+	last, wrapped := "", len(ids) < agSweepLimit
+	if !wrapped {
+		last = ids[len(ids)-1]
+	}
+	inPage := func(id string) bool { return id > after && (wrapped || id <= last) }
+	for id := range w.agSwept {
+		if inPage(id) && !slices.Contains(ids, id) {
+			delete(w.agSwept, id)
+		}
+	}
+	for id := range w.agSweepFailed {
+		if inPage(id) && !slices.Contains(ids, id) {
+			delete(w.agSweepFailed, id)
+		}
+	}
+	w.agSweepCursor = last
+	for _, id := range ids {
+		path := filepath.Join(root, id, ".system_generated", "logs", "transcript.jsonl")
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if prev, ok := w.agSwept[id]; ok && prev == info.Size() {
+			continue
+		}
+		tail, err := readTail(path, info.Size(), agSweepTail)
+		if err != nil {
+			if errors.Is(err, errTailTooLong) {
+				w.agSwept[id] = info.Size()
+				w.warn("harvest: sweep skips an antigravity transcript whose last line outgrows the read cap, until it grows", "agent_id", id, "path", path)
+			}
+			continue
+		}
+		if end, _ := antigravityAgentState(tail); !end.IsZero() {
+			if _, err := w.deps.EndAgentDispatch(ctx, id, end); err != nil {
+				if !w.agSweepFailed[id] {
+					w.agSweepFailed[id] = true
+					w.warn("harvest: sweep end antigravity agent dispatch failed, retried each cycle", "agent_id", id, "error", err)
+				}
+				continue
+			}
+		}
+		delete(w.agSweepFailed, id)
+		w.agSwept[id] = info.Size()
+	}
+}
+
+// agTailMax caps how far back readTail reads for a transcript's last line.
+const agTailMax = 8 << 20
+
+// errTailTooLong is readTail's answer for a last line longer than agTailMax.
+var errTailTooLong = errors.New("harvest: transcript's last line outgrows the tail read cap")
+
+// readTail reads the complete lines in path's last n bytes (size is its
+// size), reading further back while that holds only part of its last line,
+// up to agTailMax.
+func readTail(path string, size, n int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	for {
+		start := max(size-n, 0)
+		buf := make([]byte, size-start)
+		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		if start == 0 {
+			return buf, nil
+		}
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 && i < len(buf)-1 {
+			return buf[i+1:], nil
+		}
+		if n >= agTailMax {
+			return nil, errTailTooLong
+		}
+		n = min(n*2, agTailMax)
+	}
 }
 
 func asSidechainRecords(records []Record, agentID string) []Record {

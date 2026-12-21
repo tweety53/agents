@@ -40,9 +40,10 @@ func DefaultAntigravityRoot() (string, error) {
 // matched (never `transcript_full.jsonl`, which repeats the exact same turns).
 func NewAntigravitySource(root string) Source {
 	return Source{
-		Root:    root,
-		Match:   func(path string) bool { return filepath.Base(path) == "transcript.jsonl" },
-		ReadNew: ReadNewAntigravityRecords,
+		Root:        root,
+		Match:       func(path string) bool { return filepath.Base(path) == "transcript.jsonl" },
+		ReadNew:     ReadNewAntigravityRecords,
+		Antigravity: true,
 	}
 }
 
@@ -230,6 +231,34 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 	return records, cmds, launches
 }
 
+// antigravityAgentState reads an Antigravity agent's lifecycle from
+// complete's model steps. end is the time of its last model response that
+// calls no tool when no model step follows it -- the only end a subagent's
+// row gets, as Antigravity has no subagent-stop hook. active is the time of
+// its last tool-calling step when that came after every final response: a
+// child waiting on a background task or subagent writes a final response,
+// then a system message wakes it into another step, so a step after an end
+// reopens the row. A system or user message alone changes neither. Both are
+// zero when complete holds no model step.
+func antigravityAgentState(complete []byte) (end, active time.Time) {
+	for line := range bytes.SplitSeq(complete, []byte{'\n'}) {
+		var raw agLine
+		if err := json.Unmarshal(bytes.TrimSpace(line), &raw); err != nil || raw.Type != "PLANNER_RESPONSE" {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339Nano, raw.CreatedAt)
+		if err != nil {
+			continue
+		}
+		if len(raw.ToolCalls) == 0 {
+			end, active = ts, time.Time{}
+		} else {
+			end, active = time.Time{}, ts
+		}
+	}
+	return end, active
+}
+
 // ReadNewAntigravityRecords reads complete lines appended to path since offset.
 func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Batch, error) {
 	if offset < 0 {
@@ -263,10 +292,13 @@ func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Ba
 	}
 	sid := antigravitySessionID(path)
 	recs, cmds, launches := parseAntigravityComplete(complete, sid)
+	agentEnd, agentActive := antigravityAgentState(complete)
 	return Batch{
-		Records:   recs,
-		Commands:  cmds,
-		Launches:  launches,
-		NewOffset: offset + int64(len(complete)),
+		Records:     recs,
+		Commands:    cmds,
+		Launches:    launches,
+		AgentEnd:    agentEnd,
+		AgentActive: agentActive,
+		NewOffset:   offset + int64(len(complete)),
 	}, nil
 }

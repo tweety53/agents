@@ -179,6 +179,10 @@ ALTER TABLE dispatches DROP CONSTRAINT IF EXISTS dispatches_key_key;
 ALTER TABLE dispatches ADD CONSTRAINT dispatches_key_key
   UNIQUE NULLS NOT DISTINCT (change_id, session_token, dispatch_key, request);
 
+-- Indexes later migrations add, so the cleaned schema matches a migrated one
+-- (each migration creates its index IF NOT EXISTS and re-runs harmlessly).
+CREATE INDEX IF NOT EXISTS dispatches_agent_id ON dispatches (agent_id);
+
 -- The migrator now knows one file.
 DELETE FROM schema_migrations;
 INSERT INTO schema_migrations (filename) VALUES ('0001_schema.sql');
