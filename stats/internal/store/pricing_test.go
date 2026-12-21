@@ -111,3 +111,32 @@ func TestSeedPricesGeminiHelium(t *testing.T) {
 	}
 	t.Fatal("no seeded rate for gemini-helium")
 }
+
+// The 5.6 Claude rows (read 2026-12-22): both models must be seeded at the
+// published rates, so dispatches served by them price.
+func TestSeedPricingRatesIncludesClaude56(t *testing.T) {
+	t.Parallel()
+	want := map[string]PricingRate{
+		"claude-opus-5-6":   {InputPerMTok: 4, OutputPerMTok: 20, CacheWrite5mPerMTok: 5, CacheWrite1hPerMTok: fastRate(8), CacheReadPerMTok: 0.20, FastInputPerMTok: fastRate(8), FastOutputPerMTok: fastRate(40)},
+		"claude-sonnet-5-6": {InputPerMTok: 2, OutputPerMTok: 10, CacheWrite5mPerMTok: 2.50, CacheWrite1hPerMTok: fastRate(4), CacheReadPerMTok: 0.10},
+	}
+	eq := func(a, b *float64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+	for model, w := range want {
+		var found *PricingRate
+		for _, r := range SeedPricingRates() {
+			if r.Model == model {
+				rc := r
+				found = &rc
+			}
+		}
+		if found == nil {
+			t.Errorf("SeedPricingRates() does not include %s", model)
+			continue
+		}
+		if found.InputPerMTok != w.InputPerMTok || found.OutputPerMTok != w.OutputPerMTok || found.CacheWrite5mPerMTok != w.CacheWrite5mPerMTok ||
+			!eq(found.CacheWrite1hPerMTok, w.CacheWrite1hPerMTok) || found.CacheReadPerMTok != w.CacheReadPerMTok ||
+			!eq(found.FastInputPerMTok, w.FastInputPerMTok) || !eq(found.FastOutputPerMTok, w.FastOutputPerMTok) {
+			t.Errorf("%s rates = %+v, want %+v", model, *found, w)
+		}
+	}
+}

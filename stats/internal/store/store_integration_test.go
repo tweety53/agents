@@ -1973,6 +1973,61 @@ func TestRoleCatalogueMatchesRolePairs(t *testing.T) {
 	}
 }
 
+// TestSeedPricesClaude56Dispatches: an alias-labelled dispatch served as
+// claude-opus-5-6 / claude-sonnet-5-6 and harvested before the 5.6 rows
+// existed is priced once the startup seed and reprice run.
+func TestSeedPricesClaude56Dispatches(t *testing.T) {
+	t.Parallel()
+	st, pool := newRecordStore(t)
+	ctx := context.Background()
+	const project = "proj-claude56"
+	seedChange(t, st, project, "kan-1")
+	tokens := `"tokens":{"main":{"input":1000000,"output":1000000}}`
+	ids := map[string]int64{}
+	for alias, served := range map[string]string{"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"} {
+		d := baseDispatch("implementer", alias)
+		d.Key, d.AgentID = alias, "agent-"+alias
+		d.Metrics = json.RawMessage(`{"modelVersion":"` + served + `",` + tokens + `}`)
+		out, err := st.RecordDispatch(ctx, project, "kan-1", d)
+		if err != nil {
+			t.Fatalf("RecordDispatch(%s): %v", alias, err)
+		}
+		ids[served] = out.ID
+	}
+	run := runStage(t, st, baseBeginInput(project, "kan-1", "/flow", "implement"),
+		json.RawMessage(`{"models":{"claude-opus-5-6":{`+tokens+`}},"dispatches":{"a":{"model":"opus","signals":{"served_models":{"claude-opus-5-6":3}},`+tokens+`}}}`),
+		time.Date(2026, 8, 13, 11, 0, 0, 0, time.UTC), "completed")
+	if err := st.SeedPricing(ctx); err != nil {
+		t.Fatalf("SeedPricing: %v", err)
+	}
+	if err := st.RepriceUnpriced(ctx); err != nil {
+		t.Fatalf("RepriceUnpriced: %v", err)
+	}
+	cost := func(table string, id int64) *float64 {
+		t.Helper()
+		var c *float64
+		if err := pool.QueryRow(ctx, `SELECT (metrics->>'cost_usd')::float8 FROM `+table+` WHERE id = $1`, id).Scan(&c); err != nil {
+			t.Fatalf("read %s %d cost: %v", table, id, err)
+		}
+		return c
+	}
+	for served, want := range map[string]float64{"claude-opus-5-6": 24, "claude-sonnet-5-6": 12} {
+		if c := cost("dispatches", ids[served]); c == nil || math.Abs(*c-want) > 1e-9 {
+			t.Errorf("%s dispatch cost = %v, want %v", served, c, want)
+		}
+	}
+	if c := cost("stage_runs", run.ID); c == nil {
+		t.Error("claude-opus-5-6 stage run cost = null, want priced")
+	}
+	var dispatchCost *float64
+	if err := pool.QueryRow(ctx, `SELECT (metrics->'dispatches'->'a'->>'cost_usd')::float8 FROM stage_runs WHERE id = $1`, run.ID).Scan(&dispatchCost); err != nil {
+		t.Fatalf("read bag dispatch cost: %v", err)
+	}
+	if dispatchCost == nil || math.Abs(*dispatchCost-24) > 1e-9 {
+		t.Errorf("served_models opus dispatch cost = %v, want 24", dispatchCost)
+	}
+}
+
 // TestRepriceUnpriced covers rows harvested before their model had a rate:
 // once the rate is seeded, RepriceUnpriced prices the dispatch and the
 // stage run, and a row still without a rate stays unpriced.

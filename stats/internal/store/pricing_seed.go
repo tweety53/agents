@@ -27,7 +27,10 @@ func fastRate(v float64) *float64 { return &v }
 // the claude-opus-5-5, claude-fable-5 and claude-haiku-4-5-20251001 rows
 // read from it on 2026-09-23 -- the dated Haiku id is the one the harness
 // serves, at the Haiku 4.5 row's own rates -- the claude-sonnet-5-5 row
-// read from it on 2026-10-29, the claude-haiku-5-5 row from its model page on 2026-11-21, and the claude-fable-5-2 row read from it on 2026-11-09. The
+// read from it on 2026-10-29, the claude-haiku-5-5 row from its model page on 2026-11-21, the claude-fable-5-2 row read from it on 2026-11-09, and the
+// claude-opus-5-6 and claude-sonnet-5-6 rows read from it (and the models
+// overview: 1M context at standard price, no long-context tier) on
+// 2026-12-22. The
 // GLM-5.3-Flash row (kan-479, keyed to the canonical lowercase form of
 // the model id -- design decision model-id-canonical-lowercase) was read from
 // https://docs.z.ai/guides/overview/pricing on 2026-09-09: the launch-
@@ -93,6 +96,17 @@ func SeedPricingRates() []PricingRate {
 			// No fast-mode rate published for this model.
 		},
 		{
+			Model:               "claude-opus-5-6",
+			EffectiveFrom:       pricingSeedEffectiveFrom,
+			InputPerMTok:        4,
+			OutputPerMTok:       20,
+			CacheWrite5mPerMTok: 5,
+			CacheWrite1hPerMTok: fastRate(8),
+			CacheReadPerMTok:    0.20, // 0.05x input on this model.
+			FastInputPerMTok:    fastRate(8),
+			FastOutputPerMTok:   fastRate(40),
+		},
+		{
 			Model:               "claude-opus-5-5",
 			EffectiveFrom:       pricingSeedEffectiveFrom,
 			InputPerMTok:        4,
@@ -135,6 +149,16 @@ func SeedPricingRates() []PricingRate {
 			CacheReadPerMTok:    0.20,
 			// No fast-mode rate published for this model -- left nil
 			// deliberately, per SeedPricingRates' own doc comment.
+		},
+		{
+			Model:               "claude-sonnet-5-6",
+			EffectiveFrom:       pricingSeedEffectiveFrom,
+			InputPerMTok:        2,
+			OutputPerMTok:       10,
+			CacheWrite5mPerMTok: 2.50,
+			CacheWrite1hPerMTok: fastRate(4),
+			CacheReadPerMTok:    0.10, // 0.05x input on this model.
+			// No fast-mode rate published for this model.
 		},
 		{
 			Model:               "claude-sonnet-5-5",
