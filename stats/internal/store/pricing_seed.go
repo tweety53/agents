@@ -231,15 +231,6 @@ func SeedPricingRates() []PricingRate {
 			CacheReadPerMTok:    0.075,
 		},
 		{
-			Model:               "gemini-helium",
-			EffectiveFrom:       pricingSeedEffectiveFrom,
-			InputPerMTok:        1.50,
-			OutputPerMTok:       7.50,
-			CacheWrite5mPerMTok: 0,
-			CacheWrite1hPerMTok: fastRate(0),
-			CacheReadPerMTok:    0.075,
-		},
-		{
 			Model:               "gemini-3.8-flash",
 			EffectiveFrom:       pricingSeedEffectiveFrom,
 			InputPerMTok:        0.75,
