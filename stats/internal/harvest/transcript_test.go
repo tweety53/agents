@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -809,8 +810,8 @@ func TestAntigravitySubagentLaunchAndTieredModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parent ReadNewAntigravityRecords: %v", err)
 	}
-	if len(pb.Launches) != 1 || pb.Launches[0].SessionID != parentID || pb.Launches[0].Key != "explore-1" || pb.Launches[0].AgentID != childID {
-		t.Fatalf("Launches = %+v, want [{SessionID:%s Key:explore-1 AgentID:%s}]", pb.Launches, parentID, childID)
+	if len(pb.AgInvokes) != 1 || !reflect.DeepEqual(pb.AgCreated, []string{childID}) {
+		t.Fatalf("AgInvokes = %+v, AgCreated = %v, want one invoke creating %s", pb.AgInvokes, pb.AgCreated, childID)
 	}
 	cb, err := harvest.ReadNewAntigravityRecords(childPath, 0, nil)
 	if err != nil {
@@ -841,6 +842,11 @@ func TestAntigravitySubagentLaunchAndTieredModel(t *testing.T) {
 	}
 	if !strings.Contains(string(patches[0]), `"input":500`) || !strings.Contains(string(patches[0]), `"gemini-4-hydrogen"`) {
 		t.Errorf("patch = %s, want input=500 and gemini-4-hydrogen", patches[0])
+	}
+	// The child's effort is only the served model's suffix: its dispatch
+	// row takes it although every Antigravity child record is sidechain.
+	if !strings.Contains(string(patches[0]), `"effort":"high"`) {
+		t.Errorf("patch = %s, want effort=high from the served model suffix", patches[0])
 	}
 }
 

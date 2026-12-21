@@ -805,7 +805,8 @@ type DispatchDelta struct {
 	// Effort is the newest attributed main-thread record's effort: an
 	// inline row's real effort, which its begin can only record as
 	// "default" -- the main session never names its own. A launched
-	// dispatch's effort is its subagent type's, and stays "".
+	// Claude dispatch's effort is its subagent type's, and stays ""; an
+	// Antigravity child's is its served model's suffix (EffortServed).
 	Effort  string
 	modelAt time.Time
 }
@@ -815,7 +816,7 @@ type DispatchDelta struct {
 func (d *DispatchDelta) noteModel(r Record) {
 	if r.Model != "" && !r.Timestamp.Before(d.modelAt) {
 		d.ModelVersion, d.modelAt = r.Model, r.Timestamp
-		if !r.IsSidechain && r.Effort != "" {
+		if (!r.IsSidechain || r.EffortServed) && r.Effort != "" {
 			d.Effort = r.Effort
 		}
 	}

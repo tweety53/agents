@@ -742,3 +742,53 @@ func (s *Store) priceDispatch(ctx context.Context, dispatchID int64) (bool, erro
 	}
 	return true, nil
 }
+
+// repriceBatch bounds one RepriceUnpriced pass per table.
+const repriceBatch = 1000
+
+// RepriceUnpriced prices the dispatches and stage runs that hold tokens and
+// no cost while their served model now has a rate -- rows harvested before
+// that model's rate was seeded, which no later harvest pass revisits. It
+// runs the same PriceDispatch and Price a harvest pass does, so it is
+// idempotent: a priced row leaves the selection. A stage run still short a
+// rate for another model stays without a total, as Price leaves it.
+func (s *Store) RepriceUnpriced(ctx context.Context) error {
+	dispatches, err := s.ids(ctx, `
+		SELECT d.id FROM dispatches d
+		WHERE NOT d.metrics ? 'cost_usd' AND d.metrics ? 'tokens' AND d.started_at IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM pricing p
+		              WHERE p.model = coalesce(nullif(d.metrics->>'modelVersion', ''), d.model))
+		ORDER BY d.id LIMIT $1`, repriceBatch)
+	if err != nil {
+		return fmt.Errorf("store: reprice dispatches: %w", err)
+	}
+	for _, id := range dispatches {
+		if err := s.PriceDispatch(ctx, id); err != nil {
+			return err
+		}
+	}
+	runs, err := s.ids(ctx, `
+		SELECT r.id FROM stage_runs r
+		WHERE NOT r.metrics ? 'cost_usd' AND jsonb_typeof(r.metrics->'models') = 'object'
+		  AND EXISTS (SELECT 1 FROM jsonb_object_keys(r.metrics->'models') k
+		              JOIN pricing p ON p.model = k)
+		ORDER BY r.id LIMIT $1`, repriceBatch)
+	if err != nil {
+		return fmt.Errorf("store: reprice stage runs: %w", err)
+	}
+	for _, id := range runs {
+		if err := s.Price(ctx, id); err != nil && !errors.Is(err, ErrPricingNotFound) && !errors.Is(err, ErrTokensUnavailable) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ids is query's single id column.
+func (s *Store) ids(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}

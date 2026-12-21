@@ -103,6 +103,9 @@ type agToolCall struct {
 var (
 	agSubagentConvID = regexp.MustCompile(`"conversationId"\s*:\s*"([0-9a-fA-F-]+)"`)
 	agPromptKeyLine  = regexp.MustCompile(`(?m)^Key:[ \t]*(\S+)[ \t]*$`)
+	// agEscapedKeyLine is agPromptKeyLine inside a JSON string not yet
+	// decoded: each newline is the two bytes \n.
+	agEscapedKeyLine = regexp.MustCompile(`\\nKey:[ \t]*([^\s\\"]+)`)
 )
 
 func unquoteAgArg(v any) string {
@@ -116,18 +119,26 @@ func unquoteAgArg(v any) string {
 	return s
 }
 
-func agInvokeKey(args map[string]any) string {
+// agInvoke is an invoke_subagent call's dispatch key. fromPrompt marks a
+// key its prompt's Key line names -- the line its child's transcript opens
+// with, so only that child ever claims it.
+type agInvoke struct {
+	key        string
+	fromPrompt bool
+}
+
+func agInvokeKey(args map[string]any) agInvoke {
 	if prompt := unquoteAgArg(args["Prompt"]); prompt != "" {
 		if m := agPromptKeyLine.FindStringSubmatch(prompt); m != nil {
-			return m[1]
+			return agInvoke{key: m[1], fromPrompt: true}
 		}
 	}
 	if role := unquoteAgArg(args["Role"]); role != "" {
 		if fields := strings.Fields(role); len(fields) > 0 {
-			return fields[0]
+			return agInvoke{key: fields[0]}
 		}
 	}
-	return ""
+	return agInvoke{}
 }
 
 // splitAntigravityModelEffort separates an Antigravity transcript's trailing
@@ -147,11 +158,16 @@ func splitAntigravityModelEffort(raw string) (model, effort string) {
 	return m, effort
 }
 
-func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []CommandRecord, []AgentLaunch) {
+// parseAntigravityComplete reads complete's usage records and commands,
+// and, in order, the keys of its invoke_subagent calls and the conversation
+// ids of the subagents it created. Pairing the two is the Watcher's
+// (resolveAntigravityLaunches): a child's key is only certain once its own
+// transcript can be read, which is often after its "Created" line.
+func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []CommandRecord, []agInvoke, []string) {
 	var records []Record
 	var cmds []CommandRecord
-	var launches []AgentLaunch
-	var pendingSubagents []string
+	var invokes []agInvoke
+	var created []string
 	start := 0
 	for start < len(complete) {
 		idx := bytes.IndexByte(complete[start:], '\n')
@@ -169,17 +185,9 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 			continue
 		}
 		if raw.Type == "GENERIC" {
-			if len(pendingSubagents) > 0 && strings.Contains(raw.Content, "Created the following subagent:") {
+			if strings.Contains(raw.Content, "Created the following subagent:") {
 				if m := agSubagentConvID.FindStringSubmatch(raw.Content); m != nil {
-					key := pendingSubagents[0]
-					pendingSubagents = pendingSubagents[1:]
-					if key != "" && sessionID != "" {
-						launches = append(launches, AgentLaunch{
-							SessionID: sessionID,
-							Key:       key,
-							AgentID:   m[1],
-						})
-					}
+					created = append(created, m[1])
 				}
 			}
 			continue
@@ -224,11 +232,11 @@ func parseAntigravityComplete(complete []byte, sessionID string) ([]Record, []Co
 					})
 				}
 			case "invoke_subagent":
-				pendingSubagents = append(pendingSubagents, agInvokeKey(tc.Args))
+				invokes = append(invokes, agInvokeKey(tc.Args))
 			}
 		}
 	}
-	return records, cmds, launches
+	return records, cmds, invokes, created
 }
 
 // antigravityAgentState reads an Antigravity agent's lifecycle from
@@ -257,6 +265,42 @@ func antigravityAgentState(complete []byte) (end, active time.Time) {
 		}
 	}
 	return end, active
+}
+
+// agChildFirstLineMax bounds the read of a child transcript's first line,
+// the delegated prompt.
+const agChildFirstLineMax = 256 << 10
+
+// antigravityChildKey is the `Key:` line of the prompt opening the child
+// transcript at path. read reports that the first line was there to read:
+// read with no key is a prompt that names none.
+func antigravityChildKey(path string) (key string, read bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, agChildFirstLineMax))
+	if err != nil {
+		return "", false
+	}
+	first, _, ok := bytes.Cut(head, []byte{'\n'})
+	if !ok {
+		// A first line past the cap is cut short of its newline: its
+		// still-escaped head holds the Key line all the same.
+		if m := agEscapedKeyLine.FindSubmatch(head); m != nil {
+			return string(m[1]), true
+		}
+		return "", len(head) == agChildFirstLineMax
+	}
+	var raw agLine
+	if json.Unmarshal(first, &raw) != nil {
+		return "", true
+	}
+	if m := agPromptKeyLine.FindStringSubmatch(raw.Content); m != nil {
+		return m[1], true
+	}
+	return "", true
 }
 
 // ReadNewAntigravityRecords reads complete lines appended to path since offset.
@@ -291,12 +335,13 @@ func ReadNewAntigravityRecords(path string, offset int64, _ map[string]bool) (Ba
 		return Batch{NewOffset: offset}, nil
 	}
 	sid := antigravitySessionID(path)
-	recs, cmds, launches := parseAntigravityComplete(complete, sid)
+	recs, cmds, invokes, created := parseAntigravityComplete(complete, sid)
 	agentEnd, agentActive := antigravityAgentState(complete)
 	return Batch{
 		Records:     recs,
 		Commands:    cmds,
-		Launches:    launches,
+		AgInvokes:   invokes,
+		AgCreated:   created,
 		AgentEnd:    agentEnd,
 		AgentActive: agentActive,
 		NewOffset:   offset + int64(len(complete)),

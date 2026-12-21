@@ -286,7 +286,31 @@ type Watcher struct {
 	// agSweepCursor is the last agent id the previous sweep page reached;
 	// empty starts from the first.
 	agSweepCursor string
+
+	// agInvokes and agCreated are, per Antigravity parent path, the
+	// invoke_subagent keys no launch has taken yet and the created
+	// subagents not yet paired with one (resolveAntigravityLaunches).
+	agInvokes map[string][]agInvoke
+	agCreated map[string][]agCreated
+	// now is the clock agLaunchWait is measured on.
+	now func() time.Time
 }
+
+// agCreated is a created Antigravity subagent awaiting its key. read is
+// whether its transcript's first line was read and named no key.
+type agCreated struct {
+	convID string
+	seen   time.Time
+	read   bool
+}
+
+// agLaunchWait is how long a created subagent waits for its own transcript
+// to name its key before it takes the oldest unclaimed invoke's key.
+const agLaunchWait = 2 * time.Minute
+
+// agInvokesMax bounds a path's unclaimed invokes: an invoke that never
+// created a subagent would otherwise stay forever.
+const agInvokesMax = 256
 
 // NewWatcher builds a Watcher over sources (each root scanned recursively
 // for *.jsonl files, each file parsed by its own source's read functions),
@@ -317,6 +341,9 @@ func NewWatcher(sources []Source, sink HarvestSink, attributor *Attributor, deps
 		launchInstants:      make(map[string][]time.Time),
 		agSwept:             make(map[string]int64),
 		agSweepFailed:       make(map[string]bool),
+		agInvokes:           make(map[string][]agInvoke),
+		agCreated:           make(map[string][]agCreated),
+		now:                 time.Now,
 	}
 }
 
@@ -371,6 +398,7 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			if info, err := os.Stat(path); err == nil {
 				if seen, ok := w.seenOffsets[path]; ok && seen == info.Size() {
 					w.maybeBackfillDispatchMeta(ctx, path)
+					w.resolveAntigravityLaunches(ctx, path)
 					continue
 				}
 			}
@@ -399,6 +427,7 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 				// outright.
 				w.seenOffsets[path] = offset
 				w.maybeBackfillDispatchMeta(ctx, path)
+				w.resolveAntigravityLaunches(ctx, path)
 				continue
 			}
 
@@ -455,6 +484,8 @@ func (w *Watcher) RunOnce(ctx context.Context) (int, error) {
 			// concurrent harvester is re-read from the same offset next cycle,
 			// so its launches are processed exactly once.
 			w.stampLaunches(ctx, path, launches)
+			w.noteAntigravityLaunches(path, batch.AgInvokes, batch.AgCreated)
+			w.resolveAntigravityLaunches(ctx, path)
 			w.syncAntigravityAgent(ctx, path, batch.AgentEnd, batch.AgentActive)
 			w.settleClosedRows(ctx, path, records, commands, launches, denials, newOffset)
 			w.rememberOpenAgentCalls(path, batch.OpenCalls)
@@ -1152,6 +1183,78 @@ func shellAssignment(piece string) (name, value string, ok bool) {
 	return name, value, value != ""
 }
 
+// noteAntigravityLaunches queues a committed batch's invokes and created
+// subagents for resolveAntigravityLaunches.
+func (w *Watcher) noteAntigravityLaunches(path string, invokes []agInvoke, created []string) {
+	if len(invokes) > 0 {
+		q := append(w.agInvokes[path], invokes...)
+		w.agInvokes[path] = q[max(0, len(q)-agInvokesMax):]
+	}
+	now := w.now()
+	for _, id := range created {
+		w.agCreated[path] = append(w.agCreated[path], agCreated{convID: id, seen: now})
+	}
+}
+
+// resolveAntigravityLaunches stamps each created subagent of path whose key
+// is now known: the Key line opening its own transcript, which Antigravity
+// often writes seconds after the "Created" line, so a subagent whose
+// transcript is not readable yet waits for a later cycle. Its key leaves
+// the unclaimed invokes, so no other subagent can take it. Only a
+// subagent still keyless after agLaunchWait takes the oldest unclaimed
+// invoke's key, with a warning: one whose prompt named no Key line only a
+// key no prompt named (the Role's first word), as every prompt-named key
+// belongs to the child that opens with it; one whose transcript never
+// became readable, any.
+func (w *Watcher) resolveAntigravityLaunches(ctx context.Context, path string) {
+	pending := w.agCreated[path]
+	if len(pending) == 0 {
+		return
+	}
+	sid := antigravitySessionID(path)
+	invokes := w.agInvokes[path]
+	var launches []AgentLaunch
+	var waiting []agCreated
+	for _, c := range pending {
+		key, read := antigravityChildKey(antigravitySiblingPath(path, c.convID))
+		if key == "" {
+			c.read = read
+			waiting = append(waiting, c)
+			continue
+		}
+		if i := slices.IndexFunc(invokes, func(v agInvoke) bool { return v.key == key }); i >= 0 {
+			invokes = slices.Delete(invokes, i, i+1)
+		}
+		launches = append(launches, AgentLaunch{SessionID: sid, Key: key, AgentID: c.convID})
+	}
+	now := w.now()
+	pending = waiting[:0:0]
+	for _, c := range waiting {
+		if now.Sub(c.seen) < agLaunchWait {
+			pending = append(pending, c)
+			continue
+		}
+		i := slices.IndexFunc(invokes, func(v agInvoke) bool { return !c.read || !v.fromPrompt })
+		if i < 0 {
+			w.warn("harvest: antigravity subagent names no key and no invoke is left to pair it with, its row keeps no id",
+				"path", path, "agent_id", c.convID)
+			continue
+		}
+		key := invokes[i].key
+		invokes = slices.Delete(invokes, i, i+1)
+		w.warn("harvest: antigravity subagent names no key, paired with the oldest unclaimed invoke",
+			"path", path, "agent_id", c.convID, "key", key)
+		launches = append(launches, AgentLaunch{SessionID: sid, Key: key, AgentID: c.convID})
+	}
+	w.agInvokes[path] = invokes
+	if len(pending) == 0 {
+		delete(w.agCreated, path)
+	} else {
+		w.agCreated[path] = pending
+	}
+	w.stampLaunches(ctx, path, launches)
+}
+
 // stampLaunches stamps each launch's agent id onto the dispatch row it
 // names: a fix-loop launch by its loop key (stampLoopLaunches), any other by
 // its Agent-tool description's key (stampKeyedLaunches). A launch naming no
@@ -1266,7 +1369,7 @@ func (w *Watcher) creditStampedAgentFile(ctx context.Context, parentPath, agentI
 	}
 	var recs []Record
 	if ag {
-		recs, _, _ = parseAntigravityComplete(raw[:offset], agentID)
+		recs, _, _, _ = parseAntigravityComplete(raw[:offset], agentID)
 		recs = asSidechainRecords(recs, agentID)
 	} else {
 		recs = ParseAssistantRecords(raw[:offset])
@@ -1404,10 +1507,13 @@ func readTail(path string, size, n int64) ([]byte, error) {
 	}
 }
 
+// asSidechainRecords marks an Antigravity child's records as agentID's
+// sidechain, their effort being the child's own served one.
 func asSidechainRecords(records []Record, agentID string) []Record {
 	out := make([]Record, len(records))
 	for i, r := range records {
 		r.IsSidechain = true
+		r.EffortServed = true
 		r.AgentID = agentID
 		out[i] = r
 	}

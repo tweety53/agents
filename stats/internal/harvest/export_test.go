@@ -1,5 +1,7 @@
 package harvest
 
+import "time"
+
 // AttributeAgentFileRecordsForTest exposes attributeAgentFileRecords to
 // harvest_test's black-box tests.
 var AttributeAgentFileRecordsForTest = attributeAgentFileRecords
@@ -30,3 +32,9 @@ const (
 	ReasonSettleDroppedForTest      = reasonSettleDropped
 	ReasonDispatchMetaGaveUpForTest = reasonDispatchMetaGaveUp
 )
+
+// SetNowForTest replaces the clock w measures agLaunchWait on.
+func (w *Watcher) SetNowForTest(now func() time.Time) { w.now = now }
+
+// AgLaunchWaitForTest is how long a keyless Antigravity subagent waits.
+const AgLaunchWaitForTest = agLaunchWait

@@ -1972,3 +1972,60 @@ func TestRoleCatalogueMatchesRolePairs(t *testing.T) {
 		t.Errorf("role_pairs roles = %v, modelpolicy.Roles = %v", got, want)
 	}
 }
+
+// TestRepriceUnpriced covers rows harvested before their model had a rate:
+// once the rate is seeded, RepriceUnpriced prices the dispatch and the
+// stage run, and a row still without a rate stays unpriced.
+func TestRepriceUnpriced(t *testing.T) {
+	t.Parallel()
+	st, pool := newRecordStore(t)
+	ctx := context.Background()
+	const project = "proj-reprice"
+	seedChange(t, st, project, "kan-1")
+	tokens := `"tokens":{"main":{"output":600000},"sidechain":{"output":400000}}`
+	record := func(key, model string) int64 {
+		t.Helper()
+		d := baseDispatch("implementer", "flash")
+		d.Key, d.AgentID = key, "agent-"+key
+		d.Metrics = json.RawMessage(`{"modelVersion":"` + model + `",` + tokens + `}`)
+		out, err := st.RecordDispatch(ctx, project, "kan-1", d)
+		if err != nil {
+			t.Fatalf("RecordDispatch(%s): %v", key, err)
+		}
+		return out.ID
+	}
+	newRate := record("helium", "gemini-helium")
+	noRate := record("unrated", "gemini-unrated")
+	run := runStage(t, st, baseBeginInput(project, "kan-1", "/flow", "implement"),
+		json.RawMessage(`{"models":{"gemini-helium":{`+tokens+`}}}`), time.Date(2026, 8, 13, 11, 0, 0, 0, time.UTC), "completed")
+	var has bool
+	if err := pool.QueryRow(ctx, `SELECT metrics ? 'cost_usd' FROM dispatches WHERE id = $1`, newRate).Scan(&has); err != nil || has {
+		t.Fatalf("before the rate: priced = %v, %v, want unpriced", has, err)
+	}
+	if err := st.PutPricing(ctx, store.PricingRate{Model: "gemini-helium", EffectiveFrom: firstRateFrom.AddDate(0, -2, 0), OutputPerMTok: 10}); err != nil {
+		t.Fatalf("PutPricing: %v", err)
+	}
+	if err := st.RepriceUnpriced(ctx); err != nil {
+		t.Fatalf("RepriceUnpriced: %v", err)
+	}
+	cost := func(table string, id int64) *float64 {
+		t.Helper()
+		var c *float64
+		if err := pool.QueryRow(ctx, `SELECT (metrics->>'cost_usd')::float8 FROM `+table+` WHERE id = $1`, id).Scan(&c); err != nil {
+			t.Fatalf("read %s %d cost: %v", table, id, err)
+		}
+		return c
+	}
+	if c := cost("dispatches", newRate); c == nil || math.Abs(*c-10) > 1e-9 {
+		t.Errorf("repriced dispatch cost = %v, want 10", c)
+	}
+	if c := cost("stage_runs", run.ID); c == nil || math.Abs(*c-10) > 1e-9 {
+		t.Errorf("repriced stage run cost = %v, want 10", c)
+	}
+	if c := cost("dispatches", noRate); c != nil {
+		t.Errorf("unrated dispatch cost = %v, want none", *c)
+	}
+	if err := st.RepriceUnpriced(ctx); err != nil {
+		t.Fatalf("second RepriceUnpriced: %v", err)
+	}
+}

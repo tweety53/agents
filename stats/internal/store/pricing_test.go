@@ -95,3 +95,19 @@ func TestSeedPricingRatesIncludesGeminiHelium(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+// Antigravity serves gemini-helium (as gemini-helium-high and
+// gemini-helium-tiered-xhigh), so its rate must be seeded for its rows
+// to be priced.
+func TestSeedPricesGeminiHelium(t *testing.T) {
+	t.Parallel()
+	for _, r := range SeedPricingRates() {
+		if r.Model == "gemini-helium" {
+			if r.InputPerMTok != 1.50 || r.OutputPerMTok != 7.50 || r.CacheReadPerMTok != 0.075 {
+				t.Errorf("gemini-helium rate = %+v, want input 1.50, output 7.50, cache read 0.075", r)
+			}
+			return
+		}
+	}
+	t.Fatal("no seeded rate for gemini-helium")
+}

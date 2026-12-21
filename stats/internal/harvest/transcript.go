@@ -123,6 +123,10 @@ type Record struct {
 	Model       string
 	Effort      string
 	AgentID     string
+	// EffortServed marks a sidechain record whose Effort is the agent's
+	// own served effort -- an Antigravity child's model suffix, the only
+	// place its effort is ever written -- so its dispatch row takes it.
+	EffortServed bool
 	// MessageID is the line's message.id, empty where the line carries
 	// none; the Watcher carries a path's last one across reads.
 	MessageID string
@@ -677,7 +681,12 @@ type Batch struct {
 	// (antigravityAgentState); zero when it did neither.
 	AgentEnd    time.Time
 	AgentActive time.Time
-	NewOffset   int64
+	// AgInvokes and AgCreated are an Antigravity conversation's
+	// invoke_subagent keys and created subagents' conversation ids, in
+	// transcript order (parseAntigravityComplete).
+	AgInvokes []agInvoke
+	AgCreated []string
+	NewOffset int64
 }
 
 // agentToolNames are the tool names whose tool_use dispatches a subagent,

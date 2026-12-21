@@ -155,6 +155,11 @@ func run(logger *slog.Logger) error {
 	if err := st.SeedPricing(ctx); err != nil {
 		return err
 	}
+	// Rows harvested before their model's rate was seeded keep no cost:
+	// no later harvest pass revisits them. A failure only leaves them so.
+	if err := st.RepriceUnpriced(ctx); err != nil {
+		logger.Warn("flowd did not reprice rows harvested before their rate", "error", err)
+	}
 
 	// KAN-914: a workspace daemon's fresh flow_<id> database has no
 	// projects row, and every record write keyed on the project refuses

@@ -71,6 +71,10 @@ const (
 	agEndFinal    = `{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-20T21:25:30Z","model":"gemini-4-neon-medium","input_tokens":5,"output_tokens":1,"content":"Findings sent to parent."}` + "\n"
 )
 
+// agEndChildOpen is the child's first line: the delegated prompt, naming
+// its key.
+const agEndChildOpen = `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","created_at":"2026-12-20T21:20:57Z","content":"[Message] content=Role: explorer\nKey: explore-1\n"}` + "\n"
+
 // agEndParentLaunch is a parent transcript launching agEndChildID under key explore-1.
 const agEndParentLaunch = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-20T21:20:50Z","model":"gemini-4-neon-medium","input_tokens":1,"output_tokens":1,"tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"\"Key: explore-1\\n\""}}]}` + "\n" +
 	`{"step_index":2,"source":"MODEL","type":"GENERIC","created_at":"2026-12-20T21:20:56Z","content":"Created the following subagent:\n{\n  \"conversationId\": \"` + agEndChildID + `\"\n}"}` + "\n"
@@ -136,7 +140,7 @@ func TestAntigravityResumedChildDoesNotEnd(t *testing.T) {
 func TestAntigravityLateStampEndsAFinishedChild(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeAgTranscript(t, root, agEndChildID, agEndWorking+agEndFinal)
+	writeAgTranscript(t, root, agEndChildID, agEndChildOpen+agEndWorking+agEndFinal)
 	deps := &agEndDeps{ends: map[string]time.Time{}}
 	sink := newFakeHarvestSink()
 	w := harvest.NewWatcher([]harvest.Source{harvest.NewAntigravitySource(root)}, sink, harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
@@ -215,7 +219,7 @@ func TestAntigravitySweepEndsAnAlreadyHarvestedChildAndRetries(t *testing.T) {
 func TestAntigravityLateStampEndsAResumedAgent(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeAgTranscript(t, root, agEndChildID, agEndWorking+agEndFinal)
+	writeAgTranscript(t, root, agEndChildID, agEndChildOpen+agEndWorking+agEndFinal)
 	deps := &agEndDeps{windows: 2, ends: map[string]time.Time{}}
 	w := harvest.NewWatcher([]harvest.Source{harvest.NewAntigravitySource(root)}, newFakeHarvestSink(), harvest.NewAttributor(&fakeWindowSource{}), deps, nil)
 	runCycles(t, w, 1)
