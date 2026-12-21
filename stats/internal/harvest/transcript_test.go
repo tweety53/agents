@@ -734,7 +734,8 @@ func TestReadNewAntigravityRecordsParsesUsageEffortAndCommands(t *testing.T) {
 	transcript := filepath.Join(logsDir, "transcript.jsonl")
 	body := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-02T21:49:23Z","content":"hi"}` + "\n" +
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-02T21:49:24Z","model":"gemini-4-neon-medium","input_tokens":1200,"cache_read_tokens":500,"output_tokens":80,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"flow stage begin -command /flow -stage flow.plan demo\""}}]}` + "\n" +
-		`{"step_index":2,"source":"MODEL","type":"GENERIC","created_at":"2026-12-02T21:49:25Z","content":"ok"}` + "\n"
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-02T21:49:25Z","model":"gemini-helium-high","input_tokens":100,"cache_read_tokens":50,"output_tokens":20}` + "\n" +
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","created_at":"2026-12-02T21:49:26Z","content":"ok"}` + "\n"
 	if err := os.WriteFile(transcript, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -747,8 +748,8 @@ func TestReadNewAntigravityRecordsParsesUsageEffortAndCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadNewAntigravityRecords: %v", err)
 	}
-	if len(batch.Records) != 1 {
-		t.Fatalf("len(Records) = %d, want 1", len(batch.Records))
+	if len(batch.Records) != 2 {
+		t.Fatalf("len(Records) = %d, want 2", len(batch.Records))
 	}
 	r := batch.Records[0]
 	if r.SessionID != sid {
@@ -756,6 +757,9 @@ func TestReadNewAntigravityRecordsParsesUsageEffortAndCommands(t *testing.T) {
 	}
 	if r.Model != "gemini-4-neon" || r.Effort != "medium" {
 		t.Errorf("(Model, Effort) = (%q, %q), want (gemini-4-neon, medium)", r.Model, r.Effort)
+	}
+	if batch.Records[1].Model != "gemini-helium" || batch.Records[1].Effort != "high" {
+		t.Errorf("Records[1] (Model, Effort) = (%q, %q), want (gemini-helium, high)", batch.Records[1].Model, batch.Records[1].Effort)
 	}
 	if r.Usage.InputTokens != 1200 || r.Usage.CacheReadInputTokens != 500 || r.Usage.OutputTokens != 80 {
 		t.Errorf("Usage = %+v, want input=1200 cache_read=500 output=80", r.Usage)

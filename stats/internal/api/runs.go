@@ -142,6 +142,14 @@ func (h *runHandler) run(ctx context.Context, project, change string) (runDTO, e
 	secondary(h, &degraded, &rolePairs, err, "role pairs", key)
 	sub, err := h.subRun(ctx, change)
 	secondary(h, &degraded, &sub, err, "self-review sub-run", key)
+	if ch.State == store.StateFinished {
+		// A finished change has nothing running: whatever main or its
+		// self-review left open is closed at its finish.
+		runs, record.Dispatches = closeOpenRows(runs, record.Dispatches, ch.UpdatedAt)
+		if sub != nil {
+			sub.close()
+		}
+	}
 	timings := h.timings(ctx, store.ChangeRef{ProjectKey: project, Name: change}, worktreeRoots(ch), record, runs, files, now, &degraded)
 
 	saved := savedOf(change, files)
@@ -161,11 +169,6 @@ func (h *runHandler) run(ctx context.Context, project, change string) (runDTO, e
 	in := runCostInput{change: change, runs: runs, dispatches: record.Dispatches, headless: headless, policy: policy}
 	var subDTO *subRunDTO
 	if sub != nil {
-		// A finished change has nothing running: whatever its self-review
-		// left open is closed at the sub-change's finish.
-		if row != nil && row.State == string(store.StateFinished) {
-			sub.close()
-		}
 		in.subRuns, in.subDispatches = sub.runs, sub.dispatches
 		subDTO = &subRunDTO{
 			Project: sub.project, Name: sub.name,
@@ -217,12 +220,33 @@ func (h *runHandler) subRun(ctx context.Context, change string) (*subRun, error)
 
 // close ends every run and dispatch still open at the sub-change's finish.
 func (s *subRun) close() {
-	for i := range s.runs {
-		s.runs[i].EndedAt = cmp.Or(s.runs[i].EndedAt, &s.finishedAt)
+	s.runs, s.dispatches = closeOpenRows(s.runs, s.dispatches, s.finishedAt)
+}
+
+// closeOpenRows returns clones of runs and dispatches with any nil EndedAt set to
+// at, clamped to each row's StartedAt so closed intervals never invert.
+func closeOpenRows(runs []store.StageRun, dispatches []records.Dispatch, at time.Time) ([]store.StageRun, []records.Dispatch) {
+	runs = slices.Clone(runs)
+	for i := range runs {
+		if runs[i].EndedAt == nil {
+			end := at
+			if end.Before(runs[i].StartedAt) {
+				end = runs[i].StartedAt
+			}
+			runs[i].EndedAt = &end
+		}
 	}
-	for i := range s.dispatches {
-		s.dispatches[i].EndedAt = cmp.Or(s.dispatches[i].EndedAt, &s.finishedAt)
+	dispatches = slices.Clone(dispatches)
+	for i := range dispatches {
+		if dispatches[i].EndedAt == nil {
+			end := at
+			if end.Before(dispatches[i].StartedAt) {
+				end = dispatches[i].StartedAt
+			}
+			dispatches[i].EndedAt = &end
+		}
 	}
+	return runs, dispatches
 }
 
 // timings is computeRun over the rows the run route already read; a failed

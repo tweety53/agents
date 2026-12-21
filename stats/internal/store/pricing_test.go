@@ -64,4 +64,34 @@ func TestCostPricesUnknownSplitAtFlatRate(t *testing.T) {
 	})
 }
 
+func TestSeedPricingRatesIncludesGeminiHelium(t *testing.T) {
+	t.Parallel()
+	var found *PricingRate
+	for _, r := range SeedPricingRates() {
+		if r.Model == "gemini-helium" {
+			rc := r
+			found = &rc
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("SeedPricingRates() does not include gemini-helium")
+	}
+	if found.InputPerMTok != 1.50 || found.OutputPerMTok != 7.50 || found.CacheWrite5mPerMTok != 0 || found.CacheWrite1hPerMTok == nil || *found.CacheWrite1hPerMTok != 0 || found.CacheReadPerMTok != 0.075 {
+		t.Fatalf("unexpected gemini-helium rates: %+v", *found)
+	}
+	cost, ok := chargeableTokens{
+		Input:     ptr(1_000_000),
+		Output:    ptr(1_000_000),
+		CacheRead: ptr(1_000_000),
+	}.cost(*found, false)
+	if !ok {
+		t.Fatal("ok = false, want true")
+	}
+	want := 1.50 + 7.50 + 0.075
+	if math.Abs(cost-want) > 1e-9 {
+		t.Errorf("cost = %v, want %v", cost, want)
+	}
+}
+
 func ptr(v float64) *float64 { return &v }

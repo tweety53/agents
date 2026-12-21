@@ -58,9 +58,11 @@ UPDATE dispatches d SET role = m.new
     ('reviewer', 'panel-reviewer'), ('loop-review-1', 'panel-reviewer'), ('pipeline-fix-review-1', 'panel-reviewer'),
     ('pipeline-fix-review-r', 'panel-rerun'), ('loop-review-r', 'panel-rerun'),
     ('panel-fix', 'fixer'), ('minor-fix', 'fixer'), ('no-progress-fixer', 'fixer'), ('loop-fix', 'fixer'),
-    ('pipeline-fix-fix', 'fixer'),
+    ('pipeline-fix-fix', 'fixer'), ('self-review-fix', 'fixer'),
     ('plan-designer', 'designer'),
-    ('runner', 'general'), ('conductor', 'general'), ('red-partner', 'general'), ('panel-merger', 'general')
+    ('planner-short', 'planner'), ('loop-plan', 'planner'), ('pipeline-fix-plan', 'planner'), ('self-review-plan', 'planner'),
+    ('self-review-review-1', 'self-review-pass'), ('self-review-review-r', 'self-review-pass'),
+    ('runner', 'general'), ('conductor', 'general'), ('red-partner', 'general'), ('panel-merger', 'general'), ('merger', 'general')
   ) AS m(old, new)
  WHERE d.role = m.old;
 

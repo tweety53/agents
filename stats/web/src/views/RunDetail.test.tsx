@@ -669,6 +669,155 @@ describe("taskStates", () => {
     expect(workStatus([])).toBe("idle");
     expect(workStatus([{ endedAt: "x" }, {}])).toBe("running");
     expect(workStatus([{ endedAt: "x" }])).toBe("done");
+    expect(workStatus([{ endedAt: "x" }, {}], true)).toBe("done");
+    expect(workStatus([], true)).toBe("idle");
+  });
+
+  it("treats a FINISHED change as done even if stage runs, currentStage, or subagents appear open", async () => {
+    const finishedBoard = {
+      projectKey: PROJECT,
+      name: CHANGE,
+      state: "FINISHED",
+      updatedAt: "2026-01-01T00:10:00Z",
+      currentStage: "flow.self-review",
+      tasks: [{ n: 1, title: "One", state: "done" }],
+      subagents: [{ role: "implementer", key: "task-1-implementer", model: "opus", startedAt: "2026-01-01T00:05:00Z" }],
+    } as unknown as StateBoardRow;
+    getRunMock.mockResolvedValue(
+      payload([
+        stageRun(1, "flow.implement", { endedAt: undefined }),
+        stageRun(2, "flow.self-review", { endedAt: undefined }),
+      ], { stateBoard: finishedBoard }),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    const main = await screen.findByRole("region", { name: "Main" });
+    expect(within(main).getByTestId("main-now")).toHaveTextContent("Now: Done");
+    expect(within(main).getByText(/· done ·/)).toBeInTheDocument();
+    expect(within(main).queryByText(/· running ·/)).not.toBeInTheDocument();
+    expect(within(main).getByTestId("main-progress")).not.toHaveTextContent("●");
+    expect(within(main).getByTestId("main-progress")).toHaveTextContent("self-review ✓");
+    expect(within(main).getByTestId("main-self-review")).toHaveTextContent(/^Self-review: done/);
+
+    const sr = screen.getByRole("region", { name: "Self-review" });
+    expect(within(sr).getByText(/· done ·/)).toBeInTheDocument();
+    expect(within(sr).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+  });
+
+  it("does not highlight any task as current on a FINISHED change even with in-progress tasks or open dispatches", async () => {
+    const finishedBoard = {
+      projectKey: PROJECT,
+      name: CHANGE,
+      state: "FINISHED",
+      updatedAt: "2026-01-01T00:10:00Z",
+      tasks: [
+        { n: 1, title: "One", state: "done" },
+        { n: 2, title: "Two", state: "in progress" },
+      ],
+    } as unknown as StateBoardRow;
+    const openDispatch = { id: 1, seq: 1, role: "implementer", key: "task-2-implementer", taskId: "2", model: "opus", startedAt: "2026-01-01T00:01:00Z" } as RecordDispatch;
+    getRunMock.mockResolvedValue(
+      payload([stageRun(1, "flow.implement", { endedAt: undefined })], {
+        stateBoard: finishedBoard,
+        dispatches: [openDispatch],
+        costs: { main: EMPTY_PANEL, selfReview: EMPTY_PANEL, panelDispatches: null, steps: [{ dispatch: 0, stage: "flow.implement" }], models: {} },
+      }),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    const tasks = await screen.findByRole("region", { name: "Tasks" });
+    expect(tasks.querySelector('[aria-current="step"]')).toBeNull();
+    expect(within(tasks).queryByText("●")).not.toBeInTheDocument();
+  });
+
+  it("toggles an open non-interactive Self-review panel closed on the first click of Hide and back open on Show", async () => {
+    const inProgressBoard = {
+      projectKey: PROJECT,
+      name: CHANGE,
+      state: "IN_PROGRESS",
+      updatedAt: "2026-01-01T00:10:00Z",
+      currentStage: "flow.self-review",
+      tasks: [{ n: 1, title: "One", state: "done" }],
+    } as unknown as StateBoardRow;
+    getRunMock.mockResolvedValue(
+      payload([stageRun(1, "flow.self-review", { endedAt: undefined })], { stateBoard: inProgressBoard }),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    const sr = await screen.findByRole("region", { name: "Self-review" });
+    const hideBtn = within(sr).getByRole("button", { name: "Hide" });
+    expect(hideBtn).toHaveAttribute("aria-expanded", "true");
+    expect(within(sr).getByTestId("self-review-now")).toBeInTheDocument();
+
+    await act(async () => hideBtn.click());
+    const showBtn = within(sr).getByRole("button", { name: "Show" });
+    expect(showBtn).toHaveAttribute("aria-expanded", "false");
+    expect(within(sr).queryByTestId("self-review-now")).not.toBeInTheDocument();
+
+    await act(async () => showBtn.click());
+    expect(within(sr).getByRole("button", { name: "Hide" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(sr).getByTestId("self-review-now")).toBeInTheDocument();
+  });
+
+  it("treats an interactive FINISHED change as done even if stage runs are open and no request is active", async () => {
+    const finishedBoard = {
+      projectKey: PROJECT,
+      name: CHANGE,
+      command: "/flow-interactive",
+      state: "FINISHED",
+      updatedAt: "2026-01-01T00:10:00Z",
+      tasks: [{ n: 1, title: "Req 1", state: "done" }],
+      subagents: [],
+    } as unknown as StateBoardRow;
+    getRunMock.mockResolvedValue(
+      payload(
+        [
+          stageRun(1, "flow.implement", { command: "/flow-interactive", request: 1, endedAt: undefined }),
+          stageRun(2, "flow.self-review", { command: "/flow-interactive", request: 1, endedAt: undefined }),
+        ],
+        { stateBoard: finishedBoard },
+      ),
+    );
+    render(<RunDetail project={PROJECT} change={CHANGE} />);
+
+    const main = await screen.findByRole("region", { name: "Main" });
+    expect(within(main).getByText(/· done ·/)).toBeInTheDocument();
+    expect(within(main).queryByText(/· running ·/)).not.toBeInTheDocument();
+
+    const sr = screen.getByRole("region", { name: "Self-review" });
+    expect(within(sr).getByText(/· done ·/)).toBeInTheDocument();
+    expect(within(sr).queryByText(/· running ·/)).not.toBeInTheDocument();
+    expect(within(sr).getByRole("button", { name: "Show" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+  });
+
+  it("treats a self-review sub-run FINISHED change as done even if stage runs, currentStage, or subagents appear open", async () => {
+    const sub = "self-review-kan-16-stats-app";
+    findChangesMock.mockResolvedValueOnce({ records: [{ projectKey: "p", name: CHANGE }] });
+    const finishedBoard = {
+      projectKey: PROJECT,
+      name: sub,
+      state: "FINISHED",
+      updatedAt: "2026-01-01T00:10:00Z",
+      currentStage: "flow.self-review",
+      tasks: [{ n: 1, title: "Fix one", state: "done" }],
+      subagents: [{ role: "fixer", key: "self-review-fix-1", model: "opus", startedAt: "2026-01-01T00:05:00Z" }],
+    } as unknown as StateBoardRow;
+    getRunMock.mockResolvedValue(
+      payload([stageRun(1, "flow.self-review", { endedAt: undefined })], {
+        stateBoard: finishedBoard,
+        costs: { main: EMPTY_PANEL, selfReview: null, panelDispatches: null, steps: [], models: {} },
+      }),
+    );
+    render(<RunDetail project={PROJECT} change={sub} />);
+
+    const main = await screen.findByRole("region", { name: "Main" });
+    expect(within(main).getByTestId("main-now")).toHaveTextContent("Now: Done");
+    expect(within(main).getByText(/· done ·/)).toBeInTheDocument();
+    expect(within(main).queryByText(/· running ·/)).not.toBeInTheDocument();
+    expect(within(main).getByTestId("main-progress")).not.toHaveTextContent("●");
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
   });
   it("requestLook marks by state and outcome", () => {
     const t = { n: 1, title: "t" };

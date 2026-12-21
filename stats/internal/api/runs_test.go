@@ -22,10 +22,11 @@ var runsSubUpdatedAt = rtAt(170)
 // runsFake is one change p/kan-1-a over rtInput, optionally with its
 // self-review sub-change in the flow project, counting every call.
 type runsFake struct {
-	calls   map[string]int
-	stages  []store.StageRun
-	withSub bool
-	noBoard bool
+	calls      map[string]int
+	stages     []store.StageRun
+	dispatches []records.Dispatch
+	withSub    bool
+	noBoard    bool
 	// inProgress puts the change on the board as not finished.
 	inProgress bool
 	// fail names reads that return an error.
@@ -46,7 +47,11 @@ func (f *runsFake) GetChange(_ context.Context, project, name string) (store.Cha
 	if name != "kan-1-a" && name != "self-review-kan-1-a" {
 		return store.Change{}, store.ErrChangeNotFound
 	}
-	return store.Change{ProjectKey: project, Name: name, State: store.StateFinished, UpdatedAt: rtAt(180)}, nil
+	state := store.StateFinished
+	if f.inProgress {
+		state = store.StateInProgress
+	}
+	return store.Change{ProjectKey: project, Name: name, State: state, UpdatedAt: rtAt(180)}, nil
 }
 
 func (f *runsFake) FindChangesByName(_ context.Context, name string) ([]store.Change, error) {
@@ -111,6 +116,9 @@ func (f *runsFake) RunRecord(_ context.Context, _, change string) (records.Run, 
 	}
 	if change != "kan-1-a" {
 		return records.Run{Change: change, Dispatches: f.subDispatches()}, nil
+	}
+	if f.dispatches != nil {
+		return records.Run{Change: change, Dispatches: f.dispatches}, nil
 	}
 	return records.Run{Change: change, Dispatches: rtInput().Dispatches}, nil
 }
@@ -267,6 +275,7 @@ func TestRunRouteServesEverySource(t *testing.T) {
 		t.Errorf("summary = %+v", s)
 	}
 	in := rtInput()
+	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
 	wantJSON(t, "costs", got["costs"], attributeRunCosts(runCostInput{
 		change: "kan-1-a", runs: in.Stages, dispatches: in.Dispatches,
 		headless: decodeInto[[]store.HeadlessRow](t, got["headless"]),
@@ -358,6 +367,7 @@ func TestRunRouteCarriesTheSelfReviewRunClosedAtItsFinish(t *testing.T) {
 		t.Fatal("costs.selfReview is null")
 	}
 	in := rtInput()
+	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
 	wantJSON(t, "costs", got["costs"], attributeRunCosts(runCostInput{
 		change: "kan-1-a", runs: in.Stages, dispatches: in.Dispatches, subRuns: runs, subDispatches: dispatches,
 		headless: decodeInto[[]store.HeadlessRow](t, got["headless"]),
@@ -378,6 +388,121 @@ func TestRunRouteLeavesAnUnfinishedChangesSelfReviewOpen(t *testing.T) {
 	}
 	if len(sub.Dispatches) != 1 || sub.Dispatches[0].EndedAt != nil {
 		t.Errorf("sub dispatches closed on an unfinished change: %+v", sub.Dispatches)
+	}
+}
+
+func TestRunRouteClosesOpenMainAndSubOnFinishedChange(t *testing.T) {
+	t.Parallel()
+	closedEnd := rtAt(90)
+	for _, noBoard := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noBoard=%v", noBoard), func(t *testing.T) {
+			t.Parallel()
+			f := newRunsFake()
+			f.withSub = true
+			f.noBoard = noBoard
+			f.stages = []store.StageRun{
+				rtStage("flow.plan", 0, 90, "1"),
+				{ID: 2, Command: "/flow", Stage: "flow.implement", StartedAt: rtAt(90), Metrics: json.RawMessage(`{"cost_usd":2}`)},
+			}
+			f.dispatches = []records.Dispatch{
+				{Key: "task-1-implementer", Role: "implementer", Model: "opus", StartedAt: rtAt(10), EndedAt: &closedEnd, Outcome: "done", Metrics: json.RawMessage(`{"cost_usd":1}`)},
+				rtDispatch("task-2-implementer", "implementer", 95, -1, "1"),
+			}
+
+			got := getRun(t, f)
+			wantMainEnd := rtAt(180).UTC()
+			wantMainEndStr := wantMainEnd.Format(time.RFC3339Nano)
+			closedEndStr := closedEnd.UTC().Format(time.RFC3339Nano)
+			stageRuns := decodeInto[[]stageRunDTO](t, got["stageRuns"])
+			if len(stageRuns) != 2 || stageRuns[1].EndedAt == nil || *stageRuns[1].EndedAt != wantMainEndStr {
+				t.Fatalf("main stageRuns[1].EndedAt = %v, want %s", stageRuns[1].EndedAt, wantMainEndStr)
+			}
+			if stageRuns[0].EndedAt == nil || *stageRuns[0].EndedAt != closedEndStr {
+				t.Errorf("closed main stageRuns[0].EndedAt overwritten: got %v, want %s", stageRuns[0].EndedAt, closedEndStr)
+			}
+
+			dispatches := decodeInto[[]records.Dispatch](t, got["dispatches"])
+			if len(dispatches) != 2 || dispatches[1].EndedAt == nil || !dispatches[1].EndedAt.Equal(wantMainEnd) {
+				t.Fatalf("main dispatches[1].EndedAt = %+v, want %s", dispatches[1].EndedAt, wantMainEnd)
+			}
+			if !dispatches[0].EndedAt.Equal(closedEnd.UTC()) {
+				t.Errorf("closed main dispatches[0].EndedAt overwritten: got %v, want %v", dispatches[0].EndedAt, closedEnd)
+			}
+
+			sub := decodeInto[subRunDTO](t, got["selfReviewRun"])
+			wantSubEnd := runsSubUpdatedAt.UTC()
+			wantSubEndStr := wantSubEnd.Format(time.RFC3339Nano)
+			if len(sub.StageRuns) != 1 || sub.StageRuns[0].EndedAt == nil || *sub.StageRuns[0].EndedAt != wantSubEndStr {
+				t.Errorf("sub stageRuns[0].EndedAt = %v, want %s", sub.StageRuns[0].EndedAt, wantSubEndStr)
+			}
+			if len(sub.Dispatches) != 1 || sub.Dispatches[0].EndedAt == nil || !sub.Dispatches[0].EndedAt.Equal(wantSubEnd) {
+				t.Errorf("sub dispatches[0].EndedAt = %+v, want %s", sub.Dispatches[0].EndedAt, wantSubEnd)
+			}
+
+			costs := decodeInto[runCosts](t, got["costs"])
+			for _, role := range costs.Main.Roles {
+				if role.Running {
+					t.Errorf("main role %s still running on FINISHED change", role.Role)
+				}
+			}
+			if costs.SelfReview == nil {
+				t.Fatal("costs.selfReview is nil")
+			}
+			for _, role := range costs.SelfReview.Roles {
+				if role.Running {
+					t.Errorf("self-review role %s still running on FINISHED change", role.Role)
+				}
+			}
+
+			timings := decodeInto[RunTimings](t, got["timings"])
+			if timings.Open {
+				t.Errorf("timings.open = true on FINISHED change")
+			}
+			if timings.Counts.Rows.Value.Open != 0 {
+				t.Errorf("timings.counts.rows.open = %d, want 0", timings.Counts.Rows.Value.Open)
+			}
+		})
+	}
+}
+
+func TestCloseOpenRowsClampsEndedAtToStartedAt(t *testing.T) {
+	t.Parallel()
+	at := rtAt(100)
+	afterAt := rtAt(120)
+	beforeAt := rtAt(80)
+	closedEnd := rtAt(90)
+
+	runs, dispatches := closeOpenRows(
+		[]store.StageRun{
+			{ID: 1, StartedAt: beforeAt},
+			{ID: 2, StartedAt: afterAt},
+			{ID: 3, StartedAt: beforeAt, EndedAt: &closedEnd},
+		},
+		[]records.Dispatch{
+			{Key: "d-before", StartedAt: beforeAt},
+			{Key: "d-after", StartedAt: afterAt},
+			{Key: "d-closed", StartedAt: beforeAt, EndedAt: &closedEnd},
+		},
+		at,
+	)
+
+	if !runs[0].EndedAt.Equal(at) {
+		t.Errorf("runs[0].EndedAt = %v, want %v", runs[0].EndedAt, at)
+	}
+	if !runs[1].EndedAt.Equal(afterAt) {
+		t.Errorf("runs[1].EndedAt = %v, want clamped StartedAt %v", runs[1].EndedAt, afterAt)
+	}
+	if !runs[2].EndedAt.Equal(closedEnd) {
+		t.Errorf("runs[2].EndedAt = %v, want unchanged %v", runs[2].EndedAt, closedEnd)
+	}
+	if !dispatches[0].EndedAt.Equal(at) {
+		t.Errorf("dispatches[0].EndedAt = %v, want %v", dispatches[0].EndedAt, at)
+	}
+	if !dispatches[1].EndedAt.Equal(afterAt) {
+		t.Errorf("dispatches[1].EndedAt = %v, want clamped StartedAt %v", dispatches[1].EndedAt, afterAt)
+	}
+	if !dispatches[2].EndedAt.Equal(closedEnd) {
+		t.Errorf("dispatches[2].EndedAt = %v, want unchanged %v", dispatches[2].EndedAt, closedEnd)
 	}
 }
 
@@ -484,6 +609,7 @@ func TestSavedOfServesOnlyTheChange(t *testing.T) {
 func TestRunRouteTimesTheStageRunsInIDOrder(t *testing.T) {
 	t.Parallel()
 	in := rtInput()
+	in.Stages, in.Dispatches = closeOpenRows(in.Stages, in.Dispatches, rtAt(180))
 	late, early := in.Stages[1], in.Stages[0]
 	late.ID, early.ID = 1, 2
 	byID := []store.StageRun{late, early}

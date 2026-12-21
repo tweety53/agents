@@ -30,6 +30,8 @@ describe("mainNow", () => {
     ));
   it("names the open stage when no dispatch runs", () => expect(mainNow([run("flow.verify", 0)], [], tasks, false, T0 + 4 * 60000)).toBe("Verifying · 4m"));
   it("reads Done once the change finished", () => expect(mainNow([run("flow.cleanup", 0, 1)], [], tasks, true, T0 + 60000)).toBe("Done"));
+  it("reads Done once the change finished even when a stage run or dispatch is unclosed", () =>
+    expect(mainNow([run("flow.implement", 0)], [d("task-3-implementer", 5, undefined, { taskId: "3" })], tasks, true, T0 + 17 * 60000)).toBe("Done"));
   it("reads main between steps after the last thing to end", () =>
     expect(mainNow([run("flow.cleanup", 0, 2)], [d("task-1-implementer", 0, 1, { taskId: "1" })], tasks, false, T0 + 6 * 60000)).toBe(
       "Main session is between steps (last: Cleaning up, 4m ago)",
@@ -43,6 +45,19 @@ describe("mainProgress", () => {
       "Planning:done",
       "Implementation:done",
       "Review:current",
+      "Verification:todo",
+      "Landing:todo",
+      "Self-review:todo",
+      "Cleanup:todo",
+    ]);
+  });
+
+  it("marks ran phases done rather than current once the change finished", () => {
+    const p = mainProgress([run("flow.plan", 0, 1), run("flow.implement", 2)], true);
+    expect(p.map((x) => `${x.phase}:${x.state}`)).toEqual([
+      "Planning:done",
+      "Implementation:done",
+      "Review:todo",
       "Verification:todo",
       "Landing:todo",
       "Self-review:todo",

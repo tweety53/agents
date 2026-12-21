@@ -1860,8 +1860,12 @@ func TestSquashCleanupMapsEveryLegacyValue(t *testing.T) {
 		"reviewer": "panel-reviewer", "loop-review-1": "panel-reviewer", "pipeline-fix-review-1": "panel-reviewer",
 		"pipeline-fix-review-r": "panel-rerun", "loop-review-r": "panel-rerun",
 		"panel-fix": "fixer", "minor-fix": "fixer", "no-progress-fixer": "fixer", "loop-fix": "fixer",
-		"pipeline-fix-fix": "fixer", "plan-designer": "designer",
-		"runner": "general", "conductor": "general", "red-partner": "general", "panel-merger": "general",
+		"pipeline-fix-fix": "fixer", "self-review-fix": "fixer",
+		"plan-designer": "designer",
+		"planner-short": "planner", "loop-plan": "planner", "pipeline-fix-plan": "planner", "self-review-plan": "planner",
+		"self-review-review-1": "self-review-pass", "self-review-review-r": "self-review-pass",
+		"runner": "general", "conductor": "general", "red-partner": "general", "panel-merger": "general", "merger": "general",
+		"planner": "planner", "explorer": "explorer",
 	}
 	severities := map[string]string{
 		"Critical": "critical", "blocking": "critical", " severe ": "critical",

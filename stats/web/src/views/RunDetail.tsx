@@ -118,9 +118,9 @@ export const STEP_CLASS: Record<ChangeStep["status"], string> = {
 
 export type PhaseStatus = "running" | "done" | "idle";
 
-/** A panel's status from its stage runs: idle with none, running while one is open, done after. */
-export function workStatus(runs: { endedAt?: string }[]): PhaseStatus {
-  return runs.length === 0 ? "idle" : runs.some((r) => !r.endedAt) ? "running" : "done";
+/** A panel's status from its stage runs: idle with none, running while one is open and the change is not finished, done after. */
+export function workStatus(runs: { endedAt?: string }[], finished = false): PhaseStatus {
+  return runs.length === 0 ? "idle" : !finished && runs.some((r) => !r.endedAt) ? "running" : "done";
 }
 
 /** A request's mark and the class its line takes, by its state and outcome. */
@@ -312,6 +312,7 @@ type Progress = { label: string; state: ProgressState }[];
 function WorkPanel({
   title,
   runs,
+  finished = false,
   now,
   extra,
   nowText,
@@ -325,6 +326,7 @@ function WorkPanel({
 }: {
   title: string;
   runs: StageRunDTO[];
+  finished?: boolean;
   now: number;
   extra?: ReactNode;
   /** Absent for an interactive session's Main: no Now line and no progress. */
@@ -340,7 +342,7 @@ function WorkPanel({
   /** Its place in the single stack narrow widths fall back to. */
   order: number;
 }) {
-  const status = workStatus(runs);
+  const status = workStatus(runs, finished);
   const active = runs.reduce((a, r) => a + runEnd(r, now) - Date.parse(r.startedAt), 0);
   const { cost, planner, roles, headless: headlessLines } = costs;
   const rest = { unrecorded: costs.unrecorded, main: costs.main };
@@ -952,6 +954,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
   // A self-review sub-run's own page: its work is one panel, Main, with no sub-run of its own.
   const isSub = change.startsWith("self-review-");
   const board = state.status === "ready" ? state.board : undefined;
+  const finished = board?.state === "FINISHED";
 
   // The stages an unfinished change has still to run: its command's stages after the furthest one it ran.
   const runs0 = state.status === "ready" ? state.stageRuns : [];
@@ -1033,12 +1036,12 @@ export function RunDetail({ project, change }: RunDetailProps) {
   const srRuns = phaseRuns.filter((r) => stagePhase(r.stage) === "Self-review");
   const mainSteps = steps.filter((x) => x.phase !== "Self-review");
   const mainRuns = runs0.filter((r) => stagePhase(r.stage) !== "Self-review");
-  const srStatus = workStatus(srRuns);
+  const srStatus = workStatus(srRuns, finished);
   const srStarted = srRuns.length > 0 || board?.currentStage === "flow.self-review";
   // The tasks Main works on: every running dispatch's, a task group's each, else the plan's in-progress one.
   const running = mainSteps.flatMap((d) => (d.endedAt ? [] : dispatchTasks(d)));
-  const mainCurrentTasks = running.length ? running : (board?.tasks ?? []).filter((t) => t.state === "in progress").map((t) => t.n);
-  const srOpen = board?.currentStage === "flow.self-review" || srRuns.some((r) => !r.endedAt);
+  const mainCurrentTasks = finished ? [] : running.length ? running : (board?.tasks ?? []).filter((t) => t.state === "in progress").map((t) => t.n);
+  const srOpen = !finished && (board?.currentStage === "flow.self-review" || srRuns.some((r) => !r.endedAt));
   const srView = isSub
     ? selfReviewView(steps, board?.tasks, findings.length + parentFindings.length, srOpen, runs0.length > 0, now)
     : selfReviewView(srSteps, board?.selfReviewTasks, allFindings.length, srOpen, srStarted, now);
@@ -1079,7 +1082,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
           const runs = state.stageRuns;
           const latestRuns = interactive ? INTERACTIVE_RUNS : LATEST_RUNS;
           const { summary } = state;
-          const openRun = runs.filter((r) => !r.endedAt).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+          const openRun = finished ? undefined : runs.filter((r) => !r.endedAt).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
           const t0 = runs.length ? Math.min(...runs.map((r) => Date.parse(r.startedAt))) : now;
           const t1 = runs.length ? Math.max(...runs.map((r) => runEnd(r, now))) : now;
           const active = runs.reduce((a, r) => a + runEnd(r, now) - Date.parse(r.startedAt), 0);
@@ -1088,15 +1091,15 @@ export function RunDetail({ project, change }: RunDetailProps) {
           const cached = runs.reduce((a, r) => a + (readCacheReadTokens(r.metrics) ?? 0), 0);
           // Subagents are the non-inline dispatches; the main session leads as
           // "main" while a stage is open, on its inline dispatch when it runs one.
-          const subagents = (board?.subagents ?? []).filter((d) => !d.inline);
+          const subagents = finished ? [] : (board?.subagents ?? []).filter((d) => !d.inline);
           const words = new Map<string, string>();
           for (const r of runs) for (const row of readDispatchRows(r.metrics)) if (row.description) words.set(row.description.split(/\s/)[0], row.description);
-          const inline = board?.subagents?.find((d) => d.inline);
+          const inline = finished ? undefined : board?.subagents?.find((d) => d.inline);
           // An interactive session with no request in progress and no stage open waits for the operator's next one.
-          const waitingNext = interactive && interactiveWaiting(board);
+          const waitingNext = !finished && interactive && interactiveWaiting(board);
           // Between stages the main session still counts while a dispatch runs or it waits for the next request.
           const lastRun = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-          const betweenStages = !openRun && lastRun && board !== undefined && ((board.subagents?.length ?? 0) > 0 || waitingNext);
+          const betweenStages = !finished && !openRun && lastRun && board !== undefined && ((board.subagents?.length ?? 0) > 0 || waitingNext);
           const mainRun = openRun ?? (betweenStages ? lastRun : undefined);
           // A stage the session just opened carries no harvested metrics yet: main keeps the latest measured run's model and effort.
           const mainMetrics = [mainRun, ...[...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))].find((r) => r && readMainModels(r.metrics))?.metrics;
@@ -1332,14 +1335,15 @@ export function RunDetail({ project, change }: RunDetailProps) {
               )}
 
                   {isSub ? (
-                    <WorkPanel title="Main" runs={runs0} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} costs={state.run.costs.main} order={1} />
+                    <WorkPanel title="Main" runs={runs0} finished={finished} now={now} nowText={srView.nowText} progress={srView.progress} summary={srView.summary} costs={state.run.costs.main} order={1} />
                   ) : interactive ? (
                     <>
-                      <WorkPanel title="Main" runs={mainRuns} now={now} order={1} costs={state.run.costs.main} summary="" />
+                      <WorkPanel title="Main" runs={mainRuns} finished={finished} now={now} order={1} costs={state.run.costs.main} summary="" />
                       {srStarted && (
                         <WorkPanel
                           title="Self-review"
                           runs={srRuns}
+                          finished={finished}
                           now={now}
                           costs={state.run.costs.selfReview ?? EMPTY_PANEL}
                           order={3}
@@ -1356,11 +1360,12 @@ export function RunDetail({ project, change }: RunDetailProps) {
                       <WorkPanel
                         title="Main"
                         runs={mainRuns}
+                        finished={finished}
                         now={now}
                         order={1}
                         costs={state.run.costs.main}
-                        nowText={srOpen ? "Running the self-review" : mainNow(mainRuns, mainSteps, board?.tasks, board?.state === "FINISHED", now)}
-                        progress={mainProgress(mainRuns).map((x) => ({
+                        nowText={srOpen ? "Running the self-review" : mainNow(mainRuns, mainSteps, board?.tasks, finished, now)}
+                        progress={mainProgress(mainRuns, finished).map((x) => ({
                           label: x.phase.toLowerCase(),
                           // The self-review runs in its own sub-run, so Main's own stages never carry it.
                           state: x.phase !== "Self-review" ? x.state : srOpen ? "current" : srStatus === "done" ? "done" : x.state,
@@ -1378,6 +1383,7 @@ export function RunDetail({ project, change }: RunDetailProps) {
                       <WorkPanel
                         title="Self-review"
                         runs={srRuns}
+                        finished={finished}
                         now={now}
                         costs={state.run.costs.selfReview ?? EMPTY_PANEL}
                         order={3}
