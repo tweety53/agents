@@ -1,6 +1,5 @@
-<!-- The review catalog both deciders read: flow-guard plan-check appends this file after
-skills/flow/plan-check-prompt.md, flow-guard review-decide after
-skills/flow-interactive/review-decide-prompt.md. -->
+<!-- The review catalog /flow's decider reads: flow-guard plan-check appends this file after
+skills/flow/plan-check-prompt.md. -->
 
 ## The review catalog
 

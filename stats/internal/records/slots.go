@@ -3,7 +3,7 @@ package records
 import "slices"
 
 // CurrentPanelSlots is the reviewers a panel decision may name, in the order
-// of the table skills/flow/fragments/review-catalog.md shows the deciders.
+// of the table skills/flow/fragments/review-catalog.md shows the plan-check decider.
 var CurrentPanelSlots = []string{"primary", "test-proof"}
 
 // RetiredPanelSlots is the reviewers no decision may name any more. Their

@@ -309,7 +309,7 @@ func TestPlanCheckDigest(t *testing.T) {
 }
 
 // TestDgpvCatalogMatchesTheDecisionTable: the slot catalog the decision is checked against is the
-// table fragments/review-catalog.md shows both deciders, row for row.
+// table fragments/review-catalog.md shows the plan-check decider, row for row.
 func TestDgpvCatalogMatchesTheDecisionTable(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "flow", "fragments", "review-catalog.md"))

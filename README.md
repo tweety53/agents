@@ -74,7 +74,7 @@ flowchart TD
     classDef store fill:#eee,stroke:#666,color:#111
 ```
 
-`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` plus at most one more) and landed by one subagent in its own worktree, up to three at once. Canonical: `skills/flow-interactive/SKILL.md`.
+`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` alone, or skipped when trivial) and landed by one subagent in its own worktree, up to three at once. Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
 

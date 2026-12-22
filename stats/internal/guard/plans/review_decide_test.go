@@ -12,11 +12,11 @@ import (
 // rdPolicy gives the decider one pair and panel-reviewer two base pairs.
 var rdPolicy = pjPolicy(dgpvPolicy, `"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
-// rdDiff spans two modules, so neither the trivial skip nor the small cap applies.
+// rdDiff changes two files, so the trivial skip does not apply.
 const rdDiff = "diff --git a/api/auth/login.go b/api/auth/login.go\n+cache\n+cache2\n" +
 	"diff --git a/web/login.tsx b/web/login.tsx\n+hint\n-old\n"
 
-// rdFixture is a session worktree, a request brief and a panel diff spanning two modules.
+// rdFixture is a session worktree, a request brief and a panel diff of two files.
 func rdFixture(t *testing.T) (wt string, args []string) {
 	t.Helper()
 	return rdFixtureDiff(t, rdDiff)
@@ -33,18 +33,17 @@ func rdFixtureDiff(t *testing.T, diffText string) (wt string, args []string) {
 	return wt, []string{wt, "3", brief, diff}
 }
 
-// TestReviewDecidePrintsOnePairPerSlot: the decider is shown the catalog, the allowed pairs, the
-// request and the diff; each slot it picks is printed with its pair.
-func TestReviewDecidePrintsOnePairPerSlot(t *testing.T) {
+// TestReviewDecidePrintsPrimaryPair: the decider is shown the allowed pairs, the request and the
+// diff, never the review catalog; primary is printed with the pair it picks.
+func TestReviewDecidePrintsPrimaryPair(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixture(t)
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"},`+
-		`{"slots":["test-proof"],"pair":"opus/flow-low","reason":"adds a cache"}]}`, ""))
+	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	if r.Out != "panel-3-primary opus/flow-medium\npanel-3-test-proof opus/flow-low" {
+	if r.Out != "panel-3-primary opus/flow-medium" {
 		t.Errorf("stdout %q", r.Out)
 	}
 	in := stub.stdin(t)
@@ -53,8 +52,8 @@ func TestReviewDecidePrintsOnePairPerSlot(t *testing.T) {
 			t.Errorf("digest lacks %q", want)
 		}
 	}
-	if argv := strings.Join(stub.argv(t), " "); !strings.Contains(argv, "## The review catalog") || !strings.Contains(argv, "at most two") {
-		t.Error("system prompt lacks the catalog or the two-reviewer cap")
+	if system := stub.systemPrompt(t); !strings.Contains(system, "`primary`") || strings.Contains(system, "test-proof") {
+		t.Error("system prompt lacks primary or offers test-proof")
 	}
 }
 
@@ -78,11 +77,10 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 		panel string
 		cause string
 	}{
-		"three":      {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["test-proof"],"pair":"opus/flow-low"},{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel holds 3 reviewers, at most two"},
-		"no primary": {`{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel lacks primary"},
-		"retired":    {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "panel entry 2 names mutation, which the catalog lacks"},
-		"bundle":     {`{"slots":["primary","test-proof"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one"},
-		"bad pair":   {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair \"opus/flow-high\" is not one of"},
+		"test-proof beside primary": {`{"slots":["primary"],"pair":"opus/flow-medium"},{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
+		"no primary":                {`{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
+		"bundle":                    {`{"slots":["primary","test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
+		"bad pair":                  {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair \"opus/flow-high\" is not one of"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -130,22 +128,8 @@ func TestReviewDecideTrivialSkipsWithoutAsking(t *testing.T) {
 	}
 }
 
-// TestReviewDecideSmallKeepsPrimaryOnly: a small single-module diff is reviewed by primary alone,
-// whatever the decider adds.
-func TestReviewDecideSmallKeepsPrimaryOnly(t *testing.T) {
-	t.Parallel()
-	_, args := rdFixtureDiff(t, "diff --git a/web/a.tsx b/web/a.tsx\n+a\n+b\n-c\n-d\n"+
-		"diff --git a/web/a.test.tsx b/web/a.test.tsx\n+e\n")
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium"},`+
-		`{"slots":["test-proof"],"pair":"opus/flow-low"}]}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-	if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-medium" {
-		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
-	}
-}
-
 // TestReviewDecideSizeRuleExceptions: deletions, renames, binary, mode-only and omitted files,
-// risky paths and a second repo keep the full panel; a hunk line starting -- or ++ counts.
+// risky paths and a second file are never trivial, so the decider is asked.
 func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 	t.Parallel()
 	for name, diff := range map[string]string{
@@ -165,10 +149,9 @@ func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, args := rdFixtureDiff(t, diff)
-			stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"},`+
-				`{"slots":["test-proof"],"pair":"opus/flow-low"}]}`, ""))
+			stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"}]}`, ""))
 			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-			if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low\npanel-3-test-proof opus/flow-low" {
+			if r.Rc != 0 || !stub.ran() || r.Out != "panel-3-primary opus/flow-low" {
 				t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 			}
 		})
@@ -176,7 +159,7 @@ func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 }
 
 // TestReviewDecideHunkDashLinesCount: --- and +++ inside a hunk are changed lines, so four of them
-// are small, not trivial.
+// are not trivial.
 func TestReviewDecideHunkDashLinesCount(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixtureDiff(t, "diff --git a/web/a.go b/web/a.go\n--- a/web/a.go\n+++ b/web/a.go\n@@ -1 +1 @@\n--- x\n+++ y\n-a\n+b\n")

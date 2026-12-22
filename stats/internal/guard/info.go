@@ -28,7 +28,7 @@ var Info = map[string]Meta{
 	"integrate-change":     {Does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", Approved: true},
 	"older-file":           {Does: "Files a landing project's recorded older defects into Jira Older issues buckets, never blocking the landing", Approved: false},
 	"plan-check":           {Does: "Reviews an approved plan and decides its tasks' dependencies and paths, review panel and visual verdict in one headless call", Approved: true},
-	"review-decide":        {Does: "Decides whether a /flow-interactive request needs review and picks its panel in one headless call", Approved: true},
+	"review-decide":        {Does: "Decides whether a /flow-interactive request needs review by primary and on which pair, in one headless call", Approved: true},
 	"pair-judge":           {Does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", Approved: true},
 	"run-verify-list":      {Does: "Runs a project's lint, test or visual list for a worktree and stamps the green commit", Approved: true},
 }
