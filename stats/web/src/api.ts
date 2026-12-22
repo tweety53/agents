@@ -885,7 +885,7 @@ export function listStages(command: string, init?: RequestInit): Promise<{ stage
   return getJSON<{ stages: string[] }>(`/api/v1/stages?command=${encodeURIComponent(command)}`, init);
 }
 
-/** GET /api/v1/slots (internal/api/slots.go): the review-panel slots, in name order. */
+/** GET /api/v1/slots (internal/api/slots.go): the review-panel slots, retired ones included, in name order. */
 export function fetchSlots(init?: RequestInit): Promise<{ slots: string[] }> {
   return getJSON<{ slots: string[] }>("/api/v1/slots", init);
 }

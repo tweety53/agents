@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
@@ -368,10 +369,6 @@ func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
 	return ""
 }
 
-// dgpvSlots is the slot catalog, in the order of the table skills/flow/fragments/review-catalog.md shows
-// the model (TestDgpvCatalogMatchesTheDecisionTable holds the two equal).
-var dgpvSlots = []string{"primary", "principles", "test-sanity", "performance", "failure-modes", "security", "mutation"}
-
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
 func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
 	pos := map[string]int{}
@@ -413,7 +410,7 @@ func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
 		}
 		s := p.Slots[0]
 		switch {
-		case !slices.Contains(dgpvSlots, s):
+		case !slices.Contains(records.CurrentPanelSlots, s):
 			return fmt.Sprintf("panel entry %d names %s, which the catalog lacks", i+1, s)
 		case slices.Contains(seen, s):
 			return fmt.Sprintf("slot %s is in the panel twice", s)

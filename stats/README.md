@@ -60,7 +60,7 @@ Read endpoints the views share with other clients:
 | --- | --- |
 | `GET /api/v1/runs/{project}/{change}` | everything the run page shows, run timings included (there is no `/api/v1/stats/run/...` route) |
 | `GET /api/v1/guards` | the guard groups, their notes and per-guard info |
-| `GET /api/v1/slots` | the review panel's slots |
+| `GET /api/v1/slots` | the review panel's slots, current and retired, in name order |
 
 ## Running the tests
 

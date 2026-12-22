@@ -6,6 +6,8 @@ Loaded once `flow.implement` closes. Panel slots come from `decision.json` (on `
 flow stage begin -command '/flow' -stage flow.review <name>
 ```
 
+A `decision.json` slot with no `skills/flow/reviewers/<id>.md` is a retired one: run `test-proof` for `mutation` or `test-sanity`, `primary` for any other, each once.
+
 Run the decided panel (only an explicit operator instruction adds a slot, recorded via `flow record pass -round <round> -note '<slot> added: <words>'`).
 
 ## A round
@@ -19,7 +21,7 @@ Run the decided panel (only an explicit operator instruction adds a slot, record
 2. **Dispatch.** One fresh subagent per slot (in parallel, **at most three at once**, pass 1 on a green branch) using `core.md`'s **Dispatch envelope**:
    - `Role: panel-reviewer` (or `panel-rerun` on re-run), `Key: panel-<round>-<id>`, baseline pointer
    - Pair-judge digest includes the prompt + `git -C <wt> diff --stat <RANGE>` (`/flow-interactive` pass 1 uses `review-decide`'s pair).
-   - Point it to `reviewers.md` (contract + flow enrichment) and `skills/flow/reviewers/<id>.md` (plus `common.md`), the diff file, range, worktree, plus role inputs (`plan.md`/`tasks.md` and `<changeRoot>/visual-verification.md` when present for `primary`, so visual defects already ruled on are not re-raised; `COPIES:`/`TESTS:` for `mutation`; prior `FINDINGS:`/`FIX REPORT:` for `panel-rerun`).
+   - Point it to `reviewers.md` (contract + flow enrichment) and `skills/flow/reviewers/<id>.md` (plus `common.md`), the diff file, range, worktree, plus role inputs (`plan.md`/`tasks.md` and `<changeRoot>/visual-verification.md` when present for `primary`, so visual defects already ruled on are not re-raised; `COPIES:`/`TESTS:` for `test-proof`; prior `FINDINGS:`/`FIX REPORT:` for `panel-rerun`).
 3. **Record.** A failed/unparsable slot is `not run`, never clean (missing report written as `no verbatim report captured — <reason>`). Write findings to `findings-<round>.jsonl` and record in one call:
    ```bash
    flow record finding -change <name> -from <abs-worktree>/.flow/sdd/findings-<round>.jsonl
@@ -31,7 +33,7 @@ Run the decided panel (only an explicit operator instruction adds a slot, record
    `round` is the `<round>` of the slot's dispatch key and `slot` the slot that raised it: the store links each finding to the one dispatch keyed `panel-<round>-…` that ran that slot (a warning names any it cannot link).
    Record a finding at an already-open location (any role or round) with `-supersedes F<first>`; only unsuperseded findings go to fixers (the fix round's step 2 chunks). Mark fixes with `flow record status -change <name> -ref F<n> -status fixed` (or `'withdrawn <reason>'`). The land gate refuses while a panel report declares more findings than the store holds for its round and slot.
 
-**Mutation** takes one of the first three slots. Create detached copies (`git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repo). Warm each copy as `implement.md` warms a task worktree. After it closes, copy its `panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). Never re-runs after a fix.
+**Test-proof** runs code only in a copy. Create detached copies (`git -C <worktree> worktree add --detach <worktree>-mutation-<round>`, one per repo). Warm each copy as `implement.md` warms a task worktree. After it closes, copy its `panel-report-*.md` and `reproducers/` into `.flow/sdd/` and remove each copy (`git -C <worktree> worktree remove --force <worktree>-mutation-<round>`). A fixed `[mutation]` finding never re-runs it; a fixed `[tests]` finding does, in a fresh copy (Fix round step 4).
 
 ## Fix round
 

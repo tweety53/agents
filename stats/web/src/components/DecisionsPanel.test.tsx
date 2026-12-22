@@ -87,6 +87,20 @@ describe("DecisionsPanel", () => {
 });
 
 describe("DecisionsPanel with a plan-check decision", () => {
+  it("shows a retired slot's replacement dispatch only when none ran under its own name", () => {
+    const run = (key: string, model: string) => ({ id: 1, key, role: "x", model, effort: "low", startedAt: "2026-01-01T00:00:00Z" });
+    const panel = ["primary", "security", "test-sanity", "mutation"].map((s) => ({ slots: [s], reason: "r" }));
+    renderOpen(
+      <DecisionsPanel decision={{ panel }} dispatches={[run("panel-0-primary", "opus"), run("panel-0-test-proof", "sonnet"), run("panel-0-mutation", "haiku")]} />,
+    );
+    expect(screen.getAllByTestId("decision-row").map((r) => r.textContent)).toEqual([
+      "Review: primaryopus · low",
+      "Review: securityopus · low",
+      "Review: test-sanitysonnet · low",
+      "Review: mutationhaiku · low",
+    ]);
+  });
+
   it("shows the pair each point's own dispatch was given, or not run yet, with the reason as the tooltip", () => {
     const d = {
       panel: [{ slots: ["primary", "principles"], reason: "large change" }],

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -28,10 +27,9 @@ func TestSlotsServesPanelSlots(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if want := slices.Sorted(maps.Keys(panelSlots)); !slices.Equal(got.Slots, want) {
+	// The retired slots stay served, so the heatmaps still draw the runs that recorded them.
+	want := []string{"failure-modes", "mutation", "performance", "primary", "principles", "security", "test-proof", "test-sanity"}
+	if !slices.Equal(got.Slots, want) {
 		t.Errorf("slots = %v, want %v", got.Slots, want)
-	}
-	if !slices.Contains(got.Slots, "security") {
-		t.Errorf("slots = %v, want security among them", got.Slots)
 	}
 }

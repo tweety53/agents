@@ -39,7 +39,7 @@ beforeEach(() => {
   fetchStatsViewMock.mockReset().mockImplementation((view: StatsViewSlug) =>
     Promise.resolve(
       view === "review-dynamics"
-        ? envelope(view, { heat: [cell("primary", { dispatches: 4 }), cell("security"), cell("retired")], previousHeat: [cell("security", { critical: 2 })] })
+        ? envelope(view, { heat: [cell("primary", { dispatches: 4 }), cell("security"), cell("invented")], previousHeat: [cell("security", { critical: 2 })] })
         : { ...envelope(view, []), projects: [{ projectKey: "agents", dispatches: 3 }] },
     ),
   );

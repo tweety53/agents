@@ -924,6 +924,44 @@ func TestStatsAggregates(t *testing.T) {
 				t.Errorf("RunCount = %d, want 5", got.RunCount)
 			}
 		}},
+		{"reviewers rows a current and a retired slot no decision names, with cost and findings, never an invented slot", func(t *testing.T, projectKey string) {
+			seedChange(t, st, projectKey, "kan-1")
+			at := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+			agent := map[string]string{"primary": "a0000000000000001", "test-proof": "a0000000000000002", "mutation": "a0000000000000003", "invented": "a0000000000000004"}
+			for slot, id := range agent {
+				in := baseDispatch("panel-reviewer", "opus")
+				in.Slot, in.Key, in.SessionToken, in.AgentID, in.StartedAt = slot, "panel-0-"+slot, "mf-reviewers", id, at
+				if _, err := st.RecordDispatch(ctx, projectKey, "kan-1", in); err != nil {
+					t.Fatalf("RecordDispatch %s: %v", slot, err)
+				}
+			}
+			f := baseFinding("F1", 0)
+			f.Slot = "test-proof"
+			if _, _, err := st.UpsertFinding(ctx, projectKey, "kan-1", f); err != nil {
+				t.Fatalf("UpsertFinding: %v", err)
+			}
+			costed(t, projectKey, "kan-1", "flow.review", at, fmt.Sprintf(`{"dispatches":{%q:{"cost_usd":3},%q:{"cost_usd":2},%q:{"cost_usd":1}}}`,
+				agent["primary"], agent["test-proof"], agent["mutation"]))
+			rows, err := st.Reviewers(ctx, june, &projectKey, store.KindInitial)
+			if err != nil {
+				t.Fatalf("Reviewers: %v", err)
+			}
+			var got []string
+			for _, r := range rows {
+				if r.Description == "" {
+					t.Errorf("%s has no description", r.Slot)
+				}
+				got = append(got, fmt.Sprintf("%s $%.0f %d/%d priced, %d important", r.Slot, r.CostUSD, r.PricedDispatches, r.Dispatches, r.Important))
+			}
+			want := []string{"mutation $1 1/1 priced, 0 important", "primary $3 1/1 priced, 0 important", "test-proof $2 1/1 priced, 1 important"}
+			if !slices.Equal(got, want) {
+				t.Errorf("Reviewers = %q, want %q", got, want)
+			}
+			projects, err := st.ReviewerProjects(ctx, june)
+			if err != nil || !slices.Contains(projects, store.ProjectDispatches{ProjectKey: projectKey, Dispatches: 3}) {
+				t.Errorf("ReviewerProjects = %+v, err = %v, want %s with 3", projects, err, projectKey)
+			}
+		}},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

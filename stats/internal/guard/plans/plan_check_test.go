@@ -12,6 +12,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // dgpvPlan is a three-task plan.
@@ -41,7 +42,7 @@ func dgpvRead(t *testing.T, out string) core.PlanDecision {
 }
 
 const dgpvGood = `{"tasks":[{"id":"1","depends":[],"paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","depends":[],"paths":["c.go"]}],` +
-	`"panel":[{"slots":["primary"],"reason":"c"},{"slots":["principles"],"reason":"f"},{"slots":["failure-modes"],"reason":"g"},{"slots":["mutation"],"reason":"d"}],` +
+	`"panel":[{"slots":["primary"],"reason":"c"},{"slots":["test-proof"],"reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
 const pcReport = "**F1** [finding] tasks.md:3 — a gap\n**F2** [advisory] design.md:1 — a nit\nPLAN-CHECK-FINDINGS 1\n"
@@ -174,7 +175,7 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		"command fails":       {pjPolicy(dgpvPolicy), core.Result{Code: 3}, "exit 3"},
 		"not an object":       {pjPolicy(dgpvPolicy), pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", "no idea"), ""), "not a JSON object"},
 		"task missing":        {pjPolicy(dgpvPolicy), swap(`,{"id":"3","depends":[],"paths":["c.go"]}`, ``), "task 3 is not in tasks"},
-		"no primary":          {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["performance"]`), "the panel lacks primary"},
+		"no primary":          {pjPolicy(dgpvPolicy), swap(`{"slots":["primary"],"reason":"c"},`, ``), "the panel lacks primary"},
 		"unknown task":        {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"9"`), "tasks entry 3 names task 9, which the plan lacks"},
 		"task twice":          {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"2"`), "task 2 is in tasks twice"},
 		"later dependency":    {pjPolicy(dgpvPolicy), swap(`"depends":[]`, `"depends":["2"]`), "task 1 depends on 2, which is not an earlier task"},
@@ -183,10 +184,10 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 		"absolute path":       {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["/etc/c.go"]`), "task 3 names path \"/etc/c.go\", which is not repo-relative (absolute, `.` or `../`)"},
 		"parent path":         {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `["a/../../c.go"]`), "task 3 names path \"a/../../c.go\", which is not repo-relative (absolute, `.` or `../`)"},
 		"empty path":          {pjPolicy(dgpvPolicy), swap(`["c.go"]`, `[" "]`), "task 3 names path \" \", which is not repo-relative (absolute, `.` or `../`)"},
-		"two slots":           {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["primary","test-sanity"]`), "panel entry 1 holds 2 slots, want one"},
-		"no slots":            {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `[]`), "panel entry 4 holds 0 slots, want one"},
-		"slot not in catalog": {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `["bogus"]`), "bogus, which the catalog lacks"},
-		"slot twice":          {pjPolicy(dgpvPolicy), swap(`["mutation"]`, `["primary"]`), "slot primary is in the panel twice"},
+		"two slots":           {pjPolicy(dgpvPolicy), swap(`["primary"]`, `["primary","test-proof"]`), "panel entry 1 holds 2 slots, want one"},
+		"no slots":            {pjPolicy(dgpvPolicy), swap(`["test-proof"]`, `[]`), "panel entry 2 holds 0 slots, want one"},
+		"slot not in catalog": {pjPolicy(dgpvPolicy), swap(`["test-proof"]`, `["mutation"]`), "mutation, which the catalog lacks"},
+		"slot twice":          {pjPolicy(dgpvPolicy), swap(`["test-proof"]`, `["primary"]`), "slot primary is in the panel twice"},
 		"visual disagrees":    {pjPolicy(dgpvPolicy), swap(`"skipped"`, `"not configured"`), "disagrees with the project"},
 		"unknown visual word": {pjPolicy(dgpvPolicy), swap(`"skipped"`, `"maybe"`), "is not required, skipped or not configured"},
 	} {
@@ -319,16 +320,16 @@ func TestDgpvCatalogMatchesTheDecisionTable(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z][a-z0-9-]*)` \\|").FindAllStringSubmatch(string(b), -1) {
 		table = append(table, m[1])
 	}
-	if !slices.Equal(table, dgpvSlots) {
-		t.Errorf("review-catalog.md's slots %q, dgpvSlots %q", table, dgpvSlots)
+	if !slices.Equal(table, records.CurrentPanelSlots) {
+		t.Errorf("review-catalog.md's slots %q, records.CurrentPanelSlots %q", table, records.CurrentPanelSlots)
 	}
 }
 
-// TestDgpvInvalidMutationNeedsNoTaskCount: the mutation slot is the review panel's own pick — a
+// TestDgpvInvalidTestProofNeedsNoTaskCount: the test-proof slot is the review panel's own pick — a
 // decision of one task may name it as one of two tasks may.
-func TestDgpvInvalidMutationNeedsNoTaskCount(t *testing.T) {
+func TestDgpvInvalidTestProofNeedsNoTaskCount(t *testing.T) {
 	t.Parallel()
-	panel := []core.DecisionEntry{{Slots: []string{"primary"}}, {Slots: []string{"mutation"}}}
+	panel := []core.DecisionEntry{{Slots: []string{"primary"}}, {Slots: []string{"test-proof"}}}
 	one := core.PlanDecision{Tasks: []core.DecisionTask{{Id: "1", Paths: []string{"a"}}}, Panel: panel}
 	one.Visual.Verify = "not configured"
 	two := one
@@ -453,8 +454,7 @@ var pcPairPolicy = pjPolicy(dgpvPolicy,
 
 // dgpvPaired is dgpvGood with a pair on every slot, as an earlier decider wrote them.
 const dgpvPaired = `{"tasks":[{"id":"1","paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","paths":["c.go"]}],` +
-	`"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"c"},{"slots":["principles"],"pair":"opus/flow-low","reason":"f"},` +
-	`{"slots":["failure-modes"],"pair":"opus/flow-low","reason":"g"},{"slots":["mutation"],"pair":"opus/flow-low","reason":"d"}],` +
+	`"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"c"},{"slots":["test-proof"],"pair":"opus/flow-low","reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
 // TestPlanCheckDecidesNoPair: the decider is shown no allowed pairs, and every pair an answer

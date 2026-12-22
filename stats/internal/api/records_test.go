@@ -542,7 +542,7 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 		t.Errorf("the store was called %d times, want 0", fs.recordCalls)
 	}
 
-	for _, s := range []string{"primary+principles", "mutation+exp-test-sanity"} {
+	for _, s := range []string{"primary+principles", "mutation+exp-test-sanity", "primary+test-proof"} {
 		recPost(t, ts, "/dispatches", slot(s), http.StatusCreated)
 	}
 	fs.recordDispatchErr = fmt.Errorf("%w: %q is a placeholder word", store.ErrAgentIDInvalid, "pending")

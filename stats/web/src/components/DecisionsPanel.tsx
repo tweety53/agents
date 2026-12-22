@@ -51,9 +51,24 @@ function decided(dispatches: RecordDispatch[], want: (key: string) => boolean): 
   return pairsOf([dispatches.filter((x) => x.key && want(x.key))]);
 }
 
-/** The pairs of the dispatches that covered any of a review's slots, one point per slot group the run dispatched (the run may regroup the slots the plan listed; a repo suffix keeps its own group). A group's `panel-<round>-<slots>` dispatch is its main; its `-rerun` keys and later-round panels of the same slots are the rerun. "not run yet" when none ran. */
+/** The current reviewer that runs for a retired slot a decision still names (skills/flow/review-panel.md). */
+const REPLACED_BY: Record<string, string> = {
+  mutation: "test-proof",
+  "test-sanity": "test-proof",
+  principles: "primary",
+  performance: "primary",
+  "failure-modes": "primary",
+  security: "primary",
+};
+
+/** The pairs of the dispatches that covered any of a review's slots, one point per slot group the run dispatched (the run may regroup the slots the plan listed; a repo suffix keeps its own group). A group's `panel-<round>-<slots>` dispatch is its main; its `-rerun` keys and later-round panels of the same slots are the rerun. A retired slot with no dispatch of its own reads its replacement's. "not run yet" when none ran. */
 function reviewed(dispatches: RecordDispatch[], slots: string[]): string {
-  const covers = slots.map((s) => new RegExp(`^panel-\\d+-(?:[^+]+\\+)*${escapeRe(s)}(?:\\+|-[a-z0-9-]+$|$)`));
+  const covering = (s: string) => new RegExp(`^panel-\\d+-(?:[^+]+\\+)*${escapeRe(s)}(?:\\+|-[a-z0-9-]+$|$)`);
+  const covers = slots.map((s) => {
+    const own = covering(s);
+    const ran = dispatches.some((d) => d.key && own.test(d.key));
+    return ran || !REPLACED_BY[s] ? own : covering(REPLACED_BY[s]);
+  });
   const groups = new Map<string, RecordDispatch[]>();
   for (const d of dispatches) {
     if (!d.key || !covers.some((re) => re.test(d.key!))) continue;

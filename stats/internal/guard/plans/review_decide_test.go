@@ -39,12 +39,12 @@ func TestReviewDecidePrintsOnePairPerSlot(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixture(t)
 	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"},`+
-		`{"slots":["performance"],"pair":"opus/flow-low","reason":"adds a cache"}]}`, ""))
+		`{"slots":["test-proof"],"pair":"opus/flow-low","reason":"adds a cache"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	if r.Out != "panel-3-primary opus/flow-medium\npanel-3-performance opus/flow-low" {
+	if r.Out != "panel-3-primary opus/flow-medium\npanel-3-test-proof opus/flow-low" {
 		t.Errorf("stdout %q", r.Out)
 	}
 	in := stub.stdin(t)
@@ -78,10 +78,10 @@ func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
 		panel string
 		cause string
 	}{
-		"three":      {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["principles"],"pair":"opus/flow-low"},{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel holds 3 reviewers, at most two"},
-		"no primary": {`{"slots":["performance"],"pair":"opus/flow-low"}`, "the panel lacks primary"},
-		"mutation":   {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "mutation is not run per request"},
-		"bundle":     {`{"slots":["primary","principles"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one"},
+		"three":      {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["test-proof"],"pair":"opus/flow-low"},{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel holds 3 reviewers, at most two"},
+		"no primary": {`{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel lacks primary"},
+		"retired":    {`{"slots":["primary"],"pair":"opus/flow-low"},{"slots":["mutation"],"pair":"opus/flow-low"}`, "panel entry 2 names mutation, which the catalog lacks"},
+		"bundle":     {`{"slots":["primary","test-proof"],"pair":"opus/flow-low"}`, "panel entry 1 holds 2 slots, want one"},
 		"bad pair":   {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair \"opus/flow-high\" is not one of"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestReviewDecideSmallKeepsPrimaryOnly(t *testing.T) {
 	_, args := rdFixtureDiff(t, "diff --git a/web/a.tsx b/web/a.tsx\n+a\n+b\n-c\n-d\n"+
 		"diff --git a/web/a.test.tsx b/web/a.test.tsx\n+e\n")
 	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium"},`+
-		`{"slots":["performance"],"pair":"opus/flow-low"}]}`, ""))
+		`{"slots":["test-proof"],"pair":"opus/flow-low"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-medium" {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
@@ -166,9 +166,9 @@ func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 			t.Parallel()
 			_, args := rdFixtureDiff(t, diff)
 			stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"},`+
-				`{"slots":["performance"],"pair":"opus/flow-low"}]}`, ""))
+				`{"slots":["test-proof"],"pair":"opus/flow-low"}]}`, ""))
 			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-			if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low\npanel-3-performance opus/flow-low" {
+			if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low\npanel-3-test-proof opus/flow-low" {
 				t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 			}
 		})
@@ -183,18 +183,6 @@ func TestReviewDecideHunkDashLinesCount(t *testing.T) {
 	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"}]}`, ""))
 	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
 	if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low" {
-		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
-	}
-}
-
-// TestReviewDecideSmallKeepsSecurity: a small diff keeps a security slot the decider chose.
-func TestReviewDecideSmallKeepsSecurity(t *testing.T) {
-	t.Parallel()
-	_, args := rdFixtureDiff(t, "diff --git a/web/a.tsx b/web/a.tsx\n+a\n+b\n-c\n-d\n")
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"},`+
-		`{"slots":["security"],"pair":"opus/flow-low"}]}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-	if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low\npanel-3-security opus/flow-low" {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
 }

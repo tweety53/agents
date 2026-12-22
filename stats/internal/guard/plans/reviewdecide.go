@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // flow-guard review-decide <session-worktree> <round> <request-brief> <diff>
@@ -25,13 +26,13 @@ import (
 //
 // The answer is `{"panel":[{"slots":[<id>],"pair":<pair>,"reason":…}, …],"reason":…}`. An empty
 // panel is a skip: nothing is written and stdout is `review-decide: skip — <reason>`. Otherwise the
-// panel holds `primary` and at most one other catalog slot, never `mutation`, each entry one slot on
+// panel holds `primary` and at most `test-proof` beside it, each entry one slot on
 // one of panel-reviewer's base pairs. The decider is asked once: an answer breaking a rule, or a call that fails, falls back to
 // `primary` on panel-reviewer's first base pair.
 //
 // Size rule, read from the diff before and after the call: a trivial diff (one file, at most
 // rdTrivialLines changed lines) is skipped without asking; a small one (one top-level module, at
-// most rdSmallLines changed lines) keeps only the panel's primary and security entries. A deletion,
+// most rdSmallLines changed lines) keeps only the panel's primary entry. A deletion,
 // rename, binary, mode-only or omitted file, a risky path (rdRiskyPath) or a second repo makes a
 // diff neither.
 //
@@ -166,7 +167,7 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if small {
-		a.Panel = slices.DeleteFunc(a.Panel, func(p core.DecisionEntry) bool { return p.Slots[0] != "primary" && p.Slots[0] != "security" })
+		a.Panel = slices.DeleteFunc(a.Panel, func(p core.DecisionEntry) bool { return p.Slots[0] != "primary" })
 	}
 	return rdPrint(round, a.Panel, "", stdout, stderr)
 }
@@ -203,9 +204,7 @@ func rdInvalid(panel []core.DecisionEntry, base map[string][]string) string {
 		}
 		s := p.Slots[0]
 		switch {
-		case s == "mutation":
-			return "mutation is not run per request"
-		case !slices.Contains(dgpvSlots, s):
+		case !slices.Contains(records.CurrentPanelSlots, s):
 			return fmt.Sprintf("panel entry %d names %s, which the catalog lacks", i+1, s)
 		case slices.Contains(seen, s):
 			return fmt.Sprintf("slot %s is in the panel twice", s)

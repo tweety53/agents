@@ -106,23 +106,6 @@ var _ RecordStore = (*store.Store)(nil)
 // ApplyDispatchRecord refuses.
 var ErrInvalidRecord = errors.New("api: invalid record")
 
-// ApplyDispatchRecord records one dispatch against rw, refusing a record
-// whose required fields are empty before the store is touched at all.
-//
-// The checks are not a stylistic preference: 0001_schema.sql makes these
-// columns NOT NULL, and an empty string satisfies NOT NULL, so a write that
-// skipped them would insert a row with an empty role and report success.
-// panelSlots is every slot a reviewer dispatch row may name, besides an
-// experimental "exp-<name>" slot: the roster's primary and principles and
-// the always-on extra dispatches' slots. A gated per-task reviewer
-// (task-<n>-reviewer) or a self-review pass is a reviewer row with no slot;
-// a slot outside this set lands as its own row in the Reviewers view's
-// Dynamics heatmaps.
-var panelSlots = map[string]bool{
-	"primary": true, "principles": true, "test-sanity": true,
-	"performance": true, "failure-modes": true, "mutation": true, "security": true,
-}
-
 var panelKey = regexp.MustCompile(`^panel-[0-9]+-(.+)$`)
 
 // panelSlotFromKey is the slot a panel-<round>-<slot>[+<slot>...] key names,
@@ -137,7 +120,7 @@ func panelSlotFromKey(key string) string {
 	parts := strings.Split(m[1], "+")
 	for i, p := range parts {
 		found := ""
-		for s := range panelSlots {
+		for _, s := range records.PanelSlots() {
 			if (p == s || strings.HasPrefix(p, s+"-")) && len(s) > len(found) {
 				found = s
 			}
@@ -150,6 +133,12 @@ func panelSlotFromKey(key string) string {
 	return strings.Join(parts, "+")
 }
 
+// ApplyDispatchRecord records one dispatch against rw, refusing a record
+// whose required fields are empty before the store is touched at all.
+//
+// The checks are not a stylistic preference: 0001_schema.sql makes these
+// columns NOT NULL, and an empty string satisfies NOT NULL, so a write that
+// skipped them would insert a row with an empty role and report success.
 func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, change string, in records.Dispatch) (records.Dispatch, error) {
 	if in.Role == "" || in.Model == "" {
 		return records.Dispatch{}, fmt.Errorf("%w: role and model are both required: a dispatch row records what ran and on what", ErrInvalidRecord)
@@ -161,9 +150,11 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if _, ok := roles[in.Role]; !ok {
 		return records.Dispatch{}, fmt.Errorf("%w: role %q is not a role of the roles table (flow policy get); a lint or test run is a guard run (flow-guard run-verify-list <wt> <list> <change>), a visual verify records visual-verifier", ErrInvalidRecord, in.Role)
 	}
+	// A reviewer row names a panel slot or an experimental "exp-<name>" one. A gated per-task
+	// reviewer (task-<n>-reviewer) or a self-review pass is a reviewer row with no slot.
 	if records.Class(in.Role) == "reviewer" && in.Slot != "" {
 		for _, slot := range strings.Split(strings.ToLower(strings.TrimSpace(in.Slot)), "+") {
-			if !panelSlots[slot] && !(strings.HasPrefix(slot, "exp-") && len(slot) > len("exp-")) {
+			if !slices.Contains(records.PanelSlots(), slot) && !(strings.HasPrefix(slot, "exp-") && len(slot) > len("exp-")) {
 				return records.Dispatch{}, fmt.Errorf("%w: slot %q is not a review-panel slot: name only panel slots (skills/flow/review-panel.md), and record a self-review reviewer without -slot", ErrInvalidRecord, slot)
 			}
 		}

@@ -1,9 +1,10 @@
 // ReviewDynamics -- Reviewers' "Dynamics" section: findings weighted score per
-// dispatch for each current review slot × model · effort, against the range
-// just before it of the same length, over the view's Period and Project
+// dispatch for each review slot × model · effort, against the range just
+// before it of the same length, over the view's Period and Project
 // (GET /api/v1/stats/review-dynamics). The heatmap is drawn twice over that
 // range: initial review dispatches only, then fix-round re-runs only. The
-// slots it shows are GET /api/v1/slots', so a retired slot is not drawn.
+// slots it shows are GET /api/v1/slots', retired ones included, so only an
+// invented slot is not drawn.
 import { useEffect, useState } from "react";
 import { fetchSlots, type HeatCell, type ReviewDynamicsRows } from "../api";
 import { FINDING_WEIGHTS_TEXT, weightedOf } from "../format";

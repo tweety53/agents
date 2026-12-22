@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/records"
@@ -862,7 +863,7 @@ func (s *Store) WeeklyModelEffortCosts(ctx context.Context, period Period, proje
 // it was dispatched, across how many changes, and what it found by
 // severity. Experimental is true for a slot whose id carries the "exp-" prefix (design.md's
 // exp-slot-prefix decision -- no schema flag, the id itself is the fact);
-// Description is the slot's line in extraDispatchDescriptions, empty when
+// Description is the slot's line in slotDescriptions, empty when
 // it has none.
 type ReviewerRow struct {
 	Slot         string
@@ -927,6 +928,7 @@ var reviewerScopeSQL = `
 		roster_slots AS (
 			SELECT DISTINCT jsonb_path_query(decision, '$.panel[*].slots[*]') #>> '{}' AS slot
 			FROM decisions
+			UNION SELECT unnest('{` + strings.Join(records.PanelSlots(), ",") + `}'::text[])
 		)
 `
 
@@ -1034,7 +1036,9 @@ func (s *Store) ReviewerProjects(ctx context.Context, period Period) ([]ProjectD
 // keeps the dispatches of that kind and, through the join, only their findings.
 //
 // roster_slots is also the view's membership test: a slot is a row only
-// when some recorded decision's panel names it (panel[].slots). Dispatches
+// when it is a records.PanelSlots slot or some recorded decision's panel names
+// it (panel[].slots), as an experimental one is; /flow-interactive records no
+// decision, so a decision alone never admits a slot only it runs. Dispatches
 // of other roles (panel-fix, runner) and one-off reviewers sometimes carry
 // an invented -slot, and without this join each surfaced as a zero-findings
 // row. Decisions of the retired shape name none.
@@ -1071,7 +1075,7 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project *string, k
 		); err != nil {
 			return nil, fmt.Errorf("store: reviewers: scan: %w", err)
 		}
-		row.Description = extraDispatchDescriptions[row.Slot]
+		row.Description = slotDescriptions[row.Slot]
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -1080,12 +1084,17 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project *string, k
 	return out, nil
 }
 
-// extraDispatchDescriptions describes the slots that carry one, in the words
-// of the Reviews column of skills/flow/fragments/review-catalog.md.
-var extraDispatchDescriptions = map[string]string{
+// slotDescriptions describes the review-panel slots: a current slot in the
+// words of the Reviews column of skills/flow/fragments/review-catalog.md, a
+// retired one as it was last described there.
+var slotDescriptions = map[string]string{
+	"primary":       "Primary — plan alignment, correctness, failure handling, cost, security and engineering principles",
+	"test-proof":    "Test-proof — would the tests notice if the change broke: mutates the changed code, checks each added or changed test",
+	"principles":    "Principles — small functions, clear names, no hidden coupling",
 	"test-sanity":   "Test-sanity — would each test the diff adds or changes fail if its behaviour broke",
 	"performance":   "Performance — call and query cost",
 	"failure-modes": "Failure-modes — error returns, timeouts, partial writes, concurrent re-entry",
+	"security":      "Security — injection, authorisation, secrets, trust boundary",
 	"mutation":      "Mutation — sabotage-proofing: breaks the code on purpose to prove the tests notice",
 }
 
