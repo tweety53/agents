@@ -1,26 +1,20 @@
 # Worker brief
 
-Read first (and after compaction) by every `/flow` leaf dispatch. Implementers read **Every dispatch** + **Implement**; fixers add **Fix mode**; reviewers read **Every dispatch** then `skills/flow/reviewers.md`.
+Read first (and after compaction) by every `/flow` leaf dispatch. Implementers read **Every dispatch** + `skills/flow/implementers/implement.md` + **Implement**; fixers add **Fix mode**; reviewers read **Every dispatch** then `skills/flow/reviewers.md`.
 
 ## Every dispatch
 
-- **NO DELEGATION:** Do the work yourself; never call `Agent`/`Task` or spawn subagents.
+- Follow the execution hygiene in `skills/flow/implementers/implement.md` (`NO DELEGATION`, `NO BACKGROUND SHELLS`, `OUTPUT BUDGET`, `EDITS`, `BATCH + PATHS`).
 - Write your report file last.
-- **NO BACKGROUND SHELLS:** If you start a background command, wait for it and kill it before reporting. Never end your turn with a shell still running.
-- **OUTPUT BUDGET:** Use `Read` (with `offset`/`limit` on large files) with absolute paths; bound any shell read or search (`sed -n 'a,bp'`, `| head -40`; never bare `cat` on whole files or uncapped `rg`/`grep`).
-- **EDITS:** Use `Edit`/`Write` for code edits rather than `sed -i` or inline `Bash` `python3`/`node` heredocs.
-- **BATCH + PATHS:** Issue independent `Read` calls, and independent `Edit` calls, together in one turn rather than one per turn. These tools take absolute worktree paths directly; never `cd <wt> &&` into a shell just to read or edit.
 
 ## Implement
 
-- **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor; debug unplanned failures at their root cause.
+Apply `skills/flow/implementers/implement.md` with these `/flow`-specific rules:
+
 - **TARGETED TESTS:** Run only the tests covering the task via the test-selection tool the project's `## test` names (e.g. rts), which also selects the callers of the code you touch; a project that names none uses the build tool's selector (RED, GREEN, and after source edits).
-- **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break (those `tasks.md` names) before writing all the new tests.
-- **FORMAT ONCE:** If the project's `## lint` has an auto-formatter, run it once before the final test run.
 - **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. One commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`):
   `git -C <wt> add -A && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>"`
 - **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
-- **DRIFT CHECK:** Update affected comments, docs, and tests in the same commit; test every refusal/exit path you add.
 - **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
 - **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <sha>` (one per commit, `<sha>` the full 40-hex `git rev-parse HEAD` of that repo's worktree), `report: <abs path>`, and any open `question:`.
 
