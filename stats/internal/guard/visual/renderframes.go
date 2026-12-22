@@ -79,7 +79,8 @@ import (
 // [data-mig-pane] holding an element, since the page sets the flag when it
 // queues the panes and fills them later (KAN-1087). Each of the frame's
 // phones — outermost elements 390 css px wide with 28 px corners, in
-// document order — is screenshotted at an integer-aligned 390×844 box with
+// document order — is screenshotted at an integer-aligned 390×844 box from its
+// top (a taller phone's lower part is not in the shot) with
 // animations disabled, which runs every finite animation (a sheet sliding
 // in) to its end, so the shot is the settled state:
 // the first as `<id>.png`, the second as `dk-<id>.png`; a one-phone
@@ -623,7 +624,9 @@ const jobs = JSON.parse(spec);
         const name = (k ? 'dk-' : '') + ID;
         const file = path.join(out, name + '.png'), part = file + '.part';
         await settle();
-        await phone.evaluate(d => d.scrollIntoView({ block: 'center', inline: 'center' }));
+        // Centring a phone taller than the viewport puts its top, where the
+        // clip starts, above the viewport.
+        await phone.evaluate(d => d.scrollIntoView({ block: d.getBoundingClientRect().height > innerHeight ? 'start' : 'center', inline: 'center' }));
         await phone.evaluate(d => Promise.all([...d.querySelectorAll('img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))));
         await settle();
         const b = await phone.boundingBox();
