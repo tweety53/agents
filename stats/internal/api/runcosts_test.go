@@ -168,6 +168,7 @@ func TestUnrecordedRole(t *testing.T) {
 		{"operator-3 request 28", "", "operator-asked"},
 		{"designer-2 draw empty state", "", "designer"},
 		{"visual-verify-1 screenshots", "", "visual-verifier"},
+		{"qa-1 checklist", "", "qa-tester"},
 		{"self-review-kan-1-pass", "", "self-review-pass"},
 	}
 	for _, c := range cases {

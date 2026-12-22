@@ -168,6 +168,13 @@
     "describe": "Checking the UI after fix 2 · rest-gymie"
   },
   {
+    "key": "qa-1",
+    "role": "qa-tester",
+    "opener": "",
+    "category": "qa-tester",
+    "describe": "Running QA checklist, round 1"
+  },
+  {
     "key": "graph-check-1",
     "role": "graph-checker",
     "opener": "",

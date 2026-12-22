@@ -20,6 +20,7 @@ var Roles = []Entry{
 	{"panel-reviewer", "Review", "Reviews the branch on pass 1."},
 	{"panel-rerun", "Review", "Re-reviews the branch after a fix round."},
 	{"visual-verifier", "Verification", "Checks captured screenshots against mockups."},
+	{"qa-tester", "Verification", "Exercises the change's QA checklist in a real browser against the running app."},
 	{"graph-checker", "Verification", "Checks and fixes the test-selection graph links of changed backend files against the running app."},
 	{"self-review-pass", "Self-review", "Reviews a finished change and the run that built it."},
 	{"general", "General", "Triages `undecided` test failures and tasks no other role fits."},

@@ -20,6 +20,7 @@ export const SHORT_DOES: Record<string, string> = {
   decider: "Checks the plan",
   "panel-rerun": "Re-reviews the branch",
   "visual-verifier": "Compares UI to mockup",
+  "qa-tester": "Exercises the QA checklist",
   "graph-checker": "Checks the test graph",
   general: "Triages undecided test failures, any other task",
   "self-review-pass": "Reviews the run",

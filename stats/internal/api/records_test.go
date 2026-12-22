@@ -220,8 +220,8 @@ func refDigits(ref string) (int, bool) {
 // thirteen roles of model-policy.md.
 func (f *fakeStore) RolePairs(context.Context) (map[string]store.RolePolicy, error) {
 	out := map[string]store.RolePolicy{}
-	for _, r := range []string{"decider", "designer", "explorer", "fixer", "general", "implementer", "operator-asked",
-		"pair-judge", "panel-rerun", "panel-reviewer", "planner", "self-review-pass", "visual-verifier"} {
+	for _, r := range []string{"decider", "designer", "explorer", "fixer", "general", "graph-checker", "implementer", "operator-asked",
+		"pair-judge", "panel-rerun", "panel-reviewer", "planner", "qa-tester", "self-review-pass", "visual-verifier"} {
 		out[r] = store.RolePolicy{}
 	}
 	return out, nil

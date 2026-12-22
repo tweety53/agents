@@ -47,6 +47,7 @@ var Categories = []CategoryRow{
 	{ID: "triage", Label: "triage", Key: regexp.MustCompile(`^triage-\d+$`)},
 	{ID: "explorer", Label: "explorer", Key: regexp.MustCompile(`^explore-\d+$`)},
 	{ID: "visual-verifier", Label: "visual verifier", Key: regexp.MustCompile(`^visual-verify`)},
+	{ID: "qa-tester", Label: "qa tester", Key: regexp.MustCompile(`^qa-\d+$`)},
 	{ID: "graph-checker", Label: "graph checker", Key: regexp.MustCompile(`^graph-check-\d+$`)},
 	{ID: "verify-list", Label: "verify list", Key: regexp.MustCompile(`^verify`)},
 	{ID: "self-review-planner", Label: "self-review planner", Key: regexp.MustCompile(`^self-review-.+-plan$`)},

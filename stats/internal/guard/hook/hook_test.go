@@ -740,6 +740,7 @@ func TestDispatchTrackerResolvesPointerPromptRoles(t *testing.T) {
 		{"full-suite-fix-1", "full-suite-fix-1", "fixer"},
 		{"visual-verify", "visual-verify", "visual-verifier"},
 		{"visual-verify-home", "visual-verify-home", "visual-verifier"},
+		{"qa-1", "qa-1", "qa-tester"},
 		{"plan-1", "plan-1", "planner"},
 		{"designer-2", "designer-2", "designer"},
 		{"operator-15", "operator-15", "operator-asked"},

@@ -14,4 +14,4 @@ In a flow session, the dispatch-tracker hook (`flow-guard-hook`) denies a Claude
 
 ## Roles
 
-`explorer`, `designer`, `planner`, `decider`, `implementer`, `fixer`, `operator-asked`, `panel-reviewer`, `panel-rerun`, `visual-verifier`, `graph-checker`, `self-review-pass`, `general`, `pair-judge`.
+`explorer`, `designer`, `planner`, `decider`, `implementer`, `fixer`, `operator-asked`, `panel-reviewer`, `panel-rerun`, `visual-verifier`, `qa-tester`, `graph-checker`, `self-review-pass`, `general`, `pair-judge`.

@@ -106,7 +106,7 @@ var (
 	dtBeginKey = regexp.MustCompile(`^(?:task-\d+(?:-(?:implementer|reviewer)(?:-[a-z0-9-]+)?)?` +
 		`|recommit-\d+-\d+|panel-\d+-[a-z][a-z0-9+-]*|panel-fix-\d+(?:-\d+)?(?:-retry)?|minor-fix-\d+` +
 		`|fix-\d+(?:-(?:implementer|review))?|fix-review-\d+|(?:test|full-suite)-fix-\d+` +
-		`|visual-verify(?:-[a-z0-9][a-z0-9-]*)?|plan-\d+|designer-\d+|operator-\d+(?:-[a-z0-9][a-z0-9-]*)?|explore-\d+|design-\d+)$`)
+		`|visual-verify(?:-[a-z0-9][a-z0-9-]*)?|qa-\d+|graph-check-\d+|plan-\d+|designer-\d+|operator-\d+(?:-[a-z0-9][a-z0-9-]*)?|explore-\d+|design-\d+)$`)
 	dtTaskKey         = regexp.MustCompile(`^task-(\d+)(?:-|$)`)
 	dtFlowEffort      = regexp.MustCompile(`^flow-(low|medium|high|xhigh|max)$`)
 	dtWorktreesPath   = regexp.MustCompile("(/[^\\s`'\"]+?)-worktrees/")
@@ -116,7 +116,7 @@ var (
 // dtRowRoles are the `Role:` ids a begun row records as its role: the dispatch roles of the
 // allowed-pairs table. Any other id (a policy role no dispatch row records) begins no row.
 var dtRowRoles = []string{"implementer", "operator-asked", "panel-reviewer", "panel-rerun", "fixer",
-	"visual-verifier", "graph-checker", "planner", "designer", "explorer", "general"}
+	"visual-verifier", "qa-tester", "graph-checker", "planner", "designer", "explorer", "general"}
 
 // dtKeyRoles maps a dispatch key's shape (dtKey) to the one role that dispatch site sends, for a
 // flow-* prompt with no `Role:` line; first match wins.
@@ -133,6 +133,7 @@ var dtKeyRoles = []struct {
 	{regexp.MustCompile(`^(?:minor-fix-\d+|panel-\d+-minor-fix)$`), "fixer"},
 	{regexp.MustCompile(`^(?:panel-\d+-[a-z][a-z0-9+-]*|task-\d+-reviewer(?:-[a-z0-9-]+)?)$`), "panel-reviewer"},
 	{regexp.MustCompile(`^visual-verify(?:-[a-z0-9][a-z0-9-]*)?$`), "visual-verifier"},
+	{regexp.MustCompile(`^qa-\d+$`), "qa-tester"},
 	{regexp.MustCompile(`^graph-check-\d+$`), "graph-checker"},
 	{regexp.MustCompile(`^triage-\d+$`), "general"},
 	{regexp.MustCompile(`^designer-\d+$`), "designer"},
