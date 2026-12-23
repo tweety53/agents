@@ -35,13 +35,6 @@ type RecordWriter interface {
 	ListDecisions(ctx context.Context, projectKey, change string) ([]records.Decision, error)
 
 	RecordPass(ctx context.Context, projectKey, change string, in records.Pass) (records.Pass, error)
-
-	// RecordOlder, ListOlder and MarkOlderFiled are the older-defect rows
-	// (older.go): recorded per change, listed across a project's changes,
-	// and marked filed by the Jira older endpoint.
-	RecordOlder(ctx context.Context, projectKey, change string, in records.Older) (records.Older, error)
-	ListOlder(ctx context.Context, projectKey string, unfiledOnly bool) ([]records.Older, error)
-	MarkOlderFiled(ctx context.Context, ids []int64, keys []string) error
 }
 
 // RecordStore is the store dependency the run-record endpoints need,
@@ -154,7 +147,7 @@ func ApplyDispatchRecord(ctx context.Context, rw RecordWriter, projectKey, chang
 	if records.Class(in.Role) == "reviewer" && in.Slot != "" {
 		for _, slot := range strings.Split(strings.ToLower(strings.TrimSpace(in.Slot)), "+") {
 			if !slices.Contains(records.PanelSlots(), slot) && !(strings.HasPrefix(slot, "exp-") && len(slot) > len("exp-")) {
-				return records.Dispatch{}, fmt.Errorf("%w: slot %q is not a review-panel slot: name only panel slots (skills/flow/review-panel.md), and record a self-review reviewer without -slot", ErrInvalidRecord, slot)
+				return records.Dispatch{}, fmt.Errorf("%w: slot %q is not a review-panel slot: pass -slot as one of %s or exp-<name>, and record a self-review reviewer without -slot", ErrInvalidRecord, slot, strings.Join(records.CurrentPanelSlots, ", "))
 			}
 		}
 	}

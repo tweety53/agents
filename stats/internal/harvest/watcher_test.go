@@ -1146,7 +1146,7 @@ func TestLateStampCreditsTheAgentFileAlreadyHarvested(t *testing.T) {
 // included, flat under the session's one subagents/ directory, so the
 // child's file sits beside its launcher's, never under a directory the
 // launcher's own path names (the panel orchestrator launches the panel's
-// reviewers, skills/flow/review-panel.md).
+// reviewers).
 func TestLateStampCreditsANestedAgentsFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

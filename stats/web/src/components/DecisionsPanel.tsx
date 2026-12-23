@@ -51,7 +51,7 @@ function decided(dispatches: RecordDispatch[], want: (key: string) => boolean): 
   return pairsOf([dispatches.filter((x) => x.key && want(x.key))]);
 }
 
-/** The current reviewer that runs for a retired slot a decision still names (skills/flow/review-panel.md). */
+/** The current reviewer that runs for a retired slot a decision still names. */
 const REPLACED_BY: Record<string, string> = {
   mutation: "test-proof",
   "test-sanity": "test-proof",

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/config"
-	"github.com/tweety53/agents/stats/internal/jira"
 	"github.com/tweety53/agents/stats/internal/selfreview"
 	"github.com/tweety53/agents/stats/internal/store"
 )
@@ -96,7 +95,7 @@ type ChangeStore interface {
 	ListChanges(ctx context.Context) ([]store.Change, error)
 	// FindChangesByName backs GET /api/v1/changes/find -- the one
 	// cross-project lookup. Records are keyed by project and name together
-	// (skills/flow-contracts/core.md), so the answer is every
+	// so the answer is every
 	// matching project's row, never one.
 	FindChangesByName(ctx context.Context, name string) ([]store.Change, error)
 	// ListChangeHeads backs GET /api/v1/changes/heads: one project's open
@@ -329,19 +328,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	}
 	srb := &selfreviewHandler{store: rs, git: gitRunner, build: sc.Build, transcripts: sc.TranscriptsRoot, logger: logger}
 	ph := &projectsHandler{store: rs, logger: logger}
-	// Without the FLOWD_JIRA_* block the handler is built with a nil filer
-	// and answers 503 per request, keeping "no Jira access" a normal daemon
-	// state rather than a startup failure (see jiraHandler's doc comment).
-	var jiraOlder JiraOlderFiler
-	if cfg.Jira.Configured() {
-		client := jira.New(jira.Config{
-			Site:     cfg.Jira.Site,
-			Email:    cfg.Jira.Email,
-			APIToken: cfg.Jira.APIToken,
-		}, nil)
-		jiraOlder = client
-	}
-	jh := &jiraHandler{older: jiraOlder, changes: cs, records: rs, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/changes", h.list)
 	mux.HandleFunc("GET /api/v1/changes/find", h.find)
@@ -375,9 +361,6 @@ func New(cfg config.Config, cs ChangeStore, ss StageStore, sts StatsStore, rs Re
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/requests/end", withChangeProject(cs, logger, rh.recordRequestEnd))
 	mux.HandleFunc("GET /api/v1/records/{project}/{change}/requests", rh.listRequests)
 	mux.HandleFunc("POST /api/v1/records/{project}/{change}/passes", withChangeProject(cs, logger, rh.recordPass))
-	mux.HandleFunc("POST /api/v1/records/{project}/{change}/older", withChangeProject(cs, logger, rh.recordOlder))
-	mux.HandleFunc("GET /api/v1/older/{project}", rh.listOlder)
-	mux.HandleFunc("POST /api/v1/jira/older", jh.fileOlder)
 	mux.HandleFunc(apiPathPrefix, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("no such API route: %s %s", r.Method, r.URL.Path))
 	})

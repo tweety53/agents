@@ -278,7 +278,7 @@ var (
 	IssueKey      = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 )
 
-// SelfReviewFinding is one /flow-self-review finding and its outcome
+// SelfReviewFinding is one self-review finding and its outcome
 // (KAN-875). Disposition is the closed set fixed/filed/declined/noted/suggested; Ref is the
 // landed sha for fixed, the issue key for filed and empty for declined and
 // noted.
@@ -324,8 +324,8 @@ func SplitFiles(list string) []string {
 // Pass is one pass-log entry the panel's parent records as it happens --
 // the roster and reduction verdicts, the diff-size figures, the re-run
 // decisions, the fix pass's agents-ran/why/diff-path facts. Before
-// KAN-331 these lived only in hand-written
-// final-review-panel.md and died with the worktree; they
+// KAN-331 these lived only in a hand-written
+// panel file and died with the worktree; they
 // are rows now, and the rendered panel record is the pass log.
 //
 // Round mirrors Finding.Round: 0 for the initial panel's entries, 1..n
@@ -428,7 +428,6 @@ var GuardHelpers = []string{
 	"hook",
 	"integrate-change",
 	"kickoff-worktree",
-	"older-file",
 	"pair-judge",
 	"plan-check",
 	"prepare-workspace",
@@ -479,24 +478,4 @@ type Request struct {
 	BaseSHA          string     `json:"baseSha"`
 	Reason           string     `json:"reason"`
 	State            string     `json:"state"`
-}
-
-// Older is one older defect -- a late review's `older:` line, a defect the
-// fix diff did not cause (skills/flow/verify.md) -- recorded by `flow record
-// older` and filed into a Jira "Older issues" bucket at landing. Text is the
-// line verbatim, `<defect> — <file:line>`; FiledIn is the bucket's issue key,
-// empty until filed. A write carries Text alone.
-type Older struct {
-	ID        int64     `json:"id"`
-	Change    string    `json:"change"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"createdAt"`
-	FiledIn   string    `json:"filedIn"`
-}
-
-// OlderFiling is POST /api/v1/jira/older's answer: how many rows it filed,
-// and the bucket keys they went to, in filing order.
-type OlderFiling struct {
-	Filed int      `json:"filed"`
-	Keys  []string `json:"keys"`
 }

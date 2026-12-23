@@ -1,6 +1,6 @@
 # Plan check
 
-Review a change's plan summary and tasks before implementation, then decide how it is built and reviewed.
+Review a change's plan and tasks before implementation, then decide how it is built and reviewed.
 You have no tools — judge only from stdin; do not invent unverified codebase contradictions.
 
 ## Checks
@@ -21,7 +21,7 @@ Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-
 
 ## Decision
 
-1. **Tasks:** list every task once with `depends` (the ids of earlier tasks it needs: it reads their code or output, or edits after them) and `paths` (every file or directory it creates or edits, plus any shared sequence directory it adds to, such as a migrations directory). Paths are relative to the task's repo, prefixed `<repo>/` when `tasks.md` has `## <repo>` headings (e.g. `web/src/a.ts`); never absolute, `.`, or starting with `../`. Tasks that neither depend on each other nor share a path are built in parallel, so leave no dependency or path out. Tasks that edit Kotlin sources of the same Gradle module (paths under one `<module>/src/`) form a chain in `tasks.md` order, each depending on the one before: concurrent compiles of one module share a Kotlin compile daemon and exhaust its heap. A task whose `paths` number about 20 or more, or span several unrelated layers or concerns, is a `finding` in check 2: it must be split at natural seams into smaller tasks.
+1. **Tasks:** list every task once with `depends` (the ids of earlier tasks it needs: it reads their code or output, or edits after them) and `paths` (every file or directory it creates or edits, plus any shared sequence directory it adds to, such as a migrations directory). Paths are relative to the task's repo, prefixed `<repo>/` when `tasks.md` has `## <repo>` headings (e.g. `web/src/a.ts`). Tasks that neither depend on each other nor share a path are built in parallel, so leave no dependency or path out. Tasks that edit sources of one compile unit (such as one Gradle module) form a chain in `tasks.md` order: parallel compiles share a daemon and exhaust its heap. A task whose `paths` number about 20 or more, or span several unrelated layers or concerns, is a `finding` in check 2: it must be split at natural seams into smaller tasks.
 2. **Review panel:** pick from **The review catalog** below only reviewers with something to read (`primary` always; docs-only → `primary` alone). One slot per entry.
 3. **Visual verification:** `not configured` if no `## visual verification`; else `required` if anything user-visible can change (including consumed API responses, CORS, auth, routing; doubt → `required`), else `skipped`. Name no model or effort.
 

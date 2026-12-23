@@ -11,9 +11,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/check-visual-trigger.sh shim (KAN-1058).
-//
 // flow-guard check-visual-trigger — decide whether a diff touched a project's
 // declared `## visual verification` UI paths, in a guard instead of prose.
 //
@@ -23,13 +20,7 @@ import (
 // --repo <name> matches each changed path as `<name>/<path>`: a cross-repo
 // change's other worktree's diff, against the canonical project's `ui paths`,
 // which name that repository's files by its main checkout's basename
-// (`gymie-frontend/**`) — flow.visual-verify's step 2.
-//
-// Replaces flow.visual-verify's step 2 (skills/flow/verify.md):
-// "run `git diff --name-only` and test every printed path as a glob against
-// the comma-separated `ui paths`." Two runs reading the same globs
-// differently was the defect this guard exists to make impossible — the
-// glob semantics are the whole risk, per tasks.md task 9.
+// (`gymie-frontend/**`).
 //
 // THREE EXIT CODES, AND "NOT CONFIGURED" IS NEVER "NO MATCH":
 //   0  at least one stdin path matched at least one `ui paths` glob
@@ -40,8 +31,8 @@ import (
 //      itself failed to look, the section is declared twice (ambiguous —
 //      neither is read), or `ui paths` is absent or empty.
 // "Not configured" (2) and "configured and unmatched" (1) are deliberately
-// different answers — flow.visual-verify's step 1 and step 2 print two
-// different messages and skip the stage for two different reasons.
+// different answers — the caller prints two different messages and skips
+// visual verification for two different reasons.
 // Every exit 2 ends its stderr with one cause token line, so a caller tells
 // the two exit-2 answers apart without reading the prose above it:
 //   VISUAL-TRIGGER-NOT-CONFIGURED: <root> — no visual verification section
@@ -97,8 +88,6 @@ import (
 // `ui paths`' OWN PER-ELEMENT TRIM is TrimGlobElement in the same file —
 // see its comment for the
 // split-then-strip parse and the single-pass strip it performs.
-//
-// The guard is Go: stats/internal/guard/visual/visualtrigger.go.
 
 // checkVisualTrigger is `flow-guard check-visual-trigger`: the comment above is the contract -- the changed paths on stdin, one MATCH
 // line per (path, glob) pair that matched and one verdict line on stdout,

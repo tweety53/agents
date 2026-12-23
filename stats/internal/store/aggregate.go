@@ -66,7 +66,7 @@ type LiveStateRow struct {
 	Subagents []ActiveDispatch
 	RepoRoots []string
 	// SelfReviewRoots are the recorded worktrees of the change's self-review
-	// sub-run, the change self-review-<name> /flow-self-review starts in
+	// sub-run, the change self-review-<name> the retired /flow-self-review started in
 	// whichever project hosts the tooling -- where its own plan lives --
 	// then that project's main checkout.
 	SelfReviewRoots []string
@@ -863,7 +863,7 @@ func (s *Store) WeeklyModelEffortCosts(ctx context.Context, period Period, proje
 // it was dispatched, across how many changes, and what it found by
 // severity. Experimental is true for a slot whose id carries the "exp-" prefix (design.md's
 // exp-slot-prefix decision -- no schema flag, the id itself is the fact);
-// Description is the slot's line in slotDescriptions, empty when
+// Description is slotDescription of the slot, empty when
 // it has none.
 type ReviewerRow struct {
 	Slot         string
@@ -1075,7 +1075,7 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project *string, k
 		); err != nil {
 			return nil, fmt.Errorf("store: reviewers: scan: %w", err)
 		}
-		row.Description = slotDescriptions[row.Slot]
+		row.Description = slotDescription(row.Slot)
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -1084,12 +1084,19 @@ func (s *Store) Reviewers(ctx context.Context, period Period, project *string, k
 	return out, nil
 }
 
-// slotDescriptions describes the review-panel slots: a current slot in the
-// words of the Reviews column of skills/flow/fragments/review-catalog.md, a
-// retired one as it was last described there.
+// slotDescription is what the dashboard says a slot reviews, "" for an unknown one.
+func slotDescription(slot string) string {
+	for _, s := range records.CurrentSlots {
+		if s.ID == slot {
+			return s.Label + " — " + s.Reviews
+		}
+	}
+	return slotDescriptions[slot]
+}
+
+// slotDescriptions describes the retired review-panel slots, as last described
+// while they were current.
 var slotDescriptions = map[string]string{
-	"primary":       "Primary — plan alignment, correctness, failure handling, cost, security and engineering principles",
-	"test-proof":    "Test-proof — would the tests notice if the change broke: mutates the changed code, checks each added or changed test",
 	"principles":    "Principles — small functions, clear names, no hidden coupling",
 	"test-sanity":   "Test-sanity — would each test the diff adds or changes fail if its behaviour broke",
 	"performance":   "Performance — call and query cost",

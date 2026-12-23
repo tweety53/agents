@@ -24,9 +24,7 @@ type changeHandler struct {
 }
 
 // changeDTO is the wire representation of a store.Change: the JSON shape
-// GET and PUT exchange. Field names match the change record contract's own
-// vocabulary (design.md: "changes carries the current change record field for
-// field, which is what makes the contract rewrite mechanical").
+// GET and PUT exchange, carrying the change record field for field.
 type changeDTO struct {
 	ProjectKey string          `json:"projectKey"`
 	Name       string          `json:"name"`
@@ -100,8 +98,8 @@ func (dto changeDTO) toChange(projectKey, name string) (store.Change, error) {
 // write path; this is the daemon's own check.
 var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// validateWorktrees refuses a worktrees value that is not the change record
-// contract's `{"<absolute worktree path>": "<merge base or null>"}` object,
+// validateWorktrees refuses a worktrees value that is not a
+// `{"<absolute worktree path>": "<merge base or null>"}` object,
 // or whose merge base is neither null nor a sha. Absent or empty is valid.
 // Paths are checked in sorted order so a body with several bad values
 // always names the same one.
@@ -165,8 +163,7 @@ func (h *changeHandler) get(w http.ResponseWriter, r *http.Request) {
 // put serves PUT /api/v1/changes/{project}/{name}. It sends the whole
 // record to the store -- store.Change.PutChange already renders every
 // field, so a field this handler leaves at its zero value overwrites
-// whatever was stored, exactly as the change record contract's whole-object
-// write rule requires.
+// whatever was stored: a write replaces the whole record.
 //
 // A client-side timeout on this call is not knowable to the client -- the
 // write may have landed in the store before the response was lost, so
@@ -244,7 +241,7 @@ type stateFindResponse struct {
 
 // find serves GET /api/v1/changes/find?name=<name> -- the one route that
 // crosses the project boundary. Records are keyed by project and name
-// together (skills/flow-contracts/core.md), so the answer is every
+// together, so the answer is every
 // project's record for that name, never one, and a caller that cannot
 // tolerate ambiguity refuses on a multi-record answer rather than picking.
 // An unknown name is an empty records array at 200 -- never a 404, which

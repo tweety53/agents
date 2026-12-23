@@ -6,9 +6,8 @@ import (
 	"strings"
 )
 
-// A dispatch row's stored role is a role of flowd's roles table (the allowed
-// pairs, skills/flow-contracts/model-policy.md); the write side refuses any
-// other. Class folds a role to the coarse class the consumers that only need
+// A dispatch row's stored role is a role of flowd's roles table (which holds
+// each role's allowed pairs); the write side refuses any other. Class folds a role to the coarse class the consumers that only need
 // "a reviewer" or "an implementer" test.
 
 // roleClass maps a roles-table role to its coarse class; a role absent from

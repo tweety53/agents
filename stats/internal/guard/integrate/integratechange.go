@@ -16,9 +16,6 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/integrate-change.sh shim (KAN-1058).
-//
 // flow-guard integrate-change — the mechanical half of a bare /flow at IN_PROGRESS:
 // run 1 (integrate) and run 2 (cleanup), sequenced through the existing
 // guards.
@@ -28,10 +25,6 @@ import (
 //   flow-guard integrate-change commit  <main-checkout> <name> [<worktree>=<impl subject>]...
 //   flow-guard integrate-change land    <main-checkout> <name> [--route <route>] [--pr-url <worktree>=<url|none>]...
 //   flow-guard integrate-change cleanup <main-checkout> <name>
-//
-// Go, in flow-guard: integrateChange's doc comment in
-// stats/internal/guard/integrate/integratechange.go is the contract — every
-// subcommand, its flags, the NEXT:/STOP:/JIRA: closing line and exit 0/1/2.
 
 func init() {
 	core.Registry["integrate-change"] = integrateChange
@@ -70,8 +63,7 @@ type ic struct {
 // This header is canonical for every step this script runs, and each guard's
 // own header is canonical for its verdicts: this script re-implements none of
 // them. It calls them in order, relays their lines unchanged, and stops where a
-// verdict needs a decision. skills/flow/land.md says what the parent does at
-// each stop.
+// verdict needs a decision.
 //
 // Usage:
 //
@@ -118,7 +110,7 @@ type ic struct {
 //	link.md takes `chore(spectre): merge order`; any other without
 //	one stops `commit-two`.
 //	Then the --force-with-lease branch push per worktree, in merge
-//	order — the reshape's push (Branch backup, core.md).
+//	order, since the reshape rewrote the branch's history.
 //
 // land     the route (merge and push: the --force-with-lease branch push then
 //
@@ -415,8 +407,8 @@ func (c *ic) runIn(fn core.Func, args ...string) {
 
 // rebaseOntoBase is `git rebase origin/<base>`, the base already fetched
 // (baseOf): onto the sha it rebased onto, empty when origin/<base> is already
-// an ancestor of HEAD. rc 0 done, 1 a conflict left in place for **Conflict**
-// (skills/flow/land.md), 2 a rebase git refused to start (a dirty tree).
+// an ancestor of HEAD. rc 0 done, 1 a conflict left in place to be
+// resolved, 2 a rebase git refused to start (a dirty tree).
 func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
 	if c.midOperation(w) { // a re-run before `git rebase --continue` finished
 		c.say("CONFLICT: " + w + " — a rebase or merge is still in progress")
@@ -505,7 +497,7 @@ func (c *ic) reopenLand() {
 
 func (c *ic) stop(kind, text string) error { return c.stopAs(kind, kind, text) }
 
-// stopAs is stop for a printed STOP kind the skills name that is not itself a
+// stopAs is stop for a printed STOP kind that is not itself a
 // reason: id is the reason id recorded, kind the word printed after STOP:.
 func (c *ic) stopAs(id, kind, text string) error {
 	if c.openStage != "" {
@@ -532,8 +524,8 @@ func (c *ic) mainOf(w string) (string, bool) {
 }
 
 // mainOfGone: the main checkout of a worktree no longer on disk, derived
-// from the layout every worktree is created in (<main>-worktrees/<name>,
-// core.md) — accepted only when it is the top of a git
+// from the layout every worktree is created in
+// (<main>-worktrees/<name>) — accepted only when it is the top of a git
 // repository that is not itself a linked worktree.
 func (c *ic) mainOfGone(w string) (string, bool) {
 	p := core.Dirname(w)

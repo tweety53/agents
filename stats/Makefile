@@ -80,18 +80,17 @@ override LIVE_MARKER = $${TMPDIR:-/tmp}/flowd-$(LIVE_PORT).restarting
 
 # The one `flow` path already on the operator PATH; deliberately not configurable.
 override LIVE_CLI := $(HOME)/.local/bin/flow
-# The checkout baked into the CLI as builtRepoRoot, as `flow setup`'s goBuild does, so
-# flow-guard (a link to LIVE_CLI) finds the prompts with no setup run after a restart.
-override REPO_ROOT := $(abspath $(CURDIR)/..)
 
 restart: build
 	# `up -d` only: never restart the store container (kills live writes).
 	docker compose up -d
 	# Half the behaviour lives in cmd/flow, which a daemon restart does not refresh,
-	# and bin/flow is not on PATH.
+	# and bin/flow is not on PATH. The Go variables are cleared so a cross-compiling
+	# shell never installs a foreign binary.
 	@mkdir -p $(dir $(LIVE_CLI))
-	go build -ldflags "-X 'main.builtRepoRoot=$(REPO_ROOT)'" -o $(LIVE_CLI).tmp ./cmd/flow
+	env -u GOOS -u GOARCH -u GOFLAGS go build -o $(LIVE_CLI).tmp ./cmd/flow
 	mv -f $(LIVE_CLI).tmp $(LIVE_CLI)
+	ln -sf flow $(dir $(LIVE_CLI))flow-guard
 	@echo "restart: installed the flow CLI to $(LIVE_CLI)"
 	@touch "$(LIVE_MARKER)"; \
 	trap 'rm -f "$(LIVE_MARKER)"; exit 130' INT TERM; \
@@ -112,8 +111,8 @@ restart: build
 		echo "restart: nothing was listening on :$(LIVE_PORT) -- starting a daemon that was not previously running"; \
 	fi
 	# Started through the launchd agent when it is loaded, so flowd keeps the agent's
-	# EnvironmentVariables (FLOWD_JIRA_*); a hand start inherits this shell's environment
-	# and comes up without Jira (cmd/flow/setup_daemon.go).
+	# EnvironmentVariables; a hand start inherits this shell's environment instead
+	# (cmd/flow/setup_daemon.go).
 	@$(LIVE_CLI) setup start-daemon ./$(LIVE_BIN) $(LIVE_LOG)
 	@echo "restart: waiting for flowd to answer on :$(LIVE_PORT)"
 	@trap 'rm -f "$(LIVE_MARKER)"; exit 130' INT TERM; \
@@ -125,9 +124,3 @@ restart: build
 	echo "restart: flowd did not answer on :$(LIVE_PORT) within 60s -- see the log named above" >&2; \
 	rm -f "$(LIVE_MARKER)"; \
 	exit 1
-	# The `flow` on PATH is rebuilt with this checkout baked in and
-	# `flow-guard` is relinked to it (installGuardBinary, cmd/flow/setup.go),
-	# by the same builder `setup.sh global` uses.
-	# Last, after flowd is back: a failure here never leaves the CLI and
-	# daemon split.
-	FLOW_SETUP_REPO_ROOT=$(abspath ..) $(LIVE_CLI) setup guard-binary

@@ -39,11 +39,10 @@ const (
 type setupDie string
 
 type installer struct {
-	repo            string
-	exec            func(core.Call) core.Result // the git and go builds it runs
-	stdout, stderr  io.Writer
-	skipped         int    // items that could not be linked; a skip is never a complete install
-	rulesDisplayDir string // display path for rules pointers in the managed block (default ~/.claude/rules)
+	repo           string
+	exec           func(core.Call) core.Result // the git and go builds it runs
+	stdout, stderr io.Writer
+	skipped        int // items that could not be linked; a skip is never a complete install
 }
 
 func (s *installer) die(format string, a ...any) { panic(setupDie(fmt.Sprintf(format, a...))) }
@@ -101,25 +100,7 @@ func (s *installer) run(args []string, getenv func(string) string) (code int) {
 		}
 	}
 	if len(pos) == 0 {
-		s.die("Usage: %s global [--register-hooks] | antigravity | guard-binary", getenv("FLOW_SETUP_ARGV0"))
-	}
-	// guard-binary rebuilds ~/.local/bin/flow-guard alone: `make restart` runs it after every
-	// landing, so the guard on PATH never lags the main checkout.
-	if len(pos) == 1 && pos[0] == "guard-binary" {
-		if getenv("HOME") == "" {
-			s.die("HOME must be set")
-		}
-		// A binary baked from a linked worktree reads its skills from a deleted directory once
-		// cleanup removes it; only the main checkout's restart installs one.
-		if s.linkedWorktreeCommonDir() != "" {
-			s.say(fmt.Sprintf("→ flow-guard not rebuilt: %s is a linked worktree; the main checkout's make restart installs it", s.repo))
-			return 0
-		}
-		s.installGuardBinary(filepath.Join(getenv("HOME"), ".local/bin"))
-		if s.skipped > 0 {
-			return 1
-		}
-		return 0
+		s.die("Usage: %s global [--register-hooks] | antigravity", getenv("FLOW_SETUP_ARGV0"))
 	}
 	if len(pos) > 1 {
 		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", strings.Join(pos, " "))
@@ -136,7 +117,7 @@ func (s *installer) run(args []string, getenv func(string) string) (code int) {
 			s.die("--register-hooks applies to global only: antigravity writes hooks.json directly")
 		}
 		s.refuseLinkedWorktreeIntoRealHome(getenv, "antigravity")
-		s.installAntigravity(getenv("HOME"), true)
+		s.installAntigravity(getenv("HOME"))
 	default:
 		s.die("Unknown harness '%s'. Choose: global | antigravity (no project directory)", pos[0])
 	}
@@ -205,7 +186,6 @@ func isLink(p string) bool {
 	fi, err := os.Lstat(p)
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
-func nonEmpty(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Size() > 0 } // [[ -s ]]
 func readable(p string) bool { return syscall.Access(p, 0x4) == nil }
 
 // glob lists dir's non-hidden entries in name order, as the shell's `dir/*` does.
@@ -220,14 +200,6 @@ func glob(dir string) []string {
 	return out
 }
 
-// lines splits text into awk/grep records: a final newline ends the last record, never opens one.
-func lines(text string) []string {
-	if text == "" {
-		return nil
-	}
-	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-}
-
 // --- links ---
 
 // linkInto symlinks src at dest. An existing symlink is replaced. Anything else already at dest — a
@@ -237,8 +209,8 @@ func lines(text string) []string {
 //
 // Where "aside" is depends on what is being displaced:
 //
-//   - A FILE goes to `<dest>.bak`, safe because the harness globs `commands/*.md` and
-//     `rules/*.mdc`, and `.bak` falls outside both globs.
+//   - A FILE goes to `<dest>.bak`, safe because the harness globs `agents/*.md` and
+//     `rules/*.md`, and `.bak` falls outside both globs.
 //   - A DIRECTORY goes to a sibling `<parent>-backup/<name>-<timestamp>/`, OUTSIDE the scanned
 //     tree: a skills directory is discovered by walking the tree for SKILL.md, so a
 //     `flow-start.bak/` would stay live alongside the symlink — two loadable skills declaring the
@@ -282,47 +254,6 @@ func (s *installer) finishBanner(label string, before int) {
 	} else {
 		fmt.Fprintf(s.stdout, "✅ %s setup complete.\n", label)
 	}
-}
-
-var alwaysApplyTrue = regexp.MustCompile(`^alwaysApply:[ \t\n\v\f\r]*true[ \t\n\v\f\r]*$`)
-
-// alwaysOnRules names the rules that apply to every project: those whose leading frontmatter
-// declares `alwaysApply: true`. Every other rule is installed nowhere.
-//
-// A trailing \r is dropped first (a CRLF checkout would otherwise drop every always-on rule); the
-// value is anchored at the tail, so `alwaysApply: true_for_kotlin_only` is not `true`; and the
-// frontmatter must CLOSE, within 20 lines, for the declaration to count — an unclosed `---` is not
-// frontmatter, and a prose line documenting `alwaysApply: true` must not install a rule globally.
-func (s *installer) alwaysOnRules() []string {
-	var out []string
-	for _, f := range glob(filepath.Join(s.repo, "rules")) {
-		if !strings.HasSuffix(f, ".mdc") || !isRegular(f) {
-			continue
-		}
-		b, _ := os.ReadFile(f)
-		always, closed := false, false
-		for i, l := range lines(string(b)) {
-			l = strings.TrimSuffix(l, "\r")
-			nr := i + 1
-			if nr == 1 && l != "---" {
-				break
-			}
-			if nr > 1 && l == "---" {
-				closed = true
-				break
-			}
-			if nr > 20 {
-				break
-			}
-			if nr > 1 && alwaysApplyTrue.MatchString(l) {
-				always = true
-			}
-		}
-		if always && closed {
-			out = append(out, filepath.Base(f))
-		}
-	}
-	return out
 }
 
 // pruneStaleLinks removes symlinks in dir whose target no longer exists and whose stored target
@@ -402,17 +333,6 @@ func (s *installer) installSkills(dest string) {
 	s.linkEntries(filepath.Join(s.repo, "skills"), dest, nil, true)
 }
 
-func (s *installer) installCommands(dest string) {
-	src := filepath.Join(s.repo, "commands-claude")
-	if !isDir(src) {
-		return
-	}
-	s.info("Installing slash commands into %s", dest)
-	s.mkdirAll(dest)
-	s.pruneStaleLinks(dest)
-	s.linkEntries(src, dest, isMD, false)
-}
-
 func (s *installer) installAgents(dest string) {
 	src := filepath.Join(s.repo, "agents")
 	if !isDir(src) {
@@ -424,29 +344,16 @@ func (s *installer) installAgents(dest string) {
 	s.linkEntries(src, dest, isMD, false)
 }
 
-// installRulesClaude links the FULL text of every always-on rule as <dest>/<name>.md — the path
-// each core excerpt's `Full rule:` pointer in the managed block names — plus agent-baseline.md, the
-// one file a dispatched agent is told to read. Links, never copies: the core and the full text are
-// one file. The `.mdc` source is linked under a `.md` name, which Claude Code associates.
-func (s *installer) installRulesClaude(dest string) {
-	rules := filepath.Join(s.repo, "rules")
-	if !isDir(rules) {
-		return
-	}
-	s.info("Installing full rule texts into %s", dest)
+func (s *installer) baselinePath() string {
+	return filepath.Join(s.repo, "rules", "agent-baseline.md")
+}
+
+// installRules links the baseline, the only rules file, into dest.
+func (s *installer) installRules(dest string) {
+	s.info("Installing the rules into %s", dest)
 	s.mkdirAll(dest)
 	s.pruneStaleLinks(dest)
-	for _, name := range s.alwaysOnRules() {
-		md := strings.TrimSuffix(name, ".mdc") + ".md"
-		s.linkInto(filepath.Join(rules, name), filepath.Join(dest, md), md)
-	}
-	baseline := filepath.Join(rules, "agent-baseline.md")
-	if isRegular(baseline) {
-		s.linkInto(baseline, filepath.Join(dest, "agent-baseline.md"), "agent-baseline.md")
-	} else {
-		s.warn("%s is missing — subagent dispatches point at a file that does not exist", baseline)
-		s.skipped++
-	}
+	s.linkInto(s.baselinePath(), filepath.Join(dest, "agent-baseline.md"), "agent-baseline.md")
 }
 
 // copyFile is `cp` (a new file takes the source's mode under the umask) or, with preserve,
@@ -476,94 +383,26 @@ func (s *installer) copyFile(src, dst string, preserve bool) {
 
 // --- the managed block ---
 
-// stripFrontmatter drops a leading `---` … `---` block and every line's trailing \r, and drops
-// trailing newlines as a shell command substitution does.
-func stripFrontmatter(text string) string {
-	var out []string
-	fm := false
-	for i, l := range lines(text) {
-		l = strings.TrimSuffix(l, "\r")
-		if i == 0 && l == "---" {
-			fm = true
-			continue
-		}
-		if fm && l == "---" {
-			fm = false
-			continue
-		}
-		if !fm {
-			out = append(out, l)
-		}
-	}
-	return strings.TrimRight(strings.Join(out, "\n"), "\n")
-}
-
-func hasLine(body, line string) bool {
-	for _, l := range strings.Split(body, "\n") {
-		if l == line {
-			return true
-		}
-	}
-	return false
-}
-
-// renderManagedBlock renders the always-on rules as the managed block's content: each rule's core
-// body.
-//
-// It refuses a rule body carrying a delimiter on a line of its own: inlined, it would make the next
-// run count two begins and die on a file the installer itself corrupted.
+// renderManagedBlock wraps the baseline in the flow delimiters. It refuses a baseline that is
+// unreadable, empty or holds a delimiter: inlined, a delimiter would make the next run die on a file
+// the installer itself wrote.
 func (s *installer) renderManagedBlock() string {
-	var b strings.Builder
-	b.WriteString(claudeMDBegin + "\n")
-	b.WriteString("<!-- Generated by agents/setup.sh global. Do not edit inside this block: it is\n" +
-		"     rewritten on every install. Put your own notes outside the delimiters. -->\n")
-	for _, name := range s.alwaysOnRules() {
-		file := filepath.Join(s.repo, "rules", name)
-		if !isRegular(file) {
-			continue
-		}
-		raw, _ := os.ReadFile(file)
-		body := stripFrontmatter(string(raw))
-		if hasLine(body, claudeMDBegin) || hasLine(body, claudeMDEnd) {
-			s.die("rule %s contains a flow block delimiter on a line of its own.\n"+
-				"  Inlining it would put a second delimiter inside the managed block and make every\n"+
-				"  later run die on a file this installer wrote. Indent or fence that line in\n"+
-				"  %s so it is no longer a bare delimiter, then re-run.", name, file)
-		}
-		fmt.Fprintf(&b, "\n<!-- rule: %s -->\n\n", name)
-		rulesDir := s.rulesDisplayDir
-		if rulesDir == "" {
-			rulesDir = "~/.claude/rules"
-		}
-		for _, l := range strings.Split(body, "\n") {
-			l = strings.TrimSuffix(l, "\r")
-			if l == "<!-- include: agent-baseline.md -->" {
-				if base, err := os.ReadFile(filepath.Join(s.repo, "rules", "agent-baseline.md")); err == nil {
-					inRules := false
-					for _, bl := range strings.Split(string(base), "\n") {
-						bl = strings.TrimSuffix(bl, "\r")
-						if bl == "## Rules" {
-							inRules = true
-							continue
-						}
-						if inRules && strings.HasPrefix(bl, "## ") {
-							break
-						}
-						if inRules && strings.TrimSpace(bl) != "" {
-							b.WriteString(bl + "\n")
-						}
-					}
-				}
-				continue
-			}
-			if rulesDir != "~/.claude/rules" {
-				l = strings.ReplaceAll(l, "~/.claude/rules/", rulesDir+"/")
-			}
-			b.WriteString(l + "\n")
-		}
+	file := s.baselinePath()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		s.die("cannot read the rules in %s: %v", file, err)
 	}
-	b.WriteString("\n" + claudeMDEnd + "\n")
-	return b.String()
+	body := strings.TrimSpace(string(raw))
+	if body == "" {
+		s.die("%s is empty, so no rules would be installed", file)
+	}
+	if strings.Contains(body, claudeMDBegin) || strings.Contains(body, claudeMDEnd) {
+		s.die("%s contains a flow block delimiter. Remove it, then re-run.", file)
+	}
+	return claudeMDBegin + "\n" +
+		"<!-- Generated by agents/setup.sh. Do not edit inside this block: it is\n" +
+		"     rewritten on every install. Put your own notes outside the delimiters. -->\n\n" +
+		body + "\n\n" + claudeMDEnd + "\n"
 }
 
 // backupOnce keeps a copy of file as it was before flow first modified it, written once and never
@@ -577,112 +416,56 @@ func (s *installer) backupOnce(file string) {
 	}
 }
 
-// preflightManagedBlock refuses, with context, a parent that is not a directory and a target that
-// is a directory, before any step of the run writes.
+// preflightManagedBlock refuses, before any step of the run writes, a parent that is not a
+// directory, a target that is a directory or unreadable, and delimiters that are not one block.
 func (s *installer) preflightManagedBlock(target string) {
 	dir := filepath.Dir(target)
 	if exists(dir) && !isDir(dir) {
-		s.die("%s exists but is not a directory, so the managed\n"+
-			"  flow block for %s cannot be written. That path must be the harness's\n"+
-			"  configuration directory. Move or remove the file at %s, then re-run.", dir, target, dir)
+		s.die("%s exists but is not a directory. That path must be the harness's\n"+
+			"  configuration directory. Move or remove the file, then re-run.", dir)
 	}
 	if isDir(target) {
 		s.die("%s is a directory, but it must be the harness's\n"+
-			"  agent instruction FILE — that is where the managed flow block goes. Move the directory\n"+
-			"  aside, then re-run.", target)
+			"  agent instruction FILE. Move the directory aside, then re-run.", target)
 	}
+	s.readManagedBlock(target)
 }
 
-// installManagedBlock rewrites ONLY the delimited block of an agent instruction file. Exactly three
-// outcomes: no delimiters → append a fresh block (after a .flow.bak copy); one begin before one end →
-// rewrite that span; anything else → die. Appending in the third case could never converge (1/0
-// becomes 2/1 becomes 3/2), and the stray delimiter may sit in content the user wants to keep.
-func (s *installer) installManagedBlock(target string) {
-	s.preflightManagedBlock(target)
-	s.mkdirAll(filepath.Dir(target))
-	block := s.renderManagedBlock()
-	if !nonEmpty(target) {
-		if err := os.WriteFile(target, []byte(block), 0o666); err != nil {
-			s.die("cannot write %s: %v", target, err)
-		}
-		s.info("Wrote managed flow block to %s", target)
-		return
-	}
+// readManagedBlock returns target's content, nil when it does not exist, and the byte span of its
+// flow block, both delimiter lines included; start is -1 when it holds none. Anything but one begin
+// line above one end line is refused: the stray delimiter may sit in content the user wants to keep.
+func (s *installer) readManagedBlock(target string) (raw []byte, start, end int) {
 	raw, err := os.ReadFile(target)
-	if err != nil {
-		s.die("cannot read %s (%v).\n"+
-			"  Its content decides whether a managed flow block already exists, and guessing\n"+
-			"  'no block' here would append a second one that no later run could reconcile.", target, err)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, -1, -1
 	}
-	ls := lines(string(raw))
-	// Every count below matches a marker as a whole LF-terminated line, so a CRLF file would count
-	// 0 and 0 and take the append branch, orphaning its block: stop instead.
+	if err != nil {
+		s.die("cannot read %s to look for the managed flow block: %v", target, err)
+	}
+	start, end = -1, -1
 	var begins, ends []string
-	crlf := 0
-	for i, l := range ls {
-		switch l {
+	crlf, off := 0, 0
+	for i, l := range strings.SplitAfter(string(raw), "\n") {
+		next := off + len(l)
+		switch strings.TrimSuffix(l, "\n") {
 		case claudeMDBegin + "\r", claudeMDEnd + "\r":
 			crlf++
 		case claudeMDBegin:
 			begins = append(begins, strconv.Itoa(i+1))
+			start = off
 		case claudeMDEnd:
 			ends = append(ends, strconv.Itoa(i+1))
+			end = next
 		}
+		off = next
 	}
 	if crlf > 0 {
 		s.die("%s has CRLF line endings on its flow delimiters (%d marker line(s)).\n"+
-			"  This installer matches the markers as LF-terminated lines, so it would not find the\n"+
-			"  existing block and would append a second one. Convert the file to LF endings\n"+
+			"  This installer matches the markers as LF-terminated lines. Convert the file to LF endings\n"+
 			"  (e.g. `perl -pi -e 's/\\r\\n/\\n/' \"%s\"`) and re-run.", target, crlf, target)
 	}
-	if len(begins) == 0 && len(ends) == 0 {
-		// The append is the first modification of a file this installer did not create, so the
-		// backup belongs here too.
-		s.backupOnce(target)
-		f, err := os.OpenFile(target, os.O_WRONLY|os.O_APPEND, 0)
-		if err == nil {
-			_, err = f.WriteString("\n" + block)
-			if cerr := f.Close(); err == nil {
-				err = cerr
-			}
-		}
-		if err != nil {
-			s.die("cannot append to %s: %v", target, err)
-		}
-		s.info("Appended managed flow block to %s (pre-install copy: %s.flow.bak)", target, target)
-		return
-	}
-	// A single pair only counts if the begin precedes the end: reversed delimiters also count 1
-	// and 1, and rewriting them deletes everything after the begin marker.
-	if len(begins) == 1 && len(ends) == 1 {
-		b, _ := strconv.Atoi(begins[0])
-		e, _ := strconv.Atoi(ends[0])
-		if b < e {
-			var provenance string
-			// Wholly generated (the block is the file, as wc -l counts it): nothing to back up.
-			if b == 1 && e == bytes.Count(raw, []byte("\n")) {
-				provenance = "no pre-install copy: this installer created the file"
-			} else {
-				s.backupOnce(target)
-				provenance = "pre-install copy: " + target + ".flow.bak"
-			}
-			var out strings.Builder
-			in := false
-			for _, l := range ls {
-				switch {
-				case l == claudeMDBegin:
-					in = true
-					out.WriteString(block)
-				case l == claudeMDEnd:
-					in = false
-				case !in:
-					out.WriteString(l + "\n")
-				}
-			}
-			s.swapInto(target, out.String())
-			s.info("Refreshed managed flow block in %s (%s)", target, provenance)
-			return
-		}
+	if len(begins) == 0 && len(ends) == 0 || len(begins) == 1 && len(ends) == 1 && start < end {
+		return raw, start, end
 	}
 	none := func(v []string) string {
 		if len(v) == 0 {
@@ -693,15 +476,56 @@ func (s *installer) installManagedBlock(target string) {
 	s.die("flow delimiters in %s are not one begin followed by one end\n"+
 		"  %s at line(s): %s\n"+
 		"  %s at line(s): %s\n"+
-		"  Rewriting could delete content between them and appending would never converge.\n"+
 		"  Reconcile the file by hand — leave exactly one begin above exactly one end, or\n"+
 		"  remove both markers — then re-run this installer.", target, claudeMDBegin, none(begins), claudeMDEnd, none(ends))
+	return nil, -1, -1
+}
+
+// removeManagedBlock deletes the flow block from target, after a timestamped copy, and leaves every
+// other byte as it is. Claude Code loads ~/.claude/rules/ itself, so a block there is a second copy.
+func (s *installer) removeManagedBlock(target string) {
+	raw, start, end := s.readManagedBlock(target)
+	if start < 0 {
+		return
+	}
+	// Not backupOnce: its copy dates from the first install and may lack the user's later notes.
+	backup := target + "." + time.Now().Format("20060102-150405") + ".bak"
+	s.copyFile(target, backup, true)
+	s.swapInto(target, string(raw[:start])+string(raw[end:]))
+	s.info("Removed the managed flow block from %s (previous copy: %s)", target, backup)
+}
+
+// installManagedBlock rewrites only the flow block of target, or appends one when it holds none.
+func (s *installer) installManagedBlock(target, block string) {
+	s.mkdirAll(filepath.Dir(target))
+	raw, start, end := s.readManagedBlock(target)
+	switch {
+	case len(raw) == 0:
+		if err := os.WriteFile(target, []byte(block), 0o666); err != nil {
+			s.die("cannot write %s: %v", target, err)
+		}
+		s.info("Wrote managed flow block to %s", target)
+	case start < 0:
+		s.backupOnce(target)
+		s.swapInto(target, string(raw)+"\n"+block)
+		s.info("Appended managed flow block to %s (pre-install copy: %s.flow.bak)", target, target)
+	default:
+		if start > 0 || end < len(raw) { // else the installer created the file: nothing to back up
+			s.backupOnce(target)
+		}
+		s.swapInto(target, string(raw[:start])+block+string(raw[end:]))
+		s.info("Refreshed managed flow block in %s", target)
+	}
 }
 
 // swapInto replaces target by a same-directory rename, never an in-place truncate a concurrent
 // reader could see torn. The swap file takes the target's mode, so the rename changes only the
-// content; a failure before the rename leaves the target untouched.
+// content; a failure before the rename leaves the target untouched. A symlinked target is written
+// through.
 func (s *installer) swapInto(target, content string) {
+	if real, err := filepath.EvalSymlinks(target); err == nil {
+		target = real
+	}
 	fi, err := os.Stat(target)
 	if err != nil {
 		s.die("cannot stat %s: %v", target, err)
@@ -756,13 +580,13 @@ func (s *installer) installGlobal(home string, register bool) {
 		s.die("HOME must be set")
 	}
 	before := s.skipped
-	managed := filepath.Join(home, ".claude/CLAUDE.md")
+	claudeMD := filepath.Join(home, ".claude/CLAUDE.md")
 	settings := filepath.Join(home, ".claude/settings.json")
 	s.info("Setting up flow for Claude Code under %s", home)
 
 	// PREFLIGHT — everything that can refuse this run refuses BEFORE the first symlink.
-	s.renderManagedBlock()
-	s.preflightManagedBlock(managed)
+	block := s.renderManagedBlock()
+	s.preflightManagedBlock(claudeMD)
 	agDir := filepath.Join(home, ".gemini/config")
 	s.preflightManagedBlock(filepath.Join(agDir, "AGENTS.md"))
 	if err := checkAntigravityHooksJSON(filepath.Join(agDir, "hooks.json")); err != nil {
@@ -775,29 +599,25 @@ func (s *installer) installGlobal(home string, register bool) {
 	}
 
 	s.installSkills(filepath.Join(home, ".claude/skills"))
-	s.installCommands(filepath.Join(home, ".claude/commands"))
+	s.pruneStaleLinks(filepath.Join(home, ".claude/commands")) // left by the retired command wrappers
 	s.installAgents(filepath.Join(home, ".claude/agents"))
-	// The links go in BEFORE the block, so a `Full rule:` pointer is never written to a path that
-	// does not exist yet.
-	s.installRulesClaude(filepath.Join(home, ".claude/rules"))
+	s.installRules(filepath.Join(home, ".claude/rules"))
+	s.removeManagedBlock(claudeMD) // after the link, so the rules are never absent
 	s.installHooks(filepath.Join(home, ".claude"), register)
 	s.installGuardBinary(filepath.Join(home, ".local/bin"))
-	s.installManagedBlock(managed)
-	s.installAntigravity(home, false)
+	s.installAntigravityFiles(home, block)
 	s.say("")
 	s.finishBanner("Global", before)
 	s.say(
 		"   Claude Code:",
 		"     Skills   → "+home+"/.claude/skills/",
-		"     Commands → "+home+"/.claude/commands/",
 		"     Agents   → "+home+"/.claude/agents/",
-		"     Rules    → the managed block in "+managed,
-		"                Full texts → "+home+"/.claude/rules/ (global.md, agent-baseline.md).",
+		"     Rules    → "+home+"/.claude/rules/agent-baseline.md",
 		"     Hooks    → "+home+"/.claude/hooks/ — registered only if settings.json names them.",
 		"   Antigravity CLI:",
 		"     Skills   → "+agDir+"/skills/ (also registers /flow and /flow-interactive slash commands)",
 		"     Rules    → the managed block in "+filepath.Join(agDir, "AGENTS.md"),
-		"                Full texts → "+agDir+"/rules/ (global.md, agent-baseline.md).",
+		"                and "+agDir+"/rules/agent-baseline.md",
 		"     Hooks    → "+agDir+"/hooks/flow-guard-hook + "+filepath.Join(agDir, "hooks.json"),
 		"   Scripts  → "+home+"/.local/bin/flow-guard",
 		"   Source   → "+s.repo,
@@ -807,11 +627,9 @@ func (s *installer) installGlobal(home string, register bool) {
 	)
 }
 
-// installAntigravity installs skills (which Antigravity CLI also exposes as slash commands),
-// rules (AGENTS.md + rules/), and hooks (hooks/flow-guard-hook + hooks.json) under ~/.gemini/config.
-// When standalone is true (`./setup.sh antigravity`), it also installs ~/.local/bin/flow-guard and
-// prints its own completion banner.
-func (s *installer) installAntigravity(home string, standalone bool) {
+// installAntigravity is `./setup.sh antigravity`: the Antigravity CLI half alone, plus
+// ~/.local/bin/flow-guard.
+func (s *installer) installAntigravity(home string) {
 	if home == "" {
 		s.die("HOME must be set")
 	}
@@ -819,40 +637,35 @@ func (s *installer) installAntigravity(home string, standalone bool) {
 	agDir := filepath.Join(home, ".gemini/config")
 	managed := filepath.Join(agDir, "AGENTS.md")
 	hooksJSON := filepath.Join(agDir, "hooks.json")
+
+	block := s.renderManagedBlock()
+	s.preflightManagedBlock(managed)
+	if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
+		s.die("%v", err)
+	}
+	s.installAntigravityFiles(home, block)
+	s.installGuardBinary(filepath.Join(home, ".local/bin"))
+	s.say("")
+	s.finishBanner("Antigravity CLI", before)
+	s.say(
+		"   Skills   → "+agDir+"/skills/ (also registers /flow and /flow-interactive slash commands)",
+		"   Rules    → the managed block in "+managed,
+		"              and "+agDir+"/rules/agent-baseline.md",
+		"   Hooks    → "+agDir+"/hooks/flow-guard-hook + "+hooksJSON,
+		"   Scripts  → "+home+"/.local/bin/flow-guard",
+		"   Source   → "+s.repo,
+	)
+}
+
+// installAntigravityFiles installs skills (which Antigravity CLI also exposes as slash commands),
+// rules (AGENTS.md + rules/), and hooks (hooks/flow-guard-hook + hooks.json) under ~/.gemini/config.
+func (s *installer) installAntigravityFiles(home, block string) {
+	agDir := filepath.Join(home, ".gemini/config")
 	s.info("Setting up flow for Antigravity CLI under %s", agDir)
-
-	prevRulesDir := s.rulesDisplayDir
-	s.rulesDisplayDir = "~/.gemini/config/rules"
-	defer func() { s.rulesDisplayDir = prevRulesDir }()
-
-	if standalone {
-		s.renderManagedBlock()
-		s.preflightManagedBlock(managed)
-		if err := checkAntigravityHooksJSON(hooksJSON); err != nil {
-			s.die("%v", err)
-		}
-	}
-
 	s.installSkills(filepath.Join(agDir, "skills"))
-	s.installRulesClaude(filepath.Join(agDir, "rules"))
+	s.installRules(filepath.Join(agDir, "rules"))
 	s.installAntigravityHooks(agDir)
-	if standalone {
-		s.installGuardBinary(filepath.Join(home, ".local/bin"))
-	}
-	s.installManagedBlock(managed)
-
-	if standalone {
-		s.say("")
-		s.finishBanner("Antigravity CLI", before)
-		s.say(
-			"   Skills   → "+agDir+"/skills/ (also registers /flow and /flow-interactive slash commands)",
-			"   Rules    → the managed block in "+managed,
-			"              Full texts → "+agDir+"/rules/ (global.md, agent-baseline.md).",
-			"   Hooks    → "+agDir+"/hooks/flow-guard-hook + "+hooksJSON,
-			"   Scripts  → "+home+"/.local/bin/flow-guard",
-			"   Source   → "+s.repo,
-		)
-	}
+	s.installManagedBlock(filepath.Join(agDir, "AGENTS.md"), block)
 }
 
 func antigravityHookCommand(name string) string {
@@ -1025,9 +838,8 @@ func (s *installer) installHooks(claudeDir string, register bool) {
 // goBuild builds pkg from this checkout's stats/ to dest — cmd/flow-guard-hook, the binary every
 // registration runs directly as `"<dest>" hook <name> || true`, and cmd/flow, the `flow` on PATH
 // that `flow-guard` links to. Each is built only from the main checkout this installer runs in, and every
-// landing there is followed by this reinstall, so it needs no staleness check. The checkout is baked
-// in with -ldflags -X (builtRepoRoot), exported by the binary as FLOW_GUARD_REPO_ROOT. The build goes
-// to a pid-named file renamed into place, so nothing execs a half-written binary; GOOS, GOARCH and
+// landing there is followed by this reinstall, so it needs no staleness check. The build goes to a
+// pid-named file renamed into place, so nothing execs a half-written binary; GOOS, GOARCH and
 // GOFLAGS are removed, so a cross-compiling shell never installs a foreign binary. A failed build
 // warns with lost, what its absence costs, and leaves any earlier binary; it reports whether dest
 // was built.
@@ -1040,7 +852,7 @@ func (s *installer) goBuild(dest, pkg, lost string) bool {
 	tmp := fmt.Sprintf("%s.%d", dest, os.Getpid())
 	r := s.exec(core.Call{
 		Name: "go",
-		Args: []string{"build", "-ldflags", "-X 'main.builtRepoRoot=" + s.repo + "'", "-o", tmp, pkg},
+		Args: []string{"build", "-o", tmp, pkg},
 		Dir:  filepath.Join(s.repo, "stats"),
 		Env:  withoutEnv(os.Environ(), "GOOS", "GOARCH", "GOFLAGS"),
 	})

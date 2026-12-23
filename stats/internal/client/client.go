@@ -101,7 +101,7 @@ func (c *Client) changeURL(project, name string) string {
 }
 
 // GetChange fetches the raw JSON body the store holds for project/name --
-// the same wire shape the change record contract describes, passed through
+// the change record in its wire shape, passed through
 // unmodified so the caller can write it straight to disk or stdout. On any
 // outcome other than the store answering 200 with a well-formed JSON body,
 // or 404, it returns an error wrapping ErrUnavailable or ErrNotFound. A
@@ -240,8 +240,7 @@ func (c *Client) listChangeHeads(ctx context.Context, project, prefix string) ([
 
 // StateChange is one record of the find route's answer: the fields the
 // state-record plan resolution reads, keyed by project and name together
-// (skills/flow-contracts/core.md). Worktrees stays raw -- the CLI
-// re-emits it verbatim and the bash lib parses it with jq.
+// Worktrees stays raw: the CLI re-emits it verbatim.
 type StateChange struct {
 	ProjectKey string          `json:"projectKey"`
 	Name       string          `json:"name"`

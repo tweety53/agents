@@ -76,7 +76,7 @@ func resolveRecordsAddr(getenv func(string) string) string {
 // explicit flag silences the note entirely.
 //
 // This exists because both variables are meant to be exported once per shell
-// session or workspace (see README.md's "The UI-test stack"), and an export
+// session or workspace, and an export
 // outlives the command that motivated it -- every store-touching `flow`
 // command afterwards in that shell silently inherits it, with no other
 // signal, since a successful write exits 0 the same way whether it reached
@@ -109,7 +109,7 @@ var defaultTimeout = 2 * time.Second
 // storeUnreachable reports a flowd that could not answer a call: one loud
 // line naming the cause and the start command, exit 1. Nothing is queued
 // for later -- flowd is a local daemon, every run's kickoff reads the state
-// first (skills/flow/SKILL.md, Reading the state), and a run that finds it
+// first, and a run that finds it
 // down stops there rather than writing past it. Only a refused connection
 // proves nothing reached flowd; a timeout or a 5xx may follow a committed
 // write, so that line says to read it back before re-running.
@@ -174,8 +174,7 @@ state dir prints the resolved project's state directory as one line --
 the same project key state get/state set resolve (-C dir, default: cwd),
 with no store contact anywhere on the path. It is the one resolvable
 place for that path: a caller passes what it prints to guards and
-scripts rather than deriving the location by hand
-(skills/flow-contracts/core.md).
+scripts rather than deriving the location by hand.
 
 Every verb but dir is one HTTP request to flowd: a flowd that cannot be
 reached exits 1 with one loud line, and nothing is written anywhere else.
@@ -296,10 +295,10 @@ func parseStateFlagsN(fset *flag.FlagSet, args []string, getenv func(string) str
 // markSyntheticIfNeeded decodes body as a JSON object and, when its
 // "updatedBy" field is exactly stages.SyntheticChangeUpdatedBy, adds
 // `"synthetic": true` to the object before re-encoding. This is the
-// machine-checkable form a caller (skills/flow/SKILL.md's Reading the
-// state) tests instead of comparing "updatedBy" strings itself -- a rule
+// machine-checkable form a caller
+// tests instead of comparing "updatedBy" strings itself -- a rule
 // enforced by a field a caller can test beats one enforced only by a
-// skill's prose (design.md, kan-174, "read state, then mark").
+// skill's prose.
 //
 // Any decode failure, or a body with no "updatedBy" field at all, passes
 // body through completely unchanged -- byte for byte when it is not a
@@ -880,7 +879,7 @@ func putChange(ctx context.Context, deps cmdDeps, addr string, timeout time.Dura
 // process's own clock, at full precision, overwriting whatever value the
 // body carried. Every other field is left untouched.
 //
-// The field is CLI-owned (skills/flow-contracts/core.md): a
+// The field is CLI-owned: a
 // caller supplies it or not, and either way this value is the one that
 // reaches the store.
 // That single ownership is the whole fix for KAN-284. The store orders a
@@ -944,7 +943,7 @@ var mergeBasePattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // validateWorktreeMergeBases reports the first `worktrees` value that is
 // neither JSON null nor a sha, naming the worktree path it was recorded
 // against and the value itself. `null` is legal and means *no merge base
-// recorded* (skills/flow-contracts/core.md), which is what a
+// recorded*, which is what a
 // worktree registered before its base is known carries.
 //
 // Its caller in runStateSet exits 2 before anything is written: a
@@ -982,8 +981,7 @@ func validateWorktreeMergeBases(body []byte) error {
 
 // withMainCheckoutPath returns body with a "mainCheckoutPath" field added,
 // leaving every field body already carries untouched. This field is
-// transport-only: it is never part of the change record's shape (see
-// skills/flow-contracts/core.md), which is exactly why it is
+// transport-only: it is never part of the change record's shape, which is exactly why it is
 // injected into the wire request here rather than being something the
 // caller of `state set` has to know to include.
 //
@@ -1021,7 +1019,7 @@ func withMainCheckoutPath(body []byte, mainCheckout string) ([]byte, error) {
 // key config.ProjectKey derives from -C dir (default: cwd) -- as one
 // line to stdout, and contacts no store: the whole point of the command
 // is to be the one resolvable place for a path every caller would
-// otherwise guess (skills/flow-contracts/core.md). A flag or
+// otherwise guess. A flag or
 // argument problem is a usage error, exit 2 -- the working-directory
 // resolution included, the same course the sibling verbs' parsers take
 // for the same failure -- while a resolution failure of the -C target

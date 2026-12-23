@@ -18,8 +18,8 @@ func Lines(b []byte) []string {
 
 // LocaleSort is `sort` (or `sort -u`) over lines, exec'd rather than
 // reimplemented: its order is the locale's collation (en_US.UTF-8 on macOS
-// sorts "SKILL-rationale.md" after "session-records-rationale.md"), which
-// no byte comparison reproduces, and the guard's output order is its.
+// does not order upper case before lower case), which no byte comparison
+// reproduces, and the guard's output order is its.
 func LocaleSort(env Env, lines []string, unique bool) ([]string, error) {
 	if unique {
 		return crSortSep(env, lines, "\n", "-u")

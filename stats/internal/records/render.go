@@ -115,16 +115,14 @@ func RenderPanel(r Run) string {
 
 	// The pass log (KAN-331): the pass-by-pass metadata lines and the fix
 	// rounds' fix-mutation: proof lines, now rows beside the findings and
-	// dispatches rather than the hand-written final-review-panel.md whose
+	// dispatches rather than a hand-written panel file whose
 	// worktree-lifetime destruction lost them. Rendered AFTER the
 	// reproducer block and never inside it -- the marker span above must
-	// stay unbroken, exactly the rule the review-panel contract states for
-	// its own pass-log entries.
+	// stay unbroken.
 	//
 	// Grouped by round, ascending, a round's passes before its mutations;
 	// within a kind, row order. Each round's mutations close with that
-	// round's fix-mutations-total -- the count the contract's fenced block
-	// always scoped to one pass entry, so a reader totals rounds by adding,
+	// round's fix-mutations-total -- a count scoped to one pass entry, so a reader totals rounds by adding,
 	// never by parsing a second global figure past the marker block. A
 	// record whose change carried no pass rows -- every panel rendered
 	// before this section existed, and every panel that ran clean without
@@ -221,8 +219,7 @@ func passLogRounds(r Run) []int {
 }
 
 // PanelDispatchRound reads the round out of a panel bundle's dispatch key,
-// panel-<round>-<slot|slot+slot> (skills/flow/implement.md's dispatch
-// table); any other row -- a panel-fix-<round> fixer included -- is not one.
+// panel-<round>-<slot|slot+slot>; any other row -- a panel-fix-<round> fixer included -- is not one.
 func PanelDispatchRound(d Dispatch) (int, bool) {
 	if Class(d.Role) != "reviewer" {
 		return 0, false
@@ -444,7 +441,7 @@ func orElse(s, fallback string) string {
 	return flattenLines(s)
 }
 
-// keyTask is the task-id prefix of implement.md's dispatch key shapes
+// keyTask is the task-id prefix of the dispatch key shapes
 // `task-<id>-implementer`; `+`-joined ids and `task-<n+n+n>-reviewer` are stored rows'
 // (historical task groups and per-task reviews; new runs key one task).
 var keyTask = regexp.MustCompile(`^task-([0-9]+(?:\+[0-9]+)*)-`)

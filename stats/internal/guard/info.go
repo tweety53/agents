@@ -26,7 +26,6 @@ var Info = map[string]Meta{
 	"project-get":          {Does: "Reads one section of a project's .flow/project.md", Approved: true},
 	"review-diff":          {Does: "Writes a combined panel review diff across worktree:base pairs, applying ## panel diff exclude globs", Approved: true},
 	"integrate-change":     {Does: "The mechanical half of a bare /flow at IN_PROGRESS: integrate, then cleanup, through the guards", Approved: true},
-	"older-file":           {Does: "Files a landing project's recorded older defects into Jira Older issues buckets, never blocking the landing", Approved: false},
 	"plan-check":           {Does: "Reviews an approved plan and decides its tasks' dependencies and paths, review panel and visual verdict in one headless call", Approved: true},
 	"review-decide":        {Does: "Decides whether a /flow-interactive request needs review by primary and on which pair, in one headless call", Approved: true},
 	"pair-judge":           {Does: "Picks the model and effort of one judged dispatch from its role's allowed pairs", Approved: true},
@@ -39,5 +38,5 @@ var Groups = []Group{
 	{Title: "Checks", Note: "gates that can refuse", Guards: []string{"check-visual-trigger", "check-graph-trigger", "check-tmp-log"}},
 	{Title: "Verify and test tooling", Note: "run, scope and prove the project's tests and captures", Guards: []string{"run-verify-list", "visual-verdict"}},
 	{Title: "Workspace and git", Note: "worktrees, bases and the main checkout", Guards: []string{"kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff"}},
-	{Title: "Pipeline orchestration", Note: "plan, land and tidy a change", Guards: []string{"integrate-change", "older-file", "plan-check", "review-decide", "pair-judge"}},
+	{Title: "Pipeline orchestration", Note: "plan, land and tidy a change", Guards: []string{"integrate-change", "plan-check", "review-decide", "pair-judge"}},
 }

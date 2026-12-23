@@ -29,7 +29,7 @@ import (
 // file is what tells the two apart, by reading `link.md` (spectre task 1's
 // grammar) the way a caller of `spectre validate` would.
 //
-// Resolution order, per design.md's `guards-take-the-canonical-worktree-path`:
+// Resolution order:
 //
 //   1. <worktree>/<spec-root>/changes/<name>/tasks.md exists → that path.
 //      A change's directory is on disk only, never committed (ChangeDir).
@@ -43,10 +43,8 @@ import (
 //      canonical worktree's own <spec-root>/changes/, if it exists. The gate
 //      is BOTH files being absent, not merely an absent tasks.md or an
 //      absent directory, so a satellite's link resolution below is never
-//      preempted (design.md's no-fallback-for-linked-satellites — whose
-//      letter named the absent directory; the empty scaffold is the recorded
-//      widening, an existing-but-empty directory carrying no signal of its
-//      own).
+//      preempted; an existing-but-empty directory carries no signal of its
+//      own.
 //   3. Otherwise, <worktree>/<spec-root>/changes/<name>/link.md exists and
 //      carries `## Part of`:
 //        - a canonical worktree argument was passed → its own
@@ -59,7 +57,7 @@ import (
 //        - no canonical worktree argument → resolve the peer name through
 //          <worktree>/<spec-root>/peers and print the plan there, if it
 //          exists. A peer that is declared but not present on disk is not
-//          a finding (design.md's `peer-absence-is-not-a-finding`) and,
+//          a finding and,
 //          here, not a refusal either — it is simply unresolvable, and the
 //          caller decides what that means.
 //   4. None of the above, and no canonical worktree argument was passed →

@@ -118,17 +118,6 @@ func (s *pjStub) systemPrompt(t *testing.T) string {
 	return a[i+1]
 }
 
-// pjRepoRoot is the agents checkout these tests run in, whose roles table
-// the guard reads the Does line from.
-func pjRepoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs("../../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
 // pjFlow answers `flow policy get` with policy and `flow state get …` with
 // state ("" fails it); every other flow call exits 1.
 func pjFlow(policy, state string) func(args []string) core.Result {
@@ -143,8 +132,8 @@ func pjFlow(policy, state string) func(args []string) core.Result {
 	}
 }
 
-// pjEnv is an env whose `flow` answers policy with policy, whose judge
-// command is stub, and whose repository root is this checkout.
+// pjEnv is an env whose `flow` answers policy with policy and whose
+// judge command is stub.
 func pjEnv(t *testing.T, policy string, stub *pjStub, over ...string) core.Env {
 	t.Helper()
 	return pjEnvWith(t, pjFlow(policy, ""), stub, over...)
@@ -160,7 +149,7 @@ func pjEnvWith(t *testing.T, flow func(args []string) core.Result, stub *pjStub,
 	if err := os.WriteFile(filepath.Join(bin, "flow"), nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{"PATH": bin, "FLOW_GUARD_REPO_ROOT": pjRepoRoot(t), "FLOW_PAIR_JUDGE_CMD": stub.cmd()}
+	vars := map[string]string{"PATH": bin, "FLOW_PAIR_JUDGE_CMD": stub.cmd()}
 	for _, kv := range over {
 		k, v, _ := strings.Cut(kv, "=")
 		vars[k] = v

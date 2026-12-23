@@ -147,7 +147,8 @@ DROP TABLE IF EXISTS
   policy_grants, confidence_estimates, skill_loads, archive_guard_runs, archive_guard_runs_20261120,
   archive_guard_verdicts, archive_guard_substitutions, archive_incidents, archive_flow_settings,
   archive_flow_learning_topics, session_activity, change_task_counts, panel_mutations, change_summaries,
-  hook_runs, finding_patterns, change_repos, harvest_backfills, verify_runs, session_token_giveups;
+  hook_runs, finding_patterns, change_repos, harvest_backfills, verify_runs, session_token_giveups,
+  older_issues;
 
 -- Retired indexes, unread since the harvester's time-split and token search left.
 DROP INDEX IF EXISTS dispatches_time_split_pending, stage_runs_time_split_pending,

@@ -13,7 +13,7 @@ var Roles = []Entry{
 	{"explorer", "Planning", "Reads the codebase to answer a planner's question."},
 	{"designer", "Planning", "Draws undrawn UI elements in the project's design repo worktree."},
 	{"planner", "Planning", "Plans the change in the main session (not a subagent); checked against its allowed pairs at kickoff."},
-	{"decider", "Planning", "Reviews the plan summary and tasks (`plan-check`) or interactive request diff (`review-decide`) and picks task dependencies and paths, panel, and visual verify."},
+	{"decider", "Planning", "Reviews the plan and tasks (`plan-check`) or interactive request diff (`review-decide`) and picks task dependencies and paths, panel, and visual verify."},
 	{"implementer", "Implementation", "Writes the code for one task, tests first."},
 	{"fixer", "Implementation", "Fixes review findings, failing tests, missing commits, and verify defects."},
 	{"operator-asked", "Implementation", "Executes one `/flow-interactive` request."},

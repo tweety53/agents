@@ -61,13 +61,9 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	seen := 0
-	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts") {
+	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow/project.md", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts") {
 		for _, m := range slashCommand.FindAllStringSubmatch(body, -1) {
 			seen++
-			if m[1] == "flow-contracts" {
-				t.Errorf("%s names /flow-contracts as a command; it is a contracts directory", rel)
-				continue
-			}
 			if _, err := os.Stat(filepath.Join(root, "skills", m[1], "SKILL.md")); err != nil {
 				t.Errorf("%s names /%s, no skill of skills/", rel, m[1])
 			}
@@ -78,17 +74,19 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	}
 }
 
-// TestEveryPolicyRoleHasACaller: every role of modelpolicy.Roles is dispatched somewhere — a skill's `Role: <id>` line or
-// `pair-judge <id>` call, or the id as a string literal in a guard — so a role nothing dispatches
-// is retired rather than left in the policy.
+// unskilledRoles are the roles no skill dispatches: the main session's planner and the two a guard
+// runs itself.
+var unskilledRoles = []string{"planner", "decider", "pair-judge"}
+
+// TestEveryPolicyRoleHasACaller: every role of modelpolicy.Roles is dispatched by a skill's
+// `Role: <id>` line or `pair-judge <id>` call, or, for unskilledRoles, named as a string literal in
+// a guard — so a role nothing dispatches is retired rather than left in the policy.
 func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	var corpus strings.Builder
-	for rel, body := range readTree(t, root, []string{"skills", "rules"}, ".md", ".mdc") {
-		if rel != "skills/flow-contracts/model-policy.md" {
-			corpus.WriteString(body)
-		}
+	for _, body := range readTree(t, root, []string{"skills", "rules"}, ".md", ".mdc") {
+		corpus.WriteString(body)
 	}
 	text := corpus.String()
 	var code strings.Builder
@@ -99,10 +97,12 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 	}
 	for _, e := range modelpolicy.Roles {
 		id := e.Role
-		called := regexp.MustCompile(`(?:Role: |pair-judge )`+regexp.QuoteMeta(id)+`(?:[^a-z0-9-]|$)`).MatchString(text) ||
-			strings.Contains(code.String(), `"`+id+`"`)
-		if !called {
-			t.Errorf("role %s has no caller: no skill names `Role: %s` or `pair-judge %s`, and no guard names it", id, id, id)
+		if slices.Contains(unskilledRoles, id) {
+			if !strings.Contains(code.String(), `"`+id+`"`) {
+				t.Errorf("role %s has no caller: no guard names it", id)
+			}
+		} else if !regexp.MustCompile(`(?:Role: |pair-judge )` + regexp.QuoteMeta(id) + `(?:[^a-z0-9-]|$)`).MatchString(text) {
+			t.Errorf("role %s has no caller: no skill names `Role: %s` or `pair-judge %s`", id, id, id)
 		}
 	}
 }
@@ -111,13 +111,13 @@ func TestEveryPolicyRoleHasACaller(t *testing.T) {
 var registryKey = regexp.MustCompile(`Registry\["([a-z0-9-]+)"\] = `)
 
 // TestEveryRegisteredGuardIsInvoked: every guard.Registry key is run from somewhere — a
-// `flow-guard <name>` (or `flow-guard-hook <name>`) call in skills/, commands-claude/ or stats/cmd/ — so a guard nothing calls
+// `flow-guard <name>` (or `flow-guard-hook <name>`) call in skills/ or stats/cmd/ — so a guard nothing calls
 // is retired rather than kept.
 func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	var text strings.Builder
-	for _, body := range readTree(t, root, []string{"skills", "commands-claude", "stats/cmd"}, ".md", ".mdc", ".sh", ".json", ".go") {
+	for _, body := range readTree(t, root, []string{"skills", "stats/cmd"}, ".md", ".mdc", ".sh", ".json", ".go") {
 		text.WriteString(body)
 	}
 	goFiles := readTree(t, root, []string{"stats/internal", "stats/cmd"}, ".go")
@@ -138,18 +138,5 @@ func TestEveryRegisteredGuardIsInvoked(t *testing.T) {
 		}
 		t.Errorf("guard %s (%s) is registered and never invoked", name, home)
 
-	}
-}
-
-// TestPlanStageSavesThePlan pins that the plan stage keeps tasks.md in flowd
-// before it ends: the dashboard's task list falls back to that copy when a
-// live change's worktree loses .flow/changes/<name>/.
-func TestPlanStageSavesThePlan(t *testing.T) {
-	t.Parallel()
-	body := repoText(t, "skills/flow/plan.md")
-	save := strings.Index(body, "flow change save -C <abs-worktree> <name>")
-	end := strings.Index(body, "flow stage end -command '/flow' -stage flow.plan")
-	if save < 0 || end < 0 || save > end {
-		t.Errorf("skills/flow/plan.md: want `flow change save -C <abs-worktree> <name>` before the flow.plan stage end (save at %d, end at %d)", save, end)
 	}
 }

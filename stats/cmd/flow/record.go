@@ -123,8 +123,8 @@ var (
 // the two terminal words, and "withdrawn" and "deferred" are each legal
 // only carrying a reason -- a bare "withdrawn" or "deferred" (or one
 // trailing only whitespace) names nothing a reader could act on, so it is
-// refused here rather than stored. "deferred <reason>" is design.md's
-// `deferred <reason>` section: the CLI accepts the shape exactly as it
+// refused here rather than stored. The CLI accepts
+// "deferred <reason>" exactly as it
 // accepts "withdrawn <reason>", and it is the store's SetFindingStatus,
 // not this validator, that refuses it on any severity but Minor.
 //
@@ -229,9 +229,6 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
        flow record request end [-addr url] [-timeout dur] [-C dir]
                              -change name -n n -outcome landed|answered|dropped
                              [-commit sha -base sha] [-reason why]
-       flow record older    [-addr url] [-timeout dur] [-C dir]
-                             -change name -text '<defect> — <file:line>'
-       flow record older    [-addr url] [-timeout dur] [-C dir] -list
 
 -change, where omitted, is the branch (less flow/) of the checkout
 holding -C when that checkout carries the change's directory. An explicit
@@ -261,13 +258,6 @@ carrying .flow/sdd/<change>/ -- has -commit on origin/<base> and
 -base an ancestor of -commit, and, when check-visual-trigger matches the
 files of -base..-commit, the request's latest flow.verify run carrying
 -screenshot ended completed.
-
-older records one late review's older: line -- a defect the fix diff did
-not cause -- against the change; an identical -text for the change keeps
-the stored row. Landing files the project's unfiled rows into Jira
-(flow-guard older-file). -list prints the project's rows, every change's,
-as a JSON array, each with the Jira key it was filed in (filedIn, empty
-until filed).
 
 next-round prints the panel round a run opens next: one more than the
 highest -round any pass, finding, mutation or panel reviewer dispatch row
@@ -348,8 +338,6 @@ func runRecord(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 		return runRecordPass(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "request":
 		return runRecordRequest(ctx, deps, args[1:], getenv, stdout, stderr)
-	case "older":
-		return runRecordOlder(ctx, deps, args[1:], getenv, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown record command %q\n", args[0])
 		fmt.Fprint(stderr, recordUsage)
@@ -369,7 +357,7 @@ func roleAccepted(role string) bool { return role != "verifier" && roleShape.Mat
 // change the record belongs to.
 //
 // The change is a flag here, not the positional argument `stage begin`
-// takes, because design.md's own flag set writes it that way -- a record
+// takes: a record
 // subcommand carries no positional argument at all, so a stray one is a
 // mistyped flag rather than a change name and is reported as such.
 type recordIdentityFlags struct {
@@ -1280,7 +1268,7 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	note := fset.String("note", "", "the finding itself, in the slot's own words (required)")
 	// A dispatch's seq starts at 1, so 0 is an unambiguous "not given":
 	// a finding no single dispatch raised leaves dispatch_id NULL, which
-	// design.md names as the legitimate case rather than a missing value.
+	// is legitimate rather than a missing value.
 	dispatchSeq := fset.Int("dispatch-seq", 0, "the seq of the dispatch that raised it; omitted, the store links the one panel dispatch whose key names this round and slot")
 	// Lineage (KAN-507): both flags name an EARLIER finding's ref in the
 	// same change. The store, not this command, is what refuses a link
@@ -1607,7 +1595,7 @@ func readNextRecord(ctx context.Context, deps cmdDeps, name string, args []strin
 // decision, recorded once per -session-token so a resumed run can read it
 // back rather than re-rolling. -file names the whole JSON body -- a path,
 // or "-" to read it from stdin -- rather than a flag per field, because the
-// decision is a planner-authored block (design.md's `## Decision`), not a
+// decision is a planner-authored block (the plan's `## Decision`), not a
 // handful of scalars a shell command line can carry cleanly.
 //
 // -session-token and the body are both validated before the store is ever
@@ -1754,7 +1742,7 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 	// (kan-1086 self-review, F8): a hand copy can only contradict the row it
 	// describes.
 	if strings.HasPrefix(strings.TrimSpace(*note), "dispatched:") {
-		fmt.Fprintln(stderr, "flow: record pass: -note opens with dispatched: -- that line is rendered from each panel-<round>-<slot> key's `flow record dispatch begin` row, never written by hand (skills/flow/review-panel.md)")
+		fmt.Fprintln(stderr, "flow: record pass: -note opens with dispatched: -- that line is rendered from each panel-<round>-<slot> key's `flow record dispatch begin` row, never written by hand; drop it from -note")
 		return 2
 	}
 	projectKey, _, err := deps.projectKey(f.dir)

@@ -1,7 +1,7 @@
 # agents
 
 Portable agent configuration: the **flow** pipeline (plan → implement → review → land), its
-slash commands and skills, always-on rules, hooks, and a stats service that records every run.
+skills, global rules, hooks, and a stats service that records every run.
 
 **This repository is the source of truth — edit here, then run `./setup.sh global`.** Nothing is synced back
 from a project checkout.
@@ -18,11 +18,11 @@ make -C stats restart    # PostgreSQL, flowd and the flow CLI (~/.local/bin)
 2. In any project: `/flow <name>`.
 
 **Never stop the live daemon or drop the `flow` database:** every project's runs write to it.
-`stats/README.md` covers the launchd agent and Jira credentials.
+`stats/README.md` covers the launchd agent.
 
 ## Harness support
 
-Claude Code (`~/.claude`) and Antigravity CLI (`~/.gemini/config`) both get skills, rules, hooks and the `flow-guard` symlink to the `flow` binary (`stats/cmd/flow`) in `~/.local/bin`; slash commands install for both, agent definitions for Claude Code only. `./setup.sh antigravity` installs only the latter. `flowd` harvests transcripts from both.
+Claude Code (`~/.claude`) and Antigravity CLI (`~/.gemini/config`) both get skills, rules, hooks and the `flow-guard` symlink to the `flow` binary (`stats/cmd/flow`) in `~/.local/bin`; agent definitions install for Claude Code only. `./setup.sh antigravity` installs only the Antigravity side. `flowd` harvests transcripts from both.
 
 ## How a change flows
 
@@ -97,15 +97,13 @@ one flag is `--base <branch>` (bare branch name, no remote prefix) on the run th
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
-- **Plan check** (`flow-guard plan-check`) is a tool-less review that decides each task's dependencies and paths, the review panel and visual verification.
+- **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies and paths, the review panel and visual verification.
 
-Canonical: `skills/flow-contracts/core.md` (state machine) and `skills/flow/land.md`
-(landing and cleanup).
+Canonical files are listed under **What is where**.
 
 ### The steps a run marks
 
-Every step a run marks in `flowd`, by key. `stats/internal/stages/names_test.go` parses this table and
-fails if it drifts from the code, so edit both together.
+Every step a run marks in `flowd`, by key. The names come from `stats/internal/stages/names.go`.
 
 | Key | Name |
 |-----|------|
@@ -123,17 +121,71 @@ fails if it drifts from the code, so edit both together.
 
 | Path | Holds |
 |------|-------|
-| `skills/` | The `/flow*` skills; `flow-contracts/` holds the on-demand contracts |
-| `commands-claude/` | Slash-command wrappers for `/flow` and `/flow-interactive`. Required: without them `/flow` is an unknown command |
-| `rules/` | Rules (always-on by their own `alwaysApply`) and `agent-baseline.md` for subagents |
+| `skills/` | `flow/` (`/flow`, its phase files and one prompt file per dispatched worker), `flow-interactive/`, and `flow-simplify/` (a read-only simplification audit) |
+| `rules/` | `agent-baseline.md`, the one global rules file |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` and `~/.gemini/config/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
 | `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 
+### Canonical file per topic
+
+| Topic | File |
+|-------|------|
+| Global rules | `rules/agent-baseline.md` |
+| State machine, dispatch, auto-resolution, handoff | `skills/flow/SKILL.md` |
+| Planning | `skills/flow/plan.md` |
+| Implementation and fixes | `skills/flow/implement.md`; the workers' own brief is `skills/flow/worker-brief.md` |
+| Review panel | `skills/flow/review-panel.md`; reviewers `review-primary.md`, `review-test-proof.md` |
+| Verify and the fix loop | `skills/flow/verify.md` |
+| Visual verification | `skills/flow/visual-verify.md`; the checklist is in `visual-verifier.md` |
+| QA | `skills/flow/qa.md`; the agent's brief is `skills/flow/qa/agent.md` |
+| Designs | `skills/flow/designer-brief.md` |
+| Graph check | `skills/flow/graph-check.md` |
+| Landing and cleanup | `skills/flow/land.md` |
+| Self-review | `skills/flow/self-review.md` |
+| Interactive sessions | `skills/flow-interactive/SKILL.md` |
+
+## Where the rules load from
+
+- **Claude Code** loads `~/.claude/rules/agent-baseline.md`, a link to `rules/agent-baseline.md`, itself. The installer removes the flow block an earlier install left in `~/.claude/CLAUDE.md`, keeping a copy and all other text. Explore and Plan agents do not load it, so their prompts carry a pointer to it.
+- **Antigravity CLI** gets the same link under `~/.gemini/config/rules/` and a rendered block in `~/.gemini/config/AGENTS.md`; its dispatch prompts carry the pointer too.
+
+## Project config
+
+Optional sections of a project's `.flow/project.md`.
+
+```markdown
+## qa
+
+| Setting | Value |
+|---------|-------|
+| `driver` | `playwright-cli` (DOM web apps) or `playwright-canvas` (canvas apps) |
+| `viewport` | `<w>x<h>` |
+| `helpers` | optional path to browser-driver helpers for the app or account setup |
+| `accounts` | optional pointer to seeded test accounts (e.g. `## credentials`) |
+```
+
+`## qa` runs QA on every change (`skills/flow/qa.md`).
+
+```markdown
+## graph check
+
+| Setting | Value |
+|---------|-------|
+| `paths` | comma-separated globs of the backend files the graph links |
+| `graph` | the graph file, relative to the project root (`../<graph repo>/<graph file>`) |
+| `select` | the command that runs the tests the graph selects for a diff |
+```
+
+`## graph check` checks the test-selection graph when a diff touches `paths` (`skills/flow/graph-check.md`).
+
 ## Developing this repository
 
 From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. The test rules are
 `docs/testing-rules.md` and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
-lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it. Edits to existing
-skills, commands and agents are live (symlinks); compiled binaries (`flow-guard`, `flow-guard-hook`) and always-on rules need `./setup.sh global`.
+lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it.
+
+- **Live through links:** edits to existing skills (phase and prompt files included), agent definitions and `rules/agent-baseline.md`.
+- **Needs `./setup.sh global`:** a new or removed skill or agent definition; `flow-guard` and `flow-guard-hook`, including the prompts compiled into them (`stats/internal/guard/plans/*_prompt.md`); the rules block in Antigravity's `AGENTS.md`.
+- **Needs `make -C stats restart`:** `flowd`, its migrations and the web UI.

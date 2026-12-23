@@ -9,10 +9,9 @@ package gitops
 // call. The isolation validation runs in-process, so the
 // violation text relayed in case 3 is the validator's own.
 //
-// Case 2's change name is kan-15-parallel-flow-task-lanes, the worked example
-// under "The workspace id" (skills/flow-contracts/workspace.md): id
+// Case 2's change name is kan-15-parallel-flow-task-lanes, worked by hand: id
 // kan-15-fb13, id_underscored kan_15_fb13, offset 2760 — so the expected
-// values are the contract's, not this guard's own arithmetic.
+// values are not this guard's own arithmetic.
 
 import (
 	"os"
@@ -138,7 +137,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			}},
 			{"2: the cache index row is not among the exported KEY=value lines", func(r pwResult) bool { return !strings.Contains(r.out, "CACHE_INDEX") }},
 			{"2: the cache index row is reported by name on stderr", func(r pwResult) bool {
-				return strings.Contains(r.err, "prepare-workspace: `CACHE_INDEX` (cache index) is claimed by probing the project's own cache, not derived from the workspace id — `/flow` claims it, by probing, when it exports the workspace's variables. This script does not carry a client for the project's cache, so this row is reported rather than exported; claim it against the real service before anything reads `CACHE_INDEX`.\n")
+				return strings.Contains(r.err, "prepare-workspace: `CACHE_INDEX` (cache index) is not derived from the workspace id, so it is not exported — claim a free index by probing the project's own cache before anything reads `CACHE_INDEX`.\n")
 			}},
 		}},
 		{"3", func(t *testing.T) pwResult {
@@ -210,7 +209,7 @@ func TestPrepareWorkspace(t *testing.T) {
 			return pwRun(t, "", pwProject(t, pwPortSection("8080")))
 		}, []check{
 			{"a detached worktree is exit 2 naming detached HEAD", func(r pwResult) bool {
-				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name>, <name>-r<n> or <name>-t<id> branch (got 'detached HEAD') — cannot derive a workspace id without the change name\n")
+				return r.rc == 2 && r.out == "" && strings.Contains(r.err, "is not on a flow/<name>, <name>-r<n> or <name>-t<id> branch (got 'detached HEAD') — cannot derive a workspace id without the change name; check out the change's branch in that worktree and re-run\n")
 			}},
 		}},
 	}

@@ -21,15 +21,7 @@ import (
 	_ "github.com/tweety53/agents/stats/internal/guard/hook" // registers core.Registry["hook"]
 )
 
-// builtRepoRoot is the checkout setup.sh global built this binary from, set
-// with -ldflags -X, exported as FLOW_GUARD_REPO_ROOT over any inherited
-// value, as cmd/flow does.
-var builtRepoRoot string
-
 func main() {
-	if builtRepoRoot != "" {
-		_ = os.Setenv("FLOW_GUARD_REPO_ROOT", builtRepoRoot)
-	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 

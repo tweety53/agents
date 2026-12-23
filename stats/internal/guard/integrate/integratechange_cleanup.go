@@ -224,7 +224,7 @@ func (c *ic) cleanup() error {
 		c.runIn(gitops.RefreshMainCheckout, m, base)
 	}
 	c.markEnd("flow.cleanup", "completed")
-	c.say("NEXT: print the Finished handoff (skills/flow/land.md)")
+	c.say("NEXT: print the Finished handoff")
 	return nil
 }
 

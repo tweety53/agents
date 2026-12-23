@@ -27,23 +27,10 @@ const guardUsage = "usage: flow-guard <name> [arguments]\n\nruns guard <name>; i
 // run read the same map.
 var registry = guard.Registry
 
-// builtRepoRoot is the checkout setup.sh global built this binary from, set
-// with -ldflags -X; it is exported as FLOW_GUARD_REPO_ROOT, over any inherited
-// value, for the guards that read their skills and prompts from it.
-var builtRepoRoot string
-
 // guardMain is main for a binary invoked as flow-guard.
 func guardMain() {
-	exportBuiltRoot()
 	os.Args = append(os.Args[:1], callerArgs(os.Args[1:])...)
 	os.Exit(runAndRecord(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, workingDir))
-}
-
-// exportBuiltRoot sets FLOW_GUARD_REPO_ROOT to builtRepoRoot when one was baked in.
-func exportBuiltRoot() {
-	if builtRepoRoot != "" {
-		_ = os.Setenv("FLOW_GUARD_REPO_ROOT", builtRepoRoot)
-	}
 }
 
 // callerArgs is args less a `-caller-agent <id>` right after the guard name,

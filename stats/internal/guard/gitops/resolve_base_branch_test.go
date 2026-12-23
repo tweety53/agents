@@ -149,7 +149,7 @@ func TestResolveBaseBranch(t *testing.T) {
 				}
 			}, wantRc: 1, reason: "recorded-base-gone",
 			wantErr: func(string) string {
-				return "resolve-base-branch: recorded base 'feature/gone' is not on origin — re-point the change (skills/flow/SKILL.md)\n"
+				return "resolve-base-branch: recorded base 'feature/gone' is not on origin — point the change at a branch origin has with `git config branch.feat.flowBase <branch>` and re-run\n"
 			}},
 		{name: "a stalled origin never refuses a recorded base",
 			over: func(k func(...string) string) map[string]core.Result {

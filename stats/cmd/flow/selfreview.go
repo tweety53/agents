@@ -135,7 +135,7 @@ func runSelfReviewBundle(ctx context.Context, deps cmdDeps, args []string, geten
 	}
 
 	// Inside the change's own linked worktree -- on flow/<change>, or
-	// <change> for /flow-fast and /flow-interactive -- the
+	// <change> for /flow-interactive -- the
 	// daemon assembles the bundle from that worktree and the bundle is kept
 	// beside it for `flow change save`; anywhere else (a deferred run after
 	// cleanup, or another change's worktree) the saved bundle is the input.

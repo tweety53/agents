@@ -20,10 +20,10 @@ import (
 
 // defaultHarness is used when `stage begin` is not told which harness is
 // running it (-harness, or the FLOW_HARNESS environment variable).
-// stage_runs.harness is NOT NULL (design.md's data model), so this must
+// stage_runs.harness is NOT NULL so this must
 // never be empty -- "unknown" is an honest value the harvester and every
 // statistics view can filter on, distinct from a harness that genuinely
-// wrote no transcript (design.md's own tokens_available flag, task 10).
+// wrote no transcript (the tokens_available flag).
 // This is also the one and only place a stage run's harness is ever
 // recorded: `stage end` carries no harness of its own, deliberately --
 // see internal/api's ApplyEndStageMark doc comment (task 10's post-commit
@@ -41,9 +41,9 @@ const stageUsage = `usage: flow stage begin [-addr url] [-timeout dur] [-C dir] 
                         [<change> | -change name]
        flow stage completed [-addr url] [-timeout dur] [-C dir] -stage key <change>
 
--stage takes a stage KEY, not its prose name -- one of README.md's "The steps a run marks"
-table's Key column; an undocumented key is
-rejected before it ever reaches the store.
+-stage takes a stage KEY (e.g. flow.plan), not its prose name; a key the
+command does not run is rejected before it reaches the store, naming the
+valid keys.
 
 stage completed answers whether the store holds a run of -stage for
 <change> that ended completed: exit 0 yes, 1 no, 2 the store cannot be
@@ -133,7 +133,7 @@ func registerStageIdentityFlags(fset *flag.FlagSet, f *stageIdentityFlags, geten
 	fset.DurationVar(&f.timeout, "timeout", defaultTimeout, "store request timeout")
 	fset.StringVar(&f.dir, "C", "", "resolve the project key as if run from this directory (default: cwd)")
 	fset.StringVar(&f.command, "command", "", "the flow command this stage belongs to, e.g. /flow")
-	fset.StringVar(&f.stage, "stage", "", "the stage key, exactly as README.md's Level 1 table's Key column documents it -- never its prose name")
+	fset.StringVar(&f.stage, "stage", "", "the stage key (e.g. flow.plan), never its prose name")
 	fset.StringVar(&f.change, "change", "", "the change name, in place of the <change> argument (kan-1037)")
 }
 
@@ -195,8 +195,8 @@ func sessionIDFromEnv(getenv func(string) string) *string {
 // sessionTokenShellVarPattern matches a "$" immediately followed by a shell
 // variable-name character ($VAR, $HOME, $_x) -- the third of the three
 // substitution shapes validateSessionToken rejects. It deliberately does not
-// match a bare "$" or "$$" (a PID expansion) on their own: design.md and
-// tasks.md name exactly three shapes ("$(", a backtick, and "$" followed
+// match a bare "$" or "$$" (a PID expansion) on their own: exactly three
+// shapes are rejected ("$(", a backtick, and "$" followed
 // by a name), and this is the pattern for the third.
 //
 // internal/api/stages.go's validateSessionTokenShape carries the identical
@@ -213,8 +213,8 @@ var sessionTokenShellVarPattern = regexp.MustCompile(`\$[A-Za-z_]`)
 // command text exactly as it was handed to the tool, before the shell
 // ever expands it. A sessionToken built from `$(...)`, a backtick, or `$VAR`
 // therefore lands in every calling session's transcript as the identical,
-// unexpanded literal, and discriminates nothing between them -- design.md's
-// "the sessionToken is a literal, never a shell substitution".
+// unexpanded literal, and discriminates nothing between them: the sessionToken is a literal, never a
+// shell substitution.
 //
 // This is the CLI-side half of the check; internal/api's
 // validateSessionTokenShape is the server-side half, run again on every mark
@@ -292,8 +292,7 @@ func warnNoOpenStageRun(stderr io.Writer, name, stage string) {
 }
 
 // runStageBegin implements `flow stage begin`. It validates the stage
-// key against internal/stages' documented table -- README.md's Level 1
-// table, transcribed there -- before ever contacting the store: an
+// key against internal/stages' Table before ever contacting the store: an
 // undocumented stage key is a defect in the caller, not a store failure,
 // so it is reported and exits 2 (a usage error). A refusal exits 1, and so
 // does a flowd that cannot be reached (storeUnreachable).
@@ -441,9 +440,7 @@ func beginStage(ctx context.Context, deps cmdDeps, addr string, timeout time.Dur
 
 // runStageEnd implements `flow stage end`. It resolves no stage run id
 // itself -- the daemon finds the currently open run for
-// (project, change, command, stage), exactly as design.md's own example
-// (`flow stage end --change ... --outcome completed`) never names one
-// either. Its exits mirror runStageBegin's; a definitive "no open stage
+// (project, change, command, stage). Its exits mirror runStageBegin's; a definitive "no open stage
 // run" answer exits 1 too.
 func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow stage end", flag.ContinueOnError)
@@ -556,7 +553,7 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 // describe -- fix_rounds and panel_rounds only when their flag was
 // explicitly given (a negative sentinel default distinguishes "not
 // given" from "given as 0", since 0 fix rounds is a real, meaningful
-// value design.md's own metrics table documents), and
+// value), and
 // findings_by_severity only when -findings was given, validated as JSON
 // before it is ever sent. Returns nil (no metrics call at all) when none
 // of its flags were given -- MergeMetrics requires a non-nil patch
@@ -571,9 +568,8 @@ func runStageEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 // helper for where that now lives, and their doc comments for why (task
 // 10's post-commit review, finding F1): an end mark carrying its own,
 // separately-resolved harness could disagree with the one actually
-// recorded at begin, and design.md's own canonical
-// `flow stage end --change ... --outcome completed` example never
-// passes -harness at all, so a claude-code run ended without it would
+// recorded at begin, and an end mark normally
+// passes no -harness at all, so a claude-code run ended without it would
 // have been marked unavailable despite being genuinely measured.
 func buildEndMetrics(fixRounds, panelRounds int, findings, reason, screenshot string) (json.RawMessage, error) {
 	patch := map[string]json.RawMessage{}

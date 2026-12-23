@@ -10,12 +10,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/project-get.sh shim (KAN-1058).
-//
 // flow-guard project-get — print the body of one `## <key>` heading from a project's
-// `.flow/project.md`, so every /flow phase file resolves a project-configured
-// key through one script instead of loading a contract file to read one value.
+// `.flow/project.md`, so every project-configured key resolves one way.
 //
 // Usage: flow-guard project-get <project-root> <key>
 //        flow-guard project-get <project-root> <key> --enum <literal>...
@@ -46,7 +42,7 @@ import (
 //      line quotes the head; the caller reports it and resolves as absent.
 //
 // Derives no repository root by walking a fixed number of directory levels
-// above its own location (check-guard-symlinks.sh rule 4) — the project
+// above its own location — the project
 // root is always an argument, never inferred from where this script lives.
 //
 // RESOLUTION ORDER (KAN-520): when <project-root> sits inside a git work tree
@@ -58,9 +54,6 @@ import (
 // behavior, unchanged there. When the working tree's file exists and diverges
 // from HEAD on the key being resolved, one stderr warning names the file, the
 // key, and that HEAD won.
-//
-// The logic lives in stats/internal/guard/projectget.go, a byte-for-byte port
-// of this script's bash (ae805186);
 
 // projectGet is `flow-guard project-get`: the comment above is the contract.
 func init() {
@@ -86,8 +79,7 @@ func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
 	cfg := root + "/.flow/project.md"
 	src := core.Abs(env, cfg)
 
-	// HEAD's copy wins over the working tree's (KAN-520, the script's
-	// header), read through a temporary file as the bash did. A caller's
+	// HEAD's copy wins over the working tree's (KAN-520), read through a temporary file as the bash did. A caller's
 	// ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would hijack which
 	// repository git reads, so none reaches it.
 	git := pgGit(env)
@@ -144,7 +136,7 @@ func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
 // pgEnum prints the literal the body's head matches and exits 0; a head matching
 // none exits 3 with one stderr line quoting it. The head is the first
 // non-blank line, whitespace-trimmed, surrounding backticks removed, trimmed
-// again (skills/flow-contracts/core.md). The head matches a
+// again. The head matches a
 // literal when it equals it or begins with it and the byte after the literal
 // cannot extend it into a longer word — prose the operator writes after the
 // literal on the head line is for the reader, never read (kan-716). When

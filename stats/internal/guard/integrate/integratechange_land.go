@@ -79,7 +79,7 @@ func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
 			case 0:
 				return nil
 			case 1:
-				return hook(c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), git rebase --continue, run the whole ## lint and ## test lists, then re-run land — that push is the one retry"))
+				return hook(c.stop("sync-conflict", "resolve keeping both sides' intent, git add, git rebase --continue, run lint and test, re-run land — that push is the one retry"))
 			default:
 				return hook(c.stopAs("sync-failed", "sync", "git rebase origin/"+c.base+" did not start in "+w+" — report its output"))
 			}

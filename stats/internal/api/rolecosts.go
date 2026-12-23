@@ -59,7 +59,7 @@ type roleCostsResponse struct {
 	Weeks []roleWeek `json:"weeks"`
 }
 
-// RoleOf names the allowed-pairs role (skills/flow-contracts/model-policy.md)
+// RoleOf names the allowed-pairs role of the roles table
 // a dispatch ran as: its stored role, "other" when it stored none. A guard
 // run's headless call (stored role "headless") is the role its key names.
 func RoleOf(stored, key string) string {

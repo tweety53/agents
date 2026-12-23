@@ -134,7 +134,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 	// A fetch that just failed already answered "unreachable": no second blocking call.
 	if rec != "" && fetched {
 		if _, _, rc := rbbRemote(remote("-C", dir, "-c", "core.askpass=true", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+base)); rc == 2 {
-			fmt.Fprintf(stderr, "resolve-base-branch: recorded base '%s' is not on origin — re-point the change (skills/flow/SKILL.md)\n", base)
+			fmt.Fprintf(stderr, "resolve-base-branch: recorded base '%s' is not on origin — point the change at a branch origin has with `git config branch.%s.flowBase <branch>` and re-run\n", base, cur)
 			core.Reason(env, "recorded-base-gone")
 			return 1
 		}
@@ -236,7 +236,7 @@ func fetchURL(url string) string {
 	return strings.TrimSuffix(url, ".git")
 }
 
-// RecordedBase is the base kickoff-worktree.sh recorded on branch, or ""
+// RecordedBase is the base kickoff-worktree recorded on branch, or ""
 // when none was: `git config branch.<branch>.flowBase`, read through capture
 // (`"$(git <args>)"` and whether it exited 0).
 func RecordedBase(capture func(args ...string) (string, bool), dir, branch string) string {

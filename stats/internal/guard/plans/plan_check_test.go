@@ -15,6 +15,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
+// dgpvPlanMD is a plan.md with no `## Summary` section.
+const dgpvPlanMD = "# c\n\nthe goal\n\n## Approach\n\nthe detail\n"
+
 // dgpvPlan is a three-task plan.
 const dgpvPlan = "# Tasks\n\n- [ ] 1. first\n\n- [ ] 2. second\n\n- [ ] 3. third\n"
 
@@ -27,7 +30,7 @@ func dgpvFixture(t *testing.T) (wt, root, out string) {
 	wt, root = t.TempDir(), t.TempDir()
 	guardtest.WriteFile(t, wt+"/.flow/project.md", "## visual verification\n\n| Setting | Value |\n")
 	guardtest.WriteFile(t, root+"/tasks.md", dgpvPlan)
-	guardtest.WriteFile(t, root+"/plan.md", "# c\n\n## Summary\n\nthe summary\n\n## Approach\n\nthe detail\n")
+	guardtest.WriteFile(t, root+"/plan.md", dgpvPlanMD)
 	return wt, root, filepath.Join(t.TempDir(), "decision.json")
 }
 
@@ -206,20 +209,22 @@ func TestPlanCheckDecisionChecks(t *testing.T) {
 }
 
 // TestPlanCheckRefuses: usage and an unreadable or task-less
-// plan exit 2 with nothing on stdout and no decision written.
+// tasks.md, and a missing or empty plan.md, exit 2 with nothing on stdout and no decision written.
 func TestPlanCheckRefuses(t *testing.T) {
 	t.Parallel()
 	wt, root, out := dgpvFixture(t)
 	env := pjEnv(t, pjPolicy(dgpvPolicy), newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), "")))
-	empty, unsummed := t.TempDir(), t.TempDir()
+	empty, planless, blank := t.TempDir(), t.TempDir(), t.TempDir()
 	guardtest.WriteFile(t, empty+"/tasks.md", "# Tasks\n")
-	guardtest.WriteFile(t, unsummed+"/tasks.md", dgpvPlan)
-	guardtest.WriteFile(t, unsummed+"/plan.md", "## Approach\n\nthe detail\n")
+	guardtest.WriteFile(t, planless+"/tasks.md", dgpvPlan)
+	guardtest.WriteFile(t, blank+"/tasks.md", dgpvPlan)
+	guardtest.WriteFile(t, blank+"/plan.md", " \n\n")
 	for name, args := range map[string][]string{
 		"usage":           {wt, root},
 		"plan unreadable": {wt, t.TempDir(), out},
 		"plan holds none": {wt, empty, out},
-		"no summary":      {wt, unsummed, out},
+		"no plan.md":      {wt, planless, out},
+		"empty plan.md":   {wt, blank, out},
 	} {
 		if r := runGuard("plan-check", args, env); r.Rc != 2 || r.Stdout != "" {
 			t.Errorf("%s: rc=%d stdout=%q, want 2 and nothing", name, r.Rc, r.Stdout)
@@ -243,7 +248,7 @@ func TestPlanCheckRefusesTasksOutsideRepoHeadings(t *testing.T) {
 		wt, root, out := dgpvFixture(t)
 		root = filepath.Join(root, "chg")
 		guardtest.WriteFile(t, root+"/tasks.md", tasks)
-		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
+		guardtest.WriteFile(t, root+"/plan.md", dgpvPlanMD)
 		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
 		env := pjEnvWith(t, pjFlow("{"+dgpvPolicy+"}", state), stub)
 		r := runGuard("plan-check", []string{wt, root, out}, env)
@@ -269,7 +274,7 @@ func TestPlanCheckAcceptsValidRepoLayouts(t *testing.T) {
 		wt, root, out := dgpvFixture(t)
 		root = filepath.Join(root, "chg")
 		guardtest.WriteFile(t, root+"/tasks.md", c[1])
-		guardtest.WriteFile(t, root+"/plan.md", "## Summary\n\ns\n")
+		guardtest.WriteFile(t, root+"/plan.md", dgpvPlanMD)
 		stub := newPJStub(t, pjJSON(pcAnswer("PLAN-CHECK-CLEAN\n", dgpvGood), ""))
 		env := pjEnvWith(t, pjFlow("{"+dgpvPolicy+"}", c[0]), stub)
 		if r := runGuard("plan-check", []string{wt, root, out}, env); r.Rc != 0 || !stub.ran() {
@@ -289,8 +294,8 @@ func TestPlanCheckNamesTheFallbackPart(t *testing.T) {
 	}
 }
 
-// TestPlanCheckDigest: the model is shown the visual declaration, plan.md's
-// `## Summary` section and tasks.md, never the rest of the plan.
+// TestPlanCheckDigest: the model is shown the visual declaration, then plan.md
+// and tasks.md whole; no section of plan.md is required.
 func TestPlanCheckDigest(t *testing.T) {
 	t.Parallel()
 	args, _, _ := pcFixture(t)
@@ -298,30 +303,26 @@ func TestPlanCheckDigest(t *testing.T) {
 	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	want := "## The project declares `## visual verification`: yes\n\n## Summary\n\nthe summary\n\n## Tasks (tasks.md)\n\n" + dgpvPlan + "\n"
+	want := "## The project declares `## visual verification`: yes\n\n## Tasks (tasks.md)\n\n" + dgpvPlan + "\n\n## Plan (plan.md)\n\n" + dgpvPlanMD + "\n"
 	if got := stub.stdin(t); got != want {
 		t.Errorf("digest = %q, want %q", got, want)
 	}
-	a := stub.argv(t)
-	if i := slices.Index(a, "--system-prompt"); i < 0 || !strings.HasPrefix(a[i+1], "# Plan check\n") || !strings.Contains(a[i+1], "## Checks") {
-		t.Errorf("full mode did not use the merged plan-check prompt: %q", a)
+	prompt := stub.systemPrompt(t)
+	if !strings.HasPrefix(prompt, "# Plan check\n") || !strings.Contains(prompt, "## Checks") {
+		t.Errorf("full mode did not use the merged plan-check prompt: %q", prompt)
 	}
-}
-
-// TestDgpvCatalogMatchesTheDecisionTable: the slot catalog the decision is checked against is the
-// table fragments/review-catalog.md shows the plan-check decider, row for row.
-func TestDgpvCatalogMatchesTheDecisionTable(t *testing.T) {
-	t.Parallel()
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "skills", "flow", "fragments", "review-catalog.md"))
-	if err != nil {
-		t.Fatal(err)
+	var rows, slots [][]string
+	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z][a-z0-9-]*)` \\| (.*) \\| (.*) \\|$").FindAllStringSubmatch(prompt, -1) {
+		rows = append(rows, m[1:])
 	}
-	var table []string
-	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z][a-z0-9-]*)` \\|").FindAllStringSubmatch(string(b), -1) {
-		table = append(table, m[1])
+	for _, s := range records.CurrentSlots {
+		if s.Reviews == "" || s.ReadWhen == "" {
+			t.Errorf("slot %s gives the decider nothing to pick it by: %+v", s.ID, s)
+		}
+		slots = append(slots, []string{s.ID, s.Reviews, s.ReadWhen})
 	}
-	if !slices.Equal(table, records.CurrentPanelSlots) {
-		t.Errorf("review-catalog.md's slots %q, records.CurrentPanelSlots %q", table, records.CurrentPanelSlots)
+	if !slices.EqualFunc(rows, slots, slices.Equal[[]string]) {
+		t.Errorf("the prompt's catalog lists %q, want the current slots %q", rows, slots)
 	}
 }
 
@@ -476,5 +477,19 @@ func TestPlanCheckDecidesNoPair(t *testing.T) {
 	}
 	if strings.Contains(stub.stdin(t), "## Allowed pairs") {
 		t.Error("digest offers allowed pairs")
+	}
+}
+
+// An oversized plan.md is what the digest cap cuts, never tasks.md.
+func TestPlanCheckDigestCapKeepsTasks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for name, body := range map[string]string{"plan.md": strings.Repeat("p", pjDigestCap), "tasks.md": dgpvPlan} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := string(pcBuildDigest(root, false)); !strings.Contains(got, dgpvPlan) || !strings.HasSuffix(got, pjTruncated) {
+		t.Errorf("digest of %d bytes lost tasks.md or was not cut", len(got))
 	}
 }

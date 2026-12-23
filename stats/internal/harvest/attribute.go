@@ -497,7 +497,7 @@ func NewAttributor(windows WindowSource) *Attributor {
 // see more than one batch's worth of records to compute a correct delta.
 //
 // A record no window contains is spend between two stage windows -- a
-// burst-marked /flow-fast run leaves most of its spend there -- and goes to
+// burst-marked run leaves most of its spend there -- and goes to
 // the stage that began last before it, never past its change's finish
 // (decision gap-spend-to-last-begun-stage). Records whose session matches
 // no window, that precede the session's first window (decision
@@ -745,8 +745,7 @@ func (w DispatchWindow) contains(ts time.Time) bool {
 }
 
 // InlineAgentID is the agent id `flow record dispatch begin -agent-id
-// inline` records for work the parent session did itself
-// (skills/flow/implement.md, "Inline -- the parent implements").
+// inline` records for work the parent session did itself.
 const InlineAgentID = "inline"
 
 // DispatchWindowSource answers which dispatch windows exist for a

@@ -145,7 +145,7 @@ func (c *ic) prepare() error {
 		}
 	}
 	if ask {
-		return c.stop("unfinished-work", "follow **Finish it — never a prompt** (skills/flow/verify.md): finish the unfinished work, asking nothing, then re-run prepare")
+		return c.stop("unfinished-work", "finish the work each OUTSTANDING: line names, asking nothing, then re-run prepare")
 	}
 	for i := range c.wt {
 		if !ahead[i] { // a RUN2 worktree, already landed: nothing to sync
@@ -166,7 +166,7 @@ func (c *ic) prepare() error {
 		switch rc {
 		case 0:
 		case 1:
-			return c.stop("sync-conflict", "resolve in place per Conflict (skills/flow/land.md), finish it with git rebase --continue, run the whole ## lint and ## test lists, then re-run prepare")
+			return c.stop("sync-conflict", "resolve keeping both sides' intent, git add, git rebase --continue, run lint and test, re-run prepare")
 		default:
 			return c.stopAs("sync-failed", "sync", "git rebase origin/"+c.bases[i]+" did not start in "+c.wt[i]+" — report its output and ask the operator")
 		}

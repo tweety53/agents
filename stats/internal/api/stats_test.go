@@ -730,10 +730,7 @@ func TestLiveStateBoardMatchesStatusOutput(t *testing.T) {
 		t.Errorf("kan-1 = %+v, want updatedBy alice and run totals 3 / 4.25 / 90000 / 2", got)
 	}
 
-	// This mapping is CLAUDE.md's own fixed three-state pipeline table,
-	// restated here as the mechanical tie between the board and
-	// /flow-status's report for the same record (spec: "the information
-	// matches what /flow-status reports").
+	// The board's next command for each of the three states.
 	//
 	// The pipeline is ONE command, so STARTED and IN_PROGRESS both answer
 	// `/flow`; only FINISHED, which is terminal, answers with nothing. The

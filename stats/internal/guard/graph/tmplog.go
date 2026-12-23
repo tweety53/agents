@@ -10,7 +10,7 @@ import (
 )
 
 // flow-guard check-tmp-log — refuse a worktree whose files still hold a graph
-// check's temporary log line, marked with Marker (skills/flow/graph-check.md).
+// check's temporary log line, marked with Marker.
 // It searches the whole repository from its top level, tracked files and
 // untracked ones git does not ignore.
 //

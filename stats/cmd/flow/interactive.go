@@ -17,7 +17,7 @@ package main
 //      before the landing lock is taken;
 //   2. the base is flow-guard resolve-base-branch's answer; Sync is `git
 //      fetch origin` + `git rebase origin/<base>` — a failing rebase is
-//      refused and left in place for **Conflict** (skills/flow/land.md);
+//      refused and left in place for the operator to resolve;
 //   3. Check: HEAD tracking a path under .flow/sdd or .flow/changes — refused, naming it;
 //   4. a declared `## lint` list whose flow-lint-green does not hold HEAD —
 //      refused (no Lint hook): a rebase that moved HEAD needs the list run again;
@@ -148,7 +148,7 @@ func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv
 		Sync: func(bool) error {
 			err := land.Rebase(deps.Exec, nil, *wt, baseBranch)
 			if errors.Is(err, land.ErrConflict) {
-				return fmt.Errorf("%v — resolve it per Conflict (skills/flow/land.md), then land again", err)
+				return fmt.Errorf("%v — resolve keeping both sides' intent, git add, git rebase --continue, run lint and test, land again", err)
 			}
 			return err
 		},
@@ -172,7 +172,7 @@ func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv
 		}}
 	got, err := l.Run()
 	if errors.Is(err, land.ErrStaleLint) {
-		err = fmt.Errorf("%v — run flow-guard run-verify-list %s lint (step 4), then land again", err, *wt)
+		err = fmt.Errorf("%v — run flow-guard run-verify-list %s lint, then land again", err, *wt)
 	}
 	if err != nil {
 		reason := strings.Join(strings.Fields(err.Error()), " ")

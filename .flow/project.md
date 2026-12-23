@@ -32,10 +32,10 @@ cd stats && ./bin/flowd
 
 ```bash
 if [ -n "${FLOW_VERIFY_FULL:-}" ]; then cd stats && make -s web-dist && GOMAXPROCS=$(( ($(getconf _NPROCESSORS_ONLN) + 2) / 3 )) go test -p 1 -tags integration -race -count=1 ./...; else GOFLAGS=-tags=integration rts go run --root . --module stats --prepare "make -s web-dist" --state "$HOME/.cache/rts/agents.json"; fi
-git diff --quiet "$(git merge-base HEAD origin/HEAD)" -- stats/web stats/internal/api || npm --prefix stats/web test
+git diff --quiet "$(git merge-base HEAD origin/HEAD)" -- stats/web stats/internal/api || { make -s -C stats web-dist && npm --prefix stats/web test; }
 ```
 
-Untagged tests are fast and hermetic; integration-tagged tests (real Postgres, git, exec) live only in allow-listed files (`stats/internal/repotest/hygiene_test.go`). rts gets the tag through `GOFLAGS` so an edit to an integration test reselects it. The SPA suite runs when the branch diff against the merge-base with `origin/HEAD` touches `stats/web` or `stats/internal/api`. Full runs use `-tags integration -race`. Rules: `docs/testing-rules.md`.
+Untagged tests are fast and hermetic; integration-tagged tests (real Postgres, git, exec) live only in allow-listed files (`stats/internal/repotest/hygiene_test.go`). rts gets the tag through `GOFLAGS` so an edit to an integration test reselects it. The SPA suite runs when the branch diff against the merge-base with `origin/HEAD` touches `stats/web` or `stats/internal/api`, after `make web-dist`, whose lock makes it wait for the one `npm ci` the other rows share. Full runs use `-tags integration -race`. Rules: `docs/testing-rules.md`.
 
 `rts` (https://github.com/tweety53/rts, `cargo install --git` that URL) runs only packages whose inputs changed since they last passed, remembered in `~/.cache/rts/agents.json` (shared by every worktree; delete it to run every package). The full run calls `go test` itself and remembers nothing.
 

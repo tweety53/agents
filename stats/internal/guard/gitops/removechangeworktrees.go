@@ -10,13 +10,9 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// The contract below moved here from the header of the deleted
-// scripts/remove-change-worktrees.sh shim (KAN-1058).
-//
-// flow-guard remove-change-worktrees — run /flow run 2's Worktree cleanup
-// (skills/flow/land.md) for one repository: every
-// check on every worktree before anything is removed, then the removals, the
-// local branch and the remote branch.
+// flow-guard remove-change-worktrees — clean up a landed change's worktrees in
+// one repository: every check on every worktree before anything is removed,
+// then the removals, the local branch and the remote branch.
 //
 // Usage: flow-guard remove-change-worktrees <repo> <name>
 //
@@ -73,12 +69,9 @@ import (
 // that is not a plain change name, a <repo> that is not a git repository, its
 // worktree list unreadable, or flowd unreachable at the save gate.
 
-// RemoveChangeWorktrees is run 2's worktree cleanup, called in process by
-// integrate-change cleanup (no Registry key names it): the comment above is
-// the contract. It runs Worktree cleanup
-// (skills/flow/land.md) for one repository: checks
-// 1-3 on every apply worktree of flow/<name>, all before anything is
-// removed; then the removals, the local branch and the remote branch.
+// RemoveChangeWorktrees is the post-landing worktree cleanup, called in process
+// by integrate-change cleanup (no Registry key names it): the comment above is
+// the contract.
 func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer) int {
 	refuse := func(id, format string, a ...any) int {
 		core.Reason(env, id)
@@ -117,7 +110,7 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 
 	// The save gate (KAN-1073): the change directory and .flow/sdd/ are
 	// gitignored, so a worktree holding the plan (.flow/changes/<name>/ or
-	// /flow-fast's .flow/sdd/<name>/tasks.md) or the self-review
+	// .flow/sdd/<name>/tasks.md) or the self-review
 	// bundle holds its only copy until `flow change save` keeps it in flowd
 	// (cmd/flow/change.go's changeSavedFiles). Refused before anything else
 	// when flowd holds none of a file the worktree holds.

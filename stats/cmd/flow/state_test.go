@@ -149,8 +149,7 @@ func TestStoreUnreachableWordsTheLineByCause(t *testing.T) {
 }
 
 // TestReadVerbsPrintTheUnreachableLine: the read verbs a stage calls fail a
-// dead flowd with the same one ⛔ line every write prints (core.md, An
-// unreachable flowd stops the run), not a bare client error. `stage completed`
+// dead flowd with the same one ⛔ line every write prints, not a bare client error. `stage completed`
 // keeps exit 2 -- exit 1 already means "not completed".
 func TestReadVerbsPrintTheUnreachableLine(t *testing.T) {
 	t.Parallel()
@@ -623,7 +622,7 @@ func contractProjectKey(t *testing.T, mainCheckout string) string {
 // for the -C target, one line, exit 0, with no store contact anywhere on the
 // path (FLOW_ADDR is a dead port, so any attempt to reach it would fail the
 // command). Run against a linked worktree it is still the MAIN checkout's
-// directory -- the --git-common-dir resolution core.md calls load-bearing.
+// directory -- the --git-common-dir resolution is load-bearing.
 func TestStateDirPrintsProjectDirectory(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)

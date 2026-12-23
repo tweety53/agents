@@ -200,7 +200,7 @@ func TestInteractiveLand(t *testing.T) {
 		stamp(t, fx, head)
 		fx.repo.fail(fx.wt, 1, "CONFLICT (content): Merge conflict in docs/a.md\n", "rebase", "origin/main")
 		code, _, stderr := landCall(fx)
-		refused(t, fx, code, stderr, "git rebase origin/main", "Conflict (skills/flow/land.md)")
+		refused(t, fx, code, stderr, "git rebase origin/main", "git rebase --continue", "land again")
 	})
 	t.Run("tracked scratch", func(t *testing.T) {
 		t.Parallel()

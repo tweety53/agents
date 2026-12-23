@@ -39,7 +39,7 @@ var Categories = []CategoryRow{
 	{ID: "planner-short", Label: "short planner", Key: regexp.MustCompile(`^plan-short-\d+$`)},
 	{ID: "fix-implementer", Label: "fix implementer", Key: regexp.MustCompile(`^fix-\d+-implementer$`)},
 	{ID: "fix-reviewer", Label: "fix reviewer", Key: regexp.MustCompile(`^fix-(\d+-review|review-\d+)$`)},
-	// verify.md's fixer: fix-<k>, a parallel fixer in a round adding a suffix (fix-18-admin).
+	// The verify fixer: fix-<k>, a parallel fixer in a round adding a suffix (fix-18-admin).
 	{ID: "verify-fixer", Label: "verify fixer", Key: regexp.MustCompile(`^fix-\d+(-.+)?$`)},
 	{ID: "test-fixer", Label: "test fixer", Key: regexp.MustCompile(`^test-fix-\d+$`)},
 	{ID: "recommit-fixer", Label: "recommit fixer", Key: regexp.MustCompile(`^recommit-\d+-\d+$`)},

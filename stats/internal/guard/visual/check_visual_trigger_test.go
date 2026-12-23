@@ -321,7 +321,7 @@ func (u vtUnreadable) Read([]byte) (int, error) {
 }
 
 // TestVisualTriggerExit2Tokens pins the cause token every exit 2 ends its
-// stderr with (design-verify.md, VH-25): NOT-CONFIGURED for the two
+// stderr with: NOT-CONFIGURED for the two
 // "no section" answers a caller turns into `Visual: not configured`,
 // CANNOT-ANSWER for every other refusal, and neither token on exit 0 or 1.
 func TestVisualTriggerExit2Tokens(t *testing.T) {

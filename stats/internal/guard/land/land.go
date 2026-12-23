@@ -8,8 +8,8 @@
 // repository never interleave those; a sync done before the lock was taken
 // is checked by the push itself, which a moved base rejects. The kernel
 // releases the lock when its holder exits, a crashed one included. (The
-// coordinator's landing grant in skills/flow-interactive/SKILL.md is a
-// different thing: a token one executor holds across steps 5–7.)
+// coordinator's landing grant is a different thing: a token one executor
+// holds.)
 //
 // PushToBase pushes HEAD onto origin/<base>, fetches, and proves HEAD is an
 // ancestor of the fetched origin/<base>. A push origin rejected as not a
@@ -251,7 +251,7 @@ func (l Landing) sync(run runner, retry bool) error {
 }
 
 // Rebase is Landing's default Sync: `git fetch origin`, then `git rebase
-// origin/<base>`, a failing rebase left in place for **Conflict**.
+// origin/<base>`, a failing rebase left in place to be resolved.
 func Rebase(run func(core.Call) core.Result, env []string, wt, base string) error {
 	return rebase(run, env, wt, base)
 }

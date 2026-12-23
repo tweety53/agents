@@ -1,50 +1,48 @@
-# Land, self-review and cleanup
+# Land, self-review and clean up
 
-Loaded on bare `/flow` at `IN_PROGRESS` or from `skills/flow/verify.md`.
-
-Run `flow-guard integrate-change` from the parent's shell outside every worktree (pass `--harness` / `--session-token` when given). Exit 0 ends on `NEXT:`; exit 1 ends on `STOP: <kind>` (fix and re-run once; if not yours — dirty main checkout, no remote, missing `gh` — report and ask); exit 2 stops.
+Run `flow-guard integrate-change` from outside every worktree. It ends on `NEXT:` or on `STOP: <kind> — <what to do>`: do what the line says and re-run once. If the cause is not yours (a dirty main checkout, no remote), report it and ask. Exit 2 stops.
 
 ## Prepare
 
-Delete and commit task-only captures first, then:
+Delete task-only captures and commit that, then:
 
 ```bash
 flow-guard integrate-change prepare <main-checkout> <name>
 ```
 
-`NEXT:` naming `cleanup` skips to **Run 2**. `STOP` handling: `unfinished-work` → finish per `verify.md`, re-run `prepare`; `sync-conflict` → **Conflict**, re-run `prepare`; `base-mismatch` → set `branch.<branch>.flowBase` per the stop line, re-run `prepare`; `no-remote` → report.
+`NEXT:` naming `cleanup` skips to **Clean up**. For `unfinished-work`, finish or withdraw each named item and list what you did under 🤖. Take the printed `ROUTE:` without asking; only `ROUTE: ask` asks: **Open a pull request** *(recommended)*, **Merge and push**, or **Handle it manually**.
 
-Take `ROUTE: <route>` unasked (`## default landing route`); only `ROUTE: ask` asks (**Open a pull request** *(recommended)*, **Merge and push**, or **Handle it manually**).
-
-## Run 1 — commit and land
+## Commit and land
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <subject>"...
 flow-guard integrate-change land <main-checkout> <name> [--route "<route>"]
 ```
 
-One subject per worktree `NEXT:` names. `STOP` handling: `sync-conflict` → **Conflict**, re-run `land`; `landing-route` → ask route, re-run with `--route`; `pr` (no `gh`) → print create-PR URL, ask if opened, re-run with `--pr-url <worktree>=<url|none>`.
+Give one subject per worktree `NEXT:` names. When `gh` is unusable, print the create-PR URL, ask whether it was opened, and re-run with `--pr-url <worktree>=<url|none>`.
 
 ## Conflict
 
-Resolve in place keeping upstream *and* this change's intent, no conflict markers, `git add`, `git -C <worktree> rebase --continue`. Never `rebase --abort`, `--skip`, or `-X ours`/`-X theirs`.
-- Modify/delete on a replaced file: carry upstream intent into the replacement, keep deleted, note in handoff.
-- Conflicted visual-baseline PNG: recapture against the synced worktree, `git add`, stop any started stack, continue.
-- Unresolvable conflict (other modify/delete, non-baseline binary, upstream removed needed code): leave rebase in place and ask.
-- After resolving: run `## lint` and `## test` once (failure stops before landing) and note resolutions in handoff.
+Resolve in place, keeping what both upstream and this change intend, then `git add` and `git -C <worktree> rebase --continue`. Never `rebase --abort`, `--skip`, or `-X ours`/`-X theirs`.
+
+- A file this change replaced and upstream modified: carry the upstream change into the replacement and keep the file deleted.
+- A visual baseline PNG: recapture it on the rebased worktree, and stop any stack you started.
+- Any other modify/delete or binary conflict, or upstream removed code this change needs: leave the rebase in place and ask.
+
+Then run `## lint` and `## test` once; a failure stops before landing. Name the resolutions in the handoff.
 
 ## Self-review pass
 
-After `land`, in the canonical worktree, before cleanup (skip if `flow.self-review` is already completed): write `flow self-review bundle -C <canonical-wt> -change <name>` to `<sr-dir>/bundle.md`, run `skills/flow/self-review.md`, and end `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`. On a product defect, end `-outcome stopped` and enter a fix run.
+After landing and before cleanup, unless `flow.self-review` is already completed: run `skills/flow/self-review.md` in the canonical worktree, then `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`.
 
-**Merge and push** continues into **Run 2**; **pull request** and **manual** stop with a brief handoff (change, route, PR URL, next step, `/flow <name>`).
+**Merge and push** goes on to **Clean up**. The other routes stop with a brief handoff: change, route, PR URL, next step, `/flow <name>`.
 
-## Run 2 — cleanup
+## Clean up
 
 ```bash
 flow-guard integrate-change cleanup <main-checkout> <name>
 ```
 
-Run with `timeout: 600000` (can restart `flowd`). `STOP` handling: `self-review-report` → run self-review pass, re-run; `change-save` → restore file, re-run; `worktree-cleanup` `REFUSED: … check 3` → Run 1 again.
+Give it a 10-minute timeout (`timeout: 600000`), since it can restart `flowd`. If it refuses a worktree for work that has not landed, go back to **Prepare**.
 
-Run `flow-guard older-file <name>` (files recorded `older:` defects in Jira; exits 0, `⚠ Jira: skipped — <reason>` on failure), then transition Jira to Done on `JIRA: transition <KEY> to Done` (failure: `⚠ Jira: skipped — <reason>`). Report finished status (change, worktrees, remote branch, main checkout, Jira, the `older-file` line, plus any `REFRESH-REFUSED`/`FLOWD-RESTART-FAILED` verbatim). No next command.
+On `JIRA: transition <KEY> to Done`, do it; a failure is `⚠ Jira: skipped — <reason>`. Report the final state of the change, worktrees, remote branch, main checkout and Jira, with any `REFRESH-REFUSED` or `FLOWD-RESTART-FAILED` line verbatim, and no next command.

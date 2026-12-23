@@ -1,61 +1,53 @@
-# Implement (SDD + TDD)
+# Implement
 
-Loaded from `plan.md` on a planned `STARTED` run. Parent orchestrates directly and edits no code itself. Never invoke `finishing-a-development-branch`; integration is `skills/flow/land.md`.
+You coordinate and edit no code yourself.
 
-## 1. Load & validate
+## 1. Prepare
 
 ```bash
 flow stage begin -command '/flow' -stage flow.implement <name>
 ```
 
-Resolve worktrees (`core.md`), find the canonical one holding `<changeRoot>/tasks.md` (none → stop). Read `plan.md`, `tasks.md`, and `<abs-worktree>/.flow/sdd/decision.json`. Count `- [ ]`/`- [x]` tasks: zero tasks → resume `plan.md`; all checked → `flow stage end … -outcome completed <name>` and go to `skills/flow/review-panel.md`. On any stop, end stage `-outcome stopped -reason "<why>"`.
+Read `plan.md`, `tasks.md` and `decision.json`. No tasks → back to `skills/flow/plan.md`. All ticked → **3**.
 
-## 2. Prepare workspace
+In each worktree run `flow-guard prepare-workspace --create <worktree>`. Record a worktree the state lacks with `flow state add-worktree <name> <abs-path> <merge-base-sha>`. Run `## visual verification`'s `setup` in a `regression checkout` worktree.
 
-Resume `<project>-worktrees/<name>`, record `flow state add-worktree <name> <abs-path> <merge-base-sha>` (fix runs add only missing entries), and run `flow-guard prepare-workspace --create <worktree>` (export printed lines). Run `## visual verification`'s `setup` in any `regression checkout` worktree.
+**Leftover task branches** (`git -C <worktree> branch --list '<name>-t*'`): integrate, in `tasks.md` order, each one that holds its `Task-Id:` commit and whose task is unticked; remove every other one with its worktree.
 
-**Resume task worktrees:** for each repository worktree, list `git -C <worktree> branch --list '<name>-t*'`. A task branch whose task is unticked and that holds its `Task-Id:` commit is merged, checked and ticked as in §3 (in `tasks.md` order); every other one (ticked, or no commit) is removed as in §3. Then continue in §3.
+## 2. Tasks
 
-Load `skills/flow/visual-verify.md` only for §4's visual step (`check` exits 1 and visual verification is not skipped) or when a task adds/changes a capture spec.
+Only you touch a repository worktree; each implementer works in its own. `<wt>` is the worktree of the task's repo.
 
-## 3. Execute tasks
-
-**Only you touch a repository worktree; each implementer works in its own task worktree.** Never report a stage boundary or ask the operator with a child in flight; a dead agent is ended `aborted` by the hook (print `/flow <name>`, don't retry).
-
-Before the first task that only adds e2e specs/captures/baselines, start the canonical worktree's stack once (`## stop` if declared, then `## run`; keep up through §4's visual step).
-
-**Scheduling.** One fresh implementer per task, at most 3 in flight. A task's repository is the `## <repo>` heading it sits under in `tasks.md` (none → the one repository); `<wt>` below is that repository's worktree. A task is ready when it is unticked, every id in its `decision.json` `depends` is ticked, and none of its `paths` equals, contains or lies inside a path of an in-flight task of the same repository. Three kinds run alone (nothing else in flight): a task `decision.json` `tasks` does not list, a task that only adds e2e specs/captures/baselines (it uses the canonical worktree's stack), and a redo. Once a redo is queued, nothing new is dispatched: in-flight tasks finish and integrate, then the redo runs. Otherwise dispatch ready tasks in `tasks.md` order while fewer than 3 are in flight, the rest waiting in that order and re-checked each time one finishes.
+**Schedule.** Run at most 3 implementers at once, one fresh one per task, in `tasks.md` order. A task is ready when all its `depends` are ticked and none of its `paths` equals, contains or lies inside a path of a running task in the same repo. These run alone: a task missing from `decision.json`; one that only adds e2e specs, captures or baselines (first start the canonical worktree's stack, `## stop` then `## run`, and keep it up through **3**); and a redo. Once a redo is queued, dispatch nothing new until the running tasks are integrated and the redo is done.
 
 **Dispatch** task `<id>`:
-- Create its worktree from `<wt>`'s tip: `git -C <wt> worktree add <wt>-t<id> -b <name>-t<id> HEAD`. Warm it: run `## worktree setup` if declared, and symlink read-only dependency dirs present in `<wt>` but missing in the copy (`.venv`/`venv`; never `node_modules` — the install guard refuses a symlinked one — and never writable build dirs). Then `flow-guard prepare-workspace --create <wt>-t<id>` and put the printed lines in the brief.
-- Dispatch it with `description: <key> Task <id>/<total> (…)` (`<key>` = `task-<id>`, so the keyed agent stamp matches), using `core.md`'s **Dispatch envelope**: `Role: implementer`, `Key: task-<id>`, baseline pointer. Tell it to read `<skill-dir>/worker-brief.md` first (and after compaction), work in `<wt>-t<id>` with those variables exported, implement task `<id> of <total>` from `<changeRoot>/plan.md` and `<changeRoot>/tasks.md` (absolute paths in the canonical worktree; the task worktree has no `.flow/changes/`), and write its report to `<canonical-wt>/.flow/sdd/task-report-<id>.md`. Tell it not to start the stack or capture screenshots; visual verification runs once after all tasks (§4).
 
-**Integrate** finished tasks in `tasks.md` order: a finished task waits until every earlier dispatched task is integrated. For each:
-1. Its `Task-Id:` commit missing → fresh `Role: fixer`, `Key: recommit-<id>-<attempt>`, to commit the task's work in `<wt>-t<id>` (dispatching continues); re-check.
-2. `git -C <wt> merge --no-edit <name>-t<id>`. A conflict means the plan's `paths` were wrong: `git -C <wt> merge --abort`, remove the task worktree (step 4), and queue a redo: fresh `Role: fixer`, `Key: recommit-<id>-<attempt>`, re-implementing the task in a new `<wt>-t<id>` from the current tip, run alone as **Scheduling** says.
-3. Check the commit is an ancestor of HEAD (`git -C <wt> merge-base --is-ancestor <sha> HEAD`), then tick it (`flow tasks tick -C <canonical-wt> <name> <id>`; failed tick stops) and confirm `grep -n '^- \[ \]' <changeRoot>/tasks.md` no longer prints it.
-4. Remove its worktree: `git -C <wt> worktree remove --force <wt>-t<id>`, `git -C <wt> branch -D <name>-t<id>`, and the `## workspace isolation` `remove` command for its `WORKSPACE_ID` if declared. A failed removal is reported and does not stop the run; landing's cleanup removes leftovers.
+1. `git -C <wt> worktree add <wt>-t<id> -b <name>-t<id> HEAD`, run `## worktree setup` there if declared, then `flow-guard prepare-workspace --create <wt>-t<id>`.
+2. Dispatch `Role: implementer`, `Key: task-<id>`, description `task-<id> Task <id>/<total> (<title>)`. The brief says to read `skills/flow/worker-brief.md` first (and after compaction), work in `<wt>-t<id>` with the printed variables exported, and implement task `<id>` from the canonical worktree's `plan.md` and `tasks.md`, since the task worktree has no copy. It forbids starting the stack and taking screenshots, unless the task only adds specs or captures. `REPORT FILE: <canonical-wt>/.flow/sdd/task-report-<id>.md`.
 
-Pivots redesigning remaining tasks resolve under **Auto-resolution** and edit `plan.md`/`tasks.md` in one pass. On `BLOCKED`: resolve under **Auto-resolution** and continue; pause and report only for a guard refusal, production, or anything outside the change.
+**Integrate** finished tasks in `tasks.md` order:
 
-## 4. Pre-panel verify, push & close
+1. No `Task-Id:` commit → a `Role: fixer`, `Key: recommit-<id>-<attempt>` commits the work in `<wt>-t<id>`.
+2. `git -C <wt> merge --no-edit <name>-t<id>`. On a conflict, `merge --abort`, remove the task worktree and queue a redo: the same role and key, implementing the task again in a new `<wt>-t<id>` from the current tip.
+3. Once `git -C <wt> merge-base --is-ancestor <sha> HEAD` holds, tick it: `flow tasks tick -C <canonical-wt> <name> <id>`. A failed tick stops the run.
+4. Remove the worktree (`git -C <wt> worktree remove --force <wt>-t<id>`), its branch (`git -C <wt> branch -D <name>-t<id>`) and its workspace (the `remove` command of `## workspace isolation`, if declared). Report a failed removal and go on.
 
-Once all tasks are ticked, run for each resolved worktree:
+When the remaining tasks need a redesign, edit `plan.md` and `tasks.md` in one pass. Never stop, ask, or close the stage while a subagent runs. If one dies, do not retry it: its dispatch row stays open and is closed in verify; stop and print `/flow <name>`.
+
+## 3. Checks before review
+
+Per worktree:
 
 ```bash
 flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
 ```
 
-Lists run at once and print in list order; the exit code is the earliest-listed failing list's. Each worktree runs the `## visual verification` `verify` row on the specs its `specs` row maps; a failing `specs` row fails the list; with no `specs` row the `verify` row does not run. A row that passed for the change is not run again while every worktree of the change stays clean at the same HEAD (`- visual verify — skipped, green for this change at these HEADs`).
+Handle failures as **Failing checks** in `skills/flow/verify.md` says, but fix them here with `Role: fixer`, `Key: test-fix-<n>`, trailer `Flow-Key: test-fix-<n>`, and re-run only what failed. Then do **Visual** from the same file, still inside `flow.implement` and without a late review, since the panel follows. Never open the panel on a red branch.
 
-Handle failures per **Failing checks** (`skills/flow/verify.md`, fixing defects with `Role: fixer`, `Key: test-fix-<n>`, `--trailer "Flow-Key: test-fix-<n>"`); re-run only what failed. Never open a panel on a red branch.
-
-If `flow-guard visual-verdict -change <name> <worktree> check` exits 1 and `decision.json` does not set `visual.verify: skipped`, run `skills/flow/visual-verify.md`'s loop (fix loop included) on the canonical worktree now, inside `flow.implement`: no `flow.verify` stage, no late review (the panel follows), and re-run `check` until it exits 0. Exit 2: follow the guard's message as `skills/flow/verify.md` says; never treat it as a pass.
-
-Push before closing or stopping (`git -C <worktree> push origin flow/<name>` — failure stops), then:
+Push each worktree (`git -C <worktree> push origin flow/<name>`; a failure stops), also before you stop early. Then:
 
 ```bash
 flow stage end -command '/flow' -stage flow.implement -outcome completed <name>
 ```
 
-Continue into `skills/flow/review-panel.md`.
+Continue with `skills/flow/review-panel.md`.

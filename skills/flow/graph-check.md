@@ -1,22 +1,10 @@
 # Graph check
 
-Loaded by `flow.verify` (`skills/flow/verify.md`, `skills/flow-interactive/SKILL.md` step 4) for every worktree whose project declares `## graph check`. A hand-kept test-selection graph links backend files to the routes, tables and jobs they touch; recordings cannot see those links, so a wrong link silently skips tests.
-
-## Project config
-
-```markdown
-## graph check
-
-| Setting | Value |
-|---------|-------|
-| `paths` | comma-separated globs of the backend files the graph links (`src/**/*.php`) |
-| `graph` | the graph file, relative to this project root (`../gymie-playwright/rts/graph.json`) |
-| `select` | the command that runs the tests the graph selects for a diff (`cd ../gymie-playwright && npm run test:selected`) |
-```
+Run by `/flow`'s verify and `/flow-interactive`'s for every worktree whose project declares `## graph check`. A hand-kept test-selection graph links backend files to the routes, tables and jobs they touch; recordings cannot see those links, so a wrong link silently skips tests.
 
 ## Trigger
 
-Run per worktree of the change (or request) whose project declares `## graph check`; a project without the section is not configured and is skipped. Capture the diff first, then feed it to the guard, never as a bare pipe:
+Per worktree of the change (or request). Capture the diff first, then feed it to the guard, never as a bare pipe:
 
 ```bash
 changed=$(git -C <wt> -c core.quotePath=false diff --name-only <merge-base>..HEAD) || { echo "graph check: git diff failed in <wt>"; exit 1; }   # a failed diff fails the step
@@ -37,7 +25,7 @@ Before dispatching, the dispatcher makes sure the graph-owning repo (the repo ho
 
 ## Dispatch
 
-The coordinator (interactive) or executor (`/flow`) dispatches ONE fresh `graph-checker` (`core.md` **Dispatch envelope**, `Role: graph-checker`, `Key: graph-check-<k>` with `<k>` numeric, the highest `graph-check-` number in the session + 1, `Request: <n>` in a session, `model:` on an allowed `flow policy get` pair) with: the worktree, its merge base, the matched `MATCH:` lines, the `## graph check` settings, the app URL per `## run` (start it first if it is down), the graph worktree above, and `REPORT FILE: <abs-worktree>/.flow/sdd/graph-check-<k>-report.md`.
+The coordinator (interactive) or executor (`/flow`) dispatches ONE fresh `graph-checker` (your skill's **Dispatch** section, `Role: graph-checker`, `Key: graph-check-<k>` with `<k>` numeric, the highest `graph-check-` number in the session + 1, `Request: <n>` in a session) with: the worktree, its merge base, the matched `MATCH:` lines, the `## graph check` settings, the app URL per `## run` (start it first if it is down), the graph worktree above, and `REPORT FILE: <abs-worktree>/.flow/sdd/graph-check-<k>-report.md`.
 
 ## Contract (graph-checker)
 
@@ -46,6 +34,6 @@ The coordinator (interactive) or executor (`/flow`) dispatches ONE fresh `graph-
 3. Compare with the file's links in the graph; add missing links and correct wrong ones in the graph file, committed in the graph worktree (one commit, module scope).
 4. Run `select` and fix any test the newly selected set breaks only when the break is the change's own defect; report the rest.
 5. Remove every marked line, then run `flow-guard check-tmp-log <wt>` in every worktree it touched (it searches tracked and untracked, non-ignored files from the repo root); exit 1 means a marker is left: remove it and re-run until exit 0. Never commit a marker.
-6. Report: `status: DONE | BLOCKED`, `links added:` / `links changed:` (file → route/table/job, with the evidence), `commit:` per repo, `newly failing:` (test — failure, or `none`).
+6. Report: `status: DONE` or `status: BLOCKED`, `links added:` / `links changed:` (file → route/table/job, with the evidence), `commit: <40-hex>` per repo at column 0, `newly failing:` (test — failure, or `none`).
 
 The dispatcher reads the report, re-runs `flow-guard check-tmp-log` on every touched worktree, and treats any `newly failing:` test as a failing check (`verify.md` **Failing checks**). The graph worktree's own diff never re-triggers: no project declares the graph file under `paths`.

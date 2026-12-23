@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tweety53/agents/stats/internal/modelpolicy"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -453,62 +451,28 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 	})
 }
 
-// --- record roles: serves the dispatch-role vocabulary ---
-
-// TestSkillDocRolesAreAllServed pins the skills' documented `-role` call
-// sites to the served set, one direction deliberately: every role literal a
-// run can copy out of skills/ must be one `flow record dispatch` accepts,
-// so the documentation a run authors its dispatch calls from can never name
-// a role the CLI refuses (KAN-595's trial-and-error cycle). The scan is
-// whole-content, not line-based: a call site wrapped across lines -- the
-// form skills/flow/review-panel.md's pass-log paragraphs already use --
-// must reach the pin exactly as a same-line one does (F1, KAN-595's panel).
-func TestSkillDocRolesAreAllServed(t *testing.T) {
+// TestSkillDocFindingKeysAreFlags: every JSON key the skills tell a run to put
+// in a `flow record finding -from` file is a flag of that command, since each
+// key is passed on as one.
+func TestSkillDocFindingKeysAreFlags(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("..", "..", "..", "skills")
-	var served []string
-	for _, e := range modelpolicy.Roles { // a roles-table role is served too
-		served = append(served, e.Role)
-	}
-	var hits []string
-	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	for _, name := range []string{"review-panel.md", "verify.md"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "skills", "flow", name))
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".md") {
-			return nil
+		keys := regexp.MustCompile(`"([A-Za-z-]+)":`).FindAllStringSubmatch(string(data), -1)
+		if len(keys) == 0 {
+			t.Errorf("%s names no finding key: the scan is broken", name)
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, m := range roleLiteralRe.FindAllStringSubmatchIndex(string(data), -1) {
-			for role := range strings.SplitSeq(string(data[m[2]:m[3]]), "|") {
-				if !slices.Contains(served, role) {
-					hits = append(hits, fmt.Sprintf("%s:%d: -role %s is not a served dispatch role",
-						path, 1+bytes.Count(data[:m[0]], []byte("\n")), role))
-				}
+		for _, k := range keys {
+			_, _, stderr := flowRun(newTestEnv(t), "record", "finding", "-"+k[1]+"=1")
+			if strings.Contains(stderr, "flag provided but not defined") {
+				t.Errorf("%s names the finding key %q, no flag of flow record finding", name, k[1])
 			}
 		}
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatalf("scanning %s: %v", root, walkErr)
-	}
-	for _, hit := range hits {
-		t.Error(hit)
 	}
 }
-
-// roleLiteralRe matches a literal `-role <word>` token: "-role", whitespace
-// -- newlines included, so a call site wrapped after the flag still matches
-// -- then the lowercase words that would follow it in a dispatch call, an
-// alternation such as `-role explorer|planner` captured whole so each of its
-// roles is checked, not only the first (kan-1075 self-review, R1). The
-// prefix class is what keeps prose hyphenations from matching -- "one-role
-// alike" and "one-role dispatch" carry a letter glued to the hyphen, and a
-// flag token never does.
-var roleLiteralRe = regexp.MustCompile(`(?:^|[^A-Za-z])-role\s+([a-z][a-z|-]*)`)
 
 // TestRecordPassRefusesWithoutChange pins that `flow record pass` refuses a
 // dropped -change before the store is contacted, so a dropped flag is a loud
@@ -636,7 +600,7 @@ func TestRecordPassRefusesPlaceholderNotes(t *testing.T) {
 // sanity check: a run-record write for a change no checkout of the -C
 // repository carries is refused before the store is contacted, so it never
 // files the row under the wrong project; a change carried by a linked
-// worktree, an archive or a /flow-fast .flow/sdd root is accepted
+// worktree, an archive or a bare .flow/sdd root is accepted
 // from the main checkout.
 func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 	t.Parallel()
@@ -2209,7 +2173,7 @@ func TestRecordDispatchBeginCarriesItsFlagsOnTheWire(t *testing.T) {
 // -effort and -request refusals, each exit 2 before the store is contacted
 // (a caller mistake reaching the store would only ever be refused there):
 // an omitted -effort is never recorded as default; an unknown word names the
-// accepted ones; `unknown` names the default rule (model-policy.md) -- an
+// accepted ones; `unknown` names the default rule -- an
 // invented `high` was recorded once after a refusal without it (kan-988);
 // a negative -request (kan-1081 F5).
 func TestRecordDispatchBeginRefusesBadEffortAndRequest(t *testing.T) {

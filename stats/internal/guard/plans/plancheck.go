@@ -1,6 +1,8 @@
 package plans
 
 import (
+	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,11 +23,11 @@ import (
 // slots and visual verdict with one headless, tool-less model call.
 //
 // The call is pjRun on the decider role's first base pair, run in <worktree>
-// with no tools under a 120 s deadline (Env.PairJudgeTimeout overrides it).
-// Its system prompt is skills/flow/plan-check-prompt.md under FLOW_GUARD_REPO_ROOT
-// — the checks and the decision rules — followed by skills/flow/fragments/review-catalog.md;
+// with no tools under the pcLimit deadline (Env.PairJudgeTimeout overrides it).
+// Its system prompt is the embedded pcPrompt — the checks and the decision rules — followed by the
+// catalog of current reviewer slots (pcCatalog);
 // its stdin is whether <worktree>/.flow/project.md declares `## visual verification`,
-// followed by <changeRoot>/plan.md's `## Summary` section and the whole tasks.md (planContext).
+// followed by <changeRoot>/tasks.md and plan.md (planContext).
 //
 // The answer is the report, a line reading exactly `===DECISION===`, then the
 // decision JSON. The report is written to <worktree>/.flow/sdd/plan-check.md
@@ -61,11 +63,27 @@ import (
 // Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
 // stdout: usage (reason usage), a multi-repo change whose tasks sit under no recorded `## <repo>`
 // heading (tasks-outside-repo-headings, before any judge run), a tasks.md that is unreadable or holds no
-// task, or a plan.md without a `## Summary` section (plan-unreadable), or a decision or report that cannot be written
+// task, or a plan.md that is unreadable or empty (plan-unreadable), or a decision or report that cannot be written
 // (cannot-write-result).
 //
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
 func init() { core.Registry["plan-check"] = planCheck }
+
+//go:embed plan_check_prompt.md
+var pcPrompt string
+
+// pcCatalog is the reviewer slots the decider picks from, as the prompt's last section.
+func pcCatalog() string {
+	var b strings.Builder
+	b.WriteString("\n## The review catalog\n\n" +
+		"Each reviewer runs in its own dispatch; pick one only when its last column holds.\n\n" +
+		"| id | Reviews | Has something to read when the change |\n" +
+		"|----|---------|----------------------------------------|\n")
+	for _, s := range records.CurrentSlots {
+		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", s.ID, s.Reviews, s.ReadWhen)
+	}
+	return b.String()
+}
 
 const pcLimit = 5 * time.Minute
 
@@ -122,8 +140,12 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if err == nil && len(tasks) == 0 {
 		err = fmt.Errorf("%s holds no task", planPath)
 	}
-	if err == nil && planSummary(psAbs(env, root)) == "" {
-		err = fmt.Errorf("%s holds no `## Summary` section", filepath.Join(root, "plan.md"))
+	if err == nil {
+		var plan []byte
+		plan, err = os.ReadFile(filepath.Join(psAbs(env, root), "plan.md"))
+		if err == nil && len(bytes.TrimSpace(plan)) == 0 {
+			err = fmt.Errorf("%s is empty", filepath.Join(root, "plan.md"))
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
@@ -249,23 +271,13 @@ func pcRepoHeadings(env core.Env, wt, root string, lines []string) string {
 // failed run, an unusable decision, or a report with no terminal line.
 func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
 	source = "fallback"
-	repo := env.Getenv("FLOW_GUARD_REPO_ROOT")
-	prompt, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "plan-check-prompt.md"))
-	if err != nil {
-		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
-	}
-	catalog, err := os.ReadFile(filepath.Join(repo, "skills", "flow", "fragments", "review-catalog.md"))
-	if err != nil {
-		return "", nil, source, "", "plan-check prompt unreadable: " + err.Error(), ""
-	}
-	prompt = append(append(prompt, '\n'), catalog...)
 	rows, err := core.PolicyTable(env)
 	if err != nil {
 		return "", nil, source, "", err.Error(), ""
 	}
 	digest := pcBuildDigest(psAbs(env, root), visual)
 	env.Dir = wt
-	result, spend, cause := pjRun(env, rows, "decider", string(prompt)+note, digest, "", pcLimit)
+	result, spend, cause := pjRun(env, rows, "decider", pcPrompt+pcCatalog()+note, digest, "", pcLimit)
 	if cause != "" {
 		return "", nil, source, spend, cause, cause
 	}
@@ -280,7 +292,7 @@ func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, visu
 }
 
 // pcBuildDigest is the tool-less decider's stdin: the visual declaration and
-// the change's plan summary and tasks.
+// the change's plan and tasks.
 func pcBuildDigest(root string, visual bool) []byte {
 	declares := "no"
 	if visual {
@@ -289,20 +301,16 @@ func pcBuildDigest(root string, visual bool) []byte {
 	return pjCap([]byte("## The project declares `## visual verification`: " + declares + "\n" + planContext(root)))
 }
 
-// planSummary is the `## Summary` section of root's plan.md, "" when none.
-func planSummary(root string) string {
-	return core.ProjectSection(filepath.Join(root, "plan.md"), "Summary")
-}
-
-// planContext is what every judge knows of a change: planSummary and root's
-// tasks.md, each under its own heading, "" for an absent one.
+// planContext is what every judge knows of a change: root's tasks.md, then its
+// plan.md, each under its own heading, "" for an absent one. tasks.md goes first so
+// pjCap cuts plan.md's tail, not the tasks.
 func planContext(root string) string {
 	var out strings.Builder
-	if s := planSummary(root); s != "" {
-		out.WriteString("\n## Summary\n\n" + s + "\n")
-	}
 	if b, err := os.ReadFile(filepath.Join(root, "tasks.md")); err == nil {
 		out.WriteString("\n## Tasks (tasks.md)\n\n" + string(b) + "\n")
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "plan.md")); err == nil {
+		out.WriteString("\n## Plan (plan.md)\n\n" + string(b) + "\n")
 	}
 	return out.String()
 }

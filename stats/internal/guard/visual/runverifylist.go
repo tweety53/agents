@@ -1,5 +1,5 @@
-// flow-guard run-verify-list — run a project's verify lists the way **Inline
-// verify** (skills/flow/verify.md) prescribes, and print their `## Report` lines.
+// flow-guard run-verify-list — run a project's verify lists and print their
+// `## Report` lines.
 //
 // Usage: flow-guard run-verify-list [-full] <worktree> <list>[,<list>...] [<change> [<canonical-worktree>]]
 //

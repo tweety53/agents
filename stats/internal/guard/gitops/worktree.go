@@ -145,7 +145,7 @@ func cut(s string, n int) string {
 }
 
 // flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>] — /flow's
-// kickoff worktree step (skills/flow/plan.md **1. Kickoff**), in order, in one call.
+// kickoff worktree step, in order, in one call.
 //
 // <base> is a bare branch name the change is cut from and lands on instead of origin/HEAD's;
 // it is written as `branch.flow/<name>.flowBase` for resolve-base-branch. A name failing
@@ -520,7 +520,7 @@ func ChangeWorktrees(porcelain []byte, name string) (wts, copies []string) {
 }
 
 // ccMutationCopy reports whether path is a throwaway copy of change name's
-// apply worktree: skills/flow/review-panel.md's
+// apply worktree: a reviewer's
 // `<worktree>-mutation-<round>` (kan-1037), matched on the path's last
 // element as `<name>-mutation-` followed by digits and nothing else. The
 // caller only
@@ -536,8 +536,8 @@ func ccMutationCopy(path, name string) bool {
 	return ok && g != "" && strings.Trim(g, "0123456789") == ""
 }
 
-// TaskBranches is the change name's task branches (`<name>-t<id>`, implement.md's task
-// worktrees) among refs, one short branch name per line.
+// TaskBranches is the change name's task branches (`<name>-t<id>`, one per task
+// worktree) among refs, one short branch name per line.
 func TaskBranches(refs, name string) []string {
 	var out []string
 	for _, b := range strings.Split(refs, "\n") {

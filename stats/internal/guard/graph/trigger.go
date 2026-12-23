@@ -14,8 +14,7 @@ import (
 )
 
 // flow-guard check-graph-trigger — decide whether a diff touched a project's
-// declared `## graph check` paths, so flow.verify dispatches the graph-checker
-// (skills/flow/graph-check.md).
+// declared `## graph check` paths, so the verify stage dispatches the graph-checker.
 //
 // Usage: flow-guard check-graph-trigger <project root>
 //

@@ -1019,7 +1019,7 @@ func runDefinitions(out RunTimings) []definition {
 }
 
 // departuresLine is the visual verifier report's `- departures: <n>` line
-// in its ## Verdict (the visual-verifier role, skills/flow/visual-verify.md).
+// in its ## Verdict (written by the visual-verifier role).
 var departuresLine = regexp.MustCompile(`(?m)^- departures:\s*(\d+)\s*$`)
 
 // parseDepartures reads a visual verifier report's departures, false when

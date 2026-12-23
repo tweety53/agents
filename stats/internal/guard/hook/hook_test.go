@@ -145,8 +145,12 @@ func TestDispatchTrackerDenies(t *testing.T) {
 			"tool_input": map[string]any{"subagent_type": typ, "prompt": prompt}})
 	}
 	for _, c := range []struct{ name, payload, deny string }{
-		{"pointer missing", agent("general-purpose", "do it"), "pointer-missing"},
-		{"pointer present", agent("general-purpose", "do it\n"+pointer), ""},
+		{"Explore without the pointer", agent("Explore", "do it"), "pointer-missing"},
+		{"Plan without the pointer", agent("Plan", "do it"), "pointer-missing"},
+		{"Explore with the pointer", agent("Explore", "do it\n"+pointer), ""},
+		{"general-purpose loads the rules itself", agent("general-purpose", "do it"), ""},
+		{"flow type with a role and no pointer", agent("flow-low", "Role: implementer\ndo it"), ""},
+		{"flow type without a role", agent("flow-low", "Key: task-1\ndo it\n"+pointer), "role-missing"},
 		{"fork in flow session allowed", agent("fork", "read skills/flow/SKILL.md"), ""},
 		{"fork outside a flow session", agent("fork", "do it"), ""},
 	} {
@@ -181,38 +185,56 @@ func trackerStore(t *testing.T, main string) *hookFake {
 	return &hookFake{store: store}
 }
 
+// The row a dispatch begins is the row its stop ends, whatever its key came from: a `Key:` line, an
+// invalid one (both sides fall to the tool use id) or an Explore description, which no other type's
+// description is read for. The self-review pass's
+// row ends completed on either of its statuses.
 func TestDispatchTrackerBeginsAndEndsTheRow(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
-	h := trackerStore(t, main)
-	prompt := "Key: task-1-implementer\nRole: implementer\n" + pointer
-	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-		"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "prompt": prompt}})
-	if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
-		t.Fatalf("begin: rc %d, out %q", rc, out)
-	}
-
 	sha := strings.Repeat("ab", 20)
-	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
-	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
-		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
-			map[string]any{"type": "text", "text": "done\ncommit: " + sha}}}}) + "\n"
-	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
-		"agent_transcript_path": tr})
-	if out, rc := runHook(t, "dispatch-tracker", end, h); rc != 0 || out != "" {
-		t.Fatalf("end: rc %d, out %q", rc, out)
-	}
+	for _, c := range []struct{ name, typ, desc, prompt, report, begin, key, commit string }{
+		{"implementer", "flow-low", "task-1", "Key: task-1-implementer\nRole: implementer\n", "done\ncommit: " + sha,
+			"-role implementer -model opus -effort low -task 1", "task-1-implementer", " -commit " + sha},
+		{"self-review done", "flow-low", "self-review-c1-pass", "Key: self-review-c1-pass\nRole: self-review-pass\n", "findings\nstatus: DONE",
+			"-role self-review-pass -model opus -effort low", "self-review-c1-pass", ""},
+		{"self-review product defect", "flow-low", "self-review-c1-pass", "Key: self-review-c1-pass\nRole: self-review-pass\n", "findings\nstatus: PRODUCT-DEFECT",
+			"-role self-review-pass -model opus -effort low", "self-review-c1-pass", ""},
+		{"invalid key", "flow-low", "task-1", "Key: Task_1\nRole: implementer\n", "done",
+			"-role implementer -model opus -effort low", "agent-tu1", ""},
+		{"Explore named by its description", "Explore", "plan-1 explore-2 callers", "find it\n", "found",
+			"-role explorer -model opus -effort default", "explore-2", ""},
+		{"a general agent's description names no key", "general-purpose", "fix design-1 page", "fix it\n", "done",
+			"-role general -model opus -effort default", "agent-tu1", ""},
+	} {
+		h := trackerStore(t, main)
+		prompt := c.prompt + pointer
+		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
+			"tool_input": map[string]any{"subagent_type": c.typ, "description": c.desc, "model": "opus", "prompt": prompt}})
+		if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
+			t.Fatalf("%s: begin: rc %d, out %q", c.name, rc, out)
+		}
 
-	token := caller.For("s1", "")
-	want := "record dispatch begin -C " + linked + " -change c1 -role implementer -model opus -effort low -task 1 -request 2" +
-		" -key task-1-implementer -session-token " + token + "\n" +
-		"record dispatch end -C " + linked + " -change c1 -key task-1-implementer -session-token " + token +
-		" -outcome completed -request 2 -agent-id a0123456789abcdef -commit " + sha + "\n"
-	if b := h.flowLog(); b != want {
-		t.Errorf("flow calls:\n%s\nwant:\n%s", b, want)
+		tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
+		writeFile(t, tr, payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}})+"\n"+
+			payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "text", "text": c.report}}}})+"\n")
+		writeFile(t, strings.TrimSuffix(tr, ".jsonl")+".meta.json",
+			payloadJSON(t, map[string]any{"agentType": c.typ, "description": c.desc, "toolUseId": "tu1"}))
+		end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
+			"agent_transcript_path": tr})
+		if out, rc := runHook(t, "dispatch-tracker", end, h); rc != 0 || out != "" {
+			t.Fatalf("%s: end: rc %d, out %q", c.name, rc, out)
+		}
+
+		token := caller.For("s1", "")
+		want := "record dispatch begin -C " + linked + " -change c1 " + c.begin + " -request 2" +
+			" -key " + c.key + " -session-token " + token + "\n" +
+			"record dispatch end -C " + linked + " -change c1 -key " + c.key + " -session-token " + token +
+			" -outcome completed -request 2 -agent-id a0123456789abcdef" + c.commit + "\n"
+		if b := h.flowLog(); b != want {
+			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
+		}
 	}
 }
 
@@ -265,41 +287,6 @@ func TestDispatchTrackerBeginsAPerTaskRow(t *testing.T) {
 	if !strings.Contains(b, "record dispatch begin -C "+linked+" -change c1 -role implementer -model opus -effort low -task 3 ") ||
 		!strings.Contains(b, " -key task-3 ") {
 		t.Errorf("flow calls:\n%s\nwant a task-3 row begun", b)
-	}
-}
-
-// TestDispatchTrackerBeginsAPointerPromptPanelReviewer: a panel reviewer sent a pointer prompt
-// (no Role/Key line) is recognised by its description's panel-<n>-<slot> word and begins a
-// reviewer row under that key.
-func TestDispatchTrackerBeginsAPointerPromptPanelReviewer(t *testing.T) {
-	t.Parallel()
-	main, linked := repoFixture(t)
-	for _, c := range []struct{ desc, key, row string }{
-		{"panel-1-test-sanity rerun", "panel-1-test-sanity", "panel-rerun"},
-		{"panel-0-primary review", "panel-0-primary", "panel-reviewer"},
-	} {
-		h := trackerStore(t, main)
-		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": c.desc,
-				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/" + c.key + ".md\n" + pointer}})
-		if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
-			t.Fatalf("%s: rc %d, out %q", c.desc, rc, out)
-		}
-		b := h.flowLog()
-		if !strings.Contains(b, " -role "+c.row+" ") || !strings.Contains(b, " -key "+c.key+" ") {
-			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s", c.desc, b, c.row, c.key)
-		}
-	}
-}
-
-// TestDtKeyTaskKeys: a description word begun as a single task key is the row key; a `+`-joined
-// task word is no key shape.
-func TestDtKeyTaskKeys(t *testing.T) {
-	t.Parallel()
-	for desc, want := range map[string]string{"task-3 (Task 3/22)": "task-3", "task-3-implementer": "task-3-implementer", "task-3+4 (x)": "agent-tu"} {
-		if got := dtKey("", desc, "flow-low", "tu"); got != want {
-			t.Errorf("dtKey(%q) = %q, want %q", desc, got, want)
-		}
 	}
 }
 
@@ -382,35 +369,6 @@ func TestDispatchTrackerRecordsARestartAfterAStoppedAgent(t *testing.T) {
 		if b := h.flowLog(); b != want {
 			t.Errorf("%s: flow calls:\n%s\nwant:\n%s", c.name, b, want)
 		}
-	}
-}
-
-// The self-review pass's row is the skill's own: the hook begins and ends none for a self-review-* key,
-// even in a flow session whose change is open and on an agent type that otherwise begins a general row.
-func TestDispatchTrackerLeavesTheSelfReviewPassToItsSkill(t *testing.T) {
-	t.Parallel()
-	main, linked := repoFixture(t)
-	h := trackerStore(t, main)
-	prompt := "Key: self-review-c1-pass\n" + pointer
-	begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-		"tool_input": map[string]any{"subagent_type": "general-purpose", "model": "opus", "prompt": prompt}})
-	if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
-		t.Fatalf("begin: rc %d, out %q", rc, out)
-	}
-	tr := filepath.Join(t.TempDir(), "agent-a0123456789abcdef.jsonl")
-	lines := payloadJSON(t, map[string]any{"type": "user", "message": map[string]any{"content": prompt}}) + "\n" +
-		payloadJSON(t, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
-			map[string]any{"type": "text", "text": "findings"}}}}) + "\n"
-	if err := os.WriteFile(tr, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	end := payloadJSON(t, map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": linked,
-		"agent_transcript_path": tr})
-	if out, rc := runHook(t, "dispatch-tracker", end, h); rc != 0 || out != "" {
-		t.Fatalf("end: rc %d, out %q", rc, out)
-	}
-	if b := h.flowLog(); len(b) != 0 {
-		t.Errorf("flow calls %q, want none", b)
 	}
 }
 
@@ -539,14 +497,14 @@ func TestDispatchTrackerRequiresAnOpenRequestInAnInteractiveSession(t *testing.T
 			"flow record request begin -C " + linked + " -change c1 -n 3 -title '<one line>'", ""},
 		{"no request names the Request line", "general-purpose", "Key: operator-3\nRole: operator-asked", 200, "  Request: 3\n", ""},
 		{"ended request", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 1", 200, "names request 1", ""},
-		{"unknown request", "flow-low", "Key: task-1-implementer\nRequest: 9", 200, "names request 9", ""},
+		{"unknown request", "flow-low", "Key: task-1-implementer\nRole: implementer\nRequest: 9", 200, "names request 9", ""},
 		{"Request line", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2", 200, "", "-request 2"},
-		{"r<n> worktree", "flow-low", "Key: task-1-implementer\nwork in " + main + "-worktrees/c1-r2/", 200, "", "-request 2"},
+		{"r<n> worktree", "flow-low", "Key: task-1-implementer\nRole: implementer\nwork in " + main + "-worktrees/c1-r2/", 200, "", "-request 2"},
 		{"cross-repo worktree", "general-purpose", "Key: operator-3\nRole: operator-asked\nRequest: 2\nwork in /x/agents-worktrees/fix-it", 200, "", "-request 2"},
 		{"Explore exempt", "Explore", "find things", 200, "", ""},
 		{"panel reviewer exempt", "flow-low", "Key: panel-1-security\nRole: panel-reviewer", 200, "", ""},
 		{"panel key exempt", "general-purpose", "Key: panel-1-security", 200, "", ""},
-		{"self-review exempt", "general-purpose", "Key: self-review-c1-pass", 200, "", ""},
+		{"self-review exempt", "general-purpose", "Key: self-review-c1-pass\nRole: self-review-pass", 200, "", ""},
 		{"fails open on a store fault", "general-purpose", "Key: operator-3\nRole: operator-asked", 500, "", ""},
 	} {
 		h := interactiveStore(t, main, "/flow-interactive", c.status)
@@ -716,76 +674,32 @@ func TestDispatchTrackerDeniesAResumedSessionsOffPolicyPair(t *testing.T) {
 	}
 }
 
-// TestDispatchTrackerResolvesPointerPromptRoles: a flow-* dispatch whose prompt only points at its
-// pair-judge file (no Role/Key line) takes its role from the key its description's first word
-// names, for every dtBeginKey shape, and begins its row under that role.
-func TestDispatchTrackerResolvesPointerPromptRoles(t *testing.T) {
+// Without a `Role:` line a flow-* dispatch is denied, naming the lines to add, whatever key it
+// carries; Explore and the general types have their type's role, and any other type passes with no
+// row begun.
+func TestDispatchTrackerRoleWithoutARoleLine(t *testing.T) {
 	t.Parallel()
 	main, linked := repoFixture(t)
-	for _, c := range []struct{ desc, key, row string }{
-		{"task-3 (Task 3/22)", "task-3", "implementer"},
-		{"task-3-implementer", "task-3-implementer", "implementer"},
-		{"task-3-reviewer-spec", "task-3-reviewer-spec", "panel-reviewer"},
-		{"recommit-2-1", "recommit-2-1", "fixer"},
-		{"panel-1-primary review", "panel-1-primary", "panel-reviewer"},
-		{"panel-1-primary rerun", "panel-1-primary", "panel-rerun"},
-		{"panel-fix-2", "panel-fix-2", "fixer"},
-		{"panel-fix-2-1-retry", "panel-fix-2-1-retry", "fixer"},
-		{"minor-fix-1", "minor-fix-1", "fixer"},
-		{"fix-4", "fix-4", "fixer"},
-		{"fix-4-implementer", "fix-4-implementer", "fixer"},
-		{"fix-4-review", "fix-4-review", "panel-reviewer"},
-		{"fix-review-4", "fix-review-4", "panel-reviewer"},
-		{"test-fix-1", "test-fix-1", "fixer"},
-		{"full-suite-fix-1", "full-suite-fix-1", "fixer"},
-		{"visual-verify", "visual-verify", "visual-verifier"},
-		{"visual-verify-home", "visual-verify-home", "visual-verifier"},
-		{"qa-1", "qa-1", "qa-tester"},
-		{"plan-1", "plan-1", "planner"},
-		{"designer-2", "designer-2", "designer"},
-		{"operator-15", "operator-15", "operator-asked"},
-		{"operator-15-retry", "operator-15-retry", "operator-asked"},
-		{"explore-1", "explore-1", "explorer"},
-		{"design-1", "design-1", "planner"},
+	for _, c := range []struct{ typ, role string }{
+		{"flow-low", "denied"}, {"Explore", "explorer"}, {"general-purpose", "general"}, {"claude", "general"}, {"", "general"},
+		{"Plan", ""}, {"claude-code-guide", ""}, {"fork", ""},
 	} {
 		h := trackerStore(t, main)
-		begin := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-			"tool_input": map[string]any{"subagent_type": "flow-low", "model": "opus", "description": c.desc,
-				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/" + c.key + ".md\n" + pointer}})
-		if out, rc := runHook(t, "dispatch-tracker", begin, h); rc != 0 || out != "" {
-			t.Errorf("%s: rc %d, out %q", c.desc, rc, out)
-			continue
-		}
-		b := h.flowLog()
-		if !strings.Contains(b, " -role "+c.row+" ") || !strings.Contains(b, " -key "+c.key+" ") {
-			t.Errorf("%s: flow calls:\n%s\nwant a %s row %s", c.desc, b, c.row, c.key)
-		}
-	}
-}
-
-// TestDispatchTrackerDeniesAnUnresolvableFlowDispatch: in a flow session, a flow-* dispatch whose
-// role neither a Role line nor its key resolves is denied with the envelope lines to add; non-flow
-// types are unaffected.
-func TestDispatchTrackerDeniesAnUnresolvableFlowDispatch(t *testing.T) {
-	t.Parallel()
-	main, linked := repoFixture(t)
-	h := trackerStore(t, main)
-	send := func(typ, desc string) string {
 		p := payloadJSON(t, map[string]any{"tool_name": "Agent", "session_id": "s1", "cwd": linked, "tool_use_id": "tu1",
-			"tool_input": map[string]any{"subagent_type": typ, "model": "opus", "description": desc,
-				"prompt": "Read and follow the dispatch prompt in /x/pair-judge/thing.md\n" + pointer}})
+			"tool_input": map[string]any{"subagent_type": c.typ, "model": "opus", "description": "task-1", "prompt": "Key: task-1\n" + pointer}})
 		out, rc := runHook(t, "dispatch-tracker", p, h)
-		if rc != 0 {
-			t.Fatalf("%s: rc %d", typ, rc)
-		}
-		return out
-	}
-	if out := send("flow-low", "do the thing"); !strings.Contains(out, "role-missing") || !strings.Contains(out, "Role: <id>") || !strings.Contains(out, "Key: <key>") {
-		t.Errorf("unresolvable flow-low: out %q, want a role-missing deny", out)
-	}
-	for _, typ := range []string{"Explore", "general-purpose", "fork"} {
-		if out := send(typ, "do the thing"); strings.Contains(out, "deny") {
-			t.Errorf("%s: out %q, want no deny", typ, out)
+		b := h.flowLog()
+		switch {
+		case rc != 0:
+			t.Errorf("%q: rc %d", c.typ, rc)
+		case c.role == "denied":
+			if !strings.Contains(out, "role-missing") || !strings.Contains(out, "Role: <id>") || !strings.Contains(out, "Key: <key>") || b != "" {
+				t.Errorf("%q: out %q, flow calls %q, want a role-missing deny and no row", c.typ, out, b)
+			}
+		case out != "":
+			t.Errorf("%q: out %q, want allowed", c.typ, out)
+		case c.role == "" && b != "", c.role != "" && !strings.Contains(b, " -role "+c.role+" "):
+			t.Errorf("%q: flow calls %q, want role %q", c.typ, b, c.role)
 		}
 	}
 }

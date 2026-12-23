@@ -1,5 +1,5 @@
 // What a running self-review is doing right now, derived from its dispatch keys
-// (skills/flow-self-review/SKILL.md: self-review-<name>-pass, -plan, -fix /
+// (self-review-<name>-pass, -plan, -fix /
 // -fix-g<g> / -fix-<r>, -review-<r>, -fix-v<v>) and its plan's ticks. Landing
 // and filing run in the main session with no dispatch of their own, so they
 // are never "now" -- only done once the stage closes.

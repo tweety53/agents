@@ -38,7 +38,7 @@ import (
 // cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
 // (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
 // from modelpolicy.Roles and the candidates, and the digest on stdin: the
-// prompt file, followed by the plan summary and tasks.md of the one change in the worktree holding it
+// prompt file, followed by the tasks.md and plan.md of the one change in the worktree holding it
 // (planContext; none for a /flow-interactive session), cut at 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
 //
 // FLOW_HEADLESS_API_KEY_FILE, else ~/.config/flow/headless-api-key when it exists, names a file whose
@@ -80,7 +80,7 @@ The dispatch's role is %s.%s
 
 The candidates, one per line:
 %s
-The user message is a digest of the dispatch's work: its prompt, then the change's plan summary and tasks when it has them; judge only the part the prompt names. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration, test-only work, routine single-task implementation, bounded UI/copy/style fixes and first-pass visual verification sit at the cheap end; concurrency, data-model, platform-interop, performance-sensitive work and escalated/multi-round fixes (a prompt carrying broke: or a redo/recommit) sit at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.
+The user message is a digest of the dispatch's work: its prompt, then the change's plan and tasks when it has them; judge only the part the prompt names. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration, test-only work, routine single-task implementation, bounded UI/copy/style fixes and first-pass visual verification sit at the cheap end; concurrency, data-model, platform-interop, performance-sensitive work and escalated/multi-round fixes (a prompt carrying broke: or a redo/recommit) sit at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.
 
 Pick the cheapest candidate that is near-certain to succeed on the first try.
 

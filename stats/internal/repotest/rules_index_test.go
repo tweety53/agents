@@ -1,84 +1,31 @@
 package repotest
 
-// The always-on rule layer is one file, rules/global.mdc, with a self-contained
-// summary for dispatched agents, rules/agent-baseline.md, and the text every session's
-// prompt carries must stay under a ceiling.
-
 import (
-	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 )
 
-// coreBytesCeiling sits a little above the rendered core of the always-on rules;
-// raise it only together with a reason the global prompt must grow. 7600: the
-// sixteen rules merged into rules/global.mdc, rendered whole.
-const coreBytesCeiling = 7600
+// baselineBytesCeiling bounds the text every session's prompt carries; raise it only together with
+// a reason the rules must grow.
+const baselineBytesCeiling = 2000
 
-var alwaysApplyRe = regexp.MustCompile(`(?m)^alwaysApply:[ \t]*true[ \t]*$`)
-
-// alwaysOnRules maps each always-on rules/*.mdc name (without extension) to its
-// body after the frontmatter.
-func alwaysOnRules(t *testing.T) map[string]string {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(repoRoot(t), "rules", "*.mdc"))
+// TestAgentBaselineStandsAlone: rules/agent-baseline.md is the only rules file, points to no other
+// one and stays small.
+func TestAgentBaselineStandsAlone(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob(filepath.Join(repoRoot(t), "rules", "*"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]string{}
-	for _, p := range paths {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := string(b)
-		if !strings.HasPrefix(s, "---\n") {
-			continue
-		}
-		end := strings.Index(s[4:], "\n---\n")
-		if end < 0 || !alwaysApplyRe.MatchString(s[4:4+end]) {
-			continue
-		}
-		out[strings.TrimSuffix(filepath.Base(p), ".mdc")] = s[4+end+5:]
-	}
-	if len(out) == 0 {
-		t.Fatal("no always-on rule found under rules/")
-	}
-	return out
-}
-
-// TestAgentBaselineIsSelfContained: rules/global.mdc is the one always-on rule, and the
-// agent baseline a dispatched agent reads points at no other rule file -- it states the rules
-// itself, so an install that links only it leaves no agent one hop short of a rule.
-func TestAgentBaselineIsSelfContained(t *testing.T) {
-	t.Parallel()
-	rules := alwaysOnRules(t)
-	if _, ok := rules["global"]; !ok || len(rules) != 1 {
-		names := make([]string, 0, len(rules))
-		for n := range rules {
-			names = append(names, n)
-		}
-		t.Errorf("always-on rules = %q, want only global", names)
+	if len(files) != 1 {
+		t.Errorf("rules/ holds %q, want only agent-baseline.md", files)
 	}
 	baseline := repoText(t, "rules/agent-baseline.md")
-	for _, m := range regexp.MustCompile("~/\\.claude/rules/([a-z0-9-]+)\\.md").FindAllStringSubmatch(baseline, -1) {
-		if m[1] != "agent-baseline" {
-			t.Errorf("rules/agent-baseline.md points at %s; it must state its rules itself", m[0])
-		}
+	if len(baseline) > baselineBytesCeiling {
+		t.Errorf("rules/agent-baseline.md is %d bytes, over the %d-byte ceiling", len(baseline), baselineBytesCeiling)
 	}
-}
-
-// TestRenderedCoreUnderCeiling: the always-on rules render whole into the managed block, so their
-// bodies together stay under the ceiling.
-func TestRenderedCoreUnderCeiling(t *testing.T) {
-	t.Parallel()
-	total := 0
-	for _, body := range alwaysOnRules(t) {
-		total += len(body)
-	}
-	if total > coreBytesCeiling {
-		t.Errorf("always-on rule core is %d bytes, over the %d-byte ceiling", total, coreBytesCeiling)
+	if m := regexp.MustCompile(`rules/[\w-]+|[\w-]+\.mdc?\b`).FindString(baseline); m != "" {
+		t.Errorf("rules/agent-baseline.md points to %s; it must state its rules itself", m)
 	}
 }

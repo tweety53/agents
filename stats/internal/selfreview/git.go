@@ -133,11 +133,10 @@ func firstReadableRepo(g Runner, repos []string) string {
 
 // changeBranchLog renders the change branch's own commits against the
 // remote default branch — the git-log source for a change with no change
-// directory: a /flow-fast change's implementation commits live on the branch
-// named after the change. The base is the one recorded on the branch
+// directory: such a change's implementation commits (a retired /flow-fast
+// change's among them) live on the branch named after the change. The base is the one recorded on the branch
 // (branch.<change>.flowBase, as flow-guard resolve-base-branch reads it), else what
-// origin/HEAD points at, the same notion the flow-fast run's own Branch log
-// printed; a repository whose
+// origin/HEAD points at; a repository whose
 // origin/HEAD is unset, and a branch that resolves nothing — landed and
 // deleted, or never created — degrade to an empty string: a missing source
 // is never fatal.
@@ -153,8 +152,8 @@ func changeBranchLog(g Runner, repo, change string) string {
 }
 
 // requestsLog renders a /flow-interactive session's requests in n order --
-// the git-log source for a change with requests (the flow-interactive skill's
-// Explicit stop step 2), whose session branch's own log is empty by stop time: each
+// the git-log source for a change with requests, whose session branch's own log
+// is empty by the time the session stops: each
 // request's `### Request <n>: <title> — <state>` heading (an empty title
 // reads `(untitled)`), then for a landed one each commit of its base..commit
 // range: its `git log -1 --stat` the first time any request lists it, and
@@ -358,9 +357,8 @@ func trimmedOutput(b []byte, err error) string {
 
 // changeFiles are the change directory's files the bundle serves, in
 // order. visual-verification.md is the visual verifier's record, and
-// live-verification.md the live check's before/after figures
-// (skills/flow/verify.md); a change with neither reports each
-// skipped like any absent source.
+// live-verification.md the live check's before/after figures; a change with
+// neither reports each skipped like any absent source.
 var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md", "live-verification.md"}
 
 // Bundle assembles the whole self-review context bundle for change as one
@@ -380,8 +378,8 @@ var changeFiles = []string{"tasks.md", "narrative.md", "visual-verification.md",
 // existed; g reads everything git has to
 // answer for. The worktree holding the directory serves the changeFiles
 // sources and its finish range (finishLog) as the git-log source. A change
-// no supplied worktree holds a directory for — a /flow-fast change, which
-// has none — still gets its git-log source, read off the change branch in
+// no supplied worktree holds a directory for — a retired /flow-fast change,
+// which has none, among them — still gets its git-log source, read off the change branch in
 // the first readable supplied repository (KAN-583); the changeFiles sources
 // stay skipped for it. requests, when any, are a /flow-interactive
 // session's (KAN-1061): its git-log source is then requestsLog's, read in

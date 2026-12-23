@@ -728,10 +728,6 @@ type stateBoardRowDTO struct {
 // This is forward-looking guidance computed from current state, unlike the
 // command names stored in `stage_runs` rows, which are history and are
 // never rewritten.
-//
-// `/flow-status` reports the same thing from the same record, so the two agree
-// for a given change (spec: "the information matches what /flow-status
-// reports").
 func nextCommandFor(s store.State) string {
 	switch s {
 	case store.StateStarted, store.StateInProgress:

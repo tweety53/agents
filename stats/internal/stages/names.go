@@ -7,11 +7,9 @@
 // and one package for both keeps the daemon's writer and the CLI's reader
 // from ever drifting onto two copies of the same literal.
 //
-// The vocabulary is authored here; README.md's "Level 1 -- the stages of
-// each command" table describes it for readers and is not checked against it.
+// The vocabulary is authored here.
 //
-// A stage has two identifiers that deliberately do different jobs
-// (design.md, "a declared key, and a name that may change"):
+// A stage has two identifiers that deliberately do different jobs:
 //
 //   - Key is what a mark carries, what the store groups by, and what never
 //     changes. It is declared here, never derived from Name -- a key
@@ -27,8 +25,7 @@ import (
 	"strings"
 )
 
-// Command is a flow pipeline command name, exactly as README.md's Level 1
-// table spells it (including the leading slash).
+// Command is a flow pipeline command name, including the leading slash.
 type Command string
 
 const (
@@ -46,10 +43,8 @@ type Stage struct {
 	Commands []Command
 }
 
-// Table is the ordered, hand-authored transcription of README.md's
-// "Level 1 -- the stages of each command" stages table. Row order here
-// matches the README table's row order; TestStagesMatchReadmeLevelOne
-// checks the two are identical, not merely set-equal.
+// Table is the ordered, hand-authored list of stages. Row order is the order
+// a run marks them in.
 var Table = []Stage{
 	{Key: "flow.plan", Name: "Plan — kickoff to the plan gate", Commands: []Command{Flow, FlowInteractive}},
 	{Key: "flow.implement", Name: "Implement", Commands: []Command{Flow, FlowInteractive}},
@@ -65,10 +60,7 @@ var Table = []Stage{
 // slice. Both are built once, from the literal Table above, and panic on a
 // duplicate key: a duplicate is not a state this package can recover from
 // meaningfully, since it would silently merge two different stages in
-// every statistic (tasks.md, "Uniqueness is enforced, not assumed").
-// TestStagesMatchReadmeLevelOne (names_test.go) is the loud, test-time half
-// of this same guard, checked against README.md rather than against
-// Table's own internal consistency.
+// every statistic.
 var (
 	byKey     map[string]Stage
 	byCommand map[Command][]Stage
@@ -126,8 +118,8 @@ func Name(key string) (string, bool) {
 
 // ErrUnknownStage is returned by Validate when key is not a documented
 // stage key of command -- either because command itself runs no documented
-// stages (including `/flow-status`, which marks none at all) or because
-// key is not among them.
+// stages or because key is not
+// among them.
 type ErrUnknownStage struct {
 	Command Command
 	Stage   string
@@ -136,8 +128,8 @@ type ErrUnknownStage struct {
 func (e *ErrUnknownStage) Error() string {
 	alternatives := byCommand[e.Command]
 	if len(alternatives) == 0 {
-		return fmt.Sprintf("flow: %q names no documented stage key for %s -- %s has no documented stages in README.md's Level 1 table",
-			e.Stage, e.Command, e.Command)
+		return fmt.Sprintf("flow: %q is not a stage key: %s marks no stages",
+			e.Stage, e.Command)
 	}
 	keys := make([]string, len(alternatives))
 	for i, s := range alternatives {
@@ -150,7 +142,7 @@ func (e *ErrUnknownStage) Error() string {
 // Validate returns nil when key is a documented stage key of command, and
 // an *ErrUnknownStage naming the documented alternatives otherwise. This is
 // the check that keeps a mark from ever recording an undocumented stage: a
-// mark naming a key absent from README.md's Level 1 table is rejected
+// mark naming a key absent from Table is rejected
 // here, before it ever reaches the store.
 func Validate(command Command, key string) error {
 	if Valid(command, key) {

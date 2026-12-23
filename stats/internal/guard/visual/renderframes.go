@@ -33,7 +33,7 @@ import (
 // A FRAME REFERENCE is `<tag>/<frame id>`, written two ways:
 //   - in any file, a citation `<mockups root>/<tag>/<frame id>.png`, not
 //     preceded by a letter, digit, `_`, `.`, `/` or `-` — the form a plan
-//     cites a frame by (skills/flow/plan.md, **3. Artifacts and plan**);
+//     cites a frame by;
 //   - in a `.mockups` sidecar, a pair line's frame field `<tag>/<frame id>`.
 // A <frame id> `dk-<id>` names the second (dark) phone of frame <id>.
 //

@@ -1,11 +1,11 @@
 package plans
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,8 +19,7 @@ import (
 //
 // — decide whether one /flow-interactive request is reviewed, by `primary` alone, with one
 // headless, tool-less model call on the decider role's first base pair, the same call plan-check
-// makes for /flow. Its system prompt is skills/flow-interactive/review-decide-prompt.md under
-// FLOW_GUARD_REPO_ROOT; its stdin is panel-reviewer's base pairs, one per line (`## Allowed
+// makes for /flow. Its system prompt is the embedded rdPrompt; its stdin is panel-reviewer's base pairs, one per line (`## Allowed
 // pairs`), the request brief and the diff, cut at the digest cap.
 //
 // The answer is `{"panel":[{"slots":[<id>],"pair":<pair>,"reason":…}, …],"reason":…}`. An empty
@@ -41,6 +40,9 @@ import (
 //
 // Go, in flow-guard (stats/internal/guard/plans/reviewdecide.go).
 func init() { core.Registry["review-decide"] = reviewDecide }
+
+//go:embed review_decide_prompt.md
+var rdPrompt string
 
 const (
 	rdLimit        = 120 * time.Second
@@ -132,16 +134,11 @@ func reviewDecide(args []string, env core.Env, stdout, stderr io.Writer) int {
 	digest := "## Allowed pairs\n\n" + strings.Join(base[core.BundleRole], "\n") +
 		"\n\n## The request\n\n" + string(in[0]) + "\n\n## Diff\n\n" + string(in[1])
 
-	system, err := os.ReadFile(filepath.Join(env.Getenv("FLOW_GUARD_REPO_ROOT"), "skills", "flow-interactive", "review-decide-prompt.md"))
-	if err != nil {
-		cause := "review-decide prompt unreadable: " + err.Error()
-		return rdPrint(round, rdFallback(base, cause), cause, stdout, stderr)
-	}
 	env.Dir = wt
 	if len(digest) > pjDigestCap {
 		digest = digest[:pjDigestCap] + pjTruncated
 	}
-	a, cause := rdAsk(env, rows, string(system), digest, base)
+	a, cause := rdAsk(env, rows, rdPrompt, digest, base)
 	if a == nil {
 		return rdPrint(round, rdFallback(base, cause), cause, stdout, stderr)
 	}

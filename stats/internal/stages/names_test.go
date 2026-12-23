@@ -28,8 +28,7 @@ func TestTableKeysAreUnique(t *testing.T) {
 // follow: lowercase, dotted once (namespace.stage), hyphen-separated
 // within each segment. A key that does not match this shape is not
 // self-describing in a shell invocation or a dashboard's group-by, which
-// is the entire reason keys exist rather than numeric ids (design.md,
-// "Numeric ids. Stable and unreadable.").
+// is the entire reason keys exist rather than numeric ids.
 var stageKeyRE = regexp.MustCompile(`^[a-z][a-z-]*\.[a-z][a-z0-9-]*$`)
 
 // maxPlausibleKeyLen is the guidance's own bound ("under ~30 characters")
@@ -158,39 +157,17 @@ func TestValidStageKeyIsAccepted(t *testing.T) {
 	}
 }
 
-// TestStageKeyIsRejectedForTheWrongCommand pins that a key documented for
-// one command is not silently valid for another -- Valid must key on
-// (command, key) together, not merely check key against the table as a
-// whole.
-func TestStageKeyIsRejectedForTheWrongCommand(t *testing.T) {
-	// "flow.plan" is documented for /flow -- never for the read-only
-	// /flow-status, which marks no stages at all.
-	if stages.Valid(stages.Command("/flow-status"), "flow.plan") {
-		t.Error(`Valid("/flow-status", "flow.plan") = true, want false -- that key is not documented for /flow-status`)
-	}
-	if !stages.Valid(stages.Flow, "flow.plan") {
-		t.Error(`Valid(Flow, "flow.plan") = false, want true`)
-	}
-}
-
-// TestFlowStatusHasNoDocumentedStages pins that /flow-status -- which
-// README.md documents as read-only, marking nothing -- validates no key at
-// all.
-func TestFlowStatusHasNoDocumentedStages(t *testing.T) {
-	for _, s := range stages.Table {
-		for _, c := range s.Commands {
-			if c == "/flow-status" {
-				t.Errorf("stage %q lists /flow-status in Commands, want none -- it is read-only and marks no stages", s.Key)
-			}
-		}
-	}
-	if err := stages.Validate("/flow-status", "flow.kickoff"); err == nil {
-		t.Error("Validate(/flow-status, ...) = nil, want a rejection naming that the command has no documented stages")
+// TestCommandWithoutStagesIsRejected pins that a command marking no stages
+// validates no key, and that the rejection says so.
+func TestCommandWithoutStagesIsRejected(t *testing.T) {
+	err := stages.Validate("/nope", "flow.plan")
+	if err == nil || !strings.Contains(err.Error(), "/nope marks no stages") {
+		t.Errorf("Validate(/nope, flow.plan) = %v, want a rejection saying the command marks no stages", err)
 	}
 }
 
 // TestNameLooksUpDocumentedKey pins Name's two outcomes: a documented key
-// returns its README-declared name and true; an undocumented one returns
+// returns its declared name and true; an undocumented one returns
 // the zero value and false, rather than panicking or returning a
 // misleadingly-present empty name.
 func TestNameLooksUpDocumentedKey(t *testing.T) {
@@ -208,7 +185,7 @@ func TestNameLooksUpDocumentedKey(t *testing.T) {
 }
 
 // interactiveSkillPath locates flow-interactive's SKILL.md relative to this
-// package, at the same depth as readmePath above.
+// package.
 const interactiveSkillPath = "../../../skills/flow-interactive/SKILL.md"
 
 var flowStageKeyRe = regexp.MustCompile(`\bflow\.[a-z-]+\b`)

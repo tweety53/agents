@@ -50,7 +50,7 @@ func TestStartDaemonUsesTheLoadedLaunchdAgent(t *testing.T) {
 		t.Fatalf("launchctl calls = %v, want %v", w.calls, want)
 	}
 	if len(w.spawned) != 0 {
-		t.Fatalf("spawned %v by hand although the agent is loaded: it would run without the agent's FLOWD_JIRA_* environment", w.spawned)
+		t.Fatalf("spawned %v by hand although the agent is loaded: it would run without the agent's environment", w.spawned)
 	}
 	if !strings.Contains(out.String(), "/home/op/Library/Logs/flowd.log") {
 		t.Fatalf("output does not name the agent's log: %q", out.String())

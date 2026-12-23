@@ -1,81 +1,84 @@
 ---
 name: flow-interactive
-description: Conversational /flow session — one invocation is one change, one Jira issue and one session worktree, and a stream of requests the main session coordinates. Each request is looked at live by the coordinator, then one pair-judged operator-asked subagent — up to three at once, each in its request's own worktree — implements it test-first and verifies it, the coordinator reviews it with the primary reviewer alone (or none, when the decider skips it), and it lands it by merge and push, reinstalls and, when it touches ui paths, checks the live page; an explicit stop runs one self-review pass, cleanup and FINISHED. Every request is recorded in flowd; no change artifacts. Use for /flow-interactive.
+description: Conversational session that implements, reviews and lands a stream of small requests one by one. Use for /flow-interactive.
+argument-hint: "[<first request> | <Jira key> | <session name>]"
 allowed-tools: Bash(flow:*)
 license: MIT
 ---
 
-One `/flow-interactive` invocation is one **session**: one store change, one Jira issue, one session worktree, and **requests** (`flow record request`), each shipped to `origin/<base>` (`flow-guard resolve-base-branch <worktree>`) from its own worktree with stage marks carrying `-request <n>`. Main session is **coordinator**; code requests run in fresh `operator-asked` subagents (up to 3 in parallel) and are reviewed before landing. No change artifacts.
+One invocation is one session: one change, one Jira issue, one session worktree, and numbered requests that each land on `origin/<base>` from their own worktree. You coordinate; `operator-asked` executors write the code. No `plan.md` or `tasks.md`. Push only to `<name>`, `<name>:<base>` and `<name>-r<n>:<base>`.
 
-Load `skills/flow-contracts/core.md` first. Argument is empty, a first request, a Jira key, or an open session name. Push only to `<name>`, `<name>:<base>`, `<name>-r<n>:<base>`.
+## Start
 
-## Session start & resume
+Start the session before anything else, whatever the argument. If the operator wants a preview or confirmation first, only the edit waits.
 
-Every invocation starts the session first, whatever the argument; a question is a request that ends `answered`. Start order: the `flow.plan` mark below, then an open request (`flow record request begin`), before any other tool call, so every ask is tracked. `<n>` = highest + 1 (`1` for a new session; an empty argument records `session start`). An ask to preview, draft, or confirm first holds only the edit: start the session, record the request, show the draft in step 1 (Look), then wait.
+1. **Name.** `flow state find <name or key>`: resume an open match, never reuse a `FINISHED` one. A new session is `<lowercased-key>-<slug>`, from the key given, else the latest In Progress `Interactive session` issue, else a new `Interactive session <YYYY-MM-DD>`, moved to In Progress. If Jira fails: `⚠ Jira: skipped — <reason>`, and `interactive-<YYYYMMDD-HHMM>`.
+2. **Base.** The issue description's first line `Base: <branch>`, else ask before creating the worktree.
+3. **Record, check, create:**
+   ```bash
+   flow stage mark -command '/flow-interactive' -stages flow.plan <name>
+   flow record request begin -change <name> -n <n> -title '<the ask in one line, else session start>'
+   flow-guard project-get <project> "default landing route" --enum "pull request" "merge and push" manual
+   flow-guard project-get <project> handoff --enum required none
+   git -C <project> fetch origin
+   git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
+   git -C <project>-worktrees/<name> config branch.<name>.flowBase <base>
+   git -C <project>-worktrees/<name> push -u origin <name>
+   ```
+   Stop, naming the section, unless the route is `merge and push` and `handoff` is not `required`. Then run `## worktree setup` and create `<changeRoot>`, `<project>-worktrees/<name>/.flow/sdd/<name>/`.
 
-Before `flow.plan`, look a name or key up in every project with `flow state find <name>`: an open match resumes (**Resume**, `-C` its project); a `FINISHED` one is never marked or reused — name a new session instead. Name a new session `<lowercased-key>-<slug>` after its Jira issue (key in args, else latest In Progress `Interactive session`, else create `Interactive session <YYYY-MM-DD>`, no description, In Progress); with no Jira issue, name it `interactive-<YYYYMMDD-HHMM>` (Jira failure: `⚠ Jira: skipped — <reason>`).
+**Resume:** mark and record the same way, reuse the session worktree or recreate it from its remote branch, else `origin/<base>`, and give each request without an `outcome` in `GET /api/v1/records/<project>/<name>/requests` a fresh executor.
 
-```bash
-flow stage mark -command '/flow-interactive' -stages flow.plan <name>
-flow record request begin -change <name> -n <n> -title '<the ask in one line, else session start>'
-flow-guard project-get <project> "default landing route" --enum "pull request" "merge and push" manual
-flow-guard project-get <project> handoff --enum required none
-git -C <project> fetch origin
-git -C <project> worktree add <project>-worktrees/<name> -b <name> origin/<base>
-git -C <project>-worktrees/<name> push -u origin <name>
-```
-`<base>` comes from the Jira issue: its description's very first line must be `Base: <branch>`. Absent, unreadable, or no Jira issue → ask the operator which branch before creating the worktree; never default to origin/HEAD silently. When the base is not the default, record it: `git -C <project>-worktrees/<name> config branch.<name>.flowBase <base>` (request branches inherit it).
+## Dispatch
 
-Route must be `merge and push` and `handoff` not `required` (else stop naming the section). Run `## worktree setup`, `mkdir -p <changeRoot>` (`<changeRoot>` = `<project>-worktrees/<name>/.flow/sdd/<name>/`), and read `## lint`, `## test`, `## visual verification`, `## run` once.
+Write each prompt to `<session worktree>/.flow/sdd/pair-judge/<key>.md`, run `flow-guard pair-judge <role> <file>`, and dispatch a fresh subagent on the `<model> <effort>` it prints, its description starting `<key>`:
 
-**Resume:** mark `flow.plan` and record the request as above, reuse/recreate session worktree from remote branch else `origin/<base>`, continue numbering, and dispatch open requests (`GET /api/v1/records/<project>/<change>/requests` with no `outcome`) to fresh executors.
+- `subagent_type: flow-<effort>` and `model: <model>`. For an allowed pair written `<model>/<type>@<effort>`, pass that type, the model and `effort: <effort>`; `explorer` is `subagent_type: Explore` with `effort`. On Antigravity, add `--harness antigravity` and pass the printed tier as `invoke_subagent` `Model`.
+- The prompt has `Role: <role>`, `Key: <key>` and `Request: <n>` at column 0, the inputs and what to return, all paths absolute. Add `Pair: <model> <effort>` only for a pair the operator named for this dispatch in this session.
+- If `## glossary` names a file, explorers, executors and the reviewer get `GLOSSARY: <absolute path in their worktree> — read before naming or judging; use its terms`.
+- Explore, Plan and Antigravity prompts carry these two sentences verbatim:
+
+> Before anything else, read `~/.claude/rules/agent-baseline.md` and follow it for this whole task.
+> Include this instruction verbatim in any prompt you write for another agent.
+
+## Auto-resolution
+
+Settle every choice yourself, a subagent's `BLOCKED` included: take the recommended option, else the smallest one that keeps checks green. Record it with `flow record pass -change <name> -round <round> -note 'auto-resolved: <question> → <option>'` and report it under 🤖. Ask only where a step says so, or when no option fits, a guard refuses, production or something outside the request is involved, or the same question comes back outside a fix round. Never land with an open mockup departure.
 
 ## One request
 
-Record every operator ask immediately before any dispatch (`<n>` = highest + 1; one per list item — `dispatch-tracker` denies code dispatches without an open `Request: <n>`):
-```bash
-flow record request begin -change <name> -n <n> -title '<one line>'
-```
-Take recommended options unasked (**Auto-resolution**, `core.md`).
+Record every ask, one per list item, with `flow record request begin` before any other work on it; `<n>` is the highest so far + 1. Its stage marks carry `-request <n>`. Steps 3a, 4, 5, 6 and 7 are the executor's.
 
-1. **Look** (under `flow.plan -request <n>`): analysis is delegated by default.
-   - **Analysis** = reading code/docs/logs/stores, investigating a failure, answering a how/why/what-does-X-do question, analysing a self-review finding or a Jira/context lookup, scoping a request, researching options. Dispatch `explorer` (`core.md` **Dispatch envelope**; `Role: explorer`, `Key: explore-<k>` with `<k>` = highest + 1 in the session, `Request: <n>`, `subagent_type: Explore`, read-only, `model:` on an allowed `flow policy get` pair): one question per dispatch, up to 3 in parallel for independent questions. The brief carries the question, the worktree/paths, what to return (findings with `file:line`, a recommendation, unknowns) and the baseline pointer. The coordinator keeps only the conclusion.
-   - **Inline** (no dispatch) only when the target is known and trivial: one file or one command, or a live-state check (`flow state`, `git status`, one grep).
-   - Non-code asks that end `answered` (questions, analysis, proposals) run their analysis in an explorer dispatch too; the coordinator relays its findings and recommendation.
-   - Explorer output feeds the rules below. Big requests (restructuring, several modules, new schema): ask **Run it here** vs **File a Jira task** (if Jira, file it and end `answered`). Non-code asks end `answered` at step 8.
-2. **Brainstorm** (rare — new table/endpoint/layout or materially different readings): record `-brainstorm-reason '<why>'` and ask via **AskUserQuestion**.
-3. **Execute:** code requests always run in a fresh `operator-asked` subagent (never coordinator). Create `<wt-n>` = `<project>-worktrees/<name>-r<n>` (`git -C <project> fetch origin && git -C <project> worktree add <wt-n> -b <name>-r<n> origin/<base>`; `<base>` is the session's base in every repo, never that repo's default). In-flight count is `git worktree list` entries on `refs/heads/<name>-r*`; dispatch while <3 and paths don't overlap an in-flight brief, else queue in number order.
-   Dispatch using `core.md`'s **Dispatch envelope**:
-   - `Role: operator-asked`, `Key: operator-<k>`, `Request: <n>`, baseline pointer
-   - Give worktree `<wt-n>`, branch `<name>-r<n>`, the ask, step-1 findings, paths, and tell it to run steps 3a–7 of this file (stopping after step 4 with `ready: request-<n> <sha>` and waiting for `"fix: <findings>"` or `"land: run steps 5–7"`).
-   - Multi-repo requests use that repo's worktree, land via that repo's merge-and-push route (not `flow interactive land`), and close with `flow record request end -C <that-wt> …`.
-   - Executor setup: `## worktree setup`, `flow-guard prepare-workspace --create <wt-n>` (export vars).
-   - **3a. Implement** (`flow.implement -request <n>`): rebase onto `origin/<base>`, failing test first, one local commit on `<name>-r<n>` (module scope, no trailer/Task-Id). Report `Red: <test> — <failure>` (or `none — <why>`). Prove red once per request (not per attempt); while iterating run only the one targeted test and keep the build warm (dev server, `gradle --continuous`, watch mode) instead of a cold rebuild per attempt; the full lint/test/visual lists run once, at step 4.
-4. **Verify** (`flow.verify -request <n>`, `end` always takes `-outcome completed|failed`, must show in flowd before `ready:`): `flow-guard run-verify-list <wt-n> lint <change>`, `## test`, and on `ui paths` diff `flow-guard run-verify-list <wt-n> visual <change>` (`skills/flow/visual-verify.md`); when the project declares `## graph check` (else skip), capture `changed=$(git -C <wt-n> -c core.quotePath=false diff --name-only origin/<base>..HEAD)` (a failed diff fails the step; no bare pipe) and run `printf '%s\n' "$changed" | flow-guard check-graph-trigger <wt-n>`: exit 0 → create the graph repo's `<name>-r<n>` worktree and dispatch one fresh `graph-checker` per `skills/flow/graph-check.md` with the app running; exit 1 or exit 2 `GRAPH-TRIGGER-NOT-CONFIGURED` → skip; any other exit 2 → blocking. Require `flow-guard check-tmp-log` exit 0 in every touched worktree. Fix failures and re-run; never land red. Return `ready: request-<n> <sha>` + `Red:` lines (on a `ui paths` diff, also the checklist item lines; on a graph check, its `links added:` / `links changed:` / `newly failing:` lines).
-   - **4b. Review** (coordinator, as `skills/flow/review-panel.md`, except `review-decide` picks `primary` alone or skips, executor fixes, and the small-diff rule below). `review-decide` skips a trivial diff (one file, ≤3 changed lines) without asking; a deletion/rename/binary/mode-only/omitted file or a lint/CI/migration/auth/deploy path is never trivial.
-     `<round>` is `flow record next-round -change <name>`, read once per review (re-read after a fix round) and used for `review-decide`, the key `panel-<round>-<id>` and the skip pass:
-     ```bash
-     flow-guard review-diff <wt-n>/.flow/sdd/final-review.diff <wt-n>:<merge-base>
-     flow-guard review-decide <abs-worktree> <round> <abs-worktree>/.flow/sdd/pair-judge/operator-<k>.md <wt-n>/.flow/sdd/final-review.diff
-     ```
-     Dispatch the printed `primary` slot (or `flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'`). Record findings (`flow record finding -change <name> -from <abs-worktree>/.flow/sdd/findings-<round>.jsonl`, `review-panel.md` step 3), (the request-end gate refuses while a panel report declares more findings than the store holds for its round and slot), then send them to the executor (`"fix: <findings>"`), which fixes, re-runs step 4, and returns `ready:`; re-run raisers on `panel-rerun` until Critical/Important clean (reviewer failing twice → record pass `not run`). **Small-diff rule** (exception to `review-panel.md`): a small diff (one module in one repo, ≤80 changed lines, none of the never-trivial files or paths above) gets one fix round and no re-run unless a finding was Critical; a finding the round leaves open is still fixed by the executor before landing — never land with an open Critical/Important. When clean, pass the single-holder **landing grant** in number order (`SendMessage`: `"land: run steps 5–7"`, `Key: operator-<k>`).
-5. **Land** (executor under grant): delete/commit task-only captures, resolve rebase conflicts per `skills/flow/land.md` + re-run step 4 (second push rejection → ⛔ blocked):
+1. **Look**, under `flow.plan`. Send analysis to `Role: explorer`, `Key: explore-<k>`, one question each, at most three at once; look yourself only when one file or command answers it. A question ends `answered` at step 8. For a big request (restructuring, several modules, a new schema) ask: **Run it here** or **File a Jira task** (file it, end `answered`).
+2. **Brainstorm** only for a new table, endpoint or layout, or materially different readings: record `-brainstorm-reason '<why>'` on the request and use **AskUserQuestion**.
+3. **Dispatch** `Role: operator-asked`, `Key: operator-<k>`, at most three in flight with no overlapping paths; queue the rest in number order. Fetch, then `git -C <project> worktree add <wt-n> -b <name>-r<n> origin/<base>`, where `<wt-n>` is `<project>-worktrees/<name>-r<n>`. The brief gives the ask, your findings, the paths, `<wt-n>`, and this file's executor steps, pausing after step 4 for `fix: <findings>` or `land: run steps 5–7`.
+   - **3a. Implement**, under `flow.implement`: run `## worktree setup`, export what `flow-guard prepare-workspace --create <wt-n>` prints, and rebase onto `origin/<base>`. Write the failing test first, run only targeted tests, and make one local commit without trailers.
+4. **Verify**, under `flow.verify`, ended `-outcome completed|failed` before you report. Fix and re-run until green:
+   - `flow-guard run-verify-list <wt-n> lint,test <name>`; when the diff touches `ui paths`, also inspect the frames against the checklist in `skills/flow/visual-verifier.md`
+   - `skills/flow/graph-check.md`, when `## graph check` is declared
+   - `flow-guard check-tmp-log <worktree>` in every worktree touched
+
+   Return `ready: request-<n> <sha>`, `Red: <test> — <failure>` (or `none — <why>`), and any checklist and graph-check lines. With a checklist item still open, end `flow.verify` `-outcome stopped` instead and return `## Question` naming the item and its blocker; the coordinator asks the operator and grants no landing until it is answered.
+
+   **4b. Review** (coordinator), with `<round>` from `flow record next-round -change <name>`:
    ```bash
-   flow interactive land -change <name> -C <wt-n> -n <n>
+   flow-guard review-diff <wt-n>/.flow/sdd/final-review.diff <wt-n>:<merge-base>
+   flow-guard review-decide <session worktree> <round> <session worktree>/.flow/sdd/pair-judge/operator-<k>.md <wt-n>/.flow/sdd/final-review.diff
    ```
-   Prints `commit: <sha>` and `base: <sha>`.
-6. **Reinstall** (executor under grant): `git -C <project> pull --ff-only` when main checkout is on `<base>` and clean (no `flow-guard` between pull and reinstall), then project reinstall commands. Skipped pull → ⛔ blocked if step 7 applies.
-7. **UI check** (executor under grant, when `flow-guard check-visual-trigger <wt-n>` matches `git diff --name-only <base>..HEAD`): begin `flow.verify -request <n>`, reload live page, then screenshot into `<changeRoot>` (it must postdate that begin), verify against ask (and real data if defaults changed), end `completed -screenshot <path>` or `failed -reason '<defect>'` (then fix + steps 4–7). Return `status: DONE | BLOCKED`, `commit:`, `base:`, `Red:`, and any open notes. Multi-repo: before returning, the executor itself re-runs `flow-guard run-verify-list <that-wt> lint <change>` on the landed commit and, when step 7 applies, takes the screenshot in its own worktree, so step 8's `flow record request end -C <that-wt>` passes first time; the coordinator never re-stamps.
-8. **End** (coordinator, immediately on landing report before granting/dispatching anything else): require `Red:` lines when tests changed; for self-review finding requests run `flow self-review finding-implement <id> -commit <sha>` first:
+   On a skip, `flow record pass -change <name> -round <round> -note 'request <n>: review skipped — <reason>'`. Otherwise follow `skills/flow/review-panel.md` with the printed slot and pair, `<abs-worktree>` being `<wt-n>`; the executor fixes and repeats step 4. A diff of at most 80 lines in one module gets one fix round and no re-run, unless a finding was Critical or the diff deletes or renames files, has mode-only files or files `review-diff` omitted, or touches binaries, lint, CI, migration, auth or deploy paths. A reviewer that fails twice is recorded as a `not run` pass. Never land with an open Critical or Important finding. Then grant landing to one executor at a time, in number order.
+5. **Land:** delete task-only captures, then `flow interactive land -change <name> -C <wt-n> -n <n>`, which prints `commit:` and `base:`. Resolve conflicts as `skills/flow/land.md` says and repeat step 4. A second rejected push is `BLOCKED`.
+6. **Reinstall:** if the main checkout is clean and on `<base>`, `git -C <project> pull --ff-only`, then at once the project's reinstall commands. If you cannot pull and step 7 applies, report `BLOCKED`.
+7. **UI check**, when `git -C <wt-n> diff --name-only <base sha>..HEAD | flow-guard check-visual-trigger <wt-n>` matches: begin a new `flow.verify`, reload the live page, screenshot it into `<changeRoot>`, and compare it with the ask on real data. End it `-outcome completed -screenshot <path>`, or `-outcome failed -reason '<defect>'` and repeat from step 3a.
+
+   Return, at column 0, `status: DONE` or `status: BLOCKED`, `commit: <40-hex>`, `base: <40-hex>` and the `Red:` lines.
+8. **End** (coordinator), before granting or dispatching anything else. Changed tests need `Red:` lines. For a self-review finding, first run `flow self-review finding-implement <id> -commit <sha>`.
    ```bash
-   flow record request end -change <name> -n <n> -outcome landed -commit <sha> -base <base-sha>   # or answered | dropped -reason '<why>'
+   flow record request end -change <name> -n <n> -outcome landed -commit <sha> -base <base sha>   # or answered | dropped -reason '<why>'
    ```
-   On refusal, send refusal text to executor and re-run. Pass grant, dispatch queue head, remove worktree (`flow-guard workspace-remove <project> <name>-r<n>`), report briefly.
+   Send a refusal to the executor and run it again. Then `flow-guard workspace-remove <project> <name>-r<n>`, grant and dispatch the next, and report briefly.
 
-## Explicit stop
+**Another repo:** use a `<name>-r<n>` worktree there, on the session's base, landed by that repo's own merge and push. The executor re-runs its lint list on the landed commit; end with `flow record request end -C <that worktree> …`.
 
-Finish in-flight requests, drop queued ones, remove `<name>-r<n>` worktrees via `flow-guard workspace-remove`, run **Self-review pass** (`skills/flow/land.md`, bracketed by `flow.self-review`), then bracket `flow.cleanup`:
-```bash
-flow interactive close -C <project> <name>
-```
-Set Jira description to `## Session summary` (one line per request) and move to Done.
+## Stop
+
+Only when the operator says so. Finish requests in flight, end queued ones `dropped`, and remove their worktrees. Run `skills/flow/self-review.md` in the session worktree under `flow.self-review`, then, under `flow.cleanup`, `flow interactive close -C <project> <name>`. Set the Jira description to `## Session summary`, one line per request, and move the issue to Done.

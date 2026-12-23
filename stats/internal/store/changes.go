@@ -241,7 +241,8 @@ func (s *Store) GetChange(ctx context.Context, projectKey, name string) (Change,
 // FinishedAtByChange returns the finish instant for each of changeIDs whose
 // change is FINISHED, withdrawn or not: the later of its updated_at and its
 // last stage run's end (a still-open run counts its start), because
-// /flow-fast writes FINISHED at kickoff and marks its stages after it
+// a stored run of the retired /flow-fast wrote FINISHED at kickoff and marked
+// its stages after it
 // (decision finish-instant-latest-of-state-and-runs, superseding
 // finish-instant-store-lookup's updated_at alone). An unfinished or unknown
 // id is absent from the map. Harvest attribution reads it to bound the
@@ -284,7 +285,7 @@ func (s *Store) ListChanges(ctx context.Context) ([]Change, error) {
 }
 
 // FindChangesByName returns every project's record named name. Records are
-// keyed by project and name together (skills/flow-contracts/core.md), so one name may
+// keyed by project and name together, so one name may
 // legitimately match more than one project's row and the answer is every
 // matching row, never one -- a caller that cannot tolerate ambiguity
 // refuses on a multi-record answer rather than picking one.
@@ -369,7 +370,7 @@ func (s *Store) ListChangeHeads(ctx context.Context, projectKey, prefix string) 
 // (valid both as a Go regexp and as a PostgreSQL regexp_replace pattern),
 // that matches the trailing "-" plus exactly eight lowercase hexadecimal
 // characters a project key carries to disambiguate two same-named
-// checkouts (The change record, skills/flow-contracts/core.md).
+// checkouts.
 //
 // This package's own SQL (below) and internal/api/stats.go's
 // looksLikeProjectKey both build their pattern from this one constant

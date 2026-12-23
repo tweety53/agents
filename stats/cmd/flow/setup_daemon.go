@@ -4,10 +4,8 @@ package main
 // has left its port.
 //
 // When the operator has loaded the launchd agent (stats/launchd/com.tweety53.flowd.plist), flowd is
-// started through it, so it runs with the agent's EnvironmentVariables — the FLOWD_JIRA_* block
-// among them. A daemon started from the restarting shell inherits that shell's environment
-// instead: it came up without Jira, answered every transition and older-issue filing with a 503,
-// and the pipeline skipped them with one warning line until someone noticed.
+// started through it, so it runs with the agent's EnvironmentVariables. A daemon
+// started from the restarting shell inherits that shell's environment instead.
 //
 // With no agent loaded, <bin> is started detached in its own session, appending to <log>, as the
 // recipe's `nohup` did.

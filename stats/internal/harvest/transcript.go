@@ -452,8 +452,7 @@ type AgentLaunch struct {
 	// it carries one, else from its Agent-tool
 	// description: the key prefix "task-<id>-" for a task launch described "Task <id>/<n>" (or,
 	// in stored historical transcripts of task groups, "Tasks <ids>/<n>"), otherwise the description's first
-	// whitespace-delimited word, "" when it has none. **Every dispatch's
-	// Agent-tool description** (skills/flow/implement.md) opens every
+	// whitespace-delimited word, "" when it has none. A dispatcher opens every
 	// non-task row's description with its dispatch key and every task
 	// row's with its task ids, so either form names the row the launch
 	// belongs to.
@@ -653,8 +652,8 @@ func launchKey(description, prompt string) string {
 }
 
 // planningAgentKeyRE is a planner's Explore or Plan agent row key
-// (the retired brainstorm planner's explore-<n>|design-<n>; the planner of
-// skills/flow/plan.md dispatches none).
+// (the retired brainstorm planner's explore-<n>|design-<n>; the current
+// planner dispatches none).
 var planningAgentKeyRE = regexp.MustCompile(`^(?:explore|design)-\d+$`)
 
 // firstWord returns s's first whitespace-delimited word, or "".

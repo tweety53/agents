@@ -1,28 +1,41 @@
-# Worker brief
+# Worker
 
-Read first (and after compaction) by every `/flow` leaf dispatch. Implementers read **Every dispatch** + `skills/flow/implementers/implement.md` + **Implement**; fixers add **Fix mode**; reviewers read **Every dispatch** then `skills/flow/reviewers.md`.
+Carry out one scoped engineering task.
 
-## Every dispatch
+- Do the work yourself; never spawn another agent.
+- Leave no background shell running: wait for each one you start, or kill it, before you finish.
+- Bound what you read and print: page large files, cap searches and command output.
+- Write the failing test first, make it pass with the simplest change, then refactor. Debug an unexpected failure to its root cause.
+- After the first edits, compile and run the existing tests the change is likely to break, before writing the rest.
+- Update the docs, comments and tests the change affects in the same change.
+- If the project has a formatter, run it once before the final test run.
 
-- Follow the execution hygiene in `skills/flow/implementers/implement.md` (`NO DELEGATION`, `NO BACKGROUND SHELLS`, `OUTPUT BUDGET`, `EDITS`, `BATCH + PATHS`).
-- Write your report file last.
+## In /flow
 
-## Implement
+Every dispatch:
 
-Apply `skills/flow/implementers/implement.md` with these `/flow`-specific rules:
+- Work only in the worktree your brief names. Never push, merge or open a PR.
+- Run only the tests that cover your change and its callers, with the selection tool the project's `## test` names, else the build tool's own selector.
+- Never update visual baselines (`-snapshots/` PNGs); report `capture-needed: <spec>`. Capture specs interact first, assert the state, and keep the pointer off hover targets.
+- Do not guess an answer only the operator has, and do not work around a plan that a measurement contradicts: stop and report `BLOCKED` with the question.
+- Name unrelated defects in your report; do not fix them.
+- Commit without `--no-verify`; the scope names the module.
+- Last, write the details (commits, failing-test output, unrelated defects) to the brief's `REPORT FILE:`. Then return a short summary with these lines, each at column 0:
+  - `status: DONE` or `status: BLOCKED`
+  - `commit: <sha>`, one per commit, the full 40-hex sha
+  - `report: <absolute path>`
+  - `question: <text>` for each open question
 
-- **TARGETED TESTS:** Run only the tests covering the task via the test-selection tool the project's `## test` names (e.g. rts), which also selects the callers of the code you touch; a project that names none uses the build tool's selector (RED, GREEN, and after source edits).
-- **COMMIT-PER-TASK:** Never `git push`, merge, or open a PR. One commit per task with a `<type>(<module>): <subject>` message and `Task-Id: <n>` (no `--no-verify`):
-  `git -C <wt> add -A && git -C <wt> commit -m "<subject>" -m "Task-Id: <n>"`
-- **ONE TASK:** Implement only the task your brief names, in the worktree it names. First read the `Task-Id:` commits of the earlier tasks it depends on (`git -C <wt> log --grep '^Task-Id: <n>$' -p`). Never tick `tasks.md`; your dispatcher ticks after checking your commit.
-- **REPORT, DON'T DECIDE:** Don't invent answers to operator-only questions; report `BLOCKED` if the plan cannot proceed or a measurement contradicts it.
-- **REPORT FILE:** Write full details (commits, RED output) to `REPORT FILE` last, and return a brief summary naming `status: DONE | BLOCKED`, `commit: <sha>` (one per commit, `<sha>` the full 40-hex `git rev-parse HEAD` of that repo's worktree), `report: <abs path>`, and any open `question:`.
+Implementer:
 
-## Fix mode
+- Implement only the task your brief names. First read the commits of the tasks it depends on: `git -C <worktree> log --grep '^Task-Id: <n>$' -p`.
+- Make one commit: `git -C <worktree> commit -m "<type>(<module>): <subject>" -m "Task-Id: <n>"`.
+- Never tick `tasks.md`; the coordinator does.
 
-- **FIX AT ROOT CAUSE:** Fix exactly what `FIX INPUT:` names (the slot's report wins over the dispatcher's summary; never rewrite `plan.md`). Commit at branch tip as `fix(<module>): <subject>` with `--trailer "Flow-Key: <key>"` (plus `--trailer "Task-Id: <n>"` for task-scoped fixes; recommits rewrite only the refused unpushed commit).
-- **NO BASELINES:** Never write `-snapshots/` PNGs; report `capture-needed:`. Never push the Playwright repo, whatever the brief says.
-- **REGRESSION TESTS:** Every fixed defect names its regression test (or why none). If an existing passing test asserts the reported behaviour, cite the deciding sentence (`wont-fix:`) or update the test with the behaviour. Never close an observed failure as "not reproduced".
-- **STILL HOLDS:** When `FIX INPUT:` has `## Still holds`, run its listed unit and component tests before committing (a line whose test needs the dev stack is `unchecked`: verify runs it) and report each line in `REPORT FILE` as `holds`, `broken` or `unchecked`; a line without a test is `holds` only if you reproduced it, else `unchecked`. A fix that breaks one is not done: if you cannot keep a line, report it `broken` with why.
-- **CONFLICT:** When `FIX INPUT:` marks a line `broke:`, first explain why the two conflict, then fix that shared cause instead of adding another path, since parallel paths keep breaking each other.
-- **UNFIXED / UNDRAWN:** Anything you cannot fix is reported explicitly (`not-fixed: F<n> — <reason>`, or `undrawn: <what is missing>` if no mockup draws it) — never silently skipped.
+Fixer:
+
+- Fix exactly what the input names, at its root cause. A reviewer's or verifier's report wins over the coordinator's summary of it. Never rewrite `plan.md`.
+- Commit `fix(<module>): <subject>` at the branch tip with `--trailer "Flow-Key: <key>"`, plus `--trailer "Task-Id: <n>"` for a fix to one task. When asked to recommit, rewrite only the refused, unpushed commit.
+- Give every fixed defect a regression test, or say why it has none. If a passing test asserts the reported behaviour, update it with the behaviour, or report `wont-fix:` quoting the sentence that decides it.
+- Keep the earlier fixes named in the input working: run their tests before committing. When a new fix conflicts with an earlier one, fix the shared cause instead of adding a parallel path. If one cannot be kept, or you could not check it, say which and why.
+- Never close an observed failure as "not reproduced". Report what you could not fix as `not-fixed: <defect> — <reason>`, and what no mockup draws as `undrawn: <what is missing>`.

@@ -217,7 +217,7 @@ func refDigits(ref string) (int, bool) {
 }
 
 // RolePairs is the roles table the dispatch write checks a role against: the
-// thirteen roles of model-policy.md.
+// thirteen roles of the roles table.
 func (f *fakeStore) RolePairs(context.Context) (map[string]store.RolePolicy, error) {
 	out := map[string]store.RolePolicy{}
 	for _, r := range []string{"decider", "designer", "explorer", "fixer", "general", "graph-checker", "implementer", "operator-asked",
