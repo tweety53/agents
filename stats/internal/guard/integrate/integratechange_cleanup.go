@@ -105,8 +105,8 @@ func (c *ic) cleanup() error {
 		c.markEnd("flow.self-review", "skipped", "self-review pass not run before cleanup")
 	}
 	c.markBegin("flow.cleanup")
-	// The save keeps whichever of tasks.md and self-review-context.md the
-	// worktree holds in flowd before anything removes a worktree (each is
+	// The save keeps whichever of tasks.md, plan.md and self-review-context.md
+	// the worktree holds in flowd before anything removes a worktree (each is
 	// optional); a re-run past a removed canonical worktree already saved,
 	// since remove-change-worktrees refuses one holding an unsaved file.
 	if c.findCanonical() {

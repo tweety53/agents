@@ -15,7 +15,7 @@ flow-guard kickoff-worktree [-C <dir>] [--create-base] <project> <name> [<base>]
 
 `<base>`: the bare branch name (no remote prefix: `feature/x`, never `origin/feature/x`) the change is cut from and lands on, when it is not origin/HEAD's (e.g. the Jira issue names a feature branch); it is recorded as the branch's `flowBase`, and the new `flow/<name>` branch never tracks it. A base missing on origin exits 2; pass `--create-base` only when the operator asked to create it from the default branch. `-C <dir>`: the change's project (as `flow state -C` resolves it; default `<project>`), so another repository's worktree joins the existing record and, with `<base>` omitted, is cut from the change's recorded base (an explicit `<base>` wins; a base its origin lacks exits 2). Exit 0 prints `worktree:` and `merge-base:`; non-zero stops.
 
-**Resuming at `STARTED`:** say `resuming <name> at <point>` for the first missing item: worktree → kickoff worktree; `plan.md`/`tasks.md` → **2. Plan**; `flow record decisions -change <name>` → **3. Plan check**; else `skills/flow/implement.md`.
+**Resuming at `STARTED`:** say `resuming <name> at <point>` for the first missing item: worktree → kickoff worktree; `plan.md` → `flow change file -C <abs-worktree> <name> plan.md` (write only on exit 0), else **2. Plan**; `tasks.md` → **2. Plan**; `flow record decisions -change <name>` → **3. Plan check**; else `skills/flow/implement.md`.
 
 ## 2. Plan
 
@@ -53,8 +53,6 @@ flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
 flow change save -C <abs-worktree> <name> || echo 'warning: plan not saved to flowd'
 flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```
-
-The plan save keeps `tasks.md` in flowd so the dashboard still lists the tasks if the worktree loses it; a failed save only warns and the stage still ends.
 
 ## Handoff
 

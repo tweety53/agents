@@ -22,10 +22,11 @@ const changeUsage = `usage: flow change save [-addr url] [-timeout dur] [-C dir]
 
 save keeps the files of a change that outlive its worktree in flowd
 (KAN-1073): its plan, <wt>/.flow/changes/<name>/tasks.md or else
-<wt>/.flow/sdd/<name>/tasks.md, saved as tasks.md, and
+<wt>/.flow/sdd/<name>/tasks.md, saved as tasks.md, the plan.md beside
+either, saved as plan.md, and
 <wt>/.flow/sdd/<name>/self-review-context.md, <wt> the git worktree
--C names (default: cwd). The bundle and the plan are each optional: a
-change holding neither saves nothing and exits 0. It also keeps every *-report-*.md and
+-C names (default: cwd). Each is optional: a
+change holding none saves nothing and exits 0. It also keeps every *-report-*.md and
 visual-manifest-*.json under .flow/sdd/ of that worktree and of every
 other worktree the change's record names, each as
 reports.<repository>.<file>; one that cannot be read or saved is skipped. The plan stage runs it once the plan is decided, so a
@@ -39,12 +40,15 @@ Both exit 2 when flowd cannot be reached, and on a usage mistake.
 
 // changeSavedFiles are the files a change may hold that outlive its
 // worktree, each by its saved path and its location under the worktree:
-// the plan in either of its two places, then the self-review bundle.
+// tasks.md and plan.md, each in either of its two places, then the
+// self-review bundle.
 // remove-change-worktrees' save gate mirrors this list.
 func changeSavedFiles(name string) [][2]string {
 	return [][2]string{
 		{"tasks.md", filepath.Join(".flow", "changes", name, "tasks.md")},
 		{"tasks.md", filepath.Join(".flow", "sdd", name, "tasks.md")},
+		{"plan.md", filepath.Join(".flow", "changes", name, "plan.md")},
+		{"plan.md", filepath.Join(".flow", "sdd", name, "plan.md")},
 		{"self-review-context.md", filepath.Join(".flow", "sdd", name, "self-review-context.md")},
 	}
 }

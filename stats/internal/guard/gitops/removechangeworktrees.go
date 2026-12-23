@@ -27,8 +27,8 @@ import (
 // already removed: success, its registration pruned.
 //
 // First the save gate: an apply worktree holding a file `flow change save`
-// keeps — the plan, .flow/changes/<name>/tasks.md or
-// .flow/sdd/<name>/tasks.md, or .flow/sdd/<name>/self-review-context.md,
+// keeps — the plan, tasks.md or plan.md under .flow/changes/<name>/ or
+// .flow/sdd/<name>/, or .flow/sdd/<name>/self-review-context.md,
 // each gitignored and so the only copy — is refused, exit 1, with
 // "flow change save <name> has not run" when flowd holds no saved copy of that
 // file for that worktree's project (`flow change file`); flowd unreachable is
@@ -124,6 +124,8 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 	saved := []struct{ on, as string }{
 		{".flow/changes/" + name + "/tasks.md", "tasks.md"},
 		{".flow/sdd/" + name + "/tasks.md", "tasks.md"},
+		{".flow/changes/" + name + "/plan.md", "plan.md"},
+		{".flow/sdd/" + name + "/plan.md", "plan.md"},
 		{".flow/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
 	}
 	for _, wt := range wts {

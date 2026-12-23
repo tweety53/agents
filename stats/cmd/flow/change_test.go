@@ -83,8 +83,8 @@ func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 }
 
 // TestChangeSaveReadsEitherPlanOrNone pins the plan's two places: a
-// plan under .flow/sdd/<name>/ is saved as tasks.md, and a
-// change with no plan at all saves its bundle alone.
+// plan under .flow/sdd/<name>/ is saved as tasks.md, plan.md is kept
+// beside it, and a change with no plan at all saves its bundle alone.
 func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -94,6 +94,7 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 		{"sdd plan", ".flow/sdd/demo/tasks.md", []string{"tasks.md=fast plan", "self-review-context.md=bundle"}},
 		{"no plan", "", []string{"self-review-context.md=bundle"}},
 		{"both plans", "both", []string{"tasks.md=change plan", "self-review-context.md=bundle"}},
+		{"plan.md", ".flow/changes/demo/plan.md", []string{"plan.md=fast plan", "self-review-context.md=bundle"}},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			repo := gitRepo(t)

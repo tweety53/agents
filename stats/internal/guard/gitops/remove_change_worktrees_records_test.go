@@ -26,8 +26,8 @@ func rcwFlowStub(t *testing.T, fx *rcwFx, files []string, rcs []int) {
 func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
-	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
-	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{1})
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/plan.md", "- [x] 1. done\n")
+	rcwFlowStub(t, fx, []string{"plan.md"}, []int{1})
 	rc, out, errb := fx.run(t)
 	if rc != 1 || !strings.Contains(errb, "flow change save demo has not run") {
 		t.Fatalf("exit %d, want 1 naming the missing save\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
