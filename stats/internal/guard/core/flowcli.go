@@ -10,10 +10,20 @@ import (
 	"strings"
 )
 
-// Flow runs the flow CLI from env's PATH in env.Dir: stdout (with stderr
+// Flow runs a flow command in env.Dir, through env.Flow when it is set, else
+// the CLI from env's PATH: stdout (with stderr
 // folded in when combined, as `2>&1` does), stderr, and the exit code --
 // 127 with bash's "command not found" when there is no flow to run.
 func Flow(env Env, combined bool, args ...string) ([]byte, []byte, int) {
+	if env.Flow != nil {
+		var out, errb bytes.Buffer
+		var ew io.Writer = &errb
+		if combined {
+			ew = &out
+		}
+		rc := env.Flow(env, args, nil, &out, ew)
+		return out.Bytes(), errb.Bytes(), rc
+	}
 	flow, ok := LookPath(env, "flow")
 	if !ok {
 		return []byte(pcNotFound), []byte(pcNotFound + "\n"), pcNotFoundC

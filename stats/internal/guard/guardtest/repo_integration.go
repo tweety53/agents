@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -64,29 +63,4 @@ func FixtureRepoWithOrigin(t *testing.T, dir, origin string, s RepoShape) {
 	if g.Err != nil {
 		t.Fatal(g.Err)
 	}
-}
-
-// BuildGuard builds the flow these sources make into dir, linked as flow-guard, and returns its path.
-func BuildGuard(dir string) (string, error) {
-	root, _ := os.Getwd()
-	for d := root; ; d = filepath.Dir(d) {
-		if _, err := os.Stat(filepath.Join(d, "setup.sh")); err == nil {
-			root = d
-			break
-		}
-		if d == filepath.Dir(d) {
-			break
-		}
-	}
-	flow, bin := filepath.Join(dir, "flow"), filepath.Join(dir, "flow-guard")
-	cmd := exec.Command("go", "build", "-o", flow, "./cmd/flow")
-	cmd.Dir = filepath.Join(root, "stats")
-	cmd.Env = append(os.Environ(), "GOOS=", "GOARCH=", "GOFLAGS=")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("building flow into %s: %v\n%s", flow, err, out)
-	}
-	if err := os.Symlink("flow", bin); err != nil {
-		return "", fmt.Errorf("linking %s to flow: %v", bin, err)
-	}
-	return bin, nil
 }

@@ -19,5 +19,6 @@ func TrimChangeBranch(branch string) (name string, ok bool) {
 // IsChangeBranch reports whether branch is flow/<name>.
 func IsChangeBranch(branch, name string) bool { return branch == ChangeBranchPrefix+name }
 
-// SDDDir returns the canonical per-worktree scratch directory (<wt>/.flow/sdd).
-func SDDDir(wt string) string { return filepath.Join(wt, ".flow", "sdd") }
+// ChangeRoot returns change name's scratch directory in worktree wt
+// (<wt>/.flow/changes/<name>).
+func ChangeRoot(wt, name string) string { return filepath.Join(wt, ".flow", "changes", name) }

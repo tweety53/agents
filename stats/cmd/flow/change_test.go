@@ -71,7 +71,7 @@ func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	if err := os.MkdirAll(filepath.Join(repo, ".flow/sdd/demo/self-review-context.md"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".flow/changes/demo/self-review-context.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr strings.Builder
@@ -82,19 +82,18 @@ func TestChangeSaveUnreadableFileExitsOne(t *testing.T) {
 	}
 }
 
-// TestChangeSaveReadsEitherPlanOrNone pins the plan's two places: a
-// plan under .flow/sdd/<name>/ is saved as tasks.md, plan.md is kept
-// beside it, and a change with no plan at all saves its bundle alone.
-func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
+// TestChangeSaveKeepsThePlanFiles pins the plan's files: tasks.md and plan.md
+// are each saved when present, and a change with neither saves its bundle alone.
+func TestChangeSaveKeepsThePlanFiles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		label, plan string
-		want        []string
+		label string
+		plan  []string
+		want  []string
 	}{
-		{"sdd plan", ".flow/sdd/demo/tasks.md", []string{"tasks.md=fast plan", "self-review-context.md=bundle"}},
-		{"no plan", "", []string{"self-review-context.md=bundle"}},
-		{"both plans", "both", []string{"tasks.md=change plan", "self-review-context.md=bundle"}},
-		{"plan.md", ".flow/changes/demo/plan.md", []string{"plan.md=fast plan", "self-review-context.md=bundle"}},
+		{"no plan", nil, []string{"self-review-context.md=bundle"}},
+		{"plan.md", []string{"plan.md"}, []string{"plan.md=plan", "self-review-context.md=bundle"}},
+		{"both", []string{"tasks.md", "plan.md"}, []string{"tasks.md=plan", "plan.md=plan", "self-review-context.md=bundle"}},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			repo := gitRepo(t)
@@ -109,15 +108,10 @@ func TestChangeSaveReadsEitherPlanOrNone(t *testing.T) {
 				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
-			switch tc.plan {
-			case "":
-			case "both":
-				writeChangeFile(t, repo, ".flow/changes/demo/tasks.md", "change plan")
-				writeChangeFile(t, repo, ".flow/sdd/demo/tasks.md", "fast plan")
-			default:
-				writeChangeFile(t, repo, tc.plan, "fast plan")
+			for _, file := range tc.plan {
+				writeChangeFile(t, repo, ".flow/changes/demo/"+file, "plan")
 			}
-			writeChangeFile(t, repo, ".flow/sdd/demo/self-review-context.md", "bundle")
+			writeChangeFile(t, repo, ".flow/changes/demo/self-review-context.md", "bundle")
 			var stdout, stderr strings.Builder
 			if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 				env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
@@ -171,9 +165,10 @@ func TestChangeFilePrintsBody(t *testing.T) {
 }
 
 // TestChangeSaveKeepsEveryWorktreesReports: save keeps each report and
-// measure manifest under .flow/sdd/ of the -C worktree and of every
+// measure manifest under .flow/changes/<name>/ of the -C worktree and of every
 // other worktree the change's record names, as reports.<repository>.<file>;
-// a recorded worktree that is gone is skipped.
+// a recorded worktree that is gone is skipped, and a report flowd refuses is
+// named on stderr without failing the save.
 func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 	t.Parallel()
 	repo, peer := gitRepo(t), gitRepo(t)
@@ -190,6 +185,10 @@ func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			t.Errorf("decode PUT body: %v", err)
 		}
+		if strings.HasSuffix(r.PathValue("path"), ".refused-report-1.md") {
+			http.Error(w, "too large", http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
 		saved[r.PathValue("path")] = in.Body
 		mu.Unlock()
@@ -197,24 +196,30 @@ func TestChangeSaveKeepsEveryWorktreesReports(t *testing.T) {
 	})
 	srv := newInProc(genuineDaemon(mux.ServeHTTP))
 
-	writeChangeFile(t, repo, ".flow/sdd/demo/self-review-context.md", "bundle\n")
-	writeChangeFile(t, repo, ".flow/sdd/implementer-report-1.md", "implemented\n")
-	writeChangeFile(t, repo, ".flow/sdd/dispatch-context-group-1.md", "not a report\n")
-	writeChangeFile(t, peer, ".flow/sdd/verify-report-visual-verify.md", "three departures\n")
-	writeChangeFile(t, peer, ".flow/sdd/visual-manifest-task-4.json", "{\"pairs\":[]}\n")
+	writeChangeFile(t, repo, ".flow/changes/demo/self-review-context.md", "bundle\n")
+	writeChangeFile(t, repo, ".flow/changes/demo/implementer-report-1.md", "implemented\n")
+	writeChangeFile(t, repo, ".flow/changes/demo/refused-report-1.md", "refused\n")
+	writeChangeFile(t, repo, ".flow/changes/demo/visual-manifest-task-2.json", "{}\n")
+	writeChangeFile(t, repo, ".flow/changes/demo/dispatch-context-group-1.md", "not a report\n")
+	writeChangeFile(t, peer, ".flow/changes/demo/verify-report-visual-verify.md", "three departures\n")
+	writeChangeFile(t, peer, ".flow/changes/demo/visual-manifest-task-4.json", "{\"pairs\":[]}\n")
 
 	var stdout, stderr strings.Builder
 	if code := run(context.Background(), routedDeps(), []string{"change", "save", "-addr", srv.URL, "-C", repo, "demo"},
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("save exit = %d, stderr: %s", code, stderr.String())
 	}
+	if !strings.Contains(stderr.String(), "too large") {
+		t.Errorf("stderr = %q, want it to carry the refused report's answer", stderr.String())
+	}
 	_, mainCheckout, _ := routedDeps().projectKey(repo)
 	_, peerMain, _ := routedDeps().projectKey(peer)
 	want := map[string]string{
 		"self-review-context.md": "bundle\n",
-		"reports." + filepath.Base(mainCheckout) + ".implementer-report-1.md":    "implemented\n",
-		"reports." + filepath.Base(peerMain) + ".verify-report-visual-verify.md": "three departures\n",
-		"reports." + filepath.Base(peerMain) + ".visual-manifest-task-4.json":    "{\"pairs\":[]}\n",
+		"reports." + filepath.Base(mainCheckout) + ".implementer-report-1.md":     "implemented\n",
+		"reports." + filepath.Base(mainCheckout) + ".visual-manifest-task-2.json": "{}\n",
+		"reports." + filepath.Base(peerMain) + ".verify-report-visual-verify.md":  "three departures\n",
+		"reports." + filepath.Base(peerMain) + ".visual-manifest-task-4.json":     "{\"pairs\":[]}\n",
 	}
 	if !maps.Equal(saved, want) {
 		t.Errorf("saved files = %v, want %v (no dispatch-context, no gone worktree)", saved, want)

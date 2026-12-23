@@ -2,9 +2,6 @@ package core
 
 import "encoding/json"
 
-// BundleRole is a pass-1 slot reviewer's role, whose base pairs review-decide picks from.
-const BundleRole = "panel-reviewer"
-
 type PlanDecision struct {
 	Tasks  []DecisionTask  `json:"tasks"`
 	Panel  []DecisionEntry `json:"panel"`
@@ -17,7 +14,6 @@ type PlanDecision struct {
 
 type DecisionEntry struct {
 	Slots  []string `json:"slots,omitempty"`
-	Pair   string   `json:"pair,omitempty"`
 	Reason string   `json:"reason"`
 }
 

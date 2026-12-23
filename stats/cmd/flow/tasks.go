@@ -1,6 +1,6 @@
 // Command flow's tasks.go implements `flow tasks tick`: flipping one task's
 // own checkbox and every step checkbox in its body from "[ ]" to "[x]", the
-// plan's layout read as stats/internal/guard/plans/planparse.go reads it. It does not talk to
+// plan read through stats/internal/tasksmd. It does not talk to
 // flowd: it is a filesystem edit inside a change's own worktree, so -C names
 // that worktree's root directly.
 package main
@@ -18,6 +18,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 const tasksUsage = `usage: flow tasks tick [-C dir] <change> <task-id>
@@ -28,14 +29,14 @@ task is already ticked, or when no task with that id exists in the
 plan. <task-id> must be a bare non-negative integer (exit 2 otherwise).
 `
 
-func runTasks(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func runTasks(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, tasksUsage)
 		return 2
 	}
 	switch args[0] {
 	case "tick":
-		return runTasksTick(ctx, args[1:], stdout, stderr)
+		return runTasksTick(ctx, deps, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "flow: unknown tasks command %q\n", args[0])
 		fmt.Fprint(stderr, tasksUsage)
@@ -47,11 +48,9 @@ func runTasks(ctx context.Context, args []string, getenv func(string) string, st
 // (plans.ChangeDir), or an error when change fails core.PlainChangeName,
 // so a value like "../escape" can never walk it outside
 // <dir>/<spec-root>/changes/. It resolves only the
-// change's own directory -- no link.md/peer indirection the way
-// stats/internal/guard/plans/changeplan.go's PlanPath offers guards checking
-// a different worktree's plan from outside it: flow tasks tick only
-// ever runs inside the worktree that owns the plan it is ticking
-// (design.md's tasks-tick-no-peer-indirection).
+// change's own directory, without plans.PlanDir's canonical-worktree
+// fallback: flow tasks tick only ever runs inside the worktree that owns
+// the plan it is ticking.
 func planPath(dir, change string) (string, error) {
 	if !core.PlainChangeName(change) {
 		return "", fmt.Errorf("change name %q must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
@@ -59,7 +58,7 @@ func planPath(dir, change string) (string, error) {
 	return filepath.Join(plans.ChangeDir(filepath.Join(dir, ".flow", "changes"), change), "tasks.md"), nil
 }
 
-func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) int {
+func runTasksTick(_ context.Context, deps cmdDeps, args []string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow tasks tick", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	dir := fset.String("C", "", "resolve the plan as if run from this directory (default: cwd)")
@@ -78,14 +77,10 @@ func runTasksTick(_ context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	change, taskID := pos[0], pos[1]
 
-	resolvedDir := *dir
-	if resolvedDir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return 1
-		}
-		resolvedDir = wd
+	resolvedDir, err := deps.workDir(*dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return 1
 	}
 
 	path, err := planPath(resolvedDir, change)
@@ -135,21 +130,10 @@ var ErrTaskAlreadyTicked = errors.New("task is already ticked")
 
 var taskIDPattern = regexp.MustCompile(`^[0-9]+$`)
 
-// taskLinePattern matches a column-0 task checkbox line: "- [ ] 12. Title"
-// or "- [x] 12. Title". Group 1 is the mark (" " or "x"), group 2 is the
-// flat integer id.
-var taskLinePattern = regexp.MustCompile(`^- \[( |x)\] ([0-9]+)\. `)
-
 // headingPattern matches a level-2 or level-3 Markdown heading, which
-// closes a task's body exactly as a following task line does. Mirrors stats/internal/guard/plans/planparse.go's
-// body-boundary rule exactly: a space OR end-of-line after the "#"s, so a
+// closes a task's body exactly as a following task line does: a space OR end-of-line after the "#"s, so a
 // bare "##"/"###" with nothing following it still closes a body.
 var headingPattern = regexp.MustCompile(`^#{2,3}($|\s)`)
-
-// fencePattern matches a fenced code block delimiter: three or more
-// backticks or tildes, with up to three leading spaces of indent.
-// Mirrors stats/internal/guard/plans/planparse.go's fence rule exactly.
-var fencePattern = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 
 // stepCheckboxPattern matches an unticked step line: two columns of
 // indent, then a checkbox: a step is indented two columns beneath its
@@ -164,104 +148,39 @@ var stepCheckboxPattern = regexp.MustCompile(`^  - \[ \] `)
 // other task -- is returned byte-identical.
 //
 // A task's body runs from its own task line to the next task line, the
-// next level-2/3 heading, or the end of the file. Fence state is
-// tracked across the whole scan (mirroring stats/internal/guard/plans/planparse.go's
-// task iteration), so a task line, heading or step checkbox shown inside a
-// fenced example opens no task, closes no body and is never ticked --
-// it is documentation, not structure.
+// next level-2/3 heading, or the end of the file. A task line, heading or
+// step checkbox inside a fenced example opens no task, closes no body and is
+// never ticked: it is documentation, not structure.
 func tickTask(plan []byte, taskID string) ([]byte, int, error) {
 	if !taskIDPattern.MatchString(taskID) {
 		return nil, 0, fmt.Errorf("%w: %q", ErrTaskIDInvalid, taskID)
 	}
 
 	lines := bytes.Split(plan, []byte("\n"))
-	start, end, alreadyTicked, err := taskBody(lines, taskID)
-	if err != nil {
-		return nil, 0, err
-	}
-	if alreadyTicked {
-		return nil, 0, fmt.Errorf("%w: %s", ErrTaskAlreadyTicked, taskID)
-	}
-
-	lines[start] = append([]byte("- [x] "), lines[start][len("- [ ] "):]...)
-
-	steps := 0
-	inFence := false
-	for i := start + 1; i < end; i++ {
-		line := lines[i]
-		if fencePattern.Match(line) {
-			inFence = !inFence
+	steps, inBody := 0, false
+	for i, line := range tasksmd.Unfenced(plan) {
+		task, isTask := tasksmd.ParseLine(i, line)
+		if !inBody {
+			if !isTask || task.ID != taskID {
+				continue
+			}
+			if task.Ticked {
+				return nil, 0, fmt.Errorf("%w: %s", ErrTaskAlreadyTicked, taskID)
+			}
+			inBody = true
+			lines[i] = append([]byte("- [x] "), lines[i][len("- [ ] "):]...)
 			continue
 		}
-		if inFence {
-			continue
+		if isTask || headingPattern.MatchString(line) {
+			break
 		}
-		if stepCheckboxPattern.Match(line) {
-			lines[i] = append([]byte("  - [x] "), line[len("  - [ ] "):]...)
+		if stepCheckboxPattern.MatchString(line) {
+			lines[i] = append([]byte("  - [x] "), lines[i][len("  - [ ] "):]...)
 			steps++
 		}
 	}
-
+	if !inBody {
+		return nil, 0, fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
+	}
 	return bytes.Join(lines, []byte("\n")), steps, nil
-}
-
-// taskBody finds taskID's column-0 task line in lines, outside fences, and
-// returns its index, the index its body ends before (the next task line or
-// heading, or len(lines)), and whether its own checkbox is ticked.
-func taskBody(lines [][]byte, taskID string) (start, end int, ticked bool, err error) {
-	start = -1
-	inFence := false
-	for i, line := range lines {
-		if fencePattern.Match(line) {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if m := taskLinePattern.FindSubmatch(line); m != nil && string(m[2]) == taskID {
-			start, ticked = i, string(m[1]) == "x"
-			break
-		}
-	}
-	if start == -1 {
-		return 0, 0, false, fmt.Errorf("%w: %s", ErrTaskNotFound, taskID)
-	}
-	end = len(lines)
-	inFence = false
-	for i := start + 1; i < len(lines); i++ {
-		line := lines[i]
-		if fencePattern.Match(line) {
-			inFence = !inFence
-			continue
-		}
-		if !inFence && (taskLinePattern.Match(line) || headingPattern.Match(line)) {
-			end = i
-			break
-		}
-	}
-	return start, end, ticked, nil
-}
-
-// countPlanLines returns the number of plan lines pattern matches outside
-// fenced blocks -- taskLinePattern for the task count. Fence state is tracked across the whole
-// scan exactly as tickTask tracks it, so a line shown inside a fenced
-// example is documentation, not structure -- the same rule planparse.go's
-// task iteration applies to the same file.
-func countPlanLines(plan []byte, pattern *regexp.Regexp) int {
-	count := 0
-	inFence := false
-	for _, line := range bytes.Split(plan, []byte("\n")) {
-		if fencePattern.Match(line) {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if pattern.Match(line) {
-			count++
-		}
-	}
-	return count
 }

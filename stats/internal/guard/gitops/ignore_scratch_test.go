@@ -17,11 +17,10 @@ func TestIgnoreScratch(t *testing.T) {
 	steps := func(wt string) map[string]core.Result {
 		k := func(a ...string) string { return "git -C " + wt + " " + strings.Join(a, " ") }
 		return map[string]core.Result{
-			k("check-ignore", "-q", "--no-index", ".flow/sdd/"):                                     code(1),
 			k("check-ignore", "-q", "--no-index", ".flow/changes/"):                                 code(1),
 			k("diff", "--cached", "--quiet"):                                                        ok(""),
 			k("add", ".gitignore"):                                                                  ok(""),
-			k("rm", "-r", "-q", "--cached", "--ignore-unmatch", ".flow/sdd", ".flow/changes"):       ok(""),
+			k("rm", "-r", "-q", "--cached", "--ignore-unmatch", ".flow/changes"):                    ok(""),
 			k("commit", "-q", "-m", "chore: ignore .flow/ scratch", "-m", "Flow-Key: flow.kickoff"): ok(""),
 			k("rev-parse", "--short=12", "HEAD"):                                                    ok("abc123def456\n"),
 		}
@@ -43,18 +42,12 @@ func TestIgnoreScratch(t *testing.T) {
 		noCommit bool
 	}{
 		{name: "creates the ignore file and commits", wantRc: 0, wantOut: scratchPrefix,
-			wantFile: ".flow/sdd/\n.flow/changes/\n"},
+			wantFile: ".flow/changes/\n"},
 		{name: "appends after a missing trailing newline", existing: "node_modules", wantRc: 0, wantOut: scratchPrefix,
-			wantFile: "node_modules\n.flow/sdd/\n.flow/changes/\n"},
-		{name: "only the missing entry is appended", existing: ".flow/sdd/\n", wantRc: 0, wantOut: scratchPrefix,
-			wantFile: ".flow/sdd/\n.flow/changes/\n",
-			over: func(wt string) map[string]core.Result {
-				return map[string]core.Result{"git -C " + wt + " check-ignore -q --no-index .flow/sdd/": ok("")}
-			}},
+			wantFile: "node_modules\n.flow/changes/\n"},
 		{name: "already ignored writes nothing", wantRc: 0, noCommit: true,
 			over: func(wt string) map[string]core.Result {
 				return map[string]core.Result{
-					"git -C " + wt + " check-ignore -q --no-index .flow/sdd/":     ok(""),
 					"git -C " + wt + " check-ignore -q --no-index .flow/changes/": ok(""),
 				}
 			}},

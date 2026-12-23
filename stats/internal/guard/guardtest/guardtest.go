@@ -22,8 +22,6 @@ func Main(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func Ptr(s string) *string { return &s }
-
 func Mkdir(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

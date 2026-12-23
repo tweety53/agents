@@ -45,7 +45,7 @@ func runSteps(ctx context.Context, deps cmdDeps, args []string, getenv func(stri
 		fmt.Fprint(stderr, stepsUsage)
 		return 2
 	}
-	resolvedDir, err := resolveFlagDir(dir)
+	resolvedDir, err := deps.workDir(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		return 1

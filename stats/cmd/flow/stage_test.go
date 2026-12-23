@@ -385,13 +385,7 @@ func TestStageEndReviewPanelResolvesWorktreeWithoutC(t *testing.T) {
 	repo := gitRepo(t)
 	env := newTestEnv(t)
 	wt := repoOf(t, repo).addWorktree(t, filepath.Join(t.TempDir(), "wt"), "wt")
-	sdd := filepath.Join(wt, ".flow", "sdd")
-	if err := os.MkdirAll(filepath.Join(sdd, "kan-1"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sdd, "panel-report-0-primary.md"), []byte("clean\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, filepath.Join(wt, ".flow/changes/kan-1/panel-report-0-primary.md"), "clean\n")
 	bin := t.TempDir()
 	script := "#!/usr/bin/env bash\ncase \"$*\" in\n" +
 		"  *\"record dispatches\"*) echo '[{\"key\":\"panel-0-primary\",\"role\":\"reviewer\",\"slot\":\"primary\",\"outcome\":\"completed\"}]' ;;\n" +

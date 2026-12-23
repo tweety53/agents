@@ -23,6 +23,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/client"
 	"github.com/tweety53/agents/stats/internal/records"
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 // locationLineRe is what a non-empty finding -location must carry: a line
@@ -253,8 +254,8 @@ request begin and request end record one /flow-interactive request
 -brainstorm-reason, and an omitted one leaves the stored value. end
 -outcome landed requires -commit and -base (answered and dropped take
 neither; dropped alone takes -reason, and requires it) and is refused (exit
-1), before anything is written, unless the change's checkout -- the one
-carrying .flow/sdd/<change>/ -- has -commit on origin/<base> and
+1), before anything is written, unless the change's checkout -- the
+request's worktree, else the one holding .flow/changes/<change>/session -- has -commit on origin/<base> and
 -base an ancestor of -commit, and, when check-visual-trigger matches the
 files of -base..-commit, the request's latest flow.verify run carrying
 -screenshot ended completed.
@@ -401,22 +402,20 @@ func registerRecordIdentityFlags(fset *flag.FlagSet, f *recordIdentityFlags, get
 // finishRecordConnFlags resolves -C to the working directory and refuses a
 // stray positional argument -- the checks shared by every record
 // subcommand, whether or not it also requires -change.
-func finishRecordConnFlags(fset *flag.FlagSet, f *recordIdentityFlags) error {
+func finishRecordConnFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags) error {
 	if fset.NArg() != 0 {
 		return fmt.Errorf("expected no positional arguments")
 	}
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("resolve working directory: %w", err)
-		}
-		f.dir = wd
+	dir, err := deps.workDir(f.dir)
+	if err != nil {
+		return err
 	}
+	f.dir = dir
 	return nil
 }
 
 func finishRecordIdentityFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags) error {
-	if err := finishRecordConnFlags(fset, f); err != nil {
+	if err := finishRecordConnFlags(deps, fset, f); err != nil {
 		return err
 	}
 	if f.change == "" {
@@ -720,7 +719,7 @@ func printLaunchLines(stdout io.Writer, dir, change, role, key string) {
 				if strings.Contains(m[1], "+") {
 					word = "Tasks"
 				}
-				fmt.Fprintf(stdout, "description: %s %s/%d\n", word, m[1], countPlanLines(plan, taskLinePattern))
+				fmt.Fprintf(stdout, "description: %s %s/%d\n", word, m[1], len(tasksmd.Parse(plan)))
 			}
 		}
 	} else {
@@ -1058,6 +1057,7 @@ func runRecordFindingFrom(ctx context.Context, deps cmdDeps, path string, rest [
 			return 2
 		}
 	}
+	path = deps.path(path)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: -from: %v\n", err)
@@ -1632,7 +1632,7 @@ func runRecordDecision(ctx context.Context, deps cmdDeps, args []string, getenv 
 	if *file == "-" {
 		body, err = io.ReadAll(stdin)
 	} else {
-		body, err = os.ReadFile(*file)
+		body, err = os.ReadFile(deps.path(*file))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: read -file %q: %v\n", *file, err)
@@ -1768,7 +1768,7 @@ func runRecordPass(ctx context.Context, deps cmdDeps, args []string, getenv func
 // requireChangeCheckout refuses a run-record write -- a dispatch row, a
 // finding, a finding's status, a pass -- for a change no checkout of the
 // repository holding dir carries: none of its worktrees, the main checkout
-// among them, holds .flow/changes/<change> or .flow/sdd/<change>, and none is on branch
+// among them, holds .flow/changes/<change>, and none is on branch
 // flow/<change> -- a creating /flow run records its brainstorming
 // dispatches before the change directory exists. The project key derives
 // from dir, so a write run from the wrong repository -- the agents checkout,
@@ -1785,7 +1785,7 @@ func requireChangeCheckout(ctx context.Context, deps cmdDeps, addr string, timeo
 		fmt.Fprintf(stderr, "flow: %q is not a change name -- refused\n", change)
 		return 2
 	}
-	_, carrying, err := changeCheckouts(deps, dir, change)
+	carrying, err := changeCheckouts(deps, dir, change)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: list the checkouts of %s: %v\n", dir, err)
 		return 2
@@ -1804,18 +1804,26 @@ func requireChangeCheckout(ctx context.Context, deps cmdDeps, addr string, timeo
 			return storeFailed(stderr, "look up change "+change, err)
 		}
 	}
-	fmt.Fprintf(stderr, "flow: no checkout of the repository holding %s carries change %q (.flow/changes/, .flow/sdd/, branch flow/%s or a flowd change record) -- refused, so the row is not filed under the wrong project; pass -C <the change's canonical worktree>\n", dir, change, change)
+	fmt.Fprintf(stderr, "flow: no checkout of the repository holding %s carries change %q (.flow/changes/, branch flow/%s or a flowd change record) -- refused, so the row is not filed under the wrong project; pass -C <the change's canonical worktree>\n", dir, change, change)
 	return 2
 }
 
-// changeCheckouts scans dir's repository's worktrees: main is the first
-// `worktree` entry of `git worktree list --porcelain`, carrying every entry
-// holding change under .flow/changes/ or .flow/sdd/ or checked out on branch refs/heads/flow/<change>, in
-// list order, each once.
-func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []string, err error) {
+// changeRoot is change's scratch directory in worktree wt.
+func changeRoot(wt, change string) string { return filepath.Join(wt, ".flow", "changes", change) }
+
+// hasChangeRoot reports whether wt holds change's scratch directory.
+func hasChangeRoot(wt, change string) bool {
+	fi, err := os.Stat(changeRoot(wt, change))
+	return err == nil && fi.IsDir()
+}
+
+// changeCheckouts are the worktrees of dir's repository that hold change
+// under .flow/changes/ or are checked out on branch refs/heads/flow/<change>,
+// in `git worktree list` order, each once.
+func changeCheckouts(deps cmdDeps, dir, change string) (carrying []string, err error) {
 	out, err := deps.git(dir, "worktree", "list", "--porcelain")
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	var wt string
 	for line := range strings.Lines(out) {
@@ -1829,17 +1837,11 @@ func changeCheckouts(deps cmdDeps, dir, change string) (main string, carrying []
 			continue
 		}
 		wt = next
-		if main == "" {
-			main = wt
-		}
-		for _, root := range []string{".flow/changes", ".flow/sdd"} {
-			if fi, err := os.Stat(filepath.Join(wt, root, change)); err == nil && fi.IsDir() {
-				carrying = append(carrying, wt)
-				break
-			}
+		if hasChangeRoot(wt, change) {
+			carrying = append(carrying, wt)
 		}
 	}
-	return main, carrying, nil
+	return carrying, nil
 }
 
 // commitTime is sha's committer time in the first of roots that knows it.
@@ -1993,7 +1995,7 @@ func parseDecision(body []byte) error {
 //
 // inferChange is the change the checkout holding dir works on: its branch,
 // less a `flow/` prefix, when that checkout carries the change's
-// directory (.flow/sdd/<name> or .flow/changes/<name>) — the same
+// directory (.flow/changes/<name>) — the same
 // evidence requireChangeCheckout accepts. "" anywhere else, the main
 // checkout on its base branch included.
 var executorBranch = regexp.MustCompile(`^(.+)-r[0-9]+$`)
@@ -2011,23 +2013,13 @@ func inferChange(deps cmdDeps, dir string) string {
 	if top == "" || name == "" || strings.Contains(name, "/") {
 		return ""
 	}
-	isChange := func(n string) bool {
-		for _, root := range []string{".flow/sdd", ".flow/changes"} {
-			if fi, err := os.Stat(filepath.Join(top, root, n)); err == nil && fi.IsDir() {
-				return true
-			}
-		}
-		return false
-	}
-	if isChange(name) {
+	if hasChangeRoot(top, name) {
 		return name
 	}
 	// A parallel executor's branch is <name>-r<n>, in a checkout carrying
-	// .flow/sdd/<name>/.
-	if m := executorBranch.FindStringSubmatch(name); m != nil {
-		if fi, err := os.Stat(filepath.Join(top, ".flow/sdd", m[1])); err == nil && fi.IsDir() {
-			return m[1]
-		}
+	// .flow/changes/<name>/.
+	if m := executorBranch.FindStringSubmatch(name); m != nil && hasChangeRoot(top, m[1]) {
+		return m[1]
 	}
 	return ""
 }

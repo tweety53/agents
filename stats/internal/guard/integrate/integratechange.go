@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,8 +96,7 @@ type ic struct {
 //	and records the reshape base in the worktree's own git dir
 //	(`git rev-parse --git-path flow-reshape-base`) for `commit`. Its
 //	NEXT names `<worktree>=<impl subject>` only for a worktree whose
-//	implementation commit would not be empty (impl_paths below) and
-//	is not the canonical worktree's link.md alone (link_only below).
+//	implementation commit would not be empty (implPaths below).
 //
 // commit   the reshape per worktree (`git reset --soft <reshape base>`,
 //
@@ -106,9 +104,7 @@ type ic struct {
 //	commit), commitTwo per worktree in the set's order, then the push of
 //	each reshaped branch. A
 //	worktree with nothing on the implementation side takes no
-//	subject; the canonical one whose only implementation path is a
-//	link.md takes `chore(spectre): merge order`; any other without
-//	one stops `commit-two`.
+//	subject; any other without one stops `commit-two`.
 //	Then the --force-with-lease branch push per worktree, in merge
 //	order, since the reshape rewrote the branch's history.
 //
@@ -125,7 +121,7 @@ type ic struct {
 //	MERGED or `merge-base --is-ancestor` holds), `flow change save` in the
 //	canonical worktree, gitops.RemoveChangeWorktrees
 //	per repository, the workspace `remove` row, the
-//	proposal artifact, the FINISHED write (clearing every worktree no longer on disk) and
+//	FINISHED write (clearing every worktree no longer on disk) and
 //	gitops.RefreshMainCheckout per repository (onto origin/HEAD's branch,
 //	or onto a worktree's resolved base when the main checkout has that
 //	base checked out).
@@ -144,8 +140,7 @@ type ic struct {
 // `-reason "STOP: <kind>"`; 2 usage or the state record cannot be read.
 //
 // Every guard below runs in process (core.Nested), recorded as its own guard
-// run, save project-get and run-verify-list, which run as flow-guard
-// children (RunSibling). The process moves to `/` once its arguments are resolved, so it never
+// run. The process moves to `/` once its arguments are resolved, so it never
 // holds a worktree it removes; every sub-guard runs in `/` too.
 func integrateChange(args []string, env core.Env, stdout, stderr io.Writer) int {
 	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "integrate-change", stopOutcome: "stopped",
@@ -289,9 +284,9 @@ func icPhys(dir, p string) (string, bool) {
 
 // run is a run-to-completion child process through env.Exec: name found
 // over env's PATH (127, bash's "command not found", when it is not), run
-// in dir with the child environment, stdin nil for none. Its stderr is
+// in dir with the child environment. Its stderr is
 // returned, not passed through; see out and pass.
-func (c *ic) run(dir string, stdin []byte, name string, args ...string) core.Result {
+func (c *ic) run(dir, name string, args ...string) core.Result {
 	path := name
 	if !strings.Contains(name, "/") {
 		p, ok := core.LookPath(c.env, name)
@@ -300,11 +295,7 @@ func (c *ic) run(dir string, stdin []byte, name string, args ...string) core.Res
 		}
 		path = p
 	}
-	call := core.Call{Name: path, Args: args, Dir: dir, Env: c.childEnv}
-	if stdin != nil {
-		call.Stdin = bytes.NewReader(stdin)
-	}
-	r := core.Runner(c.env)(call)
+	r := core.Runner(c.env)(core.Call{Name: path, Args: args, Dir: dir, Env: c.childEnv})
 	if errors.Is(r.Err, fs.ErrNotExist) {
 		r.Code = 127
 	}
@@ -314,35 +305,27 @@ func (c *ic) run(dir string, stdin []byte, name string, args ...string) core.Res
 // out is `"$(cmd)"` in dir: stdout, trailing newlines stripped, and `$?`;
 // its stderr goes to c.stderr.
 func (c *ic) out(dir, name string, args ...string) (string, int) {
-	r := c.run(dir, nil, name, args...)
+	r := c.run(dir, name, args...)
 	c.stderr.Write(r.Stderr)
 	return strings.TrimRight(string(r.Stdout), "\n"), r.Code
 }
 
+// flow is `"$(flow <args>)"` in process, in `/`: stdout, trailing newlines
+// stripped, and the exit code; its stderr goes straight through.
+func (c *ic) flow(stdin []byte, args ...string) (string, int) {
+	env := c.env
+	env.Dir = "/"
+	var b bytes.Buffer
+	rc := env.Flow(env, args, bytes.NewReader(stdin), &b, c.stderr)
+	return strings.TrimRight(b.String(), "\n"), rc
+}
+
 // pass is a bare call in dir: stdout to c.stdout, stderr to c.stderr, `$?`.
-func (c *ic) pass(dir string, stdin []byte, name string, args ...string) int {
-	r := c.run(dir, stdin, name, args...)
+func (c *ic) pass(dir, name string, args ...string) int {
+	r := c.run(dir, name, args...)
 	c.stdout.Write(r.Stdout)
 	c.stderr.Write(r.Stderr)
 	return r.Code
-}
-
-// rcOf is `$?` of a sibling child: 127 for a command never found, as bash
-// gives it.
-func rcOf(err error) int {
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return 127
-	}
-	return core.ExitCode(err)
-}
-
-// capture is `"$(cmd)"` of a sibling child: stdout, trailing newlines
-// stripped, and `$?`.
-func (c *ic) capture(cmd *exec.Cmd) (string, int) {
-	var b bytes.Buffer
-	cmd.Stdout = &b
-	rc := rcOf(cmd.Run())
-	return strings.TrimRight(b.String(), "\n"), rc
 }
 
 // gitRun is git in `/` as core.GitCall builds it (env from core.ChildEnv),
@@ -371,17 +354,6 @@ func (c *ic) gitPass(args ...string) bool {
 	c.stdout.Write(r.Stdout)
 	c.stderr.Write(r.Stderr)
 	return r.Code == 0
-}
-
-// sibling is sibling guard name's child process (a long-lived flow-guard
-// re-exec, so it stays on exec.Command), run in `/` with the child
-// environment, its stderr passed straight through.
-func (c *ic) sibling(name string, args ...string) *exec.Cmd {
-	cmd := core.RunSibling(c.env, name, args...)
-	cmd.Dir = "/"
-	cmd.Env = c.childEnv
-	cmd.Stderr = c.stderr
-	return cmd
 }
 
 // call calls guard in process (core.Nested: its own guard run, its reasons
@@ -422,7 +394,7 @@ func (c *ic) rebaseOntoBase(w, base string) (onto string, rc int) {
 	if !ok {
 		return "", 2
 	}
-	r := c.run("/", nil, "git", "-C", w, "rebase", onto)
+	r := c.run("/", "git", "-C", w, "rebase", onto)
 	c.stderr.Write(r.Stdout)
 	c.stderr.Write(r.Stderr)
 	if r.Code == 0 {
@@ -456,7 +428,7 @@ func (c *ic) relay(out string) {
 
 func (c *ic) markBegin(stage string) {
 	c.openStage = stage
-	if _, rc := c.out("/", "flow", "stage", "begin", "-C", c.main, "-command", "/flow", "-stage", stage,
+	if _, rc := c.flow(nil, "stage", "begin", "-C", c.main, "-command", "/flow", "-stage", stage,
 		"-harness", c.harness, "-session-token", c.token, c.name); rc != 0 {
 		fmt.Fprintf(c.stderr, "%s: warning: flow stage begin %s failed\n", c.prog, stage)
 	}
@@ -469,13 +441,13 @@ func (c *ic) markEnd(stage, outcome string, reason ...string) {
 	for _, r := range reason {
 		args = append(args, "-reason", r)
 	}
-	if _, rc := c.out("/", "flow", append(args, c.name)...); rc != 0 {
+	if _, rc := c.flow(nil, append(args, c.name)...); rc != 0 {
 		fmt.Fprintf(c.stderr, "%s: warning: flow stage end %s failed\n", c.prog, stage)
 	}
 	c.openStage = ""
 }
 
-func (c *ic) landStoppedFile() string { return core.SDDDir(c.canon) + "/land-stopped" }
+func (c *ic) landStoppedFile() string { return core.ChangeRoot(c.canon, c.name) + "/land-stopped" }
 
 // branchOf returns the change branch checked out in w (flow/<name>),
 // defaulting to flow/<name>.
@@ -503,7 +475,7 @@ func (c *ic) stopAs(id, kind, text string) error {
 	if c.openStage != "" {
 		if c.openStage == "flow.land" && c.canon != "" {
 			// A stop ends the run; the retry of commit or land reopens it (reopenLand).
-			_ = os.MkdirAll(core.SDDDir(c.canon), 0o755)
+			_ = os.MkdirAll(core.ChangeRoot(c.canon, c.name), 0o755)
 			_ = os.WriteFile(c.landStoppedFile(), nil, 0o644)
 		}
 		c.markEnd(c.openStage, c.stopOutcome, "STOP: "+kind)
@@ -554,7 +526,7 @@ func (c *ic) mainOfGone(w string) (string, bool) {
 // gone, empty when that cannot be derived), mains the distinct main
 // checkouts, <main-checkout> always among them.
 func (c *ic) loadSet() error {
-	state, rc := c.out("/", "flow", "state", "get", "-C", c.main, c.name)
+	state, rc := c.flow(nil, "state", "get", "-C", c.main, c.name)
 	if rc != 0 {
 		return c.die("flow-state-get-failed", "flow state get %s failed", c.name)
 	}
@@ -642,10 +614,10 @@ func (c *ic) mergeOrder() {
 }
 
 // baseOf: c.base the worktree's base branch, resolve-base-branch.sh's
-// answer, always fetched: land pushes onto origin/<base>.
+// answer.
 func (c *ic) baseOf(i int) error {
 	var rc int
-	c.base, rc = c.call("resolve-base-branch", "--fetch", c.wt[i])
+	c.base, rc = c.call("resolve-base-branch", c.wt[i])
 	if rc == 3 {
 		return c.stop("no-remote", c.wt[i]+": this repository has no remote, so there is nothing to push to or merge into")
 	}
@@ -676,51 +648,26 @@ func (c *ic) reshapeFile(w string) string {
 
 // implPaths: the paths commitTwo would put in the implementation commit
 // after a reshape to <rev> — every change against <rev>, committed, staged,
-// unstaged or untracked, outside the change's own <spec>/changes/<name>/ and
-// <name>-fix-<N>/ folders, plus its own link.md: commitTwo's pathspecs
-// (kan-1072 self-review, F1). Empty means that commit is skipped, so the
+// unstaged or untracked, outside the change's own .flow/changes/<name>/, which
+// commitTwo never commits. Empty means that commit is skipped, so the
 // worktree needs no implementation subject.
 func (c *ic) implPaths(w, rev string) []string {
-	p := ".flow/changes/"
+	own := ".flow/changes/" + c.name + "/"
 	diff, _ := c.out("/", "git", "-C", w, "diff", "--no-renames", "--name-only", rev)
 	others, _ := c.out("/", "git", "-C", w, "ls-files", "--others", "--exclude-standard")
 	var out []string
 	for _, l := range append(core.ReadLines(diff), core.ReadLines(others)...) {
-		dir, _, _ := strings.Cut(strings.TrimPrefix(l, p), "/")
-		// A fix folder counts only while the worktree holds it, as in
-		// commitTwo, which lists it from disk.
-		planning := strings.HasPrefix(l, p) && (dir == c.name || isFixOf(dir, c.name) && core.IsDir(w+"/"+p+dir))
-		if !planning || l == p+c.name+"/link.md" {
+		if !strings.HasPrefix(l, own) {
 			out = append(out, l)
 		}
 	}
 	return out
 }
 
-// linkOnly: worktree <i> is the canonical one and every path implPaths
-// gives it is a link.md — the merge-order record alone, whose
-// implementation commit takes the literal subject `chore(spectre): merge
-// order` rather than one asked for.
-func (c *ic) linkOnly(i int, rev string) bool {
-	if c.wt[i] != c.canon {
-		return false
-	}
-	p := c.implPaths(c.wt[i], rev)
-	if len(p) == 0 {
-		return false
-	}
-	for _, l := range p {
-		if !strings.HasSuffix(l, "/link.md") {
-			return false
-		}
-	}
-	return true
-}
-
 // writeState: the record with its state set, updatedBy /flow, prUrl when
 // pr is given, and its worktrees narrowed to keep when keep is non-nil.
 func (c *ic) writeState(state string, keep []string, pr string) bool {
-	j, rc := c.out("/", "flow", "state", "get", "-C", c.main, c.name)
+	j, rc := c.flow(nil, "state", "get", "-C", c.main, c.name)
 	if rc != 0 {
 		return false
 	}
@@ -750,12 +697,15 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 		set("worktrees", wts)
 	}
 	b, _ := json.Marshal(rec)
-	return c.pass("/", b, "flow", "state", "set", "-C", c.main, c.name) == 0
+	out, rc := c.flow(b, "state", "set", "-C", c.main, c.name)
+	c.relay(out)
+	return rc == 0
 }
 
 // rebaseLint: a textually clean rebase can still break the build — one
 // dropped a Go import no exit code caught (KAN-900) — so the rebased tree
-// runs its project's ## lint list (run-verify-list). A failure stops with the list's report above the stop
+// runs its project's ## lint list (run-verify-list) with its workspace's
+// variables (prepare-workspace). A failure of either stops with the list's report above the stop
 // line; a project declaring no list (exit 3) has nothing to run. A passing
 // list that rewrote tracked files (a formatter pre-step) stops too: the
 // rewrite would otherwise ride into the reshape unreviewed or be left
@@ -766,11 +716,14 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 // what it already pushed.
 func (c *ic) rebaseLint(w, prefix string) error {
 	before, _ := c.git("-C", w, "diff", "--no-renames", "HEAD")
-	cmd := c.sibling("run-verify-list", w, "lint")
-	cmd.Env = append([]string{}, c.childEnv...)
-	var b bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &b, &b
-	rc := rcOf(cmd.Run())
+	env := c.env
+	env.Dir = "/"
+	var vars, b bytes.Buffer
+	if rc := core.Nested("prepare-workspace", []string{w}, env, &vars, &b); rc != 0 {
+		fmt.Fprintln(c.stdout, strings.TrimRight(vars.String()+b.String(), "\n"))
+		return c.stopAs("rebase-lint-failed", "rebase-lint", fmt.Sprintf("%sthe workspace of %s could not be prepared after its rebase (prepare-workspace exit %d), so its ## lint list did not run — report its output above; the change stays IN_PROGRESS", prefix, w, rc))
+	}
+	rc := core.Nested("run-verify-list", []string{w, "lint"}, withVars(env, core.ReadLines(vars.String())), &b, &b)
 	switch rc {
 	case 0:
 		if after, _ := c.git("-C", w, "diff", "--no-renames", "HEAD"); after != before {
@@ -786,15 +739,36 @@ func (c *ic) rebaseLint(w, prefix string) error {
 	return nil
 }
 
+// withVars is env with the `KEY=value` lines vars set over its own variables.
+func withVars(env core.Env, vars []string) core.Env {
+	getenv, environ := env.Getenv, core.ChildEnv(env)
+	set := map[string]string{}
+	for _, kv := range vars {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			set[k] = v
+		}
+	}
+	env.Getenv = func(k string) string {
+		if v, ok := set[k]; ok {
+			return v
+		}
+		return getenv(k)
+	}
+	if lookup := env.LookupEnv; lookup != nil {
+		env.LookupEnv = func(k string) (string, bool) {
+			if v, ok := set[k]; ok {
+				return v, true
+			}
+			return lookup(k)
+		}
+	}
+	env.Environ = func() []string { return slices.Concat(environ, vars) } // the last value of a name wins
+	return env
+}
+
 func (c *ic) pushBranch(w string) error {
 	if !c.gitPass("-C", w, "push", "--force-with-lease", "-u", "origin", c.branchOf(w)) {
 		return c.stopAs("push-rejected", "push", "the branch push from "+w+" was rejected — report git's output; the change stays IN_PROGRESS")
 	}
 	return nil
-}
-
-// isFixOf is whether dir is a fix sub-change of name: <name>-fix-<digits>.
-func isFixOf(dir, name string) bool {
-	n, ok := strings.CutPrefix(dir, name+"-fix-")
-	return ok && n != "" && strings.Trim(n, "0123456789") == ""
 }

@@ -68,7 +68,6 @@ func (k kw) answers(base string) map[string]core.Result {
 		k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, start): ok(""),
 		k.g("-C", k.wt, "rev-parse", "HEAD"):                                             ok("mb123\n"),
 		k.f("state", "add-worktree", "-C", k.project, kwName, k.wt, "mb123"):             ok(""),
-		k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/sdd/"):                ok(""),
 		k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/changes/"):            ok(""),
 		k.g("-C", k.wt, "push", "-u", "origin", branch):                                  ok(""),
 	}
@@ -293,8 +292,8 @@ func TestKickoffWorktree(t *testing.T) {
 		{name: "ignore-scratch failing stops the run", wantRc: 1, reason: "staged-index-not-empty,ignore-scratch-failed",
 			over: func(k kw) map[string]core.Result {
 				return map[string]core.Result{
-					k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/sdd/"): code(1),
-					k.g("-C", k.wt, "diff", "--cached", "--quiet"):                    code(1),
+					k.g("-C", k.wt, "check-ignore", "-q", "--no-index", ".flow/changes/"): code(1),
+					k.g("-C", k.wt, "diff", "--cached", "--quiet"):                        code(1),
 				}
 			},
 			never: func(k kw) []string { return []string{k.g("-C", k.wt, "push", "-u", "origin", branch)} }},

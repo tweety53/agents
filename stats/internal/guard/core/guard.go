@@ -26,10 +26,10 @@ type Env struct {
 	// PairJudgeTimeout is pair-judge's model-call deadline; zero means 60 s.
 	PairJudgeTimeout time.Duration
 	// Findings returns `flow record findings -change <name>`'s JSON; nil
-	// means exec the `flow` CLI on PATH, as the bash guard does.
+	// means run it (see the helper Flow).
 	Findings func(change string) ([]byte, error)
 	// Dispatches returns `flow record dispatches -change <name>`'s JSON; nil
-	// means exec the `flow` CLI on PATH, as the bash guard does.
+	// means run it (see the helper Flow).
 	Dispatches func(change string) ([]byte, error)
 	// Reasons is the run's reason collector (see Reason); nil, as in every
 	// test's Env{…} literal, makes Reason a no-op.
@@ -37,9 +37,13 @@ type Env struct {
 	// Nest runs a registered guard in process for a driving guard and
 	// records it as its own run; flow-guard's main sets it (see Nested).
 	Nest func(name string, fn Func, args []string, env Env, stdout, stderr io.Writer) int
+	// Flow runs one flow CLI command in process, in env's directory and
+	// environment; stdin nil is empty input. cmd/flow sets it. nil, as in the
+	// hook binary, makes the helper Flow run the CLI on PATH.
+	Flow func(env Env, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	// Exec runs one command to completion (see Call); nil means DefaultExec,
-	// the real os/exec path. Long-lived or streaming spawns (RunSibling,
-	// kwrun children, watched processes) stay on exec.Command.
+	// the real os/exec path. Long-lived or streaming spawns (kwrun
+	// children, watched processes) stay on exec.Command.
 	Exec func(Call) Result
 	// HTTP carries the guards' flowd requests (GetJSON); nil means a fresh
 	// http.Transport.

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -22,11 +23,11 @@ var (
 )
 
 // UnrecordedPanelFindings returns one reason per panel report under
-// worktree's .flow/sdd/ that declares more findings (its Critical, Important
+// worktree's .flow/changes/<name>/ that declares more findings (its Critical, Important
 // and Minor counts) than findings, the JSON array `flow record findings`
 // prints, holds for the report's round and slot, whatever their status. A report
 // with no count line declares nothing and is skipped.
-func UnrecordedPanelFindings(worktree string, findings []byte) ([]string, error) {
+func UnrecordedPanelFindings(worktree, name string, findings []byte) ([]string, error) {
 	var all []struct {
 		Round int    `json:"round"`
 		Slot  string `json:"slot"`
@@ -34,7 +35,7 @@ func UnrecordedPanelFindings(worktree string, findings []byte) ([]string, error)
 	if err := json.Unmarshal(findings, &all); err != nil {
 		return nil, fmt.Errorf("the findings are not one JSON array: %.80s", findings)
 	}
-	paths, err := filepath.Glob(filepath.Join(worktree, ".flow", "sdd", "panel-report-*.md"))
+	paths, err := filepath.Glob(filepath.Join(core.ChangeRoot(worktree, name), "panel-report-*.md"))
 	if err != nil {
 		return nil, err
 	}

@@ -25,13 +25,13 @@ Run every remaining stage to the handoff. Stop only at a human gate, a guard ref
 - Write state with `printf '%s' "$JSON" | flow state set -C <root> <name>`, keeping every field you do not own. Retire a mistaken or stale record by setting `state: FINISHED`.
 - Stage marks (`flow stage begin|end`) only record; never branch on their exit code. A stage you stop in ends `-outcome stopped -reason "<why>"`.
 - Worktrees are `<project>-worktrees/<name>` on `flow/<name>`: take them from the record's `worktrees`, else `git worktree list --porcelain`. Drop missing paths; stop if none is left.
-- The canonical worktree is the one holding `<changeRoot>` = `<worktree>/.flow/changes/<name>/`, which is never committed. Its `.flow/sdd/decision.json` holds task dependencies and paths, the review panel and the visual decision. Never ask the operator about those, or about models.
+- The canonical worktree is the one holding `<changeRoot>` = `<worktree>/.flow/changes/<name>/`, which is never committed. Its `decision.json` holds task dependencies and paths, the review panel and the visual decision. Never ask the operator about those, or about models.
 - Before starting an app, run `flow-guard prepare-workspace --create <worktree>` and export the lines it prints.
 - Project settings are the `## <key>` sections of `<main checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`. If `## glossary` names a file, use its terms in the plan, and give explorers, implementers, fixers and the `primary` reviewer `GLOSSARY: <absolute path> — read before naming or judging; use its terms`.
 
 ## Dispatch
 
-Every subagent is fresh and one-shot. Write its prompt to `<abs-worktree>/.flow/sdd/pair-judge/<key>.md`, run `flow-guard pair-judge <role> <file>`, and dispatch on the `<model> <effort>` it prints, with a description starting `<key>`:
+Every subagent is fresh and one-shot. Write its prompt to `<changeRoot>/pair-judge/<key>.md`, run `flow-guard pair-judge <role> <file>`, and dispatch on the `<model> <effort>` it prints, with a description starting `<key>`:
 
 - `subagent_type: flow-<effort>` and `model: <model>`. For an allowed pair written `<model>/<type>@<effort>`, pass that type, the model and `effort: <effort>`; `explorer` is `subagent_type: Explore` with `effort`.
 - Antigravity: add `--harness antigravity` and pass the printed tier as `invoke_subagent` `Model`.

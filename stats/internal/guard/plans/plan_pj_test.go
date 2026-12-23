@@ -186,3 +186,8 @@ func pjJSON(text, extra string) core.Result {
 	b, _ := json.Marshal(text)
 	return core.Result{Stdout: []byte(`{"type":"result","result":` + string(b) + extra + "}\n")}
 }
+
+// pjStructured is a judge answer carrying structured_output, as `claude -p --json-schema` prints it.
+func pjStructured(output string) core.Result {
+	return pjJSON("done", `,"structured_output":`+output)
+}

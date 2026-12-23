@@ -398,7 +398,7 @@ type GuardRun struct {
 	// Headless is the run's headless model call, nil when it made none.
 	Headless *HeadlessCall `json:"headless,omitempty"`
 	// Change is the change the run named (guard_runs.change), "" when it
-	// named none -- every guard but run-verify-list.
+	// named none -- every guard but run-verify-list and run-visual.
 	Change string `json:"change,omitempty"`
 }
 
@@ -436,6 +436,7 @@ var GuardHelpers = []string{
 	"review-decide",
 	"review-diff",
 	"run-verify-list",
+	"run-visual",
 }
 
 // RequestBegin is the opening half of one /flow-interactive request's

@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
@@ -65,17 +64,5 @@ func TestCannotAnswerCodes(t *testing.T) {
 		if got := core.CannotAnswer(name); got != want {
 			t.Errorf("CannotAnswer(%q) = %d, want %d", name, got, want)
 		}
-	}
-}
-
-// The sibling command re-execs flow-guard with the guard's name first, in env.Dir; no
-// process starts here. Not parallel: it sets core.SiblingExe.
-func TestSiblingCmdArgv(t *testing.T) {
-	saved := core.SiblingExe
-	t.Cleanup(func() { core.SiblingExe = saved })
-	core.SiblingExe = "/opt/flow-guard"
-	cmd := core.SiblingCmd(core.Env{Dir: "/work", Getenv: func(string) string { return "" }}, "FLOW_GUARD_PLAN_CHECK", "plan-check", "a", "b")
-	if cmd.Path != "/opt/flow-guard" || !slices.Equal(cmd.Args, []string{"/opt/flow-guard", "plan-check", "a", "b"}) || cmd.Dir != "/work" {
-		t.Fatalf("path %q args %q dir %q", cmd.Path, cmd.Args, cmd.Dir)
 	}
 }

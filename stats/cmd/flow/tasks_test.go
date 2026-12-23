@@ -300,9 +300,7 @@ func TestTickTaskStopsAtBareHeadingWithNoFollowingTask(t *testing.T) {
 
 func TestTickTaskStopsAtHeadingWithNothingAfterTheHashes(t *testing.T) {
 	t.Parallel()
-	// "##" with nothing following it (no space, no text) is a heading
-	// BODY_BOUNDARY_RE closes on too -- the old headingPattern required a
-	// literal trailing space and would have missed this line entirely.
+	// "##" with nothing following it (no space, no text) closes a body too.
 	// No task line follows either, so a missed boundary here can only be
 	// caught by a step-checkbox-shaped line past the heading being
 	// wrongly ticked -- with a following task line present, the task

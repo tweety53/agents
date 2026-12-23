@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tweety53/agents/stats/internal/guard/plans"
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
@@ -1034,7 +1035,7 @@ func parseDepartures(report []byte) (int, bool) {
 }
 
 // departures reads each visual verifier row's report: the worktree's
-// .flow/sdd/verify-report-<key>.md first, then the saved
+// .flow/changes/<change>/verify-report-<key>.md first, then the saved
 // reports.<repo>.verify-report-<key>.md copy. A round whose report is found
 // nowhere, or carries no departures: line, is left out.
 func departures(project, change string, ds []records.Dispatch, roots []string, saved savedFile) []roundDepartures {
@@ -1046,7 +1047,7 @@ func departures(project, change string, ds []records.Dispatch, roots []string, s
 		file := "verify-report-" + d.Key + ".md"
 		var report []byte
 		for _, root := range roots {
-			if b, err := os.ReadFile(filepath.Join(root, ".flow", "sdd", file)); err == nil {
+			if b, err := os.ReadFile(filepath.Join(plans.ChangeDir(filepath.Join(root, ".flow", "changes"), change), file)); err == nil {
 				report = b
 				break
 			}

@@ -55,9 +55,6 @@ func (c *ic) commit() error {
 					subj = v
 				}
 			}
-			if subj == "" && c.linkOnly(o, rb) {
-				subj = "chore(spectre): merge order"
-			}
 			if subj == "" && len(c.implPaths(c.wt[o], rb)) > 0 {
 				return c.stopAs("subject-not-given", "commit-two", "no implementation subject given for "+c.wt[o]+" — pass "+c.wt[o]+"=<subject>")
 			}

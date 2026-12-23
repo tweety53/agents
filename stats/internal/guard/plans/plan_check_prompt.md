@@ -5,8 +5,9 @@ You have no tools — judge only from stdin; do not invent unverified codebase c
 
 ## Checks
 
-One `### <check>` section each (`No finding.`, `not run — <why>`, or `**F<k>** [blocker|finding|advisory] <artifact> — <what is wrong>`).
+Report each defect as one entry of `findings`: `severity`, `check` (the check's title below), `artifact` (the file and line or section) and `text` (what is wrong). An empty list means every check ran and found nothing.
 `blocker` = cannot execute or contradicts itself; `finding` = clear defect with a fix; `advisory` = optional. No praise, summary, or filler.
+A check you could not run is a `finding` whose `text` says why; never leave it out.
 
 ### 1. Ambiguities and untested requirements
 Ambiguous tasks, internal contradictions, decided behaviours lacking test/verification coverage, or untested SQL/migrations/queries.
@@ -17,8 +18,6 @@ Unrequested abstractions (single caller), configurability, speculative cases, or
 ### 3. UI and visual gaps
 If user-visible output can change: unresolved `## Undrawn` items, missing capture/visual verification, or comparisons ordered before their capture task.
 
-Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-CHECK-FINDINGS <count>`.
-
 ## Decision
 
 1. **Tasks:** list every task once with `depends` (the ids of earlier tasks it needs: it reads their code or output, or edits after them) and `paths` (every file or directory it creates or edits, plus any shared sequence directory it adds to, such as a migrations directory). Paths are relative to the task's repo, prefixed `<repo>/` when `tasks.md` has `## <repo>` headings (e.g. `web/src/a.ts`). Tasks that neither depend on each other nor share a path are built in parallel, so leave no dependency or path out. Tasks that edit sources of one compile unit (such as one Gradle module) form a chain in `tasks.md` order: parallel compiles share a daemon and exhaust its heap. A task whose `paths` number about 20 or more, or span several unrelated layers or concerns, is a `finding` in check 2: it must be split at natural seams into smaller tasks.
@@ -27,12 +26,15 @@ Last line of the report: `PLAN-CHECK-CLEAN` (zero `blocker`/`finding`) or `PLAN-
 
 ## Answer format
 
-Report, then a line reading exactly `===DECISION===`, then the decision JSON alone (one-line `reason`s, nothing after):
+One JSON object, with one-line `text`s and `reason`s:
 
 ```json
 {
-  "tasks": [{ "id": "1", "depends": [], "paths": ["src/a.go"] }, { "id": "2", "depends": ["1"], "paths": ["src/b.go"] }],
-  "panel": [{ "slots": ["primary"], "reason": "…" }],
-  "visual": { "verify": "required", "reason": "…" }
+  "findings": [{ "severity": "finding", "check": "Ambiguities and untested requirements", "artifact": "tasks.md task 2", "text": "…" }],
+  "decision": {
+    "tasks": [{ "id": "1", "depends": [], "paths": ["src/a.go"] }, { "id": "2", "depends": ["1"], "paths": ["src/b.go"] }],
+    "panel": [{ "slots": ["primary"], "reason": "…" }],
+    "visual": { "verify": "required", "reason": "…" }
+  }
 }
 ```

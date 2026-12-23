@@ -21,13 +21,10 @@ const changeUsage = `usage: flow change save [-addr url] [-timeout dur] [-C dir]
        flow change file [-addr url] [-timeout dur] [-C dir] <name> <path>
 
 save keeps the files of a change that outlive its worktree in flowd
-(KAN-1073): its plan, <wt>/.flow/changes/<name>/tasks.md or else
-<wt>/.flow/sdd/<name>/tasks.md, saved as tasks.md, the plan.md beside
-either, saved as plan.md, and
-<wt>/.flow/sdd/<name>/self-review-context.md, <wt> the git worktree
--C names (default: cwd). Each is optional: a
+(KAN-1073): tasks.md, plan.md and self-review-context.md under
+<wt>/.flow/changes/<name>/, <wt> the git worktree -C names (default: cwd). Each is optional: a
 change holding none saves nothing and exits 0. It also keeps every *-report-*.md and
-visual-manifest-*.json under .flow/sdd/ of that worktree and of every
+visual-manifest-*.json under .flow/changes/<name>/ of that worktree and of every
 other worktree the change's record names, each as
 reports.<repository>.<file>; one that cannot be read or saved is skipped. The plan stage runs it once the plan is decided, so a
 live change whose worktree loses its plan still shows its tasks; every
@@ -38,20 +35,10 @@ file prints one saved file's body on stdout; exit 1 when flowd holds none.
 Both exit 2 when flowd cannot be reached, and on a usage mistake.
 `
 
-// changeSavedFiles are the files a change may hold that outlive its
-// worktree, each by its saved path and its location under the worktree:
-// tasks.md and plan.md, each in either of its two places, then the
-// self-review bundle.
+// changeSavedFiles are the files of a change's directory that outlive its
+// worktree, each saved under its own name.
 // remove-change-worktrees' save gate mirrors this list.
-func changeSavedFiles(name string) [][2]string {
-	return [][2]string{
-		{"tasks.md", filepath.Join(".flow", "changes", name, "tasks.md")},
-		{"tasks.md", filepath.Join(".flow", "sdd", name, "tasks.md")},
-		{"plan.md", filepath.Join(".flow", "changes", name, "plan.md")},
-		{"plan.md", filepath.Join(".flow", "sdd", name, "plan.md")},
-		{"self-review-context.md", filepath.Join(".flow", "sdd", name, "self-review-context.md")},
-	}
-}
+var changeSavedFiles = []string{"tasks.md", "plan.md", "self-review-context.md"}
 
 // runChange implements `flow change save|file`.
 func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -89,14 +76,12 @@ func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 		return 2
 	}
 	name := fset.Arg(0)
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return 1
-		}
-		f.dir = wd
+	dir, err := deps.workDir(f.dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return 1
 	}
+	f.dir = dir
 	projectKey, _, err := deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
@@ -119,17 +104,10 @@ func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 		fmt.Fprintf(stderr, "flow: change save: %s is not inside a git worktree: %v\n", f.dir, err)
 		return 1
 	}
-	// The first plan found is saved and so is the bundle (checked under
-	// .flow/sdd/); a missing one is skipped, while one that exists but cannot be read exits 1.
-	var files [][2]string
-	var bodies []string
-	savedKind := map[string]bool{}
-	for _, file := range changeSavedFiles(name) {
-		if savedKind[file[0]] {
-			continue
-		}
-		p := filepath.Join(wt, file[1])
-		b, err := os.ReadFile(p)
+	// A missing file is skipped, while one that exists but cannot be read exits 1.
+	var files, bodies []string
+	for _, file := range changeSavedFiles {
+		b, err := os.ReadFile(filepath.Join(changeRoot(wt, name), file))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -137,7 +115,6 @@ func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 			fmt.Fprintf(stderr, "flow: change save: %v\n", err)
 			return 1
 		}
-		savedKind[file[0]] = true
 		files = append(files, file)
 		bodies = append(bodies, string(b))
 	}
@@ -145,9 +122,9 @@ func runChange(ctx context.Context, deps cmdDeps, args []string, getenv func(str
 	files, bodies = append(files, reports...), append(bodies, reportBodies...)
 	for i, file := range files {
 		_, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (struct{}, error) {
-			return struct{}{}, cl.PutChangeFile(ctx, projectKey, name, file[0], bodies[i])
+			return struct{}{}, cl.PutChangeFile(ctx, projectKey, name, file, bodies[i])
 		})
-		if code := changeCallExit(err, "save", stderr); code != 0 && !strings.HasPrefix(file[0], "reports.") {
+		if code := changeCallExit(err, "save", stderr); code != 0 && !strings.HasPrefix(file, "reports.") {
 			return code
 		}
 	}
@@ -171,13 +148,13 @@ func changeCallExit(err error, verb string, stderr io.Writer) int {
 }
 
 // changeReports reads every dispatch report and measure manifest the run
-// left under .flow/sdd/ of wt and of every other worktree the
+// left under .flow/changes/<name>/ of wt and of every other worktree the
 // change's record names, each by its saved path reports.<repository>.<file>,
 // <repository> the worktree's main checkout's basename. Reports are evidence,
 // never a gate: a record that cannot be read leaves wt alone, a worktree or
 // file that cannot be read is skipped, and a report flowd refuses is named
 // on stderr and leaves the save's exit alone.
-func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, name, wt string) (files [][2]string, bodies []string) {
+func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey, name, wt string) (files, bodies []string) {
 	dirs := []string{wt}
 	var record struct {
 		Worktrees map[string]json.RawMessage `json:"worktrees"`
@@ -192,14 +169,14 @@ func changeReports(ctx context.Context, deps cmdDeps, f recordIdentityFlags, pro
 			continue
 		}
 		for _, pattern := range []string{"*-report-*.md", "visual-manifest-*.json"} {
-			matches, _ := filepath.Glob(filepath.Join(dir, ".flow", "sdd", pattern))
+			matches, _ := filepath.Glob(filepath.Join(changeRoot(dir, name), pattern))
 			for _, m := range matches {
 				b, err := os.ReadFile(m)
 				if err != nil {
 					continue
 				}
 				saved := "reports." + filepath.Base(main) + "." + filepath.Base(m)
-				files, bodies = append(files, [2]string{saved, m}), append(bodies, string(b))
+				files, bodies = append(files, saved), append(bodies, string(b))
 			}
 		}
 	}

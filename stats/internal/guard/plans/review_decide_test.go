@@ -3,14 +3,13 @@ package plans
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
-
-// rdPolicy gives the decider one pair and panel-reviewer two base pairs.
-var rdPolicy = pjPolicy(dgpvPolicy, `"panel-reviewer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
 
 // rdDiff changes two files, so the trivial skip does not apply.
 const rdDiff = "diff --git a/api/auth/login.go b/api/auth/login.go\n+cache\n+cache2\n" +
@@ -33,68 +32,63 @@ func rdFixtureDiff(t *testing.T, diffText string) (wt string, args []string) {
 	return wt, []string{wt, "3", brief, diff}
 }
 
-// TestReviewDecidePrintsPrimaryPair: the decider is shown the allowed pairs, the request and the
-// diff, never the review catalog; primary is printed with the pair it picks.
-func TestReviewDecidePrintsPrimaryPair(t *testing.T) {
+// rdReview is a decider answer asking for the review.
+var rdReview = pjStructured(`{"review":true,"reason":"core"}`)
+
+// TestReviewDecidePrintsPrimary: the decider is held to the schema and shown the request and the
+// diff, no pairs; the primary slot is printed without one.
+func TestReviewDecidePrintsPrimary(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixture(t)
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"core"}]}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-	if r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	if r.Out != "panel-3-primary opus/flow-medium" {
-		t.Errorf("stdout %q", r.Out)
+	stub := newPJStub(t, rdReview)
+	r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
+	if r.Rc != 0 || r.Out != "panel-3-primary" {
+		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
 	in := stub.stdin(t)
-	for _, want := range []string{"## Allowed pairs\n\nopus/flow-low\nopus/flow-medium\n\n## The request", "Request 7: cache the login lookup.", "+cache"} {
+	for _, want := range []string{"## The request\n\nRequest 7: cache the login lookup.", "+cache"} {
 		if !strings.Contains(in, want) {
 			t.Errorf("digest lacks %q", want)
 		}
 	}
-	if system := stub.systemPrompt(t); !strings.Contains(system, "`primary`") || strings.Contains(system, "test-proof") {
-		t.Error("system prompt lacks primary or offers test-proof")
+	if strings.Contains(in, "## Allowed pairs") {
+		t.Error("digest offers allowed pairs")
+	}
+	if argv := stub.argv(t); !slices.Contains(argv, "--json-schema") {
+		t.Errorf("argv %q lacks the schema", argv)
 	}
 }
 
-// TestReviewDecideSkip: an empty panel prints the skip.
+// TestReviewDecideSkip: a no-review answer prints the skip.
 func TestReviewDecideSkip(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixture(t)
-	stub := newPJStub(t, pjJSON(`{"panel":[],"reason":"a comment typo"}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
+	stub := newPJStub(t, pjStructured(`{"review":false,"reason":"a comment typo"}`))
+	r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	if r.Rc != 0 || r.Out != "review-decide: skip — a comment typo" {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
 }
 
-// TestReviewDecideRefusesAndFallsBack: an answer breaking a rule is never asked again; it falls
-// back to primary on panel-reviewer's first base pair, stderr
-// naming the cause.
-func TestReviewDecideRefusesAndFallsBack(t *testing.T) {
+// TestReviewDecideUnusableReviews: an unusable answer is never a skip; primary is printed and
+// stderr names the cause.
+func TestReviewDecideUnusableReviews(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		panel string
-		cause string
+		answer core.Result
+		cause  string
 	}{
-		"test-proof beside primary": {`{"slots":["primary"],"pair":"opus/flow-medium"},{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
-		"no primary":                {`{"slots":["test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
-		"bundle":                    {`{"slots":["primary","test-proof"],"pair":"opus/flow-low"}`, "the panel is not primary alone"},
-		"bad pair":                  {`{"slots":["primary"],"pair":"opus/flow-high"}`, "slot primary's pair \"opus/flow-high\" is not one of"},
+		"command fails":        {core.Result{Code: 3}, "exit 3"},
+		"no structured_output": {pjJSON("no idea", ""), "no structured_output"},
+		"wrong type":           {pjStructured(`"text"`), "does not match the schema"},
+		"no verdict":           {pjStructured(`{"reason":"x"}`), "lacks review"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, args := rdFixture(t)
-			stub := newPJStub(t, pjJSON(`{"panel":[`+c.panel+`]}`, ""))
-			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-			if r.Rc != 0 {
-				t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-			}
-			if strings.Contains(stub.stdin(t), "unusable") {
-				t.Error("the decider was asked a second time")
-			}
-			if !strings.HasSuffix(r.Out, "\npanel-3-primary opus/flow-low") || !strings.Contains(r.Out, c.cause) {
-				t.Errorf("out %q err %q, want the fallback naming the cause", r.Out, r.Err)
+			r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), newPJStub(t, c.answer)))
+			if r.Rc != 0 || !strings.HasSuffix(r.Out, "\npanel-3-primary") || !strings.Contains(r.Out, c.cause) {
+				t.Errorf("rc=%d out %q err %q, want primary naming the cause", r.Rc, r.Out, r.Err)
 			}
 		})
 	}
@@ -107,11 +101,11 @@ func TestReviewDecideUsage(t *testing.T) {
 	if err := os.Remove(args[3]); err != nil {
 		t.Fatal(err)
 	}
-	stub := newPJStub(t, pjJSON(`{"panel":[]}`, ""))
-	if r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub)); r.Rc != 2 || stub.ran() {
+	stub := newPJStub(t, rdReview)
+	if r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 2 || stub.ran() {
 		t.Errorf("no diff: rc=%d ran=%v", r.Rc, stub.ran())
 	}
-	if r := runGuard("review-decide", args[:3], pjEnv(t, rdPolicy, stub)); r.Rc != 2 {
+	if r := runGuard("review-decide", args[:3], pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 2 {
 		t.Errorf("three args: rc=%d", r.Rc)
 	}
 }
@@ -121,8 +115,8 @@ func TestReviewDecideUsage(t *testing.T) {
 func TestReviewDecideTrivialSkipsWithoutAsking(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixtureDiff(t, "diff --git a/web/a.tsx b/web/a.tsx\n--- a/web/a.tsx\n+++ b/web/a.tsx\n@@ -1 +1 @@\n-Sav\n+Save\n")
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"}]}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
+	stub := newPJStub(t, rdReview)
+	r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
 	if r.Rc != 0 || stub.ran() || !strings.HasPrefix(r.Out, "review-decide: skip — trivial diff") {
 		t.Fatalf("rc=%d ran=%v out=%q", r.Rc, stub.ran(), r.Out)
 	}
@@ -149,9 +143,9 @@ func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, args := rdFixtureDiff(t, diff)
-			stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"}]}`, ""))
-			r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-			if r.Rc != 0 || !stub.ran() || r.Out != "panel-3-primary opus/flow-low" {
+			stub := newPJStub(t, rdReview)
+			r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
+			if r.Rc != 0 || !stub.ran() || r.Out != "panel-3-primary" {
 				t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 			}
 		})
@@ -163,9 +157,9 @@ func TestReviewDecideSizeRuleExceptions(t *testing.T) {
 func TestReviewDecideHunkDashLinesCount(t *testing.T) {
 	t.Parallel()
 	_, args := rdFixtureDiff(t, "diff --git a/web/a.go b/web/a.go\n--- a/web/a.go\n+++ b/web/a.go\n@@ -1 +1 @@\n--- x\n+++ y\n-a\n+b\n")
-	stub := newPJStub(t, pjJSON(`{"panel":[{"slots":["primary"],"pair":"opus/flow-low"}]}`, ""))
-	r := runGuard("review-decide", args, pjEnv(t, rdPolicy, stub))
-	if r.Rc != 0 || r.Out != "panel-3-primary opus/flow-low" {
+	stub := newPJStub(t, rdReview)
+	r := runGuard("review-decide", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
+	if r.Rc != 0 || r.Out != "panel-3-primary" {
 		t.Fatalf("rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
 	}
 }

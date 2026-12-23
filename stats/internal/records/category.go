@@ -1,10 +1,10 @@
 package records
 
 import (
-	"bufio"
-	"bytes"
 	"regexp"
 	"strings"
+
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 // CategoryRow is one row of the dispatch category table: a dispatch whose
@@ -100,28 +100,16 @@ func FirstTaskID(key string) string {
 	return ""
 }
 
-var (
-	taskLine   = regexp.MustCompile(`^- \[[ xX]\] (\d+)\. `)
-	openerLine = regexp.MustCompile("^\\*\\*Opener:\\*\\*\\s*`?([^`\\s]+)`?")
-)
+var openerLine = regexp.MustCompile("^\\*\\*Opener:\\*\\*\\s*`?([^`\\s]+)`?")
 
 // TaskOpeners maps each task id of a tasks.md to the value of its column-0
 // **Opener:** line; a task with none is absent. Fenced lines are skipped.
 func TaskOpeners(tasksMD []byte) map[string]string {
 	out := map[string]string{}
-	task, fenced := "", false
-	sc := bufio.NewScanner(bytes.NewReader(tasksMD))
-	for sc.Scan() {
-		line := sc.Text()
-		if strings.HasPrefix(line, "```") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
-			continue
-		}
-		if m := taskLine.FindStringSubmatch(line); m != nil {
-			task = m[1]
+	task := ""
+	for i, line := range tasksmd.Unfenced(tasksMD) {
+		if t, ok := tasksmd.ParseLine(i, line); ok {
+			task = t.ID
 		} else if m := openerLine.FindStringSubmatch(line); m != nil && task != "" {
 			out[task] = m[1]
 		}

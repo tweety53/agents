@@ -30,7 +30,7 @@ var integrationAllowList = []string{
 const maxFixtureBytes = 50 * 1024
 
 // guardtestRepoHelpers are the guardtest names that build real git repos.
-var guardtestRepoHelpers = []string{"FxGit", "FixtureRepoWithOrigin", "BuildGuard", "RepoShape"}
+var guardtestRepoHelpers = []string{"FxGit", "FixtureRepoWithOrigin", "RepoShape"}
 
 // bannedTestNames are file-name patterns for historical or ticket-named tests.
 var bannedTestNames = []string{"kan-*", "[vV][0-9]*", "*_migration_test.go", "legacy*", "drop_*"}
@@ -189,12 +189,6 @@ func TestHygienePolicy(t *testing.T) {
 					t.Errorf("%s: guardtest.%s builds a real repo outside the integration allow-list", at(sel), sel.Sel.Name)
 				}
 			}
-			ast.Inspect(tf.file, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "RunSibling" {
-					t.Errorf("%s: RunSibling spawns a process outside the integration allow-list", at(id))
-				}
-				return true
-			})
 		}
 		for _, sel := range selectors(tf.file, localNames(tf.file, pathHTTPTest)) {
 			switch sel.Sel.Name {

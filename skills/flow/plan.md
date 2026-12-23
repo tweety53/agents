@@ -46,19 +46,18 @@ Then write to `<changeRoot>`:
 ## 3. Plan check
 
 ```bash
-flow-guard plan-check <worktree> <changeRoot> <abs-worktree>/.flow/sdd/decision.json
+flow-guard plan-check <worktree> <changeRoot> <changeRoot>/decision.json
 ```
 
-If it fails, fix what it names in `plan.md` or `tasks.md` and re-run; stop on any other cause. Otherwise the report's last line decides:
+If it exits 2 over a defect in `plan.md` or `tasks.md`, fix that and re-run; on any other cause, an unusable answer included, stop and report the printed cause. Otherwise the report's last line decides:
 
 - `PLAN-CHECK-CLEAN`: go on.
 - `PLAN-CHECK-FINDINGS <n>`: fix the defects that involve no choice; ask about the rest, and record an accepted one in `plan.md` as `Accepted: <finding> — <why>`. Re-run when tasks, their order or their paths changed.
-- `PLAN-CHECK-NOT-RUN`: say so in the handoff; it is not clean.
 
 Once no finding is unresolved and the operator has confirmed every decision made or changed since the first confirmation, run (also when resuming here):
 
 ```bash
-flow record decision -change <name> -file <abs-worktree>/.flow/sdd/decision.json
+flow record decision -change <name> -file <changeRoot>/decision.json
 flow change save -C <abs-worktree> <name> || echo 'warning: plan not saved to flowd'
 flow stage end -command '/flow' -stage flow.plan -outcome completed <name>
 ```

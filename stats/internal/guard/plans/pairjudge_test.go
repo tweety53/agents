@@ -206,23 +206,31 @@ func TestPairJudgeFallsBack(t *testing.T) {
 	}
 }
 
-// TestPairJudgeAppendsThePlan: a prompt file under a worktree holding a change
-// reaches the judge followed by that change's plan and tasks.
+// TestPairJudgeAppendsThePlan: a prompt file under <changeRoot>/pair-judge reaches
+// the judge followed by that change's plan and tasks; with no tasks.md there, as in
+// /flow-interactive, it reaches the judge alone, whatever another change holds.
 func TestPairJudgeAppendsThePlan(t *testing.T) {
 	t.Parallel()
-	wt := t.TempDir()
-	digest := filepath.Join(wt, ".flow", "sdd", "pair-judge", "task-1.md")
-	guardtest.WriteFile(t, digest, "Tasks: 1\n")
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "changes", "c", "tasks.md"), "- [ ] 1. add the lock")
-	guardtest.WriteFile(t, filepath.Join(wt, ".flow", "changes", "c", "plan.md"), "# c\n\nthe goal\n\n## Approach\n\nthe detail\n")
-	stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
-	policy := pjPolicy(`"implementer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
-	if r := runGuard("pair-judge", []string{"implementer", digest}, pjEnv(t, policy, stub)); r.Rc != 0 {
-		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
-	}
-	want := "Tasks: 1\n\n## Tasks (tasks.md)\n\n- [ ] 1. add the lock\n\n## Plan (plan.md)\n\n# c\n\nthe goal\n\n## Approach\n\nthe detail\n\n"
-	if got := stub.stdin(t); got != want {
-		t.Errorf("stdin = %q, want %q", got, want)
+	for name, c := range map[string]struct{ change, want string }{
+		"its change holds a plan": {"c", "Tasks: 1\n\n## Tasks (tasks.md)\n\n- [ ] 1. add the lock\n\n## Plan (plan.md)\n\n# c\n\nthe goal\n\n## Approach\n\nthe detail\n\n"},
+		"no plan beside it":       {"session", "Tasks: 1\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wt := t.TempDir()
+			digest := filepath.Join(core.ChangeRoot(wt, c.change), "pair-judge", "task-1.md")
+			guardtest.WriteFile(t, digest, "Tasks: 1\n")
+			guardtest.WriteFile(t, filepath.Join(core.ChangeRoot(wt, "c"), "tasks.md"), "- [ ] 1. add the lock")
+			guardtest.WriteFile(t, filepath.Join(core.ChangeRoot(wt, "c"), "plan.md"), "# c\n\nthe goal\n\n## Approach\n\nthe detail\n")
+			stub := newPJStub(t, pjJSON("PAIR: opus/flow-low\nREASON: r", ""))
+			policy := pjPolicy(`"implementer":{"base":["opus/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
+			if r := runGuard("pair-judge", []string{"implementer", digest}, pjEnv(t, policy, stub)); r.Rc != 0 {
+				t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
+			}
+			if got := stub.stdin(t); got != c.want {
+				t.Errorf("stdin = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
@@ -471,19 +479,21 @@ func pjChildEnviron(base string) func() []string {
 	}
 }
 
-// TestJudgeArgvGolden pins the whole headless argv both judges -- pair-judge
-// (no tools) and plan-check (Read,Grep,Glob) -- hand the runner, which
-// pjClaudeArgv alone builds.
+// TestJudgeArgvGolden pins the whole headless argv every judge hands the runner, which
+// pjClaudeArgv alone builds; a schema adds --json-schema and nothing else.
 func TestJudgeArgvGolden(t *testing.T) {
 	t.Parallel()
-	for _, tools := range []string{"", "Read,Grep,Glob"} {
+	for _, c := range []struct{ tools, schema string }{{"", ""}, {"Read,Grep,Glob", ""}, {"", `{"type":"object"}`}} {
 		stub := newPJStub(t, pjJSON("x", ""))
 		rows := map[string][]core.PolicyRow{"decider": {{Pairs: []string{"opus/flow-medium"}}}}
-		pjRun(pjEnv(t, "{}", stub), rows, "decider", "SYS", []byte("d"), tools, time.Minute)
-		want := []string{"-p", "--model", "opus", "--effort", "medium", "--tools", tools, "--setting-sources", "",
+		pjRun(pjEnv(t, "{}", stub), rows, "decider", "SYS", []byte("d"), c.tools, c.schema, time.Minute)
+		want := []string{"-p", "--model", "opus", "--effort", "medium", "--tools", c.tools, "--setting-sources", "",
 			"--strict-mcp-config", "--no-session-persistence", "--output-format", "json", "--system-prompt", "SYS"}
+		if c.schema != "" {
+			want = append(want, "--json-schema", c.schema)
+		}
 		if got := stub.argv(t); !slices.Equal(got, want) {
-			t.Errorf("tools %q: argv\n%q\nwant\n%q", tools, got, want)
+			t.Errorf("%+v: argv\n%q\nwant\n%q", c, got, want)
 		}
 	}
 }
@@ -520,26 +530,17 @@ func TestPairJudgeCrossHarnessFiltering(t *testing.T) {
 		t.Errorf("agy judge saw wrong candidates:\n%s", sys)
 	}
 
-	// Fallback when role has no agy/* pairs: picks from all available agy/* tiers.
-	claudeOnly := pjPolicy(`"implementer":{"base":["opus/flow-medium"],"optin":[],"marked":[]}`)
-	agyFallbackStub := newPJStub(t, pjJSON("PAIR: agy/pro\nREASON: fallback", ""))
-	r = runGuard("pair-judge", []string{"--harness", "antigravity", "implementer", pjDigest(t, "complex change")}, pjEnv(t, claudeOnly, agyFallbackStub))
-	if r.Rc != 0 || !strings.HasPrefix(r.Out, "pro default judge fallback") {
-		t.Fatalf("agy fallback: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
-	}
-	if sys := sysOf(agyFallbackStub); !strings.Contains(sys, "agy/flash_lite") || !strings.Contains(sys, "agy/pro") {
-		t.Errorf("agy fallback did not offer all tiers:\n%s", sys)
-	}
-
-	// Fallback when role has only agy/* pairs on Claude harness: picks from all available Claude pairs.
-	agyOnly := pjPolicy(`"implementer":{"base":["agy/flash"],"optin":[],"marked":[]},"fixer":{"base":["sonnet/flow-low","opus/flow-medium"],"optin":[],"marked":[]}`)
-	claudeFallbackStub := newPJStub(t, pjJSON("PAIR: sonnet/flow-low\nREASON: fallback", ""))
-	r = runGuard("pair-judge", []string{"implementer", pjDigest(t, "simple fix")}, pjEnv(t, agyOnly, claudeFallbackStub))
-	if r.Rc != 0 || !strings.HasPrefix(r.Out, "sonnet low judge fallback") {
-		t.Fatalf("claude fallback: rc=%d out=%q err=%q", r.Rc, r.Out, r.Err)
-	}
-	if sys := sysOf(claudeFallbackStub); !strings.Contains(sys, "sonnet/flow-low") || strings.Contains(sys, "agy/") {
-		t.Errorf("claude fallback saw wrong candidates:\n%s", sys)
+	// A role with no pair for the harness fails, whatever the other roles have.
+	oneSided := pjPolicy(`"implementer":{"base":["opus/flow-medium"],"optin":[],"marked":[]},"fixer":{"base":["agy/flash"],"optin":[],"marked":[]}`)
+	for name, args := range map[string][]string{
+		"no agy pair":    {"--harness", "antigravity", "implementer"},
+		"no claude pair": {"fixer"},
+	} {
+		stub := newPJStub(t, pjAnswer)
+		r := runGuard("pair-judge", append(args, pjDigest(t, "x")), pjEnv(t, oneSided, stub))
+		if r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, "base pair to pick from") || stub.ran() {
+			t.Errorf("%s: rc=%d stdout=%q err=%q ran=%v, want 2 with no pick and no judge", name, r.Rc, r.Stdout, r.Err, stub.ran())
+		}
 	}
 }
 
@@ -612,7 +613,7 @@ func TestPairJudgeOperatorOptIn(t *testing.T) {
 func TestPairJudgeOperatorPairIgnoredOnAntigravity(t *testing.T) {
 	t.Parallel()
 	stub := newPJStub(t, pjJSON("PAIR: agy/flash\nREASON: r", ""))
-	policy := pjPolicy(`"operator-asked":{"base":["opus/flow-low"],"optin":["fable/flow-high"],"marked":[]}`)
+	policy := pjPolicy(`"operator-asked":{"base":["opus/flow-low","agy/flash","agy/pro"],"optin":["fable/flow-high"],"marked":[]}`)
 	r := runGuard("pair-judge", []string{"--harness", "antigravity", "operator-asked", pjDigest(t, "Pair: fable high\n")}, pjEnv(t, policy, stub))
 	if r.Rc != 0 || strings.Contains(r.Stdout, " operator ") || !strings.Contains(r.Stdout, "Pair line ignored") || !stub.ran() {
 		t.Errorf("rc=%d stdout=%q ran=%v, want 0, a judged pick naming the ignored Pair line", r.Rc, r.Stdout, stub.ran())

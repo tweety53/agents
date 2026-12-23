@@ -16,7 +16,6 @@ import (
 type rcwFx struct {
 	dir, repo, wt string
 	answers       map[string]core.Result
-	vars          map[string]string
 	f             *fx
 }
 
@@ -55,7 +54,6 @@ func rcwCleanWorktree(wt string) map[string]core.Result {
 		g(wt, "ls-files", "--others", "--exclude-standard"):                     ok(""),
 		g(wt, "rev-parse", "--git-dir"):                                         ok(".git\n"),
 		g(wt, "remote", "get-url", "origin"):                                    ok("git@example.com:x.git\n"),
-		g(wt, "-c", "core.askpass=true", "fetch", "--quiet", "origin"):          ok(""),
 		g(wt, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
 		g(wt, "branch", "--show-current"):                                       ok("flow/demo\n"),
 		g(wt, "merge-base", "--is-ancestor", "HEAD", "origin/main"):             ok(""),
@@ -87,7 +85,7 @@ func (fx *rcwFx) set(over map[string]core.Result) {
 // run runs remove-change-worktrees in-process.
 func (fx *rcwFx) run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	fx.f = newFx(fx.dir, fx.answers, fx.vars)
+	fx.f = newFx(fx.dir, fx.answers, nil)
 	return fx.f.run(RemoveChangeWorktrees, append([]string{fx.repo, "demo"}, args...)...)
 }
 

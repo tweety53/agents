@@ -12,7 +12,8 @@ import (
 
 // TestPlanTasks pins how a board row's plan reads: from the first worktree
 // holding the change's tasks.md, a task done when ticked or committed, in
-// progress when a running subagent works on it, and none for a finished change.
+// progress when a running subagent works on it, a fenced example no task, and
+// none for a finished change.
 func TestPlanTasks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -20,7 +21,7 @@ func TestPlanTasks(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	md := "# Tasks\n\n- [x] 1. Ticked\n- [ ] 2. Committed\n  - [ ] a step\n- [ ] 3. Running\n- [ ] 4. Waiting\n"
+	md := "# Tasks\n\n- [x] 1. Ticked\n- [ ] 2. Committed\n  - [ ] a step\n```\n- [ ] 9. Quoted\n```\n- [ ] 3. Running\n- [ ] 4. Waiting\n"
 	if err := os.WriteFile(filepath.Join(dir, "tasks.md"), []byte(md), 0o644); err != nil {
 		t.Fatal(err)
 	}

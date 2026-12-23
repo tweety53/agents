@@ -7,16 +7,11 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// rcwFlowStub puts a `flow` on PATH (found, never run) whose `change file`
-// for each of files answers rcs[i], so the save gate reads flowd's answer
-// from it.
-func rcwFlowStub(t *testing.T, fx *rcwFx, files []string, rcs []int) {
-	t.Helper()
-	bin := fx.dir + "/bin"
-	onPath(t, bin+"/flow")
-	fx.vars = map[string]string{"PATH": bin}
+// rcwFlowAnswers makes `flow change file` for each of files answer rcs[i],
+// so the save gate reads flowd's answer from it.
+func rcwFlowAnswers(fx *rcwFx, files []string, rcs []int) {
 	for i, f := range files {
-		fx.answers[bin+"/flow change file -C "+fx.wt+" demo "+f] = code(rcs[i])
+		fx.answers["flow change file -C "+fx.wt+" demo "+f] = code(rcs[i])
 	}
 }
 
@@ -27,7 +22,7 @@ func TestRemoveChangeWorktreesRefusesBeforeTheSave(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/plan.md", "- [x] 1. done\n")
-	rcwFlowStub(t, fx, []string{"plan.md"}, []int{1})
+	rcwFlowAnswers(fx, []string{"plan.md"}, []int{1})
 	rc, out, errb := fx.run(t)
 	if rc != 1 || !strings.Contains(errb, "flow change save demo has not run") {
 		t.Fatalf("exit %d, want 1 naming the missing save\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
@@ -46,7 +41,7 @@ func TestRemoveChangeWorktreesRefusesWhenFlowdCannotAnswer(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
-	rcwFlowStub(t, fx, []string{"tasks.md"}, []int{2})
+	rcwFlowAnswers(fx, []string{"tasks.md"}, []int{2})
 	rc, out, errb := fx.run(t)
 	if rc != 2 || !strings.Contains(errb, "cannot tell whether flow change save demo has run") {
 		t.Fatalf("exit %d, want 2 naming the unknown save\nstdout:\n%s\nstderr:\n%s", rc, out, errb)
@@ -61,8 +56,8 @@ func TestRemoveChangeWorktreesRefusesAnUnsavedBundle(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
-	guardtest.WriteFile(t, fx.wt+"/.flow/sdd/demo/self-review-context.md", "bundle\n")
-	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 1})
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/self-review-context.md", "bundle\n")
+	rcwFlowAnswers(fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 1})
 	rc, _, errb := fx.run(t)
 	if rc != 1 || !strings.Contains(errb, "self-review-context.md") {
 		t.Fatalf("exit %d, want 1 naming the unsaved bundle\nstderr:\n%s", rc, errb)
@@ -76,8 +71,8 @@ func TestRemoveChangeWorktreesTreatsTheIgnoredPlanAsExpected(t *testing.T) {
 	t.Parallel()
 	fx := rcwNewFx(t)
 	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/tasks.md", "- [x] 1. done\n")
-	guardtest.WriteFile(t, fx.wt+"/.flow/sdd/demo/self-review-context.md", "bundle\n")
-	rcwFlowStub(t, fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 0})
+	guardtest.WriteFile(t, fx.wt+"/.flow/changes/demo/self-review-context.md", "bundle\n")
+	rcwFlowAnswers(fx, []string{"tasks.md", "self-review-context.md"}, []int{0, 0})
 	rc, out, errb := fx.run(t)
 	if rc != 0 || !fx.f.called(g(fx.repo, "worktree", "remove", "--force", fx.wt)) {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", rc, out, errb)

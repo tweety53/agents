@@ -600,8 +600,7 @@ func TestRecordPassRefusesPlaceholderNotes(t *testing.T) {
 // sanity check: a run-record write for a change no checkout of the -C
 // repository carries is refused before the store is contacted, so it never
 // files the row under the wrong project; a change carried by a linked
-// worktree, an archive or a bare .flow/sdd root is accepted
-// from the main checkout.
+// worktree is accepted from the main checkout.
 func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -612,7 +611,6 @@ func TestRecordWriteRefusesAChangeNoCheckoutCarries(t *testing.T) {
 		{"no checkout carries the change", "", false, 2},
 		{"a linked worktree carries it", ".flow/changes/kan-7", true, 0},
 		{"only the archive carries it", ".flow/changes/archive/kan-7", false, 2},
-		{"a flow-fast root carries it", ".flow/sdd/kan-7", true, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			repo := gitRepo(t)
@@ -1450,12 +1448,12 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 }
 
 // changeWorktree is a repository checked out on branch name and carrying
-// .flow/sdd/<name>/ -- a change's worktree, as inferChange reads it.
+// .flow/changes/<name>/ -- a change's worktree, as inferChange reads it.
 func changeWorktree(t *testing.T, name string) string {
 	t.Helper()
 	repo := gitRepo(t)
 	repoOf(t, repo).checkout(repo, name)
-	if err := os.MkdirAll(filepath.Join(repo, ".flow", "sdd", name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".flow", "changes", name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return repo
@@ -1464,7 +1462,7 @@ func changeWorktree(t *testing.T, name string) string {
 func TestInferChange(t *testing.T) {
 	t.Parallel()
 	wt := changeWorktree(t, "kan-7")
-	sub := filepath.Join(wt, ".flow", "sdd", "kan-7")
+	sub := filepath.Join(wt, ".flow", "changes", "kan-7")
 	if got := inferChange(routedDeps(), sub); got != "kan-7" {
 		t.Errorf("inferChange(routedDeps(), worktree subdir) = %q, want kan-7", got)
 	}
@@ -1485,7 +1483,7 @@ func TestInferChange(t *testing.T) {
 }
 
 // A parallel executor's worktree is on <name>-r<n> and carries the change's
-// .flow/sdd/<name>/; a branch merely shaped like it, with no such
+// .flow/changes/<name>/; a branch merely shaped like it, with no such
 // directory, names no change.
 func TestInferChangeExecutorBranch(t *testing.T) {
 	t.Parallel()

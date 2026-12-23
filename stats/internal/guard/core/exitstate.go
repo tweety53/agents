@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/caller"
@@ -86,8 +85,6 @@ func ReadLines(s string) []string {
 	}
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
-
-var Exportable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // EnvHarness is the harness a guard's own stage marks name when its caller
 // passes no --harness: $FLOW_HARNESS, else claude-code under Claude Code's

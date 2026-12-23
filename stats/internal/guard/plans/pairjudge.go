@@ -37,9 +37,10 @@ import (
 // pair-judge role's first base pair, with no tools, CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 (the
 // cwd project's auto-memory index loads despite --setting-sources ""), a 60 s deadline
 // (Env.PairJudgeTimeout in tests), its system prompt pjPrompt filled with the role, its Does line
-// from modelpolicy.Roles and the candidates, and the digest on stdin: the
-// prompt file, followed by the tasks.md and plan.md of the one change in the worktree holding it
-// (planContext; none for a /flow-interactive session), cut at 200 KB. Every reason the command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
+// from modelpolicy.Roles and the candidates, and the digest on stdin: the prompt file,
+// <changeRoot>/pair-judge/<key>.md, followed by <changeRoot>'s tasks.md and plan.md when it holds a
+// tasks.md (planContext; a /flow-interactive session has none), cut at 200 KB. Every reason the
+// command ran for ends with its spend, ` (judge <s>s[, $<cost>])`.
 //
 // FLOW_HEADLESS_API_KEY_FILE, else ~/.config/flow/headless-api-key when it exists, names a file whose
 // key the judge child alone gets as ANTHROPIC_API_KEY ("off" disables it); it is never sent to an
@@ -162,10 +163,10 @@ func pairJudge(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 2
 	}
 	pairLine := core.PairLines.FindAllSubmatch(digest, -1) // the operator's own text, before the plan is appended
-	// The prompt file lives at <worktree>/.flow/sdd/pair-judge/<key>.md.
-	wt := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(psAbs(env, pos[1])))))
-	if plans, _ := filepath.Glob(filepath.Join(wt, ".flow", "changes", "*", "tasks.md")); len(plans) == 1 {
-		digest = append(digest, planContext(filepath.Dir(plans[0]))...)
+	// The prompt file lives at <changeRoot>/pair-judge/<key>.md.
+	root := filepath.Dir(filepath.Dir(psAbs(env, pos[1])))
+	if _, err := os.Stat(filepath.Join(root, "tasks.md")); err == nil {
+		digest = append(digest, planContext(root)...)
 	}
 	digest = pjCap(digest)
 	rows, err := core.PolicyTable(env)
@@ -227,23 +228,7 @@ func pjOperatorPick(rows map[string][]core.PolicyRow, role, harness string, line
 	return pjCandidate{}, ignored + f[0] + " " + f[1] + " is not an opt-in pair of " + role
 }
 
-// pjCandidates is role's Claude base row, parsed (used by headless Claude callers like pair-judge itself).
-func pjCandidates(rows map[string][]core.PolicyRow, role string) []pjCandidate {
-	return pjCandidatesForHarness(rows, role, "claude")
-}
-
-// pjDefaultAgyCandidates is the full Antigravity invoke_subagent Model enum,
-// used when no role in the policy declares any agy/* base pair yet.
-var pjDefaultAgyCandidates = []pjCandidate{
-	{pair: "agy/flash_lite", model: "flash_lite", effort: "default"},
-	{pair: "agy/flash", model: "flash", effort: "default"},
-	{pair: "agy/pro", model: "pro", effort: "default"},
-	{pair: "agy/inherit", model: "inherit", effort: "default"},
-}
-
 // pjCandidatesForHarness returns role's base pairs matching harness ("claude" or "antigravity").
-// If role has none for harness, it falls back to all available base pairs for harness across the
-// policy (and for antigravity, all four invoke_subagent tiers when none are configured anywhere).
 func pjCandidatesForHarness(rows map[string][]core.PolicyRow, role, harness string) []pjCandidate {
 	rs := rows[role]
 	if len(rs) == 0 || len(rs[0].Pairs) == 0 {
@@ -259,35 +244,12 @@ func pjCandidatesForHarness(rows map[string][]core.PolicyRow, role, harness stri
 			cands = append(cands, c)
 		}
 	}
-	if len(cands) > 0 {
-		return cands
-	}
-	// Fallback: role has pairs for another harness only — pick from all available pairs for harness.
-	seen := map[string]bool{}
-	var roles []string
-	for r := range rows {
-		roles = append(roles, r)
-	}
-	slices.Sort(roles)
-	for _, r := range roles {
-		if rrs := rows[r]; len(rrs) > 0 {
-			for _, p := range rrs[0].Pairs {
-				if c, ok := parse(p); ok && !seen[c.pair] {
-					seen[c.pair] = true
-					cands = append(cands, c)
-				}
-			}
-		}
-	}
-	if len(cands) == 0 && harness == "antigravity" {
-		return slices.Clone(pjDefaultAgyCandidates)
-	}
 	return cands
 }
 
 // pjAsk runs the judge; a non-empty cause is why its answer cannot be used.
 func pjAsk(env core.Env, rows map[string][]core.PolicyRow, role string, cands []pjCandidate, digest []byte) (pjCandidate, string, string) {
-	result, spend, cause := pjRun(env, rows, "pair-judge", pjSystemPrompt(role, cands), digest, "", pjDefaultLimit)
+	result, spend, cause := pjRun(env, rows, "pair-judge", pjSystemPrompt(role, cands), digest, "", "", pjDefaultLimit)
 	if cause != "" {
 		return pjCandidate{}, "", cause
 	}
@@ -305,21 +267,26 @@ func pjAsk(env core.Env, rows map[string][]core.PolicyRow, role string, cands []
 // pjClaudeArgv is the one place the headless Claude CLI flags are spelled: the
 // argv every judge (pair-judge, plan-check) hands its runner, claude or
 // FLOW_PAIR_JUDGE_CMD. TestClaudeFlagsInOneSeam keeps them here.
-func pjClaudeArgv(model, effort, tools, system string) []string {
-	return []string{"-p", "--model", model, "--effort", effort,
+func pjClaudeArgv(model, effort, tools, system, schema string) []string {
+	argv := []string{"-p", "--model", model, "--effort", effort,
 		"--tools", tools, "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
 		"--output-format", "json", "--system-prompt", system}
+	if schema != "" {
+		argv = append(argv, "--json-schema", schema)
+	}
+	return argv
 }
 
 // pjRun runs the judge -- headless `claude -p` (or FLOW_PAIR_JUDGE_CMD) on
 // judgeRole's first base pair, under the deadline, with system as its system
 // prompt and digest on stdin -- for pair-judge (role pair-judge) and
 // the other judges alike. tools is the --tools list ("" none) and limit the deadline, which
-// Env.PairJudgeTimeout overrides when set. result is
-// the answer JSON's `result` text; spend the ` (judge <s>s[, $<cost>])`
+// Env.PairJudgeTimeout overrides when set. schema, when non-empty, is the JSON schema the
+// answer must match. result is the answer JSON's `result` text, or with a schema its
+// `structured_output`, whose absence is a cause; spend the ` (judge <s>s[, $<cost>])`
 // suffix; cause, when non-empty, why there is no usable answer, already
 // carrying spend whenever the command ran.
-func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system string, digest []byte, tools string, limit time.Duration) (result, spend, cause string) {
+func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system string, digest []byte, tools, schema string, limit time.Duration) (result, spend, cause string) {
 	var judge pjCandidate
 	if rs := rows[judgeRole]; len(rs) > 0 && len(rs[0].Pairs) > 0 {
 		judge, _ = pjParse(rs[0].Pairs[0])
@@ -337,7 +304,7 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 	if env.PairJudgeTimeout != 0 {
 		limit = env.PairJudgeTimeout
 	}
-	cmd := core.Call{Name: bin, Args: pjClaudeArgv(judge.model, judge.effort, tools, system), Dir: env.Dir,
+	cmd := core.Call{Name: bin, Args: pjClaudeArgv(judge.model, judge.effort, tools, system, schema), Dir: env.Dir,
 		Env: append(core.ChildEnv(env), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), Stdin: bytes.NewReader(digest), Timeout: limit}
 	f := env.Getenv("FLOW_HEADLESS_API_KEY_FILE")
 	if !pjAnthropicBase(cmd.Env) {
@@ -359,8 +326,9 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 	start := time.Now()
 	r := core.Runner(env)(cmd)
 	var ans struct {
-		Result string   `json:"result"`
-		Cost   *float64 `json:"total_cost_usd"`
+		Result     string          `json:"result"`
+		Structured json.RawMessage `json:"structured_output"`
+		Cost       *float64        `json:"total_cost_usd"`
 	}
 	jerr := json.Unmarshal(r.Stdout, &ans)
 	elapsed := time.Since(start)
@@ -383,6 +351,10 @@ func pjRun(env core.Env, rows map[string][]core.PolicyRow, judgeRole, system str
 		return "", spend, fmt.Sprintf("judge %s exit %d: %s", filepath.Base(bin), r.Code, strings.TrimSpace(string(r.Stderr))) + spend
 	case jerr != nil:
 		return "", spend, "judge answer is not JSON: " + strings.TrimSpace(string(r.Stdout)) + spend
+	case schema != "" && (len(ans.Structured) == 0 || string(ans.Structured) == "null"):
+		return "", spend, "judge answer has no structured_output: " + strings.TrimSpace(ans.Result) + spend
+	case schema != "":
+		return string(ans.Structured), spend, ""
 	}
 	return ans.Result, spend, ""
 }
@@ -414,4 +386,12 @@ func pjAnthropicBase(environ []string) bool {
 	}
 	u, err := url.Parse(base)
 	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "api.anthropic.com")
+}
+
+// psAbs is p resolved against env.Dir; empty and absolute paths unchanged.
+func psAbs(env core.Env, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(env.Dir, p)
 }

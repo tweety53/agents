@@ -34,12 +34,12 @@ internal/web/dist/index.html: $(shell find web/src -type f) web/index.html web/p
 # go build ./... stays first: it compiles every library the -o lines skip, and
 # a compile error fails before either bin/ artifact is rewritten. The -o lines
 # make bin/flowd and bin/flow real files (go build ./... discards binaries).
-# Nothing runs bin/flow-guard-hook; setup.sh global installs the hooks.
+# restart installs bin/flow on the operator PATH, so the Go variables are cleared:
+# a cross-compiling shell never installs a foreign binary.
 build: web-dist
 	go build ./...
 	go build -o bin/flowd ./cmd/flowd
-	go build -o bin/flow  ./cmd/flow
-	go build -o bin/flow-guard-hook ./cmd/flow-guard-hook
+	env -u GOOS -u GOARCH -u GOFLAGS go build -o bin/flow ./cmd/flow
 
 # Brings up the dedicated flow-postgres container (see docker-compose.yml).
 # Does not touch any other compose stack running on this machine.
@@ -85,10 +85,10 @@ restart: build
 	# `up -d` only: never restart the store container (kills live writes).
 	docker compose up -d
 	# Half the behaviour lives in cmd/flow, which a daemon restart does not refresh,
-	# and bin/flow is not on PATH. The Go variables are cleared so a cross-compiling
-	# shell never installs a foreign binary.
+	# and bin/flow is not on PATH. Renamed into place, so a running flow is never
+	# overwritten.
 	@mkdir -p $(dir $(LIVE_CLI))
-	env -u GOOS -u GOARCH -u GOFLAGS go build -o $(LIVE_CLI).tmp ./cmd/flow
+	cp bin/flow $(LIVE_CLI).tmp
 	mv -f $(LIVE_CLI).tmp $(LIVE_CLI)
 	ln -sf flow $(dir $(LIVE_CLI))flow-guard
 	@echo "restart: installed the flow CLI to $(LIVE_CLI)"

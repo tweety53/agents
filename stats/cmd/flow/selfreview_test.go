@@ -374,7 +374,7 @@ func linkedWorktree(t *testing.T, repo, name string) string {
 // TestSelfReviewBundleWritesTheContextFile drives the bundle end to end
 // from inside the change's worktree: the CLI asks the daemon to assemble
 // it (the assembly itself is internal/api's), prints the bundle and writes the same bytes to
-// .flow/sdd/<change>/self-review-context.md.
+// .flow/changes/<change>/self-review-context.md.
 func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 	t.Parallel()
 	repo := gitRepo(t)
@@ -398,7 +398,7 @@ func TestSelfReviewBundleWritesTheContextFile(t *testing.T) {
 	if len(paths) != 1 || strings.HasSuffix(paths[0], "/files/self-review-context.md") {
 		t.Errorf("requests = %v, want the assembly route only", paths)
 	}
-	written, err := os.ReadFile(filepath.Join(wt, ".flow/sdd/demo/self-review-context.md"))
+	written, err := os.ReadFile(filepath.Join(wt, ".flow/changes/demo/self-review-context.md"))
 	if err != nil {
 		t.Fatalf("context file not written: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestSelfReviewBundleWithoutWorktreeReadsTheSavedBundle(t *testing.T) {
 		env.get, strings.NewReader(""), &stdout, &stderr); code != 0 || len(paths) != 1 || !strings.HasSuffix(paths[0], "/demo/files/self-review-context.md") {
 		t.Errorf("another change's worktree: exit = %d requests = %v, want the saved bundle only", code, paths)
 	}
-	if _, err := os.Stat(filepath.Join(other, ".flow/sdd/demo/self-review-context.md")); err == nil {
+	if _, err := os.Stat(filepath.Join(other, ".flow/changes/demo/self-review-context.md")); err == nil {
 		t.Errorf("another change's worktree gained a context file")
 	}
 

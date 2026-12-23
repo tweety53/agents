@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"regexp"
 	"strings"
 
@@ -21,10 +21,11 @@ var (
 // workspaceCommand returns the Runs cell of verb's row in m's
 // `## workspace isolation` command table, or "".
 func (c *ic) workspaceCommand(m, verb string) string {
-	get := c.sibling("project-get", m, "workspace isolation")
-	get.Stderr = nil
-	out, _ := c.capture(get)
-	for _, l := range core.ReadLines(out) {
+	env := c.env
+	env.Dir = "/"
+	var out bytes.Buffer
+	core.Nested("project-get", []string{m, "workspace isolation"}, env, &out, io.Discard)
+	for _, l := range core.ReadLines(out.String()) {
 		f := strings.Split(l, "|")
 		if len(f) < 2 {
 			continue
@@ -50,7 +51,7 @@ func icWithID(command, id string) string {
 // flow.self-review stage run -- the self-review pass's land marker, in
 // place of a committed report (KAN-1073). ok false when flowd cannot answer.
 func (c *ic) selfReviewCompleted() (done, ok bool) {
-	switch c.pass("/", nil, "flow", "stage", "completed", "-C", c.main, "-stage", "flow.self-review", c.name) {
+	switch _, rc := c.flow(nil, "stage", "completed", "-C", c.main, "-stage", "flow.self-review", c.name); rc {
 	case 0:
 		return true, true
 	case 1:
@@ -63,7 +64,7 @@ func (c *ic) selfReviewCompleted() (done, ok bool) {
 // selfReviewPassRow: the change holds a completed self-review-<name>-pass
 // dispatch row, the pass the flow.self-review stage mark stands for.
 func (c *ic) selfReviewPassRow() (bool, error) {
-	out, rc := c.out("/", "flow", "record", "dispatches", "-change", c.name, "-C", c.main)
+	out, rc := c.flow(nil, "record", "dispatches", "-change", c.name, "-C", c.main)
 	if rc != 0 {
 		return false, c.die("self-review-state-unknown", "flowd cannot list the dispatches of %s — nothing was removed", c.name)
 	}
@@ -110,7 +111,7 @@ func (c *ic) cleanup() error {
 	// optional); a re-run past a removed canonical worktree already saved,
 	// since remove-change-worktrees refuses one holding an unsaved file.
 	if c.findCanonical() {
-		out, rc := c.out("/", "flow", "change", "save", "-C", c.canon, c.name)
+		out, rc := c.flow(nil, "change", "save", "-C", c.canon, c.name)
 		if out != "" {
 			fmt.Fprintln(c.stdout, out)
 		}
@@ -179,13 +180,6 @@ func (c *ic) cleanup() error {
 			}
 		}
 	}
-	sd, _ := c.out("/", "flow", "state", "dir", "-C", c.main)
-	if art := sd + "/" + c.name + "-proposal-artifact.html"; core.IsFile(art) {
-		os.Remove(art)
-		c.say("PROPOSAL-ARTIFACT: removed")
-	} else {
-		c.say("PROPOSAL-ARTIFACT: none to remove")
-	}
 	keep := []string{}
 	for _, w := range c.wt {
 		if core.IsDir(w) {
@@ -245,5 +239,5 @@ func (c *ic) removeWorkspace(m, id string) (row string, failed bool) {
 }
 
 func (c *ic) bashIn(dir, command string) int {
-	return c.pass(dir, nil, "bash", "-c", command)
+	return c.pass(dir, "bash", "-c", command)
 }

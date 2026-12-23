@@ -76,7 +76,7 @@ run without Docker.
 
 ## flow-guard
 
-`flow-guard` is the `flow` binary invoked through a symlink (`cmd/flow/guard.go`); every guard runs as `flow-guard <name>`, resolving to `~/.local/bin/flow-guard`, which `setup.sh global` builds from the main checkout. Each dispatched guard is recorded in `guard_runs` (guard, exit class `clear`/`fired`/`cannot-answer`, runtime, `reasons`) through a JSON line in `guard-runs.jsonl` under `FLOW_STATE_DIR`; `FLOW_GUARD_TELEMETRY=off` disables it.
+`flow-guard` is the `flow` binary invoked through a symlink (`cmd/flow/guard.go`); every guard runs as `flow-guard <name>`, resolving to `~/.local/bin/flow-guard`, which `setup.sh global` builds from the main checkout. Each dispatched guard is recorded in `guard_runs` (guard, exit class `clear`/`fired`/`cannot-answer`, runtime, `reasons`) through a JSON line in `guard-runs.jsonl` under `FLOW_STATE_DIR`; `FLOW_GUARD_TELEMETRY=off` disables it. A guard runs `flow` commands and other guards in process, and each nested guard is recorded as its own run.
 
 ## Environment
 

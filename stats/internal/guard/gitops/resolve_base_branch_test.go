@@ -9,7 +9,7 @@ import (
 
 func TestResolveBaseBranch(t *testing.T) {
 	const invalid = "resolve-base-branch: the resolved base branch name is invalid\n"
-	usage := "usage: flow-guard resolve-base-branch [--fetch] <dir>\n"
+	usage := "usage: flow-guard resolve-base-branch [--no-fetch] <dir>\n"
 
 	for _, tc := range []struct {
 		name    string
@@ -176,7 +176,6 @@ func TestResolveBaseBranch(t *testing.T) {
 			base := map[string]core.Result{
 				k("rev-parse", "--git-dir"):                                         ok(".git\n"),
 				k("remote", "get-url", "origin"):                                    ok("git@example.com:x.git\n"),
-				k("rev-parse", "--path-format=absolute", "--git-common-dir"):        ok(dir + "/.git\n"),
 				k("-c", "core.askpass=true", "fetch", "--quiet", "origin"):          ok(""),
 				k("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
 				k("branch", "--show-current"):                                       ok("feat\n"),
@@ -203,6 +202,37 @@ func TestResolveBaseBranch(t *testing.T) {
 	}
 }
 
+// TestResolveBaseBranchFetchPolicy: origin is fetched unless --no-fetch.
+func TestResolveBaseBranchFetchPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		flags     []string
+		wantFetch bool
+	}{
+		{"default fetches", nil, true},
+		{"--no-fetch does not", []string{"--no-fetch"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			k := func(a ...string) string { return "git -C " + dir + " " + strings.Join(a, " ") }
+			fetch := k("-c", "core.askpass=true", "fetch", "--quiet", "origin")
+			f := newFx(t.TempDir(), map[string]core.Result{
+				k("rev-parse", "--git-dir"):      ok(".git\n"),
+				k("remote", "get-url", "origin"): ok("u\n"),
+				fetch:                            ok(""),
+				k("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"): ok("origin/main\n"),
+				k("branch", "--show-current"):                                       ok("feat\n"),
+			}, nil)
+			if rc, out, e := f.run(ResolveBaseBranch, append(tc.flags, dir)...); rc != 0 || out != "main\n" {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, e)
+			}
+			if got := f.called(fetch); got != tc.wantFetch {
+				t.Fatalf("fetched %v, want %v", got, tc.wantFetch)
+			}
+		})
+	}
+}
+
 // TestResolveBaseBranchBoundsEveryCallToOrigin pins kan-1132's self-review,
 // F2: the calls that reach origin carry the rbbRemoteTimeout bound, and run
 // with the credential-free, prompt-free environment.
@@ -212,7 +242,6 @@ func TestResolveBaseBranchBoundsEveryCallToOrigin(t *testing.T) {
 	f := newFx(t.TempDir(), map[string]core.Result{
 		k("rev-parse", "--git-dir"):                                                                      ok(".git\n"),
 		k("remote", "get-url", "origin"):                                                                 ok("u\n"),
-		k("rev-parse", "--path-format=absolute", "--git-common-dir"):                                     ok(dir + "/.git\n"),
 		k("-c", "core.askpass=true", "fetch", "--quiet", "origin"):                                       ok(""),
 		k("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"):                              code(1),
 		k("remote", "show", "origin"):                                                                    ok("  HEAD branch: main\n"),

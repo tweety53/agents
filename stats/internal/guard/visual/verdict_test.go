@@ -9,16 +9,17 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// vvFake answers HEAD for each worktree.
+// vvFake answers HEAD for each worktree, on the branch of change ch.
 func vvFake(heads map[string]string) *guardtest.FakeExec {
 	fx := &guardtest.FakeExec{Answers: map[string]core.Result{}}
 	for wt, h := range heads {
+		fx.Answers["git -C "+wt+" symbolic-ref --quiet --short HEAD"] = ok("flow/ch\n")
 		fx.Answers["git -C "+wt+" rev-parse HEAD"] = ok(h + "\n")
 	}
 	return fx
 }
 
-// vvReport writes the verifier report visual-verify-<key> into canon, with
+// vvReport writes change ch's verifier report visual-verify-<key> into canon, with
 // lines after its status.
 func vvReport(t *testing.T, canon, key, status string, lines ...string) {
 	t.Helper()
@@ -26,12 +27,12 @@ func vvReport(t *testing.T, canon, key, status string, lines ...string) {
 	for _, l := range lines {
 		body += "- " + l + "\n"
 	}
-	guardtest.WriteFile(t, filepath.Join(core.SDDDir(canon), "verify-report-visual-verify-"+key+".md"), body+"\n## Items\n- status: PASS\n")
+	guardtest.WriteFile(t, filepath.Join(core.ChangeRoot(canon, "ch"), "verify-report-visual-verify-"+key+".md"), body+"\n## Items\n- status: PASS\n")
 }
 
 func TestVisualVerdictUsage(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"-change"}, {"-change", "-x", "wt"}, {"-x"}, {"wt", "bogus"}, {"wt", "pass"}, {"wt", "fail", "home"}, {"wt", "check", "x"}} {
+	for _, args := range [][]string{{}, {"-change"}, {"-change", "-x", "wt"}, {"-change", "../ch", "wt"}, {"-x"}, {"wt", "bogus"}, {"wt", "pass"}, {"wt", "fail", "home"}, {"wt", "check", "x"}} {
 		if rc, _, errOut := runGuard("visual-verdict", args, fakeEnv("/", vvFake(nil))); rc != 2 || !strings.Contains(errOut, "usage:") {
 			t.Errorf("%q: rc=%d stderr=%q, want 2 usage", args, rc, errOut)
 		}
@@ -83,10 +84,41 @@ func TestVisualVerdictReadsTheVerifierReports(t *testing.T) {
 	}
 }
 
+// With -change omitted the reports are those of the change the worktree's
+// branch names; a branch naming none is a usage error.
+func TestVisualVerdictWithoutChange(t *testing.T) {
+	t.Parallel()
+	head := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name   string
+		branch core.Result
+		rc     int
+		want   string
+	}{
+		{"change branch", ok("flow/ch\n"), 0, "PASS " + head},
+		{"another change's branch", ok("flow/other\n"), 1, "MISSING"},
+		{"main", ok("main\n"), 2, "usage:"},
+		{"task worktree", ok("ch-t1\n"), 2, "usage:"},
+		{"detached HEAD", fail(1, ""), 2, "usage:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			wt := t.TempDir()
+			vvReport(t, wt, "1", "PASS", "head: "+head)
+			fx := vvFake(map[string]string{wt: head})
+			fx.Answers["git -C "+wt+" symbolic-ref --quiet --short HEAD"] = tc.branch
+			rc, out, errOut := runGuard("visual-verdict", []string{wt}, fakeEnv("/", fx))
+			if rc != tc.rc || !strings.Contains(out+errOut, tc.want) {
+				t.Fatalf("rc=%d out=%q, want %d with %q", rc, out+errOut, tc.rc, tc.want)
+			}
+		})
+	}
+}
+
 func TestVisualVerdictGitFailure(t *testing.T) {
 	t.Parallel()
 	wt := t.TempDir()
-	if rc, _, errOut := runGuard("visual-verdict", []string{wt}, fakeEnv("/", vvFake(nil))); rc != 2 || !strings.Contains(errOut, "cannot resolve HEAD") {
+	if rc, _, errOut := runGuard("visual-verdict", []string{"-change", "ch", wt}, fakeEnv("/", vvFake(nil))); rc != 2 || !strings.Contains(errOut, "cannot resolve HEAD") {
 		t.Fatalf("rc=%d stderr=%q, want 2", rc, errOut)
 	}
 }
@@ -142,4 +174,30 @@ func TestVisualVerdictCoversWorktreesWithAUIDiff(t *testing.T) {
 	check(0, "PASS s1 "+sibling)
 	delete(fx.Answers, since)
 	check(1, "STALE")
+}
+
+// With no state record the verdict covers the canonical worktree alone, a
+// same-named worktree of another repository beside it left out. A record that
+// cannot be read is no verdict.
+func TestVisualVerdictWithoutARecord(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	canon, sibling := filepath.Join(root, "a-worktrees", "ch"), filepath.Join(root, "b-worktrees", "ch")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtMinimal+"\n")
+	guardtest.WriteFile(t, filepath.Join(sibling, "x"), "")
+	head := strings.Repeat("a", 40)
+	vvReport(t, canon, "1", "PASS", "head: "+head)
+	bin := fakeBin(t, "flow")
+	fx := vvFake(map[string]string{canon: head})
+	env := fakeEnv("/", fx, "PATH="+bin)
+	get := bin + "/flow state get -C " + canon + " ch"
+	fx.Answers[get] = fail(1, "flow: no state recorded for a/ch\n")
+	rc, out, errOut := runGuard("visual-verdict", []string{"-change", "ch", canon}, env)
+	if rc != 0 || !strings.Contains(out, "PASS "+head+" "+canon) || strings.Contains(out+errOut, sibling) {
+		t.Fatalf("rc=%d stdout=%q stderr=%q, want a PASS for the canonical worktree alone", rc, out, errOut)
+	}
+	fx.Answers[get] = fail(1, "flow: store unreachable\n")
+	if rc, out, errOut := runGuard("visual-verdict", []string{"-change", "ch", canon}, env); rc != 2 || out != "" || !strings.Contains(errOut, "store unreachable") {
+		t.Fatalf("store unreachable: rc=%d stdout=%q stderr=%q, want 2 with flow's stderr", rc, out, errOut)
+	}
 }

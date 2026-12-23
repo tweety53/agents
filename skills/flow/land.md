@@ -29,7 +29,13 @@ Resolve in place, keeping what both upstream and this change intend, then `git a
 - A visual baseline PNG: recapture it on the rebased worktree, and stop any stack you started.
 - Any other modify/delete or binary conflict, or upstream removed code this change needs: leave the rebase in place and ask.
 
-Then run `## lint` and `## test` once; a failure stops before landing. Name the resolutions in the handoff.
+Then run lint and test once in each rebased worktree; a failure stops before landing.
+
+```bash
+vars=$(flow-guard prepare-workspace <worktree>) && env $(printf '%s' "$vars") flow-guard run-verify-list <worktree> lint,test <name>
+```
+
+Name the resolutions in the handoff.
 
 ## Self-review pass
 
@@ -43,6 +49,6 @@ After landing and before cleanup, unless `flow.self-review` is already completed
 flow-guard integrate-change cleanup <main-checkout> <name>
 ```
 
-Give it a 10-minute timeout (`timeout: 600000`), since it can restart `flowd`. If it refuses a worktree for work that has not landed, go back to **Prepare**.
+Give it a 10-minute timeout (`timeout: 600000`), since it runs the project's `## post-land` command. If it refuses a worktree for work that has not landed, go back to **Prepare**.
 
-On `JIRA: transition <KEY> to Done`, do it; a failure is `⚠ Jira: skipped — <reason>`. Report the final state of the change, worktrees, remote branch, main checkout and Jira, with any `REFRESH-REFUSED` or `FLOWD-RESTART-FAILED` line verbatim, and no next command.
+On `JIRA: transition <KEY> to Done`, do it; a failure is `⚠ Jira: skipped — <reason>`. Report the final state of the change, worktrees, remote branch, main checkout and Jira, with any `REFRESH-REFUSED` or `POST-LAND-FAILED` line verbatim, and no next command.

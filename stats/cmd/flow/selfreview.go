@@ -31,7 +31,7 @@ constructs none of it, the record-render rule: the bundle's shape is decided
 where it is produced.
 
 Run inside the change's worktree (-C, default cwd), it also writes the
-bundle to <worktree>/.flow/sdd/<change>/self-review-context.md,
+bundle to <worktree>/.flow/changes/<change>/self-review-context.md,
 the file run 2's flow change save keeps. Run anywhere else -- a
 deferred run once cleanup removed the worktree -- it prints the bundle saved
 in flowd (flow change file <change> self-review-context.md)
@@ -162,7 +162,7 @@ func runSelfReviewBundle(ctx context.Context, deps cmdDeps, args []string, geten
 	if err != nil {
 		return storeFailed(stderr, "self-review bundle", err)
 	}
-	out := filepath.Join(wt, ".flow", "sdd", f.change, "self-review-context.md")
+	out := filepath.Join(changeRoot(wt, f.change), "self-review-context.md")
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {
 		err = os.WriteFile(out, bundle, 0o644)
 	}
@@ -216,15 +216,13 @@ func parseSelfReviewFlags(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFla
 		fmt.Fprint(stderr, selfReviewUsage)
 		return "", "", 2
 	}
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return "", "", 1
-		}
-		f.dir = wd
+	dir, err := deps.workDir(f.dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return "", "", 1
 	}
-	projectKey, mainCheckout, err := deps.projectKey(f.dir)
+	f.dir = dir
+	projectKey, mainCheckout, err = deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
 		return "", "", 1
@@ -371,14 +369,12 @@ func parseFindingIDArgs(deps cmdDeps, fset *flag.FlagSet, f *recordIdentityFlags
 		return "", 0, 2
 	}
 	noteAddrUsage(fset, stderr, f.addr, getenv)
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: resolve working directory: %v\n", err)
-			return "", 0, 1
-		}
-		f.dir = wd
+	dir, err := deps.workDir(f.dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return "", 0, 1
 	}
+	f.dir = dir
 	projectKey, _, err = deps.projectKey(f.dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)

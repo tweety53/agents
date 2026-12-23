@@ -5,6 +5,9 @@ package integrate
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,26 +17,34 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// landFlowStub is the fixture's fake flow CLI: the change record in
-// $W/state.json, stage marks logged, every other verb integrate-change
-// calls answered empty. A verb it does not list fails the call.
-const landFlowStub = `#!/usr/bin/env bash
-W="${0%/bin/*}"
-case "$1 $2" in
-  "state get") cat "$W/state.json" ;;
-  "state set") cat >"$W/state.json" ;;
-  "state dir") echo "$W/statedir" ;;
-  "state list") echo '{"source":"store","complete":true,"records":[{"name":"demo"}]}' ;;
-  "stage begin"|"stage end") echo "$*" >>"$W/stages.log" ;;
-  "stage completed") exit 1 ;;
-  "record findings"|"record decisions"|"self-review findings") echo '[]' ;;
-  "record passes") echo '[{"id":1,"round":0,"note":"roster: full"}]' ;;
-  "record dispatch") : ;;
-  "record dispatches") echo '[]' ;;
-  "state add-worktree"|"change file"|"change save") : ;;
-  *) echo "unknown flow verb: $*" >&2; exit 2 ;;
-esac
-`
+// landFlow is the fixture's fake flow CLI: the change record in the file
+// state, stage marks accepted, no findings. Any other verb fails the call.
+func landFlow(state string) func(core.Env, []string, io.Reader, io.Writer, io.Writer) int {
+	return func(_ core.Env, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+		var err error
+		switch verb := strings.Join(args[:2], " "); verb {
+		case "state get":
+			var b []byte
+			b, err = os.ReadFile(state)
+			_, _ = stdout.Write(b)
+		case "state set":
+			var b []byte
+			if b, err = io.ReadAll(stdin); err == nil {
+				err = os.WriteFile(state, b, 0o644)
+			}
+		case "stage begin", "stage end":
+		case "record findings":
+			_, _ = io.WriteString(stdout, "[]\n")
+		default:
+			err = errors.New("unknown flow verb: " + verb)
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		return 0
+	}
+}
 
 // TestIntegrateChangeLandMergeAndPush is the integrate/land critical path on
 // real git: prepare and commit a change spanning two repositories, then land
@@ -50,7 +61,7 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		}
 	}
 	for k, v := range map[string]string{
-		"PATH": work + "/bin:" + vars["PATH"], "HOME": work + "/home", "GIT_CONFIG_NOSYSTEM": "1",
+		"HOME": work + "/home", "GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
 		"GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid",
 		"FLOW_GUARD_TELEMETRY": "off",
@@ -87,10 +98,9 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		g(work, "init", "-q", "--bare", "-b", "main", origin)
 		g(work, "init", "-q", "-b", "main", main)
 		write(main+"/base.txt", "base\n", 0o644)
-		write(main+"/.gitignore", ".flow/sdd/\n.flow/changes/\n", 0o644)
+		write(main+"/.gitignore", ".flow/changes/\n", 0o644)
 		if r == "a" {
 			write(main+"/.flow/project.md", "# project\n\n## default landing route\n\nmerge and push\n", 0o644)
-			write(main+"/.flow/peers", "b ../b\n", 0o644)
 		}
 		g(main, "add", "-A")
 		g(main, "commit", "-qm", "base")
@@ -105,9 +115,6 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 	}
 	c := work + "/a-worktrees/demo/.flow/changes/demo"
 	write(c+"/tasks.md", "# Tasks\n\n- [x] 1. Do the work\n", 0o644)
-	write(c+"/link.md", "# demo\n\n## Parts\n\n`b:demo`\n\n## Branch\n\nmain\n\n## Merge order\n\n1. `b`\n2. `.`\n", 0o644)
-	write(work+"/bin/flow", landFlowStub, 0o755)
-	write(work+"/statedir/.keep", "", 0o644)
 	rec, _ := json.Marshal(map[string]any{"state": "IN_PROGRESS", "branch": "flow/demo", "worktrees": worktrees,
 		"jiraIssue": "KAN-1", "prUrl": nil, "updatedBy": "/flow"})
 	write(work+"/state.json", string(rec)+"\n", 0o644)
@@ -117,6 +124,20 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		LookupEnv: func(k string) (string, bool) { v, ok := vars[k]; return v, ok },
 		Environ:   func() []string { return environ },
 		Dir:       "/",
+		Flow:      landFlow(work + "/state.json"),
+		// project-get lives in the guard root package, outside this test
+		// binary's Registry; every other guard runs for real.
+		Nest: func(name string, fn core.Func, args []string, env core.Env, stdout, stderr io.Writer) int {
+			if name != "project-get" {
+				return fn(args, env, stdout, stderr)
+			}
+			body := strings.TrimSpace(core.ProjectSection(args[0]+"/.flow/project.md", args[1]))
+			if body == "" {
+				return 1
+			}
+			fmt.Fprintln(stdout, body)
+			return 0
+		},
 	}
 	run := func(args ...string) string {
 		t.Helper()

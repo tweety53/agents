@@ -1,6 +1,7 @@
 package gitops
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -108,6 +109,47 @@ func prepareWorkspace(args []string, env core.Env, stdout, stderr io.Writer) int
 	return rc
 }
 
+// declaresIsolation is whether root's `.flow/project.md` holds a `## workspace
+// isolation` heading; a project with no such file declares none.
+func declaresIsolation(root string) (bool, error) {
+	cfg, err := os.ReadFile(filepath.Join(root, ".flow", "project.md"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, l := range strings.Split(string(cfg), "\n") {
+		if pwHeading.MatchString(core.ASCIILower(l)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// WorkspaceRefusal is why no project command may run in worktree: its project
+// declares `## workspace isolation` and WORKSPACE_ID is not the id of the
+// worktree's own change branch, so a command could reach another workspace's
+// or the default database. "" when commands may run.
+func WorkspaceRefusal(env core.Env, worktree string) string {
+	declared, err := declaresIsolation(worktree)
+	if err != nil {
+		return fmt.Sprintf("cannot tell whether %s declares `## workspace isolation`: %v", worktree, err)
+	}
+	if !declared {
+		return ""
+	}
+	branch, _ := core.GitOut(env, "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+	name, ok := ChangeName(strings.TrimSpace(branch))
+	if !ok {
+		return fmt.Sprintf("%s is on no change branch, so it has no workspace of its own; run this in the change's worktree", worktree)
+	}
+	if want, got := WorkspaceID(name), env.Getenv("WORKSPACE_ID"); got != want {
+		return fmt.Sprintf("WORKSPACE_ID is %q, but the workspace of %s is %q; export what `flow-guard prepare-workspace %s` prints, then re-run", got, worktree, want, worktree)
+	}
+	return ""
+}
+
 // AfterCreate runs after a successful `prepare-workspace --create <worktree>`
 // and returns the guard's exit code. The visual package sets it to render the
 // change's design frames (it imports this package, so it cannot be called
@@ -159,18 +201,7 @@ func prepareWorkspaceBase(args []string, env core.Env, stdout, stderr io.Writer)
 	// mirroring the guard's own no-op case for a project with no such
 	// section. An unreadable file reads as no section, as the bash's
 	// `grep -q` failing did.
-	cfg, err := os.ReadFile(filepath.Join(abs, ".flow", "project.md"))
-	if err != nil {
-		return 0
-	}
-	found := false
-	for _, l := range strings.Split(string(cfg), "\n") {
-		if pwHeading.MatchString(core.ASCIILower(l)) {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if found, err := declaresIsolation(abs); err != nil || !found {
 		return 0
 	}
 

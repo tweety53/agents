@@ -39,6 +39,7 @@ func newFx(dir string, answers map[string]core.Result, vars map[string]string) *
 		Getenv:    func(k string) string { return vars[k] },
 		LookupEnv: func(k string) (string, bool) { v, ok := vars[k]; return v, ok },
 		Exec:      f.fe.Run,
+		Flow:      f.fe.Flow,
 		Reasons:   f.reasons,
 	}
 	return f

@@ -3,15 +3,13 @@ package gitops
 import (
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard resolve-base-branch [--fetch] <dir> — the single owner of base-branch resolution.
+// flow-guard resolve-base-branch [--no-fetch] <dir> — the single owner of base-branch resolution.
 //
 // stdout carries the bare branch name and nothing else on success; every refusal writes its
 // reason to stderr and leaves stdout empty, so an empty stdout is never read as a base.
@@ -31,9 +29,8 @@ import (
 //
 // Every call to origin is bounded at rbbRemoteTimeout (killed once it elapses) and runs with
 // `core.askpass=true`: a stalled host counts as unreachable, and a failed fetch still resolves
-// the possibly stale origin/HEAD. A full fetch of origin younger than originFreshFor in any of
-// the repository's worktrees stands in for this call's own; `--fetch` always fetches, for a
-// caller about to push or rebase onto origin/<base>.
+// the possibly stale origin/HEAD. Each call fetches origin; `--no-fetch` skips that, for a
+// caller that has just fetched.
 func init() {
 	core.Registry["resolve-base-branch"] = ResolveBaseBranch
 }
@@ -47,8 +44,8 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 	fetch := core.Git(env, rbbRemoteTimeout, "LC_ALL=C")
 	remote := core.Git(env, rbbRemoteTimeout, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
 
-	force := len(args) > 0 && args[0] == "--fetch"
-	if force {
+	noFetch := len(args) > 0 && args[0] == "--no-fetch"
+	if noFetch {
 		args = args[1:]
 	}
 	dir := ""
@@ -56,7 +53,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 		dir = args[0]
 	}
 	if dir == "" {
-		fmt.Fprintln(stderr, "usage: flow-guard resolve-base-branch [--fetch] <dir>")
+		fmt.Fprintln(stderr, "usage: flow-guard resolve-base-branch [--no-fetch] <dir>")
 		core.Reason(env, "usage")
 		return 2
 	}
@@ -77,7 +74,7 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 	}
 
 	fetched := true
-	if force || !fetchedRecently(git, dir) {
+	if !noFetch {
 		_, fetched, _ = rbbRemote(fetch("-C", dir, "-c", "core.askpass=true", "fetch", "--quiet", "origin"))
 	}
 
@@ -142,98 +139,6 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 
 	fmt.Fprintln(stdout, base)
 	return 0
-}
-
-// originFreshFor is how long a fetch of origin stands in for the next one.
-var originFreshFor = 60 * time.Second
-
-// fetchedRecently reports whether a fetch in any worktree of dir's
-// repository left a non-empty FETCH_HEAD younger than originFreshFor: the
-// repository's own FETCH_HEAD or a linked worktree's, since each worktree
-// writes its own while origin's refs are shared. Empty is a failed fetch.
-// Only a full fetch of origin counts (fullOriginFetch): a single-ref
-// `git fetch origin <ref>` or another remote's fetch leaves origin's other
-// refs as old as they were.
-func fetchedRecently(git func(...string) core.Result, dir string) bool {
-	common, ok := core.Trimmed(git("-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-	if !ok {
-		return false
-	}
-	heads, _ := filepath.Glob(filepath.Join(common, "worktrees", "*", "FETCH_HEAD"))
-	var url string
-	var branches []string
-	for _, p := range append(heads, filepath.Join(common, "FETCH_HEAD")) {
-		fi, err := os.Stat(p)
-		if err != nil || fi.Size() == 0 {
-			continue
-		}
-		if age := time.Since(fi.ModTime()); age < 0 || age >= originFreshFor {
-			continue
-		}
-		body, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		if url == "" {
-			u, ok := core.Trimmed(git("-C", dir, "remote", "get-url", "origin"))
-			refs, ok2 := core.Trimmed(git("-C", dir, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"))
-			if !ok || !ok2 {
-				return false
-			}
-			url = fetchURL(strings.TrimSpace(u))
-			for _, b := range strings.Fields(refs) {
-				if b != "HEAD" {
-					branches = append(branches, b)
-				}
-			}
-		}
-		if fullOriginFetch(string(body), url, branches) {
-			return true
-		}
-	}
-	return false
-}
-
-// fullOriginFetch reports whether FETCH_HEAD body was written by a fetch of
-// origin (every line's source is url) that listed each of origin's
-// remote-tracking branches. A stale remote-tracking branch, deleted
-// upstream and never pruned, makes it false: the guard then just fetches.
-func fullOriginFetch(body, url string, branches []string) bool {
-	listed := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
-		f := strings.SplitN(line, "\t", 3)
-		if len(f) != 3 {
-			return false
-		}
-		desc, src, ok := strings.Cut(f[2], "' of ")
-		if !ok || fetchURL(src) != url {
-			return false
-		}
-		if b, ok := strings.CutPrefix(desc, "branch '"); ok {
-			listed[b] = true
-		}
-	}
-	for _, b := range branches {
-		if !listed[b] {
-			return false
-		}
-	}
-	return len(listed) > 0
-}
-
-// fetchURL is url as git writes it into FETCH_HEAD: its user part dropped
-// and a trailing "/" and ".git" stripped (git@host:x.git -> host:x).
-func fetchURL(url string) string {
-	if scheme, rest, ok := strings.Cut(url, "://"); ok {
-		if at := strings.Index(rest, "@"); at >= 0 && at < strings.IndexAny(rest+"/", "/") {
-			rest = rest[at+1:]
-		}
-		url = scheme + "://" + rest
-	} else if at := strings.Index(url, "@"); at >= 0 && at < strings.IndexAny(url+":/", ":/") {
-		url = url[at+1:]
-	}
-	url = strings.TrimRight(url, "/")
-	return strings.TrimSuffix(url, ".git")
 }
 
 // RecordedBase is the base kickoff-worktree recorded on branch, or ""

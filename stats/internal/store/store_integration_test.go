@@ -2011,6 +2011,69 @@ func TestRoleCatalogueMatchesRolePairs(t *testing.T) {
 	}
 }
 
+// TestAntigravityBasePairs: every judged role gets the four agy/* base pairs
+// after its own, over rows the operator may have edited, and no existing row
+// changes.
+func TestAntigravityBasePairs(t *testing.T) {
+	t.Parallel()
+	const migration = "0007_agy_base_pairs.sql"
+	dsn := newTestDatabase(t)
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := st.RunMigrations(ctx); err != nil {
+		t.Fatalf("RunMigrations: %v", err)
+	}
+	const agy = `pair LIKE 'agy/%'`
+	excluded := queryLines(t, dsn, `SELECT DISTINCT role FROM role_pairs EXCEPT SELECT role FROM role_pairs WHERE `+agy+` ORDER BY 1`)
+	if want := []string{"decider", "pair-judge"}; !slices.Equal(excluded, want) {
+		t.Errorf("roles without agy pairs = %v, want %v", excluded, want)
+	}
+
+	// Back to the state before the migration, with operator edits.
+	execSQL(t, dsn, `
+		DELETE FROM schema_migrations WHERE filename = '`+migration+`';
+		DELETE FROM role_pairs WHERE `+agy+` OR role IN ('implementer', 'fixer', 'general');
+		INSERT INTO role_pairs (role, tier, pair, position) VALUES
+			('implementer', 'base', 'opus/flow-high', 9),
+			('implementer', 'base', 'sonnet/flow-low', 4),
+			('fixer', 'base', 'agy/pro', 0),
+			('fixer', 'base', 'opus/flow-low', 1),
+			('general', 'base', 'sonnet/flow-low', 0),
+			('general', 'optin', 'agy/flash', 0);
+	`)
+	const existing = `SELECT concat_ws(' ', role, tier, pair, position) FROM role_pairs ORDER BY 1`
+	before := queryLines(t, dsn, existing)
+	if err := st.RunMigrations(ctx); err != nil {
+		t.Fatalf("RunMigrations over edited rows: %v", err)
+	}
+	after := queryLines(t, dsn, existing)
+	for _, row := range before {
+		if !slices.Contains(after, row) {
+			t.Errorf("existing row %q changed", row)
+		}
+	}
+	policy, err := st.RolePairs(ctx)
+	if err != nil {
+		t.Fatalf("RolePairs: %v", err)
+	}
+	for role, want := range map[string]store.RolePolicy{
+		"implementer": {Base: []string{"sonnet/flow-low", "opus/flow-high", "agy/flash_lite", "agy/flash", "agy/pro", "agy/inherit"}, Optin: []string{}},
+		"fixer":       {Base: []string{"agy/pro", "opus/flow-low", "agy/flash_lite", "agy/flash", "agy/inherit"}, Optin: []string{}},
+		"general":     {Base: []string{"sonnet/flow-low", "agy/flash_lite", "agy/pro", "agy/inherit"}, Optin: []string{"agy/flash"}},
+		"decider":     {Base: []string{"opus/flow-low"}, Optin: []string{}},
+		"pair-judge":  {Base: []string{"sonnet/flow-low"}, Optin: []string{}},
+	} {
+		if got := policy[role]; !slices.Equal(got.Base, want.Base) || !slices.Equal(got.Optin, want.Optin) {
+			t.Errorf("%s = %+v, want %+v", role, got, want)
+		}
+	}
+}
+
 // TestSeedPricesClaude56Dispatches: an alias-labelled dispatch served as
 // claude-opus-5-6 / claude-sonnet-5-6 and harvested before the 5.6 rows
 // existed is priced once the startup seed and reprice run.

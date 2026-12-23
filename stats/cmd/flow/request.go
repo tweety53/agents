@@ -176,7 +176,7 @@ func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, geten
 }
 
 // requestWorktree is the linked worktree on branch <change>-r<n>, found from
-// git worktree list in dir with no sdd marker needed ("" for none).
+// git worktree list in dir ("" for none).
 func requestWorktree(deps cmdDeps, dir, change string, n int) string {
 	out, err := deps.git(dir, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -195,20 +195,28 @@ func requestWorktree(deps cmdDeps, dir, change string, n int) string {
 	return ""
 }
 
-// hasSDDMarker reports whether wt carries .flow/sdd/<change>/.
-func hasSDDMarker(wt, change string) bool {
-	fi, err := os.Stat(filepath.Join(wt, ".flow/sdd", change))
-	return err == nil && fi.IsDir()
+// sessionWorktree is the checkout of dir's repository that holds the session
+// marker .flow/changes/<change>/session ("" for none). A request worktree has
+// the directory without the marker.
+func sessionWorktree(deps cmdDeps, dir, change string) string {
+	carrying, err := changeCheckouts(deps, dir, change)
+	if err != nil {
+		return ""
+	}
+	for _, wt := range carrying {
+		if fi, err := os.Stat(filepath.Join(changeRoot(wt, change), "session")); err == nil && fi.Mode().IsRegular() {
+			return wt
+		}
+	}
+	return ""
 }
 
 // gateLandedRequest is design.md's Request-end guard, run in-process before
 // the write, after the change's project lookup: the
-// change's checkout (the linked worktree on branch <change>-r<n>, found with
-// or without the sdd marker for a same-repo request, else the first linked
-// worktree carrying .flow/sdd/<change>/, else the main checkout when
-// it carries it), commit an ancestor of
+// change's checkout (the linked worktree on branch <change>-r<n> for
+// a same-repo request, else the session's worktree), commit an ancestor of
 // origin/<base> and base an ancestor of commit, the scratch directory
-// gitignored in the session's marker-carrying checkout and tracked at commit by no path, commit the sha the
+// gitignored in the session's worktree and tracked at commit by no path, commit the sha the
 // checkout's flow-lint-green holds when it declares a `## lint` list (a
 // green lint list stamped it — kan-1081 self-review, F1), the request's
 // latest /flow-interactive flow.verify run ended completed, and -- when
@@ -216,11 +224,9 @@ func hasSDDMarker(wt, change string) bool {
 // carrying a metrics.screenshot that
 // names a file modified between the run's begin and end; no duration is
 // evidence. A request landed in another repository (crossRepo: -C's
-// project is not the change's) whose checkout carries no
-// .flow/sdd/<change>/ (a markerless -r<n> worktree there does not
-// count) is checked in -C's checkout itself, without
-// the .flow/sdd checks: the session's scratch lives in the session's
-// repository, not that one. The checkout's panel reports must each be matched
+// project is not the change's), which holds no session, is checked in
+// -C's checkout itself, without the ignore check: the session's scratch
+// lives in the session's repository, not that one. The checkout's panel reports must each be matched
 // by as many findings in the store for their round and slot as they declare.
 // 0 passes; 1
 // refuses with one line naming the failed check.
@@ -229,41 +235,20 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
 		return 1
 	}
-	// session is the change's marker-carrying checkout; req is request n's
-	// own worktree. Lint and stamp are read in req; the scratch ignore check
-	// runs in the checkout that carries the scratch.
-	session := ""
-	if main, carrying, err := changeCheckouts(deps, f.dir, f.change); err == nil {
-		for _, c := range carrying {
-			if !hasSDDMarker(c, f.change) {
-				continue
-			}
-			if c != main {
-				if session == "" || session == main {
-					session = c
-				}
-				continue
-			}
-			if session == "" {
-				session = c
-			}
-		}
+	// Lint and stamp are read in wt; the scratch ignore check runs in the
+	// session's worktree.
+	req, session := requestWorktree(deps, f.dir, f.change, n), sessionWorktree(deps, f.dir, f.change)
+	wt := session
+	if req != "" && !crossRepo {
+		wt = req
 	}
-	wt, scratchWT := session, session
-	if req := requestWorktree(deps, f.dir, f.change, n); req != "" {
-		if hasSDDMarker(req, f.change) {
-			wt, scratchWT = req, req
-		} else if !crossRepo {
-			wt = req
-		}
-	}
-	if scratchWT == "" && crossRepo {
+	if session == "" && crossRepo {
 		if top, err := deps.gitRoot(f.dir); err == nil {
 			wt = top
 		}
 	}
 	if wt == "" {
-		return refuse("no checkout of %s carries .flow/sdd/%s/ — pass -C the session's worktree", f.dir, f.change)
+		return refuse("no checkout of %s carries .flow/changes/%s/session — pass -C the session's worktree", f.dir, f.change)
 	}
 
 	env := deps.guardEnv(getenv, wt)
@@ -278,13 +263,13 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	if _, err := deps.git(wt, "merge-base", "--is-ancestor", base, commit); err != nil {
 		return refuse("-base %s is not an ancestor of -commit %s", base, commit)
 	}
-	// The session's edit scripts live under .flow/sdd/<change>/ in
-	// this checkout: a project that does not ignore the directory lands them
+	// The session's edit scripts live under .flow/changes/<change>/ in
+	// that worktree: a project that does not ignore the directory lands them
 	// on its default branch with the first request (kan-1080 self-review, F3).
-	if scratchWT != "" {
-		checkDir := ".flow/sdd/"
-		if _, err := deps.git(scratchWT, "check-ignore", "-q", "--no-index", checkDir); err != nil {
-			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, scratchWT)
+	if session != "" {
+		checkDir := ".flow/changes/"
+		if _, err := deps.git(session, "check-ignore", "-q", "--no-index", checkDir); err != nil {
+			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, session)
 		}
 	}
 	first, err := scratchTracked(deps, wt, commit)
@@ -292,7 +277,7 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		return refuse("%v", err)
 	}
 	if first != "" {
-		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/sdd .flow/changes), land that, and end again", commit, first)
+		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/changes), land that, and end again", commit, first)
 	}
 	if lintDeclared(deps, wt, getenv) {
 		if green := land.LintGreen(deps.Exec, nil, wt); green != commit {
@@ -311,10 +296,10 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		return refuse("encode the change's findings: %v", err)
 	}
 	reportWT := wt
-	if req := requestWorktree(deps, f.dir, f.change, n); req != "" {
+	if req != "" {
 		reportWT = req
 	}
-	unrecorded, err := land.UnrecordedPanelFindings(reportWT, findingsJSON)
+	unrecorded, err := land.UnrecordedPanelFindings(reportWT, f.change, findingsJSON)
 	if err != nil {
 		return refuse("%v", err)
 	}
@@ -380,12 +365,12 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	return 0
 }
 
-// scratchTracked is the first path under .flow/sdd or .flow/changes that commit tracks
+// scratchTracked is the first path under .flow/changes that commit tracks
 // in wt, "" for none (kan-1080 self-review, F3).
 func scratchTracked(deps cmdDeps, wt, commit string) (string, error) {
-	tracked, err := deps.git(wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/sdd", ".flow/changes")
+	tracked, err := deps.git(wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/changes")
 	if err != nil {
-		return "", fmt.Errorf("git ls-tree %s -- .flow/sdd .flow/changes failed in %s: %v", commit, wt, err)
+		return "", fmt.Errorf("git ls-tree %s -- .flow/changes failed in %s: %v", commit, wt, err)
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(tracked), "\n")
 	return first, nil

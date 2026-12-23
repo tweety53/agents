@@ -101,7 +101,7 @@ func run(ctx context.Context, deps cmdDeps, args []string, getenv func(string) s
 	case "policy":
 		return runPolicy(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "tasks":
-		return runTasks(ctx, args[1:], getenv, stdout, stderr)
+		return runTasks(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "steps":
 		return runSteps(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "change":

@@ -25,7 +25,7 @@ Before dispatching, the dispatcher makes sure the graph-owning repo (the repo ho
 
 ## Dispatch
 
-The coordinator (interactive) or executor (`/flow`) dispatches ONE fresh `graph-checker` (your skill's **Dispatch** section, `Role: graph-checker`, `Key: graph-check-<k>` with `<k>` numeric, the highest `graph-check-` number in the session + 1, `Request: <n>` in a session) with: the worktree, its merge base, the matched `MATCH:` lines, the `## graph check` settings, the app URL per `## run` (start it first if it is down), the graph worktree above, and `REPORT FILE: <abs-worktree>/.flow/sdd/graph-check-<k>-report.md`.
+The coordinator (interactive) or executor (`/flow`) dispatches ONE fresh `graph-checker` (your skill's **Dispatch** section, `Role: graph-checker`, `Key: graph-check-<k>` with `<k>` numeric, the highest `graph-check-` number in the session + 1, `Request: <n>` in a session) with: the worktree, its merge base, the matched `MATCH:` lines, the `## graph check` settings, the app URL per `## run` (start it first if it is down), the graph worktree above, and `REPORT FILE: <changeRoot>/graph-check-<k>-report.md`.
 
 ## Contract (graph-checker)
 

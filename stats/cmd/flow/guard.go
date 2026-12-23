@@ -77,7 +77,7 @@ func runGuard(args []string, reasons *core.Reasons, stdout, stderr io.Writer) in
 		core.Reason(core.Env{Reasons: reasons}, "cannot-read-working-dir")
 		return core.CannotAnswer(args[0])
 	}
-	return fn(args[1:], core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd, Stdin: os.Stdin, Reasons: reasons, Nest: nester(os.Getenv)}, stdout, stderr)
+	return fn(args[1:], core.Env{Getenv: os.Getenv, LookupEnv: os.LookupEnv, Dir: cwd, Stdin: os.Stdin, Reasons: reasons, Nest: nester(os.Getenv), Flow: cmdDeps{}.flow}, stdout, stderr)
 }
 
 // nester is core.Env.Nest: a guard a driving guard runs in process, recorded

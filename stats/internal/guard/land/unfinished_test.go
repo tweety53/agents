@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
 // unfinishedTree writes files (path relative to a fresh worktree → body) and
@@ -39,11 +40,12 @@ func TestUnfinished(t *testing.T) {
 		{"every task ticked, no finding", `[]`, map[string]string{plan: "- [x] 1 done\n"}, nil},
 		{"an unticked task", `[]`, map[string]string{plan: "- [x] 1\n- [ ] 2\n"}, []string{"1 unchecked plan item"}},
 		{"an indented step or a quoted box gates nothing", `[]`, map[string]string{plan: "- [x] 1\n  - [ ] step\n    - [ ] quoted\n"}, nil},
+		{"a box in a code fence gates nothing, one after it does", `[]`, map[string]string{plan: "- [x] 1. a\n\n```\n- [ ] 2. quoted\n```\n\n- [ ] 3. real\n"}, []string{"1 unchecked plan item"}},
 		{"no plan is unfinished", `[]`, nil, []string{"no plan at "}},
 		{"an open Important finding", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open Critical or Important"}},
 		{"a bare withdrawn is open", `[{"severity":"critical","status":"withdrawn"}]`, map[string]string{plan: "- [x] 1\n"}, []string{"1 open"}},
 		{"fixed, a reasoned withdrawal and an open Minor are closed", `[{"severity":"Critical","status":"fixed"},{"severity":"Important","status":"withdrawn not a defect"},{"severity":"Minor","status":"open"}]`, map[string]string{plan: "- [x] 1\n"}, nil},
-		{"a panel report with findings the store lacks", `[]`, map[string]string{plan: "- [x] 1\n", ".flow/sdd/panel-report-2-primary.md": "Critical: 0\nImportant: 1\nMinor: 0\n"}, []string{"panel-2-primary reported 1 finding(s)"}},
+		{"a panel report with findings the store lacks", `[]`, map[string]string{plan: "- [x] 1\n", ".flow/changes/demo/panel-report-2-primary.md": "Critical: 0\nImportant: 1\nMinor: 0\n"}, []string{"panel-2-primary reported 1 finding(s)"}},
 		{"both invariants at once", `[{"severity":"Important","status":"open"}]`, map[string]string{plan: "- [ ] 1\n"}, []string{"unchecked", "open Critical"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -65,19 +67,41 @@ func TestUnfinished(t *testing.T) {
 	}
 }
 
-// TestUnfinishedSatellite: a satellite is judged on its canonical plan, and
-// one whose canonical plan cannot be reached is an error, never a verdict.
-func TestUnfinishedSatellite(t *testing.T) {
+// TestUnfinishedSecondWorktree: a second repository's worktree is judged on
+// the canonical worktree's plan.
+func TestUnfinishedSecondWorktree(t *testing.T) {
 	t.Parallel()
-	const link = ".flow/changes/demo/link.md"
-	wt, env := unfinishedTree(t, `[]`, map[string]string{link: "## Part of\n\n`peer:canon-demo`\n"})
-	if got, err := Unfinished(env, wt, "demo", ""); err == nil {
-		t.Fatalf("an unresolvable satellite answered %q, want an error", got)
-	}
-	canon, _ := unfinishedTree(t, `[]`, map[string]string{".flow/changes/canon-demo/tasks.md": "- [ ] 1\n"})
+	wt, env := unfinishedTree(t, `[]`, nil)
+	canon, _ := unfinishedTree(t, `[]`, map[string]string{".flow/changes/demo/tasks.md": "- [ ] 1\n"})
 	got, err := Unfinished(env, wt, "demo", canon)
 	if err != nil || len(got) != 1 || !strings.Contains(got[0], canon) {
 		t.Fatalf("reasons %q, err %v; want the canonical plan's unchecked item", got, err)
+	}
+}
+
+// TestUnfinishedReadsFindingsThroughFlow: with no Findings hook the findings
+// are the flow CLI's answer for the plan's worktree, and a failed read is an
+// error, never clear.
+func TestUnfinishedReadsFindingsThroughFlow(t *testing.T) {
+	t.Parallel()
+	wt, env := unfinishedTree(t, "", map[string]string{".flow/changes/demo/tasks.md": "- [x] 1\n"})
+	env.Findings = nil
+	key := "flow record findings -change demo -C " + wt
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{key: {Stdout: []byte(`[{"severity":"Critical","status":"open"}]`)}}}
+	env.Flow = fx.Flow
+	if got, err := Unfinished(env, wt, "demo", ""); err != nil || len(got) != 1 {
+		t.Fatalf("reasons %q, err %v; want the open finding", got, err)
+	}
+	fx.Answers[key] = core.Result{Stderr: []byte("flowd down\n"), Code: 1}
+	if got, err := Unfinished(env, wt, "demo", ""); err == nil || !strings.Contains(err.Error(), "flowd down") {
+		t.Fatalf("answered %q, err %v; want flow's error", got, err)
+	}
+
+	// A second repository's worktree asks the project holding the plan.
+	second, _ := unfinishedTree(t, "", nil)
+	fx.Answers["flow record findings -change demo -C "+core.ChangeRoot(wt, "demo")] = core.Result{Stdout: []byte(`[{"severity":"Critical","status":"open"}]`)}
+	if got, err := Unfinished(env, second, "demo", wt); err != nil || len(got) != 1 {
+		t.Fatalf("reasons %q, err %v; want the canonical project's open finding", got, err)
 	}
 }
 
@@ -108,7 +132,7 @@ func TestUnfinishedCannotTell(t *testing.T) {
 
 func TestUnrecordedPanelFindings(t *testing.T) {
 	t.Parallel()
-	const rep = ".flow/sdd/panel-report-3-primary.md"
+	const rep = ".flow/changes/demo/panel-report-3-primary.md"
 	const two = "Critical: 1\nImportant: 1\nMinor: 0\n"
 	for _, c := range []struct {
 		name, findings string
@@ -119,7 +143,7 @@ func TestUnrecordedPanelFindings(t *testing.T) {
 		{"a clean report", `[]`, map[string]string{rep: "Critical: 0\nImportant: 0\nMinor: 0\n"}, 0},
 		{"reported more than recorded", `[{"round":3,"slot":"primary","status":"open"}]`, map[string]string{rep: two}, 1},
 		{"recorded in full", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"fixed"}]`, map[string]string{rep: two}, 0},
-		{"a key suffix still names the slot", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"open"}]`, map[string]string{".flow/sdd/panel-report-3-primary-retry.md": two}, 0},
+		{"a key suffix still names the slot", `[{"round":3,"slot":"primary","status":"open"},{"round":3,"slot":"primary","status":"open"}]`, map[string]string{".flow/changes/demo/panel-report-3-primary-retry.md": two}, 0},
 		{"only the first count line of a kind counts", `[]`, map[string]string{rep: "Minor: 0\nMinor: 5\n"}, 0},
 		{"a report with no count line is skipped", `[]`, map[string]string{rep: "looks fine\n"}, 0},
 		{"a not-run slot is skipped", `[]`, map[string]string{rep: "no verbatim report captured — timeout\n"}, 0},
@@ -129,13 +153,13 @@ func TestUnrecordedPanelFindings(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			wt, _ := unfinishedTree(t, c.findings, c.files)
-			got, err := UnrecordedPanelFindings(wt, []byte(c.findings))
+			got, err := UnrecordedPanelFindings(wt, "demo", []byte(c.findings))
 			if err != nil || len(got) != c.want {
 				t.Fatalf("reasons %q, err %v; want %d reason(s)", got, err, c.want)
 			}
 		})
 	}
-	if _, err := UnrecordedPanelFindings(t.TempDir(), []byte(`{`)); err == nil {
+	if _, err := UnrecordedPanelFindings(t.TempDir(), "demo", []byte(`{`)); err == nil {
 		t.Fatal("invalid findings JSON gave no error")
 	}
 }

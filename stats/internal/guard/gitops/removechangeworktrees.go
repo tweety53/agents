@@ -23,9 +23,8 @@ import (
 // already removed: success, its registration pruned.
 //
 // First the save gate: an apply worktree holding a file `flow change save`
-// keeps — the plan, tasks.md or plan.md under .flow/changes/<name>/ or
-// .flow/sdd/<name>/, or .flow/sdd/<name>/self-review-context.md,
-// each gitignored and so the only copy — is refused, exit 1, with
+// keeps — tasks.md, plan.md or self-review-context.md under
+// .flow/changes/<name>/, each gitignored and so the only copy — is refused, exit 1, with
 // "flow change save <name> has not run" when flowd holds no saved copy of that
 // file for that worktree's project (`flow change file`); flowd unreachable is
 // exit 2.
@@ -34,7 +33,7 @@ import (
 //   checks 1-3 on each apply worktree — no uncommitted tracked change; no
 //     untracked, unignored file; no commit that exists only here (the base
 //     resolved fresh for THIS worktree, in-process as flow-guard resolve-base-branch
-//     does). Ignored files go with `--force`, never asked about: everything
+//     --no-fetch does: integrate-change cleanup has just fetched). Ignored files go with `--force`, never asked about: everything
 //     the run needs was committed earlier in it.
 //   every process whose working directory lies inside one of them is stopped
 //     (`STOPPED: <pid> <worktree> — <command>` lines);
@@ -108,28 +107,20 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 		}
 	}
 
-	// The save gate (KAN-1073): the change directory and .flow/sdd/ are
-	// gitignored, so a worktree holding the plan (.flow/changes/<name>/ or
-	// .flow/sdd/<name>/tasks.md) or the self-review
-	// bundle holds its only copy until `flow change save` keeps it in flowd
+	// The save gate (KAN-1073): the change directory is gitignored,
+	// so a worktree holding the plan or the self-review bundle holds its only
+	// copy until `flow change save` keeps it in flowd
 	// (cmd/flow/change.go's changeSavedFiles). Refused before anything else
 	// when flowd holds none of a file the worktree holds.
-	saved := []struct{ on, as string }{
-		{".flow/changes/" + name + "/tasks.md", "tasks.md"},
-		{".flow/sdd/" + name + "/tasks.md", "tasks.md"},
-		{".flow/changes/" + name + "/plan.md", "plan.md"},
-		{".flow/sdd/" + name + "/plan.md", "plan.md"},
-		{".flow/sdd/" + name + "/self-review-context.md", "self-review-context.md"},
-	}
 	for _, wt := range wts {
-		for _, f := range saved {
-			if !core.IsFile(wt + "/" + f.on) {
+		for _, f := range []string{"tasks.md", "plan.md", "self-review-context.md"} {
+			if !core.IsFile(core.ChangeRoot(wt, name) + "/" + f) {
 				continue
 			}
-			switch _, errOut, rc := core.Flow(env, false, "change", "file", "-C", wt, name, f.as); rc {
+			switch _, errOut, rc := core.Flow(env, false, "change", "file", "-C", wt, name, f); rc {
 			case 0:
 			case 1:
-				fmt.Fprintf(stderr, "remove-change-worktrees: flow change save %s has not run — %s holds the only copy of its %s\n", name, wt, f.on)
+				fmt.Fprintf(stderr, "remove-change-worktrees: flow change save %s has not run — %s holds the only copy of its %s\n", name, wt, f)
 				core.Reason(env, "change-not-saved")
 				return 1
 			default:
@@ -261,7 +252,7 @@ func RemoveChangeWorktrees(args []string, env core.Env, stdout, stderr io.Writer
 // failed lookup never passes.
 func rcwOnlyHere(env core.Env, git func(...string) core.Result, wt string, stderr io.Writer) (string, string) {
 	var buf bytes.Buffer
-	if rc := ResolveBaseBranch([]string{wt}, env, &buf, stderr); rc != 0 {
+	if rc := ResolveBaseBranch([]string{"--no-fetch", wt}, env, &buf, stderr); rc != 0 {
 		return "", fmt.Sprintf("cannot resolve the base branch (resolve-base-branch exit %d) — stop and ask", rc)
 	}
 	base := strings.TrimSpace(buf.String())

@@ -26,6 +26,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/plans"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/store"
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 // boundaryConvention is the one sentence design.md's "Filtering, searching
@@ -775,9 +776,6 @@ func requestTasks(reqs []records.Request) []taskDTO {
 	return out
 }
 
-// planTask is a tasks.md column-0 task line, "- [ ] 3. Title" or "- [x] 3. Title".
-var planTask = regexp.MustCompile(`(?m)^- \[([ x])\] (\d+)\. (.*)$`)
-
 // planTasks reads a change's tasks.md from the first of its roots (its
 // worktrees, then its project's main checkout) that has one, else the copy
 // saved in flowd (readPlanFile). A finished change's plan is read only when
@@ -818,13 +816,13 @@ func readPlan(r store.LiveStateRow, name string, saved savedFile, untick func(n 
 	}
 	if b, ok := readPlanFile(r, name, saved); ok {
 		var out []taskDTO
-		for _, m := range planTask.FindAllStringSubmatch(string(b), -1) {
-			n, _ := strconv.Atoi(m[2])
+		for _, t := range tasksmd.Parse(b) {
+			n, _ := strconv.Atoi(t.ID)
 			state := "done"
-			if m[1] != "x" {
-				state = untick(m[2])
+			if !t.Ticked {
+				state = untick(t.ID)
 			}
-			out = append(out, taskDTO{N: n, Title: m[3], State: state})
+			out = append(out, taskDTO{N: n, Title: t.Title, State: state})
 		}
 		return out
 	}

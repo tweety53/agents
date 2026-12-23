@@ -33,7 +33,7 @@ func TestKickoffWorktreeRealGit(t *testing.T) {
 	var g guardtest.FxGit
 	g.Git(project, "config", "user.name", "test")
 	g.Git(project, "config", "user.email", "test@example.com")
-	guardtest.WriteFile(t, project+"/.gitignore", ".flow/sdd/\n.flow/changes/\n")
+	guardtest.WriteFile(t, project+"/.gitignore", ".flow/changes/\n")
 	guardtest.WriteFile(t, project+"/.flow/project.md", "## worktree setup\n\n```bash\ntouch setup-ran\n```\n")
 	g.Git(project, "add", "-A")
 	g.Git(project, "commit", "-q", "-m", "project")

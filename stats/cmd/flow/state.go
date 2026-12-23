@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -217,19 +216,6 @@ func registerDirFlag(fset *flag.FlagSet, dir *string) {
 	fset.StringVar(dir, "C", "", dirFlagUsage)
 }
 
-// resolveFlagDir applies what -C's help promises: an unset -C resolves
-// through the process's working directory.
-func resolveFlagDir(dir string) (string, error) {
-	if dir != "" {
-		return dir, nil
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("resolve working directory: %w", err)
-	}
-	return wd, nil
-}
-
 // stateFlags is the flag.FlagSet common to `state get` and `state set`, and
 // the working directory and identity it resolves. dir is where git is
 // asked to resolve the project key from -- exposed as -C, mirroring git's
@@ -244,8 +230,8 @@ type stateFlags struct {
 	args []string
 }
 
-func parseStateFlags(fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateFlags, error) {
-	return parseStateFlagsN(fset, args, getenv, stderr, 1, "expected exactly one argument, the change name")
+func parseStateFlags(deps cmdDeps, fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateFlags, error) {
+	return parseStateFlagsN(deps, fset, args, getenv, stderr, 1, "expected exactly one argument, the change name")
 }
 
 // parseInterspersed parses fset over args and returns the positionals in
@@ -268,7 +254,7 @@ func parseInterspersed(fset *flag.FlagSet, args []string) ([]string, error) {
 
 // parseStateFlagsN is parseStateFlags for a verb taking n positional
 // arguments, the first the change name; wrong names the refusal.
-func parseStateFlagsN(fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer, n int, wrong string) (stateFlags, error) {
+func parseStateFlagsN(deps cmdDeps, fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer, n int, wrong string) (stateFlags, error) {
 	fset.SetOutput(stderr)
 	f := stateFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
@@ -284,7 +270,7 @@ func parseStateFlagsN(fset *flag.FlagSet, args []string, getenv func(string) str
 	}
 	f.args = pos
 	f.name = f.args[0]
-	dir, err := resolveFlagDir(f.dir)
+	dir, err := deps.workDir(f.dir)
 	if err != nil {
 		return stateFlags{}, err
 	}
@@ -337,7 +323,7 @@ func markSyntheticIfNeeded(body []byte) []byte {
 // falling back to the plain "no state recorded" miss.
 func runStateGet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state get", flag.ContinueOnError)
-	f, err := parseStateFlags(fset, args, getenv, stderr)
+	f, err := parseStateFlags(deps, fset, args, getenv, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -389,7 +375,7 @@ func runStateGet(ctx context.Context, deps cmdDeps, args []string, getenv func(s
 // no) is reported and exits non-zero, and so is a flowd that cannot answer.
 func runStateSet(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdin io.Reader, _, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state set", flag.ContinueOnError)
-	f, err := parseStateFlags(fset, args, getenv, stderr)
+	f, err := parseStateFlags(deps, fset, args, getenv, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -460,7 +446,7 @@ func writeState(ctx context.Context, deps cmdDeps, f stateFlags, body []byte, st
 // whose STARTED write has happened.
 func runStateAddWorktree(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state add-worktree", flag.ContinueOnError)
-	f, err := parseStateFlagsN(fset, args, getenv, stderr, 3,
+	f, err := parseStateFlagsN(deps, fset, args, getenv, stderr, 3,
 		"expected three arguments: the change name, the worktree's absolute path and its merge base")
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -530,7 +516,7 @@ type stateListFlags struct {
 	dir     string
 }
 
-func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateListFlags, error) {
+func parseStateListFlags(deps cmdDeps, fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateListFlags, error) {
 	fset.SetOutput(stderr)
 	f := stateListFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
@@ -543,7 +529,7 @@ func parseStateListFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	if fset.NArg() != 0 {
 		return stateListFlags{}, fmt.Errorf("%s takes no positional arguments", strings.TrimPrefix(fset.Name(), "flow "))
 	}
-	dir, err := resolveFlagDir(f.dir)
+	dir, err := deps.workDir(f.dir)
 	if err != nil {
 		return stateListFlags{}, err
 	}
@@ -570,7 +556,7 @@ type stateListOutput struct {
 // (storeUnreachable).
 func runStateList(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state list", flag.ContinueOnError)
-	f, err := parseStateListFlags(fset, args, getenv, stderr)
+	f, err := parseStateListFlags(deps, fset, args, getenv, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -611,9 +597,8 @@ func writeStateListOutput(stdout, stderr io.Writer, out stateListOutput) int {
 
 // --- state find ---
 
-// stateFindRecord is one record of `state find`'s output: the fields the
-// state-record plan resolution (stats/internal/guard/plans/changeplan.go)
-// reads -- projectKey and worktrees above all.
+// stateFindRecord is one record of `state find`'s output: the fields that
+// say which project holds the change, its state and its worktrees.
 type stateFindRecord struct {
 	ProjectKey string          `json:"projectKey"`
 	Name       string          `json:"name"`
@@ -630,7 +615,7 @@ type stateFindOutput struct {
 
 // parseStateFindFlags mirrors parseStateListFlags but requires exactly one
 // positional argument, the change name.
-func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateListFlags, string, error) {
+func parseStateFindFlags(deps cmdDeps, fset *flag.FlagSet, args []string, getenv func(string) string, stderr io.Writer) (stateListFlags, string, error) {
 	fset.SetOutput(stderr)
 	f := stateListFlags{}
 	registerRecordsAddrFlag(fset, &f.addr, getenv)
@@ -643,7 +628,7 @@ func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 	if fset.NArg() != 1 {
 		return stateListFlags{}, "", fmt.Errorf("state find takes exactly one argument, the change name")
 	}
-	dir, err := resolveFlagDir(f.dir)
+	dir, err := deps.workDir(f.dir)
 	if err != nil {
 		return stateListFlags{}, "", err
 	}
@@ -657,7 +642,7 @@ func parseStateFindFlags(fset *flag.FlagSet, args []string, getenv func(string) 
 // so the answer is an array, never one row.
 func runStateFind(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow state find", flag.ContinueOnError)
-	f, name, err := parseStateFindFlags(fset, args, getenv, stderr)
+	f, name, err := parseStateFindFlags(deps, fset, args, getenv, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -1044,7 +1029,7 @@ func runStateDir(deps cmdDeps, args []string, getenv func(string) string, stdout
 		fmt.Fprint(stderr, stateUsage)
 		return 2
 	}
-	where, err := resolveFlagDir(dir)
+	where, err := deps.workDir(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
 		fmt.Fprint(stderr, stateUsage)

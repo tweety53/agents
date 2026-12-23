@@ -129,6 +129,7 @@ func TestResidualTakesAnExplorersEffortFromThePolicy(t *testing.T) {
 		"one unnamed":    {[]string{"opus/Explore@low", "opus/Explore"}, "opus 5.5 ×1"},
 		"flow agent":     {[]string{"opus/flow-planner-high"}, "opus 5.5 · high ×1"},
 		"no such family": {[]string{"sonnet/Explore@high"}, "opus 5.5 ×1"},
+		"agy pairs too":  {[]string{"opus/Explore@low", "agy/flash_lite", "agy/flash", "agy/pro", "agy/inherit"}, "opus 5.5 · low ×1"},
 	} {
 		r := residualCosts(runs, nil, rcCosts("a", 1.0), map[string][]string{"explorer": c.pairs})
 		if got := r.unrecorded[0].Models; got != c.want {

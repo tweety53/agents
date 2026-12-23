@@ -38,9 +38,9 @@ func TestInteractiveLand(t *testing.T) {
 		t.Helper()
 		wt := filepath.Join(t.TempDir(), "wt")
 		repo := newFakeRepo(t, wt, "kan-1-x")
-		writeTestFile(t, filepath.Join(wt, ".gitignore"), ".flow/sdd/\n")
+		writeTestFile(t, filepath.Join(wt, ".gitignore"), ".flow/changes/\n")
 		writeTestFile(t, filepath.Join(wt, ".flow/project.md"), "# p\n\n## lint\n\n```bash\ntrue\n```\n")
-		if err := os.MkdirAll(filepath.Join(wt, ".flow/sdd/kan-1-x"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(wt, ".flow/changes/kan-1-x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		repo.on(wt, "", "status", "--porcelain", "--untracked-files=all")
@@ -51,7 +51,7 @@ func TestInteractiveLand(t *testing.T) {
 		repo.on(wt, "", "rebase", "origin/main")
 		repo.on(wt, base+"\n", "rev-parse", "origin/main")
 		repo.on(wt, head+"\n", "rev-parse", "HEAD")
-		repo.on(wt, "", "ls-tree", "-r", "--name-only", head, "--", ".flow/sdd", ".flow/changes")
+		repo.on(wt, "", "ls-tree", "-r", "--name-only", head, "--", ".flow/changes")
 		repo.on(wt, "", push...)
 		repo.on(wt, "", "merge-base", "--is-ancestor", "HEAD", "origin/main")
 
@@ -190,7 +190,7 @@ func TestInteractiveLand(t *testing.T) {
 		// The rebase onto a moved origin/main leaves HEAD off the stamp.
 		rebased := strings.Repeat("r", 40)
 		fx.repo.on(fx.wt, rebased+"\n", "rev-parse", "HEAD")
-		fx.repo.on(fx.wt, "", "ls-tree", "-r", "--name-only", rebased, "--", ".flow/sdd", ".flow/changes")
+		fx.repo.on(fx.wt, "", "ls-tree", "-r", "--name-only", rebased, "--", ".flow/changes")
 		code, _, stderr := landCall(fx)
 		refused(t, fx, code, stderr, "flow-lint-green", "HEAD "+rebased)
 	})
@@ -206,8 +206,8 @@ func TestInteractiveLand(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)
 		stamp(t, fx, head)
-		path := ".flow/sdd/kan-1-x/land.sh"
-		fx.repo.on(fx.wt, path+"\n", "ls-tree", "-r", "--name-only", head, "--", ".flow/sdd", ".flow/changes")
+		path := ".flow/changes/kan-1-x/land.sh"
+		fx.repo.on(fx.wt, path+"\n", "ls-tree", "-r", "--name-only", head, "--", ".flow/changes")
 		code, _, stderr := landCall(fx)
 		refused(t, fx, code, stderr, path)
 	})
@@ -258,7 +258,7 @@ func TestInteractiveLand(t *testing.T) {
 		moved := strings.Repeat("m", 40)
 		fx.repo.seq(fx.wt, push, core.Result{Stderr: []byte(" ! [rejected] HEAD -> main (non-fast-forward)\n"), Code: 1}, core.Result{})
 		fx.repo.seq(fx.wt, []string{"rev-parse", "HEAD"}, core.Result{Stdout: []byte(head + "\n")}, core.Result{Stdout: []byte(moved + "\n")})
-		fx.repo.on(fx.wt, "", "ls-tree", "-r", "--name-only", moved, "--", ".flow/sdd", ".flow/changes")
+		fx.repo.on(fx.wt, "", "ls-tree", "-r", "--name-only", moved, "--", ".flow/changes")
 		code, _, stderr := landCall(fx)
 		if code != 1 || !strings.Contains(stderr, "is not the commit a green lint list stamped") {
 			t.Fatalf("exit=%d stderr=%q, want the flow-lint-green refusal", code, stderr)

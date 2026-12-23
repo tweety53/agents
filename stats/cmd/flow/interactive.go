@@ -18,7 +18,7 @@ package main
 //   2. the base is flow-guard resolve-base-branch's answer; Sync is `git
 //      fetch origin` + `git rebase origin/<base>` — a failing rebase is
 //      refused and left in place for the operator to resolve;
-//   3. Check: HEAD tracking a path under .flow/sdd or .flow/changes — refused, naming it;
+//   3. Check: HEAD tracking a path under .flow/changes — refused, naming it;
 //   4. a declared `## lint` list whose flow-lint-green does not hold HEAD —
 //      refused (no Lint hook): a rebase that moved HEAD needs the list run again;
 //   5. BeforePush begins `flow stage begin -command /flow-interactive -stage
@@ -87,14 +87,12 @@ func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv
 		fmt.Fprint(stderr, interactiveUsage)
 		return 2
 	}
-	if *wt == "" {
-		d, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			return 2
-		}
-		*wt = d
+	d, err := deps.workDir(*wt)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return 2
 	}
+	*wt = d
 	if *change == "" {
 		*change = inferChange(deps, *wt)
 	}
@@ -155,7 +153,7 @@ func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv
 		Check: func(head string) error {
 			first, err := scratchTracked(deps, *wt, head)
 			if err == nil && first != "" {
-				err = fmt.Errorf("HEAD %s tracks %s — untrack .flow/sdd/ and .flow/changes/ (git rm -r --cached .flow/sdd .flow/changes), commit, and land again", head, first)
+				err = fmt.Errorf("HEAD %s tracks %s — untrack .flow/changes/ (git rm -r --cached .flow/changes), commit, and land again", head, first)
 			}
 			return err
 		},
@@ -211,14 +209,12 @@ func runInteractiveClose(ctx context.Context, deps cmdDeps, args []string, geten
 		return 2
 	}
 	name := fset.Arg(0)
-	if *mainDir == "" {
-		d, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			return 2
-		}
-		*mainDir = d
+	d, err := deps.workDir(*mainDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return 2
 	}
+	*mainDir = d
 	physical, err := filepath.EvalSymlinks(*mainDir)
 	if err != nil {
 		physical = *mainDir

@@ -75,8 +75,8 @@ func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 
 	for _, want := range []string{
 		"# Self-review context bundle for demo",
-		"## .flow/sdd/ledgers/demo.md",
-		"## .flow/sdd/reviews/demo-panel.md",
+		"## dispatch ledger",
+		"## review panel",
 		"## .flow/changes/demo/tasks.md",
 		"# demo tasks",
 	} {
@@ -84,7 +84,7 @@ func TestBundleAssemblyRendersStoreSources(t *testing.T) {
 			t.Errorf("bundle missing %q:\n%s", want, bundle)
 		}
 	}
-	if strings.Contains(bundle, "skipped: .flow/sdd/ledgers/demo.md") {
+	if strings.Contains(bundle, "skipped: dispatch ledger") {
 		t.Errorf("ledger rendered but reported skipped:\n%s", bundle)
 	}
 	for _, label := range []string{
@@ -119,10 +119,10 @@ func TestBundleAssemblySkipsAbsentSources(t *testing.T) {
 	if !strings.Contains(bundle, "found: 0 of 9 sources; skipped: 9 of 9 sources") {
 		t.Errorf("summary line wrong:\n%s", bundle)
 	}
-	if strings.Contains(bundle, "## .flow/sdd/ledgers/demo.md") {
+	if strings.Contains(bundle, "## dispatch ledger") {
 		t.Errorf("no dispatch rows, yet a ledger section rendered:\n%s", bundle)
 	}
-	if strings.Contains(bundle, "## .flow/sdd/reviews/demo-panel.md") {
+	if strings.Contains(bundle, "## review panel") {
 		t.Errorf("no rows at all, yet a panel section rendered:\n%s", bundle)
 	}
 	if !strings.Contains(bundle, "skipped: git log --stat (absent)") {
@@ -396,7 +396,7 @@ func TestBundleAssemblyPrefersStoreRenderOverCommittedRecord(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 
-	if !strings.Contains(bundle, "## .flow/sdd/ledgers/demo.md") {
+	if !strings.Contains(bundle, "## dispatch ledger") {
 		t.Errorf("store ledger not rendered:\n%s", bundle)
 	}
 	for _, stale := range []string{
@@ -428,8 +428,8 @@ func TestBundleAssemblyRendersRecordsFromTheStoreOnly(t *testing.T) {
 		t.Fatalf("Bundle: %v", err)
 	}
 	for _, want := range []string{
-		"skipped: .flow/sdd/ledgers/demo.md (absent)",
-		"skipped: .flow/sdd/reviews/demo-panel.md (absent)",
+		"skipped: dispatch ledger (absent)",
+		"skipped: review panel (absent)",
 	} {
 		if !strings.Contains(bundle, want) {
 			t.Errorf("bundle missing %q:\n%s", want, bundle)

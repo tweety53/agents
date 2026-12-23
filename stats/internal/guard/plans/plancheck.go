@@ -13,9 +13,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/records"
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 // flow-guard plan-check <worktree> <changeRoot> <out-decision.json>
@@ -29,41 +31,31 @@ import (
 // its stdin is whether <worktree>/.flow/project.md declares `## visual verification`,
 // followed by <changeRoot>/tasks.md and plan.md (planContext).
 //
-// The answer is the report, a line reading exactly `===DECISION===`, then the
-// decision JSON. The report is written to <worktree>/.flow/sdd/plan-check.md
-// and must end in `PLAN-CHECK-CLEAN` or `PLAN-CHECK-FINDINGS <n>`; the decision
-// is checked by dgpvInvalid and
-// written to <out-decision.json> in the same schema.
+// The answer is `{findings, decision}`, held to pcSchema by the CLI. The report is written from the
+// findings to <changeRoot>/plan-check.md; its last line is `PLAN-CHECK-FINDINGS <n>`, n
+// counting blockers and findings, or `PLAN-CHECK-CLEAN` when there are none: an advisory is never
+// owed a fix. The decision is checked by dgpvInvalid and written to <out-decision.json>.
 //
 // The decision lists every plan task once, in any order, with the earlier tasks it depends on and
 // the paths it edits; /flow runs tasks at once only when neither depends on the other
 // and their paths are disjoint.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
-// change gives something to read, each once, or the decision is unusable. The decision names no pair — every implementer and reviewer dispatch takes the
-// pair judge's pick right before it runs — so a pair the answer names is dropped from the written decision.
+// change gives something to read, each once, or the decision is unusable. The decision names no pair: every implementer and
+// reviewer dispatch takes the pair judge's pick right before it runs.
 //
-// One plan-check makes at most two model calls (pcAsks): an answer owed a retry — a failed call, an
-// unusable decision, a report with no terminal line — is asked once more with its reason appended to
-// the system prompt, and a usable first decision is kept over an unusable retry.
+// The model is asked once. A failed call (no decider pair, the command missing or failing, the
+// deadline), an answer that is not the schema's, or a decision failing its checks writes nothing:
+// a run on a made-up decision is an unplanned run.
 //
-// A report whose last line is no PLAN-CHECK-* line is not accepted at first: the judge is asked once
-// more with the terminal line named (pcNoTerminal); a report still lacking it is closed from its body
-// (pcDerive: `PLAN-CHECK-FINDINGS <n>` from its finding lines, `PLAN-CHECK-CLEAN` from an advisory
-// line alone).
+// Stdout is one line, `plan-check (judge): <report's last line> · <n> tasks · panel <a> <b> … ·
+// visual <verify>`.
 //
-// A report holding neither a terminal line nor anything to derive one from falls back the report
-// alone, to `PLAN-CHECK-NOT-RUN`. The decision has no fallback: one failing its
-// checks, a failed call (no decider pair, the command missing or failing, the deadline) or a missing
-// separator is retried within those two calls and then BLOCKS — exit 1, one stderr line naming the cause, reason
-// decision-unusable, nothing written — since a run on a made-up decision is an unplanned run.
-// Otherwise stdout is one line, `plan-check (judge): <report> · <n>
-// tasks · panel <a+b> … · visual <verify>`.
-//
-// Exit 0 on a written result. Exit 1 on no usable decision. Exit 2, nothing on
-// stdout: usage (reason usage), a multi-repo change whose tasks sit under no recorded `## <repo>`
+// Exit 0 on a written result. Exit 2, nothing on stdout and one stderr line naming the cause:
+// usage (reason usage), a multi-repo change whose tasks sit under no recorded `## <repo>`
 // heading (tasks-outside-repo-headings, before any judge run), a tasks.md that is unreadable or holds no
-// task, or a plan.md that is unreadable or empty (plan-unreadable), or a decision or report that cannot be written
+// task, or a plan.md that is unreadable or empty (plan-unreadable), no policy (policy-unreadable), an
+// unusable answer (decision-unusable), or a decision or report that cannot be written
 // (cannot-write-result).
 //
 // Go, in flow-guard (stats/internal/guard/plans/plancheck.go).
@@ -87,45 +79,48 @@ func pcCatalog() string {
 
 const pcLimit = 5 * time.Minute
 
-var (
-	pcSeparator  = regexp.MustCompile(`(?m)^===DECISION===[ \t]*$`)
-	pcLastLine   = regexp.MustCompile(`^(PLAN-CHECK-CLEAN|PLAN-CHECK-FINDINGS [0-9]+)$`)
-	pcNotRunText = "plan check not run: the model answer could not be used\nPLAN-CHECK-NOT-RUN\n"
-	pcFinding    = regexp.MustCompile(`(?m)^\*\*F[0-9]+\*\* \[(?:finding|blocker)\]`)
-	pcAnyFinding = regexp.MustCompile(`(?m)^\*\*F[0-9]+\*\* \[(?:finding|advisory|blocker)\]`)
-)
+// pcSchema is the answer's JSON schema.
+const pcSchema = `{"type":"object","additionalProperties":false,"required":["findings","decision"],"properties":{` +
+	`"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["severity","check","artifact","text"],"properties":{` +
+	`"severity":{"enum":["blocker","finding","advisory"]},"check":{"type":"string"},"artifact":{"type":"string"},"text":{"type":"string"}}}},` +
+	`"decision":{"type":"object","additionalProperties":false,"required":["tasks","panel","visual"],"properties":{` +
+	`"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","depends","paths"],"properties":{` +
+	`"id":{"type":"string"},"depends":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}}}}},` +
+	`"panel":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slots","reason"],"properties":{` +
+	`"slots":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"}}}},` +
+	`"visual":{"type":"object","additionalProperties":false,"required":["verify","reason"],"properties":{` +
+	`"verify":{"enum":["required","skipped","not configured"]},"reason":{"type":"string"}}}}}}}`
 
-// pcNoTerminal is the retry reason of a report with no terminal line.
-const pcNoTerminal = "its report did not end with a terminal line. The report's last line, before the ===DECISION=== line, must be exactly PLAN-CHECK-CLEAN or PLAN-CHECK-FINDINGS <n>, <n> the number of finding lines above it."
-
-// pcAsks bounds the model calls one plan-check makes: the first, and one retry naming why the
-// first could not be used.
-const pcAsks = 2
-
-// pcHasTerminal is whether the answer's report part (all of it when no ===DECISION=== line is there)
-// ends in a PLAN-CHECK-* line.
-func pcHasTerminal(result string) bool {
-	r := result
-	if loc := pcSeparator.FindStringIndex(result); loc != nil {
-		r = result[:loc[0]]
-	}
-	r = strings.TrimSpace(r)
-	return pcLastLine.MatchString(r[strings.LastIndex(r, "\n")+1:])
+type pcFinding struct {
+	Severity string `json:"severity"`
+	Check    string `json:"check"`
+	Artifact string `json:"artifact"`
+	Text     string `json:"text"`
 }
 
-// pcDerive closes a report from its body: the blocker and finding lines it holds make
-// `PLAN-CHECK-FINDINGS <n>`; with none, an advisory line makes
-// `PLAN-CHECK-CLEAN` — an advisory is never owed a fix, so it never sends the plan to triage;
-// "" for a body holding neither (nothing to derive from).
-func pcDerive(body string) string {
-	if n := len(pcFinding.FindAllString(body, -1)); n > 0 {
-		return fmt.Sprintf("PLAN-CHECK-FINDINGS %d", n)
-	}
-	if pcAnyFinding.MatchString(body) {
-		return "PLAN-CHECK-CLEAN"
-	}
-	return ""
+type pcAnswer struct {
+	Findings []pcFinding        `json:"findings"`
+	Decision *core.PlanDecision `json:"decision"`
 }
+
+// pcReport is the report's text and its last line.
+func pcReport(findings []pcFinding) (report, last string) {
+	var b strings.Builder
+	owed := 0
+	for i, f := range findings {
+		if f.Severity != "advisory" {
+			owed++
+		}
+		fmt.Fprintf(&b, "**F%d** [%s] %s: %s — %s\n", i+1, f.Severity, pcOneLine(f.Check), pcOneLine(f.Artifact), pcOneLine(f.Text))
+	}
+	last = "PLAN-CHECK-CLEAN"
+	if owed > 0 {
+		last = fmt.Sprintf("PLAN-CHECK-FINDINGS %d", owed)
+	}
+	return b.String() + last + "\n", last
+}
+
+func pcOneLine(s string) string { return strings.TrimSpace(pjSpace.ReplaceAllString(s, " ")) }
 
 func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(args) != 3 {
@@ -135,8 +130,11 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	wt, root, out := args[0], args[1], args[2]
 	planPath := filepath.Join(root, "tasks.md")
-	lines, err := tcfReadPlan(env, planPath)
-	tasks := IterTasks(lines)
+	tasksMD, err := os.ReadFile(psAbs(env, planPath))
+	if err == nil && !utf8.Valid(tasksMD) {
+		err = fmt.Errorf("%s is not valid UTF-8", planPath)
+	}
+	tasks := tasksmd.Parse(tasksMD)
 	if err == nil && len(tasks) == 0 {
 		err = fmt.Errorf("%s holds no task", planPath)
 	}
@@ -152,7 +150,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "plan-unreadable")
 		return 2
 	}
-	if why := pcRepoHeadings(env, wt, root, lines); why != "" {
+	if why := pcRepoHeadings(env, wt, root, tasksMD); why != "" {
 		fmt.Fprintf(stderr, "plan-check: %s\n", why)
 		core.Reason(env, "tasks-outside-repo-headings")
 		return 2
@@ -160,30 +158,19 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	project, _ := os.ReadFile(filepath.Join(wt, ".flow", "project.md"))
 	visual := dgpvVisualHeading.Match(project)
 
-	var report, source, spend, cause, note string
-	var d *core.PlanDecision
-	for range pcAsks {
-		r, dd, src, sp, c, retry := pcAsk(env, wt, root, lines, tasks, visual, note)
-		spend += sp
-		if dd != nil || d == nil { // a usable first answer is never traded for an unusable retry
-			report, d, source, cause = r, dd, src, c
-		}
-		if retry == "" {
-			break
-		}
-		if len(retry) > 2000 {
-			retry = retry[:2000]
-		}
-		note = "\n\nYour previous answer could not be used: " + retry + "\n"
+	rows, err := core.PolicyTable(env)
+	if err != nil {
+		fmt.Fprintf(stderr, "plan-check: %v\n", err)
+		core.Reason(env, "policy-unreadable")
+		return 2
 	}
-	if d == nil {
-		fmt.Fprintf(stderr, "plan-check: no usable decision, the run is blocked — %s\n", strings.TrimSpace(pjSpace.ReplaceAllString(cause, " ")))
-		core.Reason(env, "decision-unusable")
-		return 1
-	}
+	findings, d, spend, cause := pcAsk(env, rows, wt, root, tasks, visual)
 	if cause != "" {
-		fmt.Fprintf(stderr, "plan-check: judge answer unusable, using the fallback report — %s\n", strings.TrimSpace(pjSpace.ReplaceAllString(cause, " ")))
+		fmt.Fprintf(stderr, "plan-check: no usable answer — %s\n", pcOneLine(cause))
+		core.Reason(env, "decision-unusable")
+		return 2
 	}
+	report, last := pcReport(findings)
 	d.Overrides = []json.RawMessage{}
 	b, _ := json.MarshalIndent(d, "", "  ")
 	write := func(path string, content []byte) error {
@@ -193,15 +180,11 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		}
 		return err
 	}
-	if report == "" {
-		report = pcNotRunText
-	}
-	if err := write(filepath.Join(core.SDDDir(wt), "plan-check.md"), []byte(report)); err != nil {
+	if err := write(filepath.Join(psAbs(env, root), "plan-check.md"), []byte(report)); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
 		core.Reason(env, "cannot-write-result")
 		return 2
 	}
-	last := strings.TrimSpace(report[strings.LastIndex(strings.TrimSpace(report), "\n")+1:])
 	if err := write(out, append(b, '\n')); err != nil {
 		fmt.Fprintf(stderr, "plan-check: %v\n", err)
 		core.Reason(env, "cannot-write-result")
@@ -211,7 +194,7 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 	for _, p := range d.Panel {
 		slots = append(slots, strings.Join(p.Slots, "+"))
 	}
-	fmt.Fprintf(stdout, "plan-check (%s): %s · %d tasks · panel %s · visual %s%s\n", source, last, len(d.Tasks), strings.Join(slots, " "), d.Visual.Verify, spend)
+	fmt.Fprintf(stdout, "plan-check (judge): %s · %d tasks · panel %s · visual %s%s\n", last, len(d.Tasks), strings.Join(slots, " "), d.Visual.Verify, spend)
 	return 0
 }
 
@@ -244,51 +227,49 @@ func pcRecordedRepos(env core.Env, wt, change string) []string {
 
 // pcRepoHeadings is why tasks.md's tasks do not sit under the `## <repo>` headings a multi-repo
 // change needs ("" when the change records one repository or fewer, or they do). It costs no judge run.
-func pcRepoHeadings(env core.Env, wt, root string, lines []string) string {
+func pcRepoHeadings(env core.Env, wt, root string, tasksMD []byte) string {
 	repos := pcRecordedRepos(env, wt, filepath.Base(filepath.Clean(root)))
 	if len(repos) < 2 {
 		return ""
 	}
 	fix := fmt.Sprintf("the change records %d repositories (%s): in tasks.md put every task under a `## <repo>` heading naming one of them (<repo> = the main checkout's basename), with paths relative to that repo, and no `Repo:` lines", len(repos), strings.Join(repos, ", "))
-	heading, why := "", ""
-	tcfUnfenced(lines, func(_ int, line string) bool {
+	heading := ""
+	for i, line := range tasksmd.Unfenced(tasksMD) {
 		if m := pcRepoHeadingRE.FindStringSubmatch(line); m != nil {
 			if heading = m[1]; !slices.Contains(repos, heading) {
-				why = fmt.Sprintf("tasks.md has a `## %s` heading, which names no recorded repository; %s", heading, fix)
-				return true
+				return fmt.Sprintf("tasks.md has a `## %s` heading, which names no recorded repository; %s", heading, fix)
 			}
-		} else if tcfTaskLineRE.MatchString(line) && heading == "" {
-			why = fmt.Sprintf("tasks.md task %s sits under no `## <repo>` heading; %s", tcfTaskLineRE.FindStringSubmatch(line)[2], fix)
-			return true
+		} else if t, ok := tasksmd.ParseLine(i, line); ok && heading == "" {
+			return fmt.Sprintf("tasks.md task %s sits under no `## <repo>` heading; %s", t.ID, fix)
 		}
-		return false
-	})
-	return why
+	}
+	return ""
 }
 
-// pcAsk runs the check once, note appended to the system prompt; a nil decision or empty report
-// is the part to fall back. retry is why the answer is owed one more model call ("" none): a
-// failed run, an unusable decision, or a report with no terminal line.
-func pcAsk(env core.Env, wt, root string, lines []string, tasks []TaskBody, visual bool, note string) (report string, d *core.PlanDecision, source, spend, cause, retry string) {
-	source = "fallback"
-	rows, err := core.PolicyTable(env)
-	if err != nil {
-		return "", nil, source, "", err.Error(), ""
-	}
+// pcAsk runs the check; a non-empty cause is why its answer cannot be used.
+func pcAsk(env core.Env, rows map[string][]core.PolicyRow, wt, root string, tasks []tasksmd.Task, visual bool) (findings []pcFinding, d *core.PlanDecision, spend, cause string) {
 	digest := pcBuildDigest(psAbs(env, root), visual)
 	env.Dir = wt
-	result, spend, cause := pjRun(env, rows, "decider", pcPrompt+pcCatalog()+note, digest, "", pcLimit)
+	result, spend, cause := pjRun(env, rows, "decider", pcPrompt+pcCatalog(), digest, "", pcSchema, pcLimit)
 	if cause != "" {
-		return "", nil, source, spend, cause, cause
+		return nil, nil, spend, cause
 	}
-	if !pcHasTerminal(result) {
-		retry = pcNoTerminal
+	var a pcAnswer
+	if err := json.Unmarshal([]byte(result), &a); err != nil {
+		return nil, nil, spend, "the answer does not match the schema: " + err.Error() + spend
 	}
-	report, d, source, cause = pcParse(result, tasks, visual, spend)
-	if d == nil {
-		retry = cause
+	if a.Findings == nil || a.Decision == nil {
+		return nil, nil, spend, "the answer lacks findings or decision" + spend
 	}
-	return report, d, source, spend, cause, retry
+	for i, f := range a.Findings {
+		if !slices.Contains([]string{"blocker", "finding", "advisory"}, f.Severity) {
+			return nil, nil, spend, fmt.Sprintf("finding %d has severity %q", i+1, f.Severity) + spend
+		}
+	}
+	if why := dgpvInvalid(*a.Decision, tasks, visual); why != "" {
+		return nil, nil, spend, "decision rejected: " + why + spend
+	}
+	return a.Findings, a.Decision, spend, ""
 }
 
 // pcBuildDigest is the tool-less decider's stdin: the visual declaration and
@@ -315,73 +296,13 @@ func planContext(root string) string {
 	return out.String()
 }
 
-// pcParse splits one answer into its report and its checked decision.
-func pcParse(result string, tasks []TaskBody, visual bool, spend string) (report string, d *core.PlanDecision, source, cause string) {
-	source = "fallback"
-	loc := pcSeparator.FindStringIndex(result)
-	if loc == nil {
-		return "", nil, source, "plan-check answer has no ===DECISION=== line: " + result + spend
-	}
-	if r := strings.TrimSpace(result[:loc[0]]); pcLastLine.MatchString(r[strings.LastIndex(r, "\n")+1:]) {
-		report = r + "\n"
-		if body := r[:max(strings.LastIndex(r, "\n"), 0)]; pcAnyFinding.MatchString(body) {
-			// The answer's own count is re-derived from its lines, so an advisory never counts.
-			report = body + "\n" + pcDerive(body) + "\n"
-		}
-	} else if last := pcDerive(r); last != "" {
-		report = r + "\n" + last + "\n"
-	} else {
-		cause = "plan-check report does not end in PLAN-CHECK-CLEAN or PLAN-CHECK-FINDINGS <n>" + spend
-	}
-	source = "judge"
-	text := result[loc[1]:]
-	var got core.PlanDecision
-	i, j := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	if i < 0 || j < i || json.Unmarshal([]byte(text[i:j+1]), &got) != nil {
-		return report, nil, source, "plan-check decision is not a JSON object: " + text + spend
-	}
-	dgpvClearPairs(&got)
-	if why := dgpvInvalid(got, tasks, visual); why != "" {
-		return report, nil, source, "plan-check decision rejected: " + why + spend
-	}
-	return report, &got, source, cause
-}
-
 var dgpvVisualHeading = regexp.MustCompile(`(?m)^## visual verification[ \t]*$`)
 
-// dgpvBasePairs is panel-reviewer's base pairs, as `flow policy get` gives them (review-decide's).
-func dgpvBasePairs(rows map[string][]core.PolicyRow) map[string][]string {
-	base := map[string][]string{}
-	for _, c := range pjCandidates(rows, core.BundleRole) {
-		base[core.BundleRole] = append(base[core.BundleRole], c.pair)
-	}
-	return base
-}
-
-func dgpvClearPairs(d *core.PlanDecision) {
-	for i := range d.Panel {
-		d.Panel[i].Pair = ""
-	}
-}
-
-// dgpvPairInvalid is why an entry's pair breaks the role's base pairs, "" when none or the role has none.
-func dgpvPairInvalid(what, pair, role string, base map[string][]string) string {
-	switch {
-	case len(base[role]) == 0:
-		return ""
-	case pair == "":
-		return what + " names no pair"
-	case !slices.Contains(base[role], pair):
-		return fmt.Sprintf("%s's pair %q is not one of %s's allowed pairs (%s)", what, pair, role, strings.Join(base[role], ", "))
-	}
-	return ""
-}
-
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
-func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
+func dgpvInvalid(d core.PlanDecision, tasks []tasksmd.Task, visual bool) string {
 	pos := map[string]int{}
 	for i, t := range tasks {
-		pos[t.Id] = i
+		pos[t.ID] = i
 	}
 	listed := map[string]bool{}
 	for i, t := range d.Tasks {
@@ -407,8 +328,8 @@ func dgpvInvalid(d core.PlanDecision, tasks []TaskBody, visual bool) string {
 		}
 	}
 	for _, t := range tasks {
-		if !listed[t.Id] {
-			return fmt.Sprintf("task %s is not in tasks", t.Id)
+		if !listed[t.ID] {
+			return fmt.Sprintf("task %s is not in tasks", t.ID)
 		}
 	}
 	var seen []string

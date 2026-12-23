@@ -144,11 +144,9 @@ func renderChangeFrames(env core.Env, worktree string, stderr io.Writer) int {
 	names := []string{name, rfExecutorSuffix.ReplaceAllString(name, "")}
 	files := []string{worktree}
 	for _, n := range names {
-		for _, dir := range []string{"changes", "sdd"} {
-			for _, f := range []string{"plan.md", "tasks.md"} {
-				if p := filepath.Join(root, ".flow", dir, n, f); core.IsFile(p) {
-					files = append(files, p)
-				}
+		for _, f := range []string{"plan.md", "tasks.md"} {
+			if p := filepath.Join(core.ChangeRoot(root, n), f); core.IsFile(p) {
+				files = append(files, p)
 			}
 		}
 		if len(files) > 1 {

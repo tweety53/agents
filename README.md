@@ -74,7 +74,7 @@ flowchart TD
     classDef store fill:#eee,stroke:#666,color:#111
 ```
 
-`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` alone, or skipped when trivial) and landed by one subagent in its own worktree. Canonical: `skills/flow-interactive/SKILL.md`.
+`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` alone, or skipped when `flow-guard review-decide` says so) and landed by one subagent in its own worktree. Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
 
@@ -97,7 +97,10 @@ one flag is `--base <branch>` (bare branch name, no remote prefix) on the run th
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
-- **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies and paths, the review panel and visual verification.
+- **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies and paths, the review panel and visual verification. An unusable model answer stops planning with its cause.
+- **Pair choice** (`flow-guard pair-judge`) picks the model and effort of every subagent from its role's allowed pairs, reviewers included; on Antigravity, from the role's `agy/*` pairs. A role with no pair for the harness is refused.
+- **Checks** are two guards. `flow-guard run-verify-list` runs a worktree's `## lint` and `## test`; once they pass, `flow-guard run-visual` runs the `## visual verification` checks when a worktree passed to it changes `ui paths`. In a project with `## workspace isolation`, both refuse to run unless the variables of that worktree's own workspace are loaded (`flow-guard prepare-workspace`).
+- **Working files** of a change (plan, prompts, reports, diffs) live in `.flow/changes/<name>/` of its worktrees and are never committed.
 
 Canonical files are listed under **What is where**.
 
@@ -179,6 +182,16 @@ Optional sections of a project's `.flow/project.md`.
 ```
 
 `## graph check` checks the test-selection graph when a diff touches `paths` (`skills/flow/graph-check.md`).
+
+````markdown
+## post-land
+
+```bash
+<command>
+```
+````
+
+`## post-land` runs after a change lands and the main checkout is fast-forwarded: the fenced commands run there as one `bash -e` script, with `FLOW_POST_LAND_FROM` and `FLOW_POST_LAND_TO` set to the old and new commit. A failure prints `POST-LAND-FAILED`. A main checkout with tracked changes is never fast-forwarded.
 
 ## Developing this repository
 

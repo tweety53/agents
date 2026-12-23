@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 // flow-guard visual-verdict — whether a visual verifier passed the committed
@@ -24,17 +25,18 @@ import (
 //
 //	flow-guard visual-verdict [-change <name>] <worktree> [check]
 //
-// <worktree> is the change's canonical worktree. When its project declares
-// no `## visual verification` section, it alone is covered, always. Otherwise
-// every worktree of the change -- <worktree> and the ones run-verify-list
-// resolves (rvlKickoffBases: the `flow state` record for <change>, else the
-// named siblings) -- is covered when its diff from its base touches the
+// <worktree> is the change's canonical worktree; without -change the change is
+// the one its flow/<name> branch names, any other branch a usage error. When
+// its project declares no `## visual verification` section, it alone is
+// covered, always. Otherwise
+// every worktree of the `flow state` record for <change>, or <worktree>
+// alone when there is no record, is covered when its diff from its base touches the
 // canonical `ui paths` (a sibling's paths as `<its repository name>/<path>`)
 // or that cannot be answered: an unanswered question is never a pass.
 //
-// The reports are <worktree>/.flow/sdd/verify-report-visual-verify-<k>.md, or
-// -<k>-<batch>of<n>.md for a round split in n batches. Each names, under
-// `## Verdict`, `- status: PASS|FAIL|INCOMPLETE`, one `- head: <sha>` per
+// The reports are <worktree>/.flow/changes/<change>/
+// verify-report-visual-verify-<k>.md, or -<k>-<batch>of<n>.md for a round
+// split in n batches. Each names, under `## Verdict`, `- status: PASS|FAIL|INCOMPLETE`, one `- head: <sha>` per
 // worktree it verified, and `- clears: <key>` per earlier report it settles.
 // A covered worktree passes when
 //   - every report not PASS is cleared by one of a later round, so none stands
@@ -48,7 +50,7 @@ import (
 //	0  every covered worktree passes, or none is covered
 //	1  the reports are MISSING or UNREADABLE, one not PASS is uncleared, a round
 //	   lacks a batch, or the latest is STALE for a covered worktree
-//	2  usage error or git error
+//	2  usage error, git error, or a `flow state` record that cannot be read
 func init() { core.Registry["visual-verdict"] = visualVerdict }
 
 var (
@@ -76,7 +78,7 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	change := ""
 	if len(args) > 0 && args[0] == "-change" {
-		if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+		if len(args) < 2 || !core.PlainChangeName(args[1]) {
 			return usage(" — -change needs a change name")
 		}
 		change, args = args[1], args[2:]
@@ -88,8 +90,22 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return usage(" — the verdict is read from the visual verifier's reports, never recorded by hand")
 	}
 	wt := core.CleanAbs(env, args[0])
+	if change == "" {
+		branch, _ := core.Trimmed(core.Git(env, 0)("-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"))
+		name, ok := core.TrimChangeBranch(branch)
+		if !ok || !core.PlainChangeName(name) {
+			return usage(fmt.Sprintf(" — %s is not on a flow/<name> branch, so -change is needed", wt))
+		}
+		change = name
+	}
+	changeRoot := core.ChangeRoot(wt, change)
 
-	covered := verdictWorktrees(env, change, wt, stdout)
+	covered, err := verdictWorktrees(env, change, wt, stdout)
+	if err != nil {
+		core.Reason(env, "flow-state-get-failed")
+		fmt.Fprintf(stderr, "visual-verdict: cannot read the worktrees of %s: %v — make `flow state get` answer, then re-run\n", change, err)
+		return 2
+	}
 	if len(covered) == 0 {
 		fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS — no change worktree's diff touches `ui paths`\n")
 		return 0
@@ -105,7 +121,7 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 		heads[i] = strings.TrimSpace(out)
 	}
 
-	reports, err := verifierReports(core.SDDDir(wt))
+	reports, err := verifierReports(changeRoot)
 	if err != nil {
 		core.Reason(env, "verdict-unreadable")
 		fmt.Fprintf(stderr, "VISUAL-VERDICT: UNREADABLE — %v\n", err)
@@ -113,7 +129,7 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	if len(reports) == 0 {
 		core.Reason(env, "verdict-missing")
-		fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — no visual verifier report in %s\n", core.SDDDir(wt))
+		fmt.Fprintf(stderr, "VISUAL-VERDICT: MISSING — no visual verifier report in %s\n", changeRoot)
 		return 1
 	}
 	latest := 0
@@ -224,15 +240,18 @@ func verifierReports(dir string) ([]verifierReport, error) {
 
 // verdictWorktrees is the worktrees the verdict covers (see the usage
 // comment): canon alone when its project declares no visual section.
-func verdictWorktrees(env core.Env, change, canon string, stdout io.Writer) []string {
+func verdictWorktrees(env core.Env, change, canon string, stdout io.Writer) ([]string, error) {
 	var probe bytes.Buffer
 	none := func() ([]string, error) { return nil, nil }
 	if visualTrigger(core.QuietReasons(env), canon, none, io.Discard, &probe) == 2 && strings.Contains(probe.String(), vtNotConfigured) {
-		return []string{canon}
+		return []string{canon}, nil
 	}
-	worktrees, bases := rvlKickoffBases(env, change, canon)
+	worktrees, bases, err := recordedBases(env, change, canon)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
-	if mb, _ := rvlOwnBase(env, canon, bases, stdout); rvlUIDiff(env, canon, canon, mb) != 1 {
+	if mb := ownBase(env, canon, bases, stdout); rvlUIDiff(env, canon, canon, mb) != 1 {
 		out = append(out, canon)
 	}
 	rc := canon
@@ -248,5 +267,59 @@ func verdictWorktrees(env core.Env, change, canon string, stdout io.Writer) []st
 			out = append(out, s)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// recordedBases is the worktrees map of `flow state get -C <canon> <change>`:
+// each worktree's absolute path, in record order, and the commit
+// `flow.kickoff` branched it from, also keyed by the worktree's
+// symlink-resolved path. Both are empty with no record; any other failure to
+// read it is an error.
+func recordedBases(env core.Env, change, canon string) (worktrees []string, bases map[string]string, err error) {
+	bases = map[string]string{}
+	out, errOut, rc := core.Flow(env, false, "state", "get", "-C", canon, change)
+	if rc == 1 && bytes.Contains(errOut, []byte("no state recorded")) {
+		return nil, bases, nil
+	}
+	if rc != 0 {
+		return nil, nil, fmt.Errorf("flow state get exited %d: %s", rc, bytes.TrimSpace(errOut))
+	}
+	st := core.ParseState(string(out))
+	for i, k := range st.Keys {
+		// A worktree recorded with no base (`-`) is kept with none: its diff
+		// cannot be answered, which is never read as "no UI change".
+		v := st.Values[i]
+		if v == "-" {
+			v = ""
+		}
+		worktrees, bases[k] = append(worktrees, k), v
+		if r, err := filepath.EvalSymlinks(k); err == nil && bases[r] == "" {
+			bases[r] = v
+		}
+	}
+	return worktrees, bases, nil
+}
+
+// ownBase is wt's base: its kickoff base in bases (keyed by its
+// symlink-resolved path), else the merge base of HEAD and its remote base
+// branch ("" when there is none), printed as `- kickoff base: not recorded …` on stdout.
+func ownBase(env core.Env, wt string, bases map[string]string, stdout io.Writer) string {
+	r := wt
+	if e, err := filepath.EvalSymlinks(wt); err == nil {
+		r = e
+	}
+	if mb := bases[r]; mb != "" {
+		return mb
+	}
+	if mb := bases[wt]; mb != "" {
+		return mb
+	}
+	var base bytes.Buffer
+	if core.Registry["resolve-base-branch"]([]string{wt}, core.QuietReasons(env), &base, io.Discard) != 0 {
+		return ""
+	}
+	ref := gitops.ResolveRemoteBase(env, wt, strings.TrimSpace(base.String()))
+	fmt.Fprintf(stdout, "- kickoff base: not recorded for %s — selecting from merge-base HEAD %s\n", wt, ref)
+	mb, _ := core.GitOut(env, "-C", wt, "merge-base", "HEAD", ref)
+	return strings.TrimSpace(mb)
 }

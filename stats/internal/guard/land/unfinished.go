@@ -1,7 +1,6 @@
 package land
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
+	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
 // Unfinished is the pre-land gate /flow's prepare runs per worktree: the
@@ -18,25 +18,24 @@ import (
 //
 //  1. The plan holds no unticked task: no `- [ ]` line at column 0 of the
 //     change's tasks.md. A task line sits at column 0; a step's checkbox is
-//     indented beneath it and gates nothing, and an anchored match also skips
-//     a plan that quotes a checklist indented in an example. A plan that was
+//     indented beneath it and gates nothing, and neither does a checklist
+//     quoted in a fenced or indented example. A box without a task number
+//     still counts. A plan that was
 //     never written is unfinished, never clear.
 //  2. The store holds no open Critical or Important finding for the change:
 //     closed is `fixed` or `withdrawn <reason>` — a bare `withdrawn` is the
 //     reasonless drop the finding contract forbids, so it stays open. A Minor
 //     never counts.
-//  3. The store holds, for each panel report under the worktree's .flow/sdd/,
-//     at least as many findings for its round and slot as it declares
+//  3. The store holds, for each panel report under the worktree's
+//     .flow/changes/<name>/, at least as many findings for its round and slot as it declares
 //     (UnrecordedPanelFindings).
 //
-// The plan is resolved by plans.PlanDir, so a satellite of a cross-repository
-// change (a link.md under `## Part of`) is judged on its canonical plan; one
-// whose canonical plan cannot be reached is an error, never a verdict over a
-// plan nobody read. The findings read anchors at the plan's directory when the
-// plan is not local: a change's records live under the project of the
-// repository holding its plan, and an anchor at a second repository would read
-// that project's empty list as clear. The findings are env.Findings when set,
-// else `flow record findings`; a file that exists but cannot be read, and a
+// The plan is resolved by plans.PlanDir, so a second repository's worktree is
+// judged on the plan in the change's canonical worktree. The findings read
+// anchors at the plan's directory when the plan is not local: a change's
+// records live under the project of the repository holding its plan, and an
+// anchor at a second repository would read that project's empty list as clear.
+// The findings are env.Findings when set, else `flow record findings`; a file that exists but cannot be read, and a
 // findings answer that is not one array of objects with string statuses, are
 // errors too — the gate never fails toward clear.
 func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error) {
@@ -47,25 +46,23 @@ func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error
 		return nil, fmt.Errorf("%s is not a directory", worktree)
 	}
 	var reasons []string
-	var planErr bytes.Buffer
-	planDir, rc := plans.PlanDir(core.QuietReasons(env), &planErr, worktree, name, canonical)
-	switch {
-	case rc == 3:
-		return nil, fmt.Errorf("the state record resolves '%s' to more than one project's plan: %s", name, strings.TrimSpace(planErr.String()))
-	case rc == 0:
+	planDir, ok := plans.PlanDir(worktree, name, canonical)
+	if ok {
 		b, err := os.ReadFile(planDir + "/tasks.md")
 		if err != nil {
 			return nil, err
 		}
-		if n := bytes.Count(append([]byte("\n"), b...), []byte("\n- [ ]")); n > 0 {
+		n := 0
+		for _, line := range tasksmd.Unfenced(b) {
+			if strings.HasPrefix(line, "- [ ]") {
+				n++
+			}
+		}
+		if n > 0 {
 			reasons = append(reasons, strconv.Itoa(n)+" unchecked plan item(s) in "+planDir+"/tasks.md")
 		}
-	default:
-		dir := worktree + "/.flow/changes/" + name
-		if b, err := os.ReadFile(dir + "/link.md"); err == nil && hasLine(string(b), "## Part of") {
-			return nil, fmt.Errorf("'%s' is a satellite change and its canonical plan could not be resolved", name)
-		}
-		reasons = append(reasons, "no plan at "+dir+"/tasks.md")
+	} else {
+		reasons = append(reasons, "no plan at "+core.ChangeRoot(worktree, name)+"/tasks.md")
 	}
 
 	anchor := worktree
@@ -92,7 +89,7 @@ func Unfinished(env core.Env, worktree, name, canonical string) ([]string, error
 	if open > 0 {
 		reasons = append(reasons, strconv.Itoa(open)+" open Critical or Important finding(s)")
 	}
-	unrecorded, err := UnrecordedPanelFindings(worktree, findings)
+	unrecorded, err := UnrecordedPanelFindings(worktree, name, findings)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +118,4 @@ func openFindings(b []byte) (int, error) {
 		}
 	}
 	return n, nil
-}
-
-func hasLine(s, line string) bool {
-	for _, l := range strings.Split(s, "\n") {
-		if l == line {
-			return true
-		}
-	}
-	return false
 }

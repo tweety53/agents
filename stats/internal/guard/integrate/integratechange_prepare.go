@@ -207,7 +207,7 @@ func (c *ic) prepare() error {
 		for _, l := range core.ReadLines(others) {
 			c.say(" new: " + l)
 		}
-		if len(c.implPaths(c.wt[i], rb)) > 0 && !c.linkOnly(i, rb) {
+		if len(c.implPaths(c.wt[i], rb)) > 0 {
 			subjects += " " + c.wt[i] + "=<impl subject>"
 		}
 	}
@@ -230,9 +230,9 @@ func (c *ic) noOwnWork(i int) bool {
 	return ok && st == ""
 }
 
-// defaultRoute is project-get.sh's `default landing route`, or nothing.
+// defaultRoute is project-get's `default landing route`, or nothing.
 func (c *ic) defaultRoute() string {
-	r, rc := c.capture(c.sibling("project-get", c.main, "default landing route", "--enum", "pull request", "merge and push", "manual"))
+	r, rc := c.call("project-get", c.main, "default landing route", "--enum", "pull request", "merge and push", "manual")
 	if rc != 0 {
 		return ""
 	}

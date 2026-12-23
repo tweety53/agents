@@ -103,7 +103,7 @@ func (d *requestDaemon) count(prefix string) int {
 }
 
 // requestFixture is a peer checkout on branch <name> carrying
-// .flow/sdd/<name>/ and a .flow/project.md declaring a `## lint` list
+// the session marker and a .flow/project.md declaring a `## lint` list
 // and `ui paths` `web/**`, its git fakeGit: origin/HEAD is main, and a linear
 // history of commits (commit) answers the gate's ancestry, diff and
 // ls-tree questions in every worktree of the fixture.
@@ -112,7 +112,7 @@ type requestFixture struct {
 	repo       *fakeRepo
 	wts        []string // the worktrees answering, peer first
 	history    []fixtureCommitRow
-	ignored    bool // .flow/sdd/ is gitignored
+	ignored    bool // .flow/changes/ is gitignored
 }
 
 type fixtureCommitRow struct {
@@ -127,12 +127,15 @@ func newRequestFixture(t *testing.T) *requestFixture {
 	fx := &requestFixture{peer: peer, name: name, repo: newFakeRepo(t, peer, name), wts: []string{peer}, ignored: true,
 		history: []fixtureCommitRow{{sha: strings.Repeat("0", 39) + "1", pushed: true}}}
 	fx.writeProject(t, fixtureProject)
-	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".flow/sdd/\n")
-	if err := os.MkdirAll(filepath.Join(peer, ".flow/sdd", name), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".flow/changes/\n")
+	writeTestFile(t, fx.marker(peer), "")
 	fx.sync()
 	return fx
+}
+
+// marker is the file naming wt as the session's worktree.
+func (fx *requestFixture) marker(wt string) string {
+	return filepath.Join(wt, ".flow/changes", fx.name, "session")
 }
 
 // fixtureProject is the fixture's .flow/project.md body.
@@ -152,7 +155,7 @@ func (fx *requestFixture) writeProject(t *testing.T, body string) {
 	writeTestFile(t, filepath.Join(fx.peer, ".flow/project.md"), "# p\n\n"+body)
 }
 
-// unignore drops .flow/sdd/ from the ignore list.
+// unignore drops .flow/changes/ from the ignore list.
 func (fx *requestFixture) unignore(t *testing.T) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(fx.peer, ".gitignore")); err != nil {
@@ -163,7 +166,7 @@ func (fx *requestFixture) unignore(t *testing.T) {
 }
 
 // addWorktree links a worktree at dir on branch carrying
-// .flow/sdd/<name>/ and the peer's .flow/project.md, answering as
+// .flow/changes/<name>/, without the session marker, and the peer's .flow/project.md, answering as
 // the peer does.
 func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
 	t.Helper()
@@ -173,7 +176,7 @@ func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(dir, ".flow/project.md"), string(project))
-	if err := os.MkdirAll(filepath.Join(dir, ".flow/sdd", fx.name), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".flow/changes", fx.name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fx.wts = append(fx.wts, dir)
@@ -199,16 +202,16 @@ func (fx *requestFixture) sync() {
 		r.on(wt, "", "-c", "core.askpass=true", "fetch", "--quiet", "origin")
 		r.on(wt, "origin/main\n", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 		if fx.ignored {
-			r.on(wt, "", "check-ignore", "-q", "--no-index", ".flow/sdd/")
+			r.on(wt, "", "check-ignore", "-q", "--no-index", ".flow/changes/")
 		} else {
-			r.fail(wt, 1, "", "check-ignore", "-q", "--no-index", ".flow/sdd/")
+			r.fail(wt, 1, "", "check-ignore", "-q", "--no-index", ".flow/changes/")
 		}
 		var tracked []string
 		for i, c := range fx.history {
-			if strings.HasPrefix(c.path, ".flow/sdd/") || strings.HasPrefix(c.path, ".flow/changes/") {
+			if strings.HasPrefix(c.path, ".flow/changes/") {
 				tracked = append(tracked, c.path)
 			}
-			r.on(wt, strings.Join(append(tracked, ""), "\n"), "ls-tree", "-r", "--name-only", c.sha, "--", ".flow/sdd", ".flow/changes")
+			r.on(wt, strings.Join(append(tracked, ""), "\n"), "ls-tree", "-r", "--name-only", c.sha, "--", ".flow/changes")
 			if c.pushed {
 				r.on(wt, "", "merge-base", "--is-ancestor", c.sha, "origin/main")
 			} else {
@@ -406,7 +409,7 @@ func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
 	t.Run("no checkout carrying the change", func(t *testing.T) {
 		d.reset()
 		code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", "interactive-other", "-n", "1", "-outcome", "landed", "-commit", docs, "-base", base)
-		refused(t, code, stderr, ".flow/sdd/interactive-other")
+		refused(t, code, stderr, ".flow/changes/interactive-other/session")
 	})
 }
 
@@ -590,8 +593,8 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 }
 
 // TestRecordRequestEndRefusesScratchDir pins the Request-end guard's
-// .flow/sdd/ check (kan-1080 self-review, F3): a landed end is refused
-// while the session checkout does not ignore .flow/sdd/, or while -commit
+// .flow/changes/ check (kan-1080 self-review, F3): a landed end is refused
+// while the session checkout does not ignore .flow/changes/, or while -commit
 // tracks a path under it, before the store is written.
 func TestRecordRequestEndRefusesScratchDir(t *testing.T) {
 	t.Parallel()
@@ -614,16 +617,16 @@ func TestRecordRequestEndRefusesScratchDir(t *testing.T) {
 		base := fx.head()
 		fx.unignore(t)
 		commit := fx.commit(t, "docs/a.md", true)
-		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, ".flow/sdd/ is not gitignored") {
+		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, ".flow/changes/ is not gitignored") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the missing ignore", code, stderr)
 		}
 	})
 	t.Run("tracked at commit", func(t *testing.T) {
 		fx := newRequestFixture(t)
 		base := fx.head()
-		path := ".flow/sdd/" + fx.name + "/edit.py"
+		path := ".flow/changes/" + fx.name + "/edit.py"
 		commit := fx.commit(t, path, true)
-		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, "tracks .flow/sdd/"+fx.name+"/edit.py") {
+		if code, stderr := end(fx, commit, base); code != 1 || !strings.Contains(stderr, "tracks .flow/changes/"+fx.name+"/edit.py") {
 			t.Errorf("exit=%d stderr=%q, want 1 naming the tracked path", code, stderr)
 		}
 	})
@@ -639,9 +642,9 @@ func TestRecordRequestEndRefusesScratchDir(t *testing.T) {
 
 // TestRecordRequestEndPrefersRequestWorktree pins the Request-end guard's
 // checkout choice under parallel executors: request n's landing is checked
-// in the linked worktree on branch <name>-r<n> when one carries the change,
-// even though the session worktree <name> is listed first; without one, the
-// first carrying linked worktree is checked as before.
+// in the linked worktree on branch <name>-r<n>, which holds scratch but no
+// session marker, while the scratch ignore check runs in the session's
+// worktree; without a request worktree, the session's is checked.
 func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
@@ -650,8 +653,11 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 	docs := fx.commit(t, "docs/a.md", true)
 	fx.repo.checkout(fx.peer, "main")
 	root := filepath.Dir(fx.peer)
-	session := fx.addWorktree(t, filepath.Join(root, "a"), fx.name)
-	parallel := fx.addWorktree(t, filepath.Join(root, "b"), fx.name+"-r3")
+	parallel := fx.addWorktree(t, filepath.Join(root, "a"), fx.name+"-r3")
+	session := fx.addWorktree(t, filepath.Join(root, "b"), fx.name)
+	if err := os.Rename(fx.marker(fx.peer), fx.marker(session)); err != nil {
+		t.Fatal(err)
+	}
 	stamp := func(wt, sha string) {
 		t.Helper()
 		writeTestFile(t, filepath.Join(fx.peer, ".git", "worktrees", filepath.Base(wt), "flow-lint-green"), sha+"\n")
@@ -679,21 +685,14 @@ func TestRecordRequestEndPrefersRequestWorktree(t *testing.T) {
 		t.Errorf("stamp in -r3: exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
 	}
 
-	// A -r5 worktree without the sdd marker is still request 5's checkout.
-	bare := fx.addWorktree(t, filepath.Join(root, "c"), fx.name+"-r5")
-	if err := os.RemoveAll(filepath.Join(bare, ".flow", "sdd")); err != nil {
-		t.Fatal(err)
+	// The ignore check reads the session's checkout, not the request's.
+	fx.repo.fail(parallel, 1, "", "check-ignore", "-q", "--no-index", ".flow/changes/")
+	if code, stderr := end("3"); code != 0 || d.count("POST") != 1 {
+		t.Errorf("scratch not ignored in -r3: exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
 	}
-	d.runs = strings.Replace(d.runs, `"request":4`, `"request":5`, 1)
-	stamp(session, base)
-	stamp(bare, docs)
-	if code, stderr := end("5"); code != 0 || d.count("POST") != 1 {
-		t.Errorf("markerless -r5 worktree: exit=%d writes=%d stderr=%q, want 0 from the -r5 worktree", code, d.count("POST"), stderr)
-	}
-	// The scratch ignore check still runs, against the session's checkout.
-	fx.unignore(t)
-	if code, stderr := end("5"); code != 1 || !strings.Contains(stderr, "is not gitignored") || d.count("POST") != 0 {
-		t.Errorf("markerless -r5, scratch not ignored: exit=%d writes=%d stderr=%q, want 1 naming not gitignored", code, d.count("POST"), stderr)
+	fx.repo.fail(session, 1, "", "check-ignore", "-q", "--no-index", ".flow/changes/")
+	if code, stderr := end("3"); code != 1 || !strings.Contains(stderr, "/b — add it to the project's root .gitignore") || d.count("POST") != 0 {
+		t.Errorf("scratch not ignored in the session: exit=%d writes=%d stderr=%q, want 1 naming the session", code, d.count("POST"), stderr)
 	}
 }
 
@@ -748,14 +747,14 @@ func TestRecordRequestEndRefusesAnUnresolvedOtherRepository(t *testing.T) {
 }
 
 // TestRecordRequestEndLandsInAnotherRepository pins a request whose work
-// landed in another repository that carries none of the session's scratch:
+// landed in another repository, whose checkout holds scratch but no session marker:
 // -C names that repository's checkout, which the gate checks in place of the
-// session's, without the .flow/sdd/ checks.
+// session's, without the ignore check.
 func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	fx := newRequestFixture(t)
-	if err := os.RemoveAll(filepath.Join(fx.peer, ".flow", "sdd")); err != nil {
+	if err := os.Remove(fx.marker(fx.peer)); err != nil {
 		t.Fatal(err)
 	}
 	fx.unignore(t)
@@ -772,6 +771,16 @@ func TestRecordRequestEndLandsInAnotherRepository(t *testing.T) {
 	}
 	if d.count("POST /api/v1/records/"+owner+"/"+fx.name+"/requests/end") != 1 {
 		t.Errorf("calls %v, want the end written under %q", d.calls, owner)
+	}
+	// That repository's request worktree holds the request's panel reports.
+	parallel := fx.addWorktree(t, filepath.Join(filepath.Dir(fx.peer), "a"), fx.name+"-r3")
+	report := filepath.Join(changeRoot(parallel, fx.name), "panel-report-4-primary.md")
+	writeTestFile(t, report, "Critical: 0\nImportant: 1\nMinor: 0\n")
+	if code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base); code != 1 || !strings.Contains(stderr, "panel-4-primary reported 1 finding(s)") {
+		t.Errorf("unrecorded finding in -r3: exit=%d stderr=%q, want 1 naming panel-4-primary", code, stderr)
+	}
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
 	}
 	// The same checkout as the change's own project is no other repository: refused.
 	d.owner = ""
@@ -790,7 +799,7 @@ func TestRecordRequestEndRefusesUnrecordedPanelFindings(t *testing.T) {
 	base := fx.head()
 	docs := fx.commit(t, "docs/a.md", true)
 	fx.stamp(t, docs)
-	writeTestFile(t, filepath.Join(fx.peer, ".flow/sdd/panel-report-4-primary.md"), "Critical: 0\nImportant: 1\nMinor: 0\n")
+	writeTestFile(t, filepath.Join(changeRoot(fx.peer, fx.name), "panel-report-4-primary.md"), "Critical: 0\nImportant: 1\nMinor: 0\n")
 
 	d := &requestDaemon{runs: "[]", record: `{"findings":[]}`}
 	srv := newInProc(d.handler(t))

@@ -23,7 +23,7 @@ Only you touch a repository worktree; each implementer works in its own. `<wt>` 
 **Dispatch** task `<id>`:
 
 1. `git -C <wt> worktree add <wt>-t<id> -b <name>-t<id> HEAD`, run `## worktree setup` there if declared, then `flow-guard prepare-workspace --create <wt>-t<id>`.
-2. Dispatch `Role: implementer`, `Key: task-<id>`, description `task-<id> Task <id>/<total> (<title>)`. The brief says to read `skills/flow/worker-brief.md` first (and after compaction), work in `<wt>-t<id>` with the printed variables exported, and implement task `<id>` from the canonical worktree's `plan.md` and `tasks.md`, since the task worktree has no copy. It forbids starting the stack and taking screenshots, unless the task only adds specs or captures. `REPORT FILE: <canonical-wt>/.flow/sdd/task-report-<id>.md`.
+2. Dispatch `Role: implementer`, `Key: task-<id>`, description `task-<id> Task <id>/<total> (<title>)`. The brief says to read `skills/flow/worker-brief.md` first (and after compaction), work in `<wt>-t<id>` with the printed variables exported, and implement task `<id>` from the canonical worktree's `plan.md` and `tasks.md`, since the task worktree has no copy. It forbids starting the stack and taking screenshots, unless the task only adds specs or captures. `REPORT FILE: <changeRoot>/task-report-<id>.md`.
 
 **Integrate** finished tasks in `tasks.md` order:
 
@@ -39,10 +39,10 @@ When the remaining tasks need a redesign, edit `plan.md` and `tasks.md` in one p
 Per worktree:
 
 ```bash
-flow-guard run-verify-list <worktree> lint,test <name> [<canonical-worktree>]
+vars=$(flow-guard prepare-workspace <worktree>) && env $(printf '%s' "$vars") flow-guard run-verify-list <worktree> lint,test <name>
 ```
 
-Handle failures as **Failing checks** in `skills/flow/verify.md` says, but fix them here with `Role: fixer`, `Key: test-fix-<n>`, trailer `Flow-Key: test-fix-<n>`, and re-run only what failed. Then do **Visual** from the same file, still inside `flow.implement` and without a late review, since the panel follows. Never open the panel on a red branch.
+Handle failures as **Failing checks** in `skills/flow/verify.md` says, but fix them here with `Role: fixer`, `Key: test-fix-<n>`, trailer `Flow-Key: test-fix-<n>`, and re-run only what failed. Once lint and test pass in every worktree, do **Visual row** and then **Visual** from the same file, still inside `flow.implement` and without a late review, since the panel follows. Never open the panel on a red branch.
 
 Push each worktree (`git -C <worktree> push origin flow/<name>`; a failure stops), also before you stop early. Then:
 

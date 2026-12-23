@@ -67,6 +67,14 @@ The app under test is the live dev stack at `http://127.0.0.1:4173`, never stopp
 | `verify` | `cd stats/web && node scripts/capture.mjs <specs>` |
 | `capture` | `cd stats/web && node scripts/capture.mjs` |
 
+## post-land
+
+Restarts `flowd` and reinstalls the CLI when the landed commits touch `stats/`.
+
+```bash
+git diff --quiet "$FLOW_POST_LAND_FROM" "$FLOW_POST_LAND_TO" -- stats || make -C stats restart
+```
+
 ## stop
 
 No command. Never stop or drop `flowd` (`127.0.0.1:4173`), `flow-postgres` (port `5433`), or the `flow` database. The only sanctioned restart is `make -C <main>/stats restart` after landing a `stats/` change.

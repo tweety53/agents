@@ -57,8 +57,8 @@ still-open runs of any request that has already ended. On an end, -request
 closes that request's open run only.
 
 With no change named, the change is the branch (less flow/) of the
-checkout holding -C, when that checkout carries .flow/sdd/<name>
-or .flow/changes/<name>. With no -harness, $FLOW_HARNESS, else
+checkout holding -C, when that checkout carries
+.flow/changes/<name>. With no -harness, $FLOW_HARNESS, else
 claude-code under CLAUDECODE=1, else unknown. With no -session-token, the
 calling agent's token, cc-<$CLAUDE_CODE_SESSION_ID>-<agent> -- the agent
 being -caller-agent, else the one the block-unsafe-commands hook recorded for
@@ -139,13 +139,11 @@ func registerStageIdentityFlags(fset *flag.FlagSet, f *stageIdentityFlags, geten
 
 func finishStageIdentityFlags(deps cmdDeps, fset *flag.FlagSet, pos []string, f *stageIdentityFlags) error {
 	f.dirGiven = f.dir != ""
-	if f.dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("resolve working directory: %w", err)
-		}
-		f.dir = wd
+	dir, err := deps.workDir(f.dir)
+	if err != nil {
+		return err
 	}
+	f.dir = dir
 	if f.change == "" && len(pos) == 0 {
 		f.change = inferChange(deps, f.dir)
 	}
@@ -717,7 +715,7 @@ func runStageCompleted(ctx context.Context, deps cmdDeps, args []string, getenv 
 	var addr string
 	registerRecordsAddrFlag(fset, &addr, getenv)
 	timeout := fset.Duration("timeout", defaultTimeout, "store request timeout")
-	dir := fset.String("C", ".", "the change's repository")
+	dir := fset.String("C", "", "the change's repository")
 	stage := fset.String("stage", "", "a stage key")
 	pos, err := parseInterspersed(fset, args)
 	if err != nil {
@@ -732,7 +730,12 @@ func runStageCompleted(ctx context.Context, deps cmdDeps, args []string, getenv 
 		stageErr(stderr, "completed", errors.New("takes -stage and one <change>"))
 		return 2
 	}
-	projectKey, _, err := deps.projectKey(*dir)
+	where, err := deps.workDir(*dir)
+	if err != nil {
+		stageErr(stderr, "completed", err)
+		return 2
+	}
+	projectKey, _, err := deps.projectKey(where)
 	if err != nil {
 		stageErr(stderr, "completed", fmt.Errorf("resolve project key: %w", err))
 		return 2

@@ -682,3 +682,32 @@ func TestComputeTimingsReadsTheLiveTasksFromTheChangeWorktrees(t *testing.T) {
 		t.Errorf("unreadable openers with the worktree root = %d, want 0", got)
 	}
 }
+
+// A round's departures come from its report in a worktree's change folder,
+// else from the copy saved at cleanup; a round with neither is left out.
+func TestDeparturesReadsTheChangeFolderThenTheSavedReport(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, ".flow", "changes", "kan-1-a")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "verify-report-visual-verify-1.md"), []byte("## Verdict\n- departures: 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := func(_, _, path string) ([]byte, bool) {
+		if strings.HasSuffix(path, ".verify-report-visual-verify-3.md") {
+			return nil, false
+		}
+		return []byte("- departures: 5\n"), true
+	}
+	ds := []records.Dispatch{
+		{Key: "visual-verify-1", Role: "visual-verifier"},
+		{Key: "visual-verify-2", Role: "visual-verifier"},
+		{Key: "visual-verify-3", Role: "visual-verifier"},
+	}
+	want := []roundDepartures{{Round: "visual-verify-1", Departures: 2}, {Round: "visual-verify-2", Departures: 5}}
+	if got := departures("p", "kan-1-a", ds, []string{root}, saved); !slices.Equal(got, want) {
+		t.Errorf("departures = %+v, want %+v", got, want)
+	}
+}

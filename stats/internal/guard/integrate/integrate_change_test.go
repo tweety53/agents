@@ -2,6 +2,7 @@ package integrate
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,11 +16,11 @@ import (
 func ok(s string) core.Result { return core.Result{Stdout: []byte(s + "\n")} }
 
 // icBin is a PATH directory holding the commands integrate-change resolves
-// (git, flow, gh, bash) as empty executables: found, never run.
+// (git, gh, bash) as empty executables: found, never run.
 func icBin(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
-	for _, n := range []string{"git", "flow", "gh", "bash"} {
+	for _, n := range []string{"git", "gh", "bash"} {
 		if err := os.WriteFile(filepath.Join(bin, n), nil, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -37,9 +38,30 @@ func icUnit(t *testing.T, bin string, fx *guardtest.FakeExec) (*ic, *bytes.Buffe
 			return bin
 		}
 		return ""
-	}, Environ: func() []string { return []string{"K=V"} }, Exec: fx.Run}
+	}, Environ: func() []string { return []string{"K=V"} }, Exec: fx.Run, Flow: fx.Flow, Nest: fx.Nest}
 	return &ic{env: env, stdout: &out, stderr: &errb, prog: "integrate-change", main: "/m", name: "demo",
 		harness: "test", token: "tok", base: "main", childEnv: []string{"K=V"}}, &out, &errb
+}
+
+// TestICStopMarksTheLand: a stop inside flow.land leaves land-stopped in the
+// canonical worktree's change folder; the retry begins the stage again and
+// clears it.
+func TestICStopMarksTheLand(t *testing.T) {
+	begin := "flow stage begin -C /m -command /flow -stage flow.land -harness test -session-token tok demo"
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		begin: {},
+		"flow stage end -C /m -command /flow -stage flow.land -outcome stopped -reason STOP: conflict demo": {},
+	}}
+	c, _, _ := icUnit(t, icBin(t), fx)
+	c.canon, c.openStage, c.stopOutcome = t.TempDir(), "flow.land", "stopped"
+	marker := filepath.Join(c.canon, ".flow/changes/demo/land-stopped")
+	if err := c.stop("conflict", "text"); err == nil || !core.IsFile(marker) {
+		t.Fatalf("stop: err %v, want an error and %s", err, marker)
+	}
+	c.reopenLand()
+	if c.openStage != "flow.land" || core.IsFile(marker) {
+		t.Errorf("reopened stage %q, marker left %v; want flow.land and no marker", c.openStage, core.IsFile(marker))
+	}
 }
 
 // TestIntegrateChangeParse: every argument refusal exits 2 with its reason.
@@ -96,7 +118,7 @@ func TestICRunsThroughExec(t *testing.T) {
 		t.Errorf("gitQuiet passed stderr through: %q", errb.String())
 	}
 	c.env.Getenv = func(string) string { return t.TempDir() }
-	if _, rc := c.out("/", "flow", "state", "dir"); rc != 127 || len(fx.Calls) != 2 {
+	if _, rc := c.out("/", "gh", "pr", "view"); rc != 127 || len(fx.Calls) != 2 {
 		t.Errorf("missing command: rc %d after %d calls, want 127 and no call", rc, len(fx.Calls))
 	}
 }
@@ -106,7 +128,7 @@ func TestICRunsThroughExec(t *testing.T) {
 // maps 0/1/other to done/not done/unknown.
 func TestICFlowCalls(t *testing.T) {
 	bin := icBin(t)
-	completed := bin + "/flow stage completed -C /m -stage flow.self-review demo"
+	completed := "flow stage completed -C /m -stage flow.self-review demo"
 	for _, tc := range []struct {
 		code     int
 		done, ok bool
@@ -129,8 +151,8 @@ func TestICFlowCalls(t *testing.T) {
 	if got := strings.Join(fx.Calls[1].Args, " "); got != "stage end -C /m -command /flow -stage flow.land -outcome stopped -reason STOP: x demo" {
 		t.Errorf("stage end args %q", got)
 	}
-	fx.Answers[bin+"/flow state get -C /m demo"] = ok(`{"state":"IN_PROGRESS","prUrl":null}`)
-	fx.Answers[bin+"/flow state set -C /m demo"] = core.Result{}
+	fx.Answers["flow state get -C /m demo"] = ok(`{"state":"IN_PROGRESS","prUrl":null}`)
+	fx.Answers["flow state set -C /m demo"] = core.Result{}
 	if !c.writeState("FINISHED", nil, "") {
 		t.Fatalf("writeState failed: %s", errb.String())
 	}
@@ -139,6 +161,129 @@ func TestICFlowCalls(t *testing.T) {
 	b.ReadFrom(last.Stdin)
 	if !strings.Contains(b.String(), `"state":"FINISHED"`) {
 		t.Errorf("state set stdin %q, want the FINISHED record", b.String())
+	}
+}
+
+// TestICSiblingGuards: project-get and run-verify-list run nested in `/`, and
+// their exit codes decide the route, the workspace command and the rebase lint.
+func TestICSiblingGuards(t *testing.T) {
+	bin := icBin(t)
+	route := "flow-guard project-get /m default landing route --enum pull request merge and push manual"
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		route: ok("manual"),
+		"flow-guard project-get /m workspace isolation": {Stdout: []byte("| `remove` | `drop <id>` |\n"), Stderr: []byte("warn\n")},
+	}}
+	c, _, errb := icUnit(t, bin, fx)
+	if got := c.defaultRoute(); got != "manual" {
+		t.Errorf("route %q, want manual", got)
+	}
+	fx.Answers[route] = core.Result{Stdout: []byte("x\n"), Code: 3}
+	if got := c.defaultRoute(); got != "" {
+		t.Errorf("route %q on exit 3, want none", got)
+	}
+	if got := c.workspaceCommand("/m", "remove"); got != "drop <id>" || errb.Len() != 0 {
+		t.Errorf("remove command %q, stderr %q; want drop <id> and project-get's stderr dropped", got, errb.String())
+	}
+	for _, call := range fx.Calls {
+		if call.Dir != "/" {
+			t.Errorf("%v ran in %q, want /", call.Args, call.Dir)
+		}
+	}
+	for _, tc := range []struct {
+		rc    int
+		want  string
+		stops bool
+	}{
+		{0, "REBASE-LINT-PASSED: /w", false},
+		{3, "REBASE-LINT-NONE: /w", false},
+		{1, "report\nboom\n", true},
+	} {
+		fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+			"flow-guard prepare-workspace /w":    {},
+			"flow-guard run-verify-list /w lint": {Stdout: []byte("report\n"), Stderr: []byte("boom\n"), Code: tc.rc},
+		}}
+		c, out, _ := icUnit(t, bin, fx)
+		if err := c.rebaseLint("/w", ""); (err != nil) != tc.stops || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("exit %d: err %v, stdout %q; want stop %v with %q", tc.rc, err, out.String(), tc.stops, tc.want)
+		}
+	}
+}
+
+// TestICRebaseLintWorkspace: run-verify-list gets the variables
+// prepare-workspace prints over the caller's own, and a failed prepare stops
+// before any lint runs.
+func TestICRebaseLintWorkspace(t *testing.T) {
+	bin := icBin(t)
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		"flow-guard prepare-workspace /w":    ok("WORKSPACE_ID=w-1\nK=W"),
+		"flow-guard run-verify-list /w lint": {},
+	}}
+	c, _, _ := icUnit(t, bin, fx)
+	var lintEnv core.Env
+	c.env.Nest = func(name string, fn core.Func, args []string, env core.Env, stdout, stderr io.Writer) int {
+		if name == "run-verify-list" {
+			lintEnv = env
+		}
+		return fx.Nest(name, fn, args, env, stdout, stderr)
+	}
+	if err := c.rebaseLint("/w", ""); err != nil {
+		t.Fatal(err)
+	}
+	if id, vars := lintEnv.Getenv("WORKSPACE_ID"), core.ChildEnv(lintEnv); id != "w-1" || !slices.Equal(vars, []string{"K=V", "WORKSPACE_ID=w-1", "K=W"}) {
+		t.Errorf("WORKSPACE_ID %q, environment %q; want prepare-workspace's variables last", id, vars)
+	}
+
+	fx.Calls = nil
+	fx.Answers["flow-guard prepare-workspace /w"] = core.Result{Stdout: []byte("ISOLATION-INVALID\n"), Code: 1}
+	c, out, _ := icUnit(t, bin, fx)
+	if err := c.rebaseLint("/w", ""); err == nil || !strings.Contains(out.String(), "ISOLATION-INVALID") || !strings.Contains(out.String(), "STOP: rebase-lint") {
+		t.Errorf("failed prepare: err %v, stdout %q; want a rebase-lint stop", err, out.String())
+	}
+	for _, call := range fx.Calls {
+		if slices.Contains(call.Args, "run-verify-list") {
+			t.Error("lint ran after a failed prepare")
+		}
+	}
+}
+
+// TestICFlowFailuresStop: a store that cannot say whether the self-review ran
+// removes nothing, and a record write that fails stops the landing.
+func TestICFlowFailuresStop(t *testing.T) {
+	wt := t.TempDir()
+	guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n")
+	bin := icBin(t)
+	git := bin + "/git -C " + wt + " "
+	for _, tc := range []struct {
+		name         string
+		run          func(*ic) error
+		over         map[string]core.Result
+		reason, last string
+		wantRc       int
+	}{
+		{"stage completed exit 2", (*ic).cleanup, map[string]core.Result{"flow stage completed -C /m -stage flow.self-review demo": {Code: 2}},
+			"self-review-state-unknown", "stage completed", 2},
+		{"state set fails", (*ic).land, map[string]core.Result{"flow state set -C /m demo": {Code: 1}},
+			"state-write-failed", "stage end", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				"flow state get -C /m demo":                         ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
+				git + "rev-parse --verify abc^{commit}":             ok("abc"),
+				git + "rev-parse HEAD":                              ok("abc"),
+				git + "status --porcelain --untracked-files=normal": ok(""),
+			}}
+			for k, v := range tc.over {
+				fx.Answers[k] = v
+			}
+			c, out, errb := icUnit(t, bin, fx)
+			c.route, c.stopOutcome, c.env.Reasons = "manual", "stopped", &core.Reasons{}
+			if rc := core.ExitCodeOf(tc.run(c)); rc != tc.wantRc || !slices.Equal(c.env.Reasons.IDs(), []string{tc.reason}) {
+				t.Fatalf("rc %d, reasons %q; want %d, %s\nstdout:\n%s\nstderr:\n%s", rc, c.env.Reasons.IDs(), tc.wantRc, tc.reason, out, errb)
+			}
+			if got := strings.Join(fx.Calls[len(fx.Calls)-1].Args, " "); !strings.HasPrefix(got, tc.last) {
+				t.Errorf("last call %q, want %s: nothing runs after the failure", got, tc.last)
+			}
+		})
 	}
 }
 

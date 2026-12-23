@@ -46,7 +46,7 @@ func TestSelfReviewBundleHandlerServesAssembledBundle(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/markdown") {
 		t.Fatalf("GET bundle = %d %q, want 200 text/markdown", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	for _, want := range []string{"# Self-review context bundle for kan-1", "## .flow/sdd/ledgers/kan-1.md"} {
+	for _, want := range []string{"# Self-review context bundle for kan-1", "## dispatch ledger"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("bundle missing %q:\n%s", want, body)
 		}
@@ -67,7 +67,7 @@ func TestSelfReviewBundleHandlerResponses(t *testing.T) {
 		has                []string
 	}{
 		{name: "unknown change", change: "never-heard", status: 200, has: []string{
-			"skipped: .flow/sdd/ledgers/never-heard.md (absent)", "skipped: .flow/sdd/reviews/never-heard-panel.md (absent)"}},
+			"skipped: dispatch ledger (absent)", "skipped: review panel (absent)"}},
 		{name: "relative repo", change: "kan-1", repo: "relative/path", status: 400},
 		{name: "repo required", change: "kan-1", repo: "-", status: 400, has: []string{"repo is required"}},
 		{name: "run record read fails", change: "kan-1", status: 500, setup: func(fs *fakeStore) { fs.runRecordErr = errors.New("boom") }},

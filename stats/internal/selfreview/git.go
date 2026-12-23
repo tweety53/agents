@@ -438,9 +438,9 @@ func Bundle(change string, run records.Run, panelRan bool, build, transcripts st
 	// change's empty run never renders a findings-total: 0 record nobody
 	// wrote. records.Run.HasRows is the one home of that row set.
 	ledger, ledgerOK := records.RenderKind("ledger", run)
-	add(".flow/sdd/ledgers/"+change+".md", ledger, ledgerOK)
+	add("dispatch ledger", ledger, ledgerOK)
 	panel, _ := records.RenderKind("panel", run)
-	add(".flow/sdd/reviews/"+change+"-panel.md", panel, run.HasRows())
+	add("review panel", panel, run.HasRows())
 	toolErrors, ok := records.RenderToolErrors(run)
 	add("failed tool calls per dispatch", toolErrors, ok)
 	toOpen, ok := renderTranscriptsToOpen(run, transcripts)

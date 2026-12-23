@@ -201,26 +201,26 @@ func Exec(dir string, out, errw io.Writer, args ...string) (string, int) {
 	}
 }
 
-// flow-guard ignore-scratch — keep a session's `.flow/sdd/` and `.flow/changes/` scratch out of
-// a worktree's commits.
+// flow-guard ignore-scratch — keep a session's `.flow/changes/` scratch out of a
+// worktree's commits.
 //
 // Usage: flow-guard ignore-scratch <worktree>
 //
-// When `git -C <worktree> check-ignore -q --no-index` already passes for both
-// paths, nothing is written. Otherwise, in order:
+// When `git -C <worktree> check-ignore -q --no-index` already passes for
+// `.flow/changes/`, nothing is written. Otherwise, in order:
 //  1. a non-empty index (`git diff --cached --quiet` fails) is refused —
 //     the commit below commits the index, so a pre-staged path would ride
 //     along;
-//  2. each missing path is appended on its own line to `<worktree>/.gitignore`
+//  2. `.flow/changes/` is appended on its own line to `<worktree>/.gitignore`
 //     (created when absent; a newline first when the file does not end in
 //     one);
 //  3. `git add .gitignore`, then `git rm -r -q --cached --ignore-unmatch
-//     .flow/sdd .flow/changes` — every tracked path under them untracked, the
+//     .flow/changes` — every tracked path under it untracked, the
 //     files kept on disk;
 //  4. `git commit -q -m "chore: ignore .flow/ scratch" -m "Flow-Key:
 //     flow.kickoff"` — the index, never a pathspec, since a pathspec commit
 //     re-reads the scratch from disk;
-//  5. one line on stdout: `ignore-scratch: committed <sha12> — .flow/sdd/ and
+//  5. one line on stdout: `ignore-scratch: committed <sha12> —
 //     .flow/changes/ ignored and untracked`.
 //
 // Exit codes: 0 already ignored, or committed; 1 a git step failed or the
@@ -246,13 +246,7 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 		r := git(append([]string{"-C", wt}, a...)...)
 		return strings.TrimSpace(string(r.Stdout) + string(r.Stderr)), r.Code == 0
 	}
-	var missing []string
-	for _, entry := range []string{".flow/sdd/", ".flow/changes/"} {
-		if _, ok := run("check-ignore", "-q", "--no-index", entry); !ok {
-			missing = append(missing, entry)
-		}
-	}
-	if len(missing) == 0 {
+	if _, ok := run("check-ignore", "-q", "--no-index", ".flow/changes/"); ok {
 		return 0
 	}
 	fail := func(step, out string) int {
@@ -273,15 +267,13 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if len(b) > 0 && b[len(b)-1] != '\n' {
 		b = append(b, '\n')
 	}
-	for _, entry := range missing {
-		b = append(b, entry+"\n"...)
-	}
+	b = append(b, ".flow/changes/\n"...)
 	if err := os.WriteFile(p, b, 0o644); err != nil {
 		return fail("write .gitignore", err.Error())
 	}
 	for _, step := range [][]string{
 		{"add", ".gitignore"},
-		{"rm", "-r", "-q", "--cached", "--ignore-unmatch", ".flow/sdd", ".flow/changes"},
+		{"rm", "-r", "-q", "--cached", "--ignore-unmatch", ".flow/changes"},
 		{"commit", "-q", "-m", "chore: ignore .flow/ scratch", "-m", "Flow-Key: flow.kickoff"},
 	} {
 		if out, ok := run(step...); !ok {
@@ -292,6 +284,6 @@ func ignoreScratch(args []string, env core.Env, stdout, stderr io.Writer) int {
 	if !ok {
 		return fail("git rev-parse", sha)
 	}
-	fmt.Fprintf(stdout, "ignore-scratch: committed %s — .flow/sdd/ and .flow/changes/ ignored and untracked\n", sha)
+	fmt.Fprintf(stdout, "ignore-scratch: committed %s — .flow/changes/ ignored and untracked\n", sha)
 	return 0
 }
