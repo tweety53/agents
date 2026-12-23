@@ -5,8 +5,8 @@ every hunk before starting the next, confirm a suspected defect in the full file
 finding's defect sentence with its pass tag. End the report with one line per pass:
 `<tag>: <n> findings` or `<tag>: nothing to read`.
 
-1. **[correctness]** Wrong results, edge cases, regressions, state integrity, missing coverage of
-   changed behaviour. Missing README update for a user-visible change is Important; a flake fix must
+1. **[correctness]** Wrong results, edge cases, regressions, state integrity, test gaps
+   (`skills/flow/lasting-tests.md`). Missing README update for a user-visible change is Important; a flake fix must
    state its reproduction (≤5 bounded runs) or that none reproduced, and never widen
    tolerances/timeouts/retries/sleeps.
 2. **[failure]** The world fails: unchecked or under-reported errors, missing boundary timeouts,
