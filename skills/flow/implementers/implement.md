@@ -10,4 +10,4 @@ Pure implementation discipline for a single scoped engineering task.
 - **TDD:** Write a failing test first (RED), implement the simplest fix (GREEN), refactor, delete intermediate tests before committing (`skills/flow/lasting-tests.md`); debug unplanned failures at their root cause.
 - **EARLY BREAKAGE:** After the first edits, compile once and run the existing tests the change will break before writing all the new tests.
 - **FORMAT ONCE:** If the project has an auto-formatter, run it once before the final test run.
-- **DRIFT CHECK:** Update affected comments, docs, and tests in the same change; cover every refusal with consequences you add in its behaviour's test.
+- **DRIFT CHECK:** Update affected docs and tests (comments: `skills/flow/comments.md`) in the same change; cover every refusal with consequences you add in its behaviour's test.
