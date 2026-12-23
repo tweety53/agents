@@ -121,14 +121,6 @@ func (s *Store) ListSelfReviewFindings(ctx context.Context, projectKey, change s
 		`f.project_key = $1 AND f.change = $2 ORDER BY f.id`, projectKey, change)
 }
 
-// DeclinedSelfReviewFindings reads the project's declined suggestions of other changes than change
-// that name one of files, newest first, at most 20: the rows a finding about to be filed is checked
-// against, so one the operator declined is not suggested again.
-func (s *Store) DeclinedSelfReviewFindings(ctx context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error) {
-	return s.querySelfReviewFindings(ctx, "declined self-review findings for "+projectKey,
-		`f.project_key = $1 AND f.change <> $2 AND f.review_status = 'declined' AND f.files && $3 ORDER BY f.id DESC LIMIT 20`, projectKey, change, files)
-}
-
 // querySelfReviewFindings reads the findings matching where (its tail: a condition and the order).
 func (s *Store) querySelfReviewFindings(ctx context.Context, what, where string, args ...any) ([]records.SelfReviewFinding, error) {
 	rows, err := s.pool.Query(ctx, `

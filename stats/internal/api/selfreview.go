@@ -42,9 +42,6 @@ type selfreviewStore interface {
 	ListSelfReviewFindings(ctx context.Context, projectKey, change string) ([]records.SelfReviewFinding, error)
 	// GetSelfReviewFinding backs the by-id read the flow CLI's finding-get makes.
 	GetSelfReviewFinding(ctx context.Context, projectKey string, id int64) (records.SelfReviewFinding, error)
-	// DeclinedSelfReviewFindings backs the declined-overlap read a finding is checked against before filing.
-	DeclinedSelfReviewFindings(ctx context.Context, projectKey, change string, files []string) ([]records.SelfReviewFinding, error)
-
 	// ReviewSelfReviewFinding backs the review route: the operator's approve or decline of a suggestion.
 	ReviewSelfReviewFinding(ctx context.Context, projectKey string, id int64, status, reason string) error
 }
@@ -288,22 +285,4 @@ func (h *statsHandler) selfReviewPage(w http.ResponseWriter, r *http.Request) {
 		Total: page.Total, ToReview: page.ToReview, Approved: page.Approved, Declined: page.Declined, Fixed: page.Fixed, ThemeCounts: page.ThemeCounts,
 		Limit: limit, Offset: offset, Rows: toSelfReviewDTOs(page.Rows, h.commitBase),
 	})
-}
-
-// declinedFindings serves GET /api/v1/self-review-declined/{project}?change=<name>&files=<a,b>: the
-// project's declined suggestions of other changes naming one of the files, newest first.
-func (h *selfreviewHandler) declinedFindings(w http.ResponseWriter, r *http.Request) {
-	project, change := r.PathValue("project"), r.URL.Query().Get("change")
-	files := records.SplitFiles(r.URL.Query().Get("files"))
-	if change == "" || len(files) == 0 {
-		writeError(w, http.StatusBadRequest, "change and files are required")
-		return
-	}
-	out, err := h.store.DeclinedSelfReviewFindings(r.Context(), project, change, files)
-	if err != nil {
-		status, msg := mapStoreError(h.logger, "declined self-review findings for "+project, err)
-		writeError(w, status, msg)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
 }

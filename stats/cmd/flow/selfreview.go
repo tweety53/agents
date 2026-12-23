@@ -70,14 +70,6 @@ stdout, in the order they were recorded. A read, with the bundle's
 contract: a store that cannot be reached exits non-zero with nothing on
 stdout.
 
-usage: flow self-review declined [-addr url] [-timeout dur] [-C dir] -change name
-                               -files path[,path...]
-
-Prints, as a JSON array on stdout, newest first and at most 20, the
-project's findings the operator declined on the Self-review dashboard that
-name one of the files, the change's own left out: what a finding about to be
-filed is checked against. A read, with the findings read's contract.
-
 usage: flow self-review finding-get [-addr url] [-timeout dur] [-C dir] <id>
 
 Prints one self-review finding of the project as a JSON object on stdout,
@@ -111,8 +103,6 @@ func runSelfReview(ctx context.Context, deps cmdDeps, args []string, getenv func
 		return runSelfReviewFinding(ctx, deps, args[1:], getenv, stderr)
 	case "findings":
 		return runSelfReviewFindings(ctx, deps, args[1:], getenv, stdout, stderr)
-	case "declined":
-		return runSelfReviewDeclined(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding-get":
 		return runSelfReviewFindingGet(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "finding-implement":
@@ -320,41 +310,6 @@ func runSelfReviewFindings(ctx context.Context, deps cmdDeps, args []string, get
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(rows); err != nil {
 		fmt.Fprintf(stderr, "flow: self-review findings: %v\n", err)
-		return 1
-	}
-	return 0
-}
-
-func runSelfReviewDeclined(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow self-review declined", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	var f recordIdentityFlags
-	registerRecordConnFlags(fset, &f, getenv)
-	fset.StringVar(&f.change, "change", "", "the change filing, whose own findings are left out (required)")
-	files := fset.String("files", "", "comma-separated paths the finding about to be filed touches (required)")
-
-	projectKey, _, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
-	if code >= 0 {
-		return code
-	}
-	paths := records.SplitFiles(*files)
-	if len(paths) == 0 {
-		fmt.Fprint(stderr, "flow: -files is required\n")
-		return 2
-	}
-	rows, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]records.SelfReviewFinding, error) {
-		return cl.DeclinedSelfReviewFindings(ctx, projectKey, f.change, paths)
-	})
-	if err != nil {
-		return storeFailed(stderr, "self-review declined", err)
-	}
-	if rows == nil {
-		rows = []records.SelfReviewFinding{}
-	}
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(rows); err != nil {
-		fmt.Fprintf(stderr, "flow: self-review declined: %v\n", err)
 		return 1
 	}
 	return 0
