@@ -41,7 +41,7 @@ Run the decided panel (only an explicit operator instruction adds a slot, record
 
 1. **Confirm** external-code Criticals against source/docs; withdraw if unsupported.
 2. **Fix:** record `FIX_BASE` per worktree; send findings in chunks of ≤10 to `Role: fixer` (`Key: panel-fix-<round>[-<n>]`, reading `worker-brief.md`, report at `.flow/sdd/fix-report-<round>[-<n>].md`). Push new commits with `Flow-Key:`. On `/flow-interactive`, the request's executor fixes.
-3. **Verify:** fix diff touches a named path with a real change; fixed Critical/Important findings leave a tracked regression case, or an uncaught mutant closed as `skills/flow/lasting-tests.md` allows.
+3. **Verify:** fix diff touches a named path with a real change; fixed Critical/Important findings leave a tracked regression test.
 4. **Re-run:** write `fix-round-<N>.diff` via `flow-guard review-diff`, re-run only slots that raised a fixed finding on `Role: panel-rerun` (skip if delta is empty). No round cap.
 
 **Undrawn UI** goes to `designer` (`skills/flow/designer-brief.md`) or operator; `undrawn:` keeps the finding open. **Not converging:** decide under **Auto-resolution** (`flow record pass -round <round> -note 'auto-decided F<n>: …'`); escalate only what you cannot judge or needs confirmation.

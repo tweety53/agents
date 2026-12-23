@@ -9,7 +9,7 @@ One `### <check>` section each (`No finding.`, `not run — <why>`, or `**F<k>**
 `blocker` = cannot execute or contradicts itself; `finding` = clear defect with a fix; `advisory` = optional. No praise, summary, or filler.
 
 ### 1. Ambiguities and untested requirements
-Ambiguous tasks, internal contradictions, decided behaviours lacking test/verification coverage, or SQL/migrations/queries a decided behaviour depends on that no test or verification exercises.
+Ambiguous tasks, internal contradictions, decided behaviours lacking test/verification coverage, or untested SQL/migrations/queries.
 
 ### 2. Speculative complexity
 Unrequested abstractions (single caller), configurability, speculative cases, or wrong-layer placement. Cheap good practice (indexes, bounded reads, timeouts) is never a finding.

@@ -28,6 +28,6 @@ Stack `start`, `stop`, `fingerprint`, and app URLs are reused from `## visual ve
 3. **Evaluate & route:**
    - Append the run's checklist table and findings to `<changeRoot>/qa-verification.md`.
    - **`BLOCKED` or unanswered checklist items:** end `flow.verify` with `-outcome stopped` and stop with `## Question` naming the blocker; never treat an incomplete run as passing.
-   - **`Blocker` or `Major` findings:** route to `verify.md`'s **The fix loop** (`Role: fixer`; fix requires a tracked regression case where testable, `skills/flow/lasting-tests.md`), then re-run step 2 scoped to the failed items and any flows the fix diff touched until zero `Blocker`/`Major` findings remain.
+   - **`Blocker` or `Major` findings:** route to `verify.md`'s **The fix loop** (`Role: fixer`; fix requires a tracked regression test where testable), then re-run step 2 scoped to the failed items and any flows the fix diff touched until zero `Blocker`/`Major` findings remain.
    - **`Minor` / `UX Polish` findings alone:** do not open a fix loop; carry them into `<changeRoot>/qa-verification.md` and the handoff summary.
 4. **Clean up & stop:** remove any leftover temporary driver scripts outside `.flow/sdd/`, and stop any stack step 1 started (unless `graph check` needs it next).
