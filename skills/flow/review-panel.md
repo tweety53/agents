@@ -19,7 +19,7 @@ flow stage begin -command '/flow' -stage flow.review <name>
    flow-guard review-diff <abs-worktree>/.flow/sdd/final-review.diff <wt1>:<merge-base1> [<wt2>:<merge-base2> ...]
    ```
    A late review writes `late-fix.diff` over `<fix-start sha>`; a fix round writes `fix-round-<N>.diff` over `<fix-base>..HEAD`.
-2. **Dispatch** one subagent per slot by your skill's **Dispatch** section, in parallel, **at most three at once**, the first pass on a green branch. The brief carries:
+2. **Dispatch** one subagent per slot by your skill's **Dispatch** section, in parallel, the first pass on a green branch. The brief carries:
    - `Role: panel-reviewer` (`panel-rerun` on a re-run) and `Key: panel-<round>-<slot>`
    - the slot's prompt file to read, `Worktree:` (or `WORKTREES:`), `RANGE:`, `DIFF:` and the slot's extra inputs; a re-run adds `FINDINGS:` and `FIX REPORT:`
    - `REPORT FILE: <abs-worktree>/.flow/sdd/panel-report-<round>-<slot>.md`; for `test-proof`, the same path inside its first copy

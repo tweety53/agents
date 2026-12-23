@@ -36,7 +36,7 @@ import (
 // written to <out-decision.json> in the same schema.
 //
 // The decision lists every plan task once, in any order, with the earlier tasks it depends on and
-// the paths it edits; /flow runs up to three tasks at once only when neither depends on the other
+// the paths it edits; /flow runs tasks at once only when neither depends on the other
 // and their paths are disjoint.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the

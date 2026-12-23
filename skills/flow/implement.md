@@ -18,7 +18,7 @@ In each worktree run `flow-guard prepare-workspace --create <worktree>`. Record 
 
 Only you touch a repository worktree; each implementer works in its own. `<wt>` is the worktree of the task's repo.
 
-**Schedule.** Run at most 3 implementers at once, one fresh one per task, in `tasks.md` order. A task is ready when all its `depends` are ticked and none of its `paths` equals, contains or lies inside a path of a running task in the same repo. These run alone: a task missing from `decision.json`; one that only adds e2e specs, captures or baselines (first start the canonical worktree's stack, `## stop` then `## run`, and keep it up through **3**); and a redo. Once a redo is queued, dispatch nothing new until the running tasks are integrated and the redo is done.
+**Schedule.** Run one fresh implementer per task, in `tasks.md` order. A task is ready when all its `depends` are ticked and none of its `paths` equals, contains or lies inside a path of a running task in the same repo. These run alone: a task missing from `decision.json`; one that only adds e2e specs, captures or baselines (first start the canonical worktree's stack, `## stop` then `## run`, and keep it up through **3**); and a redo. Once a redo is queued, dispatch nothing new until the running tasks are integrated and the redo is done.
 
 **Dispatch** task `<id>`:
 
