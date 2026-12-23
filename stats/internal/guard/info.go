@@ -18,7 +18,7 @@ var Info = map[string]Meta{
 	"check-visual-trigger": {Does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", Approved: true},
 	"check-graph-trigger":  {Does: "Tells the verify stage whether a diff touches graph check paths, so the graph-checker runs", Approved: true},
 	"check-tmp-log":        {Does: "Refuses a worktree whose tracked files still hold a graph check temporary log line", Approved: true},
-	"visual-verdict":       {Does: "Records or checks a HEAD-stamped visual verification PASS/FAIL verdict", Approved: true},
+	"visual-verdict":       {Does: "Checks that visual verifiers passed the committed UI state and left no FAIL standing", Approved: true},
 	"kickoff-worktree":     {Does: "Creates a change's worktree on its own branch and records its base", Approved: true},
 	"prepare-workspace":    {Does: "Validates ## workspace isolation, exports per-worktree env vars; with --create also renders the change's design frames", Approved: true},
 	"workspace-remove":     {Does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", Approved: true},

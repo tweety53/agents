@@ -1,7 +1,6 @@
 package visual
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,64 +9,84 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-// vvFake answers HEAD and the verdict's git path for each worktree.
+// vvFake answers HEAD for each worktree.
 func vvFake(heads map[string]string) *guardtest.FakeExec {
 	fx := &guardtest.FakeExec{Answers: map[string]core.Result{}}
 	for wt, h := range heads {
 		fx.Answers["git -C "+wt+" rev-parse HEAD"] = ok(h + "\n")
-		fx.Answers["git -C "+wt+" rev-parse --git-path flow-visual-verdict"] = ok("verdict\n")
 	}
 	return fx
 }
 
+// vvReport writes the verifier report visual-verify-<key> into canon, with
+// lines after its status.
+func vvReport(t *testing.T, canon, key, status string, lines ...string) {
+	t.Helper()
+	body := "# Report\n\n## Verdict\n- status: " + status + "\n- departures: 0\n"
+	for _, l := range lines {
+		body += "- " + l + "\n"
+	}
+	guardtest.WriteFile(t, filepath.Join(core.SDDDir(canon), "verify-report-visual-verify-"+key+".md"), body+"\n## Items\n- status: PASS\n")
+}
+
 func TestVisualVerdictUsage(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"-change"}, {"-change", "-x", "wt"}, {"-x"}, {"wt", "bogus"}, {"wt", "fail"}, {"wt", "pass", "x"}, {"wt", "check", "x"}} {
+	for _, args := range [][]string{{}, {"-change"}, {"-change", "-x", "wt"}, {"-x"}, {"wt", "bogus"}, {"wt", "pass"}, {"wt", "fail", "home"}, {"wt", "check", "x"}} {
 		if rc, _, errOut := runGuard("visual-verdict", args, fakeEnv("/", vvFake(nil))); rc != 2 || !strings.Contains(errOut, "usage:") {
 			t.Errorf("%q: rc=%d stderr=%q, want 2 usage", args, rc, errOut)
 		}
 	}
 }
 
-// With no visual section the worktree alone is covered: pass, check, a
-// moved HEAD, fail, and an unreadable or missing stamp.
-func TestVisualVerdictLifecycle(t *testing.T) {
+// The verdict is the verifiers' reports taken together: the latest round is
+// whole and at HEAD, and no earlier FAIL or INCOMPLETE is left uncleared.
+func TestVisualVerdictReadsTheVerifierReports(t *testing.T) {
 	t.Parallel()
-	wt := t.TempDir()
-	fx := vvFake(map[string]string{wt: "aaa"})
-	env := fakeEnv("/", fx)
-	stamp := filepath.Join(wt, "verdict")
-	check := func(want int, wantOut string) {
-		t.Helper()
-		rc, out, errOut := runGuard("visual-verdict", []string{wt}, env)
-		if rc != want || !strings.Contains(out+errOut, wantOut) {
-			t.Fatalf("check: rc=%d out=%q, want %d with %q", rc, out+errOut, want, wantOut)
-		}
+	head := strings.Repeat("a", 40)
+	at := "head: " + head
+	for _, tc := range []struct {
+		name    string
+		reports [][]string // key, status, further verdict lines
+		want    string     // "" is a PASS
+	}{
+		{"no report", nil, "MISSING"},
+		{"pass at HEAD", [][]string{{"1", "PASS", at}}, ""},
+		{"pass naming no head", [][]string{{"1", "PASS"}}, "STALE"},
+		{"pass at another head", [][]string{{"1", "PASS", "head: " + strings.Repeat("b", 40)}}, "STALE"},
+		{"fail", [][]string{{"9", "PASS", at}, {"10", "FAIL", at}}, "FAIL — verify-report-visual-verify-10.md"},
+		{"completion round leaves the fail", [][]string{{"1", "FAIL", at}, {"2", "PASS", at}}, "FAIL — verify-report-visual-verify-1.md"},
+		{"later round clears the fail", [][]string{{"1", "FAIL", at}, {"2", "PASS", at, "clears: visual-verify-1"}}, ""},
+		{"completion round clears an incomplete", [][]string{{"1", "INCOMPLETE", at}, {"2", "PASS", at, "clears: visual-verify-1"}}, ""},
+		{"a report clears nothing in its own round", [][]string{{"1-1of2", "FAIL", at}, {"1-2of2", "PASS", at, "clears: visual-verify-1-1of2"}}, "FAIL"},
+		{"split round", [][]string{{"1-gymie-s1of2", "PASS", at}, {"1-gymie-s2of2", "PASS", at}}, ""},
+		{"split round missing a batch", [][]string{{"1-1of2", "PASS", at}}, "INCOMPLETE ROUND"},
+		{"cleared split round missing a batch", [][]string{{"1-1of2", "INCOMPLETE", at}, {"2", "PASS", at, "clears: visual-verify-1-1of2"}}, "INCOMPLETE ROUND"},
+		{"split round without a count", [][]string{{"1-1", "PASS", at}}, "INCOMPLETE ROUND"},
+		{"suffixed fail after a pass", [][]string{{"2", "PASS", at}, {"3-gymie-s1of2", "FAIL", at}}, "FAIL"},
+		{"report naming no round", [][]string{{"1", "PASS", at}, {"final", "FAIL", at}}, "UNREADABLE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			wt := t.TempDir()
+			for _, r := range tc.reports {
+				vvReport(t, wt, r[0], r[1], r[2:]...)
+			}
+			want, rcWant := tc.want, 1
+			if want == "" {
+				want, rcWant = "PASS "+head+" "+wt, 0
+			}
+			rc, out, errOut := runGuard("visual-verdict", []string{wt}, fakeEnv("/", vvFake(map[string]string{wt: head})))
+			if rc != rcWant || !strings.Contains(out+errOut, want) {
+				t.Fatalf("rc=%d out=%q, want %d with %q", rc, out+errOut, rcWant, want)
+			}
+		})
 	}
-	check(1, "MISSING")
-	if rc, out, _ := runGuard("visual-verdict", []string{wt, "pass"}, env); rc != 0 || out != "VISUAL-VERDICT: PASS aaa "+wt+"\n" {
-		t.Fatalf("pass: rc=%d out=%q", rc, out)
-	}
-	check(0, "PASS aaa")
-	fx.Answers["git -C "+wt+" rev-parse HEAD"] = ok("bbb\n")
-	check(1, "STALE — "+wt+" recorded at aaa, HEAD is bbb")
-	if rc, out, _ := runGuard("visual-verdict", []string{wt, "fail", "home", "list"}, env); rc != 1 || !strings.Contains(out, "FAIL bbb "+wt+" (home, list)") {
-		t.Fatalf("fail: rc=%d out=%q", rc, out)
-	}
-	check(1, "VISUAL-VERDICT: FAIL "+wt+" (home, list)")
-	guardtest.WriteFile(t, stamp, "{")
-	check(1, "UNREADABLE")
 }
 
 func TestVisualVerdictGitFailure(t *testing.T) {
 	t.Parallel()
 	wt := t.TempDir()
-	fx := vvFake(nil)
-	if rc, _, errOut := runGuard("visual-verdict", []string{wt, "pass"}, fakeEnv("/", fx)); rc != 2 || !strings.Contains(errOut, "cannot resolve HEAD") {
-		t.Fatalf("rc=%d stderr=%q, want 2", rc, errOut)
-	}
-	fx.Answers["git -C "+wt+" rev-parse HEAD"] = ok("aaa\n")
-	if rc, _, errOut := runGuard("visual-verdict", []string{wt, "pass"}, fakeEnv("/", fx)); rc != 2 || !strings.Contains(errOut, "cannot resolve git-path") {
+	if rc, _, errOut := runGuard("visual-verdict", []string{wt}, fakeEnv("/", vvFake(nil))); rc != 2 || !strings.Contains(errOut, "cannot resolve HEAD") {
 		t.Fatalf("rc=%d stderr=%q, want 2", rc, errOut)
 	}
 }
@@ -101,15 +120,26 @@ func TestVisualVerdictCoversWorktreesWithAUIDiff(t *testing.T) {
 
 	fx.Answers[sibDiff] = ok("stats/web/src/App.tsx\x00")
 	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtSection("`front/**`")+"\n")
-	if rc, out, _ := runGuard("visual-verdict", []string{"-change", "ch", canon, "pass"}, env); rc != 0 || out != "VISUAL-VERDICT: PASS s1 "+sibling+"\n" {
-		t.Fatalf("sibling UI diff: rc=%d out=%q, want the sibling alone stamped", rc, out)
+	verified := strings.Repeat("a", 40)
+	vvReport(t, canon, "1", "PASS", "head: "+verified)
+	since := "git -c core.quotePath=false -C " + sibling + " diff -z --no-renames --name-only " + verified + "..HEAD"
+	check := func(want int, wantOut string) {
+		t.Helper()
+		rc, out, errOut := runGuard("visual-verdict", []string{"-change", "ch", canon}, env)
+		if rc != want || !strings.Contains(out+errOut, wantOut) || strings.Contains(out+errOut, " "+canon+"\n") {
+			t.Fatalf("rc=%d out=%q, want %d with %q for the sibling alone", rc, out+errOut, want, wantOut)
+		}
 	}
+	fx.Answers[since] = ok("src/App.kt\x00")
+	check(1, "STALE")
+
+	// A later commit off `ui paths` keeps the verdict.
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtSection("`front/stats/**`")+"\n")
+	fx.Answers[since] = ok("README.md\x00")
+	check(0, "PASS s1 "+sibling)
 
 	delete(fx.Answers, sibDiff)
-	if rc, out, _ := runGuard("visual-verdict", []string{"-change", "ch", canon, "pass"}, env); rc != 0 || !strings.Contains(out, "PASS s1 "+sibling) {
-		t.Fatalf("unanswerable sibling diff: rc=%d out=%q, want it covered", rc, out)
-	}
-	if _, err := os.Stat(filepath.Join(canon, "verdict")); err == nil {
-		t.Fatal("the canonical worktree, with no UI diff, was stamped")
-	}
+	check(0, "PASS s1 "+sibling)
+	delete(fx.Answers, since)
+	check(1, "STALE")
 }
