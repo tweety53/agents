@@ -6,7 +6,6 @@ Read first (and after compaction) by every `/flow` leaf dispatch. Implementers r
 
 - Follow the execution hygiene in `skills/flow/implementers/implement.md` (`NO DELEGATION`, `NO BACKGROUND SHELLS`, `OUTPUT BUDGET`, `EDITS`, `BATCH + PATHS`).
 - Read `skills/flow/lasting-tests.md` before writing, changing or judging a test.
-- Read `skills/flow/comments.md` before writing, changing or judging code.
 - Write your report file last.
 
 ## Implement

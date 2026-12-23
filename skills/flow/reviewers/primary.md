@@ -22,5 +22,4 @@ finding's defect sentence with its pass tag. End the report with one line per pa
    (no abstraction before a second caller, no speculative configurability); KISS; SOLID boundaries;
    plus hard invariants (layer boundaries, new suppressions the repo's own docs do not pre-approve,
    weakened lint config). Name the principle or quote the rule; deliberate, defensible tradeoffs are
-   not violations. Search the repo before calling code duplicate or new. A comment on an added or
-   edited line that breaks `skills/flow/comments.md` is Minor.
+   not violations. Search the repo before calling code duplicate or new.
