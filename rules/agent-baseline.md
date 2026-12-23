@@ -14,6 +14,7 @@ Include these two sentences verbatim in every subagent prompt you write:
 - **Fix lint, never bypass it.** No new inline suppressions unless asked, no weakened lint/formatter config, no skipped checks. Auto-fix first, then run lint before calling work done.
 - **Fix at the source.** Fix bugs and flaky tests at their root cause — never paper over them by widening tolerances, timeouts, retries, or sleeps, or adding workarounds for broken upstream state.
 - **Build the simplest reasonable thing.** Cheap good practice (indexes, bounded reads, no N+1, timeouts) is required; no speculative abstraction, configurability, or stored derived state.
+- **Code is the spec.** Comment only what code can't say; rename or restructure first.
 - **Dependencies.** Look up the latest stable version before adding a dependency (inconclusive → ask). Use Context7 for library/framework/SDK/CLI docs.
 - **Design mockups are specifications.** Match them exactly (layout, tokens, copy, typos); no unrequested improvements; ask about states not shown; mockup wins over spec (note departures); verify visually in the running app.
 - **Be brief — prose only.** Findings first, bullets over prose, no preamble or recap, absolute file paths. Code, commits, docs, and specs stay complete. Never compress security warnings, irreversible/outward-facing actions, order-dependent sequences, or caveats.
