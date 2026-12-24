@@ -33,12 +33,13 @@ import (
 //          the porcelain scan) and stops at STOP: main-checkout on a dirty,
 //          off-branch or unreadable main checkout, after switching a clean
 //          off-branch one back to its default branch. Every worktree RUN2 means
-//          NEXT is `cleanup`. Otherwise it ends open dispatch rows as aborted,
-//          checks the base (STOP: base-mismatch) and unfinished work
-//          (OUTSTANDING: lines), rebases onto a moved base and runs `lint`,
-//          prints each worktree's reshape base and diffstat, and records the
-//          reshape base for `commit`. NEXT names `<worktree>=<impl subject>`
-//          only where the implementation commit would not be empty.
+//          NEXT is `cleanup`. Otherwise it ends open dispatch rows by their
+//          agents' final reports, as aborted without one, checks the base
+//          (STOP: base-mismatch) and unfinished work (OUTSTANDING: lines),
+//          rebases onto a moved base and runs `lint`, prints each worktree's
+//          reshape base and diffstat, and records the reshape base for
+//          `commit`. NEXT names `<worktree>=<impl subject>` only where the
+//          implementation commit would not be empty.
 // commit   reshapes and commits each worktree, keeping the folded Task-Id
 //          trailers, then force-with-lease pushes each branch in merge order.
 //          A missing subject stops `commit-two`, unless the worktree has

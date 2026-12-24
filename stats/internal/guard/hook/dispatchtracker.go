@@ -490,12 +490,7 @@ func dtEnd(env core.Env, payload map[string]any) {
 	if run.change == "" || dir == "" {
 		return
 	}
-	// A BLOCKED report ends the row aborted: `-outcome blocked` needs a -cause its report does not
-	// carry.
-	outcome := "completed"
-	if core.Blocked(final) {
-		outcome = "aborted"
-	}
+	outcome, commit := core.ReportEnd(final)
 	end := []string{"record", "dispatch", "end", "-C", dir, "-change", run.change, "-key", key,
 		"-session-token", caller.For(session, meta.Parent), "-outcome", outcome}
 	request := dtRequest(prompt, run)
@@ -505,18 +500,10 @@ func dtEnd(env core.Env, payload map[string]any) {
 	if m := dtAgentTranscript.FindStringSubmatch(filepath.Base(transcript)); m != nil {
 		end = append(end, "-agent-id", m[1]) // lets a resumed agent's later stop move the row's end
 	}
-	if sha := dtCommit(final); sha != "" {
-		end = append(end, "-commit", sha)
+	if commit != "" {
+		end = append(end, "-commit", commit)
 	}
 	_, _, _ = hookRun(env, hookBound(env, 10*time.Second), "", "flow", end...)
-}
-
-// dtCommit is the sha of report's last commit: line when it is a full 40-hex one, else "".
-func dtCommit(report string) string {
-	if sha := core.LastCommit(report); len(sha) == 40 {
-		return sha
-	}
-	return ""
 }
 
 type dtRun struct{ change, project, request, command string }

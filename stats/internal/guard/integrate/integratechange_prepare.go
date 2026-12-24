@@ -10,6 +10,7 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/land"
+	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -213,8 +214,10 @@ func (c *ic) prepare() error {
 	return nil
 }
 
-// endOpenDispatches ends every dispatch row of the change still open as
-// aborted, one line per row. A failure is printed and never stops the land.
+// endOpenDispatches ends every dispatch row of the change still open, one line
+// per row: by its agent's report when it delivered one (the SubagentStop hook
+// drops an end while the store is slow), else as aborted. A failure is printed
+// and never stops the land.
 func (c *ic) endOpenDispatches() {
 	out, rc := c.flow(nil, "record", "dispatches", "-change", c.name, "-C", c.canon)
 	var rows []records.Dispatch
@@ -226,16 +229,46 @@ func (c *ic) endOpenDispatches() {
 		if r.EndedAt != nil {
 			continue
 		}
-		args := []string{"record", "dispatch", "end", "-C", c.canon, "-change", c.name, "-outcome", "aborted", "-key", r.Key, "-session-token", r.SessionToken}
+		outcome, commit := "aborted", ""
+		report := deliveredReport(r)
+		if report != "" {
+			outcome, commit = core.ReportEnd(report)
+		}
+		args := []string{"record", "dispatch", "end", "-C", c.canon, "-change", c.name, "-outcome", outcome, "-key", r.Key, "-session-token", r.SessionToken}
 		if r.Request != nil {
 			args = append(args, "-request", strconv.Itoa(*r.Request))
+		}
+		if report != "" {
+			args = append(args, "-agent-id", r.AgentID)
+		}
+		if commit != "" {
+			args = append(args, "-commit", commit)
 		}
 		if _, rc := c.flow(nil, args...); rc != 0 {
 			c.say("DISPATCH-OPEN: " + r.Key + " — could not be ended")
 			continue
 		}
-		c.say("DISPATCH-ABORTED: " + r.Key)
+		c.say("DISPATCH-" + strings.ToUpper(outcome) + ": " + r.Key)
 	}
+}
+
+// deliveredReport is the report row r's agent delivered under r's key, "" when
+// its transcript is unreadable or holds none.
+func deliveredReport(r records.Dispatch) string {
+	root, err := harvest.DefaultTranscriptsRoot()
+	if err != nil || r.AgentID == "" {
+		return ""
+	}
+	// Any session's directory: a resumed session runs under a new id.
+	path, found, err := harvest.AgentTranscriptPath(root, "", r.AgentID)
+	if err != nil || !found {
+		return ""
+	}
+	report, err := core.DeliveredReport(path, r.Key)
+	if err != nil {
+		return ""
+	}
+	return report
 }
 
 // noOwnWork: worktree i's HEAD is its recorded merge base and its tree is

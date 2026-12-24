@@ -419,9 +419,10 @@ func TestICCleanupNeedsACompletedPass(t *testing.T) {
 	}
 }
 
-// TestICPrepareEndsOpenDispatches: prepare ends every open row aborted before
-// the unfinished-work gate can stop it, leaves a closed one alone, and prints a
-// row it cannot end without stopping the rest.
+// TestICPrepareEndsOpenDispatches: prepare ends every open row before the
+// unfinished-work gate can stop it, by the report its agent delivered under the
+// row's key and aborted without one, leaves a closed one alone, and prints a row
+// it cannot end without stopping the rest.
 func TestICPrepareEndsOpenDispatches(t *testing.T) {
 	m, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -431,7 +432,30 @@ func TestICPrepareEndsOpenDispatches(t *testing.T) {
 	guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n- [ ] 1\n")
 	bin := icBin(t)
 	git := bin + "/git -C " + m + " "
+	root, sha := t.TempDir(), strings.Repeat("a", 40)
+	t.Setenv("FLOW_TRANSCRIPTS_DIR", root)
+	const (
+		told     = `{"type":"user","message":{"content":"<system-reminder>\nYour final report is delivered through SubagentHandback"}}`
+		toolCall = `{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"status: DONE"},{"type":"tool_use","name":"Bash"}]}}`
+		apiError = `{"type":"assistant","message":{"stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error"}]}}`
+	)
+	handback := func(status string) string {
+		return `{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"SubagentHandback","input":{"message":"status: ` + status + `\ncommit: ` + sha + `"}}]}}`
+	}
+	text := `{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Critical: 0"}]}}`
+	for id, tr := range map[string][]string{
+		"handback": {"task-4", told, handback("DONE"), text},
+		"text":     {"task-5", text, toolCall},
+		"blocked":  {"task-6", told, handback("BLOCKED"), text},
+		"died":     {"task-7", toolCall, apiError},
+		"owing":    {"task-8", told, text},
+		"reused":   {"task-10", told, handback("DONE"), `{"type":"user","message":{"content":"Key: task-9"}}`, text},
+	} {
+		guardtest.WriteFile(t, root+"/p/s/subagents/agent-"+id+".jsonl",
+			`{"type":"user","message":{"content":"Key: `+tr[0]+`"}}`+"\n"+strings.Join(tr[1:], "\n")+"\n")
+	}
 	end := "flow record dispatch end -C " + wt + " -change demo -outcome aborted -key "
+	completed := "flow record dispatch end -C " + wt + " -change demo -outcome completed -key "
 	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
 		git + "rev-parse --git-dir":                                                  ok(".git"),
 		git + "symbolic-ref --quiet refs/remotes/origin/HEAD":                        ok("refs/remotes/origin/main"),
@@ -444,16 +468,32 @@ func TestICPrepareEndsOpenDispatches(t *testing.T) {
 		"flow state get -C " + m + " demo":                                           ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
 		"flow record dispatches -change demo -C " + wt: ok(`[{"key":"task-1","sessionToken":"a"},` +
 			`{"key":"task-2","sessionToken":"b","endedAt":"2026-01-01T00:00:00Z"},` +
-			`{"key":"task-3","sessionToken":"c","request":2}]`),
-		end + "task-1 -session-token a":              {Code: 1},
-		end + "task-3 -session-token c -request 2":   {},
-		"flow record findings -change demo -C " + wt: ok("[]"),
-		"flow-guard resolve-base-branch " + wt:       ok("main"),
+			`{"key":"task-3","sessionToken":"c","request":2},` +
+			`{"key":"task-4","sessionToken":"c","sessionId":"s","agentId":"handback"},` +
+			`{"key":"task-5","sessionToken":"c","sessionId":"resumed","agentId":"text"},` +
+			`{"key":"task-6","sessionToken":"c","sessionId":"s","agentId":"blocked"},` +
+			`{"key":"task-7","sessionToken":"c","sessionId":"s","agentId":"died"},` +
+			`{"key":"task-8","sessionToken":"c","sessionId":"s","agentId":"owing"},` +
+			`{"key":"task-9","sessionToken":"c","sessionId":"s","agentId":"reused"},` +
+			`{"key":"task-10","sessionToken":"c","sessionId":"s","agentId":"reused"}]`),
+		end + "task-1 -session-token a":                                         {Code: 1},
+		end + "task-3 -session-token c -request 2":                              {},
+		completed + "task-4 -session-token c -agent-id handback -commit " + sha: {},
+		completed + "task-5 -session-token c -agent-id text":                    {},
+		end + "task-6 -session-token c -agent-id blocked -commit " + sha:        {},
+		end + "task-7 -session-token c":                                         {},
+		end + "task-8 -session-token c":                                         {},
+		completed + "task-10 -session-token c -agent-id reused -commit " + sha:  {},
+		end + "task-9 -session-token c":                                         {},
+		"flow record findings -change demo -C " + wt:                            ok("[]"),
+		"flow-guard resolve-base-branch " + wt:                                  ok("main"),
 	}}
 	c, out, errb := icUnit(t, bin, fx)
 	c.main, c.bases, c.env.Reasons = m, map[int]string{}, &core.Reasons{}
 	err = c.prepare()
-	want := "DISPATCH-OPEN: task-1 — could not be ended\nDISPATCH-ABORTED: task-3\nOUTSTANDING: "
+	want := "DISPATCH-OPEN: task-1 — could not be ended\nDISPATCH-ABORTED: task-3\n" +
+		"DISPATCH-COMPLETED: task-4\nDISPATCH-COMPLETED: task-5\nDISPATCH-ABORTED: task-6\nDISPATCH-ABORTED: task-7\n" +
+		"DISPATCH-ABORTED: task-8\nDISPATCH-ABORTED: task-9\nDISPATCH-COMPLETED: task-10\nOUTSTANDING: "
 	if err == nil || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "task-2") {
 		t.Fatalf("err %v; want a stop after %q\nstdout:\n%s\nstderr:\n%s\ncalls %v", err, want, out, errb, fx.Calls)
 	}

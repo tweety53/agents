@@ -15,19 +15,71 @@ var (
 	// operator's explicit pick of a role's opt-in pair, read by pair-judge and the dispatch-tracker hook.
 	PairLines = regexp.MustCompile(`(?m)^Pair:(.*)$`)
 	// CommitLine is a report's `commit: <sha>` line, the sha as recorded, full
-	// (40 hex); an abbreviated one (7-39 hex) also matches and dtCommit ignores it.
+	// (40 hex); an abbreviated one (7-39 hex) also matches and ReportEnd ignores it.
 	CommitLine = regexp.MustCompile(`(?m)^commit:[ \t]*([0-9a-f]{7,40})\b`)
 	// StatusLine is a report's `status: <word>` line, bulleted or not.
 	StatusLine = regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?status:[ \t]*(\S+)`)
 )
 
+// handbackReminder opens the harness's user message telling an agent to report through
+// SubagentHandback.
+const handbackReminder = "<system-reminder>\nYour final report is delivered through SubagentHandback"
+
 // AgentTranscript is an agent transcript's last user prompt carrying a `Key:` line, else its first
 // user prompt, and its last assistant text -- a SubagentHandback call's message included. The
 // dispatch-tracker hook ends a row from it.
 func AgentTranscript(path string) (prompt, final string, err error) {
+	err = eachTurn(path, func(t turn) {
+		switch {
+		case t.typ == "user" && (prompt == "" || KeyLine.MatchString(t.text)):
+			prompt = t.text
+		case t.typ == "assistant" && strings.TrimSpace(t.text) != "":
+			final = t.text
+		}
+	})
+	return prompt, final, err
+}
+
+// DeliveredReport is the report the agent of transcript path delivered under dispatch key: its last
+// SubagentHandback message there, else, for an agent never told to report that way, its last
+// turn-ending text. "" when it delivered none: it died, still runs or owes the handback. Text after
+// a handback is a leftover wait ending, never the report.
+func DeliveredReport(path, key string) (string, error) {
+	var current, handedBack, ended string
+	told := false
+	err := eachTurn(path, func(t turn) {
+		if t.typ == "user" {
+			told = told || strings.HasPrefix(t.text, handbackReminder)
+			if m := KeyLine.FindStringSubmatch(t.text); m != nil {
+				current = m[1]
+			}
+			return
+		}
+		switch {
+		case t.typ != "assistant" || current != key || strings.TrimSpace(t.text) == "":
+		case t.handback:
+			handedBack = t.text
+		case t.stop == "end_turn":
+			ended = t.text
+		}
+	})
+	if handedBack == "" && !told {
+		return ended, err
+	}
+	return handedBack, err
+}
+
+// turn is one transcript record: its type, its message's stop reason and contentText.
+type turn struct {
+	typ, stop, text string
+	handback        bool
+}
+
+// eachTurn calls visit with each record of transcript path, in order, skipping an unparseable line.
+func eachTurn(path string, visit func(turn)) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -36,43 +88,40 @@ func AgentTranscript(path string) (prompt, final string, err error) {
 		var rec struct {
 			Type    string `json:"type"`
 			Message struct {
-				Content json.RawMessage `json:"content"`
+				StopReason string          `json:"stop_reason"`
+				Content    json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue
 		}
-		text := contentText(rec.Message.Content)
-		switch {
-		case rec.Type == "user" && (prompt == "" || KeyLine.MatchString(text)):
-			prompt = text
-		case rec.Type == "assistant" && strings.TrimSpace(text) != "":
-			final = text
-		}
+		text, handback := contentText(rec.Message.Content)
+		visit(turn{typ: rec.Type, stop: rec.Message.StopReason, text: text, handback: handback})
 	}
-	return prompt, final, sc.Err()
+	return sc.Err()
 }
 
-// LastCommit is report's last commit: line's sha, "" when report has no commit: line.
-func LastCommit(report string) string {
-	if c := CommitLine.FindAllStringSubmatch(report, -1); len(c) > 0 {
-		return c[len(c)-1][1]
+// ReportEnd is how a dispatch row ends on its agent's report: aborted when the report's last status:
+// line is BLOCKED (`-outcome blocked` needs a -cause no report carries), else completed; commit is
+// its last commit: line's sha when that is a full 40-hex one, else "".
+func ReportEnd(report string) (outcome, commit string) {
+	outcome = "completed"
+	if s := StatusLine.FindAllStringSubmatch(report, -1); len(s) > 0 && s[len(s)-1][1] == "BLOCKED" {
+		outcome = "aborted"
 	}
-	return ""
-}
-
-// Blocked is whether report's last status: line says BLOCKED.
-func Blocked(report string) bool {
-	s := StatusLine.FindAllStringSubmatch(report, -1)
-	return len(s) > 0 && s[len(s)-1][1] == "BLOCKED"
+	if c := CommitLine.FindAllStringSubmatch(report, -1); len(c) > 0 && len(c[len(c)-1][1]) == 40 {
+		commit = c[len(c)-1][1]
+	}
+	return outcome, commit
 }
 
 // contentText is a message content's text: the string itself, or its text parts joined, plus a
 // SubagentHandback call's message -- a child reporting through that tool ends on a tool call.
-func contentText(raw json.RawMessage) string {
+// handback is whether it holds such a call.
+func contentText(raw json.RawMessage) (text string, handback bool) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s
+		return s, false
 	}
 	var parts []struct {
 		Type  string `json:"type"`
@@ -83,7 +132,7 @@ func contentText(raw json.RawMessage) string {
 		} `json:"input"`
 	}
 	if json.Unmarshal(raw, &parts) != nil {
-		return ""
+		return "", false
 	}
 	var b strings.Builder
 	for _, p := range parts {
@@ -92,9 +141,10 @@ func contentText(raw json.RawMessage) string {
 			b.WriteString(p.Text)
 		case p.Type == "tool_use" && p.Name == "SubagentHandback":
 			b.WriteString(p.Input.Message)
+			handback = true
 		}
 	}
-	return b.String()
+	return b.String(), handback
 }
 
 // OwesHandback is whether an agent transcript's harness reminder says the report goes through
@@ -122,7 +172,7 @@ func OwesHandback(path string) bool {
 		}
 		switch c := e.Message.Content.(type) {
 		case string:
-			told = told || e.Type == "user" && strings.HasPrefix(c, "<system-reminder>\nYour final report is delivered through SubagentHandback")
+			told = told || e.Type == "user" && strings.HasPrefix(c, handbackReminder)
 		case []any:
 			for _, p := range c {
 				if m, ok := p.(map[string]any); ok && e.Type == "assistant" && m["type"] == "tool_use" && m["name"] == "SubagentHandback" {
