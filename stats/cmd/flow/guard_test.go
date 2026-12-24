@@ -73,16 +73,9 @@ func TestGuardFlowRunsInTheGuardsEnv(t *testing.T) {
 	defer d.Close()
 	t.Setenv("FLOW_RECORDS_ADDR", deadPortAddr(t))
 	root := t.TempDir()
-	newFakeRepo(t, filepath.Join(root, "here"), "main")
+	here := newFakeRepo(t, filepath.Join(root, "here"), "main")
 	other := newFakeRepo(t, filepath.Join(root, "other"), "main")
 	wt := other.addWorktree(t, filepath.Join(root, "other-worktrees", "demo"), "flow/demo")
-	plan := filepath.Join(root, "here", ".flow", "changes", "demo", "tasks.md")
-	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(plan, []byte("- [ ] 1. a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	vars := newTestEnv(t)
 	vars["FLOW_RECORDS_ADDR"] = d.URL
 	env := routedDeps().guardEnv(vars.get, filepath.Join(root, "here"))
@@ -94,7 +87,7 @@ func TestGuardFlowRunsInTheGuardsEnv(t *testing.T) {
 	}{
 		{"-C reads that worktree's project", []string{"state", "dir", "-C", wt}, "/" + config.CheckoutKey(other.root)},
 		{"a relative -C resolves against Dir", []string{"state", "dir", "-C", "../other"}, "/" + config.CheckoutKey(other.root)},
-		{"no -C is Dir", []string{"tasks", "tick", "demo", "1"}, "ticked task 1"},
+		{"no -C is Dir", []string{"state", "dir"}, "/" + config.CheckoutKey(here.root)},
 		{"the guard's address", []string{"change", "file", "demo", "plan.md"}, "saved plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

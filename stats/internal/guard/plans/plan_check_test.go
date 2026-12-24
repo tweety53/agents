@@ -45,7 +45,7 @@ func dgpvRead(t *testing.T, out string) core.PlanDecision {
 	return d
 }
 
-const dgpvGood = `{"tasks":[{"id":"1","depends":[],"paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","depends":[],"paths":["c.go"]}],` +
+const dgpvGood = `{"tasks":[{"id":"1","serial":false,"depends":[],"paths":["a.go"]},{"id":"2","serial":true,"depends":["1"],"paths":["b.go"]},{"id":"3","serial":false,"depends":[],"paths":["c.go"]}],` +
 	`"panel":[{"slots":["primary"],"reason":"c"},{"slots":["test-proof"],"reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 
@@ -85,7 +85,8 @@ func TestPlanCheckWritesReportAndDecision(t *testing.T) {
 			if b, _ := os.ReadFile(filepath.Join(root, "plan-check.md")); string(b) != c.report+c.last+"\n" {
 				t.Errorf("report %q", b)
 			}
-			if d := dgpvRead(t, out); len(d.Tasks) != 3 || d.Visual.Verify != "skipped" || d.Overrides == nil {
+			if d := dgpvRead(t, out); len(d.Tasks) != 3 || d.Visual.Verify != "skipped" || d.Overrides == nil ||
+				d.Tasks[0].Serial == nil || *d.Tasks[0].Serial || d.Tasks[1].Serial == nil || !*d.Tasks[1].Serial {
 				t.Errorf("decision %+v", d)
 			}
 		})
@@ -138,7 +139,8 @@ func TestPlanCheckUnusableAnswer(t *testing.T) {
 		"unknown severity":       {pjPolicy(dgpvPolicy), pcAnswered(`[{"severity":"nit"}]`, dgpvGood), `severity "nit"`},
 		"cycle":                  {pjPolicy(dgpvPolicy), swap(`"depends":[]`, `"depends":["2"]`), "task 1 depends on 2, which is not an earlier task"},
 		"unknown dependency":     {pjPolicy(dgpvPolicy), swap(`"depends":["1"]`, `"depends":["9"]`), "task 2 depends on 9, which is not an earlier task"},
-		"task missing":           {pjPolicy(dgpvPolicy), swap(`,{"id":"3","depends":[],"paths":["c.go"]}`, ``), "task 3 is not in tasks"},
+		"task missing":           {pjPolicy(dgpvPolicy), swap(`,{"id":"3","serial":false,"depends":[],"paths":["c.go"]}`, ``), "task 3 is not in tasks"},
+		"no serial":              {pjPolicy(dgpvPolicy), swap(`"serial":true,`, ``), "task 2 lacks serial"},
 		"no primary":             {pjPolicy(dgpvPolicy), swap(`{"slots":["primary"],"reason":"c"},`, ``), "the panel lacks primary"},
 		"unknown task":           {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"9"`), "tasks entry 3 names task 9, which the plan lacks"},
 		"task twice":             {pjPolicy(dgpvPolicy), swap(`"id":"3"`, `"id":"2"`), "task 2 is in tasks twice"},
@@ -311,10 +313,11 @@ func TestPlanCheckDigest(t *testing.T) {
 func TestDgpvInvalidTestProofNeedsNoTaskCount(t *testing.T) {
 	t.Parallel()
 	panel := []core.DecisionEntry{{Slots: []string{"primary"}}, {Slots: []string{"test-proof"}}}
-	one := core.PlanDecision{Tasks: []core.DecisionTask{{Id: "1", Paths: []string{"a"}}}, Panel: panel}
+	serial := false
+	one := core.PlanDecision{Tasks: []core.DecisionTask{{Id: "1", Serial: &serial, Paths: []string{"a"}}}, Panel: panel}
 	one.Visual.Verify = "not configured"
 	two := one
-	two.Tasks = append(two.Tasks, core.DecisionTask{Id: "2", Depends: []string{"1"}, Paths: []string{"a"}})
+	two.Tasks = append(two.Tasks, core.DecisionTask{Id: "2", Serial: &serial, Depends: []string{"1"}, Paths: []string{"a"}})
 	if got := dgpvInvalid(one, []tasksmd.Task{{ID: "1"}}, false); got != "" {
 		t.Errorf("one task: dgpvInvalid = %q", got)
 	}
@@ -324,7 +327,7 @@ func TestDgpvInvalidTestProofNeedsNoTaskCount(t *testing.T) {
 }
 
 // dgpvPaired is dgpvGood with a pair on every slot.
-const dgpvPaired = `{"tasks":[{"id":"1","paths":["a.go"]},{"id":"2","depends":["1"],"paths":["b.go"]},{"id":"3","paths":["c.go"]}],` +
+const dgpvPaired = `{"tasks":[{"id":"1","serial":false,"paths":["a.go"]},{"id":"2","serial":false,"depends":["1"],"paths":["b.go"]},{"id":"3","serial":false,"paths":["c.go"]}],` +
 	`"panel":[{"slots":["primary"],"pair":"opus/flow-medium","reason":"c"},{"slots":["test-proof"],"pair":"opus/flow-low","reason":"d"}],` +
 	`"visual":{"verify":"skipped","reason":"e"}}`
 

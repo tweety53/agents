@@ -631,6 +631,7 @@ describe("taskStates", () => {
     expect(requestLook({ ...t, state: "pending" })).toEqual({ cls: "queued", mark: "○" });
     expect(requestLook({ ...t, state: "done", outcome: "dropped" })).toEqual({ cls: "dropped", mark: "–" });
     expect(requestLook({ ...t, state: "done" })).toEqual({ cls: "landed", mark: "✓" });
+    expect(requestLook({ ...t, state: "done", outcome: "handed-off" })).toEqual({ cls: "landed", mark: "✓" });
   });
   it("doneOf counts done tasks", () => expect(doneOf([{ n: 1, title: "a", state: "done" }, { n: 2, title: "b", state: "pending" }])).toBe("1/2"));
   it("uniqueKeys suffixes only repeats", () => {

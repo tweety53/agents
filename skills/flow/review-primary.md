@@ -31,7 +31,7 @@ Passes:
 
 - Check the diff against `plan.md` and `tasks.md`, or against the request brief when that is what you were given. Bookkeeping drift in the plan is Minor; an undocumented departure from a mockup is Important. Do not raise again a visual defect `visual-verification.md` already ruled on.
 - With `GLOSSARY:`, a new name that contradicts it, or a new domain term it lacks, is Minor.
-- With a fix file, report only the defects it names, regressions the diff causes, and earlier fixes it lists that the diff breaks or puts at risk (Important). Name any other defect in the report text as `<defect> — <file:line>`, with no severity and outside the counts. If unsure whether the diff caused it, report it as a finding.
+- With `FIX FILES:`, report only the defects they name that are not fixed and the regressions the diff causes. Name any other defect in the report text as `<defect> — <file:line>`, with no severity and outside the counts. If unsure whether the diff caused it, report it as a finding.
 - As `Role: panel-rerun`, review `DIFF:` against `FINDINGS:` and `FIX REPORT:`: check each claimed fix and its proof in the diff, and read every hunk for new defects.
 
 **Report.** Write the full review to the brief's `REPORT FILE:`, starting with the block below and ending with one line per pass: `<tag>: <n> findings` or `<tag>: nothing to read`. Return only the block.
@@ -44,7 +44,8 @@ Minor: <n>
 report: <REPORT FILE>
 ```
 
-- Counts are always present, at column 0, zeros included; then one line per finding.
+- Counts are always present, at column 0, zeros included; then one line per finding, as many per severity as its count.
+- The defect sentence contains no `|`; the reproducer may. The last field is one task number or `none`.
 - `<file:line>` is a line in the worktree, not in the diff. With several repos, prefix it with the repo's main-checkout basename: `<repo>:<path>:<line>`.
 - A `panel-rerun` puts one line per input finding above the counts, `verdict: F<n> — fixed | not fixed — <path>:<line> | none`, and counts and lists only new defects.
 - Reproduce a target-specific defect on the target it shows on.

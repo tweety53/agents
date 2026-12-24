@@ -18,25 +18,20 @@ Answer every item, since an unanswered one hides its defects:
 - **Motion:** start, intermediate and settled states, with no flash or empty frame.
 - **Wire contract:** when the changed UI files draw nothing (DTOs, converters, filters), the live API's response shape and behaviour.
 - **No regressions:** the consumers of changed shared components and styles.
-- **Earlier fixes:** each one the brief lists, reproduced as written.
 
-Give each item one line with its evidence (frame path, response excerpt or consumer list), why the change cannot affect it, or what blocked the check. An item that is blocked, or has no evidence, is open.
+Give each item one line with its evidence (frame path, response excerpt or consumer list), why the change cannot affect it, or what blocked the check. An item that is blocked, or has no evidence, is a `FAIL` line naming its blocker.
 
-When the brief limits the scope, an item outside it needs no new check only if an earlier round answered it. Scope limits what you check, not what counts: a wrong state you see is a defect, and calling it pre-existing needs evidence from the base branch.
+Check every item afresh; an earlier round answers none. A wrong state you see is a defect, and calling it pre-existing needs evidence from the base branch.
 
 Write the item lines, defects and undrawn states to the brief's `REPORT FILE:`, with this section:
 
 ```
 ## Verdict
-- status: <PASS | FAIL | INCOMPLETE>
+- status: <PASS | FAIL>
 - head: <full sha>
-- clears: <key>
-- departures: <n>
 ```
 
-- `status`: `FAIL` with any defect, or any departure the brief does not list as accepted by the designer, else `INCOMPLETE` with any open item, else `PASS`.
+- `status`: `FAIL` with any defect, or any departure the brief does not list as accepted by the designer, or any item blocked or without evidence; else `PASS`.
 - `head`: one line per change worktree, the `HEAD` you read.
-- `clears`: one line per earlier report beside yours that is not `PASS`, such as `visual-verify-1`, and only when you found each of its defects and open items fixed, answered or accepted by the designer. Omit it otherwise.
-- `departures`: the number of differences from the mockups, accepted ones included, `0` when none. Omit the line if you compared no frame.
 
-Return the status, the open items, the defects and the report path.
+Return the status, the blocked items, the defects and the report path.

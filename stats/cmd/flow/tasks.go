@@ -1,56 +1,26 @@
-// Command flow's tasks.go implements `flow tasks tick`: flipping one task's
-// own checkbox and every step checkbox in its body from "[ ]" to "[x]", the
-// plan read through stats/internal/tasksmd. It does not talk to
-// flowd: it is a filesystem edit inside a change's own worktree, so -C names
-// that worktree's root directly.
 package main
 
 import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
+	"github.com/tweety53/agents/stats/internal/client"
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/integrate"
 	"github.com/tweety53/agents/stats/internal/guard/plans"
 	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
 
-const tasksUsage = `usage: flow tasks tick [-C dir] <change> <task-id>
-
-tasks tick flips one task's own checkbox and every step checkbox in its
-body from "[ ]" to "[x]" in <dir>/.flow/changes/<change>/tasks.md. It refuses (exit 1) rather than silently no-opping when the
-task is already ticked, or when no task with that id exists in the
-plan. <task-id> must be a bare non-negative integer (exit 2 otherwise).
-`
-
-func runTasks(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	switch args[0] {
-	case "tick":
-		return runTasksTick(ctx, deps, args[1:], stdout, stderr)
-	default:
-		fmt.Fprintf(stderr, "flow: unknown tasks command %q\n", args[0])
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-}
-
 // planPath returns <dir>/<spec-root>/changes/<change>/tasks.md
 // (plans.ChangeDir), or an error when change fails core.PlainChangeName,
 // so a value like "../escape" can never walk it outside
-// <dir>/<spec-root>/changes/. It resolves only the
-// change's own directory, without plans.PlanDir's canonical-worktree
-// fallback: flow tasks tick only ever runs inside the worktree that owns
-// the plan it is ticking.
+// <dir>/<spec-root>/changes/. It reads no other worktree of the change.
 func planPath(dir, change string) (string, error) {
 	if !core.PlainChangeName(change) {
 		return "", fmt.Errorf("change name %q must start with a letter or digit and contain only letters, digits, '.', '_' and '-'", change)
@@ -58,60 +28,64 @@ func planPath(dir, change string) (string, error) {
 	return filepath.Join(plans.ChangeDir(filepath.Join(dir, ".flow", "changes"), change), "tasks.md"), nil
 }
 
-func runTasksTick(_ context.Context, deps cmdDeps, args []string, stdout, stderr io.Writer) int {
-	fset := flag.NewFlagSet("flow tasks tick", flag.ContinueOnError)
-	fset.SetOutput(stderr)
-	dir := fset.String("C", "", "resolve the plan as if run from this directory (default: cwd)")
-	pos, err := parseInterspersed(fset, args)
+// openTaskPlan finds task id in the tasks.md of change, whose worktree
+// worktree is.
+func openTaskPlan(ctx context.Context, deps cmdDeps, getenv func(string) string, worktree, change, id string) (integrate.TaskPlan, error) {
+	path, err := findTasksFile(ctx, deps, getenv, worktree, change)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
+		return integrate.TaskPlan{}, err
 	}
-	if len(pos) != 2 {
-		fmt.Fprintln(stderr, "flow: expected exactly two arguments, the change name and the task id")
-		fmt.Fprint(stderr, tasksUsage)
-		return 2
-	}
-	change, taskID := pos[0], pos[1]
-
-	resolvedDir, err := deps.workDir(*dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 1
-	}
-
-	path, err := planPath(resolvedDir, change)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 2
-	}
-
 	plan, err := os.ReadFile(path)
 	if err != nil {
-		fmt.Fprintf(stderr, "flow: read %s: %v\n", path, err)
-		return 1
+		return integrate.TaskPlan{}, err
 	}
-
-	out, steps, err := tickTask(plan, taskID)
-	if err != nil {
-		if errors.Is(err, ErrTaskIDInvalid) {
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			return 2
+	tasks := tasksmd.Parse(plan)
+	i := slices.IndexFunc(tasks, func(t tasksmd.Task) bool { return t.ID == id })
+	if i < 0 {
+		return integrate.TaskPlan{}, fmt.Errorf("%w: %s in %s", ErrTaskNotFound, id, path)
+	}
+	return integrate.TaskPlan{Ticked: tasks[i].Ticked, Tick: func() error {
+		plan, err := os.ReadFile(path)
+		if err != nil {
+			return err
 		}
-		fmt.Fprintf(stderr, "flow: %v\n", err)
-		return 1
-	}
+		out, _, err := tickTask(plan, id)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, out, 0o644)
+	}}, nil
+}
 
-	if err := os.WriteFile(path, out, 0o644); err != nil {
-		fmt.Fprintf(stderr, "flow: write %s: %v\n", path, err)
-		return 1
+// findTasksFile is change's tasks.md: in worktree, else in the worktree of
+// another repository that flowd records for the same change. A record that
+// does not name worktree is another project's change of the same name.
+func findTasksFile(ctx context.Context, deps cmdDeps, getenv func(string) string, worktree, change string) (string, error) {
+	path, err := planPath(worktree, change)
+	if err != nil {
+		return "", err
 	}
-
-	fmt.Fprintf(stdout, "ticked task %s (%d steps)\n", taskID, steps)
-	return 0
+	if core.IsFile(path) {
+		return path, nil
+	}
+	found, err := callRecord(ctx, deps, resolveRecordsAddr(getenv), defaultTimeout, func(ctx context.Context, cl *client.Client) ([]client.StateChange, error) {
+		return cl.FindState(ctx, change)
+	})
+	if err != nil {
+		return "", fmt.Errorf("%s holds no tasks.md of %s, and the change's other worktrees cannot be read: %w", worktree, change, err)
+	}
+	for _, record := range found {
+		trees := core.ParseState(`{"worktrees":` + string(record.Worktrees) + `}`).Keys
+		if !slices.Contains(trees, worktree) {
+			continue
+		}
+		for _, wt := range trees {
+			if path, err := planPath(wt, change); err == nil && core.IsFile(path) {
+				return path, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no worktree of %s holds its tasks.md", change)
 }
 
 // ErrTaskIDInvalid is returned when the caller's task id is not a bare

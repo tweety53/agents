@@ -47,15 +47,12 @@ usage: flow self-review finding [-addr url] [-timeout dur] [-C dir] -change name
                               -kind fix|cut|simplify -title text -severity critical|important
                               -impact text -evidence text -root-cause text -proposal text
                               -files path[,path...]
-       flow self-review finding [-addr url] [-timeout dur] [-C dir] -change name
-                              -angle label -note text [-severity critical|important|minor]
 
-The first form files one decision-ready finding the operator approves or
+Files one decision-ready finding the operator approves or
 declines on the Self-review dashboard: a suggestion under angle flow-<kind>,
 its title (at most 80 characters) the row's note, with the quantified impact,
 the evidence anchors, the root cause, the proposal and its S/M/L effort, and
 the files it touches; the dashboard derives its recurrence from those files.
-The second form records a finding not filed, as noted.
 
 A store that cannot be reached, or that fails the write for any reason
 but a refusal, exits 1 with one loud line. A store refusal is the caller's
@@ -240,28 +237,21 @@ func runSelfReviewFinding(ctx context.Context, deps cmdDeps, args []string, gete
 	fset.StringVar(&f.change, "change", "", "the change the finding belongs to (required)")
 	fset.StringVar(&in.Kind, "kind", "", "fix, cut or simplify: files a decision-ready suggestion")
 	fset.StringVar(&in.Note, "title", "", "the suggestion's title, at most 80 characters")
-	fset.StringVar(&in.Severity, "severity", "", "critical or important (minor only on a noted row)")
+	fset.StringVar(&in.Severity, "severity", "", "critical or important")
 	fset.StringVar(&in.Impact, "impact", "", "the pain this run showed, quantified")
 	fset.StringVar(&in.Evidence, "evidence", "", "path:line, exit codes, finding or round numbers")
 	fset.StringVar(&in.RootCause, "root-cause", "", "why it happened, one or two sentences")
 	fset.StringVar(&in.Proposal, "proposal", "", "what to change or delete, and its effort S|M|L")
 	fset.StringVar(&files, "files", "", "comma-separated paths the proposal touches")
-	angle := fset.String("angle", "", "a noted row's angle label")
-	note := fset.String("note", "", "a noted row's finding, one line")
 
 	projectKey, _, code := parseSelfReviewFlags(deps, fset, &f, args, getenv, stderr)
 	if code >= 0 {
 		return code
 	}
-	required := []struct{ name, val string }{{"-angle", *angle}, {"-note", *note}}
-	if in.Kind != "" {
-		required = []struct{ name, val string }{{"-title", in.Note}, {"-severity", in.Severity}, {"-impact", in.Impact}, {"-evidence", in.Evidence},
-			{"-root-cause", in.RootCause}, {"-proposal", in.Proposal}, {"-files", files}}
-		in.Angle, in.Disposition = "flow-"+in.Kind, "suggested"
-		in.Files = records.SplitFiles(files)
-	} else {
-		in.Angle, in.Note, in.Disposition = *angle, *note, "noted"
-	}
+	required := []struct{ name, val string }{{"-kind", in.Kind}, {"-title", in.Note}, {"-severity", in.Severity}, {"-impact", in.Impact},
+		{"-evidence", in.Evidence}, {"-root-cause", in.RootCause}, {"-proposal", in.Proposal}, {"-files", files}}
+	in.Angle, in.Disposition = "flow-"+in.Kind, "suggested"
+	in.Files = records.SplitFiles(files)
 	for _, req := range required {
 		if req.val == "" {
 			fmt.Fprintf(stderr, "flow: %s is required\n", req.name)

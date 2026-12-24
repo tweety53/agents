@@ -276,14 +276,10 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 			return 2
 		}
 	}
-	if base != "" {
-		for i := 0; i < len(base); i++ {
-			if !rbbNameByte(base[i], i > 0) {
-				fmt.Fprintf(stderr, "%s: the base branch name is invalid\n", self)
-				core.Reason(env, "base-branch-name-is-invalid")
-				return 2
-			}
-		}
+	if base != "" && !ValidBase(base) {
+		fmt.Fprintf(stderr, "%s: the base branch name is invalid\n", self)
+		core.Reason(env, "base-branch-name-is-invalid")
+		return 2
 	}
 	// Before step 1: a worktree step 2 could not persist is never created.
 	flow, ok := core.LookPath(env, "flow")

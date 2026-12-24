@@ -29,6 +29,9 @@ type cmdDeps struct {
 	// Dir is what a relative path resolves against; "" is the process's
 	// working directory.
 	Dir string
+	// Project, when set, is the project key every command uses instead of
+	// the one its directory gives.
+	Project string
 	// Getenv and Environ are the environment git runs under; nil is the
 	// process's.
 	Getenv  func(string) string
@@ -110,11 +113,16 @@ func (d cmdDeps) gitRoot(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// projectKey is config.ProjectKey with its git through d.
+// projectKey is config.ProjectKey with its git through d, the key d.Project
+// when that is set.
 func (d cmdDeps) projectKey(dir string) (key, mainCheckout string, err error) {
-	return config.ProjectKeyFrom(dir, func(abs string) (string, error) {
+	key, mainCheckout, err = config.ProjectKeyFrom(dir, func(abs string) (string, error) {
 		return d.git(abs, "rev-parse", "--git-common-dir")
 	})
+	if err == nil && d.Project != "" {
+		key = d.Project
+	}
+	return key, mainCheckout, err
 }
 
 // client is a flowd client at addr whose requests time out after timeout.

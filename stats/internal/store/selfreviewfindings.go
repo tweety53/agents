@@ -13,7 +13,7 @@ import (
 )
 
 // ErrSelfReviewFindingInvalid reports a RecordSelfReviewFinding whose
-// disposition is outside fixed/filed/declined/noted/suggested, whose ref does not fit its
+// disposition is outside fixed/filed/declined/suggested, whose ref does not fit its
 // disposition, whose change, angle or note is empty, or an enriched finding missing a field. The handler maps it
 // to 400: a caller's mistake, never a store failure.
 var ErrSelfReviewFindingInvalid = errors.New("store: invalid self-review finding")
@@ -50,12 +50,12 @@ func validateSelfReviewFinding(f records.SelfReviewFinding) error {
 		if f.Ref != "" || f.Kind == "" && strings.TrimSpace(f.Detail) == "" {
 			return fmt.Errorf("%w: suggested carries no ref and needs a detail, got ref %q", ErrSelfReviewFindingInvalid, f.Ref)
 		}
-	case "declined", "noted":
+	case "declined":
 		if f.Ref != "" {
 			return fmt.Errorf("%w: %s carries no ref, got %q", ErrSelfReviewFindingInvalid, f.Disposition, f.Ref)
 		}
 	default:
-		return fmt.Errorf("%w: disposition must be fixed, filed, declined, noted or suggested, got %q", ErrSelfReviewFindingInvalid, f.Disposition)
+		return fmt.Errorf("%w: disposition must be fixed, filed, declined or suggested, got %q", ErrSelfReviewFindingInvalid, f.Disposition)
 	}
 	return nil
 }

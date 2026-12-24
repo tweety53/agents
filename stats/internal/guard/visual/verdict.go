@@ -36,38 +36,34 @@ import (
 //
 // The reports are <worktree>/.flow/changes/<change>/
 // verify-report-visual-verify-<k>.md, or -<k>-<batch>of<n>.md for a round
-// split in n batches. Each names, under `## Verdict`, `- status: PASS|FAIL|INCOMPLETE`, one `- head: <sha>` per
-// worktree it verified, and `- clears: <key>` per earlier report it settles.
-// A covered worktree passes when
-//   - every report not PASS is cleared by one of a later round, so none stands
-//     in the highest <k>, and a PASS on part of the work hides no FAIL;
-//   - every round has all its batches;
-//   - each report of the highest <k> names a head from which the worktree's HEAD differs in no
-//     `ui_paths` file.
+// split in n batches. Each names, under `## Verdict`, `- status: PASS|FAIL` and
+// one `- head: <sha>` per worktree it verified. Only the highest <k> counts.
+// The covered worktrees pass when that round has all its batches, each PASS and
+// each naming, for every covered worktree, a head from which the worktree's
+// HEAD differs in no `ui_paths` file.
 //
 // Exit codes:
 //
 //	0  every covered worktree passes, or none is covered
-//	1  the reports are MISSING or UNREADABLE, one not PASS is uncleared, a round
-//	   lacks a batch, or the latest is STALE for a covered worktree
+//	1  the reports are MISSING or UNREADABLE, or the latest round lacks a batch,
+//	   holds a report that is not PASS, or is STALE for a covered worktree
 //	2  usage error, refused project settings, git error, or a `flow state` record that cannot be read
 func init() { core.Registry["visual-verdict"] = visualVerdict }
 
 var (
-	vvReportName = regexp.MustCompile(`^verify-report-(visual-verify-(\d+)(?:-(.+))?)\.md$`)
+	vvReportName = regexp.MustCompile(`^verify-report-visual-verify-(\d+)(?:-(.+))?\.md$`)
 	vvBatch      = regexp.MustCompile(`^(?:.*\D)?(\d+)of(\d+)$`)
 	vvStatus     = regexp.MustCompile(`(?m)^- status:[ \t]*(\S+)[ \t]*$`)
 	vvHead       = regexp.MustCompile(`(?m)^- head:[ \t]*([0-9a-f]{40})[ \t]*$`)
-	vvClears     = regexp.MustCompile(`(?m)^- clears:[ \t]*(\S+)[ \t]*$`)
 )
 
 // verifierReport is one report: its key's round and batch (1 of 1 when the key
 // has no suffix, 0 of 0 when its suffix names no batch), and its `## Verdict`.
 type verifierReport struct {
-	name, key        string
+	name             string
 	round, batch, of int
 	status           string
-	heads, clears    []string
+	heads            []string
 }
 
 func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
@@ -139,17 +135,10 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return 1
 	}
 	latest := 0
-	rounds := map[int][]verifierReport{}
-	batches := map[[2]int]bool{}  // the round and batch of each report
-	clearedIn := map[string]int{} // key -> the last round that clears it
 	for _, r := range reports {
 		latest = max(latest, r.round)
-		rounds[r.round] = append(rounds[r.round], r)
-		batches[[2]int{r.round, r.batch}] = true
-		for _, key := range r.clears {
-			clearedIn[key] = max(clearedIn[key], r.round)
-		}
 	}
+	round := slices.DeleteFunc(reports, func(r verifierReport) bool { return r.round != latest })
 	rc := 0
 	refuse := func(reason, format string, a ...any) {
 		if rc == 0 {
@@ -158,28 +147,23 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 		rc = 1
 		fmt.Fprintf(stderr, "VISUAL-VERDICT: "+format+"\n", a...)
 	}
-	for _, r := range reports {
-		if r.status != "PASS" && clearedIn[r.key] <= r.round {
-			refuse("visual-fail", "%s — %s, cleared by no later report", cmp.Or(r.status, "NO STATUS"), r.name)
+	for _, r := range round {
+		if r.status != "PASS" {
+			refuse("visual-fail", "%s — %s", cmp.Or(r.status, "NO STATUS"), r.name)
 		}
 	}
-	for _, r := range reports {
-		// An uncounted batch of an earlier round predates `of<n>` keys.
-		if r.of == 0 && r.round < latest {
-			continue
-		}
-		whole := r.of == len(rounds[r.round])
-		for b := 1; whole && b <= r.of; b++ {
-			whole = batches[[2]int{r.round, b}]
-		}
-		if !whole {
-			refuse("verdict-missing", "INCOMPLETE ROUND — %s: round %d must hold one visual-verify-<k> report, or visual-verify-<k>-<batch>of<n> for all n; run a missing batch under its own key", r.name, r.round)
-		}
+	batches := map[int]bool{}
+	whole := true
+	for _, r := range round {
+		whole = whole && r.of == len(round) && r.batch >= 1 && r.batch <= r.of && !batches[r.batch]
+		batches[r.batch] = true
+	}
+	if !whole {
+		refuse("verdict-missing", "INCOMPLETE ROUND — round %d must hold one visual-verify-<k> report, or visual-verify-<k>-<batch>of<n> for all n; run a missing batch under its own key", latest)
 	}
 	if rc != 0 {
 		return rc
 	}
-	round := rounds[latest]
 	for i, w := range covered {
 		stale := slices.IndexFunc(round, func(r verifierReport) bool {
 			return !slices.ContainsFunc(r.heads, func(h string) bool {
@@ -212,13 +196,13 @@ func verifierReports(dir string) ([]verifierReport, error) {
 		if m == nil {
 			return nil, fmt.Errorf("%s names no round: want verify-report-visual-verify-<k>.md", filepath.Join(dir, name))
 		}
-		r := verifierReport{name: name, key: m[1], batch: 1, of: 1}
-		if r.round, err = strconv.Atoi(m[2]); err != nil {
+		r := verifierReport{name: name, batch: 1, of: 1}
+		if r.round, err = strconv.Atoi(m[1]); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if m[3] != "" {
+		if m[2] != "" {
 			r.batch, r.of = 0, 0
-			if b := vvBatch.FindStringSubmatch(m[3]); b != nil {
+			if b := vvBatch.FindStringSubmatch(m[2]); b != nil {
 				// An overflow leaves a batch no round holds.
 				r.batch, _ = strconv.Atoi(b[1])
 				r.of, _ = strconv.Atoi(b[2])
@@ -235,9 +219,6 @@ func verifierReports(dir string) ([]verifierReport, error) {
 		}
 		for _, m := range vvHead.FindAllStringSubmatch(verdict, -1) {
 			r.heads = append(r.heads, m[1])
-		}
-		for _, m := range vvClears.FindAllStringSubmatch(verdict, -1) {
-			r.clears = append(r.clears, m[1])
 		}
 		reports = append(reports, r)
 	}

@@ -38,10 +38,11 @@ commands:
   record findings     print a change's findings as a JSON array
   record decision     record one run's dynamic decision, or replace it
   record decisions    print a change's recorded decisions as a JSON array
-  interactive land     land a /flow-interactive request: rebase, check, push (see: flow interactive)
+  interactive close    save and remove a session's worktree and finish its change (see: flow interactive)
   policy get  read role pairs (see: flow policy)
   quota snapshot  store the status line's weekly-quota %, at most hourly (see: flow quota)
-  tasks tick <change> <task-id>  flip a task's checkbox and its steps' checkboxes
+  task checkout|clean <change> <unit>  create or remove a task, request or mutation worktree (see: flow task)
+  task merge <change> <unit>  merge a task's branch and tick it, or land a request by -route
   change save <name>   keep a change's tasks.md, plan.md, self-review bundle and run reports in flowd (see: flow change)
   change file <name> <path>  print one saved file of a change
   self-review bundle   print a finished change's self-review context bundle (see: flow self-review)
@@ -98,8 +99,8 @@ func run(ctx context.Context, deps cmdDeps, args []string, getenv func(string) s
 		return runRecord(ctx, deps, args[1:], getenv, stdin, stdout, stderr)
 	case "policy":
 		return runPolicy(ctx, deps, args[1:], getenv, stdout, stderr)
-	case "tasks":
-		return runTasks(ctx, deps, args[1:], getenv, stdout, stderr)
+	case "task":
+		return runTask(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "change":
 		return runChange(ctx, deps, args[1:], getenv, stdout, stderr)
 	case "self-review":

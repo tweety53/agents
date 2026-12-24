@@ -42,10 +42,7 @@ var KeyShapes = map[string][]KeyShape{
 		keyShape("minor-fix", "minor-fix-<round>", "flow.review", `minor-fix-(?P<round><roundnum>)`),
 		keyShape("panel-fix", "panel-fix-<round>[-<n>]", "flow.review", `panel-fix-(?P<round><roundnum>)(?:-(?P<part><num>))?`),
 	},
-	"panel-reviewer": {
-		panelShape,
-		keyShape("fix-review", "fix-review-<n>", "flow.review", `fix-review-(?P<round><num>)`),
-	},
+	"panel-reviewer":   {panelShape},
 	"panel-rerun":      {panelShape},
 	"visual-verifier":  {keyShape("visual-verify", "visual-verify-<n>[-<batch>of<total>]", "flow.verify", `visual-verify-(?P<round><num>)(?:-(?P<part><num>of<num>))?`)},
 	"explorer":         {keyShape("explore", "explore-<n>", "flow.plan", `explore-(?P<round><num>)`)},

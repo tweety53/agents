@@ -24,21 +24,21 @@ func (c *ic) prArg(i int) (string, bool) {
 
 // ghPRCreate is `(cd <w> && gh pr create --fill …) 2>&1 | tail -1`: its
 // last line, and whether the pipeline (pipefail) succeeded.
-func (c *ic) ghPRCreate(w string) (string, bool) {
+func (c *ic) ghPRCreate(w, branch string) (string, bool) {
 	path, found := core.LookPath(c.env, "gh")
 	if !found {
 		return "gh: command not found", false
 	}
-	r := core.Runner(c.env)(core.Call{Name: path, Args: []string{"pr", "create", "--fill", "--base", c.base, "--head", c.branchOf(w)},
+	r := core.Runner(c.env)(core.Call{Name: path, Args: []string{"pr", "create", "--fill", "--base", c.base, "--head", branch},
 		Dir: w, Env: c.childEnv, Combined: true})
 	lines := strings.Split(strings.TrimRight(string(r.Stdout), "\n"), "\n")
 	return lines[len(lines)-1], r.Code == 0
 }
 
-// ghPRView is the URL of flow/<name>'s open PR as gh in w reports it,
+// ghPRView is the URL of branch's open PR as gh in w reports it,
 // and whether gh found one.
-func (c *ic) ghPRView(w string) (string, bool) {
-	out, rc := c.out(w, "gh", "pr", "view", c.branchOf(w), "--json", "url", "-q", ".url")
+func (c *ic) ghPRView(w, branch string) (string, bool) {
+	out, rc := c.out(w, "gh", "pr", "view", branch, "--json", "state,url", "-q", `select(.state == "OPEN") | .url`)
 	return strings.TrimSpace(out), rc == 0
 }
 
@@ -55,7 +55,7 @@ func (c *ic) recordLandBase(w string) {
 }
 
 // mergeAndPush lands worktree o (path w) onto origin/<base> through
-// land.Landing, the sequence `flow interactive land` runs: under the landing
+// land.Landing, the sequence `flow task merge` runs for a request: under the landing
 // lock, a HEAD no green `lint` list stamped runs the list first, the branch
 // is pushed, and a rejection re-syncs onto the moved base (fetch and
 // rebase) once and pushes again.
@@ -197,11 +197,11 @@ func (c *ic) landPR(o int, w string, _ []string) (string, error) {
 	}
 	url, ok := c.prArg(o)
 	if !ok {
-		url, ok = c.ghPRView(w)
+		url, ok = c.ghPRView(w, c.branchOf(w))
 		ok = ok && strings.HasPrefix(url, "http")
 	}
 	if !ok {
-		url, ok = c.ghPRCreate(w)
+		url, ok = c.ghPRCreate(w, c.branchOf(w))
 		ok = ok && strings.HasPrefix(url, "http")
 	}
 	if !ok {

@@ -40,8 +40,8 @@
 //
 // THE GREEN STAMP. A `lint` or `test` section exiting 0 on a tree clean before
 // and after it writes HEAD to `git rev-parse --git-path flow-<list>-green`;
-// `flow record request end -outcome landed` and `flow interactive land` refuse
-// a commit the lint stamp does not hold. Outside -full, a section whose stamp
+// `flow record request end -outcome landed` and `flow task merge` of a request
+// refuse a commit the lint stamp does not hold. Outside -full, a section whose stamp
 // names HEAD on a clean tree prints `- `<list>` — skipped, green at this HEAD`
 // and runs no command.
 //

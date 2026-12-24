@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -161,5 +162,50 @@ func TestUnrecordedPanelFindings(t *testing.T) {
 	}
 	if _, err := UnrecordedPanelFindings(t.TempDir(), "demo", []byte(`{`)); err == nil {
 		t.Fatal("invalid findings JSON gave no error")
+	}
+}
+
+func TestReadPanelReport(t *testing.T) {
+	t.Parallel()
+	const counts = "Critical: 0\nImportant: 1\nMinor: 0\n"
+	const line = "a.go:3 | Important | [cost] slow | none | none\n"
+	slow := PanelFinding{Location: "a.go:3", Severity: "Important", Defect: "[cost] slow"}
+	piped := PanelFinding{Location: "repo:a.go:3", Severity: "Important", Defect: "[cost] slow", Reproducer: "cat x | wc -l || true", TaskID: "12"}
+	for _, c := range []struct {
+		name, file, body string
+		want             PanelReport
+		err              string
+	}{
+		{"zero findings", "panel-report-0-test-proof.md", "Critical: 0\nImportant: 0\nMinor: 0\nreport: x\n", PanelReport{Slot: "test-proof"}, ""},
+		{"a reproducer with pipes", "panel-report-2-primary.md", counts + "repo:a.go:3 | important | [cost] slow | cat x | wc -l || true | 12\n", PanelReport{Round: 2, Slot: "primary", Findings: []PanelFinding{piped}}, ""},
+		{"a suffixed slot, verdicts above, prose after the report line", "panel-report-2-primary-retry.md",
+			"verdict: F1 — not fixed — a.go:3 | none\n" + counts + line + "report: x\n" + line, PanelReport{Round: 2, Slot: "primary", Findings: []PanelFinding{slow}}, ""},
+		{"fewer lines than declared", "panel-report-0-primary.md", counts, PanelReport{}, "Important: 1 but lists 0"},
+		{"more lines than declared", "panel-report-0-primary.md", counts + line + line, PanelReport{}, "Important: 1 but lists 2"},
+		{"right total, wrong severity", "panel-report-0-primary.md", counts + "a.go:3 | Minor | x | none | none\n", PanelReport{}, "Important: 1 but lists 0"},
+		{"a missing count", "panel-report-0-primary.md", "Important: 1\nMinor: 0\n" + line, PanelReport{}, "Critical"},
+		{"a missing field", "panel-report-0-primary.md", counts + "a.go:3 | Important | x | none\n", PanelReport{}, "five fields"},
+		{"a pipe with the task left out", "panel-report-0-primary.md", counts + "a.go:3 | Important | x | cat y | wc -l\n", PanelReport{}, "task id or none"},
+		{"an empty defect", "panel-report-0-primary.md", counts + "a.go:3 | Important | | none | none\n", PanelReport{}, "empty"},
+		{"an unknown slot", "panel-report-0-nobody.md", counts + line, PanelReport{}, "no panel slot"},
+		{"another file name", "report.md", counts + line, PanelReport{}, "not named"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			p := filepath.Join(t.TempDir(), c.file)
+			if err := os.WriteFile(p, []byte(c.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadPanelReport(p)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want one naming %q", err, c.err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("got %+v, %v; want %+v", got, err, c.want)
+			}
+		})
 	}
 }

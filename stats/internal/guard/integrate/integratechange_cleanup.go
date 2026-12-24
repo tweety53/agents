@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
@@ -17,12 +18,11 @@ var icWorkspaceID = regexp.MustCompile(`^[A-Za-z0-9_.-]*$`)
 // committed `workspace_isolation`, each "" when not declared. failed is that
 // the settings cannot be read, printed as a failed removal: read as "none
 // declared", they would leave the workspace behind unreported.
-func (c *ic) workspaceCommands(m string) (remove, orphans string, failed bool) {
-	env := c.env
+func workspaceCommands(env core.Env, m, prog string, stdout, stderr io.Writer) (remove, orphans string, failed bool) {
 	env.Dir = "/" // the caller's own directory may be a removed worktree
-	p, err := gitops.CommittedSettings(env, m, "workspace_isolation", c.prog, c.stderr)
+	p, err := gitops.CommittedSettings(env, m, "workspace_isolation", prog, stderr)
 	if err != nil {
-		c.say("WORKSPACE-REMOVE-FAILED: " + m + " — " + gitops.Flat(err.Error()))
+		fmt.Fprintf(stdout, "WORKSPACE-REMOVE-FAILED: %s — %s\n", m, gitops.Flat(err.Error()))
 		return "", "", true
 	}
 	w := p.WorkspaceIsolation
@@ -137,16 +137,16 @@ func (c *ic) cleanup() error {
 	c.relay(stopped.String())
 	id := gitops.WorkspaceID(c.name)
 	for _, m := range c.mains {
-		remove, orphans, failed := c.workspaceCommands(m)
+		remove, orphans, failed := workspaceCommands(c.env, m, c.prog, c.stdout, c.stderr)
 		if failed {
 			continue
 		}
-		c.removeWorkspace(m, remove, id)
+		removeWorkspace(c.env, m, remove, id, c.stdout, c.stderr)
 		if remove == "" || id == "" {
 			continue
 		}
 		for _, b := range tasks[m] {
-			c.removeWorkspace(m, remove, gitops.WorkspaceID(b))
+			removeWorkspace(c.env, m, remove, gitops.WorkspaceID(b), c.stdout, c.stderr)
 		}
 		if orphans == "" {
 			continue
@@ -164,7 +164,7 @@ func (c *ic) cleanup() error {
 				c.say("WORKSPACE-ORPHAN-REMOVE-FAILED: " + o + " — refused, not an id")
 				continue
 			}
-			if rc := c.bashIn(m, icWithID(remove, o)); rc == 0 {
+			if rc := bashIn(c.env, m, icWithID(remove, o), c.stdout, c.stderr); rc == 0 {
 				c.say("WORKSPACE-ORPHAN-REMOVED: " + o)
 			} else {
 				c.say(fmt.Sprintf("WORKSPACE-ORPHAN-REMOVE-FAILED: %s — exit %d", o, rc))
@@ -216,19 +216,20 @@ func (c *ic) cleanup() error {
 // removeWorkspace runs m's remove command for workspace id, printing its
 // verdict line, and returns whether it failed. With no command or no id it
 // removes nothing.
-func (c *ic) removeWorkspace(m, remove, id string) (failed bool) {
+func removeWorkspace(env core.Env, m, remove, id string, stdout, stderr io.Writer) (failed bool) {
 	if remove == "" || id == "" {
-		c.say("WORKSPACE: " + m + " — skipped, no remove command declared")
+		fmt.Fprintf(stdout, "WORKSPACE: %s — skipped, no remove command declared\n", m)
 		return false
 	}
-	if rc := c.bashIn(m, icWithID(remove, id)); rc != 0 {
-		c.say(fmt.Sprintf("WORKSPACE-REMOVE-FAILED: %s — exit %d", m, rc))
+	if rc := bashIn(env, m, icWithID(remove, id), stdout, stderr); rc != 0 {
+		fmt.Fprintf(stdout, "WORKSPACE-REMOVE-FAILED: %s — exit %d\n", m, rc)
 		return true
 	}
-	c.say("WORKSPACE-REMOVED: " + m)
+	fmt.Fprintf(stdout, "WORKSPACE-REMOVED: %s\n", m)
 	return false
 }
 
-func (c *ic) bashIn(dir, command string) int {
+func bashIn(env core.Env, dir, command string, stdout, stderr io.Writer) int {
+	c := &ic{env: env, stdout: stdout, stderr: stderr, childEnv: core.ChildEnv(env)}
 	return c.pass(dir, "bash", "-c", command)
 }

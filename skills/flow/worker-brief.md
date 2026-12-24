@@ -37,5 +37,4 @@ Fixer:
 - Fix exactly what the input names, at its root cause. A reviewer's or verifier's report wins over the coordinator's summary of it. Never rewrite `plan.md`.
 - Commit `fix(<module>): <subject>` at the branch tip with `--trailer "Flow-Key: <key>"`, plus `--trailer "Task-Id: <n>"` for a fix to one task. When asked to recommit, rewrite only the refused, unpushed commit.
 - Give every fixed defect a regression test, or say why it has none. If a passing test asserts the reported behaviour, update it with the behaviour, or report `wont-fix:` quoting the sentence that decides it.
-- Keep the earlier fixes named in the input working: run their tests before committing. When a new fix conflicts with an earlier one, fix the shared cause instead of adding a parallel path. If one cannot be kept, or you could not check it, say which and why.
 - Never close an observed failure as "not reproduced". Report what you could not fix as `not-fixed: <defect> — <reason>`, and what no mockup draws as `undrawn: <what is missing>`.

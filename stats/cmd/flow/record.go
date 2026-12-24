@@ -22,6 +22,7 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/caller"
 	"github.com/tweety53/agents/stats/internal/client"
+	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/tasksmd"
 )
@@ -129,8 +130,7 @@ func validateFindingDeferralSeverity(severity, status string) error {
 	return fmt.Errorf("-status %q is only valid beside a Minor severity, not %s", status, severity)
 }
 
-// validateFindingRef judges a finding ref -- -ref and, where given, a
-// lineage flag's -- before the store is contacted. F<positive int> is the
+// validateFindingRef judges a finding's -ref before the store is contacted. F<positive int> is the
 // only shape a panel finding carries; a commit sha or a Jira key belongs
 // to `flow self-review finding`'s -ref, and storing one here mints a row
 // no fix round can ever key on.
@@ -156,13 +156,14 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
                              -severity sev [-location loc] -status status
                              [-reproducer cmd]
                              [-dispatch-seq n] -note text
-                             [-supersedes F<n>]
                              [-task id]
        flow record finding  [-addr url] [-timeout dur] [-C dir]
-                             -change name [<finding flags>] -from file
-                             (a line with no ref takes the change's next
-                             free ref, written into the file first;
-                             -ref is refused beside -from)
+                             -change name [-dispatch-seq n]
+                             -report panel-report-<round>-<slot>.md
+                             (records each finding line of the report as
+                             open, under the change's next free refs; one
+                             already stored keeps its ref and status; run
+                             one report at a time)
        flow record status   [-addr url] [-timeout dur] [-C dir]
                              -change name -ref F<n> -status status
        flow record findings [-addr url] [-timeout dur] [-C dir]
@@ -180,8 +181,8 @@ const recordUsage = `usage: flow record dispatch begin [-addr url] [-timeout dur
        flow record request begin [-addr url] [-timeout dur] [-C dir]
                              -change name -n n [-title line] [-brainstorm-reason why]
        flow record request end [-addr url] [-timeout dur] [-C dir]
-                             -change name -n n -outcome landed|answered|dropped
-                             [-commit sha -base sha] [-reason why]
+                             -change name -n n -outcome landed|handed-off|answered|dropped
+                             [-commit sha -base sha] [-pr-url url] [-reason why]
 
 -change, where omitted, is the branch (less flow/) of the checkout
 holding -C when that checkout carries the change's directory. An explicit
@@ -210,7 +211,11 @@ neither; dropped alone takes -reason, and requires it) and is refused (exit
 request's worktree, else the one holding .flow/changes/<change>/session -- has -commit on origin/<base> and
 -base an ancestor of -commit, and, when check-visual-trigger matches the
 files of -base..-commit, the request's latest flow.verify run carrying
--screenshot ended completed.
+-screenshot ended completed. -outcome handed-off, a request whose branch is
+pushed for a pull request or a manual landing, has the same checks, except
+that -commit must be the tip of origin/<change>-r<n> and not on
+origin/<base>, and no screenshot is needed; it alone takes -pr-url, an
+http(s) URL.
 
 next-round prints the panel round a run opens next: one more than the
 highest -round any pass, finding, mutation or panel reviewer dispatch row
@@ -679,7 +684,12 @@ func roundBeyondNext(ctx context.Context, deps cmdDeps, f recordIdentityFlags, p
 	if err != nil {
 		return false
 	}
-	if next := highestRecordedRound(run) + 1; round > next {
+	return beyondNextRound(run, kind, round, stderr)
+}
+
+// beyondNextRound is roundBeyondNext over a run record already read.
+func beyondNextRound(run records.Run, kind string, round int, stderr io.Writer) bool {
+	if next := highestRecordedRound(run) + 1; round > max(next, 1) {
 		fmt.Fprintf(stderr, "flow: record %s: -round %d is beyond the next round -- the highest round this run allows now is %d\n", kind, round, next)
 		return true
 	}
@@ -873,230 +883,13 @@ func parseBackfillInstant(flagName, v string, stderr io.Writer) (time.Time, bool
 	return t, true
 }
 
-// splitFromFlag takes `-from <file>` (or `-from=<file>`) out of a `flow
-// record finding` command line, returning the file and the other arguments.
-func splitFromFlag(args []string) (path string, rest []string, ok bool) {
-	for i := 0; i < len(args); i++ {
-		a := strings.TrimPrefix(args[i], "-")
-		switch {
-		case !strings.HasPrefix(args[i], "-"):
-			rest = append(rest, args[i])
-		case (a == "from" || a == "-from") && i+1 < len(args):
-			path, ok = args[i+1], true
-			i++
-		case strings.HasPrefix(a, "from=") || strings.HasPrefix(a, "-from="):
-			path, ok = a[strings.Index(a, "=")+1:], true
-		default:
-			rest = append(rest, args[i])
-		}
-	}
-	return path, rest, ok
-}
-
-// runRecordFindingFrom implements `flow record finding -from <file>`: one
-// finding per non-blank line of <file>, each a JSON object whose keys are
-// the single-finding flags without their dash ({"ref":"F3","round":1,
-// "slot":"primary",...}), recorded in file order through runRecordFinding
-// with the command line's other flags (-change, -C, ...) ahead of the
-// line's own. JSON rather than a delimited row, so a note carrying a tab, a
-// quote or a `$` needs no shell quoting (kan-918's self-review: a
-// hand-built zsh loop over 21 findings word-split an optional -task). The
-// first line that fails stops the run, naming its line number; the lines
-// before it stay recorded and each line is a rewrite by ref, so a re-run
-// after the fix is safe.
-//
-// A line carrying no ref is numbered first (decision from-assigns-refs): the
-// change's run record is read once and every ref-less line, in file order,
-// takes the next ref above both the store's highest F<n> and every F<n> the
-// file names; those lines are rewritten in the file before the first is
-// recorded, so a re-run rewrites the same rows and never adds. A failed read
-// exits 1 naming the file, before anything is posted or written. A -ref on
-// the command line is refused (exit 2), since every line names or takes its
-// own, and a line that is not a JSON object (`null`) is exit 2.
-func runRecordFindingFrom(ctx context.Context, deps cmdDeps, path string, rest []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	for _, arg := range rest {
-		if arg == "-ref" || arg == "--ref" || strings.HasPrefix(arg, "-ref=") || strings.HasPrefix(arg, "--ref=") {
-			fmt.Fprintln(stderr, "flow: -ref and -from cannot be combined: each -from line names its own ref, or takes the next free one")
-			return 2
-		}
-	}
-	path = deps.path(path)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "flow: -from: %v\n", err)
-		return 2
-	}
-	data, code := numberRefLessFindings(ctx, deps, path, data, rest, stderr, getenv)
-	if code != 0 {
-		return code
-	}
-	var unlinked []string
-	for i, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		var row map[string]any
-		dec := json.NewDecoder(strings.NewReader(line))
-		dec.UseNumber()
-		if err := dec.Decode(&row); err != nil {
-			fmt.Fprintf(stderr, "flow: -from %s:%d: %v\n", path, i+1, err)
-			return 2
-		}
-		if row == nil {
-			fmt.Fprintf(stderr, "flow: -from %s:%d: a line must be a JSON object\n", path, i+1)
-			return 2
-		}
-		args := append([]string(nil), rest...)
-		for _, k := range slices.Sorted(maps.Keys(row)) {
-			if k == "from" {
-				fmt.Fprintf(stderr, "flow: -from %s:%d: a line cannot carry \"from\"\n", path, i+1)
-				return 2
-			}
-			switch v := row[k].(type) {
-			case nil:
-				// A null reads as a missing key.
-			case string, json.Number, bool:
-				args = append(args, "-"+k+"="+fmt.Sprint(v))
-			default:
-				fmt.Fprintf(stderr, "flow: -from %s:%d: %q is not a string, number or boolean\n", path, i+1, k)
-				return 2
-			}
-		}
-		if code := recordOneFinding(ctx, deps, args, getenv, stdout, stderr, &unlinked); code != 0 {
-			warnUnlinkedFindings(stderr, unlinked)
-			fmt.Fprintf(stderr, "flow: -from %s:%d: not recorded; the lines after it were not tried\n", path, i+1)
-			return code
-		}
-	}
-	warnUnlinkedFindings(stderr, unlinked)
-	return 0
-}
-
-// numberRefLessFindings gives each well-formed -from line with no ref the
-// next free ref and writes the file back, returning the bytes to record.
-// A file whose every line names its ref is returned as it is, with no
-// store read; a present ref that is not a string is exit 2 naming its line,
-// and any other malformed line is left for runRecordFindingFrom to report.
-// It assumes a single writer per change: the parent runs -from once per
-// round, so two concurrent runs could read the same next free ref.
-func numberRefLessFindings(ctx context.Context, deps cmdDeps, path string, data []byte, rest []string, stderr io.Writer, getenv func(string) string) ([]byte, int) {
-	lines := strings.Split(string(data), "\n")
-	var refLess []int
-	rows := map[int]map[string]any{}
-	floor := 1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		var row map[string]any
-		dec := json.NewDecoder(strings.NewReader(line))
-		dec.UseNumber()
-		if dec.Decode(&row) != nil || row == nil {
-			continue
-		}
-		ref, isString := row["ref"].(string)
-		if row["ref"] != nil && !isString {
-			fmt.Fprintf(stderr, "flow: -from %s:%d: \"ref\" must be a string\n", path, i+1)
-			return nil, 2
-		}
-		if ref != "" {
-			if n, err := strconv.Atoi(strings.TrimPrefix(ref, "F")); err == nil {
-				floor = max(floor, n+1)
-			}
-			continue
-		}
-		refLess = append(refLess, i)
-		rows[i] = row
-	}
-	if len(refLess) == 0 {
-		return data, 0
-	}
-	run, code, ok := readNextRecord(ctx, deps, "finding -from "+path, recordIdentityArgs(rest), getenv, stderr)
-	if !ok {
-		return nil, code
-	}
-	next := max(floor, nextFindingRef(run))
-	for _, i := range refLess {
-		rows[i]["ref"] = fmt.Sprintf("F%d", next)
-		next++
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(rows[i]); err != nil {
-			fmt.Fprintf(stderr, "flow: -from %s:%d: %v\n", path, i+1, err)
-			return nil, 1
-		}
-		lines[i] = strings.TrimSuffix(b.String(), "\n")
-	}
-	out := []byte(strings.Join(lines, "\n"))
-	if err := replaceFile(path, out); err != nil {
-		fmt.Fprintf(stderr, "flow: -from %s: write the numbered refs: %v\n", path, err)
-		return nil, 1
-	}
-	return out, 0
-}
-
-// replaceFile writes data to a temp file beside path and renames it over
-// path, keeping path's mode, so a failed write leaves the original intact
-// and no temp file behind.
-func replaceFile(path string, data []byte) error {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), fi.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// recordIdentityArgs keeps the -addr, -timeout, -C and -change flags of a
-// record command line, in either the "-flag value" or "-flag=value" form,
-// for a read that registers only those.
-func recordIdentityArgs(args []string) []string {
-	var out []string
-	for i := 0; i < len(args); i++ {
-		name, _, hasValue := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
-		if !strings.HasPrefix(args[i], "-") || !slices.Contains([]string{"addr", "timeout", "C", "change"}, name) {
-			continue
-		}
-		out = append(out, args[i])
-		if !hasValue && i+1 < len(args) {
-			out = append(out, args[i+1])
-			i++
-		}
-	}
-	return out
-}
-
-// runRecordFinding implements `flow record finding`: one call per
-// finding, as the slot raises it. A ref is unique per change, not per
-// round, so recording the same ref twice replaces the row rather than
-// appending a second -- which is what makes a change's findings never
-// cumulative.
-//
-// The two outcome words are the whole point of the daemon's 201/200 split:
-// "recorded:" when the write inserted, "updated:" when it replaced. A
-// panel run can then tell a finding it has just raised from one a fix
-// round restated, which is a fact no caller can work out for itself.
+// runRecordFinding implements `flow record finding`: one finding from its
+// flags, or with -report every finding of one panel report. A ref is unique per
+// change, so recording the same ref twice replaces the row: "recorded:" says the
+// write inserted, "updated:" that it replaced.
 func runRecordFinding(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	if path, rest, ok := splitFromFlag(args); ok {
-		return runRecordFindingFrom(ctx, deps, path, rest, stdout, stderr, getenv)
-	}
 	var unlinked []string
-	code := recordOneFinding(ctx, deps, args, getenv, stdout, stderr, &unlinked)
+	code := recordFindings(ctx, deps, args, getenv, stdout, stderr, &unlinked)
 	warnUnlinkedFindings(stderr, unlinked)
 	return code
 }
@@ -1111,9 +904,9 @@ func warnUnlinkedFindings(stderr io.Writer, refs []string) {
 	}
 }
 
-// recordOneFinding records one finding from its flags, appending its ref to
-// unlinked when the store linked it to no dispatch.
-func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer, unlinked *[]string) int {
+// recordFindings parses `flow record finding`, appending to unlinked every ref
+// the store linked to no dispatch.
+func recordFindings(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer, unlinked *[]string) int {
 	fset := flag.NewFlagSet("flow record finding", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
@@ -1133,20 +926,32 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	// a finding no single dispatch raised leaves dispatch_id NULL, which
 	// is legitimate rather than a missing value.
 	dispatchSeq := fset.Int("dispatch-seq", 0, "the seq of the dispatch that raised it; omitted, the store links the one panel dispatch whose key names this round and slot")
-	// Lineage (KAN-507): both flags name an EARLIER finding's ref in the
-	// same change. The store, not this command, is what refuses a link
-	// naming nothing -- the FK over (change_id, ref) knows what exists,
-	// where this validator cannot -- so the flags carry no validation
-	// here beyond the F<n> shape -ref itself is held to, the same trust
-	// DispatchSeq's own flag places in the store's seq lookup.
-	supersedes := fset.String("supersedes", "", "an earlier finding's ref this one supersedes: the same defect re-raised (optional)")
 	task := fset.String("task", "", "the task id from the tasks.md heading whose commit the finding falls in -- omitted where it spans tasks or falls in none (optional)")
+	report := fset.String("report", "", "a panel-report-<round>-<slot>.md whose findings to record, in place of the single-finding flags")
 
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
 	}
+	var single []string
+	reportGiven := false
+	fset.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "report":
+			reportGiven = true
+		case "addr", "timeout", "C", "change", "dispatch-seq":
+		default:
+			single = append(single, "-"+fl.Name)
+		}
+	})
+	if reportGiven && len(single) > 0 {
+		fmt.Fprintf(stderr, "flow: %s cannot be combined with -report, which reads them from the report\n", strings.Join(single, ", "))
+		return 2
+	}
 	if code := requireChangeCheckout(ctx, deps, f.addr, f.timeout, f.dir, f.change, stderr); code != 0 {
 		return code
+	}
+	if reportGiven {
+		return recordReport(ctx, deps, f, deps.path(*report), *dispatchSeq, stdout, stderr, unlinked)
 	}
 	if !requireRecordFlags(stderr,
 		[2]string{"-ref", *ref},
@@ -1161,14 +966,9 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 		fmt.Fprintf(stderr, "flow: -location %q must name a file:line (e.g. stats/cmd/flow/record.go:1360)\n", *location)
 		return 2
 	}
-	for _, r := range [][2]string{{"-ref", *ref}, {"-supersedes", *supersedes}} {
-		if r[0] != "-ref" && r[1] == "" {
-			continue
-		}
-		if err := validateFindingRef(r[0], r[1]); err != nil {
-			fmt.Fprintf(stderr, "flow: %v\n", err)
-			return 2
-		}
+	if err := validateFindingRef("-ref", *ref); err != nil {
+		fmt.Fprintf(stderr, "flow: %v\n", err)
+		return 2
 	}
 	if err := validateFindingStatus(*status); err != nil {
 		fmt.Fprintf(stderr, "flow: %v\n", err)
@@ -1188,11 +988,8 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	if roundBeyondNext(ctx, deps, f, projectKey, "finding", *round, stderr) {
 		return 2
 	}
-	if *location != "" {
-		if path, line, lines, beyond := findingLineBeyondFile(*location, mutationRoots(ctx, deps, f, projectKey)); beyond {
-			fmt.Fprintf(stderr, "flow: -location %q: line %d is past the last line (%d) of %s in every worktree of the change -- cite a line of the file under review, never of final-review.diff or another diff\n", *location, line, lines, path)
-			return 2
-		}
+	if *location != "" && locationBeyondFile("-location", *location, mutationRoots(ctx, deps, f, projectKey), stderr) {
+		return 2
 	}
 
 	in := records.Finding{
@@ -1204,13 +1001,17 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 		Note:       *note,
 		Status:     *status,
 		Reproducer: *reproducer,
-		Supersedes: *supersedes,
 		TaskID:     *task,
 	}
 	if *dispatchSeq > 0 {
 		in.DispatchSeq = dispatchSeq
 	}
 
+	return postFinding(ctx, deps, f, projectKey, in, stdout, stderr, unlinked)
+}
+
+// postFinding writes one finding and prints its outcome.
+func postFinding(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string, in records.Finding, stdout, stderr io.Writer, unlinked *[]string) int {
 	var linked bool
 	created, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (bool, error) {
 		got, created, err := cl.RecordFinding(ctx, projectKey, f.change, in)
@@ -1219,15 +1020,100 @@ func recordOneFinding(ctx context.Context, deps cmdDeps, args []string, getenv f
 	})
 	if callErr == nil {
 		if !linked {
-			*unlinked = append(*unlinked, *ref)
+			*unlinked = append(*unlinked, in.Ref)
 		}
 		if created {
-			fmt.Fprintf(stdout, "recorded: %s\n", *ref)
+			fmt.Fprintf(stdout, "recorded: %s\n", in.Ref)
 		} else {
-			fmt.Fprintf(stdout, "updated: %s\n", *ref)
+			fmt.Fprintf(stdout, "updated: %s\n", in.Ref)
 		}
 	}
 	return classifyRecordWrite(callErr, "finding", stderr)
+}
+
+// locationBeyondFile refuses a location whose line no worktree's copy of the
+// file has; what names it in the message.
+func locationBeyondFile(what, location string, roots []string, stderr io.Writer) bool {
+	path, line, lines, beyond := findingLineBeyondFile(location, roots)
+	if beyond {
+		fmt.Fprintf(stderr, "flow: %s %q: line %d is past the last line (%d) of %s in every worktree of the change -- cite a line of the file under review, never of final-review.diff or another diff\n", what, location, line, lines, path)
+	}
+	return beyond
+}
+
+// recordReport records every finding of the panel report at path as open. The
+// whole report is judged before the first write. A finding the store already
+// holds for the report's round and slot, by location and text, is left as it is,
+// so a re-run adds only what an earlier one did not write. It assumes one
+// recorder per change at a time: two would take the same next free ref.
+func recordReport(ctx context.Context, deps cmdDeps, f recordIdentityFlags, path string, dispatchSeq int, stdout, stderr io.Writer, unlinked *[]string) int {
+	report, err := land.ReadPanelReport(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: -report %v\n", err)
+		return 2
+	}
+	projectKey, _, err := deps.projectKey(f.dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "flow: resolve project key: %v\n", err)
+		return 1
+	}
+	if len(report.Findings) == 0 {
+		fmt.Fprintln(stdout, "no findings")
+		return 0
+	}
+	roots := mutationRoots(ctx, deps, f, projectKey)
+	for _, r := range report.Findings {
+		if !locationLineRe.MatchString(r.Location) {
+			fmt.Fprintf(stderr, "flow: -report %s: location %q must name a file:line\n", path, r.Location)
+			return 2
+		}
+		if locationBeyondFile("-report "+path+": location", r.Location, roots, stderr) {
+			return 2
+		}
+	}
+	run, err := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Run, error) {
+		return cl.GetRunRecord(ctx, projectKey, f.change)
+	})
+	if err != nil && !errors.Is(err, client.ErrNotFound) {
+		return storeFailed(stderr, "finding -report "+path, err)
+	}
+	if beyondNextRound(run, "finding", report.Round, stderr) {
+		return 2
+	}
+
+	next := nextFindingRef(run)
+	stored := run.Findings
+	for _, r := range report.Findings {
+		// Each stored row answers for one report line, so two identical lines
+		// stay two findings, as the report's counts declare.
+		if i := slices.IndexFunc(stored, func(s records.Finding) bool {
+			return s.Round == report.Round && s.Slot == report.Slot && s.Location == r.Location && s.Note == r.Defect
+		}); i >= 0 {
+			fmt.Fprintf(stdout, "kept: %s\n", stored[i].Ref)
+			stored = slices.Concat(stored[:i], stored[i+1:])
+			continue
+		}
+		in := records.Finding{
+			Ref:        fmt.Sprintf("F%d", next),
+			Round:      report.Round,
+			Slot:       report.Slot,
+			Severity:   r.Severity,
+			Location:   r.Location,
+			Note:       r.Defect,
+			Status:     "open",
+			Reproducer: r.Reproducer,
+			TaskID:     r.TaskID,
+		}
+		if dispatchSeq > 0 {
+			in.DispatchSeq = &dispatchSeq
+		}
+		if code := postFinding(ctx, deps, f, projectKey, in, stdout, stderr, unlinked); code != 0 {
+			fmt.Fprintf(stderr, "flow: -report %s: stopped at %s; re-run to record the rest\n", path, in.Ref)
+			return code
+		}
+		next++
+	}
+	return 0
 }
 
 // runRecordStatus implements `flow record status`: the one column a fix

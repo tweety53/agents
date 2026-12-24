@@ -43,7 +43,8 @@ Minor: <n>
 report: <REPORT FILE>
 ```
 
-- Counts are always present, at column 0, zeros included; then one line per finding.
+- Counts are always present, at column 0, zeros included; then one line per finding, as many per severity as its count.
+- The defect sentence contains no `|`; the reproducer may. The last field is one task number or `none`.
 - `<file:line>` is a line in the worktree, not in the diff. With several repos, prefix it with the repo's main-checkout basename: `<repo>:<path>:<line>`.
 - A `panel-rerun` puts one line per input finding above the counts, `verdict: F<n> — fixed | not fixed — <path>:<line> | none`, and counts and lists only new defects.
 - Reproduce a target-specific defect on the target it shows on.

@@ -155,9 +155,9 @@ func changeBranchLog(g Runner, repo, change string) string {
 // the git-log source for a change with requests, whose session branch's own log
 // is empty by the time the session stops: each
 // request's `### Request <n>: <title> — <state>` heading (an empty title
-// reads `(untitled)`), then for a landed one each commit of its base..commit
-// range: its `git log -1 --stat` the first time any request lists it, and
-// `commit <sha12> — landed with Request <m>` after, so ranges that share
+// reads `(untitled)`), then for a landed or handed-off one each commit of its
+// base..commit range: its `git log -1 --stat` the first time any request lists
+// it, and `commit <sha12> — listed under Request <m>` after, so ranges that share
 // commits print each once (kan-1081 self-review, F6). A range git cannot
 // read contributes its heading alone. A request's dispatch rows' commits
 // outside that range follow it, each read from the first of repo and siblings
@@ -176,7 +176,7 @@ func requestsLog(g Runner, repo string, requests []records.Request, dispatches [
 		show := func(repo, sha, from string) {
 			if m, ok := printedUnder[sha]; ok {
 				if m != r.N {
-					fmt.Fprintf(&b, "commit %s — landed with Request %d\n\n", sha[:min(12, len(sha))], m)
+					fmt.Fprintf(&b, "commit %s — listed under Request %d\n\n", sha[:min(12, len(sha))], m)
 				}
 				return
 			}
@@ -185,7 +185,7 @@ func requestsLog(g Runner, repo string, requests []records.Request, dispatches [
 				b.WriteString(from + log + "\n\n")
 			}
 		}
-		if r.Outcome == "landed" && r.BaseSHA != "" && r.CommitSHA != "" {
+		if (r.Outcome == "landed" || r.Outcome == "handed-off") && r.BaseSHA != "" && r.CommitSHA != "" {
 			for _, sha := range strings.Fields(trimmedOutput(g.Output(repo, "log", "--format=%H", r.BaseSHA+".."+r.CommitSHA))) {
 				show(repo, sha, "")
 			}

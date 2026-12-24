@@ -80,7 +80,7 @@ The dispatch's role is %s.%s
 
 The candidates, one per line:
 %s
-The user message is a digest of the dispatch's work: its prompt, then the change's plan and tasks when it has them; judge only the part the prompt names. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration, test-only work, routine single-task implementation, bounded UI/copy/style fixes and first-pass visual verification sit at the cheap end; concurrency, data-model, platform-interop, performance-sensitive work and escalated/multi-round fixes (a prompt carrying broke: or a redo/recommit) sit at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.
+The user message is a digest of the dispatch's work: its prompt, then the change's plan and tasks when it has them; judge only the part the prompt names. Weigh what the work is, not how big it looks. Verification-only, documentation, configuration, test-only work, routine single-task implementation, bounded UI/copy/style fixes and first-pass visual verification sit at the cheap end; concurrency, data-model, platform-interop, performance-sensitive work and escalated/multi-round fixes (a redo/recommit) sit at the dear end. Counts of tasks, files and lines are hints, never the verdict: a mass rename touches many files and is trivial. The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.
 
 Pick the cheapest candidate that is near-certain to succeed on the first try.
 

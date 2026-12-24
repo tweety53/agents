@@ -43,7 +43,7 @@ Name the resolutions in the handoff.
 
 ## Self-review pass
 
-After landing and before cleanup, unless `flow.self-review` is already completed: run `skills/flow/self-review.md` in the canonical worktree, then `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`.
+After landing and before cleanup, unless `flow.self-review` is already completed: run `skills/flow/self-review.md` in the canonical worktree, then, unless it went to a fix run, `flow stage end -command '/flow' -stage flow.self-review -outcome completed <name>`.
 
 **Merge and push** goes on to **Clean up**. The other routes stop with a brief handoff: change, route, PR URL, next step, `/flow <name>`.
 

@@ -8,6 +8,7 @@ package records
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -187,17 +188,6 @@ type DispatchEnd struct {
 // where the store's own row id is not. It is nil for a finding no single
 // dispatch raised, which is a legitimate case rather than a missing value.
 //
-// Supersedes and RegressionOf are the finding's lineage (KAN-507): both
-// name an earlier finding's Ref within the same change, and both are
-// optional. Supersedes says this finding is the same underlying defect
-// re-raised under a new ref -- the F40 -> F50 chain a fix round's re-read
-// produces. RegressionOf says this finding was caused by an earlier
-// finding's fix, which is what makes "findings caused by fixes" a
-// countable metric rather than a note-reading exercise. The store refuses
-// a link naming a ref the change does not hold, and a finding linking to
-// itself -- a lineage column that can be silently wrong is worse than one
-// that refuses.
-//
 // Category is the structured deferral category (`doc-only`, `pre-existing`,
 // `cosmetic`, `coverage-gap`, `out-of-scope`, `other`) that rides beside a
 // `deferred <reason>` status, kept for the historical rows and migration
@@ -219,7 +209,6 @@ type Finding struct {
 	Note        string `json:"note"`
 	Status      string `json:"status"`
 	Reproducer  string `json:"reproducer,omitempty"`
-	Supersedes  string `json:"supersedes,omitempty"`
 	TaskID      string `json:"taskId,omitempty"`
 }
 
@@ -245,7 +234,7 @@ var (
 // SelfReviewFinding is one self-review finding and its outcome
 // (KAN-875). Disposition is the closed set fixed/filed/declined/noted/suggested; Ref is the
 // landed sha for fixed, the issue key for filed and empty for declined and
-// noted.
+// noted. A noted row is read only: the store refuses to record one.
 type SelfReviewFinding struct {
 	ID          int64  `json:"id"`
 	Change      string `json:"change"`
@@ -416,17 +405,24 @@ type RequestBegin struct {
 }
 
 // RequestEnd is the closing half of a request's record: `flow record
-// request end`. Outcome is landed, answered or dropped; landed carries both
-// shas -- BaseSHA..CommitSHA is the request's landed range -- and
-// answered and dropped carry neither. EndedAt is stamped as
-// RequestBegin.ReceivedAt is.
+// request end`. Outcome is landed, handed-off, answered or dropped; landed and
+// handed-off carry both shas -- BaseSHA..CommitSHA is the request's landed or
+// pushed range -- and answered and dropped carry neither. EndedAt is stamped
+// as RequestBegin.ReceivedAt is.
 type RequestEnd struct {
 	N         int        `json:"n"`
 	Outcome   string     `json:"outcome"`
 	CommitSHA string     `json:"commitSha,omitempty"`
 	BaseSHA   string     `json:"baseSha,omitempty"`
+	PRURL     string     `json:"prUrl,omitempty"`  // handed-off only, optional: ValidPRURL
 	Reason    string     `json:"reason,omitempty"` // dropped only, required: why, for the operator
 	EndedAt   *time.Time `json:"endedAt,omitempty"`
+}
+
+// ValidPRURL reports whether s is an absolute http or https URL.
+func ValidPRURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // Request is one stored request as read back. State is derived on read,
@@ -441,6 +437,7 @@ type Request struct {
 	Outcome          string     `json:"outcome"`
 	CommitSHA        string     `json:"commitSha"`
 	BaseSHA          string     `json:"baseSha"`
+	PRURL            string     `json:"prUrl"`
 	Reason           string     `json:"reason"`
 	State            string     `json:"state"`
 }

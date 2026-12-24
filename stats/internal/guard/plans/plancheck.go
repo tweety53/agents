@@ -37,9 +37,9 @@ import (
 // counting blockers and findings, or `PLAN-CHECK-CLEAN` when there are none: an advisory is never
 // owed a fix. The decision is checked by dgpvInvalid and written to <out-decision.json>.
 //
-// The decision lists every plan task once, in any order, with the earlier tasks it depends on and
-// the paths it edits; /flow runs tasks at once only when neither depends on the other
-// and their paths are disjoint.
+// The decision lists every plan task once, in any order, with the earlier tasks it depends on, the
+// paths it edits and whether it is serial; /flow runs tasks at once only when neither is serial,
+// neither depends on the other and their paths are disjoint.
 //
 // Each panel entry is one slot, one dispatch. The panel carries `primary` and the catalog slots the
 // change gives something to read, each once, or the decision is unusable. The decision names no pair: every implementer and
@@ -85,8 +85,8 @@ const pcSchema = `{"type":"object","additionalProperties":false,"required":["fin
 	`"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["severity","check","artifact","text"],"properties":{` +
 	`"severity":{"enum":["blocker","finding","advisory"]},"check":{"type":"string"},"artifact":{"type":"string"},"text":{"type":"string"}}}},` +
 	`"decision":{"type":"object","additionalProperties":false,"required":["tasks","panel","visual"],"properties":{` +
-	`"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","depends","paths"],"properties":{` +
-	`"id":{"type":"string"},"depends":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}}}}},` +
+	`"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","depends","paths","serial"],"properties":{` +
+	`"id":{"type":"string"},"depends":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}},"serial":{"type":"boolean"}}}},` +
 	`"panel":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["slots","reason"],"properties":{` +
 	`"slots":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"}}}},` +
 	`"visual":{"type":"object","additionalProperties":false,"required":["verify","reason"],"properties":{` +
@@ -318,6 +318,9 @@ func dgpvInvalid(d core.PlanDecision, tasks []tasksmd.Task, visual bool) string 
 			return fmt.Sprintf("task %s is in tasks twice", t.Id)
 		case len(t.Paths) == 0:
 			return fmt.Sprintf("task %s names no paths", t.Id)
+		}
+		if t.Serial == nil {
+			return fmt.Sprintf("task %s lacks serial", t.Id)
 		}
 		listed[t.Id] = true
 		for _, p := range t.Paths {

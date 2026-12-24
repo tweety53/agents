@@ -589,9 +589,9 @@ func TestBundleRendersRequests(t *testing.T) {
 }
 
 // TestRequestsLogPrintsEachCommitOnce pins requestsLog's de-duplication
-// (kan-1081 self-review, F6): two requests whose landed ranges share commits
-// print each commit's --stat block once, under the first request, and the
-// second names it as landed with that request; an empty title renders
+// (kan-1081 self-review, F6): two requests whose ranges share commits, landed or
+// handed off, print each commit's --stat block once, under the first request,
+// and the second names it as listed under that request; an empty title renders
 // (untitled).
 func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 	t.Parallel()
@@ -606,13 +606,13 @@ func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 	})
 
 	log := requestsLog(g, repo, []records.Request{
-		{N: 1, Title: "First", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
+		{N: 1, Title: "First", Outcome: "handed-off", State: "handed-off", BaseSHA: base, CommitSHA: c2},
 		{N: 2, Title: "Second", Outcome: "landed", State: "landed", BaseSHA: base, CommitSHA: c2},
 		{N: 3, Title: "", Outcome: "landed", State: "landed", BaseSHA: c2, CommitSHA: c3},
 	}, nil)
 	two := strings.Index(log, "### Request 2: Second — landed")
 	three := strings.Index(log, "### Request 3: (untitled) — landed")
-	if !strings.HasPrefix(log, "### Request 1: First — landed") || two < 0 || three < two {
+	if !strings.HasPrefix(log, "### Request 1: First — handed-off") || two < 0 || three < two {
 		t.Fatalf("headings missing or out of order:\n%s", log)
 	}
 	for _, sha := range []string{c1, c2} {
@@ -622,7 +622,7 @@ func TestRequestsLogPrintsEachCommitOnce(t *testing.T) {
 		if !strings.Contains(log[:two], "commit "+sha) {
 			t.Errorf("commit %s not under request 1:\n%s", sha, log)
 		}
-		if want := "commit " + sha[:12] + " — landed with Request 1"; !strings.Contains(log[two:three], want) {
+		if want := "commit " + sha[:12] + " — listed under Request 1"; !strings.Contains(log[two:three], want) {
 			t.Errorf("request 2 lacks %q:\n%s", want, log)
 		}
 	}

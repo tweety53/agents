@@ -10,14 +10,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/records"
 )
 
@@ -451,29 +451,6 @@ func TestRunRecordDecisionsPrintsJSON(t *testing.T) {
 	})
 }
 
-// TestSkillDocFindingKeysAreFlags: every JSON key the skills tell a run to put
-// in a `flow record finding -from` file is a flag of that command, since each
-// key is passed on as one.
-func TestSkillDocFindingKeysAreFlags(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"review-panel.md", "verify.md"} {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "skills", "flow", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys := regexp.MustCompile(`"([A-Za-z-]+)":`).FindAllStringSubmatch(string(data), -1)
-		if len(keys) == 0 {
-			t.Errorf("%s names no finding key: the scan is broken", name)
-		}
-		for _, k := range keys {
-			_, _, stderr := flowRun(newTestEnv(t), "record", "finding", "-"+k[1]+"=1")
-			if strings.Contains(stderr, "flag provided but not defined") {
-				t.Errorf("%s names the finding key %q, no flag of flow record finding", name, k[1])
-			}
-		}
-	}
-}
-
 // TestRecordPassRefusesWithoutChange pins that `flow record pass` refuses a
 // dropped -change before the store is contacted, so a dropped flag is a loud
 // error rather than a mis-associated pass-log row discovered later.
@@ -492,14 +469,13 @@ func TestRecordPassRefusesWithoutChange(t *testing.T) {
 func TestRecordFindingCarriesItsFlagsOnTheWire(t *testing.T) {
 	t.Parallel()
 	repo := recordRepo(t, "kan-507")
-	optional := []string{"supersedes", "taskId"}
+	optional := []string{"taskId"}
 	for _, c := range []struct {
 		name  string
 		extra []string
 		want  map[string]any
 	}{
 		{"no optional flag", nil, nil},
-		{"-supersedes", []string{"-supersedes", "F1"}, map[string]any{"supersedes": "F1"}},
 		{"-task", []string{"-task", "2"}, map[string]any{"taskId": "2"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -733,317 +709,101 @@ func TestRecordFindingRefusesALocationWithNoLine(t *testing.T) {
 	}
 }
 
-// TestRecordFindingFromAssignsRefs pins -from's numbering of a ref-less
-// line (decision from-assigns-refs): each takes the next free ref above both
-// the store's highest and every ref the file names, the refs are written
-// into the file before anything is recorded so a re-run rewrites the same
-// rows, and a failed store read records nothing and leaves the file as it
-// was.
-func TestRecordFindingFromAssignsRefs(t *testing.T) {
+// TestRecordFindingReport pins `flow record finding -report <file>`: every
+// finding of the report is stored once under the next free ref, a re-run adds
+// nothing and leaves a closed finding closed, and what is stored satisfies the
+// landing gate, also when the last round holds only primary.
+func TestRecordFindingReport(t *testing.T) {
 	t.Parallel()
-	repo := recordRepo(t, "kan-918")
-	env := newTestEnv(t)
-
-	readStatus := http.StatusOK
-	var gotPath string
-	var posted []records.Finding
+	repo := recordRepo(t, "demo")
+	stored := []records.Finding{{Ref: "F3", Round: 0, Slot: "primary", Severity: "minor", Location: "old.go:1", Note: "old", Status: "fixed"}}
+	failAt, readStatus := "", http.StatusOK
 	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			gotPath = r.URL.String()
 			w.WriteHeader(readStatus)
-			_, _ = w.Write([]byte(`{"change":"kan-918","dispatches":[],"findings":[` +
-				`{"ref":"F1","round":0,"slot":"primary","severity":"Minor","note":"n","status":"fixed"},` +
-				`{"ref":"F3","round":0,"slot":"primary","severity":"Minor","note":"n","status":"open"},` +
-				`{"ref":"F2","round":0,"slot":"primary","severity":"Minor","note":"n","status":"open"}]}`))
+			_ = json.NewEncoder(w).Encode(records.Run{Change: "demo", Findings: stored})
 			return
 		}
-		body, _ := io.ReadAll(r.Body)
 		var f records.Finding
-		if err := json.Unmarshal(body, &f); err != nil {
-			t.Errorf("decode posted finding: %v\n%s", err, body)
+		if err := json.NewDecoder(r.Body).Decode(&f); err != nil {
+			t.Errorf("decode posted finding: %v", err)
 		}
-		posted = append(posted, f)
+		if f.Ref == failAt {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		stored = append(stored, f)
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write(body)
+		_ = json.NewEncoder(w).Encode(f)
 	}))
-
-	file := filepath.Join(t.TempDir(), "findings-gated-1.jsonl")
-	load := func() (int, string) {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), routedDeps(),
-			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
-				"-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-dispatch-seq", "4", "-from", file},
-			env.get, strings.NewReader(""), &stdout, &stderr)
-		return code, stderr.String()
+	report := func(name, body string) string {
+		p := filepath.Join(changeRoot(repo, "demo"), name)
+		writeTestFile(t, p, body)
+		return p
 	}
-	write := func(s string) {
+	record := func(want int, args ...string) (string, string) {
 		t.Helper()
-		if err := os.WriteFile(file, []byte(s), 0o644); err != nil {
-			t.Fatal(err)
+		code, stdout, stderr := recordCall(t, srv.URL, repo, append([]string{"record", "finding", "-change", "demo"}, args...)...)
+		if code != want {
+			t.Fatalf("%v: exit %d, want %d; stderr:\n%s", args, code, want, stderr)
 		}
-	}
-	refs := func() []string {
-		var out []string
-		for _, f := range posted {
-			out = append(out, f.Ref)
-		}
-		return out
+		return stdout, stderr
 	}
 
-	// (a) Two ref-less lines take F4 then F5, with the command line's own
-	// slot, round and dispatch-seq and each line's own fields, and the file
-	// now names them.
-	write(`{"task":1,"severity":"Minor","location":"a.go:1","note":"x"}` + "\n" +
-		`{"task":2,"severity":"Important","location":"b.go:2","note":"y"}` + "\n")
-	if code, stderr := load(); code != 0 {
-		t.Fatalf("(a) exit %d, want 0; stderr:\n%s", code, stderr)
-	}
-	if got := refs(); !slices.Equal(got, []string{"F4", "F5"}) {
-		t.Fatalf("(a) posted %v, want [F4 F5]", got)
-	}
-	for i, want := range []struct{ task, severity, location, note string }{{"1", "Minor", "a.go:1", "x"}, {"2", "Important", "b.go:2", "y"}} {
-		f := posted[i]
-		if f.Slot != "primary" || f.Round != 0 || f.DispatchSeq == nil || *f.DispatchSeq != 4 ||
-			f.TaskID != want.task || f.Severity != want.severity || f.Location != want.location || f.Note != want.note {
-			t.Errorf("(a) posted[%d] = %+v, want slot primary, round 0, dispatch-seq 4 and %+v", i, f, want)
-		}
-	}
-	data, _ := os.ReadFile(file)
-	if !strings.Contains(string(data), `"ref":"F4"`) || !strings.Contains(string(data), `"ref":"F5"`) {
-		t.Fatalf("(a) file does not name F4 and F5:\n%s", data)
-	}
+	// Two identical lines are two findings, as the counts declare.
+	first := report("panel-report-1-primary.md", "Critical: 1\nImportant: 0\nMinor: 2\n"+
+		"a.go:3 | Critical | [failure] \"q\" ${7:+x} | go test ./a | tail -1 | 2\n"+
+		"b.go:4 | Minor | [cost] twice | none | none\nb.go:4 | Minor | [cost] twice | none | none\nreport: x\n")
 
-	// (b) Loading the rewritten file again rewrites F4 and F5, adding no F6.
-	posted = nil
-	if code, stderr := load(); code != 0 {
-		t.Fatalf("(b) exit %d, want 0; stderr:\n%s", code, stderr)
-	}
-	if got := refs(); !slices.Equal(got, []string{"F4", "F5"}) {
-		t.Fatalf("(b) posted %v, want [F4 F5] again", got)
-	}
-
-	// (c) A ref the file names above the store's highest raises the floor;
-	// the line naming it keeps its bytes.
-	posted = nil
-	first := `{"ref":"F9","task":1,"severity":"Minor","location":"a.go:1","note":"x"}`
-	write(first + "\n" + `{"task":2,"severity":"Minor","location":"b.go:2","note":"y"}` + "\n")
-	if code, stderr := load(); code != 0 {
-		t.Fatalf("(c) exit %d, want 0; stderr:\n%s", code, stderr)
-	}
-	if got := refs(); !slices.Equal(got, []string{"F9", "F10"}) {
-		t.Fatalf("(c) posted %v, want [F9 F10]", got)
-	}
-	data, _ = os.ReadFile(file)
-	if line := strings.SplitN(string(data), "\n", 2)[0]; line != first {
-		t.Errorf("(c) first line rewritten to %q, want its bytes unchanged %q", line, first)
-	}
-
-	// (d) A failed run-record read exits 1 naming the file, posts nothing,
-	// and leaves the file's bytes unchanged.
-	posted = nil
 	readStatus = http.StatusInternalServerError
-	refless := `{"task":1,"severity":"Minor","location":"a.go:1","note":"x"}` + "\n"
-	write(refless)
-	code, stderr := load()
-	if code != 1 || !strings.Contains(stderr, file) {
-		t.Errorf("(d) exit %d stderr %q, want 1 naming %s", code, stderr, file)
-	}
-	if len(posted) != 0 {
-		t.Errorf("(d) posted %v, want nothing", refs())
-	}
-	if data, _ := os.ReadFile(file); string(data) != refless {
-		t.Errorf("(d) file rewritten to %q, want its bytes unchanged", data)
-	}
-
-	// (e) A null line is a malformed line reported by exit, never a panic.
+	record(1, "-report", first)
 	readStatus = http.StatusOK
-	write(`{"ref":"F1","task":1,"severity":"Minor","location":"a.go:1","note":"x"}` + "\nnull\n")
-	if code, stderr := load(); code != 2 || !strings.Contains(stderr, file+":2: a line must be a JSON object") {
-		t.Errorf("(e) null line exit %d stderr %q, want 2 naming line 2 as not a JSON object", code, stderr)
+	if len(stored) != 1 {
+		t.Fatalf("a failed read stored %+v", stored[1:])
 	}
 
-	// (e2) A present ref that is not a string is refused naming its line,
-	// never renumbered: the file keeps its bytes and nothing is posted.
-	posted = nil
-	numRef := `{"ref":4,"task":1,"severity":"Minor","location":"a.go:1","note":"x"}` + "\n"
-	write(numRef)
-	if code, stderr := load(); code != 2 || !strings.Contains(stderr, file+":1: \"ref\" must be a string") {
-		t.Errorf("(e2) numeric ref exit %d stderr %q, want 2 naming line 1", code, stderr)
+	failAt = "F6"
+	record(1, "-report", first, "-dispatch-seq", "4")
+	failAt = ""
+	record(0, "-report", first)
+	seq := 4
+	want := []records.Finding{
+		{Ref: "F4", DispatchSeq: &seq, Round: 1, Slot: "primary", Severity: "Critical", Location: "a.go:3", Note: "[failure] \"q\" ${7:+x}", Status: "open", Reproducer: "go test ./a | tail -1", TaskID: "2"},
+		{Ref: "F5", DispatchSeq: &seq, Round: 1, Slot: "primary", Severity: "Minor", Location: "b.go:4", Note: "[cost] twice", Status: "open"},
+		{Ref: "F6", Round: 1, Slot: "primary", Severity: "Minor", Location: "b.go:4", Note: "[cost] twice", Status: "open"},
 	}
-	if data, _ := os.ReadFile(file); string(data) != numRef || len(posted) != 0 {
-		t.Errorf("(e2) file %q posted %v, want bytes unchanged and nothing posted", data, refs())
-	}
-
-	// (f) -ref beside -from is refused: each line names its own ref.
-	var stdout, stderrF bytes.Buffer
-	code = run(context.Background(), routedDeps(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
-			"-ref", "F7", "-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-from", file},
-		env.get, strings.NewReader(""), &stdout, &stderrF)
-	if code != 2 || !strings.Contains(stderrF.String(), "-ref") {
-		t.Errorf("(f) -ref with -from exit %d stderr %q, want 2 naming -ref", code, stderrF.String())
-	}
-	for _, form := range []string{"-ref=F7", "--ref=F7"} {
-		stdout.Reset()
-		stderrF.Reset()
-		code = run(context.Background(), routedDeps(),
-			[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
-				form, "-slot", "primary", "-round", "0", "-status", "open", "-reproducer", "none — a gated pass", "-from", file},
-			env.get, strings.NewReader(""), &stdout, &stderrF)
-		if code != 2 || !strings.Contains(stderrF.String(), "-ref and -from cannot be combined") {
-			t.Errorf("(f) %s with -from exit %d stderr %q, want 2 refusing the combination", form, code, stderrF.String())
-		}
+	if got := stored[1:]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored %+v, want %+v", got, want)
 	}
 
-	// (g) The run-record read resolves the project from the command line's
-	// -C, not the working directory.
-	wantKey, _, err := routedDeps().projectKey(repo)
+	stored[1].Status = "fixed"
+	if stdout, _ := record(0, "-report", first); stdout != "kept: F4\nkept: F5\nkept: F6\n" || len(stored) != 4 || stored[1].Status != "fixed" {
+		t.Errorf("re-run printed %q and left %+v, want all three kept as they were", stdout, stored)
+	}
+
+	record(0, "-report", report("panel-report-1-test-proof.md", "Critical: 0\nImportant: 0\nMinor: 0\nreport: x\n"))
+	record(0, "-report", report("panel-report-2-primary.md", "Critical: 0\nImportant: 1\nMinor: 0\nb.go:4 | Important | [cost] twice | none | none\n"))
+	if len(stored) != 5 || stored[4].Ref != "F7" {
+		t.Errorf("stored %+v, want the same defect in round 2 as F7", stored)
+	}
+	raw, err := json.Marshal(stored)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotPath = ""
-	write(refless)
-	if code, stderr := load(); code != 0 {
-		t.Fatalf("(g) exit %d, want 0; stderr:\n%s", code, stderr)
-	}
-	if !strings.Contains(gotPath, wantKey) {
-		t.Errorf("(g) run-record read %q, want it to name -C's project %q", gotPath, wantKey)
+	if got, err := land.UnrecordedPanelFindings(repo, "demo", raw); err != nil || len(got) != 0 {
+		t.Errorf("landing gate = %q, %v; want no reason", got, err)
 	}
 
-	// (h) The rewrite keeps <, > and & literal rather than \u-escaping them.
-	write(`{"task":1,"severity":"Minor","location":"a.go:1","note":"a<b && c>d"}` + "\n")
-	if code, stderr := load(); code != 0 {
-		t.Fatalf("(h) exit %d, want 0; stderr:\n%s", code, stderr)
-	}
-	if data, _ := os.ReadFile(file); !strings.Contains(string(data), `"note":"a<b && c>d"`) {
-		t.Errorf("(h) rewritten file escaped the note:\n%s", data)
-	}
-
-	// (i) A rewrite that cannot write leaves the original bytes and mode,
-	// and no temp file behind.
-	if runtime.GOOS != "windows" && os.Getuid() != 0 {
-		orig := `{"task":1,"severity":"Minor","location":"a.go:1","note":"x"}` + "\n"
-		write(orig)
-		if err := os.Chmod(file, 0o600); err != nil {
-			t.Fatal(err)
+	for name, args := range map[string][]string{
+		"a mismatched count": {"-report", report("panel-report-3-primary.md", "Critical: 0\nImportant: 0\nMinor: 2\nb.go:4 | Minor | x | none | none\n")},
+		"a round past next":  {"-report", report("panel-report-9-primary.md", "Critical: 0\nImportant: 0\nMinor: 1\nb.go:4 | Minor | x | none | none\n")},
+		"no line":            {"-report", report("panel-report-3-test-proof.md", "Critical: 0\nImportant: 0\nMinor: 1\nb.go | Minor | x | none | none\n")},
+		"a finding flag":     {"-report", first, "-ref", "F9"},
+		"an empty path":      {"-report", ""},
+	} {
+		if record(2, args...); len(stored) != 5 {
+			t.Errorf("%s stored %+v", name, stored[5:])
 		}
-		dir := filepath.Dir(file)
-		if err := os.Chmod(dir, 0o500); err != nil {
-			t.Fatal(err)
-		}
-		code, _ := load()
-		_ = os.Chmod(dir, 0o700)
-		if code == 0 {
-			t.Errorf("(i) exit 0 with an unwritable directory, want non-zero")
-		}
-		if data, _ := os.ReadFile(file); string(data) != orig {
-			t.Errorf("(i) original changed:\n%s", data)
-		}
-		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-			t.Errorf("(i) %d entries in the directory, want only the file", len(entries))
-		}
-		// A writable rewrite keeps the file's mode.
-		if code, stderr := load(); code != 0 {
-			t.Fatalf("(i) exit %d, want 0; stderr:\n%s", code, stderr)
-		}
-		if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
-			t.Errorf("(i) mode after rewrite = %v (%v), want 0600", fi.Mode().Perm(), err)
-		}
-	}
-}
-
-// TestRecordFindingFromFile pins `flow record finding -from <file>`: every
-// non-blank JSON line is one finding, recorded in file order with the
-// command line's own flags, a note carrying a tab, quotes and a `$` arrives
-// intact, and a malformed line stops the run at its line number.
-func TestRecordFindingFromFile(t *testing.T) {
-	t.Parallel()
-	repo := recordRepo(t, "kan-918")
-	env := newTestEnv(t)
-
-	var posted []records.Finding
-	srv := newInProc(genuineDaemon(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			// The -location line check's read of the change's worktrees.
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		body, _ := io.ReadAll(r.Body)
-		var f records.Finding
-		if err := json.Unmarshal(body, &f); err != nil {
-			t.Errorf("decode posted finding: %v\n%s", err, body)
-		}
-		posted = append(posted, f)
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write(body)
-	}))
-
-	file := filepath.Join(t.TempDir(), "findings.jsonl")
-	lines := `{"ref":"F1","round":1,"slot":"primary","severity":"Important","location":"a.go:3","status":"open","reproducer":"scripts/x.sh","note":"tab\there \"q\" ${7:+-task $7}","dispatch-seq":4,"task":"3"}
-
-{"ref":"F2","slot":"principles","severity":"Minor","status":"open","reproducer":"none — prose","note":"second"}
-`
-	if err := os.WriteFile(file, []byte(lines), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from", file},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("record finding -from exit code = %d, want 0; stderr:\n%s", code, stderr.String())
-	}
-	if len(posted) != 2 || posted[0].Ref != "F1" || posted[1].Ref != "F2" {
-		t.Fatalf("posted = %+v, want F1 then F2", posted)
-	}
-	if got := posted[0]; got.Round != 1 || got.TaskID != "3" || got.DispatchSeq == nil || *got.DispatchSeq != 4 ||
-		got.Note != "tab\there \"q\" ${7:+-task $7}" {
-		t.Errorf("F1 = %+v, want round 1, task 3, dispatch-seq 4 and the note byte for byte", got)
-	}
-	if got := posted[1]; got.Round != 0 || got.TaskID != "" {
-		t.Errorf("F2 = %+v, want round 0 and no task", got)
-	}
-	if warn := stderr.String(); strings.Count(warn, "\n") != 1 || !strings.Contains(warn, "warning: no single dispatch raised F2") || strings.Contains(warn, "F1") {
-		t.Errorf("stderr = %q, want one warning line naming F2 alone as unlinked", warn)
-	}
-
-	if err := os.WriteFile(file, []byte(`{"ref":"F3","slot":"primary","severity":"Minor","status":"open","reproducer":"none — x","note":"ok"}`+"\n{not json\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stderr.Reset()
-	code = run(context.Background(), routedDeps(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from=" + file},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 || !strings.Contains(stderr.String(), file+":2:") {
-		t.Errorf("malformed line 2: exit %d, stderr %q; want 2 naming %s:2", code, stderr.String(), file)
-	}
-	if len(posted) != 3 || posted[2].Ref != "F3" {
-		t.Errorf("posted = %+v, want line 1 (F3) recorded before line 2 stopped the run", posted)
-	}
-
-	// A null reads as a missing key; a non-scalar value is refused.
-	if err := os.WriteFile(file, []byte(`{"ref":"F4","slot":"primary","severity":"Minor","status":"open","reproducer":"none — x","note":"n","task":null}`+"\n"+`{"ref":"F5","slot":"primary","severity":"Minor","status":"open","reproducer":"none — x","note":["a"]}`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stderr.Reset()
-	code = run(context.Background(), routedDeps(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918", "-from", file},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 || !strings.Contains(stderr.String(), file+":2:") {
-		t.Errorf("non-scalar line 2: exit %d, stderr %q; want 2 naming %s:2", code, stderr.String(), file)
-	}
-	if len(posted) != 4 || posted[3].Ref != "F4" || posted[3].TaskID != "" {
-		t.Errorf("posted = %+v, want F4 recorded with no task and F5 refused", posted)
-	}
-
-	// A flag value that is the bare word `from` is not the -from flag.
-	stderr.Reset()
-	code = run(context.Background(), routedDeps(),
-		[]string{"record", "finding", "-addr", srv.URL, "-timeout", "500ms", "-C", repo, "-change", "kan-918",
-			"-note", "from", "-ref", "F6", "-slot", "primary", "-severity", "Minor", "-status", "open", "-reproducer", "none — x"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 0 || len(posted) != 5 || posted[4].Note != "from" {
-		t.Errorf("-note from: exit %d, stderr %q, posted %+v; want F6 recorded with note \"from\"", code, stderr.String(), posted)
 	}
 }
 
@@ -1368,13 +1128,15 @@ func TestRecordFindingRefusesALineBeyondItsFile(t *testing.T) {
 			}
 		})
 	}
-	t.Run("-from is refused the same way", func(t *testing.T) {
-		file := filepath.Join(t.TempDir(), "findings-0.jsonl")
-		if err := os.WriteFile(file, []byte(`{"ref":"F1","location":"stats/internal/guard/readygroups.go:708"}`+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if code, stderr, posts := record(t, "-from", file); code != 2 || posts != 0 {
-			t.Fatalf("exit %d, posts %d; want 2, 0; stderr:\n%s", code, posts, stderr)
+	t.Run("-report is refused the same way", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "panel-report-0-primary.md")
+		writeTestFile(t, file, "Critical: 0\nImportant: 0\nMinor: 2\n"+
+			"gone/Missing.go:1 | Minor | [cost] fine | none | none\n"+
+			"stats/internal/guard/readygroups.go:708 | Minor | [cost] n | none | none\n")
+		srv, reqs := wireDaemon(http.StatusOK, `{"worktrees":{}}`)
+		code, _, stderr := recordCall(t, srv.URL, repo, "record", "finding", "-change", "kan-258", "-report", file)
+		if code != 2 || !strings.Contains(stderr, "708") || slices.ContainsFunc(*reqs, func(r wireReq) bool { return r.method == http.MethodPost }) {
+			t.Fatalf("exit %d, requests %v; want 2 and nothing posted; stderr:\n%s", code, *reqs, stderr)
 		}
 	})
 }
@@ -1593,27 +1355,6 @@ func TestStageBeginInfersCallerToken(t *testing.T) {
 	}
 }
 
-// interactive land takes its change from the worktree: past the usage check
-// it refuses the dirty tree (exit 1), never the missing -change (exit 2).
-func TestInteractiveLandInfersChange(t *testing.T) {
-	t.Parallel()
-	wt := changeWorktree(t, "kan-12")
-	repoOf(t, wt).on(wt, "?? dirty\n", "status", "--porcelain", "--untracked-files=all")
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", wt, "-n", "1"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 1 || !strings.Contains(stderr.String(), "not clean") {
-		t.Fatalf("exit %d, want 1 refusing the dirty tree; stderr:\n%s", code, stderr.String())
-	}
-	stderr.Reset()
-	code = run(context.Background(), routedDeps(), []string{"interactive", "land", "-addr", deadPortAddr(t), "-C", gitRepo(t), "-n", "1"},
-		env.get, strings.NewReader(""), &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("outside a change worktree: exit %d, want 2; stderr:\n%s", code, stderr.String())
-	}
-}
-
 // A record naming no -change outside a change's worktree is a usage error,
 // and never reaches the store.
 func TestRecordWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
@@ -1640,7 +1381,7 @@ func TestRecordWithoutChangeOutsideWorktreeIsRefused(t *testing.T) {
 //   - category (F10, review panel round 0): only on a deferral, and a known
 //     word.
 //   - a deferral beside any severity but Minor, either case (KAN-508's F5).
-//   - -ref, -supersedes are F<positive int> (kan-964 stored
+//   - -ref is F<positive int> (kan-964 stored
 //     two rows keyed by commit shas, a shape only `flow self-review finding`
 //     takes).
 func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
@@ -1716,7 +1457,6 @@ func TestRecordFindingAndStatusValidateBeforeTheStore(t *testing.T) {
 		{"-ref F01", finding("-ref", "F01"), false, []string{"-ref ", "F<n>"}},
 		{"-ref f3", finding("-ref", "f3"), false, []string{"-ref ", "F<n>"}},
 		{"-ref F-1", finding("-ref", "F-1"), false, []string{"-ref ", "F<n>"}},
-		{"-supersedes a sha", finding("-supersedes", "1e728c4"), false, []string{"-supersedes ", "F<n>"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			mu.Lock()

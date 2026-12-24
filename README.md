@@ -76,7 +76,7 @@ flowchart TD
     classDef store fill:#eee,stroke:#666,color:#111
 ```
 
-`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` alone, or skipped when `flow-guard review-decide` says so) and landed by one subagent in its own worktree. Canonical: `skills/flow-interactive/SKILL.md`.
+`/flow-interactive` takes a stream of requests: each is implemented, verified, reviewed (`primary` alone, or skipped when `flow-guard review-decide` says so) and landed by one subagent in its own worktree. When the first request is ready, the session asks how it should land: merge and push, pull request or manual. The answer covers that request only, unless you say it applies to the following ones. A request that went to a pull request or a manual landing ends `handed-off` once its branch is pushed; later requests on the same files wait until it is merged. Canonical: `skills/flow-interactive/SKILL.md`.
 
 ## Commands
 
@@ -99,7 +99,7 @@ one flag is `--base <branch>` (bare branch name, no remote prefix) on the run th
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
 - **Landing** takes the route you name in each session; when you named none, the run stops and asks how the change should land.
-- **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies and paths, the review panel and visual verification. An unusable model answer stops planning with its cause.
+- **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies, paths and `serial` flag (run alone), the review panel and visual verification. An unusable model answer stops planning with its cause.
 - **Pair choice** (`flow-guard pair-judge`) picks the model and effort of every subagent from its role's allowed pairs, reviewers included; on Antigravity, from the role's `agy/*` pairs. A role with no pair for the harness is refused.
 - **Checks** are two guards. `flow-guard run-verify-list` runs a worktree's `lint` and `test` command lists; once they pass, `flow-guard run-visual` runs the `visual_verification` checks when a worktree passed to it changes `ui_paths`. In a project with `workspace_isolation`, both refuse to run unless the variables of that worktree's own workspace are loaded (`flow-guard prepare-workspace`).
 - **Working files** of a change (plan, prompts, reports, diffs) live in `.flow/changes/<name>/` of its worktrees and are never committed.

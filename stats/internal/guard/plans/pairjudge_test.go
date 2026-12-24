@@ -128,7 +128,7 @@ func TestPairJudgeTakesThePick(t *testing.T) {
 		"- opus/flow-low\n", "- opus/flow-medium\n", "- sonnet/flow-low",
 		"PAIR: <one candidate, verbatim>", "REASON: <one line>",
 		"The number in a panel-<round>-<slot>, fix-<k>, test-fix-<k> or minor-fix-<k> key or path is a session-wide counter, never how many fix rounds this work has had.",
-		"a prompt carrying broke: or a redo/recommit", "escalated/multi-round fixes",
+		"escalated/multi-round fixes (a redo/recommit)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, prompt)

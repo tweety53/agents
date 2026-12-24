@@ -165,7 +165,7 @@ func TestICFlowCalls(t *testing.T) {
 	}
 }
 
-// TestICWorkspaceRemoval: cleanup and workspace-remove read the commands from
+// TestICWorkspaceRemoval: cleanup and a request's TaskClean read the commands from
 // HEAD's settings, git running in `/`. cleanup also removes each task
 // worktree's workspace and the orphans. Settings that cannot be read are a
 // failed removal, never "none declared", and run nothing.
@@ -177,11 +177,11 @@ func TestICWorkspaceRemoval(t *testing.T) {
 	drop := func(id string) string {
 		return bin + "/bash -c drop " + id + " " + strings.ReplaceAll(id, "-", "_")
 	}
-	id, task := gitops.WorkspaceID("demo"), gitops.WorkspaceID("demo-t1")
+	id, task, request := gitops.WorkspaceID("demo"), gitops.WorkspaceID("demo-t1"), gitops.WorkspaceID("demo-r1")
 	for _, tc := range []struct {
 		name, file, body, head string
 		remove                 core.Result
-		// cleanup's and workspace-remove's WORKSPACE lines
+		// cleanup's and TaskClean's WORKSPACE lines
 		cleanup, one, wantErr string
 		failed, runs          bool
 	}{
@@ -197,7 +197,7 @@ func TestICWorkspaceRemoval(t *testing.T) {
 		if tc.one == "" {
 			tc.one = tc.cleanup
 		}
-		for _, caller := range []string{"cleanup", "workspace-remove"} {
+		for _, caller := range []string{"cleanup", "clean"} {
 			t.Run(caller+"/"+tc.name, func(t *testing.T) {
 				m := t.TempDir()
 				if tc.file != "" {
@@ -233,14 +233,15 @@ func TestICWorkspaceRemoval(t *testing.T) {
 					}
 				} else {
 					want = tc.one
-					fx.Answers[git+"rev-parse --git-dir"] = ok(".git")
+					fx.Answers[git+"rev-parse --show-toplevel"] = ok(m)
 					fx.Answers[git+"worktree list --porcelain"] = ok("worktree " + m + "\nbranch refs/heads/main")
-					fx.Answers[git+"ls-remote --exit-code --heads origin demo"] = core.Result{Code: 2}
+					fx.Answers[git+"ls-remote --exit-code --heads origin refs/heads/demo-r1"] = core.Result{Code: 2}
+					fx.Answers[drop(request)] = tc.remove
 					wantRc := 0
 					if tc.failed {
 						wantRc = 1
 					}
-					if rc := workspaceRemove([]string{m, "demo"}, c.env, out, errb); rc != wantRc {
+					if rc := TaskClean(c.env, m, "demo", "r1", out, errb); rc != wantRc {
 						t.Errorf("rc %d, want %d", rc, wantRc)
 					}
 				}
@@ -271,7 +272,7 @@ func TestICWorkspaceRemoval(t *testing.T) {
 					t.Errorf("a command ran: %v, want %v", ran, tc.runs)
 				}
 				if tc.runs {
-					wantDropped = []string{id}
+					wantDropped = []string{request}
 					if caller == "cleanup" {
 						wantDropped = []string{id, task, "o1"}
 					}
@@ -418,6 +419,46 @@ func TestICCleanupNeedsACompletedPass(t *testing.T) {
 	}
 }
 
+// TestICPrepareEndsOpenDispatches: prepare ends every open row aborted before
+// the unfinished-work gate can stop it, leaves a closed one alone, and prints a
+// row it cannot end without stopping the rest.
+func TestICPrepareEndsOpenDispatches(t *testing.T) {
+	m, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := t.TempDir()
+	guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n- [ ] 1\n")
+	bin := icBin(t)
+	git := bin + "/git -C " + m + " "
+	end := "flow record dispatch end -C " + wt + " -change demo -outcome aborted -key "
+	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+		git + "rev-parse --git-dir":                                                  ok(".git"),
+		git + "symbolic-ref --quiet refs/remotes/origin/HEAD":                        ok("refs/remotes/origin/main"),
+		git + "rev-parse --verify --quiet refs/remotes/origin/main^{commit}":         ok("abc"),
+		git + "branch --show-current":                                                ok("main"),
+		git + "status --porcelain --untracked-files=normal":                          ok(""),
+		bin + "/git -C " + wt + " rev-parse --git-dir":                               ok(".git"),
+		bin + "/git -C " + wt + " rev-parse --verify --end-of-options HEAD^{commit}": ok("abc"),
+		bin + "/git -C " + wt + " rev-parse --verify --end-of-options abc^{commit}":  ok("abc"),
+		"flow state get -C " + m + " demo":                                           ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
+		"flow record dispatches -change demo -C " + wt: ok(`[{"key":"task-1","sessionToken":"a"},` +
+			`{"key":"task-2","sessionToken":"b","endedAt":"2026-01-01T00:00:00Z"},` +
+			`{"key":"task-3","sessionToken":"c","request":2}]`),
+		end + "task-1 -session-token a":              {Code: 1},
+		end + "task-3 -session-token c -request 2":   {},
+		"flow record findings -change demo -C " + wt: ok("[]"),
+		"flow-guard resolve-base-branch " + wt:       ok("main"),
+	}}
+	c, out, errb := icUnit(t, bin, fx)
+	c.main, c.bases, c.env.Reasons = m, map[int]string{}, &core.Reasons{}
+	err = c.prepare()
+	want := "DISPATCH-OPEN: task-1 — could not be ended\nDISPATCH-ABORTED: task-3\nOUTSTANDING: "
+	if err == nil || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "task-2") {
+		t.Fatalf("err %v; want a stop after %q\nstdout:\n%s\nstderr:\n%s\ncalls %v", err, want, out, errb, fx.Calls)
+	}
+}
+
 // TestICLandNeedsARoute: land without --route stops naming no route, an
 // unknown one stops with the accepted values, and neither runs a git push.
 // Both end flow.land, for the next land to reopen. commit's NEXT asks for the
@@ -490,24 +531,23 @@ func TestICLandNeedsARoute(t *testing.T) {
 func TestICGitHub(t *testing.T) {
 	bin := icBin(t)
 	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
-		bin + "/git -C /w branch --show-current":                  ok("flow/demo"),
-		bin + "/gh pr create --fill --base main --head flow/demo": {Stdout: []byte("https://forge.invalid/1\n"), Stderr: []byte("warn\n"), Code: 0},
-		bin + "/gh pr view flow/demo --json url -q .url":          ok(" https://forge.invalid/1 "),
+		bin + "/gh pr create --fill --base main --head flow/demo":                           {Stdout: []byte("https://forge.invalid/1\n"), Stderr: []byte("warn\n"), Code: 0},
+		bin + "/gh pr view flow/demo --json state,url -q select(.state == \"OPEN\") | .url": ok(" https://forge.invalid/1 "),
 	}}
 	c, _, _ := icUnit(t, bin, fx)
-	if last, ok := c.ghPRCreate("/w"); !ok || last != "warn" {
+	if last, ok := c.ghPRCreate("/w", "flow/demo"); !ok || last != "warn" {
 		t.Errorf("ghPRCreate = %q, %v; want the folded last line warn, true", last, ok)
 	}
 	if call := fx.Calls[len(fx.Calls)-1]; call.Name != bin+"/gh" || call.Dir != "/w" {
 		t.Errorf("gh pr create ran %q in %q, want gh in the worktree /w", call.Name, call.Dir)
 	}
-	if url, ok := c.ghPRView("/w"); !ok || url != "https://forge.invalid/1" {
+	if url, ok := c.ghPRView("/w", "flow/demo"); !ok || url != "https://forge.invalid/1" {
 		t.Errorf("ghPRView = %q, %v", url, ok)
 	}
 	if err := os.Remove(bin + "/gh"); err != nil {
 		t.Fatal(err)
 	}
-	if last, ok := c.ghPRCreate("/w"); ok || last != "gh: command not found" {
+	if last, ok := c.ghPRCreate("/w", "flow/demo"); ok || last != "gh: command not found" {
 		t.Errorf("no gh: %q, %v", last, ok)
 	}
 }
@@ -660,59 +700,63 @@ func TestMainCheckoutDrift(t *testing.T) {
 	}
 }
 
-// TestWorkspaceRemoveRefuses: every check runs before anything is removed —
-// a dirty or unlanded worktree is REFUSED at exit 1, an unreadable repository
-// is exit 2, and no removing git command runs.
-func TestWorkspaceRemoveRefuses(t *testing.T) {
-	repo, wt := t.TempDir(), t.TempDir()
+// TestTaskCleanRequestRefuses: every check runs before anything is removed.
+// A dirty or unlanded, unpushed worktree is exit 1; a call that names no unit
+// of a readable repository is exit 2.
+func TestTaskCleanRequestRefuses(t *testing.T) {
+	repo := t.TempDir()
+	wt := core.SiblingRoot(repo) + "/demo-r1"
+	guardtest.Mkdir(t, wt)
 	git := "git -C " + repo + " "
-	list := "worktree " + repo + "\nHEAD abc\nbranch refs/heads/main\n\nworktree " + wt + "\nHEAD def\nbranch refs/heads/demo"
+	status := "git -C " + wt + " status --porcelain --untracked-files=all"
+	list := "worktree " + repo + "\nHEAD abc\nbranch refs/heads/main\n\nworktree " + wt + "\nHEAD def\nbranch refs/heads/"
 	cases := []struct {
-		name       string
-		args       []string
-		over       map[string]core.Result
-		wantRc     int
-		wantOut    string
-		wantReason string
+		name         string
+		change, unit string
+		over         map[string]core.Result
+		wantRc       int
+		want         string
 	}{
-		{name: "dirty", over: map[string]core.Result{"git -C " + wt + " status --porcelain --untracked-files=all": ok("?? x")},
-			wantRc: 1, wantOut: "REFUSED: " + wt + " — uncommitted or untracked changes: ?? x", wantReason: "dirty-worktree"},
-		{name: "status unreadable", over: map[string]core.Result{"git -C " + wt + " status --porcelain --untracked-files=all": {Code: 128}},
-			wantRc: 1, wantOut: "git status failed", wantReason: "status-unreadable"},
-		{name: "not landed", over: map[string]core.Result{"git -C " + wt + " merge-base --is-ancestor HEAD origin/main": {Code: 1}},
-			wantRc: 1, wantOut: "REFUSED: demo — not an ancestor of origin/main", wantReason: "not-landed"},
-		{name: "no base", over: map[string]core.Result{git + "config --get branch.demo.flowBase": {Code: 1}, git + "symbolic-ref --quiet --short refs/remotes/origin/HEAD": {Code: 1}},
-			wantRc: 1, wantOut: "not an ancestor of origin/", wantReason: "not-landed"},
-		{name: "not a repository", over: map[string]core.Result{git + "rev-parse --git-dir": {Code: 128}}, wantRc: 2, wantReason: "not-a-git-repository"},
-		{name: "worktrees unlisted", over: map[string]core.Result{git + "worktree list --porcelain": {Code: 128}}, wantRc: 2, wantReason: "cannot-list-the-worktrees"},
-		{name: "bad change name", args: []string{repo, "../x"}, wantRc: 2, wantReason: "bad-change-name"},
-		{name: "usage", args: []string{repo}, wantRc: 2, wantReason: "usage"},
+		{name: "dirty", over: map[string]core.Result{status: ok("?? x")}, wantRc: 1, want: "REFUSED: " + wt + " — uncommitted or untracked changes: ?? x"},
+		{name: "status unreadable", over: map[string]core.Result{status: {Code: 128}}, wantRc: 1, want: "git status failed"},
+		{name: "not landed", wantRc: 1, want: "REFUSED: demo-r1 — not an ancestor of origin/main"},
+		{name: "pushed branch behind", over: map[string]core.Result{git + "ls-remote --exit-code --heads origin refs/heads/demo-r1": ok("old\trefs/heads/demo-r1")},
+			wantRc: 1, want: "REFUSED: demo-r1"},
+		{name: "origin unreadable", over: map[string]core.Result{git + "ls-remote --exit-code --heads origin refs/heads/demo-r1": {Code: 128}},
+			wantRc: 1, want: "REFUSED: demo-r1"},
+		{name: "no base", over: map[string]core.Result{git + "config --get branch.demo.flowBase": {Code: 1}}, wantRc: 1, want: "REFUSED: demo-r1"},
+		{name: "another branch at its path", over: map[string]core.Result{git + "worktree list --porcelain": ok(list + "flow/demo-r1")}, wantRc: 1, want: "left alone"},
+		{name: "not a repository", over: map[string]core.Result{git + "rev-parse --show-toplevel": {Code: 128}}, wantRc: 2, want: "not in a git worktree"},
+		{name: "worktrees unlisted", over: map[string]core.Result{git + "worktree list --porcelain": {Code: 128}}, wantRc: 2, want: "cannot list the worktrees"},
+		{name: "bad change name", change: "../x", wantRc: 2, want: "not a plain change name"},
+		{name: "bad unit", unit: "r1x", wantRc: 2, want: "is not t<id>"},
+		{name: "a task needs the change worktree", unit: "t1", wantRc: 2, want: "is not a worktree of change demo"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
-				git + "rev-parse --git-dir":                                   ok(".git"),
-				git + "worktree list --porcelain":                             ok(list),
-				git + "show-ref --verify --quiet refs/heads/demo":             {},
-				git + "config --get branch.demo.flowBase":                     ok("main"),
-				"git -C " + wt + " status --porcelain --untracked-files=all":  ok(""),
-				"git -C " + wt + " merge-base --is-ancestor HEAD origin/main": {},
+				git + "rev-parse --show-toplevel":                                            ok(repo),
+				git + "worktree list --porcelain":                                            ok(list + "demo-r1"),
+				git + "show-ref --verify --quiet refs/heads/demo-r1":                         {},
+				git + "config --get branch.demo.flowBase":                                    ok("main"),
+				git + "ls-remote --exit-code --heads origin refs/heads/demo-r1":              {Code: 2},
+				git + "merge-base --is-ancestor refs/heads/demo-r1 refs/remotes/origin/main": {Code: 1},
+				git + "rev-parse --verify --quiet refs/heads/demo-r1":                        ok("def"),
+				status: ok(""),
 			}}
 			for k, v := range tc.over {
 				fx.Answers[k] = v
 			}
-			if tc.args == nil {
-				tc.args = []string{repo, "demo"}
+			if tc.change == "" {
+				tc.change = "demo"
 			}
-			reasons := &core.Reasons{}
-			env := core.Env{Getenv: func(string) string { return "" }, Exec: fx.Run, Reasons: reasons}
-			var out, errb bytes.Buffer
-			rc := workspaceRemove(tc.args, env, &out, &errb)
-			if rc != tc.wantRc || !strings.Contains(out.String(), tc.wantOut) {
-				t.Fatalf("rc %d, out %q, err %q; want rc %d carrying %q", rc, out.String(), errb.String(), tc.wantRc, tc.wantOut)
+			if tc.unit == "" {
+				tc.unit = "r1"
 			}
-			if !slices.Equal(reasons.IDs(), []string{tc.wantReason}) {
-				t.Errorf("reasons %q, want %q", reasons.IDs(), tc.wantReason)
+			env := core.Env{Getenv: func(string) string { return "" }, Exec: fx.Run}
+			var out bytes.Buffer
+			if rc := TaskClean(env, repo, tc.change, tc.unit, &out, &out); rc != tc.wantRc || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("rc %d, out %q; want rc %d carrying %q", rc, out.String(), tc.wantRc, tc.want)
 			}
 			for _, k := range fx.Calls {
 				if a := strings.Join(k.Args, " "); strings.Contains(a, "worktree remove") || strings.Contains(a, "branch -D") || strings.Contains(a, "--delete") {

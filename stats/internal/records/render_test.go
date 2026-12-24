@@ -583,61 +583,12 @@ func TestRenderPanelCarriesEachFindingsRound(t *testing.T) {
 	)
 	out := records.RenderPanel(r)
 	for _, want := range []string{
-		"| ID | Round | Slot | Severity | Location | Note | Lineage |\n",
+		"| ID | Round | Slot | Severity | Location | Note |\n",
 		"\n| F1 | 0 | primary |",
 		"\n| F2 | 2 | mutation |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered record does not carry %q:\n%s", want, out)
-		}
-	}
-}
-
-// TestRenderPanelLineageColumn pins the lineage column's whole contract
-// (KAN-507): a finding carrying a supersedes link renders `supersedes
-// F<n>`, one carrying none renders an empty cell, and every lineage cell still leaves the row beginning `| F<n> |`
-// -- the anchored shape the record's readers key on. A link ref is store
-// data, so it renders through tableCell like every other cell: a
-// marker-shaped ref cannot impersonate a marker, and a pipe-bearing one
-// cannot shift the columns after it.
-func TestRenderPanelLineageColumn(t *testing.T) {
-	r := records.Run{Change: "demo"}
-	r.Findings = append(r.Findings,
-		records.Finding{Ref: "F1", Round: 0, Slot: "principles", Severity: "Major", Note: "n", Status: "open"},
-		records.Finding{Ref: "F2", Round: 1, Slot: "principles", Severity: "Major", Note: "n", Status: "open", Supersedes: "F1"},
-	)
-
-	out := records.RenderPanel(r)
-
-	if !strings.Contains(out, "| ID | Round | Slot | Severity | Location | Note | Lineage |\n") {
-		t.Errorf("rendered record does not carry the Lineage column header:\n%s", out)
-	}
-	want := map[string]string{
-		"| F1 |": "",
-		"| F2 |": "supersedes F1",
-	}
-	seen := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		for prefix, cell := range want {
-			if !strings.HasPrefix(line, prefix+" ") {
-				continue
-			}
-			seen[prefix] = true
-			cols := strings.Split(line, "|")
-			if len(cols) != 9 {
-				t.Errorf("row %q has %d pipe-delimited columns, want 9", line, len(cols))
-				continue
-			}
-			if got := strings.TrimSpace(cols[7]); got != cell {
-				t.Errorf("row %q lineage cell = %q, want %q", line, got, cell)
-			}
-		}
-	}
-	// A prefix no line matched is a dropped findings row: the walk above
-	// only judges rows it meets, so absence must be its own failure.
-	for prefix := range want {
-		if !seen[prefix] {
-			t.Errorf("rendered record carries no row beginning %q — a dropped findings row must fail, not pass silently", prefix)
 		}
 	}
 }
@@ -783,18 +734,6 @@ func TestRenderPanelPassLogVerdictFromFindings(t *testing.T) {
 		if !strings.Contains(section, want) {
 			t.Errorf("pass-log section missing %q:\n%s", want, section)
 		}
-	}
-}
-
-func TestRenderPanelVerdictSkipsSupersededRows(t *testing.T) {
-	r := records.Run{Change: "kan-1", Passes: []records.Pass{{ID: 1, Round: 1, Note: "r1"}, {ID: 2, Round: 2, Note: "r2"}}, Findings: []records.Finding{
-		{Ref: "F1", Round: 1, Slot: "primary", Severity: "Important", Note: "a", Status: "fixed"},
-		{Ref: "F2", Round: 1, Slot: "primary", Severity: "Important", Note: "b", Status: "fixed", Supersedes: "F1"},
-		{Ref: "F3", Round: 2, Slot: "primary", Severity: "Important", Note: "c", Status: "fixed", Supersedes: "F2"},
-	}}
-	out := records.RenderPanel(r)
-	if !strings.Contains(out, "### Round 1\n\n- r1\n- verdict: fix (0 Critical, 1 Important)") {
-		t.Errorf("round 1 verdict counts a superseded row or drops one a later round superseded:\n%s", out)
 	}
 }
 

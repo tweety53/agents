@@ -18,15 +18,16 @@ import (
 )
 
 // ErrInvalidRequest is a caller mistake: a non-positive n, an outcome
-// outside landed/answered/dropped, shas that do not match the outcome
-// (landed carries both, answered and dropped neither), a first begin with no
+// outside landed/handed-off/answered/dropped, shas that do not match the
+// outcome (landed and handed-off carry both, answered and dropped neither), a
+// PR url that is not http(s) or not handed-off's, a first begin with no
 // title, or an end of a request never begun (kan-1081 self-review, F6). Refused here, before
 // the store is touched, so the route answers 400 rather than 500.
 var ErrInvalidRequest = errors.New("store: invalid request record")
 
 // ErrRequestEnded is a begin or end that would change a request already
 // ended: a different title or brainstorm reason, or a different outcome,
-// commit or base (kan-1070 self-review, F2: a second session numbering from
+// commit, base or PR url (kan-1070 self-review, F2: a second session numbering from
 // 1 overwrote ended requests 1-5). A write identical to what is stored is
 // accepted unchanged, so a re-run still succeeds.
 var ErrRequestEnded = errors.New("store: request already ended")
@@ -42,7 +43,7 @@ const requestStarted = `EXISTS (SELECT 1 FROM stage_runs sr WHERE sr.change_id =
 const requestColumns = `
 	requests.n, requests.title, requests.brainstorm_reason, requests.received_at, requests.ended_at,
 	COALESCE(requests.outcome, ''), COALESCE(requests.commit_sha, ''), COALESCE(requests.base_sha, ''),
-	requests.reason, ` + requestStarted
+	COALESCE(requests.pr_url, ''), requests.reason, ` + requestStarted
 
 func scanRequest(row pgx.Row) (records.Request, error) {
 	var (
@@ -50,7 +51,7 @@ func scanRequest(row pgx.Row) (records.Request, error) {
 		started bool
 	)
 	if err := row.Scan(&r.N, &r.Title, &r.BrainstormReason, &r.ReceivedAt, &r.EndedAt,
-		&r.Outcome, &r.CommitSHA, &r.BaseSHA, &r.Reason, &started); err != nil {
+		&r.Outcome, &r.CommitSHA, &r.BaseSHA, &r.PRURL, &r.Reason, &started); err != nil {
 		return records.Request{}, err
 	}
 	r.State = requestState(r.Outcome, started)
@@ -171,19 +172,16 @@ func (s *Store) BeginRequest(ctx context.Context, projectKey, change string, in 
 	return out, nil
 }
 
-// EndRequest records a request's end: its outcome and, for landed, the
-// landed range's commit and base. An end for a request never begun is
-// ErrInvalidRequest and writes nothing (kan-1081 self-review, F6: such ends
+// EndRequest records a request's end: its outcome and, for landed and
+// handed-off, the range's commit and base, with handed-off's optional PR url.
+// An end for a request never begun is ErrInvalidRequest and writes nothing (kan-1081 self-review, F6: such ends
 // made untitled rows). A nil EndedAt is stamped now().
 // An unknown (projectKey, change) pair is ErrChangeNotFound. On an ended
-// request a different outcome, commit or base is ErrRequestEnded; the
+// request a different outcome, commit, base or PR url is ErrRequestEnded; the
 // identical end returns the stored row unchanged.
 func (s *Store) EndRequest(ctx context.Context, projectKey, change string, in records.RequestEnd) (records.Request, error) {
-	if err := validateRequestEnd(in.N, in.Outcome, in.CommitSHA, in.BaseSHA); err != nil {
+	if err := validateRequestEnd(in); err != nil {
 		return records.Request{}, err
-	}
-	if (in.Outcome == "dropped") != (in.Reason != "") {
-		return records.Request{}, fmt.Errorf("%w: dropped needs a reason, and only dropped takes one", ErrInvalidRequest)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -202,8 +200,8 @@ func (s *Store) EndRequest(ctx context.Context, projectKey, change string, in re
 		return records.Request{}, fmt.Errorf("%w: request %d was never begun — flow record request begin -n %d -title '<one line>' first", ErrInvalidRequest, in.N, in.N)
 	}
 	if stored.Outcome != "" {
-		if in.Outcome != stored.Outcome || in.CommitSHA != stored.CommitSHA || in.BaseSHA != stored.BaseSHA || in.Reason != stored.Reason {
-			return records.Request{}, fmt.Errorf("%w: %s/%s request %d ended %s; an end may not change its outcome, commit or base", ErrRequestEnded, projectKey, change, in.N, stored.Outcome)
+		if in.Outcome != stored.Outcome || in.CommitSHA != stored.CommitSHA || in.BaseSHA != stored.BaseSHA || in.PRURL != stored.PRURL || in.Reason != stored.Reason {
+			return records.Request{}, fmt.Errorf("%w: %s/%s request %d ended %s; an end may not change its outcome, commit, base or PR url", ErrRequestEnded, projectKey, change, in.N, stored.Outcome)
 		}
 		return stored, nil
 	}
@@ -214,11 +212,12 @@ func (s *Store) EndRequest(ctx context.Context, projectKey, change string, in re
 			outcome = $5,
 			commit_sha = NULLIF($6, ''),
 			base_sha = NULLIF($7, ''),
-			reason = $8
+			reason = $8,
+			pr_url = NULLIF($9, '')
 		FROM changes c
 		WHERE c.id = requests.change_id AND c.project_key = $1 AND c.name = $2 AND requests.n = $3
 		RETURNING `+requestColumns,
-		projectKey, change, in.N, in.EndedAt, in.Outcome, in.CommitSHA, in.BaseSHA, in.Reason))
+		projectKey, change, in.N, in.EndedAt, in.Outcome, in.CommitSHA, in.BaseSHA, in.Reason, in.PRURL))
 	if err != nil {
 		return records.Request{}, requestWriteErr("end", projectKey, change, err)
 	}
@@ -228,23 +227,29 @@ func (s *Store) EndRequest(ctx context.Context, projectKey, change string, in re
 	return out, nil
 }
 
-// validateRequestEnd refuses a non-positive n and an outcome/sha shape
-// outside landed (both shas), answered and dropped (neither).
-func validateRequestEnd(n int, outcome, commit, base string) error {
-	if n <= 0 {
-		return fmt.Errorf("%w: n must be positive, got %d", ErrInvalidRequest, n)
+// validateRequestEnd refuses, as ErrInvalidRequest, an end whose fields do not
+// match its outcome.
+func validateRequestEnd(in records.RequestEnd) error {
+	if in.N <= 0 {
+		return fmt.Errorf("%w: n must be positive, got %d", ErrInvalidRequest, in.N)
 	}
-	switch outcome {
-	case "landed":
-		if commit == "" || base == "" {
-			return fmt.Errorf("%w: landed needs both commit and base", ErrInvalidRequest)
+	switch in.Outcome {
+	case "landed", "handed-off":
+		if in.CommitSHA == "" || in.BaseSHA == "" {
+			return fmt.Errorf("%w: %s needs both commit and base", ErrInvalidRequest, in.Outcome)
 		}
 	case "answered", "dropped":
-		if commit != "" || base != "" {
-			return fmt.Errorf("%w: %s takes neither commit nor base", ErrInvalidRequest, outcome)
+		if in.CommitSHA != "" || in.BaseSHA != "" {
+			return fmt.Errorf("%w: %s takes neither commit nor base", ErrInvalidRequest, in.Outcome)
 		}
 	default:
-		return fmt.Errorf("%w: outcome %q is not landed, answered or dropped", ErrInvalidRequest, outcome)
+		return fmt.Errorf("%w: outcome %q is not landed, handed-off, answered or dropped", ErrInvalidRequest, in.Outcome)
+	}
+	if (in.Outcome == "dropped") != (in.Reason != "") {
+		return fmt.Errorf("%w: dropped needs a reason, and only dropped takes one", ErrInvalidRequest)
+	}
+	if in.PRURL != "" && (in.Outcome != "handed-off" || !records.ValidPRURL(in.PRURL)) {
+		return fmt.Errorf("%w: only handed-off takes a PR url, and it must be http(s)", ErrInvalidRequest)
 	}
 	return nil
 }

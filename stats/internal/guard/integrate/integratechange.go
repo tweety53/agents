@@ -84,7 +84,8 @@ type ic struct {
 //	default branch (switch_back below) and re-reading its drift; any
 //	DRIFT-DIRTY, unswitched DRIFT-BRANCH or unreadable checkout is
 //	STOP: main-checkout. Then FinishPreflight per worktree. Every
-//	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first
+//	worktree RUN2 -> NEXT is `cleanup`. Otherwise run 1, which first ends
+//	every open dispatch row as aborted (never a stop), then
 //	stops at STOP: base-mismatch when one worktree records a flowBase
 //	another resolves away from while that one's origin carries it, then
 //	the unfinished-work gate (land.Unfinished per worktree, each

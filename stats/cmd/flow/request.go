@@ -1,7 +1,7 @@
 package main
 
 // request.go — `flow record request begin|end` (KAN-1061): one
-// /flow-interactive request's record, and the guard a landed end runs
+// /flow-interactive request's record, and the guard a landed or handed-off end runs
 // before anything is written (design.md's Request-end guard).
 
 import (
@@ -22,13 +22,14 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
+	"github.com/tweety53/agents/stats/internal/guard/integrate"
 	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/stages"
 )
 
 // requestOutcomes is the closed set `request end -outcome` accepts.
-var requestOutcomes = []string{"landed", "answered", "dropped"}
+var requestOutcomes = []string{"landed", "handed-off", "answered", "dropped"}
 
 // runRecordRequest routes `flow record request` to its two halves.
 func runRecordRequest(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -97,18 +98,19 @@ func runRecordRequestBegin(ctx context.Context, deps cmdDeps, args []string, get
 }
 
 // runRecordRequestEnd implements `flow record request end`: a request's
-// outcome. landed takes -commit and -base and runs gateLandedRequest
-// before the write; answered and dropped take neither, and dropped
-// alone takes -reason, which it requires.
+// outcome. landed and handed-off take -commit and -base and run
+// gateRequestEnd before the write; answered and dropped take neither. Only
+// handed-off takes -pr-url, and only dropped takes -reason, which it requires.
 func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	fset := flag.NewFlagSet("flow record request end", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	var f recordIdentityFlags
 	registerRecordIdentityFlags(fset, &f, getenv)
 	n := fset.Int("n", 0, "the request's number in the session, a positive integer (required)")
-	outcome := fset.String("outcome", "", "landed, answered or dropped (required)")
-	commit := fset.String("commit", "", "landed only: the request's last landed commit, a full sha")
-	base := fset.String("base", "", "landed only: origin/<base> right after the request's first landing rebase, a full sha")
+	outcome := fset.String("outcome", "", "landed, handed-off, answered or dropped (required)")
+	commit := fset.String("commit", "", "landed and handed-off only: the request's last landed or pushed commit, a full sha")
+	base := fset.String("base", "", "landed and handed-off only: origin/<base> right after the request's first landing rebase, a full sha")
+	prURL := fset.String("pr-url", "", "handed-off only: the request's pull request, an http(s) URL")
 	reason := fset.String("reason", "", "dropped only, required: why the request was dropped, for the operator to read")
 	if ok, code := parseRecordFlags(deps, fset, &f, args, getenv, stderr); !ok {
 		return code
@@ -126,7 +128,13 @@ func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, geten
 		fmt.Fprint(stderr, recordUsage)
 		return 2
 	}
-	if *outcome == "landed" {
+	if *prURL != "" && (*outcome != "handed-off" || !records.ValidPRURL(*prURL)) {
+		fmt.Fprintln(stderr, "flow: only -outcome handed-off takes -pr-url, and it must be an http(s) URL")
+		fmt.Fprint(stderr, recordUsage)
+		return 2
+	}
+	gated := *outcome == "landed" || *outcome == "handed-off"
+	if gated {
 		if !requireRecordFlags(stderr, [2]string{"-commit", *commit}, [2]string{"-base", *base}) {
 			return 2
 		}
@@ -149,25 +157,18 @@ func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, geten
 	}
 	// A request may land in another repository of the operator's: -C then
 	// names that repository's worktree, where the git and lint checks run,
-	// while the request's stage runs and row live under the project flowd
-	// knows the change under.
-	found, findErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) ([]client.StateChange, error) {
-		return cl.FindState(ctx, f.change)
-	})
-	projectKey := dirKey
-	if findErr == nil && len(found) == 1 {
-		projectKey = found[0].ProjectKey
+	// while the request's stage runs and row live under the change's project.
+	projectKey, err := changeProject(ctx, deps, f.addr, f.timeout, dirKey, f.change)
+	if err != nil {
+		return storeUnreachable(stderr, err)
 	}
-	if errors.Is(findErr, client.ErrUnavailable) {
-		return storeUnreachable(stderr, findErr)
-	}
-	if *outcome == "landed" {
-		if code := gateLandedRequest(ctx, deps, f, projectKey, projectKey != dirKey, *n, *commit, *base, stderr, getenv); code != 0 {
+	if gated {
+		if code := gateRequestEnd(ctx, deps, f, projectKey, projectKey != dirKey, *n, *outcome, *commit, *base, stderr, getenv); code != 0 {
 			return code
 		}
 	}
 	now := time.Now().UTC()
-	in := records.RequestEnd{N: *n, Outcome: *outcome, CommitSHA: *commit, BaseSHA: *base, Reason: *reason, EndedAt: &now}
+	in := records.RequestEnd{N: *n, Outcome: *outcome, CommitSHA: *commit, BaseSHA: *base, PRURL: *prURL, Reason: *reason, EndedAt: &now}
 	_, callErr := callRecord(ctx, deps, f.addr, f.timeout, func(ctx context.Context, cl *client.Client) (records.Request, error) {
 		return cl.EndRequest(ctx, projectKey, f.change, in)
 	})
@@ -175,6 +176,22 @@ func runRecordRequestEnd(ctx context.Context, deps cmdDeps, args []string, geten
 		fmt.Fprintf(stdout, "recorded: request %d %s\n", *n, *outcome)
 	}
 	return classifyRecordWrite(callErr, "request-end", stderr)
+}
+
+// changeProject is the project flowd knows change under: dirKey, the calling
+// directory's, unless exactly one project has a change of that name. The error
+// is a store that cannot be reached.
+func changeProject(ctx context.Context, deps cmdDeps, addr string, timeout time.Duration, dirKey, change string) (string, error) {
+	found, err := callRecord(ctx, deps, addr, timeout, func(ctx context.Context, cl *client.Client) ([]client.StateChange, error) {
+		return cl.FindState(ctx, change)
+	})
+	if errors.Is(err, client.ErrUnavailable) {
+		return "", err
+	}
+	if err == nil && len(found) == 1 {
+		return found[0].ProjectKey, nil
+	}
+	return dirKey, nil
 }
 
 // requestWorktree is the linked worktree on branch <change>-r<n>, found from
@@ -213,7 +230,7 @@ func sessionWorktree(deps cmdDeps, dir, change string) string {
 	return ""
 }
 
-// gateLandedRequest is design.md's Request-end guard, run in-process before
+// gateRequestEnd is design.md's Request-end guard, run in-process before
 // the write, after the change's project lookup: the
 // change's checkout (the linked worktree on branch <change>-r<n> for
 // a same-repo request, else the session's worktree), commit an ancestor of
@@ -230,9 +247,11 @@ func sessionWorktree(deps cmdDeps, dir, change string) string {
 // -C's checkout itself, without the ignore check: the session's scratch
 // lives in the session's repository, not that one. The checkout's panel reports must each be matched
 // by as many findings in the store for their round and slot as they declare.
+// A handed-off request differs in two checks: commit is the tip of
+// origin/<change>-r<n> and not on origin/<base>, and no screenshot is needed.
 // 0 passes; 1
 // refuses with one line naming the failed check.
-func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string, crossRepo bool, n int, commit, base string, stderr io.Writer, getenv func(string) string) int {
+func gateRequestEnd(ctx context.Context, deps cmdDeps, f recordIdentityFlags, projectKey string, crossRepo bool, n int, outcome, commit, base string, stderr io.Writer, getenv func(string) string) int {
 	refuse := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "flow: record request end refused: "+format+"\n", a...)
 		return 1
@@ -256,10 +275,20 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	env := deps.guardEnv(getenv, wt)
 	var out, errBuf bytes.Buffer
 	if code := guard.Registry["resolve-base-branch"]([]string{wt}, env, &out, &errBuf); code != 0 {
-		return refuse("resolve-base-branch exited %d on %s: %s", code, wt, strings.TrimSpace(errBuf.String()))
+		return refuse("flow-guard resolve-base-branch exited %d on %s: %s", code, wt, strings.TrimSpace(errBuf.String()))
 	}
 	branch := strings.TrimSpace(out.String())
-	if _, err := deps.git(wt, "merge-base", "--is-ancestor", commit, "origin/"+branch); err != nil {
+	_, offBase := deps.git(wt, "merge-base", "--is-ancestor", commit, "origin/"+branch)
+	if outcome == "handed-off" {
+		pushed := fmt.Sprintf("origin/%s-r%d", f.change, n)
+		tip, err := deps.git(wt, "rev-parse", "--verify", "--quiet", "refs/remotes/"+pushed)
+		if err != nil || strings.TrimSpace(tip) != commit {
+			return refuse("-commit %s is not the tip of %s — push the request's branch first", commit, pushed)
+		}
+		if offBase == nil {
+			return refuse("-commit %s is already on origin/%s — end it with -outcome landed", commit, branch)
+		}
+	} else if offBase != nil {
 		return refuse("-commit %s is not on origin/%s — land it first", commit, branch)
 	}
 	if _, err := deps.git(wt, "merge-base", "--is-ancestor", base, commit); err != nil {
@@ -274,18 +303,18 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 			return refuse("%s is not gitignored in %s — add it to the project's root .gitignore, untrack it, land that, and end again", checkDir, session)
 		}
 	}
-	first, err := scratchTracked(deps, wt, commit)
+	first, err := integrate.TrackedScratch(env, wt, commit)
 	if err != nil {
 		return refuse("%v", err)
 	}
 	if first != "" {
 		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/changes), land that, and end again", commit, first)
 	}
-	declared, err := lintDeclared(deps, wt, getenv, stderr)
+	settings, err := gitops.CommittedSettings(env, wt, "lint", "flow", stderr)
 	if err != nil {
 		return refuse("%s", core.Sanitize(err.Error()))
 	}
-	if declared {
+	if settings.Lint != nil {
 		if green := land.LintGreen(deps.Exec, nil, wt); green != commit {
 			return refuse("-commit %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint on it (step 4) and end again", commit, green, wt)
 		}
@@ -330,6 +359,9 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	case verify.Outcome == nil || *verify.Outcome != stages.OutcomeCompleted:
 		return refuse("request %d's latest verify (flow.verify) is %s, not completed", n, runOutcome(verify))
 	}
+	if outcome == "handed-off" {
+		return 0
+	}
 
 	out.Reset()
 	errBuf.Reset()
@@ -369,28 +401,6 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 		return refuse("request %d's verify screenshot %s was taken at %s, outside its run %s–%s", n, metrics.Screenshot, at.UTC().Format(time.RFC3339Nano), verify.StartedAt, ended)
 	}
 	return 0
-}
-
-// scratchTracked is the first path under .flow/changes that commit tracks
-// in wt, "" for none (kan-1080 self-review, F3).
-func scratchTracked(deps cmdDeps, wt, commit string) (string, error) {
-	tracked, err := deps.git(wt, "ls-tree", "-r", "--name-only", commit, "--", ".flow/changes")
-	if err != nil {
-		return "", fmt.Errorf("git ls-tree %s -- .flow/changes failed in %s: %v", commit, wt, err)
-	}
-	first, _, _ := strings.Cut(strings.TrimSpace(tracked), "\n")
-	return first, nil
-}
-
-// lintDeclared reports whether wt's settings declare a `lint` list: with
-// none, no list could stamp flow-lint-green. Settings the loader refuses are an
-// error, whose message can quote the file.
-func lintDeclared(deps cmdDeps, wt string, getenv func(string) string, stderr io.Writer) (bool, error) {
-	p, err := gitops.CommittedSettings(deps.guardEnv(getenv, wt), wt, "lint", "flow", stderr)
-	if err != nil {
-		return false, err
-	}
-	return p.Lint != nil, nil
 }
 
 // latestRequestRun reads the change's /flow-interactive runs of stage and

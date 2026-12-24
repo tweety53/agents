@@ -137,6 +137,17 @@ func pushToBase(run runner, env []string, wt, base string) error {
 	return nil
 }
 
+// pushBranch pushes wt's branch to its own name on origin. A landing run again
+// may have rebased it, so the push is forced, but only over a tip the local
+// branch once held: a fetch alone never makes another's commit overwritable.
+func pushBranch(run runner, env []string, wt, branch string) error {
+	out, err := git(run, env, wt, "push", "--force-with-lease", "--force-if-includes", "origin", branch)
+	if err != nil && moved.MatchString(out) {
+		return fmt.Errorf("%w: %s", ErrRejected, out)
+	}
+	return err
+}
+
 // LintGreen is the sha wt's green `lint` list last stamped
 // (`git rev-parse --git-path flow-lint-green`), empty when none: both
 // landings refuse, or re-lint, a HEAD it does not name.
@@ -165,12 +176,15 @@ var ErrStaleLint = errors.New("stale lint stamp")
 
 // Landing is one push of a worktree's HEAD onto origin/<Base>, the sequence
 // both landings run: under the landing lock, Sync, the lint check, BeforePush
-// and PushToBase; a push the moved base rejects re-syncs, re-checks lint and
-// pushes once more. Every hook may be nil.
+// and PushToBase; a rejected push re-syncs, re-checks lint and pushes once
+// more. Every hook may be nil.
 type Landing struct {
-	Env    []string
-	Wt     string
-	Base   string
+	Env  []string
+	Wt   string
+	Base string
+	// Branch, when set, is wt's own branch, pushed to origin under its name
+	// instead of HEAD onto origin/<Base>, which then stays as it is.
+	Branch string
 	Stderr io.Writer // the lock's waiting line
 	// Sync brings HEAD onto origin/<Base>; it runs first and again after a
 	// rejection. nil: `git fetch origin` and `git rebase origin/<Base>`.
@@ -240,7 +254,11 @@ func (l Landing) Run() (Landed, error) {
 				return got, err
 			}
 		}
-		err = pushToBase(run, l.Env, l.Wt, l.Base)
+		if l.Branch != "" {
+			err = pushBranch(run, l.Env, l.Wt, l.Branch)
+		} else {
+			err = pushToBase(run, l.Env, l.Wt, l.Base)
+		}
 		if err == nil || got.Retried || !errors.Is(err, ErrRejected) {
 			return got, err
 		}

@@ -1,113 +1,11 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func writePlan(t *testing.T, dir, changesLeaf, change, body string) {
-	t.Helper()
-	planDir := filepath.Join(dir, changesLeaf, "changes", change)
-	if err := os.MkdirAll(planDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(planDir, "tasks.md"), []byte(body), 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-}
-
-func TestTasksTickWritesFile(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n\n  - [ ] **Step 1: a**\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("code = %d, stderr = %s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "ticked task 1 (1 steps)") {
-		t.Errorf("stdout = %q", stdout.String())
-	}
-	got, err := os.ReadFile(filepath.Join(dir, ".flow", "changes", "c", "tasks.md"))
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if !strings.Contains(string(got), "- [x] 1. First") || !strings.Contains(string(got), "- [x] **Step 1: a**") {
-		t.Errorf("file not ticked:\n%s", got)
-	}
-}
-
-func TestTasksTickAlreadyTickedExitsNonZero(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	writePlan(t, dir, ".flow", "c", "- [x] 1. First\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
-	if code == 0 {
-		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "already ticked") {
-		t.Errorf("stderr = %q", stderr.String())
-	}
-}
-
-func TestTasksTickTaskNotFoundExitsNonZero(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "9"}, env.get, nil, &stdout, &stderr)
-	if code == 0 {
-		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
-	}
-}
-
-func TestTasksTickInvalidIDExitsTwo(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1.1"}, env.get, nil, &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
-	}
-}
-
-func TestTasksTickMissingPlanExitsNonZero(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1"}, env.get, nil, &stdout, &stderr)
-	if code == 0 {
-		t.Fatalf("code = 0, want non-zero; stderr = %s", stderr.String())
-	}
-}
-
-func TestTasksTickBadArgCountExitsTwo(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c"}, env.get, nil, &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
-	}
-}
 
 func TestPlanPathRejectsContainmentEscapes(t *testing.T) {
 	t.Parallel()
@@ -129,42 +27,6 @@ func TestPlanPathAcceptsValidName(t *testing.T) {
 	want := filepath.Join(dir, ".flow", "changes", "valid-name-123", "tasks.md")
 	if got != want {
 		t.Errorf("planPath = %q, want %q", got, want)
-	}
-}
-
-func TestTasksTickRejectsContainmentEscapesEndToEnd(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	for _, change := range []string{"../escape", ".hidden", "-flag", "_underscore"} {
-		var stdout, stderr bytes.Buffer
-		code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, change, "1"}, env.get, nil, &stdout, &stderr)
-		if code != 2 {
-			t.Errorf("change %q: code = %d, want 2; stderr = %s", change, code, stderr.String())
-		}
-	}
-}
-
-func TestTasksTickHelpExitsZero(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-h"}, env.get, nil, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("code = %d, want 0; stderr = %s", code, stderr.String())
-	}
-}
-
-func TestTasksTickExtraPositionalArgExitsTwo(t *testing.T) {
-	t.Parallel()
-	env := newTestEnv(t)
-	dir := t.TempDir()
-	writePlan(t, dir, ".flow", "c", "- [ ] 1. First\n")
-
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), routedDeps(), []string{"tasks", "tick", "-C", dir, "c", "1", "bogus-extra-arg"}, env.get, nil, &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("code = %d, want 2; stderr = %s", code, stderr.String())
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/tweety53/agents/stats/internal/harvest"
 	"github.com/tweety53/agents/stats/internal/records"
@@ -29,16 +28,6 @@ var ErrFindingNotFound = errors.New("store: finding not found")
 // validator, which cannot see a finding's severity -- refuses the write
 // here rather than storing a status the finding is not allowed to carry.
 var ErrDeferredNotMinor = errors.New("store: deferred status is Minor-only")
-
-// ErrFindingLinkInvalid is returned by UpsertFinding when a finding's
-// lineage carries a link the change cannot honour: a supersedes or
-// regression-of ref the change holds no finding under, or a finding
-// linked to itself. It is typed for the same reason ErrFindingNotFound is
-// -- internal/api answers 400 on it, so a mistyped ref is a definitive
-// CLI refusal rather than an outage -- and it names the offending ref, because a refusal that
-// did not say which hop was bad would send the caller back to the same
-// guesswork this column exists to end.
-var ErrFindingLinkInvalid = errors.New("store: finding lineage link is invalid")
 
 // ErrWithdrawnReasonMissing is returned by SetFindingStatus and
 // UpsertFinding when a status is the bare word `withdrawn` -- no reason
@@ -80,8 +69,7 @@ var ErrNoOpenStage = errors.New("store: no open stage run")
 // before the launch -- an `-agent-id pending` -- would sit on the
 // row forever, block the real identifier from ever being stamped, and
 // leave the dispatch's attribution to the interval rule alone. It is
-// typed so internal/api answers 400, the same caller-mistake treatment
-// ErrFindingLinkInvalid gets.
+// typed so internal/api answers 400.
 var ErrAgentIDInvalid = errors.New("store: invalid agent id")
 
 // ErrDispatchEndsBeforeStart is returned by EndDispatch when the end
@@ -170,20 +158,6 @@ const dispatchesKeyConstraint = "dispatches_key_key"
 // row rather than being refused, and the record of a change's findings
 // never accumulates a second row for one ref.
 const findingsRefConstraint = "findings_ref_key"
-
-// findingsSupersedesFK and findingsSupersedesNotSelfCheck are the names
-// given, explicitly, to the supersedes foreign key and the self-link CHECK
-// in 0001_schema.sql. UpsertFinding checks for these exact
-// constraint names when it translates a foreign-key or CHECK violation into
-// ErrFindingLinkInvalid, so it can name the ref that hop carried -- the same
-// constraint-name-is-contract reasoning findingsRefConstraint records. Both
-// are constants, not literals at the switch: a migration renaming a
-// constraint then fails here as a wrong-name mismatch the tests catch,
-// never as a silently unmatched case that surfaces as a 500.
-const (
-	findingsSupersedesFK           = "findings_supersedes_fk"
-	findingsSupersedesNotSelfCheck = "findings_supersedes_not_self"
-)
 
 // decisionsSessionConstraint is the name given, explicitly, to the
 // UNIQUE (change_id, session_token) constraint in 0001_schema.sql.
@@ -633,7 +607,6 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 		dispatchSeq *int
 		location    *string
 		reproducer  *string
-		supersedes  *string
 		taskID      *string
 		created     bool
 	)
@@ -654,14 +627,14 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO findings (
 			change_id, dispatch_id, ref, round, slot, severity, location, note, status, reproducer,
-			supersedes, task_id
+			task_id
 		)
 		SELECT
 			c.id,
 			COALESCE(
 				(SELECT d.id FROM dispatches d WHERE d.change_id = c.id AND d.seq = $4::int),
 				finding_dispatch(c.id, $5, $6)),
-			$3, $5, $6, $7, $8, $9, $10, $11, $12, $13
+			$3, $5, $6, $7, $8, $9, $10, $11, $12
 		FROM changes c
 		WHERE c.project_key = $1 AND c.name = $2
 		ON CONFLICT ON CONSTRAINT `+findingsRefConstraint+` DO UPDATE SET
@@ -673,35 +646,19 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 			note          = EXCLUDED.note,
 			status        = EXCLUDED.status,
 			reproducer    = EXCLUDED.reproducer,
-			supersedes    = EXCLUDED.supersedes,
 			task_id       = EXCLUDED.task_id
 		RETURNING
 			ref,
 			(SELECT d.seq FROM dispatches d WHERE d.id = findings.dispatch_id),
-			round, slot, severity, location, note, status, reproducer, supersedes,
+			round, slot, severity, location, note, status, reproducer,
 			task_id, xmax = 0
 	`,
 		projectKey, change, in.Ref, in.DispatchSeq, in.Round, records.CanonicalSlot(in.Slot), in.Severity,
 		nullIfEmpty(in.Location), in.Note, in.Status, nullIfEmpty(in.Reproducer),
-		nullIfEmpty(in.Supersedes), nullIfEmpty(in.TaskID),
+		nullIfEmpty(in.TaskID),
 	).Scan(&out.Ref, &dispatchSeq, &out.Round, &out.Slot, &out.Severity, &location,
-		&out.Note, &out.Status, &reproducer, &supersedes, &taskID, &created)
+		&out.Note, &out.Status, &reproducer, &taskID, &created)
 	if err != nil {
-		// A lineage link the change cannot honour is the caller's typo,
-		// not the store's failure: the FK refuses a ref the change does
-		// not hold and the CHECK refuses a self-link, and both are
-		// translated here into the typed error naming the offending ref,
-		// so the refusal survives to the caller instead of surfacing as a
-		// raw Postgres message from a 500.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			switch {
-			case pgErr.Code == "23503" && pgErr.ConstraintName == findingsSupersedesFK:
-				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s supersedes %s, which this change does not hold", ErrFindingLinkInvalid, in.Ref, projectKey, change, in.Supersedes)
-			case pgErr.Code == "23514" && pgErr.ConstraintName == findingsSupersedesNotSelfCheck:
-				return records.Finding{}, false, fmt.Errorf("%w: finding %s in %s/%s cannot supersede itself", ErrFindingLinkInvalid, in.Ref, projectKey, change)
-			}
-		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.Finding{}, false, fmt.Errorf("%w: %s/%s", ErrChangeNotFound, projectKey, change)
 		}
@@ -711,7 +668,6 @@ func (s *Store) UpsertFinding(ctx context.Context, projectKey, change string, in
 	out.DispatchSeq = dispatchSeq
 	out.Location = derefOrEmpty(location)
 	out.Reproducer = derefOrEmpty(reproducer)
-	out.Supersedes = derefOrEmpty(supersedes)
 	out.TaskID = derefOrEmpty(taskID)
 	return out, created, nil
 }
@@ -1275,7 +1231,7 @@ func readFindings(ctx context.Context, tx pgx.Tx, changeID int64) ([]records.Fin
 func readFindingsOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[int64][]records.Finding, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT f.change_id, f.ref, d.seq, f.round, f.slot, f.severity, f.location, f.note, f.status, f.reproducer,
-		       f.supersedes, f.task_id
+		       f.task_id
 		FROM findings f
 		LEFT JOIN dispatches d ON d.id = f.dispatch_id
 		WHERE f.change_id = ANY($1)
@@ -1294,17 +1250,15 @@ func readFindingsOf(ctx context.Context, tx pgx.Tx, changeIDs []int64) (map[int6
 			dispatchSeq *int
 			location    *string
 			reproducer  *string
-			supersedes  *string
 			taskID      *string
 		)
 		if err := rows.Scan(&changeID, &f.Ref, &dispatchSeq, &f.Round, &f.Slot, &f.Severity, &location,
-			&f.Note, &f.Status, &reproducer, &supersedes, &taskID); err != nil {
+			&f.Note, &f.Status, &reproducer, &taskID); err != nil {
 			return nil, fmt.Errorf("read findings: scan: %w", err)
 		}
 		f.DispatchSeq = dispatchSeq
 		f.Location = derefOrEmpty(location)
 		f.Reproducer = derefOrEmpty(reproducer)
-		f.Supersedes = derefOrEmpty(supersedes)
 		f.TaskID = derefOrEmpty(taskID)
 		out[changeID] = append(out[changeID], f)
 	}

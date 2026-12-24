@@ -18,10 +18,9 @@ var Info = map[string]Meta{
 	"check-visual-trigger": {Does: "Tells the verify stage whether a diff touches ui paths, so the UI check runs", Approved: true},
 	"check-graph-trigger":  {Does: "Tells the verify stage whether a diff touches graph check paths, so the graph-checker runs", Approved: true},
 	"check-tmp-log":        {Does: "Refuses a worktree whose tracked files still hold a graph check temporary log line", Approved: true},
-	"visual-verdict":       {Does: "Checks that visual verifiers passed the committed UI state and left no FAIL standing", Approved: true},
+	"visual-verdict":       {Does: "Checks that the latest visual verification round passed the committed UI state", Approved: true},
 	"kickoff-worktree":     {Does: "Creates a change's worktree on its own branch and records its base", Approved: true},
 	"prepare-workspace":    {Does: "Validates workspace_isolation, exports per-worktree env vars; with --create also renders the change's design frames", Approved: true},
-	"workspace-remove":     {Does: "Stops worktree processes, runs workspace remove, and deletes the worktree and branch", Approved: true},
 	"resolve-base-branch":  {Does: "The single place the base branch of a worktree is resolved; prints the bare branch name", Approved: true},
 	"project-get":          {Does: "Reads one key of a project's .flow/project.yaml", Approved: true},
 	"review-diff":          {Does: "Writes a combined panel review diff across worktree:base pairs, applying panel_diff_exclude globs", Approved: true},
@@ -38,6 +37,6 @@ var Info = map[string]Meta{
 var Groups = []Group{
 	{Title: "Checks", Note: "gates that can refuse", Guards: []string{"check-visual-trigger", "check-graph-trigger", "check-tmp-log"}},
 	{Title: "Verify and test tooling", Note: "run, scope and prove the project's tests and captures", Guards: []string{"run-verify-list", "run-visual", "visual-verdict"}},
-	{Title: "Workspace and git", Note: "worktrees, bases and the main checkout", Guards: []string{"kickoff-worktree", "prepare-workspace", "workspace-remove", "resolve-base-branch", "project-get", "review-diff"}},
+	{Title: "Workspace and git", Note: "worktrees, bases and the main checkout", Guards: []string{"kickoff-worktree", "prepare-workspace", "resolve-base-branch", "project-get", "review-diff"}},
 	{Title: "Pipeline orchestration", Note: "plan, land and tidy a change", Guards: []string{"integrate-change", "plan-check", "review-decide", "pair-judge"}},
 }

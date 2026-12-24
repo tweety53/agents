@@ -20,7 +20,7 @@ printf '%s\n' "$changed" | flow-guard check-graph-trigger <wt>
 
 Before dispatching, the dispatcher makes sure the graph-owning repo (the repo holding `graph_check.graph`, a path relative to the project root) has a worktree in the change, on the same branch name and base as the change's other worktrees:
 
-- `/flow-interactive` executor: `git -C <graph repo> fetch origin && git -C <graph repo> worktree add <graph repo>-worktrees/<name>-r<n> -b <name>-r<n> origin/<base>` (skip when it exists). It is one of the request's repos: it is verified in step 4, lands in step 5 through that repo's merge-and-push route to `<base>`, and its worktree is removed with the request's.
+- `/flow-interactive` executor: `flow task checkout -C <graph repo> -base <base> <name> r<n>`. It is one of the request's repos: it is verified in step 4, lands in step 5 by the request's route, and its worktree is removed with the request's.
 - `/flow` executor: `flow-guard kickoff-worktree -C <main checkout of the change's project> <graph repo main checkout> <name>` (it records the worktree in the change's state), so integrate and land push its commit with the change's other repos.
 
 ## Dispatch

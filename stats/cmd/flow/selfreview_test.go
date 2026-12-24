@@ -146,8 +146,8 @@ func TestRunSelfReviewBundleUnreachableStoreExitsNonZero(t *testing.T) {
 }
 
 // TestSelfReviewFindingCLI drives `flow self-review finding`: with -kind every enriched flag lands in
-// the posted JSON as a suggestion, its angle flow-<kind> and its title the note; without -kind it
-// posts a noted row. A missing required flag is exit 2 naming it, before any request; a store
+// the posted JSON as a suggestion, its angle flow-<kind> and its title the note; a noted row's flags
+// are refused. A missing required flag is exit 2 naming it, before any request; a store
 // refusal (400) is exit 2; an unreachable store is exit 1 with exactly the flowd-unreachable line.
 func TestSelfReviewFindingCLI(t *testing.T) {
 	t.Parallel()
@@ -190,11 +190,12 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 		t.Errorf("posted %+v, want %+v", got, want)
 	}
 
-	if code, _, _ := finding(srv.URL, "-change", "demo", "-angle", "flow-improvement", "-note", "n"); code != 0 || got.Disposition != "noted" || got.Angle != "flow-improvement" {
-		t.Fatalf("noted: exit = %d, posted %+v", code, got)
+	gotPath = ""
+	if code, _, _ := finding(srv.URL, "-change", "demo", "-angle", "flow-improvement", "-note", "n"); code != 2 || gotPath != "" {
+		t.Errorf("noted write: exit %d, request %q; want 2 and no request", code, gotPath)
 	}
 
-	for _, missing := range []string{"-change", "-title", "-severity", "-impact", "-evidence", "-root-cause", "-proposal", "-files"} {
+	for _, missing := range []string{"-change", "-kind", "-title", "-severity", "-impact", "-evidence", "-root-cause", "-proposal", "-files"} {
 		var args []string
 		for i := 0; i < len(full); i += 2 {
 			if full[i] != missing {
@@ -207,16 +208,9 @@ func TestSelfReviewFindingCLI(t *testing.T) {
 			t.Errorf("without %s: exit %d, stderr %q, request %q; want 2 naming it and no request", missing, code, stderr, gotPath)
 		}
 	}
-	for _, missing := range []string{"-angle", "-note"} {
-		args := []string{"-change", "demo", "-angle", "a", "-note", "n"}
-		i := slices.Index(args, missing)
-		args = slices.Delete(args, i, i+2)
-		if code, _, stderr := finding(srv.URL, args...); code != 2 || !strings.Contains(stderr, missing+" is required") {
-			t.Errorf("noted without %s: exit %d, stderr %q; want 2 naming it", missing, code, stderr)
-		}
-	}
-
-	if code, _, stderr := finding(srv.URL, "-change", "demo", "-angle", "a", "-note", "refuse"); code != 2 || !strings.Contains(stderr, "invalid self-review finding") {
+	refused := slices.Clone(full)
+	refused[slices.Index(refused, "-title")+1] = "refuse"
+	if code, _, stderr := finding(srv.URL, refused...); code != 2 || !strings.Contains(stderr, "invalid self-review finding") {
 		t.Errorf("refused write: exit %d, stderr %q; want 2 with the store's message", code, stderr)
 	}
 

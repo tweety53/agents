@@ -89,7 +89,7 @@ workspace_isolation:
     make -C stats workspace-remove ID=<id>
   notes: |
     `FLOW_RECORDS_ADDR` is not isolated on purpose: the record family (`flow record`, `flow stage`,
-    `flow state`, `flow policy`, `flow self-review ...`, `flow change ...`, `flow interactive land`)
+    `flow state`, `flow policy`, `flow self-review ...`, `flow change ...`, `flow interactive close`, `flow task merge`)
     resolves its store address from it, and that persistent store must outlive the worktree and never be
     a removal target.
 

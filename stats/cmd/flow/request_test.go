@@ -298,6 +298,11 @@ func TestRecordRequestBeginEnd(t *testing.T) {
 		"landed without -base":          {"end", "-change", fx.name, "-n", "1", "-outcome", "landed", "-commit", sha},
 		"dropped without -reason":       {"end", "-change", fx.name, "-n", "1", "-outcome", "dropped"},
 		"answered with -reason":         {"end", "-change", fx.name, "-n", "1", "-outcome", "answered", "-reason", "r"},
+		"handed-off without -base":      {"end", "-change", fx.name, "-n", "1", "-outcome", "handed-off", "-commit", sha},
+		"landed with -pr-url":           {"end", "-change", fx.name, "-n", "1", "-outcome", "landed", "-commit", sha, "-base", sha, "-pr-url", "https://example.com/pull/7"},
+		"answered with -pr-url":         {"end", "-change", fx.name, "-n", "1", "-outcome", "answered", "-pr-url", "https://example.com/pull/7"},
+		"-pr-url not http(s)":           {"end", "-change", fx.name, "-n", "1", "-outcome", "handed-off", "-commit", sha, "-base", sha, "-pr-url", "ftp://example.com/7"},
+		"-pr-url none":                  {"end", "-change", fx.name, "-n", "1", "-outcome", "handed-off", "-commit", sha, "-base", sha, "-pr-url", "none"},
 	} {
 		if code, _, stderr := runRequest(srv.URL, fx.peer, env, args...); code != 2 {
 			t.Errorf("%s: exit=%d stderr=%q, want 2", name, code, stderr)
@@ -415,6 +420,68 @@ func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
 		code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", "interactive-other", "-n", "1", "-outcome", "landed", "-commit", docs, "-base", base)
 		refused(t, code, stderr, ".flow/changes/interactive-other/session")
 	})
+}
+
+// TestRecordRequestEndHandedOff pins the handed-off gate: landed's, except
+// that the commit is the tip of the request's pushed branch and not on the
+// base, and a UI range needs no screenshot.
+func TestRecordRequestEndHandedOff(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	fx := newRequestFixture(t)
+	base := fx.head()
+	onBase := fx.commit(t, "docs/a.md", true)
+	ui := fx.commit(t, "web/x.ts", false)
+	const pr = "https://example.com/pull/7"
+	verify := func(outcome string) string {
+		return `[{"stageRunId":1,"command":"/flow-interactive","stage":"flow.verify","request":3,"startedAt":"2026-10-30T10:00:00Z","endedAt":"2026-10-30T10:01:00Z","outcome":"` + outcome + `"}]`
+	}
+	d := &requestDaemon{}
+	srv := newInProc(d.handler(t))
+
+	for _, tc := range []struct {
+		name, commit, tip, stamp, verify string
+		args                             []string
+		refusal, wantPR                  string
+	}{
+		{name: "with a PR url", commit: ui, tip: ui, stamp: ui, verify: "completed", args: []string{"-pr-url", pr}, wantPR: pr},
+		{name: "without a PR url", commit: ui, tip: ui, stamp: ui, verify: "completed"},
+		{name: "branch not pushed", commit: ui, stamp: ui, verify: "completed", refusal: "is not the tip of origin/" + fx.name + "-r3"},
+		{name: "branch pushed at another commit", commit: ui, tip: onBase, stamp: ui, verify: "completed", refusal: "is not the tip of origin/" + fx.name + "-r3"},
+		{name: "commit already on the base", commit: onBase, tip: onBase, stamp: onBase, verify: "completed", refusal: "already on origin/main"},
+		{name: "lint not green", commit: ui, tip: ui, stamp: base, verify: "completed", refusal: "flow-lint-green"},
+		{name: "verify not completed", commit: ui, tip: ui, stamp: ui, verify: "failed", refusal: "not completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d.reset()
+			d.runs = verify(tc.verify)
+			fx.stamp(t, tc.stamp)
+			ref := []string{"rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + fx.name + "-r3"}
+			if tc.tip == "" {
+				fx.repo.fail(fx.peer, 1, "", ref...)
+			} else {
+				fx.repo.on(fx.peer, tc.tip+"\n", ref...)
+			}
+			args := append([]string{"end", "-change", fx.name, "-n", "3", "-outcome", "handed-off", "-commit", tc.commit, "-base", base}, tc.args...)
+			code, _, stderr := runRequest(srv.URL, fx.peer, env, args...)
+			if tc.refusal != "" {
+				if code != 1 || !strings.Contains(stderr, tc.refusal) || d.count("POST") != 0 {
+					t.Errorf("exit=%d writes=%d stderr=%q, want 1 naming %q", code, d.count("POST"), stderr, tc.refusal)
+				}
+				return
+			}
+			if code != 0 || d.count("POST") != 1 {
+				t.Fatalf("exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
+			}
+			var got struct{ Outcome, CommitSha, BaseSha, PrUrl string }
+			if err := json.Unmarshal(d.bodies[len(d.bodies)-1], &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Outcome != "handed-off" || got.CommitSha != tc.commit || got.BaseSha != base || got.PrUrl != tc.wantPR {
+				t.Errorf("end body = %+v, want handed-off %s on %s with PR url %q", got, tc.commit, base, tc.wantPR)
+			}
+		})
+	}
 }
 
 // shotAt writes a screenshot file whose modification time is at.

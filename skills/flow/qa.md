@@ -9,7 +9,7 @@ Run by `flow.verify` (`skills/flow/verify.md`) after the panel for every worktre
    - `REPORT FILE: <changeRoot>/qa-report-<k>.md`
    - `ARTIFACTS DIR: <changeRoot>/qa-artifacts/qa-<k>/`
    - worktree path(s), merge base, app URL(s), the `qa` settings and `<changeRoot>/plan.md` (`### QA checklist`; if absent, derive it from the rest of `plan.md` and the branch diff);
-   - on a re-run, the failed items, the flows the fix diff touched and any untested `## Still holds` lines from the latest `<changeRoot>/pair-judge/fix-<k>.md`.
+   - on a re-run, the failed items and the flows the fix diff touched.
 
    It writes only its report, artifacts and temporary driver scripts outside tracked paths.
 3. **Route:** append the checklist table and findings to `<changeRoot>/qa-verification.md`.

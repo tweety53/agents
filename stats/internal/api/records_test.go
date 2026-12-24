@@ -531,7 +531,7 @@ func TestRecordRoutesRefuseBadRequests(t *testing.T) {
 		{"dispatch without a model", "/dispatches", dispatchBody("implementer", ""), "both required"},
 		{"another role's key", "/dispatches", keyed("implementer", "fix-1"), "task-"},
 		{"an invented key", "/dispatches", keyed("fixer", "panel-fix-3-be"), "panel-fix-"},
-		{"a retired slot", "/dispatches", keyed("panel-reviewer", "panel-1-principles"), "fix-review-"},
+		{"a retired slot", "/dispatches", keyed("panel-reviewer", "panel-1-principles"), "use panel-"},
 		{"no key", "/dispatches", keyed("implementer", ""), "task-"},
 		{"verifier role", "/dispatches", dispatchBody("verifier", "opus"), "not a role of the roles table"},
 		{"legacy reviewer role", "/dispatches", dispatchBody("reviewer", "opus"), "not a role of the roles table"},
@@ -910,7 +910,7 @@ func (f *fakeStore) BeginRequest(_ context.Context, projectKey, change string, i
 // EndRequest mirrors store.Store.EndRequest's outcome checks.
 func (f *fakeStore) EndRequest(_ context.Context, projectKey, change string, in records.RequestEnd) (records.Request, error) {
 	f.recordCalls++
-	if in.N <= 0 || (in.Outcome != "landed" && in.Outcome != "answered" && in.Outcome != "dropped") {
+	if in.N <= 0 || (in.Outcome != "landed" && in.Outcome != "handed-off" && in.Outcome != "answered" && in.Outcome != "dropped") {
 		return records.Request{}, fmt.Errorf("%w: n %d outcome %q", store.ErrInvalidRequest, in.N, in.Outcome)
 	}
 	key := changeKey(projectKey, change)
@@ -927,7 +927,7 @@ func (f *fakeStore) EndRequest(_ context.Context, projectKey, change string, in 
 	if !ok {
 		return records.Request{}, fmt.Errorf("%w: request %d was never begun", store.ErrInvalidRequest, in.N)
 	}
-	r.N, r.Outcome, r.CommitSHA, r.BaseSHA, r.EndedAt, r.State = in.N, in.Outcome, in.CommitSHA, in.BaseSHA, in.EndedAt, in.Outcome
+	r.N, r.Outcome, r.CommitSHA, r.BaseSHA, r.PRURL, r.EndedAt, r.State = in.N, in.Outcome, in.CommitSHA, in.BaseSHA, in.PRURL, in.EndedAt, in.Outcome
 	f.requests[key][in.N] = r
 	return r, nil
 }
@@ -979,6 +979,10 @@ func TestRequestRoutes(t *testing.T) {
 	if got.Outcome != "landed" || got.CommitSHA != "abc1234" || got.BaseSHA != "def5678" {
 		t.Errorf("end row = %+v, want landed abc1234 on def5678", got)
 	}
+	const pr = "https://example.com/pull/7"
+	if resp, body := postJSON(t, base+"/end", map[string]any{"n": 2, "outcome": "handed-off", "commitSha": "abc1234", "baseSha": "def5678", "prUrl": pr}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST requests/end handed-off = %d (%s), want 200", resp.StatusCode, body)
+	}
 
 	status, list := doGet(t, ts, recordsPath("proj", "kan-1")+"/requests")
 	if status != http.StatusOK {
@@ -990,6 +994,9 @@ func TestRequestRoutes(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[0].N != 1 || rows[1].N != 2 || rows[0].Outcome != "landed" {
 		t.Errorf("list = %+v, want requests 1 (landed) then 2", rows)
+	}
+	if !strings.Contains(string(list), `"prUrl":"`+pr+`"`) || rows[1].Outcome != "handed-off" {
+		t.Errorf("list = %s, want request 2 handed-off with prUrl %s", list, pr)
 	}
 
 	for name, tc := range map[string]struct {

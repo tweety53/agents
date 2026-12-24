@@ -44,19 +44,6 @@ func tableCell(s string) string {
 	return strings.ReplaceAll(flattenLines(s), "|", `\|`)
 }
 
-// lineageCell words a finding's lineage (KAN-507) for the table's Lineage
-// column: `supersedes F<n>`, or the empty string when it carries none --
-// tableCell renders that as a blank cell, the ordinary shape of most findings. It is words rather than a bare ref pair because
-// the cell is read in one glance with the row's note: which KIND of link
-// it carries is the fact a fix round's churn signal turns on.
-func lineageCell(f Finding) string {
-	parts := make([]string, 0, 2)
-	if strings.TrimSpace(f.Supersedes) != "" {
-		parts = append(parts, "supersedes "+f.Supersedes)
-	}
-	return strings.Join(parts, "; ")
-}
-
 // RenderPanel renders a change's findings, dispatches, and pass log as the
 // review panel record the self-review bundle carries.
 //
@@ -89,12 +76,12 @@ func RenderPanel(r Run) string {
 	fmt.Fprintf(&b, "# Review panel — %s\n\n", flattenLines(r.Change))
 	b.WriteString("Rendered from the store. Do not edit: the findings are rows, and the next render overwrites this file.\n\n")
 
-	b.WriteString("| ID | Round | Slot | Severity | Location | Note | Lineage |\n")
-	b.WriteString("|---|---|---|---|---|---|---|\n")
+	b.WriteString("| ID | Round | Slot | Severity | Location | Note |\n")
+	b.WriteString("|---|---|---|---|---|---|\n")
 	for _, f := range r.Findings {
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
 			tableCell(f.Ref), strconv.Itoa(f.Round), tableCell(f.Slot), tableCell(f.Severity),
-			tableCell(f.Location), tableCell(f.Note), tableCell(lineageCell(f)))
+			tableCell(f.Location), tableCell(f.Note))
 	}
 	b.WriteString("\n")
 
@@ -154,20 +141,9 @@ func RenderPanel(r Run) string {
 					fmt.Fprintf(&b, "- %s\n", flattenLines(p.Note))
 				}
 			}
-			// A finding another finding of the same round supersedes is the
-			// same defect counted twice; a later round's supersession leaves
-			// this round's verdict as it was.
-			superseded := map[string]bool{}
-			for _, f := range r.Findings {
-				if f.Round == round {
-					for _, ref := range strings.FieldsFunc(f.Supersedes, func(c rune) bool { return c == ',' || c == ' ' }) {
-						superseded[ref] = true
-					}
-				}
-			}
 			critical, important := 0, 0
 			for _, f := range r.Findings {
-				if f.Round != round || superseded[f.Ref] {
+				if f.Round != round {
 					continue
 				}
 				switch strings.ToLower(f.Severity) {

@@ -94,7 +94,8 @@ export function workStatus(runs: { endedAt?: string }[], finished = false): Phas
 export function requestLook(t: PlanTask): { cls: string; mark: string } {
   if (t.state === "in progress") return { cls: "current", mark: "●" };
   if (t.state === "pending") return { cls: "queued", mark: "○" };
-  return t.outcome === "dropped" ? { cls: "dropped", mark: "–" } : { cls: t.outcome ?? "landed", mark: "✓" };
+  if (t.outcome === "dropped") return { cls: "dropped", mark: "–" };
+  return { cls: t.outcome === "answered" ? "answered" : "landed", mark: "✓" };
 }
 
 /** "done/total" of a plan's tasks. */

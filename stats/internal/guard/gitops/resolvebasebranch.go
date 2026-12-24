@@ -120,12 +120,10 @@ func ResolveBaseBranch(args []string, env core.Env, stdout, stderr io.Writer) in
 	}
 
 	// The base flows into refs and git arguments: refused without echoing the untrusted value.
-	for i := 0; i < len(base); i++ {
-		if !rbbNameByte(base[i], i > 0) {
-			fmt.Fprintln(stderr, "resolve-base-branch: the resolved base branch name is invalid")
-			core.Reason(env, "base-name-invalid")
-			return 1
-		}
+	if !ValidBase(base) {
+		fmt.Fprintln(stderr, "resolve-base-branch: the resolved base branch name is invalid")
+		core.Reason(env, "base-name-invalid")
+		return 1
 	}
 
 	// A fetch that just failed already answered "unreachable": no second blocking call.
@@ -183,6 +181,17 @@ func rbbRemote(r core.Result) (string, bool, int) {
 	}
 	o, ok := core.Trimmed(r)
 	return o, ok, r.Code
+}
+
+// ValidBase reports whether base may reach refs and git arguments: non-empty,
+// first byte [A-Za-z0-9._], every byte [A-Za-z0-9._/-].
+func ValidBase(base string) bool {
+	for i := 0; i < len(base); i++ {
+		if !rbbNameByte(base[i], i > 0) {
+			return false
+		}
+	}
+	return base != ""
 }
 
 // rbbNameByte is the C locale's [A-Za-z0-9._], plus `/` and `-` when rest.

@@ -1,13 +1,16 @@
 package integrate
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/land"
+	"github.com/tweety53/agents/stats/internal/records"
 )
 
 // switchBack: a clean checkout on another branch goes back to its default
@@ -131,6 +134,8 @@ func (c *ic) prepare() error {
 	// marker would make the next commit open a second run (c.canon is known only now).
 	_ = os.Remove(c.landStoppedFile())
 
+	c.endOpenDispatches()
+
 	ask := false
 	// The unfinished-work gate (land.Unfinished): one that cannot tell is
 	// not OUTSTANDING but its own stop.
@@ -208,6 +213,31 @@ func (c *ic) prepare() error {
 	}
 	c.say("NEXT: flow-guard integrate-change commit " + c.main + " " + c.name + subjects + " " + c.flags())
 	return nil
+}
+
+// endOpenDispatches ends every dispatch row of the change still open as
+// aborted, one line per row. A failure is printed and never stops the land.
+func (c *ic) endOpenDispatches() {
+	out, rc := c.flow(nil, "record", "dispatches", "-change", c.name, "-C", c.canon)
+	var rows []records.Dispatch
+	if rc != 0 || json.Unmarshal([]byte(out), &rows) != nil {
+		c.say("DISPATCH-OPEN: unknown — the dispatch rows could not be listed")
+		return
+	}
+	for _, r := range rows {
+		if r.EndedAt != nil {
+			continue
+		}
+		args := []string{"record", "dispatch", "end", "-C", c.canon, "-change", c.name, "-outcome", "aborted", "-key", r.Key, "-session-token", r.SessionToken}
+		if r.Request != nil {
+			args = append(args, "-request", strconv.Itoa(*r.Request))
+		}
+		if _, rc := c.flow(nil, args...); rc != 0 {
+			c.say("DISPATCH-OPEN: " + r.Key + " — could not be ended")
+			continue
+		}
+		c.say("DISPATCH-ABORTED: " + r.Key)
+	}
 }
 
 // noOwnWork: worktree i's HEAD is its recorded merge base and its tree is

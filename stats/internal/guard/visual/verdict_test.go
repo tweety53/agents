@@ -23,7 +23,7 @@ func vvFake(heads map[string]string) *guardtest.FakeExec {
 // lines after its status.
 func vvReport(t *testing.T, canon, key, status string, lines ...string) {
 	t.Helper()
-	body := "# Report\n\n## Verdict\n- status: " + status + "\n- departures: 0\n"
+	body := "# Report\n\n## Verdict\n- status: " + status + "\n"
 	for _, l := range lines {
 		body += "- " + l + "\n"
 	}
@@ -39,8 +39,7 @@ func TestVisualVerdictUsage(t *testing.T) {
 	}
 }
 
-// The verdict is the verifiers' reports taken together: the latest round is
-// whole and at HEAD, and no earlier FAIL or INCOMPLETE is left uncleared.
+// The latest round alone decides: whole, every report a PASS, and at HEAD.
 func TestVisualVerdictReadsTheVerifierReports(t *testing.T) {
 	t.Parallel()
 	head := strings.Repeat("a", 40)
@@ -55,13 +54,15 @@ func TestVisualVerdictReadsTheVerifierReports(t *testing.T) {
 		{"pass naming no head", [][]string{{"1", "PASS"}}, "STALE"},
 		{"pass at another head", [][]string{{"1", "PASS", "head: " + strings.Repeat("b", 40)}}, "STALE"},
 		{"fail", [][]string{{"9", "PASS", at}, {"10", "FAIL", at}}, "FAIL — verify-report-visual-verify-10.md"},
-		{"completion round leaves the fail", [][]string{{"1", "FAIL", at}, {"2", "PASS", at}}, "FAIL — verify-report-visual-verify-1.md"},
-		{"later round clears the fail", [][]string{{"1", "FAIL", at}, {"2", "PASS", at, "clears: visual-verify-1"}}, ""},
-		{"completion round clears an incomplete", [][]string{{"1", "INCOMPLETE", at}, {"2", "PASS", at, "clears: visual-verify-1"}}, ""},
-		{"a report clears nothing in its own round", [][]string{{"1-1of2", "FAIL", at}, {"1-2of2", "PASS", at, "clears: visual-verify-1-1of2"}}, "FAIL"},
+		{"earlier fail, then a pass", [][]string{{"1", "FAIL", at}, {"2", "PASS", at}}, ""},
+		{"earlier round missing a batch, then a pass", [][]string{{"1-1of2", "FAIL", at}, {"2", "PASS", at}}, ""},
+		{"no status", [][]string{{"1", "", at}}, "NO STATUS"},
+		{"failing batch", [][]string{{"1-1of2", "FAIL", at}, {"1-2of2", "PASS", at}}, "FAIL — verify-report-visual-verify-1-1of2.md"},
+		{"batch at another head", [][]string{{"1-1of2", "PASS", at}, {"1-2of2", "PASS", "head: " + strings.Repeat("b", 40)}}, "STALE — verify-report-visual-verify-1-2of2.md"},
 		{"split round", [][]string{{"1-gymie-s1of2", "PASS", at}, {"1-gymie-s2of2", "PASS", at}}, ""},
 		{"split round missing a batch", [][]string{{"1-1of2", "PASS", at}}, "INCOMPLETE ROUND"},
-		{"cleared split round missing a batch", [][]string{{"1-1of2", "INCOMPLETE", at}, {"2", "PASS", at, "clears: visual-verify-1-1of2"}}, "INCOMPLETE ROUND"},
+		{"split round with a batch past the count", [][]string{{"1-1of2", "PASS", at}, {"1-3of2", "PASS", at}}, "INCOMPLETE ROUND"},
+		{"split round naming a batch twice", [][]string{{"1-a-1of2", "PASS", at}, {"1-b-1of2", "PASS", at}}, "INCOMPLETE ROUND"},
 		{"split round without a count", [][]string{{"1-1", "PASS", at}}, "INCOMPLETE ROUND"},
 		{"suffixed fail after a pass", [][]string{{"2", "PASS", at}, {"3-gymie-s1of2", "FAIL", at}}, "FAIL"},
 		{"report naming no round", [][]string{{"1", "PASS", at}, {"final", "FAIL", at}}, "UNREADABLE"},

@@ -1590,6 +1590,36 @@ func TestRequestLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("handed-off keeps its shas and any PR url", func(t *testing.T) {
+		const handed = "kan-1061-handed-off"
+		seedChange(t, st, project, handed)
+		const pr = "https://example.com/pull/7"
+		for n, url := range map[int]string{1: pr, 2: ""} {
+			if _, err := st.BeginRequest(ctx, project, handed, records.RequestBegin{N: n, Title: "t"}); err != nil {
+				t.Fatalf("begin %d: %v", n, err)
+			}
+			in := records.RequestEnd{N: n, Outcome: "handed-off", CommitSHA: "c", BaseSHA: "b", PRURL: url}
+			for _, attempt := range []string{"end", "identical replay"} {
+				if _, err := st.EndRequest(ctx, project, handed, in); err != nil {
+					t.Fatalf("%s %d: %v", attempt, n, err)
+				}
+			}
+			in.PRURL = "https://example.com/pull/8"
+			if _, err := st.EndRequest(ctx, project, handed, in); !errors.Is(err, store.ErrRequestEnded) {
+				t.Errorf("end %d with another PR url: err = %v, want ErrRequestEnded", n, err)
+			}
+		}
+		list, err := st.ListRequests(ctx, project, handed)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("ListRequests = %+v, %v, want 2 rows", list, err)
+		}
+		for i, url := range []string{pr, ""} {
+			if r := list[i]; r.State != "handed-off" || r.CommitSHA != "c" || r.BaseSHA != "b" || r.PRURL != url {
+				t.Errorf("request %d = %+v, want handed-off c on b with PR url %q", r.N, r, url)
+			}
+		}
+	})
+
 	t.Run("end refusals", func(t *testing.T) {
 		if _, err := begin(6, "six", ""); err != nil {
 			t.Fatalf("begin 6: %v", err)
@@ -1602,6 +1632,9 @@ func TestRequestLifecycle(t *testing.T) {
 			{N: 6, Outcome: "dropped"},
 			{N: 6, Outcome: "answered", Reason: "r"},
 			{N: 6, Outcome: "shipped"},
+			{N: 6, Outcome: "handed-off", CommitSHA: "c"},
+			{N: 6, Outcome: "handed-off", CommitSHA: "c", BaseSHA: "b", PRURL: "ftp://example.com/7"},
+			{N: 6, Outcome: "landed", CommitSHA: "c", BaseSHA: "b", PRURL: "https://example.com/pull/7"},
 			{N: 0, Outcome: "answered"},
 			{N: 99, Outcome: "answered"}, // never begun
 		} {
@@ -1935,12 +1968,12 @@ func newProjectStore(t *testing.T) (*store.Store, *pgxpool.Pool, string) {
 }
 
 // TestSelfReviewFindings covers RecordSelfReviewFinding and its reads: every
-// disposition round-trips, a bad shape is refused and writes nothing, and a
+// writable disposition round-trips, a bad shape is refused and writes nothing, and a
 // repeat of the same finding answers with its first row. A new finding rule
 // adds a case here.
 func TestSelfReviewFindings(t *testing.T) {
 	t.Parallel()
-	st, _, projectKey := newProjectStore(t)
+	st, pool, projectKey := newProjectStore(t)
 	ctx := context.Background()
 
 	t.Run("every disposition round-trips in order", func(t *testing.T) {
@@ -1948,7 +1981,6 @@ func TestSelfReviewFindings(t *testing.T) {
 			{Change: "kan-1", Angle: "myflow-fix", Note: "guard misses a case", Disposition: "fixed", Ref: "abc1234"},
 			{Change: "kan-1", Angle: "myflow-cost", Note: "needs a redesign", Disposition: "filed", Ref: "KAN-9"},
 			{Change: "kan-1", Angle: "myflow-improvement", Note: "not worth it", Disposition: "declined"},
-			{Change: "kan-1", Angle: "myflow-improvement", Note: "the panel caught it early", Disposition: "noted"},
 		}
 		for _, f := range in {
 			if _, err := st.RecordSelfReviewFinding(ctx, projectKey, f); err != nil {
@@ -1960,6 +1992,11 @@ func TestSelfReviewFindings(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("other change: %v", err)
 		}
+		if _, err := pool.Exec(ctx, `INSERT INTO self_review_findings (project_key, change, angle, note, disposition)
+			VALUES ($1, 'kan-1', 'myflow-improvement', 'the panel caught it early', 'noted')`, projectKey); err != nil {
+			t.Fatalf("seed a stored noted row: %v", err)
+		}
+		in = append(in, records.SelfReviewFinding{Angle: "myflow-improvement", Note: "the panel caught it early", Disposition: "noted"})
 		got, err := st.ListSelfReviewFindings(ctx, projectKey, "kan-1")
 		if err != nil || len(got) != len(in) {
 			t.Fatalf("ListSelfReviewFindings = %+v, %v, want %d rows", got, err, len(in))
@@ -1981,6 +2018,7 @@ func TestSelfReviewFindings(t *testing.T) {
 			"fixed with no ref":   {Change: "kan-3", Angle: a, Note: n, Disposition: "fixed"},
 			"filed with a sha":    {Change: "kan-3", Angle: a, Note: n, Disposition: "filed", Ref: "abc1234"},
 			"declined with a ref": {Change: "kan-3", Angle: a, Note: n, Disposition: "declined", Ref: "KAN-9"},
+			"noted":               {Change: "kan-3", Angle: a, Note: n, Disposition: "noted"},
 			"empty angle":         {Change: "kan-3", Note: n, Disposition: "declined"},
 			"empty note":          {Change: "kan-3", Angle: a, Disposition: "declined"},
 			"empty change":        {Angle: a, Note: n, Disposition: "declined"},
@@ -1999,8 +2037,8 @@ func TestSelfReviewFindings(t *testing.T) {
 			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "14a900ef"},
 			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "14a900ef"},
 			{Change: "kan-4", Angle: "flow-fix", Note: "the landing's own row", Disposition: "fixed", Ref: "b0d0cdd5"},
-			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "noted"},
-			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "noted"},
+			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "declined"},
+			{Change: "kan-4", Angle: "flow-cost", Note: "an observation", Disposition: "declined"},
 		}
 		var ids []int64
 		for _, f := range writes {
