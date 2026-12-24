@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"github.com/tweety53/agents/stats/internal/guard/core"
 	"io"
@@ -105,12 +106,25 @@ func StopProcesses(env core.Env, worktrees []string, stdout io.Writer) (int, str
 
 // StopDesignProcesses stops what still runs from change name's design worktree
 // (`<design clone>-worktrees/<name>`, the designer's `serve` server). The
-// worktree itself stays. A project with no `design repo` row has none.
+// worktree itself stays. A project with no `design_repo` has none. Settings
+// that cannot be read are reported and stop nothing: a cleanup is never
+// blocked by this.
 func StopDesignProcesses(env core.Env, main, name string, stdout io.Writer) {
-	cfg, _ := os.ReadFile(filepath.Join(main, ".flow", "project.md"))
-	clone, _, ok := core.DesignRepoRow(main, core.Cells(string(cfg)))
-	if !ok {
+	p, err := core.LoadProject(env, main)
+	if errors.Is(err, core.ErrProjectNotConfigured) {
 		return
+	}
+	if err != nil {
+		fmt.Fprintf(stdout, "design processes not stopped: %s\n", core.Sanitize(err.Error()))
+		return
+	}
+	v := p.VisualVerification
+	if v == nil || v.DesignRepo == nil || v.DesignRepo.Path == "" {
+		return
+	}
+	clone := v.DesignRepo.Path
+	if !filepath.IsAbs(clone) {
+		clone = filepath.Join(main, clone)
 	}
 	StopProcesses(env, []string{filepath.Join(clone+"-worktrees", name)}, stdout)
 }
@@ -164,12 +178,12 @@ func cut(s string, n int) string {
 //     new worktree's HEAD, persisted at once by `flow state add-worktree` (its failure,
 //     or the flowBase write's, removes the worktree and any branch this run created); then
 //     `flow-guard ignore-scratch <worktree>` (its exit 1 stops the run).
-//  3. `## worktree setup`'s fenced lines run in order from the worktree root (KickoffSetup).
+//  3. `worktree_setup`'s lines run in order from the worktree root (KickoffSetup).
 //  4. `git -C <worktree> push -u origin flow/<name>`.
 //
 // stdout on success: `worktree: <path>`, `merge-base: <sha>`. Exit 0 done; 1 a step stopped the run (its output relayed; the worktree
 // already persisted when step 2 got that far); 2 usage, no `flow`, no resolvable default branch,
-// project-get cannot answer, or an unresolvable path.
+// settings that cannot be read, or an unresolvable path.
 func init() {
 	core.Registry["kickoff-worktree"] = kickoffWorktree
 }
@@ -198,21 +212,19 @@ func Stdout(env core.Env, dir, name string, args ...string) (int, string) {
 	return r.Code, string(r.Stdout)
 }
 
-// Fenced is every line inside a ``` fence of body, in order: the commands
-// of a `## worktree setup` section, never its fence markers or prose.
-func Fenced(body string) []string {
-	var cmds []string
-	in := false
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(l), "```") {
-			in = !in
-			continue
-		}
-		if in && strings.TrimSpace(l) != "" {
-			cmds = append(cmds, l)
-		}
+// CommittedSettings is root's settings at HEAD (core.LoadProjectHead), empty
+// when the project has none. The loader's warning goes to stderr under self,
+// the calling guard. An error's message can quote the file: print it through
+// core.Sanitize.
+func CommittedSettings(env core.Env, root, key, self string, stderr io.Writer) (*core.Project, error) {
+	p, warning, err := core.LoadProjectHead(env, root, key)
+	if warning != "" {
+		fmt.Fprintf(stderr, "%s: WARNING: %s\n", self, core.Sanitize(warning))
 	}
-	return cmds
+	if errors.Is(err, core.ErrProjectNotConfigured) {
+		return &core.Project{}, nil
+	}
+	return p, err
 }
 
 func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int {
@@ -409,7 +421,7 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 		return 1
 	}
 
-	// 3. The project's worktree setup, fenced lines only, in order.
+	// 3. The project's worktree setup, line by line, in order.
 	if rc := KickoffSetup(env, wt, self, stderr); rc != 0 {
 		return rc
 	}
@@ -422,29 +434,31 @@ func kickoffWorktree(args []string, env core.Env, stdout, stderr io.Writer) int 
 	return 0
 }
 
-// KickoffSetup runs wt's `## worktree setup` fenced lines, in order, from wt:
-// 0 done or none declared, 1 a command failed (named, its output relayed),
-// 2 project-get cannot answer. stdout alone is the section body; a warning
-// project-get prints on stderr is relayed, never parsed as a command.
+// KickoffSetup runs the lines of wt's `worktree_setup` commands, each on its
+// own, in order, from wt: 0 done or none declared, 1 a command failed (named,
+// its output relayed), 2 the settings cannot be read, and nothing ran.
 func KickoffSetup(env core.Env, wt, self string, stderr io.Writer) int {
-	var body, getErr bytes.Buffer
-	switch rc := core.Nested("project-get", []string{wt, "worktree setup"}, env, &body, &getErr); rc {
-	case 0:
-		fmt.Fprint(stderr, getErr.String())
-		for _, c := range Fenced(body.String()) {
-			if rc, cout := runCombined(env, wt, "bash", "-c", c); rc != 0 {
-				fmt.Fprintf(stderr, "%s: worktree setup command failed (exit %d): %s\n", self, rc, c)
-				fmt.Fprint(stderr, cout)
-				core.Reason(env, "worktree-setup-command-failed")
-				return 1
-			}
-		}
-	case 1:
-		fmt.Fprintf(stderr, "%s: no ## worktree setup declared — skipped\n", self)
-	default:
-		fmt.Fprint(stderr, getErr.String())
-		core.Reason(env, "project-get-failed")
+	p, err := CommittedSettings(env, wt, "worktree_setup", self, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %s\n", self, core.Sanitize(err.Error()))
+		core.Reason(env, "project-settings-refused")
 		return 2
+	}
+	if p.WorktreeSetup == nil || strings.TrimSpace(string(p.WorktreeSetup.Commands)) == "" {
+		fmt.Fprintf(stderr, "%s: no worktree_setup declared — skipped\n", self)
+		return 0
+	}
+	for c := range strings.Lines(string(p.WorktreeSetup.Commands)) {
+		c = strings.TrimSuffix(c, "\n")
+		if strings.TrimSpace(c) == "" {
+			continue
+		}
+		if rc, cout := runCombined(env, wt, "bash", "-c", c); rc != 0 {
+			fmt.Fprintf(stderr, "%s: worktree setup command failed (exit %d): %s\n", self, rc, core.Sanitize(c))
+			fmt.Fprint(stderr, cout)
+			core.Reason(env, "worktree-setup-command-failed")
+			return 1
+		}
 	}
 	return 0
 }

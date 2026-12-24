@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tweety53/agents/stats/internal/guard/core"
 	"github.com/tweety53/agents/stats/internal/modelpolicy"
 )
 
@@ -61,7 +62,7 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	seen := 0
-	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow/project.md", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts") {
+	for rel, body := range readTree(t, root, []string{"skills", "rules", ".flow/project.yaml", "CLAUDE.md", "README.md"}, ".md", ".mdc", ".tsx", ".ts", ".yaml") {
 		for _, m := range slashCommand.FindAllStringSubmatch(body, -1) {
 			seen++
 			if _, err := os.Stat(filepath.Join(root, "skills", m[1], "SKILL.md")); err != nil {
@@ -71,6 +72,14 @@ func TestNoStaleSlashCommand(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("no /flow command found: the scan is broken")
+	}
+}
+
+// TestProjectSettingsLoad: this repository's own settings file passes the loader every guard uses.
+func TestProjectSettingsLoad(t *testing.T) {
+	t.Parallel()
+	if _, err := core.LoadProject(core.Env{}, repoRoot(t)); err != nil {
+		t.Fatal(err)
 	}
 }
 

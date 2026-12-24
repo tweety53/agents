@@ -19,7 +19,7 @@ package main
 //      fetch origin` + `git rebase origin/<base>` — a failing rebase is
 //      refused and left in place for the operator to resolve;
 //   3. Check: HEAD tracking a path under .flow/changes — refused, naming it;
-//   4. a declared `## lint` list whose flow-lint-green does not hold HEAD —
+//   4. a declared `lint` list whose flow-lint-green does not hold HEAD —
 //      refused (no Lint hook): a rebase that moved HEAD needs the list run again;
 //   5. BeforePush begins `flow stage begin -command /flow-interactive -stage
 //      flow.land -request <n>` once; a push the moved base rejects re-syncs
@@ -157,7 +157,13 @@ func runInteractiveLand(ctx context.Context, deps cmdDeps, args []string, getenv
 			}
 			return err
 		},
-		NeedLint: func() bool { return lintDeclared(deps, *wt, getenv) },
+		NeedLint: func() (bool, error) {
+			declared, err := lintDeclared(deps, *wt, getenv, stderr)
+			if err != nil {
+				err = errors.New(core.Sanitize(err.Error()))
+			}
+			return declared, err
+		},
 		BeforePush: func(bool) error {
 			if begun {
 				return nil

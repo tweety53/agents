@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
 
@@ -12,34 +11,25 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
-var (
-	icCellOpen    = regexp.MustCompile("^[ ]*`")
-	icCellClose   = regexp.MustCompile("`[ ]*$")
-	icWorkspaceID = regexp.MustCompile(`^[A-Za-z0-9_.-]*$`)
-)
+var icWorkspaceID = regexp.MustCompile(`^[A-Za-z0-9_.-]*$`)
 
-// workspaceCommand returns the Runs cell of verb's row in m's
-// `## workspace isolation` command table, or "".
-func (c *ic) workspaceCommand(m, verb string) string {
+// workspaceCommands returns the `remove` and `orphans` commands of m's
+// committed `workspace_isolation`, each "" when not declared. failed is that
+// the settings cannot be read, printed as a failed removal: read as "none
+// declared", they would leave the workspace behind unreported.
+func (c *ic) workspaceCommands(m string) (remove, orphans string, failed bool) {
 	env := c.env
-	env.Dir = "/"
-	var out bytes.Buffer
-	core.Nested("project-get", []string{m, "workspace isolation"}, env, &out, io.Discard)
-	for _, l := range core.ReadLines(out.String()) {
-		f := strings.Split(l, "|")
-		if len(f) < 2 {
-			continue
-		}
-		if strings.NewReplacer(" ", "", "`", "").Replace(f[1]) != verb {
-			continue
-		}
-		r := ""
-		if len(f) > 2 {
-			r = f[2]
-		}
-		return icCellClose.ReplaceAllString(icCellOpen.ReplaceAllString(r, ""), "")
+	env.Dir = "/" // the caller's own directory may be a removed worktree
+	p, err := gitops.CommittedSettings(env, m, "workspace_isolation", c.prog, c.stderr)
+	if err != nil {
+		c.say("WORKSPACE-REMOVE-FAILED: " + m + " — " + gitops.Flat(err.Error()))
+		return "", "", true
 	}
-	return ""
+	w := p.WorkspaceIsolation
+	if w == nil {
+		return "", "", false
+	}
+	return strings.TrimSpace(string(w.Remove)), strings.TrimSpace(string(w.Orphans)), false
 }
 
 func icWithID(command, id string) string {
@@ -147,20 +137,21 @@ func (c *ic) cleanup() error {
 	c.relay(stopped.String())
 	id := gitops.WorkspaceID(c.name)
 	for _, m := range c.mains {
-		row, _ := c.removeWorkspace(m, id)
+		remove, orphans, failed := c.workspaceCommands(m)
+		if failed {
+			continue
+		}
+		c.removeWorkspace(m, remove, id)
+		if remove == "" || id == "" {
+			continue
+		}
 		for _, b := range tasks[m] {
-			if row != "" {
-				c.removeWorkspace(m, gitops.WorkspaceID(b))
-			}
+			c.removeWorkspace(m, remove, gitops.WorkspaceID(b))
 		}
-		if row == "" {
+		if orphans == "" {
 			continue
 		}
-		orow := c.workspaceCommand(m, "orphans")
-		if orow == "" {
-			continue
-		}
-		out, rc := c.out(m, "bash", "-c", orow)
+		out, rc := c.out(m, "bash", "-c", orphans)
 		if rc != 0 {
 			c.say(fmt.Sprintf("WORKSPACE-ORPHANS-FAILED: %s — exit %d", m, rc))
 			continue
@@ -173,7 +164,7 @@ func (c *ic) cleanup() error {
 				c.say("WORKSPACE-ORPHAN-REMOVE-FAILED: " + o + " — refused, not an id")
 				continue
 			}
-			if rc := c.bashIn(m, icWithID(row, o)); rc == 0 {
+			if rc := c.bashIn(m, icWithID(remove, o)); rc == 0 {
 				c.say("WORKSPACE-ORPHAN-REMOVED: " + o)
 			} else {
 				c.say(fmt.Sprintf("WORKSPACE-ORPHAN-REMOVE-FAILED: %s — exit %d", o, rc))
@@ -222,20 +213,20 @@ func (c *ic) cleanup() error {
 	return nil
 }
 
-// removeWorkspace runs m's `remove` row for workspace id, printing its verdict
-// line: the row, "" when none is declared or id is empty, and whether it failed.
-func (c *ic) removeWorkspace(m, id string) (row string, failed bool) {
-	row = c.workspaceCommand(m, "remove")
-	if row == "" || id == "" {
+// removeWorkspace runs m's remove command for workspace id, printing its
+// verdict line, and returns whether it failed. With no command or no id it
+// removes nothing.
+func (c *ic) removeWorkspace(m, remove, id string) (failed bool) {
+	if remove == "" || id == "" {
 		c.say("WORKSPACE: " + m + " — skipped, no remove command declared")
-		return "", false
+		return false
 	}
-	if rc := c.bashIn(m, icWithID(row, id)); rc != 0 {
+	if rc := c.bashIn(m, icWithID(remove, id)); rc != 0 {
 		c.say(fmt.Sprintf("WORKSPACE-REMOVE-FAILED: %s — exit %d", m, rc))
-		return row, true
+		return true
 	}
 	c.say("WORKSPACE-REMOVED: " + m)
-	return row, false
+	return false
 }
 
 func (c *ic) bashIn(dir, command string) int {

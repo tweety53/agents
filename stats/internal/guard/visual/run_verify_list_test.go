@@ -17,16 +17,17 @@ import (
 )
 
 // rvlWorld is a worktree wt on branch main, at HEAD h1 on a clean tree, its
-// git files under gd, whose `project-get` answers per list.
+// git files under gd, whose settings declare lists.
 type rvlWorld struct {
 	wt, gd string
+	lists  string // the settings' list sections
 	fx     *guardtest.FakeExec
 	env    core.Env
 	ran    []string // each list command's script, in start order
 	cmdEnv [][]string
 }
 
-func rvlSetup(t *testing.T, lists map[string]string, vars ...string) *rvlWorld {
+func rvlSetup(t *testing.T, lists map[string][]string, vars ...string) *rvlWorld {
 	t.Helper()
 	w := &rvlWorld{wt: t.TempDir(), gd: t.TempDir(), fx: &guardtest.FakeExec{Answers: map[string]core.Result{}}}
 	g := "git -C " + w.wt + " "
@@ -37,12 +38,19 @@ func rvlSetup(t *testing.T, lists map[string]string, vars ...string) *rvlWorld {
 	for _, f := range []string{"flow-lint-green", "flow-test-green", "flow-verify-failed"} {
 		a[g+"rev-parse --path-format=absolute --git-path "+f] = ok(filepath.Join(w.gd, f) + "\n")
 	}
-	for l, body := range lists {
-		a["flow-guard project-get "+w.wt+" "+l] = ok(body)
-	}
+	w.declare(t, lists)
 	w.env = fakeEnv("/", w.fx, append([]string{"TMPDIR=" + t.TempDir()}, vars...)...)
-	w.env.Nest = w.fx.Nest
 	return w
+}
+
+// declare writes w's settings: lists, each its commands.
+func (w *rvlWorld) declare(t *testing.T, lists map[string][]string) {
+	t.Helper()
+	w.lists = ""
+	for l, cmds := range lists {
+		w.lists += l + ":\n  commands: |\n    " + strings.Join(cmds, "\n    ") + "\n"
+	}
+	guardtest.WriteFile(t, filepath.Join(w.wt, ".flow", "project.yaml"), w.lists)
 }
 
 // commands answers every list command by run: its output and exit code.
@@ -66,7 +74,7 @@ func (w *rvlWorld) run(args ...string) (int, string, string) {
 	return runGuard("run-verify-list", args, w.env)
 }
 
-const isolated = "## workspace isolation\n\n| Resource | Variable | Default | In a workspace |\n"
+const isolated = "workspace_isolation:\n  remove: |\n    true\n"
 
 // notLoaded is each case in which a worktree's own workspace is not loaded:
 // its branch and WORKSPACE_ID.
@@ -80,18 +88,15 @@ var notLoaded = []struct{ name, branch, id, want string }{
 // load puts w in a project with isolation, on branch, with WORKSPACE_ID id.
 func (w *rvlWorld) load(t *testing.T, branch, id string) {
 	t.Helper()
-	guardtest.WriteFile(t, filepath.Join(w.wt, ".flow", "project.md"), isolated)
+	guardtest.WriteFile(t, filepath.Join(w.wt, ".flow", "project.yaml"), w.lists+isolated)
 	w.fx.Answers["git -C "+w.wt+" symbolic-ref --quiet --short HEAD"] = ok(branch + "\n")
 	w.env = fakeEnv("/", w.fx, "TMPDIR="+t.TempDir(), "WORKSPACE_ID="+id)
-	w.env.Nest = w.fx.Nest
 }
-
-func fence(lines ...string) string { return "```bash\n" + strings.Join(lines, "\n") + "\n```\n" }
 
 func TestRvlParse(t *testing.T) {
 	t.Parallel()
-	cmds, conc := rvlParse("prose\n```bash\n# note\na\n\n# concurrent\nb\nc\n```\nd\n```bash \ne\n```")
-	if !reflect.DeepEqual(cmds, []string{"a", "b", "c", "e"}) || !reflect.DeepEqual(conc, []bool{false, true, false, false}) {
+	cmds, conc := rvlParse("# note\na <\n\n# concurrent\n  b\nc\n")
+	if !reflect.DeepEqual(cmds, []string{"a <", "  b", "c"}) || !reflect.DeepEqual(conc, []bool{false, true, false}) {
 		t.Fatalf("cmds %q concurrent %v", cmds, conc)
 	}
 }
@@ -104,7 +109,7 @@ func TestRvlRace(t *testing.T) {
 }
 
 func TestRunVerifyListRefusals(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"test": fence("ok"), "lint": fence("go vet <pkg>")})
+	w := rvlSetup(t, map[string][]string{"test": {"ok"}, "lint": {"go vet <pkg>"}})
 	w.commands(t, func(string) (string, int) { t.Error("a command ran"); return "", 0 })
 	cases := []struct {
 		name string
@@ -125,20 +130,40 @@ func TestRunVerifyListRefusals(t *testing.T) {
 			t.Errorf("%s: rc=%d stdout=%q stderr=%q, want 2 with %q", tc.name, rc, out, errOut, tc.want)
 		}
 	}
-	w.fx.Answers["flow-guard project-get "+w.wt+" test"] = fail(2, "boom\n")
-	if rc, _, errOut := w.run(w.wt, "test"); rc != 2 || !strings.Contains(errOut, "boom") {
-		t.Errorf("project-get exit 2: rc=%d stderr=%q, want 2", rc, errOut)
-	}
-	w.fx.Answers["flow-guard project-get "+w.wt+" test"] = fail(1, "")
+	w.declare(t, map[string][]string{"lint": {"a"}})
 	if rc, _, _ := w.run(w.wt, "test"); rc != 3 {
 		t.Errorf("undeclared list: rc=%d, want 3", rc)
+	}
+	for _, b := range brokenSettings {
+		breakSettings(t, w.wt, b.file, b.body)
+		if rc, _, errOut := w.run(w.wt, "test"); rc != 2 || !strings.Contains(errOut, b.want) {
+			t.Errorf("%s settings: rc=%d stderr=%q, want 2 with %q", b.name, rc, errOut, b.want)
+		}
+	}
+}
+
+// The lists are HEAD's: an uncommitted edit warns and changes nothing, and
+// broken settings at HEAD refuse the run whatever the working tree holds.
+func TestRunVerifyListReadsHead(t *testing.T) {
+	w := rvlSetup(t, map[string][]string{"lint": {"edited"}})
+	w.commands(t, func(string) (string, int) { return "", 0 })
+	w.fx.Answers["git -C "+w.wt+" ls-tree HEAD .flow/project.yaml .flow/project.md"] = ok("100644 blob abc\t.flow/project.yaml\n")
+	blob := "git -C " + w.wt + " cat-file blob abc"
+	w.fx.Answers[blob] = ok("lint:\n  commands: |\n    landed\n")
+	if rc, _, errOut := w.run(w.wt, "lint"); rc != 0 || !slices.Equal(w.ran, []string{"landed"}) || !strings.Contains(errOut, "differs from HEAD on lint") {
+		t.Errorf("rc=%d ran=%q stderr=%q, want HEAD's list and a warning", rc, w.ran, errOut)
+	}
+	w.ran = nil
+	w.fx.Answers[blob] = ok(brokenSettings[0].body)
+	if rc, _, errOut := w.run(w.wt, "lint,test"); rc != 2 || len(w.ran) != 0 || strings.Count(errOut, brokenSettings[0].want) != 1 {
+		t.Errorf("broken HEAD: rc=%d ran=%q stderr=%q, want 2, one message and no command", rc, w.ran, errOut)
 	}
 }
 
 // In a project with workspace isolation no command runs unless the worktree's
 // own workspace is loaded.
 func TestRunVerifyListWorkspace(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"lint": fence("a"), "test": fence("b")})
+	w := rvlSetup(t, map[string][]string{"lint": {"a"}, "test": {"b"}})
 	w.commands(t, func(string) (string, int) { return "", 0 })
 	for _, tc := range notLoaded {
 		w.load(t, tc.branch, tc.id)
@@ -146,11 +171,11 @@ func TestRunVerifyListWorkspace(t *testing.T) {
 			t.Errorf("%s: rc=%d ran=%q stdout=%q stderr=%q, want 2 with %q and no command", tc.name, rc, w.ran, out, errOut, tc.want)
 		}
 	}
-	project := filepath.Join(w.wt, ".flow", "project.md")
+	project := filepath.Join(w.wt, ".flow", "project.yaml")
 	os.Remove(project)
 	guardtest.Mkdir(t, project)
-	if rc, _, errOut := w.run(w.wt, "lint,test"); rc != 2 || len(w.ran) != 0 || !strings.Contains(errOut, "cannot tell whether") {
-		t.Errorf("unreadable project.md: rc=%d ran=%q stderr=%q, want 2 and no command", rc, w.ran, errOut)
+	if rc, _, errOut := w.run(w.wt, "lint,test"); rc != 2 || len(w.ran) != 0 || !strings.Contains(errOut, "is not a regular file") {
+		t.Errorf("unreadable project.yaml: rc=%d ran=%q stderr=%q, want 2 and no command", rc, w.ran, errOut)
 	}
 	os.Remove(project)
 	id := gitops.WorkspaceID("x-t1")
@@ -162,7 +187,7 @@ func TestRunVerifyListWorkspace(t *testing.T) {
 
 // A test list reports every command in order and classifies each failure.
 func TestRunVerifyListTestVerdict(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"test": fence("pass", "gotest", "plain", "race", "long")})
+	w := rvlSetup(t, map[string][]string{"test": {"pass", "gotest", "plain", "race", "long"}})
 	w.commands(t, func(s string) (string, int) {
 		switch s {
 		case "gotest":
@@ -203,7 +228,7 @@ func TestRunVerifyListTestVerdict(t *testing.T) {
 
 // A passing run on a clean tree stamps HEAD; the next run skips the list.
 func TestRunVerifyListGreenStampAndSkip(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"test": fence("pass")})
+	w := rvlSetup(t, map[string][]string{"test": {"pass"}})
 	w.commands(t, func(string) (string, int) { return "", 0 })
 	if rc, out, _ := w.run(w.wt, "test"); rc != 0 || !strings.HasSuffix(out, "VERDICT: PASS\n") {
 		t.Fatalf("rc=%d out=%q", rc, out)
@@ -225,7 +250,7 @@ func TestRunVerifyListGreenStampAndSkip(t *testing.T) {
 
 // A passing lint-only run prints no verdict: only a test list earns PASS.
 func TestRunVerifyListLintOnlyPassPrintsNoVerdict(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"lint": fence("vet")})
+	w := rvlSetup(t, map[string][]string{"lint": {"vet"}})
 	w.commands(t, func(string) (string, int) { return "", 0 })
 	if rc, out, _ := w.run(w.wt, "lint"); rc != 0 || strings.Contains(out, "VERDICT") {
 		t.Fatalf("rc=%d out=%q, want 0 and no verdict", rc, out)
@@ -235,7 +260,7 @@ func TestRunVerifyListLintOnlyPassPrintsNoVerdict(t *testing.T) {
 // A comma run reports its lists in order under one VERDICT, an undeclared one
 // reported, a failing lint naming its command.
 func TestRunVerifyListCommaRun(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"lint": fence("# concurrent", "vet", "# concurrent", "fmt", "last"), "test": fence("pass")})
+	w := rvlSetup(t, map[string][]string{"lint": {"# concurrent", "vet", "# concurrent", "fmt", "last"}, "test": {"pass"}})
 	w.commands(t, func(s string) (string, int) {
 		if s == "fmt" {
 			return "", 1
@@ -247,7 +272,7 @@ func TestRunVerifyListCommaRun(t *testing.T) {
 		!strings.HasSuffix(out, "VERDICT: FAIL\n  failing: `fmt` — lint\n") {
 		t.Fatalf("rc=%d out=\n%s", rc, out)
 	}
-	w.fx.Answers["flow-guard project-get "+w.wt+" lint"] = fail(1, "")
+	w.declare(t, map[string][]string{"test": {"pass"}})
 	if rc, out, _ := w.run(w.wt, "lint,test"); rc != 0 || !strings.Contains(out, "- lint — not declared\n") || !strings.HasSuffix(out, "VERDICT: PASS\n") {
 		t.Fatalf("undeclared lint: rc=%d out=%q", rc, out)
 	}
@@ -256,7 +281,7 @@ func TestRunVerifyListCommaRun(t *testing.T) {
 // Every section runs to completion; each prints contiguously in list order,
 // and the run exits with the earliest-listed failing section's code.
 func TestRunVerifyListSectionsExitWithTheEarliestFailure(t *testing.T) {
-	w := rvlSetup(t, map[string]string{"test": fence("t1", "t2"), "lint": fence("go vet <pkg>")})
+	w := rvlSetup(t, map[string][]string{"test": {"t1", "t2"}, "lint": {"go vet <pkg>"}})
 	w.commands(t, func(s string) (string, int) {
 		if s == "t2" {
 			return "b1\nb2\n", 1

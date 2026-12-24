@@ -39,7 +39,7 @@ func TestInteractiveLand(t *testing.T) {
 		wt := filepath.Join(t.TempDir(), "wt")
 		repo := newFakeRepo(t, wt, "kan-1-x")
 		writeTestFile(t, filepath.Join(wt, ".gitignore"), ".flow/changes/\n")
-		writeTestFile(t, filepath.Join(wt, ".flow/project.md"), "# p\n\n## lint\n\n```bash\ntrue\n```\n")
+		writeTestFile(t, filepath.Join(wt, ".flow/project.yaml"), "lint:\n  commands: |\n    true\n")
 		if err := os.MkdirAll(filepath.Join(wt, ".flow/changes/kan-1-x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -268,6 +268,23 @@ func TestInteractiveLand(t *testing.T) {
 		}
 		failedEnd(t, fx)
 	})
+	// Refused settings are not "no lint list": nothing is pushed.
+	for name, c := range map[string][3]string{
+		"invalid settings":  {"project.yaml", "glosary: g.md\n", "unknown key `glosary`"},
+		"outdated settings": {"project.md", "## lint\n", "merge the base branch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newFixture(t)
+			stamp(t, fx, head)
+			if err := os.Remove(filepath.Join(fx.wt, ".flow/project.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(fx.wt, ".flow", c[0]), c[1])
+			code, _, stderr := landCall(fx)
+			refused(t, fx, code, stderr, c[2])
+		})
+	}
 	t.Run("usage", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

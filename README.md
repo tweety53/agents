@@ -92,14 +92,14 @@ one flag is `--base <branch>` (bare branch name, no remote prefix) on the run th
 | State | What happens | Your gate |
 |-------|--------------|-----------|
 | `STARTED` | Plan in one warm session (inline Q&A), write `plan.md` and `tasks.md`, then run tool-less `plan-check` | `/clear`, then `/flow <name>` |
-| `IN_PROGRESS` | Implement in a worktree (TDD per task), review panel, lint and tests, staged diff | Only when a question is open: otherwise the same run lands it. Describe a fix and `/flow` re-runs without moving the state; a bare `/flow` lands it |
+| `IN_PROGRESS` | Implement in a worktree (TDD per task), review panel, lint and tests, staged diff | When a question is open, or you have not named a landing route this session: otherwise the same run lands it. Describe a fix and `/flow` re-runs without moving the state; a bare `/flow` lands it |
 | `FINISHED` | Cleanup: verify the merge, save to flowd, remove worktrees and branches, issue to Done | none |
 
 - **The gate is the state.** No command exists just to record that you reviewed something.
-- **Landing** follows the project's `## default landing route`: open a PR, merge and push, or manual.
+- **Landing** takes the route you name in each session; when you named none, the run stops and asks how the change should land.
 - **Plan check** (`flow-guard plan-check`) is a tool-less review of `plan.md` and `tasks.md` that decides each task's dependencies and paths, the review panel and visual verification. An unusable model answer stops planning with its cause.
 - **Pair choice** (`flow-guard pair-judge`) picks the model and effort of every subagent from its role's allowed pairs, reviewers included; on Antigravity, from the role's `agy/*` pairs. A role with no pair for the harness is refused.
-- **Checks** are two guards. `flow-guard run-verify-list` runs a worktree's `## lint` and `## test`; once they pass, `flow-guard run-visual` runs the `## visual verification` checks when a worktree passed to it changes `ui paths`. In a project with `## workspace isolation`, both refuse to run unless the variables of that worktree's own workspace are loaded (`flow-guard prepare-workspace`).
+- **Checks** are two guards. `flow-guard run-verify-list` runs a worktree's `lint` and `test` command lists; once they pass, `flow-guard run-visual` runs the `visual_verification` checks when a worktree passed to it changes `ui_paths`. In a project with `workspace_isolation`, both refuse to run unless the variables of that worktree's own workspace are loaded (`flow-guard prepare-workspace`).
 - **Working files** of a change (plan, prompts, reports, diffs) live in `.flow/changes/<name>/` of its worktrees and are never committed.
 
 Canonical files are listed under **What is where**.
@@ -128,7 +128,7 @@ Every step a run marks in `flowd`, by key. The names come from `stats/internal/s
 | `rules/` | `agent-baseline.md`, the one global rules file |
 | `agents/` | Subagent types `flow-{low,medium,high,xhigh}` |
 | `stats/` | `flowd`, the `flow` CLI, every guard (`internal/guard/`), the hooks (`internal/guard/hook/`, built into `~/.claude/hooks/flow-guard-hook` and `~/.gemini/config/hooks/flow-guard-hook` from `cmd/flow-guard-hook`) and the web UI (`web/`) |
-| `.flow/project.md` | This repository's own flow config: lint, test, run, stop |
+| `.flow/project.yaml` | This repository's own flow config |
 | `setup.sh` | The installer's bootstrap: builds `flow` from this checkout and runs `flow setup` (`stats/cmd/flow/setup.go`) |
 
 ### Canonical file per topic
@@ -156,47 +156,43 @@ Every step a run marks in `flowd`, by key. The names come from `stats/internal/s
 
 ## Project config
 
-Optional sections of a project's `.flow/project.md`.
+A project's settings are `.flow/project.yaml`; every key is optional. `flow-guard project-get <root> <key>` prints one value by its dotted key (`lint`, `visual_verification.verify`).
 
-```markdown
-## qa
+| Key | Holds |
+|-----|-------|
+| `apps` | a list of `name`, `root`, `kind`, `url`, `notes` |
+| `run`, `stop`, `lint`, `test`, `worktree_setup`, `post_land` | `commands`, `notes` |
+| `credentials` | text about test accounts |
+| `glossary` | the glossary file |
+| `panel_diff_exclude` | globs left out of the review panel's diff |
+| `qa` | `driver` (`playwright-cli` for DOM web apps, `playwright-canvas` for canvas apps), `viewport` (`<w>x<h>`), `helpers`, `accounts`; runs QA on every change (`skills/flow/qa.md`) |
+| `graph_check` | `paths` (globs of the backend files the graph links), `graph` (the graph file, relative to the project root), `select` (the command that runs the tests the graph selects for a diff), `notes`; checked when a diff touches `paths` (`skills/flow/graph-check.md`) |
+| `visual_verification` | `ui_paths`, `regression_checkout`, `design_repo` (`path`, `remote`), `mockups`, the commands `setup`, `start`, `stop`, `verify`, `capture`, `specs`, `fingerprint`, and `notes` |
+| `workspace_isolation` | `resources` (a list of `kind`, `variable`, `default`, `workspace`), the commands `create`, `remove`, `orphans`, and `notes` |
 
-| Setting | Value |
-|---------|-------|
-| `driver` | `playwright-cli` (DOM web apps) or `playwright-canvas` (canvas apps) |
-| `viewport` | `<w>x<h>` |
-| `helpers` | optional path to browser-driver helpers for the app or account setup |
-| `accounts` | optional pointer to seeded test accounts (e.g. `## credentials`) |
+```yaml
+lint:
+  commands: |
+    # concurrent
+    gofmt -l .
+    go vet ./...
+post_land:
+  commands: |
+    make restart
+  notes: |
+    Instructions for the agent.
 ```
 
-`## qa` runs QA on every change (`skills/flow/qa.md`).
-
-```markdown
-## graph check
-
-| Setting | Value |
-|---------|-------|
-| `paths` | comma-separated globs of the backend files the graph links |
-| `graph` | the graph file, relative to the project root (`../<graph repo>/<graph file>`) |
-| `select` | the command that runs the tests the graph selects for a diff |
-```
-
-`## graph check` checks the test-selection graph when a diff touches `paths` (`skills/flow/graph-check.md`).
-
-````markdown
-## post-land
-
-```bash
-<command>
-```
-````
-
-`## post-land` runs after a change lands and the main checkout is fast-forwarded: the fenced commands run there as one `bash -e` script, with `FLOW_POST_LAND_FROM` and `FLOW_POST_LAND_TO` set to the old and new commit. A failure prints `POST-LAND-FAILED`. A main checkout with tracked changes is never fast-forwarded.
+- **Commands are `|` literal blocks**, every `commands` value and every command named above; any other style is refused, as is an unknown or duplicate key, a tag, an anchor or a second document.
+- **`lint` and `test`** hold one command per line; blank and `#` lines are skipped, and `# concurrent` marks the next command. `worktree_setup` runs each line on its own.
+- **`post_land`** runs after a change lands and the main checkout is fast-forwarded: the block runs there as one `bash -e` script, with `FLOW_POST_LAND_FROM` and `FLOW_POST_LAND_TO` set to the old and new commit. A failure prints `POST-LAND-FAILED`. A main checkout with tracked changes is never fast-forwarded.
+- **`notes`** are instructions the agents follow.
+- **Outdated file:** a checkout with `.flow/project.md` and no `.flow/project.yaml` is refused; merge the base branch.
 
 ## Developing this repository
 
 From `stats/`: `gofmt -w .`, `go vet ./...`, and `cd web && npx tsc -b` must exit clean. The test rules are
-`docs/testing-rules.md` and the test commands are `.flow/project.md`'s `## test`; the full lint list is its `## lint`. After a change
+`docs/testing-rules.md` and the test commands are `test` in `.flow/project.yaml`; the full lint list is its `lint`. After a change
 lands, run `./setup.sh global` and `make -C stats restart` so the next run uses it.
 
 - **Live through links:** edits to existing skills (phase and prompt files included), agent definitions and `rules/agent-baseline.md`.

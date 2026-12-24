@@ -115,7 +115,7 @@ func workspaceRemove(args []string, env core.Env, stdout, stderr io.Writer) int 
 		gitops.StopProcesses(env, []string{wt}, stdout)
 	}
 	c := &ic{env: env, stdout: stdout, stderr: stderr, prog: "workspace-remove", childEnv: core.ChildEnv(env)}
-	if _, f := c.removeWorkspace(repo, gitops.WorkspaceID(branch)); f {
+	if remove, _, unread := c.workspaceCommands(repo); unread || c.removeWorkspace(repo, remove, gitops.WorkspaceID(branch)) {
 		failed = true
 	}
 	switch {

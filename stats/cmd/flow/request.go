@@ -20,6 +20,8 @@ import (
 
 	"github.com/tweety53/agents/stats/internal/client"
 	"github.com/tweety53/agents/stats/internal/guard"
+	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/land"
 	"github.com/tweety53/agents/stats/internal/records"
 	"github.com/tweety53/agents/stats/internal/stages"
@@ -217,7 +219,7 @@ func sessionWorktree(deps cmdDeps, dir, change string) string {
 // a same-repo request, else the session's worktree), commit an ancestor of
 // origin/<base> and base an ancestor of commit, the scratch directory
 // gitignored in the session's worktree and tracked at commit by no path, commit the sha the
-// checkout's flow-lint-green holds when it declares a `## lint` list (a
+// checkout's flow-lint-green holds when it declares a `lint` list (a
 // green lint list stamped it — kan-1081 self-review, F1), the request's
 // latest /flow-interactive flow.verify run ended completed, and -- when
 // check-visual-trigger matches base..commit's files -- that same run
@@ -279,7 +281,11 @@ func gateLandedRequest(ctx context.Context, deps cmdDeps, f recordIdentityFlags,
 	if first != "" {
 		return refuse("-commit %s tracks %s — untrack scratch files (git rm -r --cached .flow/changes), land that, and end again", commit, first)
 	}
-	if lintDeclared(deps, wt, getenv) {
+	declared, err := lintDeclared(deps, wt, getenv, stderr)
+	if err != nil {
+		return refuse("%s", core.Sanitize(err.Error()))
+	}
+	if declared {
 		if green := land.LintGreen(deps.Exec, nil, wt); green != commit {
 			return refuse("-commit %s is not the commit a green lint list stamped (flow-lint-green holds %q) — run flow-guard run-verify-list %s lint on it (step 4) and end again", commit, green, wt)
 		}
@@ -376,10 +382,15 @@ func scratchTracked(deps cmdDeps, wt, commit string) (string, error) {
 	return first, nil
 }
 
-// lintDeclared reports whether wt's .flow/project.md declares a `## lint`
-// list: with none, no list could stamp flow-lint-green.
-func lintDeclared(deps cmdDeps, wt string, getenv func(string) string) bool {
-	return guard.Registry["project-get"]([]string{wt, "lint"}, deps.guardEnv(getenv, wt), io.Discard, io.Discard) == 0
+// lintDeclared reports whether wt's settings declare a `lint` list: with
+// none, no list could stamp flow-lint-green. Settings the loader refuses are an
+// error, whose message can quote the file.
+func lintDeclared(deps cmdDeps, wt string, getenv func(string) string, stderr io.Writer) (bool, error) {
+	p, err := gitops.CommittedSettings(deps.guardEnv(getenv, wt), wt, "lint", "flow", stderr)
+	if err != nil {
+		return false, err
+	}
+	return p.Lint != nil, nil
 }
 
 // latestRequestRun reads the change's /flow-interactive runs of stage and

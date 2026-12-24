@@ -1,7 +1,7 @@
 package gitops
 
 import (
-	"io"
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,10 +16,11 @@ func TestReviewDiff(t *testing.T) {
 	small := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n"
 	big := "diff --git a/big.json b/big.json\n+++ b/big.json\n" + strings.Repeat("+0123456789abcdef0123456789abcdef\n", 4000)
 
-	for _, tc := range []struct {
+	type reviewDiffCase struct {
 		name     string
-		excludes string // project-get's stdout; "" and exclRc 1 when none declared
-		exclRc   int
+		file     string // the settings file, project.yaml when empty
+		settings string // its content, "" for no file
+		head     string // the settings at HEAD, "" for none
 		diff     core.Result
 		args     func(wt, out string) []string
 		wantRc   int
@@ -27,21 +28,29 @@ func TestReviewDiff(t *testing.T) {
 		lacks    string                   // a substring the file must not hold
 		wantErr  string
 		reason   string
-	}{
-		{name: "writes the combined diff under a header", diff: ok(small), exclRc: 1,
+	}
+	const vendor = "panel_diff_exclude: [\"vendor/**\"]\n"
+	cases := []reviewDiffCase{
+		{name: "writes the combined diff under a header", diff: ok(small),
 			wantFile: func(wt string) []string { return []string{"# worktree: " + wt + " — merge base " + base, "+two"} }},
-		{name: "an oversized file diff is replaced by a pointer", diff: ok(small + big), exclRc: 1,
+		{name: "an oversized file diff is replaced by a pointer", diff: ok(small + big),
 			wantFile: func(wt string) []string {
 				return []string{"+two", "big.json: diff omitted (132 KB) — see git -C " + wt + " diff -U0 --word-diff=porcelain " + base + " -- big.json\n"}
 			}, lacks: "0123456789abcdef"},
-		{name: "declared excludes become exclude pathspecs", diff: ok(small), exclRc: 0, excludes: "```\n# a comment\nvendor/**\n\n```\n",
+		{name: "declared excludes become exclude pathspecs", diff: ok(small), settings: "panel_diff_exclude: [\"vendor/**\", \"\"]\n",
 			wantFile: func(string) []string { return []string{"+two"} }},
-		{name: "a failing diff is exit 1", diff: failMsg(128, "bad revision\n"), exclRc: 1, wantRc: 1, wantErr: "DIFF-FAILED", reason: "diff-failed"},
+		{name: "HEAD's excludes win over the working tree's", diff: ok(small), settings: "panel_diff_exclude: [\"**\"]\n", head: vendor, wantErr: "review-diff: WARNING: ",
+			wantFile: func(string) []string { return []string{"+two"} }},
+		{name: "a failing diff is exit 1", diff: failMsg(128, "bad revision\n"), wantRc: 1, wantErr: "DIFF-FAILED", reason: "diff-failed"},
 		{name: "usage: no pair", diff: ok(""), args: func(_, out string) []string { return []string{out} }, wantRc: 2, wantErr: "usage: flow-guard review-diff", reason: "usage"},
 		{name: "usage: a malformed pair", diff: ok(""), args: func(_, out string) []string { return []string{out, "no-base-here"} }, wantRc: 2, wantErr: "expected <worktree>:<base>", reason: "usage"},
-		{name: "an unwritable output is exit 1", diff: ok(small), exclRc: 1, wantRc: 1, wantErr: "review-diff: mkdir", reason: "write-failed",
+		{name: "an unwritable output is exit 1", diff: ok(small), wantRc: 1, wantErr: "review-diff: mkdir", reason: "write-failed",
 			args: func(wt, out string) []string { return []string{wt + "/file/out.diff", wt + ":" + base} }},
-	} {
+	}
+	for _, b := range brokenSettings {
+		cases = append(cases, reviewDiffCase{name: b.name, file: b.file, settings: b.body, diff: ok(small), wantRc: 2, wantErr: b.want, reason: "project-settings-refused"})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
 			wt, bin, out := tmp+"/wt", tmp+"/bin", tmp+"/sub/final-review.diff"
@@ -52,17 +61,17 @@ func TestReviewDiff(t *testing.T) {
 				t.Fatal(err)
 			}
 			diffKey := bin + "/git -C " + wt + " -c core.quotePath=false diff --irreversible-delete " + base + " -- ."
-			if strings.Contains(tc.excludes, "vendor") {
+			if strings.Contains(tc.settings+tc.head, "vendor") {
 				diffKey += " :(glob,exclude)vendor/**"
 			}
-			f := newFx(tmp, map[string]core.Result{diffKey: tc.diff}, map[string]string{"PATH": bin})
-			f.env.Nest = func(name string, _ core.Func, args []string, _ core.Env, stdout, _ io.Writer) int {
-				if name != "project-get" || len(args) != 2 || args[1] != "panel diff exclude" {
-					return 99
-				}
-				io.WriteString(stdout, tc.excludes)
-				return tc.exclRc
+			answers := map[string]core.Result{diffKey: tc.diff}
+			if tc.head != "" {
+				answers = merge(answers, headSettings(wt, tc.head))
 			}
+			if tc.settings != "" {
+				guardtest.WriteFile(t, wt+"/.flow/"+cmp.Or(tc.file, "project.yaml"), tc.settings)
+			}
+			f := newFx(tmp, answers, map[string]string{"PATH": bin})
 			args := []string{out, wt + ":" + base}
 			if tc.args != nil {
 				args = tc.args(wt, out)

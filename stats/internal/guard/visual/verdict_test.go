@@ -123,12 +123,27 @@ func TestVisualVerdictGitFailure(t *testing.T) {
 	}
 }
 
+func TestVisualVerdictRefusesBrokenSettings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range brokenSettings {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			canon, _, _, env := vvConfigured(t)
+			vvReport(t, canon, "1", "PASS", "head: "+strings.Repeat("a", 40))
+			breakSettings(t, canon, tc.file, tc.body)
+			if rc, out, errOut := runGuard("visual-verdict", []string{"-change", "ch", canon}, env); rc != 2 || out != "" || !strings.Contains(errOut, tc.want) {
+				t.Fatalf("rc=%d stdout=%q stderr=%q, want 2 with %q", rc, out, errOut, tc.want)
+			}
+		})
+	}
+}
+
 // vvConfigured is a canonical worktree declaring `ui paths` and a change
 // whose `flow state` record names it and a sibling, both with a base.
 func vvConfigured(t *testing.T) (canon, sibling string, fx *guardtest.FakeExec, env core.Env) {
 	t.Helper()
 	canon, sibling = t.TempDir(), t.TempDir()
-	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtMinimal+"\n")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.yaml"), vtMinimal)
 	bin := fakeBin(t, "flow")
 	fx = vvFake(map[string]string{canon: "c1", sibling: "s1"})
 	fx.Answers[bin+"/flow state get -C "+canon+" ch"] = ok(`{"worktrees":{"` + canon + `":"cb","` + sibling + `":"sb"}}`)
@@ -151,7 +166,7 @@ func TestVisualVerdictCoversWorktreesWithAUIDiff(t *testing.T) {
 	}
 
 	fx.Answers[sibDiff] = ok("stats/web/src/App.tsx\x00")
-	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtSection("`front/**`")+"\n")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.yaml"), vtSection("front/**"))
 	verified := strings.Repeat("a", 40)
 	vvReport(t, canon, "1", "PASS", "head: "+verified)
 	since := "git -c core.quotePath=false -C " + sibling + " diff -z --no-renames --name-only " + verified + "..HEAD"
@@ -166,7 +181,7 @@ func TestVisualVerdictCoversWorktreesWithAUIDiff(t *testing.T) {
 	check(1, "STALE")
 
 	// A later commit off `ui paths` keeps the verdict.
-	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtSection("`front/stats/**`")+"\n")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.yaml"), vtSection("front/stats/**"))
 	fx.Answers[since] = ok("README.md\x00")
 	check(0, "PASS s1 "+sibling)
 
@@ -183,7 +198,7 @@ func TestVisualVerdictWithoutARecord(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	canon, sibling := filepath.Join(root, "a-worktrees", "ch"), filepath.Join(root, "b-worktrees", "ch")
-	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.md"), vtMinimal+"\n")
+	guardtest.WriteFile(t, filepath.Join(canon, ".flow", "project.yaml"), vtMinimal)
 	guardtest.WriteFile(t, filepath.Join(sibling, "x"), "")
 	head := strings.Repeat("a", 40)
 	vvReport(t, canon, "1", "PASS", "head: "+head)

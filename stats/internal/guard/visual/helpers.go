@@ -1,6 +1,9 @@
 package visual
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -37,3 +40,24 @@ func vvGitClean(env core.Env, args ...string) core.Call {
 
 // vvRun runs c through env.Exec.
 func vvRun(env core.Env, c core.Call) core.Result { return core.Runner(env)(c) }
+
+// visualSettings is root's `visual_verification` in the working tree, nil when
+// the project declares none. An error's message can quote the file: print it
+// through core.Sanitize.
+func visualSettings(env core.Env, root string) (*core.VisualVerification, error) {
+	p, err := core.LoadProject(env, root)
+	if errors.Is(err, core.ErrProjectNotConfigured) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p.VisualVerification, nil
+}
+
+// refuseSettings is guard name's exit 2 on settings the loader refused.
+func refuseSettings(env core.Env, name string, err error, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "%s: %s\n", name, core.Sanitize(err.Error()))
+	core.Reason(env, "project-settings-refused")
+	return 2
+}

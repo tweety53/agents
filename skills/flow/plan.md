@@ -35,13 +35,13 @@ Then write to `<changeRoot>`:
   - the approved decisions with the operator's answers;
   - risks: security, data, concurrency, UI;
   - verification, with `### Live check` when the change touches a running service or stored state;
-  - `### QA checklist` when the project declares `## qa`: user flows, edge cases, reload and back, connected screens;
+  - `### QA checklist` when the project declares `qa`: user flows, edge cases, reload and back, connected screens;
   - `## Undrawn` for every user-visible element without a mockup;
   - each mockup frame, cited as `<mockups root>/<tag>/<frame id>.png`.
 - **`tasks.md`** holds `- [ ] <n>. <title>` at column 0 with brief steps. Each task names the exact files it edits and the existing tests it will break, and covers decided behaviour with tests. Split a task at about 20 files, or when it spans unrelated layers. User-visible, CLI and pipeline changes update the README; a new or redefined term updates the glossary. No task compares a screen with a frame; visual verification does.
 - **Several repos:** one `## <repo>` heading per repo (the main checkout's basename) with paths relative to it, and a kickoff worktree for each before **3**.
 
-`## Undrawn` must be empty before planning ends: with a `design repo`, dispatch `Role: designer`, `Key: designer-<k>` (`skills/flow/designer-brief.md`); without one, settle each item with the operator.
+`## Undrawn` must be empty before planning ends: with a `visual_verification.design_repo`, dispatch `Role: designer`, `Key: designer-<k>` (`skills/flow/designer-brief.md`); without one, settle each item with the operator.
 
 ## 3. Plan check
 

@@ -180,11 +180,6 @@ func (c *ic) prepare() error {
 		}
 	}
 
-	if route := c.defaultRoute(); route != "" {
-		c.say("ROUTE: " + route + " — from this project's configured default, not asked")
-	} else {
-		c.say("ROUTE: ask — no configured default; ask the landing question, then pass --route to land")
-	}
 	if c.prURLState != "" {
 		c.say("PR: " + c.prURLState)
 	}
@@ -228,13 +223,4 @@ func (c *ic) noOwnWork(i int) bool {
 	}
 	st, ok := c.gitQuiet("-C", c.wt[i], "status", "--porcelain", "--untracked-files=normal")
 	return ok && st == ""
-}
-
-// defaultRoute is project-get's `default landing route`, or nothing.
-func (c *ic) defaultRoute() string {
-	r, rc := c.call("project-get", c.main, "default landing route", "--enum", "pull request", "merge and push", "manual")
-	if rc != 0 {
-		return ""
-	}
-	return r
 }

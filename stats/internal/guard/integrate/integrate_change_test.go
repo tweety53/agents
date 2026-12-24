@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
@@ -164,31 +165,128 @@ func TestICFlowCalls(t *testing.T) {
 	}
 }
 
-// TestICSiblingGuards: project-get and run-verify-list run nested in `/`, and
-// their exit codes decide the route, the workspace command and the rebase lint.
-func TestICSiblingGuards(t *testing.T) {
+// TestICWorkspaceRemoval: cleanup and workspace-remove read the commands from
+// HEAD's settings, git running in `/`. cleanup also removes each task
+// worktree's workspace and the orphans. Settings that cannot be read are a
+// failed removal, never "none declared", and run nothing.
+func TestICWorkspaceRemoval(t *testing.T) {
 	bin := icBin(t)
-	route := "flow-guard project-get /m default landing route --enum pull request merge and push manual"
-	fx := &guardtest.FakeExec{Answers: map[string]core.Result{
-		route: ok("manual"),
-		"flow-guard project-get /m workspace isolation": {Stdout: []byte("| `remove` | `drop <id>` |\n"), Stderr: []byte("warn\n")},
-	}}
-	c, _, errb := icUnit(t, bin, fx)
-	if got := c.defaultRoute(); got != "manual" {
-		t.Errorf("route %q, want manual", got)
+	const declared = "workspace_isolation:\n  remove: |\n    drop <id> <id_underscored>\n  orphans: |\n    list\n"
+	const skipped = "WORKSPACE: {m} — skipped, no remove command declared\n"
+	const removed = "WORKSPACE-REMOVED: {m}\nWORKSPACE-REMOVED: {m}\nWORKSPACE-ORPHAN-REMOVED: o1\n"
+	drop := func(id string) string {
+		return bin + "/bash -c drop " + id + " " + strings.ReplaceAll(id, "-", "_")
 	}
-	fx.Answers[route] = core.Result{Stdout: []byte("x\n"), Code: 3}
-	if got := c.defaultRoute(); got != "" {
-		t.Errorf("route %q on exit 3, want none", got)
-	}
-	if got := c.workspaceCommand("/m", "remove"); got != "drop <id>" || errb.Len() != 0 {
-		t.Errorf("remove command %q, stderr %q; want drop <id> and project-get's stderr dropped", got, errb.String())
-	}
-	for _, call := range fx.Calls {
-		if call.Dir != "/" {
-			t.Errorf("%v ran in %q, want /", call.Args, call.Dir)
+	id, task := gitops.WorkspaceID("demo"), gitops.WorkspaceID("demo-t1")
+	for _, tc := range []struct {
+		name, file, body, head string
+		remove                 core.Result
+		// cleanup's and workspace-remove's WORKSPACE lines
+		cleanup, one, wantErr string
+		failed, runs          bool
+	}{
+		{name: "declared", file: "project.yaml", body: declared, runs: true, cleanup: removed, one: "WORKSPACE-REMOVED: {m}\n"},
+		{name: "HEAD wins", file: "project.yaml", body: "glossary: g.md\n", head: declared, runs: true, cleanup: removed, one: "WORKSPACE-REMOVED: {m}\n", wantErr: ": WARNING: "},
+		{name: "the command fails", file: "project.yaml", body: declared, remove: core.Result{Code: 3}, runs: true, failed: true,
+			cleanup: "WORKSPACE-REMOVE-FAILED: {m} — exit 3\nWORKSPACE-REMOVE-FAILED: {m} — exit 3\nWORKSPACE-ORPHAN-REMOVED: o1\n", one: "WORKSPACE-REMOVE-FAILED: {m} — exit 3\n"},
+		{name: "none declared", file: "project.yaml", body: "glossary: g.md\n", cleanup: skipped, one: skipped},
+		{name: "no settings file", cleanup: skipped, one: skipped},
+		{name: "invalid", file: "project.yaml", body: declared + "nope: 1\n", failed: true, cleanup: "WORKSPACE-REMOVE-FAILED: {m} — {m}/.flow/project.yaml: line 6: unknown key `nope`\n"},
+		{name: "outdated", file: "project.md", body: "## lint\n", failed: true, cleanup: "WORKSPACE-REMOVE-FAILED: {m} — {m}/.flow/project.md is no longer read — merge the base branch to get .flow/project.yaml\n"},
+	} {
+		if tc.one == "" {
+			tc.one = tc.cleanup
+		}
+		for _, caller := range []string{"cleanup", "workspace-remove"} {
+			t.Run(caller+"/"+tc.name, func(t *testing.T) {
+				m := t.TempDir()
+				if tc.file != "" {
+					guardtest.WriteFile(t, m+"/.flow/"+tc.file, tc.body)
+				}
+				git := bin + "/git -C " + m + " "
+				fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+					drop(id):              tc.remove,
+					drop(task):            tc.remove,
+					drop("o1"):            {},
+					bin + "/bash -c list": ok("o1"),
+
+					"flow state get -C /m demo": ok(`{"state":"IN_PROGRESS","worktrees":{}}`),
+				}}
+				if tc.head != "" {
+					fx.Answers["git -C "+m+" ls-tree HEAD .flow/project.yaml .flow/project.md"] = ok("100644 blob abc\t.flow/project.yaml")
+					fx.Answers["git -C "+m+" cat-file blob abc"] = ok(tc.head)
+				}
+				c, out, errb := icUnit(t, bin, fx)
+				want := tc.cleanup
+				if caller == "cleanup" {
+					c.main, c.mains = m, []string{m}
+					fx.Answers["flow state get -C "+m+" demo"] = fx.Answers["flow state get -C /m demo"]
+					fx.Answers["flow state set -C "+m+" demo"] = core.Result{}
+					fx.Answers["flow stage completed -C "+m+" -stage flow.self-review demo"] = core.Result{Code: 1}
+					fx.Answers[bin+"/git for-each-ref --format=%(refname:short) refs/heads/"] = ok("main\ndemo-t1")
+					fx.Answers[git+"rev-parse --git-dir"] = ok(".git")
+					fx.Answers[git+"worktree list --porcelain"] = ok("worktree " + m + "\nbranch refs/heads/main")
+					fx.Answers[git+"branch -D demo-t1"] = core.Result{}
+					fx.Answers[git+"push origin --delete flow/demo"] = core.Result{}
+					if err := c.cleanup(); err != nil {
+						t.Fatalf("cleanup: %v\nstdout:\n%s\nstderr:\n%s", err, out, errb)
+					}
+				} else {
+					want = tc.one
+					fx.Answers[git+"rev-parse --git-dir"] = ok(".git")
+					fx.Answers[git+"worktree list --porcelain"] = ok("worktree " + m + "\nbranch refs/heads/main")
+					fx.Answers[git+"ls-remote --exit-code --heads origin demo"] = core.Result{Code: 2}
+					wantRc := 0
+					if tc.failed {
+						wantRc = 1
+					}
+					if rc := workspaceRemove([]string{m, "demo"}, c.env, out, errb); rc != wantRc {
+						t.Errorf("rc %d, want %d", rc, wantRc)
+					}
+				}
+				got := ""
+				for l := range strings.Lines(out.String()) {
+					if strings.HasPrefix(l, "WORKSPACE") {
+						got += l
+					}
+				}
+				if want = strings.ReplaceAll(want, "{m}", m); got != want {
+					t.Errorf("stdout %q: workspace lines %q, want %q", out, got, want)
+				}
+				if warned := strings.Contains(errb.String(), ": WARNING: "); warned != (tc.wantErr != "") {
+					t.Errorf("stderr %q, want warning %q", errb, tc.wantErr)
+				}
+				ran := false
+				var dropped, wantDropped []string
+				for _, call := range fx.Calls {
+					if cmd := call.Args[len(call.Args)-1]; call.Name == bin+"/bash" && strings.HasPrefix(cmd, "drop ") {
+						dropped = append(dropped, strings.Fields(cmd)[1])
+					}
+					if (slices.Contains(call.Args, "ls-tree") || slices.Contains(call.Args, "cat-file")) && call.Dir != "/" {
+						t.Errorf("%v ran in %q, want /", call.Args, call.Dir)
+					}
+					ran = ran || call.Name == bin+"/bash"
+				}
+				if ran != tc.runs {
+					t.Errorf("a command ran: %v, want %v", ran, tc.runs)
+				}
+				if tc.runs {
+					wantDropped = []string{id}
+					if caller == "cleanup" {
+						wantDropped = []string{id, task, "o1"}
+					}
+				}
+				if !slices.Equal(dropped, wantDropped) {
+					t.Errorf("removed workspaces %q, want %q", dropped, wantDropped)
+				}
+			})
 		}
 	}
+}
+
+// TestICRebaseLint: run-verify-list's exit decides the rebase lint.
+func TestICRebaseLint(t *testing.T) {
+	bin := icBin(t)
 	for _, tc := range []struct {
 		rc    int
 		want  string
@@ -285,6 +383,72 @@ func TestICFlowFailuresStop(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestICLandNeedsARoute: land without --route stops naming no route, an
+// unknown one stops with the accepted values, and neither runs a git push.
+// Both end flow.land, for the next land to reopen. commit's NEXT asks for the
+// route and names none.
+func TestICLandNeedsARoute(t *testing.T) {
+	accepted := []string{"merge and push", "pull request", "manual"}
+	bin := icBin(t)
+	for _, tc := range []struct {
+		name, route, reason string
+		lists               bool
+	}{
+		{"no route", "", "landing-route-not-given", false},
+		{"unknown route", "merge it", "landing-route-unknown", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wt := t.TempDir()
+			guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n")
+			fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+				"flow state get -C /m demo": ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
+				"flow stage end -C /m -command /flow -stage flow.land -outcome stopped -reason STOP: landing-route demo": {},
+			}}
+			c, out, _ := icUnit(t, bin, fx)
+			c.route, c.stopOutcome, c.env.Reasons = tc.route, "stopped", &core.Reasons{}
+			if rc := core.ExitCodeOf(c.land()); rc != 1 || !slices.Equal(c.env.Reasons.IDs(), []string{tc.reason}) {
+				t.Fatalf("rc %d, reasons %q; want 1, %s", rc, c.env.Reasons.IDs(), tc.reason)
+			}
+			for _, r := range accepted {
+				if strings.Contains(out.String(), r) != tc.lists {
+					t.Errorf("stdout %q: names %q %v, want %v", out, r, !tc.lists, tc.lists)
+				}
+			}
+			if !core.IsFile(wt + "/.flow/changes/demo/land-stopped") {
+				t.Error("no land-stopped marker")
+			}
+			for _, call := range fx.Calls {
+				if slices.Contains(call.Args, "push") {
+					t.Errorf("%v ran without a route", call.Args)
+				}
+			}
+		})
+	}
+	t.Run("commit's next step", func(t *testing.T) {
+		wt := t.TempDir()
+		guardtest.WriteFile(t, wt+"/.flow/changes/demo/tasks.md", "# Tasks\n")
+		git := bin + "/git -C " + wt + " "
+		fx := &guardtest.FakeExec{Answers: map[string]core.Result{
+			"flow state get -C /m demo":                         ok(`{"state":"IN_PROGRESS","worktrees":{"` + wt + `":"abc"}}`),
+			git + "rev-parse --verify abc^{commit}":             ok("abc"),
+			git + "rev-parse HEAD":                              ok("abc"),
+			git + "status --porcelain --untracked-files=normal": ok(""),
+		}}
+		c, out, _ := icUnit(t, bin, fx)
+		if err := c.commit(); err != nil {
+			t.Fatal(err)
+		}
+		if want := `NEXT: flow-guard integrate-change land /m demo --route "<the route the operator named in this session>" --harness test --session-token tok`; !strings.Contains(out.String(), want) {
+			t.Errorf("stdout %q, want %q", out, want)
+		}
+		for _, r := range accepted {
+			if strings.Contains(out.String(), r) {
+				t.Errorf("stdout %q names route %q", out, r)
+			}
+		}
+	})
 }
 
 // TestICGitHub: gh pr create answers its last output line, stderr folded

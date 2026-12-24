@@ -137,7 +137,7 @@ func pushToBase(run runner, env []string, wt, base string) error {
 	return nil
 }
 
-// LintGreen is the sha wt's green `## lint` list last stamped
+// LintGreen is the sha wt's green `lint` list last stamped
 // (`git rev-parse --git-path flow-lint-green`), empty when none: both
 // landings refuse, or re-lint, a HEAD it does not name.
 func LintGreen(run func(core.Call) core.Result, env []string, wt string) string {
@@ -177,10 +177,11 @@ type Landing struct {
 	Sync func(retry bool) error
 	// Check runs after each Sync, on the synced HEAD (the scratch check).
 	Check func(head string) error
-	// Lint runs the ## lint list on a HEAD flow-lint-green does not name;
-	// nil refuses that HEAD with ErrStaleLint. Skipped when !NeedLint().
+	// Lint runs the lint list on a HEAD flow-lint-green does not name;
+	// nil refuses that HEAD with ErrStaleLint. Skipped when NeedLint answers
+	// false; its error stops the landing.
 	Lint     func() error
-	NeedLint func() bool
+	NeedLint func() (bool, error)
 	// BeforePush runs before each push attempt.
 	BeforePush func(retry bool) error
 	// Exec runs every git command; nil is core.DefaultExec.
@@ -219,7 +220,14 @@ func (l Landing) Run() (Landed, error) {
 				return got, err
 			}
 		}
-		if (l.NeedLint == nil || l.NeedLint()) && lintGreen(run, l.Env, l.Wt) != got.Head {
+		need := true
+		if l.NeedLint != nil {
+			var err error
+			if need, err = l.NeedLint(); err != nil {
+				return got, err
+			}
+		}
+		if need && lintGreen(run, l.Env, l.Wt) != got.Head {
 			if l.Lint == nil {
 				return got, fmt.Errorf("%w: HEAD %s is not the commit a green lint list stamped (flow-lint-green holds %q)", ErrStaleLint, got.Head, lintGreen(run, l.Env, l.Wt))
 			}

@@ -1,6 +1,6 @@
 # The designer
 
-For `## Undrawn` items in a project declaring `design repo` (`<clone path> <remote>`), and for **Departure sign-off** (`skills/flow/visual-verify.md`). Parent: check the clone's `origin` matches `<remote>` (mismatch: ask), then dispatch `Role: designer`, `Key: designer-<k>` (your skill's **Dispatch** section) with mode (`undrawn` | `departure-signoff`), change, design repo, cited frames and the input verbatim. Past ~5 frames, run sequential rounds by screen group.
+For `## Undrawn` items in a project declaring `visual_verification.design_repo` (`path`, the clone, relative to the project root unless absolute; `remote`), and for **Departure sign-off** (`skills/flow/visual-verify.md`). Parent: check the clone's `origin` matches `remote` (mismatch: ask), then dispatch `Role: designer`, `Key: designer-<k>` (your skill's **Dispatch** section) with mode (`undrawn` | `departure-signoff`), change, design repo, cited frames and the input verbatim. Past ~5 frames, run sequential rounds by screen group.
 
 ## Designer
 

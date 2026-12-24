@@ -10,18 +10,14 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-const section = "## graph check\n\n| Setting | Value |\n|---------|-------|\n| `paths` | `src/**/*.php`, `jobs/**` |\n| `graph` | `../gymie-playwright/rts/graph.json` |\n"
+const section = "graph_check:\n  paths: [\"src/**/*.php\", \"jobs/**\"]\n  graph: ../gymie-playwright/rts/graph.json\n"
 
-func project(t *testing.T, md string) string {
+// project is a root holding body as .flow/<file>, nothing when body is "".
+func project(t *testing.T, file, body string) string {
 	t.Helper()
 	root := t.TempDir()
-	if md != "" {
-		if err := os.MkdirAll(filepath.Join(root, ".flow"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, ".flow/project.md"), []byte(md), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if body != "" {
+		write(t, filepath.Join(root, ".flow", file), body)
 	}
 	return root
 }
@@ -34,22 +30,25 @@ func run(t *testing.T, name string, stdin string, args ...string) (int, string, 
 }
 
 func TestCheckGraphTrigger(t *testing.T) {
+	const yml = "project.yaml"
 	for _, c := range []struct {
-		name, md, stdin string
-		code            int
-		out             string
+		name, file, body, stdin string
+		code                    int
+		out, errb               string
 	}{
-		{"match", "# p\n\n" + section + "\n## run\n", "README.md\nsrc/Api/User.php\n", 0, "GRAPH-TRIGGER-MATCH"},
-		{"no match", section, "web/app.ts\n", 1, "GRAPH-TRIGGER-NO-MATCH"},
-		{"empty diff", section, "", 1, "GRAPH-TRIGGER-NO-MATCH"},
-		{"no section", "## run\n", "src/a.php\n", 2, ""},
-		{"no project.md", "", "src/a.php\n", 2, ""},
-		{"twice", section + section, "src/a.php\n", 2, ""},
-		{"no paths", "## graph check\n\n| `graph` | `x` |\n", "src/a.php\n", 2, ""},
+		{"match", yml, "glossary: g.md\n" + section, "README.md\nsrc/Api/User.php\n", 0, "GRAPH-TRIGGER-MATCH", ""},
+		{"no match", yml, section, "web/app.ts\n", 1, "GRAPH-TRIGGER-NO-MATCH", ""},
+		{"empty diff", yml, section, "", 1, "GRAPH-TRIGGER-NO-MATCH", ""},
+		{"no section", yml, "glossary: g.md\n", "src/a.php\n", 2, "", "GRAPH-TRIGGER-NOT-CONFIGURED"},
+		{"no settings", yml, "", "src/a.php\n", 2, "", "GRAPH-TRIGGER-NOT-CONFIGURED"},
+		{"no paths", yml, "graph_check:\n  graph: x\n", "src/a.php\n", 2, "", "GRAPH-TRIGGER-CANNOT-ANSWER"},
+		{"blank paths", yml, "graph_check:\n  paths: [\" \"]\n", "src/a.php\n", 2, "", "GRAPH-TRIGGER-CANNOT-ANSWER"},
+		{"invalid", yml, "\"no\\epe\": 1\n", "src/a.php\n", 2, "", "line 1: unknown key `no\\x1bpe`"},
+		{"outdated", "project.md", "## graph check\n", "src/a.php\n", 2, "", ".flow/project.md is no longer read — merge the base branch"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			code, out, errb := run(t, "check-graph-trigger", c.stdin, project(t, c.md))
-			if code != c.code || !strings.Contains(out, c.out) {
+			code, out, errb := run(t, "check-graph-trigger", c.stdin, project(t, c.file, c.body))
+			if code != c.code || !strings.Contains(out, c.out) || !strings.Contains(errb, c.errb) {
 				t.Fatalf("code %d (want %d)\nstdout: %s\nstderr: %s", code, c.code, out, errb)
 			}
 			if code == 0 && !strings.Contains(out, "MATCH: src/Api/User.php — matched `src/**/*.php`") {

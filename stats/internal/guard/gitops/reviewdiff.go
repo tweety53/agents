@@ -12,8 +12,9 @@ import (
 )
 
 // flow-guard review-diff — write a combined panel review diff across one or
-// more worktree:base pairs, applying each worktree's `## panel diff exclude`
-// globs from `.flow/project.md`.
+// more worktree:base pairs, applying each worktree's committed
+// `panel_diff_exclude` globs from `.flow/project.yaml`. Settings that cannot be
+// read are exit 2: the diff would hold what the project excludes.
 //
 // Usage: flow-guard review-diff <out-file> <worktree>:<base>...
 func init() { core.Registry["review-diff"] = reviewDiff }
@@ -40,7 +41,12 @@ func reviewDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 			return 2
 		}
 		wt, base := core.Abs(env, spec[:idx]), spec[idx+1:]
-		excludes := reviewDiffExcludes(env, wt)
+		excludes, err := reviewDiffExcludes(env, wt, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "review-diff: %s\n", core.Sanitize(err.Error()))
+			core.Reason(env, "project-settings-refused")
+			return 2
+		}
 		diffArgs := []string{"-C", wt, "-c", "core.quotePath=false", "diff", "--irreversible-delete", base, "--", "."}
 		diffArgs = append(diffArgs, excludes...)
 		rc, out := Stdout(env, "", git, diffArgs...)
@@ -66,20 +72,19 @@ func reviewDiff(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func reviewDiffExcludes(env core.Env, wt string) []string {
-	var raw bytes.Buffer
-	if core.Nested("project-get", []string{wt, "panel diff exclude"}, env, &raw, io.Discard) != 0 {
-		return nil
+func reviewDiffExcludes(env core.Env, wt string, stderr io.Writer) ([]string, error) {
+	p, err := CommittedSettings(env, wt, "panel_diff_exclude", "review-diff", stderr)
+	if err != nil {
+		return nil, err
 	}
 	var out []string
-	for _, line := range Fenced(raw.String()) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for _, glob := range p.PanelDiffExclude {
+		// An empty pathspec would exclude every file.
+		if strings.TrimSpace(glob) != "" {
+			out = append(out, ":(glob,exclude)"+glob)
 		}
-		out = append(out, ":(glob,exclude)"+line)
 	}
-	return out
+	return out, nil
 }
 
 // maxFileDiffBytes is the largest single-file diff review-diff inlines.

@@ -13,8 +13,7 @@ import (
 // failing command is exit 1.
 func TestPrepareWorkspaceCreateRunsTheDeclaredRow(t *testing.T) {
 	t.Parallel()
-	cfg := "## workspace isolation\n\n| Command | Runs |\n|---------|------|\n" +
-		"| `create` | `touch created-<id>` |\n| `remove` | `true` |\n"
+	cfg := "workspace_isolation:\n  create: |\n    touch created-<id>\n  remove: |\n    true\n"
 	repo := pwProject(t, cfg)
 	id := WorkspaceID("kan-20-create")
 	create := "bash -c touch created-" + id

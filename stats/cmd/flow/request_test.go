@@ -103,8 +103,8 @@ func (d *requestDaemon) count(prefix string) int {
 }
 
 // requestFixture is a peer checkout on branch <name> carrying
-// the session marker and a .flow/project.md declaring a `## lint` list
-// and `ui paths` `web/**`, its git fakeGit: origin/HEAD is main, and a linear
+// the session marker and a .flow/project.yaml declaring a `lint` list
+// and `ui_paths` `web/**`, its git fakeGit: origin/HEAD is main, and a linear
 // history of commits (commit) answers the gate's ancestry, diff and
 // ls-tree questions in every worktree of the fixture.
 type requestFixture struct {
@@ -126,7 +126,7 @@ func newRequestFixture(t *testing.T) *requestFixture {
 	peer := filepath.Join(t.TempDir(), "peer")
 	fx := &requestFixture{peer: peer, name: name, repo: newFakeRepo(t, peer, name), wts: []string{peer}, ignored: true,
 		history: []fixtureCommitRow{{sha: strings.Repeat("0", 39) + "1", pushed: true}}}
-	fx.writeProject(t, fixtureProject)
+	fx.writeProject(t, fixtureSettings)
 	writeTestFile(t, filepath.Join(peer, ".gitignore"), ".flow/changes/\n")
 	writeTestFile(t, fx.marker(peer), "")
 	fx.sync()
@@ -138,8 +138,12 @@ func (fx *requestFixture) marker(wt string) string {
 	return filepath.Join(wt, ".flow/changes", fx.name, "session")
 }
 
-// fixtureProject is the fixture's .flow/project.md body.
-const fixtureProject = "## lint\n\n```bash\ntrue\n```\n\n## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/**` |\n"
+// fixtureSettings is the fixture's .flow/project.yaml, and noLintSettings the
+// same without the lint list.
+const (
+	noLintSettings  = "visual_verification:\n  ui_paths: [\"web/**\"]\n"
+	fixtureSettings = "lint:\n  commands: |\n    true\n" + noLintSettings
+)
 
 // head is the session branch's newest commit.
 func (fx *requestFixture) head() string { return fx.history[len(fx.history)-1].sha }
@@ -150,9 +154,9 @@ func (fx *requestFixture) stamp(t *testing.T, sha string) {
 	writeTestFile(t, filepath.Join(fx.peer, ".git", "flow-lint-green"), sha+"\n")
 }
 
-func (fx *requestFixture) writeProject(t *testing.T, body string) {
+func (fx *requestFixture) writeProject(t *testing.T, settings string) {
 	t.Helper()
-	writeTestFile(t, filepath.Join(fx.peer, ".flow/project.md"), "# p\n\n"+body)
+	writeTestFile(t, filepath.Join(fx.peer, ".flow/project.yaml"), settings)
 }
 
 // unignore drops .flow/changes/ from the ignore list.
@@ -166,16 +170,16 @@ func (fx *requestFixture) unignore(t *testing.T) {
 }
 
 // addWorktree links a worktree at dir on branch carrying
-// .flow/changes/<name>/, without the session marker, and the peer's .flow/project.md, answering as
-// the peer does.
+// .flow/changes/<name>/, without the session marker, and the peer's settings file, answering
+// as the peer does.
 func (fx *requestFixture) addWorktree(t *testing.T, dir, branch string) string {
 	t.Helper()
 	fx.repo.addWorktree(t, dir, branch)
-	project, err := os.ReadFile(filepath.Join(fx.peer, ".flow/project.md"))
+	settings, err := os.ReadFile(filepath.Join(fx.peer, ".flow/project.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, filepath.Join(dir, ".flow/project.md"), string(project))
+	writeTestFile(t, filepath.Join(dir, ".flow/project.yaml"), string(settings))
 	if err := os.MkdirAll(filepath.Join(dir, ".flow/changes", fx.name), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -393,16 +397,16 @@ func TestRequestLandNeedsVerifyWithScreenshotOnUI(t *testing.T) {
 		}
 	})
 	t.Run("no visual verification section", func(t *testing.T) {
-		fx.writeProject(t, "## lint\n")
-		defer fx.writeProject(t, fixtureProject)
+		fx.writeProject(t, "glossary: g.md\n")
+		defer fx.writeProject(t, fixtureSettings)
 		d.runs = runs("completed")
 		if code, stderr := end(ui, docs); code != 0 {
 			t.Errorf("exit=%d stderr=%q, want 0", code, stderr)
 		}
 	})
 	t.Run("an empty ui paths", func(t *testing.T) {
-		fx.writeProject(t, "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | |\n")
-		defer fx.writeProject(t, fixtureProject)
+		fx.writeProject(t, "visual_verification:\n  ui_paths: []\n")
+		defer fx.writeProject(t, fixtureSettings)
 		code, stderr := end(ui, docs)
 		refused(t, code, stderr, "`ui paths` is absent or empty")
 	})
@@ -577,11 +581,29 @@ func TestRecordRequestEndNeedsLintGreen(t *testing.T) {
 			t.Errorf("exit=%d writes=%d stderr=%q, want 0 and one write", code, d.count("POST"), stderr)
 		}
 	})
+	t.Run("broken settings", func(t *testing.T) {
+		for _, c := range [][3]string{
+			{"project.yaml", "\"no\\epe\": 1\n", "line 1: unknown key `no\\x1bpe`"},
+			{"project.md", "## lint\n", ".flow/project.md is no longer read — merge the base branch"},
+		} {
+			fx := newRequestFixture(t)
+			base := fx.head()
+			docs := fx.commit(t, "docs/a.md", true)
+			fx.stamp(t, docs)
+			if err := os.Remove(filepath.Join(fx.peer, ".flow/project.yaml")); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(fx.peer, ".flow", c[0]), c[1])
+			d.reset()
+			code, _, stderr := runRequest(srv.URL, fx.peer, env, "end", "-change", fx.name, "-n", "3", "-outcome", "landed", "-commit", docs, "-base", base)
+			if code != 1 || !strings.Contains(stderr, c[2]) || d.count("POST") != 0 {
+				t.Errorf("%s: exit=%d writes=%d stderr=%q, want 1 naming %q", c[0], code, d.count("POST"), stderr, c[2])
+			}
+		}
+	})
 	t.Run("undeclared lint", func(t *testing.T) {
-		// project-get reads HEAD's .flow/project.md, so the lint-less
-		// project is committed and landed before the request's commit.
 		fx := newRequestFixture(t)
-		fx.writeProject(t, "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/**` |\n")
+		fx.writeProject(t, noLintSettings)
 		base := fx.head()
 		docs := fx.commit(t, "docs/a.md", true)
 		d.reset()

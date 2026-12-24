@@ -56,7 +56,7 @@ func (c *ic) recordLandBase(w string) {
 
 // mergeAndPush lands worktree o (path w) onto origin/<base> through
 // land.Landing, the sequence `flow interactive land` runs: under the landing
-// lock, a HEAD no green ## lint list stamped runs the list first, the branch
+// lock, a HEAD no green `lint` list stamped runs the list first, the branch
 // is pushed, and a rejection re-syncs onto the moved base (fetch and
 // rebase) once and pushes again.
 func (c *ic) mergeAndPush(o int, w string, pushed []string) error {
@@ -119,17 +119,19 @@ func (c *ic) land() error {
 		return c.die("no-worktree-in-the-set", "no worktree in the set holds %s's tasks.md", c.name)
 	}
 	c.mergeOrder()
+	c.openStage = "flow.land"
+	c.reopenLand()
+	again := "flow-guard integrate-change land " + c.main + " " + c.name + " --route <route> " + c.flags()
 	if c.route == "" {
-		c.route = c.defaultRoute()
+		return c.stopAs("landing-route-not-given", "landing-route", "the operator named no route — ask \"How should this land?\" with no options, then "+again)
 	}
 	routes := map[string]func(o int, w string, pushed []string) (string, error){
 		"merge and push": c.landMerge, "pull request": c.landPR, "manual": c.landManual}
 	landOne, ok := routes[c.route]
 	if !ok {
-		return c.stopAs("landing-route-not-given", "landing-route", "no route — ask the landing question, then flow-guard integrate-change land "+c.main+" "+c.name+" --route <route> "+c.flags())
+		return c.stopAs("landing-route-unknown", "landing-route", fmt.Sprintf("unknown route %q; --route accepts %q, %q or %q — map the operator's words to one, never relaying this list, then %s",
+			c.route, "merge and push", "pull request", "manual", again))
 	}
-	c.openStage = "flow.land"
-	c.reopenLand()
 	pr := ""
 	var pushed []string
 	for _, o := range c.order {

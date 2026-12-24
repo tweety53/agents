@@ -51,3 +51,19 @@ func runGuard(name string, args []string, env core.Env) (rc int, stdout, stderr 
 	rc = core.Registry[name](args, env, &o, &e)
 	return rc, o.String(), e.String()
 }
+
+// brokenSettings are the settings files every reader refuses: the file under
+// .flow, its content and what the message must say.
+var brokenSettings = []struct{ name, file, body, want string }{
+	{"invalid", "project.yaml", "\"no\\epe\": 1\n", "line 1: unknown key `no\\x1bpe`"},
+	{"outdated", "project.md", "## lint\n", ".flow/project.md is no longer read — merge the base branch"},
+}
+
+// breakSettings puts root's broken settings file in place of the one it has.
+func breakSettings(t *testing.T, root, file, body string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, ".flow", "project.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(root, ".flow", file), body)
+}

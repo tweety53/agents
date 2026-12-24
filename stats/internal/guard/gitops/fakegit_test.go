@@ -85,6 +85,21 @@ func (f *fx) wantReason(t *testing.T, ids string) {
 	}
 }
 
+// brokenSettings are the settings files every reader refuses: the file under
+// .flow, its content and what the message must say.
+var brokenSettings = []struct{ name, file, body, want string }{
+	{"invalid", "project.yaml", "\"no\\epe\": 1\n", "line 1: unknown key `no\\x1bpe`"},
+	{"outdated", "project.md", "## lint\n", ".flow/project.md is no longer read — merge the base branch"},
+}
+
+// headSettings answers the git calls that read root's settings from HEAD.
+func headSettings(root, body string) map[string]core.Result {
+	return map[string]core.Result{
+		"git -C " + root + " ls-tree HEAD .flow/project.yaml .flow/project.md": ok("100644 blob abc\t.flow/project.yaml\n"),
+		"git -C " + root + " cat-file blob abc":                                ok(body),
+	}
+}
+
 // merge returns base with over laid on top.
 func merge(base, over map[string]core.Result) map[string]core.Result {
 	m := map[string]core.Result{}

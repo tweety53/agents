@@ -10,16 +10,20 @@ Delete task-only captures and commit that, then:
 flow-guard integrate-change prepare <main-checkout> <name>
 ```
 
-`NEXT:` naming `cleanup` skips to **Clean up**. For `unfinished-work`, finish or withdraw each named item and list what you did under 🤖. Take the printed `ROUTE:` without asking; only `ROUTE: ask` asks: **Open a pull request** *(recommended)*, **Merge and push**, or **Handle it manually**.
+`NEXT:` naming `cleanup` skips to **Clean up**. For `unfinished-work`, finish or withdraw each named item and list what you did under 🤖.
 
 ## Commit and land
 
 ```bash
 flow-guard integrate-change commit <main-checkout> <name> <worktree>="<type>(<module>): <subject>"...
-flow-guard integrate-change land <main-checkout> <name> [--route "<route>"]
+flow-guard integrate-change land <main-checkout> <name> --route "<route>"
 ```
 
-Give one subject per worktree `NEXT:` names. When `gh` is unusable, print the create-PR URL, ask whether it was opened, and re-run with `--pr-url <worktree>=<url|none>`.
+Give one subject per worktree `NEXT:` names.
+
+`<route>` is the one the operator named in this session. If they named none, run `land` without `--route`, which stops the stage, then end the run with the open question "How should this land?": no options, no default, no recommendation. Pass the answer as `--route`. If `land` stops on an unknown route, map the operator's words to a value it accepts; if they fit none, ask the same question again without listing the values.
+
+When `gh` is unusable, print the create-PR URL, ask whether it was opened, and re-run with `--pr-url <worktree>=<url|none>`.
 
 ## Conflict
 
@@ -49,6 +53,6 @@ After landing and before cleanup, unless `flow.self-review` is already completed
 flow-guard integrate-change cleanup <main-checkout> <name>
 ```
 
-Give it a 10-minute timeout (`timeout: 600000`), since it runs the project's `## post-land` command. If it refuses a worktree for work that has not landed, go back to **Prepare**.
+Give it a 10-minute timeout (`timeout: 600000`), since it runs the project's `post_land` command. If it refuses a worktree for work that has not landed, go back to **Prepare**.
 
 On `JIRA: transition <KEY> to Done`, do it; a failure is `⚠ Jira: skipped — <reason>`. Report the final state of the change, worktrees, remote branch, main checkout and Jira, with any `REFRESH-REFUSED` or `POST-LAND-FAILED` line verbatim, and no next command.

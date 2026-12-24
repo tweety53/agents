@@ -19,6 +19,9 @@ import (
 
 const rfMockups = "docs/design/mockups"
 
+// rfSettings lacks only the regression checkout.
+const rfSettings = "visual_verification:\n  mockups: " + rfMockups + "\n  design_repo: {path: /design, remote: origin}\n"
+
 // rfTar is `git archive --format=tar` of files.
 func rfTar(t *testing.T, files map[string]string) []byte {
 	t.Helper()
@@ -78,8 +81,7 @@ func rfSetup(t *testing.T, tree map[string]string, render func(jobs []rfJob, out
 		"git -C /design archive --format=tar refs/tags/t1":         ok(string(rfTar(t, tree))),
 		"git -C /design fetch -q origin refs/tags/t9:refs/tags/t9": fail(128, "fatal: couldn't find remote ref refs/tags/t9\n"),
 	}}}
-	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "## visual verification\n\n| Setting | Value |\n|---------|-------|\n"+
-		"| `regression checkout` | `/co` |\n| `mockups` | `"+rfMockups+"` |\n| `design repo` | `/design origin` |\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.yaml"), rfSettings+"  regression_checkout: /co\n")
 	bin := fakeBin(t, "node")
 	w.env = fakeEnv("/", w.fx, "PATH="+bin)
 	w.env.Exec = func(c core.Call) core.Result {
@@ -132,6 +134,13 @@ var rfPage = map[string]string{"Page.dc.html": `<div id="F1" data-frame></div><d
 func TestRenderFramesRenders(t *testing.T) {
 	t.Parallel()
 	w := rfSetup(t, rfPage, rfPaint(t, 2))
+	// A relative `design_repo.path` is resolved against the project root.
+	clone, err := filepath.Rel(w.root, "/design")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.yaml"),
+		strings.Replace(rfSettings, "path: /design", "path: "+clone, 1)+"  regression_checkout: /co\n")
 	rc, out := w.run(t, rfMockups+"/t1/F1.png and "+rfMockups+"/t1/dk-F1.png")
 	if rc != 0 || out != "FRAMES-RENDERED: 2 rendered, 0 already present\n" {
 		t.Fatalf("rc=%d out=%q", rc, out)
@@ -222,15 +231,16 @@ func TestRenderFramesFindings(t *testing.T) {
 func TestRenderFramesCannotAnswer(t *testing.T) {
 	t.Parallel()
 	cite := rfMockups + "/t1/F1.png"
-	cases := []struct {
+	type cannotAnswer struct {
 		name string
 		edit func(t *testing.T, w *rfWorld)
 		body string
 		want string
-	}{
+	}
+	cases := []cannotAnswer{
 		{"no design repo row", func(t *testing.T, w *rfWorld) {
-			guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "x")
-		}, cite, "`design repo`"},
+			guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.yaml"), "glossary: g.md\n")
+		}, cite, "`visual_verification.design_repo`"},
 		{"clone missing", func(t *testing.T, w *rfWorld) {
 			delete(w.fx.Answers, "git -C /design rev-parse --git-dir")
 		}, cite, "missing or not a git checkout"},
@@ -261,6 +271,9 @@ func TestRenderFramesCannotAnswer(t *testing.T) {
 				return exec(c)
 			}
 		}, cite, "the renderer exited 1: boom"},
+	}
+	for _, b := range brokenSettings {
+		cases = append(cases, cannotAnswer{b.name + " settings", func(t *testing.T, w *rfWorld) { breakSettings(t, w.root, b.file, b.body) }, cite, b.want})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,7 +396,7 @@ func TestPrepareWorkspaceCreateSkipsWithoutDesignRows(t *testing.T) {
 	t.Parallel()
 	w := rfSetup(t, rfPage, rfPaint(t, 1))
 	w.branch("c")
-	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "## lint\n\nx\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.yaml"), "glossary: g.md\n")
 	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t9/F1.png\n")
 	if rc, _, errOut := w.create(t); rc != 0 || w.jobs != nil {
 		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)
@@ -394,7 +407,7 @@ func TestPrepareWorkspaceCreateSkipsWithoutRegressionCheckout(t *testing.T) {
 	t.Parallel()
 	w := rfSetup(t, rfPage, rfPaint(t, 1))
 	w.branch("c")
-	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.md"), "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `mockups` | `"+rfMockups+"` |\n| `design repo` | `/design origin` |\n")
+	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "project.yaml"), rfSettings)
 	guardtest.WriteFile(t, filepath.Join(w.root, ".flow", "changes", "c", "tasks.md"), rfMockups+"/t9/F1.png\n")
 	if rc, _, errOut := w.create(t); rc != 0 || w.jobs != nil {
 		t.Fatalf("rc=%d err=%q jobs=%v", rc, errOut, w.jobs)

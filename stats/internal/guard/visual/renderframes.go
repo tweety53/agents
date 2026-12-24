@@ -27,7 +27,7 @@ import (
 //
 // Arguments: <project root> <file>...
 //
-// <project root> is the directory `.flow/project.md` lives in; each <file> a
+// <project root> is the directory `.flow/project.yaml` lives in; each <file> a
 // plan artifact (design.md, tasks.md) or a `<spec>.mockups` sidecar.
 //
 // A FRAME REFERENCE is `<tag>/<frame id>`, written two ways:
@@ -40,8 +40,8 @@ import (
 // Each reference not yet rendered — its PNG absent or blank (below the top
 // eighth, under 0.5% of pixels off the centre colour: a lazy pane caught
 // before it painted) — is rendered into
-// `<mockups root>/<tag>/` — the mockups root resolved like every path cell
-// (an absolute `mockups` row as-is, a relative one under <project root>), the
+// `<mockups root>/<tag>/` — the mockups root resolved like every path setting
+// (an absolute `mockups` as-is, a relative one under <project root>), the
 // exact path citations and consumers use, even when the root is a design
 // repo checkout outside the project. The guard creates only that one
 // sub-directory, with a `.gitignore` of `*`, so nothing it writes is ever
@@ -50,7 +50,7 @@ import (
 // equal to a committed sub-directory of the mockups root is refused (exit
 // 2): its frames would be the committed ones, not the tag's.
 //
-// Per tag: the tag must resolve in the `design repo` clone; a missing tag is
+// Per tag: the tag must resolve in the `design_repo` clone; a missing tag is
 // fetched from the declared remote once (`git fetch <remote>
 // refs/tags/<tag>:refs/tags/<tag>`). The tree is exported with `git archive`
 // into a temp directory, so the clone, its work tree and any server on it
@@ -69,8 +69,8 @@ import (
 //     review page (`<name> Changes.dc.html`) redraws canonical frames: an
 //     id found in exactly one other page renders from that page, never
 //     refused.
-// The renderer runs `node` with the program below on the `regression
-// checkout`'s own `@playwright/test`: one page at DPR 2, requests to
+// The renderer runs `node` with the program below on the
+// `regression_checkout`'s own `@playwright/test`: one page at DPR 2, requests to
 // http://design.local/ fulfilled by URL path, query and hash ignored, from
 // the exported tree (no server process), the frame scrolled into view,
 // reported as intersecting — no other [data-frame] ever is, so the page's
@@ -107,8 +107,8 @@ import (
 // Exit 0 every reference rendered or present; 1 a reference whose id is not
 // at its tag (absent or not unique), whose phone is not found, or that
 // renders blank, moved or covered; 2 cannot
-// answer: a usage error, an unreadable <file>, no `design repo`, `mockups`
-// or `regression checkout` row, the clone missing, a tag unfetchable or
+// answer: a usage error, an unreadable <file>, refused project settings, no
+// `design_repo`, `mockups` or `regression_checkout`, the clone missing, a tag unfetchable or
 // unexportable, a tag's `flows/frame-map.json` unreadable, a tag naming a committed sub-directory, `node` or
 // `@playwright/test` unresolvable, or the renderer failing.
 //
@@ -120,21 +120,21 @@ func init() {
 }
 
 // renderChangeFrames is the render step of `prepare-workspace --create`: when
-// the project declares `design repo` and `mockups`, it renders the frames the
+// the project declares `design_repo` and `mockups`, it renders the frames the
 // worktree's change plan and tasks cite, the change named by its branch. No
-// `design repo`, `mockups` or `regression checkout` row, no change name, or no plan or tasks
+// `design_repo`, `mockups` or `regression_checkout`, no change name, or no plan or tasks
 // file (/flow-interactive has none), is a no-op. Output goes to stderr so
 // stdout stays the exported KEY=value lines.
 var rfExecutorSuffix = regexp.MustCompile(`-[rt][0-9]+$`)
 
 func renderChangeFrames(env core.Env, worktree string, stderr io.Writer) int {
 	root := gitops.WorkspaceAbs(env, worktree)
-	cfg, _ := os.ReadFile(filepath.Join(root, ".flow", "project.md"))
-	cells := core.Cells(string(cfg))
-	for _, k := range []string{"design repo", "mockups", "regression checkout"} {
-		if strings.TrimSpace(cells[k]) == "" {
-			return 0
-		}
+	v, err := visualSettings(env, root)
+	if err != nil {
+		return refuseSettings(env, "render-frames", err, stderr)
+	}
+	if v == nil || v.DesignRepo == nil || v.Mockups == "" || v.RegressionCheckout == "" {
+		return 0
 	}
 	branch, _ := core.Trimmed(core.Git(env, 0)("-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"))
 	name, ok := gitops.ChangeName(branch)
@@ -178,25 +178,30 @@ func renderFrames(args []string, env core.Env, stdout, stderr io.Writer) int {
 		return refuse("usage", "usage: render-frames <project root> <file>...")
 	}
 	root := gitops.WorkspaceAbs(env, args[0])
-	cfg, _ := os.ReadFile(filepath.Join(root, ".flow", "project.md"))
-	cells := core.Cells(string(cfg))
-	clone, remote, ok := core.DesignRepoRow(root, cells)
-	if !ok {
-		return refuse("design-repo-row-missing", "%s/.flow/project.md declares no `design repo` row of `<clone> <remote>` under `## visual verification`", args[0])
+	v, err := visualSettings(env, root)
+	if err != nil {
+		return refuseSettings(env, "render-frames", err, stderr)
 	}
-	mockups := strings.TrimSuffix(strings.Trim(cells["mockups"], "`"), "/")
+	if v == nil {
+		v = &core.VisualVerification{}
+	}
+	if v.DesignRepo == nil || v.DesignRepo.Path == "" || v.DesignRepo.Remote == "" {
+		return refuse("design-repo-row-missing", "%s/.flow/project.yaml declares no `visual_verification.design_repo` with a `path` and a `remote`", args[0])
+	}
+	clone, remote := settingPath(root, v.DesignRepo.Path), v.DesignRepo.Remote
+	mockups := strings.TrimSuffix(v.Mockups, "/")
 	if mockups == "" {
-		return refuse("mockups-row-missing", "%s/.flow/project.md declares no `mockups` row — there is no root to render into", args[0])
+		return refuse("mockups-row-missing", "%s/.flow/project.yaml declares no `visual_verification.mockups` — there is no root to render into", args[0])
 	}
-	checkout := cellPath(root, cells["regression checkout"])
+	checkout := settingPath(root, v.RegressionCheckout)
 	if checkout == "" {
-		return refuse("regression-checkout-row-missing", "%s/.flow/project.md declares no `regression checkout` row — there is no Playwright to render with", args[0])
+		return refuse("regression-checkout-row-missing", "%s/.flow/project.yaml declares no `visual_verification.regression_checkout` — there is no Playwright to render with", args[0])
 	}
 	if vvRun(env, vvGitClean(env, "-C", clone, "rev-parse", "--git-dir")).Code != 0 {
-		return refuse("design-repo-clone-missing", "the `design repo` clone %s is missing or not a git checkout", clone)
+		return refuse("design-repo-clone-missing", "the `design_repo` clone %s is missing or not a git checkout", clone)
 	}
 
-	mroot := cellPath(root, mockups)
+	mroot := settingPath(root, mockups)
 	cite := regexp.MustCompile(`(^|[^A-Za-z0-9_./-])` + regexp.QuoteMeta(mockups) + `/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_-]+)\.png`)
 	byTag := map[string][]string{}
 	seen := map[rfRef]bool{}
@@ -698,11 +703,10 @@ func rfBlank(path string) bool {
 	return diff*200 < total
 }
 
-// cellPath is a cell's path value, backticks dropped, resolved against w.
-func cellPath(w, cell string) string {
-	cell = strings.Trim(cell, "`")
-	if cell == "" || filepath.IsAbs(cell) {
-		return cell
+// settingPath is the path setting p resolved against root, "" when not set.
+func settingPath(root, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
 	}
-	return filepath.Join(w, cell)
+	return filepath.Join(root, p)
 }

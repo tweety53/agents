@@ -12,14 +12,15 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
-const visualCfg = "## visual verification\n\n| Setting | Value |\n|---------|-------|\n| `ui paths` | `web/**` |\n" +
-	"| `verify` | `pw <specs>` |\n| `specs` | `map <frontend-root> <merge-base>` |\n"
+const visualCfg = "visual_verification:\n  ui_paths: [\"web/**\"]\n  verify: |\n    pw <specs>\n" + visualSpecs
+
+const visualSpecs = "  specs: |\n    map <frontend-root> <merge-base>\n"
 
 // visual sets wt up for run-visual: cfg as its project, and its diff from
 // merge base kb with origin/main touching diff.
 func (w *rvlWorld) visual(t *testing.T, cfg, diff string) {
 	t.Helper()
-	guardtest.WriteFile(t, filepath.Join(w.wt, ".flow", "project.md"), cfg)
+	guardtest.WriteFile(t, filepath.Join(w.wt, ".flow", "project.yaml"), cfg)
 	g := "git -C " + w.wt + " "
 	w.fx.Answers[g+"branch --show-current"] = ok("main\n")
 	w.fx.Answers[g+"rev-parse --path-format=absolute --git-path flow-visual-green"] = ok(filepath.Join(w.gd, "flow-visual-green") + "\n")
@@ -56,6 +57,12 @@ func TestRunVisualRefusals(t *testing.T) {
 		w.load(t, tc.branch, tc.id)
 		if rc, _, errOut := w.runVisual(w.wt); rc != 2 || !strings.Contains(errOut, tc.want) {
 			t.Errorf("%s: rc=%d stderr=%q, want 2 with %q", tc.name, rc, errOut, tc.want)
+		}
+	}
+	for _, tc := range brokenSettings {
+		breakSettings(t, w.wt, tc.file, tc.body)
+		if rc, _, errOut := w.runVisual(w.wt); rc != 2 || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%s settings: rc=%d stderr=%q, want 2 with %q", tc.name, rc, errOut, tc.want)
 		}
 	}
 }
@@ -137,7 +144,7 @@ func TestRunVisualRowNotRun(t *testing.T) {
 		{"decision skips it", visualCfg, "web/a.tsx", "- visual verify — not run: no `verify` row", 0, `{"visual":{"verify":"skipped"}}`},
 		{"no ui change", visualCfg, "README.md", "- visual verify — not run: no `verify` row", 0, ""},
 		{"no <specs> placeholder", strings.Replace(visualCfg, "pw <specs>", "pw", 1), "web/a.tsx", "has no <specs> placeholder", 1, ""},
-		{"no specs row", strings.Replace(visualCfg, "| `specs` | `map <frontend-root> <merge-base>` |\n", "", 1), "web/a.tsx", "- visual verify — not run: no `specs` row;", 0, ""},
+		{"no specs row", strings.TrimSuffix(visualCfg, visualSpecs), "web/a.tsx", "- visual verify — not run: no `specs` row;", 0, ""},
 		{"no merge base", visualCfg, "", "- visual verify — not run: no merge base", 1, ""},
 	}
 	for _, tc := range cases {
@@ -158,12 +165,12 @@ func TestRunVisualRowNotRun(t *testing.T) {
 	}
 }
 
-// A `regression checkout` cell runs the `specs` and `verify` rows from that
+// A `regression_checkout` runs the `specs` and `verify` rows from that
 // checkout's worktree on the worktree's branch, not from the worktree.
 func TestRunVisualRowsRunFromTheRegressionCheckout(t *testing.T) {
 	w := rvlSetup(t, nil)
 	rc, rcwt := t.TempDir(), t.TempDir()
-	w.visual(t, visualCfg+"| `regression checkout` | `"+rc+"` |\n", "web/a.tsx")
+	w.visual(t, visualCfg+"  regression_checkout: "+rc+"\n", "web/a.tsx")
 	w.fx.Answers["git -C "+rc+" worktree list --porcelain"] = ok("worktree " + rc + "\nbranch refs/heads/other\n\nworktree " + rcwt + "\nbranch refs/heads/main\n")
 	var dirs, pwds []string
 	old := rgtExec
@@ -191,16 +198,28 @@ func TestRunVisualRowsRunFromTheRegressionCheckout(t *testing.T) {
 	}
 }
 
-// A `regression checkout` holding no worktree on the branch fails the section
+// A `regression_checkout` holding no worktree on the branch fails the section
 // and runs no row.
 func TestRunVisualRegressionCheckoutWithoutWorktree(t *testing.T) {
 	w := rvlSetup(t, nil)
 	rc := t.TempDir()
-	w.visual(t, visualCfg+"| `regression checkout` | `"+rc+"` |\n", "web/a.tsx")
+	w.visual(t, visualCfg+"  regression_checkout: "+rc+"\n", "web/a.tsx")
 	w.fx.Answers["git -C "+rc+" worktree list --porcelain"] = ok("worktree " + rc + "\nbranch refs/heads/other\n")
 	w.commands(t, func(string) (string, int) { t.Error("a command ran"); return "", 0 })
 	code, out, _ := w.runVisual(w.wt)
-	if code != 1 || !strings.Contains(out, "holds no worktree on this branch") || !strings.Contains(out, "failing: `pw <specs>` — visual") {
+	if code != 1 || !strings.Contains(out, "`regression_checkout` "+rc+" holds no worktree on this branch") || !strings.Contains(out, "failing: `pw <specs>` — visual") {
+		t.Fatalf("rc=%d out=%q", code, out)
+	}
+}
+
+// A `regression_checkout` whose worktrees cannot be listed is refused by name.
+func TestRunVisualRegressionCheckoutUnlistable(t *testing.T) {
+	w := rvlSetup(t, nil)
+	rc := t.TempDir()
+	w.visual(t, visualCfg+"  regression_checkout: "+rc+"\n", "web/a.tsx")
+	w.fx.Answers["git -C "+rc+" worktree list --porcelain"] = core.Result{Code: 128}
+	w.commands(t, func(string) (string, int) { t.Error("a command ran"); return "", 0 })
+	if code, out, _ := w.runVisual(w.wt); code != 1 || !strings.Contains(out, "`regression_checkout` "+rc+": cannot list its worktrees") {
 		t.Fatalf("rc=%d out=%q", code, out)
 	}
 }

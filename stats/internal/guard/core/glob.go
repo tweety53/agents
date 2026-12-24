@@ -5,32 +5,6 @@ import (
 	"strings"
 )
 
-// TrimGlobElement is trim_glob_element: a leading/trailing run of spaces,
-// tabs and backticks removed — never an interior one, so a glob containing a
-// space (a directory name with one) or a backtick of its own survives.
-// Applied per comma-split element of `ui paths`, never to a whole cell:
-// splitting first and stripping each element afterwards is design.md's
-// `split-then-strip` (KAN-359), the whole fix for a value carrying more than
-// one individually backticked glob. The bash version measured a quadratic
-// character loop before settling on one awk pass; strings.Trim is linear.
-func TrimGlobElement(s string) string {
-	return strings.Trim(s, " \t`")
-}
-
-// Cells maps each two-cell row's folded name inside the `## visual
-// verification` section to its trimmed value, the first row of a name winning.
-func Cells(text string) map[string]string {
-	cells := map[string]string{}
-	for _, l := range SectionLines(text) {
-		if c := SplitCells(l.Text); len(c) == 2 {
-			if k := FoldCell(c[0]); cells[k] == "" {
-				cells[k] = TrimCell(c[1])
-			}
-		}
-	}
-	return cells
-}
-
 // GlobRegexp is the bash's glob_to_ere plus glob_match's anchoring: a
 // leading `./` and then a leading `/` stripped from the glob; `**` becomes
 // `.*` (spans `/`); a bare `*` becomes `[^/]*` (one segment); `?` becomes

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,7 @@ import (
 // with no tools under the pcLimit deadline (Env.PairJudgeTimeout overrides it).
 // Its system prompt is the embedded pcPrompt — the checks and the decision rules — followed by the
 // catalog of current reviewer slots (pcCatalog);
-// its stdin is whether <worktree>/.flow/project.md declares `## visual verification`,
+// its stdin is whether <worktree>/.flow/project.yaml declares `visual_verification`,
 // followed by <changeRoot>/tasks.md and plan.md (planContext).
 //
 // The answer is `{findings, decision}`, held to pcSchema by the CLI. The report is written from the
@@ -52,7 +53,7 @@ import (
 // visual <verify>`.
 //
 // Exit 0 on a written result. Exit 2, nothing on stdout and one stderr line naming the cause:
-// usage (reason usage), a multi-repo change whose tasks sit under no recorded `## <repo>`
+// usage (reason usage), project settings the loader refuses (project-settings-refused), a multi-repo change whose tasks sit under no recorded `## <repo>`
 // heading (tasks-outside-repo-headings, before any judge run), a tasks.md that is unreadable or holds no
 // task, or a plan.md that is unreadable or empty (plan-unreadable), no policy (policy-unreadable), an
 // unusable answer (decision-unusable), or a decision or report that cannot be written
@@ -155,8 +156,13 @@ func planCheck(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "tasks-outside-repo-headings")
 		return 2
 	}
-	project, _ := os.ReadFile(filepath.Join(wt, ".flow", "project.md"))
-	visual := dgpvVisualHeading.Match(project)
+	project, err := core.LoadProject(env, wt)
+	if err != nil && !errors.Is(err, core.ErrProjectNotConfigured) {
+		fmt.Fprintf(stderr, "plan-check: %s\n", core.Sanitize(err.Error()))
+		core.Reason(env, "project-settings-refused")
+		return 2
+	}
+	visual := err == nil && project.VisualVerification != nil
 
 	rows, err := core.PolicyTable(env)
 	if err != nil {
@@ -279,7 +285,7 @@ func pcBuildDigest(root string, visual bool) []byte {
 	if visual {
 		declares = "yes"
 	}
-	return pjCap([]byte("## The project declares `## visual verification`: " + declares + "\n" + planContext(root)))
+	return pjCap([]byte("## The project declares `visual_verification`: " + declares + "\n" + planContext(root)))
 }
 
 // planContext is what every judge knows of a change: root's tasks.md, then its
@@ -295,8 +301,6 @@ func planContext(root string) string {
 	}
 	return out.String()
 }
-
-var dgpvVisualHeading = regexp.MustCompile(`(?m)^## visual verification[ \t]*$`)
 
 // dgpvInvalid is why d breaks a rule the header names, "" when none.
 func dgpvInvalid(d core.PlanDecision, tasks []tasksmd.Task, visual bool) string {
@@ -352,7 +356,7 @@ func dgpvInvalid(d core.PlanDecision, tasks []tasksmd.Task, visual bool) string 
 	if v := d.Visual.Verify; v != "required" && v != "skipped" && v != "not configured" {
 		return fmt.Sprintf("visual.verify %q is not required, skipped or not configured", v)
 	} else if (v == "not configured") == visual {
-		return fmt.Sprintf("visual.verify %q disagrees with the project's `## visual verification`", v)
+		return fmt.Sprintf("visual.verify %q disagrees with the project's `visual_verification`", v)
 	}
 	return ""
 }

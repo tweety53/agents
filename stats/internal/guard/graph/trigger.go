@@ -1,20 +1,19 @@
-// Package graph holds the guards of a project's `## graph check` section:
+// Package graph holds the guards of a project's `graph_check` settings:
 // whether a diff touches the backend paths a hand-kept test-selection graph
 // links, and whether a graph check left its temporary log lines behind.
 package graph
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"os"
-	"regexp"
 	"strings"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
 // flow-guard check-graph-trigger — decide whether a diff touched a project's
-// declared `## graph check` paths, so the verify stage dispatches the graph-checker.
+// declared `graph_check` paths, so the verify stage dispatches the graph-checker.
 //
 // Usage: flow-guard check-graph-trigger <project root>
 //
@@ -24,14 +23,12 @@ import (
 //
 //	0  at least one changed path matched a `paths` glob (one MATCH line each)
 //	1  the section resolved and `paths` is non-empty, but nothing matched
-//	2  cannot answer: no project root, no `.flow/project.md`, no section
-//	   (GRAPH-TRIGGER-NOT-CONFIGURED), the section declared twice, or
-//	   `paths` absent or empty (GRAPH-TRIGGER-CANNOT-ANSWER).
+//	2  cannot answer: no project root, no `graph_check` section or no settings file
+//	   (GRAPH-TRIGGER-NOT-CONFIGURED), settings the loader refuses, or `paths`
+//	   absent or empty (GRAPH-TRIGGER-CANNOT-ANSWER).
 func init() {
 	core.Registry["check-graph-trigger"] = checkGraphTrigger
 }
-
-var heading = regexp.MustCompile(`^##[ \t\n\v\f\r]+graph check[ \t\n\v\f\r]*$`)
 
 const (
 	gtPrefix        = "check-graph-trigger: "
@@ -57,29 +54,20 @@ func checkGraphTrigger(args []string, env core.Env, stdout, stderr io.Writer) in
 	if !core.IsDir(fsRoot) {
 		return gtRefuse(env, stderr, gtCannotAnswer, root, "not a directory")
 	}
-	b, err := os.ReadFile(fsRoot + "/.flow/project.md")
-	if os.IsNotExist(err) {
-		return gtRefuse(env, stderr, gtNotConfigured, root, "no .flow/project.md")
-	}
-	if err != nil {
-		return gtRefuse(env, stderr, gtCannotAnswer, root, ".flow/project.md could not be read: "+err.Error())
-	}
-	text := string(b)
-	switch n := core.HeadingCountOf(text, heading); {
-	case n == 0:
-		return gtRefuse(env, stderr, gtNotConfigured, root, "no graph check section")
-	case n > 1:
-		return gtRefuse(env, stderr, gtCannotAnswer, root, "the section is declared more than once")
+	p, err := core.LoadProject(env, root)
+	switch {
+	case errors.Is(err, core.ErrProjectNotConfigured):
+		return gtRefuse(env, stderr, gtNotConfigured, root, "no .flow/project.yaml")
+	case err != nil:
+		fmt.Fprintf(stderr, "%s%s\n", gtPrefix, core.Sanitize(err.Error()))
+		return gtRefuse(env, stderr, gtCannotAnswer, root, "the project settings were refused")
+	case p.GraphCheck == nil:
+		return gtRefuse(env, stderr, gtNotConfigured, root, "no graph_check section")
 	}
 	var globs []string
-	for _, l := range core.SectionLinesOf(text, heading) {
-		if cells := core.SplitCells(l.Text); len(cells) == 2 && core.FoldCell(cells[0]) == "paths" {
-			for _, g := range strings.Split(core.TrimCell(cells[1]), ",") {
-				if g = core.TrimGlobElement(g); g != "" {
-					globs = append(globs, g)
-				}
-			}
-			break
+	for _, g := range p.GraphCheck.Paths {
+		if g = strings.TrimSpace(g); g != "" {
+			globs = append(globs, g)
 		}
 	}
 	if len(globs) == 0 {

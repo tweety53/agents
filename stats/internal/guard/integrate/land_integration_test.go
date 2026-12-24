@@ -98,10 +98,8 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		g(work, "init", "-q", "--bare", "-b", "main", origin)
 		g(work, "init", "-q", "-b", "main", main)
 		write(main+"/base.txt", "base\n", 0o644)
+		write(main+"/.flow/project.yaml", "lint:\n  commands: |\n    test -f work-"+r+".txt\n", 0o644)
 		write(main+"/.gitignore", ".flow/changes/\n", 0o644)
-		if r == "a" {
-			write(main+"/.flow/project.md", "# project\n\n## default landing route\n\nmerge and push\n", 0o644)
-		}
 		g(main, "add", "-A")
 		g(main, "commit", "-qm", "base")
 		g(main, "remote", "add", "origin", origin)
@@ -125,19 +123,6 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 		Environ:   func() []string { return environ },
 		Dir:       "/",
 		Flow:      landFlow(work + "/state.json"),
-		// project-get lives in the guard root package, outside this test
-		// binary's Registry; every other guard runs for real.
-		Nest: func(name string, fn core.Func, args []string, env core.Env, stdout, stderr io.Writer) int {
-			if name != "project-get" {
-				return fn(args, env, stdout, stderr)
-			}
-			body := strings.TrimSpace(core.ProjectSection(args[0]+"/.flow/project.md", args[1]))
-			if body == "" {
-				return 1
-			}
-			fmt.Fprintln(stdout, body)
-			return 0
-		},
 	}
 	run := func(args ...string) string {
 		t.Helper()
@@ -151,7 +136,7 @@ func TestIntegrateChangeLandMergeAndPush(t *testing.T) {
 	run("prepare", work+"/a", "demo")
 	write(c+"/narrative.md", "\n## integrate run\n\nnarrative\n", 0o644)
 	run("commit", work+"/a", "demo", work+"/a-worktrees/demo=feat(a): do the work", work+"/b=feat(b): do the work")
-	out := run("land", work+"/a", "demo")
+	out := run("land", work+"/a", "demo", "--route", "merge and push")
 
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "NEXT: run the self-review pass") {

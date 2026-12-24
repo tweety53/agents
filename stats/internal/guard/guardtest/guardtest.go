@@ -48,13 +48,6 @@ func Exists(p string) bool {
 	return err == nil
 }
 
-const ProjectCommands = `
-| Command | Runs |
-|---------|------|
-| ` + "`create`" + ` | ` + "`./scripts/workspace create`" + ` |
-| ` + "`remove`" + ` | ` + "`./scripts/workspace remove`" + ` |
-`
-
 // TestPolicy is `flow policy get` as 0001_schema.sql seeds it: the
 // Allowed pairs table as it stood when the pairs moved into flowd
 // (testdata/policy.json, which cmd/flow's and internal/api's tests read too).

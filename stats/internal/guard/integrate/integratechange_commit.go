@@ -72,7 +72,7 @@ func (c *ic) commit() error {
 			return err
 		}
 	}
-	c.say("NEXT: flow-guard integrate-change land " + c.main + " " + c.name + " " + c.flags())
+	c.say("NEXT: flow-guard integrate-change land " + c.main + " " + c.name + ` --route "<the route the operator named in this session>" ` + c.flags())
 	return nil
 }
 

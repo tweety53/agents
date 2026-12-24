@@ -5,16 +5,17 @@
 //
 // Each list is one SECTION. The visual checks are run-visual's.
 //
-// THE WORKSPACE. In a project that declares `## workspace isolation` the guard
+// THE WORKSPACE. In a project that declares `workspace_isolation` the guard
 // exits 2 before any command unless WORKSPACE_ID is the id of <worktree>'s own
 // change branch, so no run reaches the default database: export what
 // `prepare-workspace <worktree>` prints first. A worktree on no change branch
 // has no such id and is refused too.
 //
-// THE LIST is every non-blank, non-`#` line inside a ```bash fence of
-// `flow-guard project-get <worktree> <list>`'s output, in order. A line holding a
-// `<word>` placeholder is a template, not a command: the section is refused
-// (exit 2) before any of its commands runs. Each command runs from <worktree>
+// THE LIST is `<list>.commands` of the project settings at HEAD, else of the
+// working tree (gitops.CommittedSettings): every non-blank, non-`#` line, in
+// order. A line holding a `<word>` placeholder is a template, not a command:
+// the section is refused (exit 2) before any of its commands runs. Each
+// command runs from <worktree>
 // in a fresh `bash -c`, stdin /dev/null, its own process group, and the whole
 // list always runs. A `test` list's commands run at once and report in list
 // order. A `lint` list runs in order, except that consecutive commands each
@@ -59,8 +60,8 @@
 //
 //	0  every section passed
 //	1  a command exited non-zero
-//	2  usage, the workspace not loaded, a template line, project-get exit 2, or -full refused
-//	3  the one list named is not declared (project-get exit 1): the caller auto-detects
+//	2  usage, the workspace not loaded, the project settings refused, a template line, or -full refused
+//	3  the one list named is not declared: the caller auto-detects
 
 package visual
 
@@ -77,45 +78,28 @@ import (
 	"sync"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/gitops"
 )
 
 func init() {
 	core.Registry["run-verify-list"] = reported("run-verify-list", runVerifyList)
 }
 
-var (
-	rvlFenceOpen = regexp.MustCompile("^```bash[[:space:]]*$")
-	rvlConcur    = regexp.MustCompile(`^[[:space:]]*# concurrent[[:space:]]*$`)
-	rvlTemplate  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_-]*>`)
-)
+var rvlTemplate = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9_-]*>`)
 
-// rvlParse reads a verify list out of `project-get <worktree> <list>`'s
-// output: every non-blank, non-`#` line inside a ```bash fence, in order, and
-// whether a `# concurrent` line stood above it.
-func rvlParse(body string) (cmds []string, concurrent []bool) {
-	fenced, conc := false, false
-	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
-		switch {
-		case rvlFenceOpen.MatchString(line):
-			fenced = true
-			continue
-		case strings.HasPrefix(line, "```"):
-			fenced = false
-			continue
-		}
-		fields := strings.Fields(line)
-		if !fenced || len(fields) == 0 {
-			continue
-		}
-		if rvlConcur.MatchString(line) {
+// rvlParse reads the commands of a verify list, one per line, and whether a
+// `# concurrent` line stood above each.
+func rvlParse(block core.Command) (cmds []string, concurrent []bool) {
+	conc := false
+	for line := range strings.Lines(string(block)) {
+		line = strings.TrimRight(line, "\n")
+		switch text := strings.TrimSpace(line); {
+		case text == "# concurrent":
 			conc = true
-			continue
+		case text != "" && !strings.HasPrefix(text, "#"):
+			cmds, concurrent = append(cmds, line), append(concurrent, conc)
+			conc = false
 		}
-		if strings.HasPrefix(fields[0], "#") {
-			continue
-		}
-		cmds, concurrent = append(cmds, line), append(concurrent, conc)
-		conc = false
 	}
 	return cmds, concurrent
 }
@@ -165,6 +149,17 @@ func runVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(outDir)
 
+	sections := make([]*core.CommandSection, len(lists)) // nil: not declared
+	for i, l := range lists {
+		p, err := gitops.CommittedSettings(env, wt, l, "run-verify-list", stderr)
+		if err != nil {
+			return refuseSettings(env, "run-verify-list", err, stderr)
+		}
+		if sections[i] = p.Lint; l == "test" {
+			sections[i] = p.Test
+		}
+	}
+
 	results := make([]*rvlSectionResult, len(lists))
 	var wg sync.WaitGroup
 	for i, l := range lists {
@@ -172,7 +167,7 @@ func runVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rvlSection(env, wt, l, full, filepath.Join(outDir, l), results[i])
+			rvlSection(env, wt, l, sections[i], full, filepath.Join(outDir, l), results[i])
 		}()
 	}
 	wg.Wait()
@@ -210,25 +205,18 @@ func runVerifyList(args []string, env core.Env, stdout, stderr io.Writer) int {
 	return rc
 }
 
-// rvlSection runs one section, list, into res, its temporary files under tmp.
-func rvlSection(env core.Env, wt, list string, full bool, tmp string, res *rvlSectionResult) {
+// rvlSection runs one section, list as declared, into res, its temporary files under tmp.
+func rvlSection(env core.Env, wt, list string, declared *core.CommandSection, full bool, tmp string, res *rvlSectionResult) {
 	stdout, stderr := &res.stdout, &res.stderr
-	var body bytes.Buffer
-	switch core.Nested("project-get", []string{wt, list}, env, &body, stderr) {
-	case 0:
-	case 1:
+	if declared == nil {
 		core.Reason(env, "no-list")
 		res.rc = 3
 		return
-	default:
-		core.Reason(env, "project-get-failed")
-		res.rc = 2
-		return
 	}
-	cmds, concurrent := rvlParse(body.String())
+	cmds, concurrent := rvlParse(declared.Commands)
 	for _, c := range cmds {
 		if rvlTemplate.MatchString(c) {
-			fmt.Fprintf(stderr, "run-verify-list: %s line is a template, not a command — move it out of the fence: %s\n", list, c)
+			fmt.Fprintf(stderr, "run-verify-list: %s line is a template, not a command — move it to `notes`: %s\n", list, core.Sanitize(c))
 			core.Reason(env, "line-is-a-template")
 			res.rc = 2
 			return

@@ -31,7 +31,7 @@ func LocaleSort(env Env, lines []string, unique bool) ([]string, error) {
 // line, DEL and backslash rendered visibly; bytes 0x80-0xFF pass through.
 //
 // A line an operator reads and acts on can carry text from outside the
-// guard printing it — git output, a path, a `.flow/project.md` cell — and a
+// guard printing it — git output, a path, a `.flow/project.yaml` value — and a
 // control byte in it can rewrite what the terminal shows (`\r\033[2K` clears
 // the line). ESCAPED, NOT STRIPPED: stripping silently rewrites a name, so
 // the operator is sent to something that does not exist.
@@ -72,18 +72,6 @@ func ASCIILower(s string) string {
 		}
 		return r
 	}, s)
-}
-
-// UTF8Locale is whether bash's printf %q runs under a UTF-8 character type:
-// LC_ALL, else LC_CTYPE, else LANG, the first one set and non-empty.
-func UTF8Locale(env Env) bool {
-	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if v := env.Getenv(k); v != "" {
-			v = strings.ToLower(v)
-			return strings.Contains(v, "utf-8") || strings.Contains(v, "utf8")
-		}
-	}
-	return false
 }
 
 // crSortSep is LocaleSort over lines joined and terminated by sep, sort run with

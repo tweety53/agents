@@ -29,7 +29,7 @@ const dgpvPolicy = `"decider":{"base":["sonnet/flow-low"],"optin":[],"marked":[]
 func dgpvFixture(t *testing.T) (wt, root, out string) {
 	t.Helper()
 	wt, root = t.TempDir(), t.TempDir()
-	guardtest.WriteFile(t, wt+"/.flow/project.md", "## visual verification\n\n| Setting | Value |\n")
+	guardtest.WriteFile(t, wt+"/.flow/project.yaml", "visual_verification:\n  ui_paths: [\"web/**\"]\n")
 	guardtest.WriteFile(t, root+"/tasks.md", dgpvPlan)
 	guardtest.WriteFile(t, root+"/plan.md", dgpvPlanMD)
 	return wt, root, filepath.Join(t.TempDir(), "decision.json")
@@ -201,6 +201,30 @@ func TestPlanCheckRefuses(t *testing.T) {
 	}
 }
 
+// TestPlanCheckRefusesBrokenSettings: settings the loader refuses are not read as declaring
+// nothing, and cost no judge run.
+func TestPlanCheckRefusesBrokenSettings(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string][3]string{
+		"invalid":  {"project.yaml", "\"no\\epe\": 1\n", "line 1: unknown key `no\\x1bpe`"},
+		"outdated": {"project.md", "## visual verification\n", ".flow/project.md is no longer read — merge the base branch"},
+	} {
+		args, wt, _, out := pcFixture(t)
+		if err := os.Remove(wt + "/.flow/project.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		guardtest.WriteFile(t, wt+"/.flow/"+c[0], c[1])
+		stub := newPJStub(t, pcAnswered(`[]`, dgpvGood))
+		r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub))
+		if r.Rc != 2 || r.Stdout != "" || !strings.Contains(r.Err, c[2]) || strings.Count(r.Err, "\n") != 1 {
+			t.Errorf("%s: rc=%d stdout=%q err=%q, want 2 and one line naming %q", name, r.Rc, r.Stdout, r.Err, c[2])
+		}
+		if stub.ran() || guardtest.Exists(out) {
+			t.Errorf("%s: the judge ran or a decision was written", name)
+		}
+	}
+}
+
 // TestPlanCheckRefusesTasksOutsideRepoHeadings: a change recorded with several worktrees needs every
 // task under a `## <repo>` heading naming a recorded repo; the check runs before any judge call.
 func TestPlanCheckRefusesTasksOutsideRepoHeadings(t *testing.T) {
@@ -259,7 +283,7 @@ func TestPlanCheckDigest(t *testing.T) {
 	if r := runGuard("plan-check", args, pjEnv(t, pjPolicy(dgpvPolicy), stub)); r.Rc != 0 {
 		t.Fatalf("rc=%d err=%q", r.Rc, r.Err)
 	}
-	want := "## The project declares `## visual verification`: yes\n\n## Tasks (tasks.md)\n\n" + dgpvPlan + "\n\n## Plan (plan.md)\n\n" + dgpvPlanMD + "\n"
+	want := "## The project declares `visual_verification`: yes\n\n## Tasks (tasks.md)\n\n" + dgpvPlan + "\n\n## Plan (plan.md)\n\n" + dgpvPlanMD + "\n"
 	if got := stub.stdin(t); got != want {
 		t.Errorf("digest = %q, want %q", got, want)
 	}

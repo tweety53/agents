@@ -3,40 +3,38 @@ package visual
 import (
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
 // flow-guard check-visual-trigger — decide whether a diff touched a project's
-// declared `## visual verification` UI paths, in a guard instead of prose.
+// declared `visual_verification.ui_paths`, in a guard instead of prose.
 //
 // Usage: flow-guard check-visual-trigger [--repo <name>] <project root>
 //        (changed paths on stdin, one per line)
 //
 // --repo <name> matches each changed path as `<name>/<path>`: a cross-repo
-// change's other worktree's diff, against the canonical project's `ui paths`,
+// change's other worktree's diff, against the canonical project's `ui_paths`,
 // which name that repository's files by its main checkout's basename
 // (`gymie-frontend/**`).
 //
 // THREE EXIT CODES, AND "NOT CONFIGURED" IS NEVER "NO MATCH":
-//   0  at least one stdin path matched at least one `ui paths` glob
-//   1  the section resolved cleanly and `ui paths` is non-empty, but no
-//      stdin path (including an empty stdin — no diff at all) matched
-//   2  cannot answer: the project root is not a directory, `.flow/project.md`
-//      is missing, not a regular file, or unreadable, the heading scan
-//      itself failed to look, the section is declared twice (ambiguous —
-//      neither is read), or `ui paths` is absent or empty.
+//   0  at least one stdin path matched at least one `ui_paths` glob
+//   1  `ui_paths` is declared and non-empty, but no stdin path (including an
+//      empty stdin — no diff at all) matched
+//   2  cannot answer: the project root is not a directory, its settings
+//      (`.flow/project.yaml` in the working tree) are missing, outdated or
+//      invalid, they declare no `visual_verification`, or `ui_paths` is absent
+//      or empty.
 // "Not configured" (2) and "configured and unmatched" (1) are deliberately
 // different answers — the caller prints two different messages and skips
 // visual verification for two different reasons.
 // Every exit 2 ends its stderr with one cause token line, so a caller tells
 // the two exit-2 answers apart without reading the prose above it:
 //   VISUAL-TRIGGER-NOT-CONFIGURED: <root> — no visual verification section
-//      `.flow/project.md` is missing, or declares no `## visual verification`
+//      `.flow/project.yaml` is missing, or declares no `visual_verification`
 //   VISUAL-TRIGGER-CANNOT-ANSWER: <root> — <short cause>
 //      every other exit 2 (a usage error prints `(no root)` as <root>)
 //
@@ -51,43 +49,19 @@ import (
 //     port matches byte-wise whatever the caller's locale (c-locale-table-semantics).
 //   - a leading `./` is stripped from BOTH the declared glob and the
 //     candidate path before matching — a habit either side might write.
-//   - a leading `/` on a DECLARED glob is stripped too: `.flow/project.md`
-//     paths are inherently repository-root-relative, so `/stats/web/**` and
+//   - a leading `/` on a DECLARED glob is stripped too: the paths
+//     of the settings are inherently repository-root-relative, so `/stats/web/**` and
 //     `stats/web/**` mean the same thing.
 //   - an ABSOLUTE candidate path is never stripped and so never matches a
 //     relative glob. `git diff --name-only` never emits one; a caller that
 //     hands this guard one gets a defined refusal, not a silent grant.
-//   - splitting `ui paths` on its separator comma never touches a SPACE
-//     inside one glob — only leading/trailing whitespace around each
-//     comma-separated element is trimmed.
+//   - a SPACE inside a glob is part of it.
 //
-// THE INPUT IS ATTACKER-INFLUENCED: `.flow/project.md` is tracked and editable in any pull
-// request. This guard never executes anything it reads — `ui paths` values
-// are matched as glob patterns, never interpolated into a shell command —
-// and every interpolated cell that reaches an exit-2 message or a MATCH line
-// passes through SanitizeDisplay (visualsection.go) first — see its comment
-// for the forged-verdict reason.
-//
-// THE HEADING SCAN AND TABLE PARSER ARE THE SHARED `## visual verification`
-// CONVENTIONS, reused rather than reinvented: the same `## visual
-// verification` heading regex, the same "a heading at or above this
-// section's own level ends it, a deeper one is prose" rule, and the same
-// `|`-row split with `\|`-escape awareness. They are the Go twins in
-// stats/internal/guard/core/visualsection.go (HeadingCount, SectionLines,
-// SplitCells, TrimCell, FoldCell), whose comments carry the reasoning
-// and TestVisualTableCellsParity its parity record.
-//
-// A LEADING UTF-8 BOM IS STRIPPED BEFORE EITHER HEADING READ OR THE TABLE
-// PARSE, via the same file's StripBOM — see its comment for why a BOM would
-// otherwise make this guard read a present `## visual verification` heading
-// as absent and exit 2 ("not configured"), which is worse here than in the
-// other section readers: this is the guard that decides whether flow.visual-verify
-// runs at all, so that misread is a silent skip of the whole stage, not
-// merely a misparse.
-//
-// `ui paths`' OWN PER-ELEMENT TRIM is TrimGlobElement in the same file —
-// see its comment for the
-// split-then-strip parse and the single-pass strip it performs.
+// THE INPUT IS ATTACKER-INFLUENCED: `.flow/project.yaml` is tracked and
+// editable in any pull request. This guard never executes anything it reads —
+// the globs are matched as patterns, never interpolated into a shell command —
+// and every text quoted from the file to an exit-2 message or a MATCH line is
+// sanitized first, so it cannot forge a verdict on the operator's terminal.
 
 // checkVisualTrigger is `flow-guard check-visual-trigger`: the comment above is the contract -- the changed paths on stdin, one MATCH
 // line per (path, glob) pair that matched and one verdict line on stdout,
@@ -124,7 +98,7 @@ func vtRefuse(env core.Env, stderr io.Writer, token, root, cause string) int {
 func checkVisualTrigger(args []string, env core.Env, stdout, stderr io.Writer) int {
 	// `--repo <name>` matches each changed path as `<name>/<path>`: a
 	// cross-repo change's other worktree's diff, matched against the
-	// canonical project's `ui paths`, which name that repository's files by
+	// canonical project's `ui_paths`, which name that repository's files by
 	// its name (`gymie-frontend/**`).
 	repo := ""
 	if len(args) == 3 && args[0] == "--repo" && args[1] != "" {
@@ -175,69 +149,26 @@ func visualTrigger(env core.Env, root string, changed func() ([]string, error), 
 		fmt.Fprintf(stderr, "%s%s is not a directory — cannot tell whether it declares a visual verification section\n", vtPrefix, root)
 		return vtRefuse(env, stderr, vtCannotAnswer, root, "not a directory")
 	}
-	cfg, fsCfg := root+"/.flow/project.md", fsRoot+"/.flow/project.md"
-
-	// "Not configured" (no `.flow/project.md` at all) is the SAME
-	// cannot-answer case as "file exists but declares no section" below --
-	// both are exit 2, never exit 1's "configured and unmatched". A dangling
-	// symlink exists, and falls to "not a regular file".
-	if _, err := os.Lstat(fsCfg); err != nil {
-		fmt.Fprintf(stderr, "%s%s has no .flow/project.md — not configured, so nothing was matched\n", vtPrefix, root)
-		return vtRefuse(env, stderr, vtNotConfigured, root, vtNoSection)
-	}
-	if !core.IsFile(fsCfg) {
-		fmt.Fprintf(stderr, "%s%s is not a regular file — cannot resolve what it declares\n", vtPrefix, cfg)
-		return vtRefuse(env, stderr, vtCannotAnswer, root, ".flow/project.md is not a regular file")
-	}
-	if syscall.Access(fsCfg, 4) != nil {
-		fmt.Fprintf(stderr, "%s%s exists but is not readable — cannot resolve what it declares\n", vtPrefix, cfg)
-		return vtRefuse(env, stderr, vtCannotAnswer, root, ".flow/project.md is not readable")
-	}
-	b, err := os.ReadFile(fsCfg)
+	// No settings file and no section are one answer, not configured: never
+	// exit 1's "configured and unmatched".
+	v, err := visualSettings(env, root)
 	if err != nil {
-		fmt.Fprintf(stderr, "%scannot read %s: %v — that is a failure to look, not an absence\n", vtPrefix, cfg, err)
-		return vtRefuse(env, stderr, vtCannotAnswer, root, ".flow/project.md could not be read")
+		fmt.Fprintf(stderr, "%s%s\n", vtPrefix, core.Sanitize(err.Error()))
+		return vtRefuse(env, stderr, vtCannotAnswer, root, "the project settings were refused")
 	}
-	text := string(b)
-	switch n := core.HeadingCount(text); {
-	case n == 0:
-		fmt.Fprintf(stderr, "%s%s declares no '## visual verification' section — not configured, so nothing was matched\n", vtPrefix, cfg)
+	if v == nil {
+		fmt.Fprintf(stderr, "%s%s declares no `visual_verification` in .flow/project.yaml — not configured, so nothing was matched\n", vtPrefix, root)
 		return vtRefuse(env, stderr, vtNotConfigured, root, vtNoSection)
-	case n > 1:
-		fmt.Fprintf(stderr, "%s%s declares %d '## visual verification' sections — a second declaration is ambiguous, so neither was read\n", vtPrefix, cfg, n)
-		return vtRefuse(env, stderr, vtCannotAnswer, root, "the section is declared more than once")
 	}
-
-	// The whole of the "ui paths" extraction: the first two-cell `ui paths`
-	// row inside the section. This guard does not validate the rest of
-	// the section's shape; its job is narrower: resolve one field or say it cannot.
-	value := ""
-	for _, l := range core.SectionLines(text) {
-		if cells := core.SplitCells(l.Text); len(cells) == 2 && core.FoldCell(cells[0]) == "ui paths" {
-			value = core.TrimCell(cells[1])
-			break
-		}
-	}
-	if value == "" {
-		fmt.Fprint(stderr, core.SanitizeDisplay(vtPrefix+"`ui paths` is absent or empty in "+cfg+" — cannot resolve what to match against\n"))
-		return vtRefuse(env, stderr, vtCannotAnswer, root, "`ui paths` is absent or empty")
-	}
-
-	// Split on comma first, then strip each element's own backticks and
-	// surrounding whitespace with TrimGlobElement -- NEVER an interior
-	// space, so a glob containing one survives the split intact. The value
-	// already went through the table parser's whole-cell TrimCell, which
-	// strips only the outermost pair; each element's own backticks are
-	// stripped only now.
 	var globs []string
-	for _, g := range strings.Split(value, ",") {
-		if g = core.TrimGlobElement(g); g != "" {
+	for _, g := range v.UIPaths {
+		if strings.TrimSpace(g) != "" {
 			globs = append(globs, g)
 		}
 	}
 	if len(globs) == 0 {
-		fmt.Fprint(stderr, core.SanitizeDisplay(vtPrefix+"`ui paths` in "+cfg+" resolved to no usable glob\n"))
-		return vtRefuse(env, stderr, vtCannotAnswer, root, "`ui paths` resolved to no usable glob")
+		fmt.Fprintf(stderr, "%s`ui_paths` is absent or empty in %s/.flow/project.yaml — cannot resolve what to match against\n", vtPrefix, core.Sanitize(root))
+		return vtRefuse(env, stderr, vtCannotAnswer, root, "`ui paths` is absent or empty")
 	}
 	res := make([]*regexp.Regexp, len(globs))
 	for i, g := range globs {

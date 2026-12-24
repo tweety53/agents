@@ -1,7 +1,6 @@
 package gitops
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -30,11 +29,11 @@ import (
 // (`-c core.askpass=true fetch --quiet origin`, its failure ignored — a
 // stale origin/<base> only means a smaller step); then every refusal below,
 // checked before anything moves; then `git merge --ff-only origin/<base>`;
-// then, after a fast-forward, the `## post-land` command.
+// then, after a fast-forward, the `post_land` commands.
 //
-// POST-LAND. The `## post-land` section of the main checkout's committed
-// .flow/project.md, read through project-get: the lines of its fences run
-// as one `bash -e` script in the main checkout, with FLOW_POST_LAND_FROM and
+// POST-LAND. The `post_land` commands of the main checkout's committed
+// .flow/project.yaml run as one `bash -e` script in the main checkout, with
+// FLOW_POST_LAND_FROM and
 // FLOW_POST_LAND_TO set to the old and new commit. No section: nothing runs.
 //
 // Exit codes:
@@ -47,7 +46,7 @@ import (
 //      origin/<base>)
 //   2  usage; or cannot answer — a git read or the merge fails outright
 //      (an unborn HEAD), git's own message on stderr; or, after
-//      REFRESH-DONE, `## post-land` cannot be read, or
+//      REFRESH-DONE, the settings cannot be read, or
 //      POST-LAND-FAILED: <path> — exit <n> (the command's output on stderr)
 //
 // Untracked files are never touched; a fast-forward that would overwrite
@@ -128,27 +127,22 @@ func RefreshMainCheckout(args []string, env core.Env, stdout, stderr io.Writer) 
 	return postLand(env, repo, tip, remote, stdout, stderr)
 }
 
-// postLand runs the main checkout's `## post-land` command after a
+// postLand runs the main checkout's `post_land` commands after a
 // fast-forward from commit from to commit to, returning the guard's exit code.
 func postLand(env core.Env, repo, from, to string, stdout, stderr io.Writer) int {
-	var body, diag bytes.Buffer
-	switch core.Nested("project-get", []string{repo, "post-land"}, env, &body, &diag) {
-	case 0:
-		stderr.Write(diag.Bytes())
-	case 1: // no config or no section
-		return 0
-	default:
-		stderr.Write(diag.Bytes())
-		core.Reason(env, "post-land-unreadable")
+	const self = "refresh-main-checkout"
+	p, err := CommittedSettings(env, repo, "post_land", self, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %s\n", self, core.Sanitize(err.Error()))
+		core.Reason(env, "project-settings-refused")
 		return 2
 	}
-	cmds := Fenced(body.String())
-	if len(cmds) == 0 {
+	if p.PostLand == nil || strings.TrimSpace(string(p.PostLand.Commands)) == "" {
 		return 0
 	}
 	r := core.Runner(env)(core.Call{
 		Name:     "bash",
-		Args:     []string{"-e", "-c", strings.Join(cmds, "\n")},
+		Args:     []string{"-e", "-c", string(p.PostLand.Commands)},
 		Dir:      core.CleanAbs(env, repo),
 		Env:      append(slices.Clip(core.ChildEnv(env)), "FLOW_POST_LAND_FROM="+from, "FLOW_POST_LAND_TO="+to),
 		Combined: true,

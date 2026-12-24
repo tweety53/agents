@@ -16,8 +16,8 @@ import (
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard run-visual — run the `## visual verification` `verify` row of a
-// change's canonical worktree and print its `## Report` lines.
+// flow-guard run-visual — run the `visual_verification.verify` command (the
+// `verify` row) of a change's canonical worktree and print its `## Report` lines.
 //
 // Usage: flow-guard run-visual [-full] -change <name> -base <branch> <canonical-worktree> [<worktree>...]
 //
@@ -28,23 +28,23 @@ import (
 // THE TRIGGER. The row runs when it is declared, `<canonical-worktree>/.flow/
 // changes/<name>/decision.json` does not record `visual.verify` `skipped`, and the diff of
 // one of the worktrees from its merge base with `origin/<branch>` touches a
-// canonical `ui paths` glob, the paths of a worktree other than the canonical
+// canonical `ui_paths` glob, the paths of a worktree other than the canonical
 // one taken as `<its repository name>/<path>`. A worktree whose diff cannot be
 // answered (no merge base, git failing) runs the row as well. A row that does
 // not run prints `- visual verify — not run: …`.
 //
 // THE SELECTION. The `specs` row runs first, its stdout filling the `verify`
-// row's `<specs>`. The first other worktree that touches `ui paths`, else the
+// row's `<specs>`. The first other worktree that touches `ui_paths`, else the
 // canonical one, and its merge base fill the `specs` row's `<frontend-root>`
 // and `<merge-base>`. A `specs` row that maps no spec runs no `verify` row. A
-// `verify` cell with no `<specs>`, a `specs` row with no merge base, or a
+// `verify` row with no `<specs>`, a `specs` row with no merge base, or a
 // failing `specs` row fails the run: the whole suite runs only under -full,
 // which runs the `verify` row whenever it is declared, `<specs>` emptied and no
 // `specs` row, with FLOW_VERIFY_FULL=1 in its environment. With no `specs` row
 // no `verify` row runs.
 //
 // THE DIRECTORY. Both rows run from the canonical worktree, or with a
-// `regression checkout` cell from that checkout's worktree on the canonical
+// `regression_checkout` from that checkout's worktree on the canonical
 // worktree's branch, PWD its path; a checkout holding none, or whose worktrees
 // cannot be listed, runs no row and fails the run.
 //
@@ -64,7 +64,7 @@ import (
 //
 //	0  the row passed, or did not have to run
 //	1  a row exited non-zero or could not run
-//	2  usage, or the workspace not loaded
+//	2  usage, the project settings refused, or the workspace not loaded
 func init() { core.Registry["run-visual"] = reported("run-visual", runVisual) }
 
 // visualRun is one run-visual: worktrees holds the canonical one first, bases
@@ -75,7 +75,7 @@ type visualRun struct {
 	change    string
 	worktrees []string
 	bases     map[string]string
-	cells     map[string]string
+	settings  core.VisualVerification
 	listRun
 }
 
@@ -112,14 +112,18 @@ func runVisual(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	defer os.RemoveAll(tmp)
 
+	settings, err := visualSettings(env, canon)
+	if err != nil {
+		return refuseSettings(env, "run-visual", err, stderr)
+	}
 	v := visualRun{env: env, full: *full, change: *change, worktrees: worktrees, bases: map[string]string{},
 		listRun: newListRun(env, canon, "visual", tmp, *full, stdout)}
 	for _, w := range worktrees {
 		mb, _ := core.GitOut(env, "-C", w, "merge-base", "HEAD", "origin/"+*base)
 		v.bases[w] = strings.TrimSpace(mb)
 	}
-	if b, err := os.ReadFile(filepath.Join(canon, ".flow", "project.md")); err == nil {
-		v.cells = core.Cells(string(b))
+	if settings != nil {
+		v.settings = *settings
 	}
 	if failing := v.verify(); failing != "" {
 		fmt.Fprintf(stdout, "VERDICT: FAIL\n  failing: `%s` — visual\n", failing)
@@ -133,13 +137,13 @@ func (v visualRun) verify() (failing string) {
 	notRun := func(format string, a ...any) {
 		fmt.Fprintf(v.stdout, "- visual verify — not run: "+format+"\n", a...)
 	}
-	row, specs := v.cells["verify"], v.cells["specs"]
+	row, specs := strings.TrimSpace(string(v.settings.Verify)), strings.TrimSpace(string(v.settings.Specs))
 	root, base, ok := v.trigger()
 	if !ok {
 		notRun("no `verify` row, `visual.verify` skipped, or no `ui paths` change")
 		return ""
 	}
-	dir, refuse := rvlRowDir(v.env, v.worktrees[0], v.cells)
+	dir, refuse := rvlRowDir(v.env, v.worktrees[0], v.settings.RegressionCheckout)
 	if refuse != "" {
 		notRun("%s", refuse)
 		return row
@@ -201,7 +205,7 @@ func (v visualRun) verify() (failing string) {
 // base its `specs` row is scoped to.
 func (v visualRun) trigger() (root, base string, ok bool) {
 	canon := v.worktrees[0]
-	if v.cells["verify"] == "" {
+	if strings.TrimSpace(string(v.settings.Verify)) == "" {
 		return "", "", false
 	}
 	if v.full {
@@ -233,11 +237,10 @@ func (v visualRun) trigger() (root, base string, ok bool) {
 }
 
 // rvlRowDir is the directory the `specs` and `verify` rows run from: wt, or with a
-// `regression checkout` cell (absolute, or relative to wt) that checkout's
+// `regression_checkout` c (absolute, or relative to wt) that checkout's
 // worktree on wt's branch, since its main checkout holds a build that is not
 // the change's. refuse, when set, is why that checkout cannot host the rows.
-func rvlRowDir(env core.Env, wt string, cells map[string]string) (dir, refuse string) {
-	c := cells["regression checkout"]
+func rvlRowDir(env core.Env, wt, c string) (dir, refuse string) {
 	if c == "" {
 		return wt, ""
 	}
@@ -246,13 +249,13 @@ func rvlRowDir(env core.Env, wt string, cells map[string]string) (dir, refuse st
 	}
 	r := vvRun(env, core.GitCall(env, nil, "-C", dir, "worktree", "list", "--porcelain"))
 	if err := core.ResultErr(r); err != nil {
-		return "", fmt.Sprintf("`regression checkout` %s: cannot list its worktrees (%v); fix it, then re-run", dir, err)
+		return "", fmt.Sprintf("`regression_checkout` %s: cannot list its worktrees (%v); fix it, then re-run", dir, err)
 	}
 	branch, _ := core.GitOut(env, "-C", wt, "branch", "--show-current")
 	if w := worktreeOn(string(r.Stdout), strings.TrimSpace(branch)); branch != "" && w != "" {
 		return w, ""
 	}
-	return "", fmt.Sprintf("`regression checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run", dir)
+	return "", fmt.Sprintf("`regression_checkout` %s holds no worktree on this branch; create it, and start the stack the `verify` row needs from it, then re-run", dir)
 }
 
 // changeKey hashes the visual row as it runs from dir and the HEAD of every
@@ -300,7 +303,7 @@ func rvlStdoutOnly(specs, outDir string) string {
 	return "{ " + specs + "\n} 2>" + q
 }
 
-// rvlUIDiff answers whether w's diff from base touches canon's `ui paths`:
+// rvlUIDiff answers whether w's diff from base touches canon's `ui_paths`:
 // 0 yes, 1 no, 2 cannot answer (no base, git failed, or the trigger could
 // not answer). A worktree other than canon has its paths matched as
 // `<its repository name>/<path>`, its main checkout's basename.

@@ -15,7 +15,7 @@ Carry out one scoped engineering task.
 Every dispatch:
 
 - Work only in the worktree your brief names. Never push, merge or open a PR.
-- Run only the tests that cover your change and its callers, with the selection tool the project's `## test` names, else the build tool's own selector.
+- Run only the tests that cover your change and its callers, with the selection tool the project's `test` settings name (`flow-guard project-get <worktree> test`; follow its `notes`), else the build tool's own selector.
 - Never update visual baselines (`-snapshots/` PNGs); report `capture-needed: <spec>`. Capture specs interact first, assert the state, and keep the pointer off hover targets.
 - Do not guess an answer only the operator has, and do not work around a plan that a measurement contradicts: stop and report `BLOCKED` with the question.
 - Name unrelated defects in your report; do not fix them.

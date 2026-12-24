@@ -22,7 +22,7 @@ import (
 // Usage:
 //   flow-guard integrate-change prepare <main-checkout> <name>
 //   flow-guard integrate-change commit  <main-checkout> <name> [<worktree>=<impl subject>]...
-//   flow-guard integrate-change land    <main-checkout> <name> [--route <route>] [--pr-url <worktree>=<url|none>]...
+//   flow-guard integrate-change land    <main-checkout> <name> --route <route> [--pr-url <worktree>=<url|none>]...
 //   flow-guard integrate-change cleanup <main-checkout> <name>
 
 func init() {
@@ -68,7 +68,7 @@ type ic struct {
 //
 //	integrate-change.sh prepare <main-checkout> <name>
 //	integrate-change.sh commit  <main-checkout> <name> [<worktree>=<impl subject>]...
-//	integrate-change.sh land    <main-checkout> <name> [--route <route>] [--pr-url <worktree>=<url|none>]...
+//	integrate-change.sh land    <main-checkout> <name> --route <route> [--pr-url <worktree>=<url|none>]...
 //	integrate-change.sh cleanup <main-checkout> <name>
 //
 // Every subcommand also takes --harness <harness> and --session-token
@@ -90,9 +90,8 @@ type ic struct {
 //	the unfinished-work gate (land.Unfinished per worktree, each
 //	OUTSTANDING: line printed), git rebase origin/<base>
 //	when the base moved (then
-//	the rebased worktree's ## lint list — rebase_lint below), and the
-//	default landing route (project-get.sh). Prints per worktree its
-//	reshape base and the diffstat the commit subjects are written from,
+//	the rebased worktree's `lint` list — rebase_lint below). Prints
+//	per worktree its reshape base and the diffstat the commit subjects are written from,
 //	and records the reshape base in the worktree's own git dir
 //	(`git rev-parse --git-path flow-reshape-base`) for `commit`. Its
 //	NEXT names `<worktree>=<impl subject>` only for a worktree whose
@@ -108,8 +107,9 @@ type ic struct {
 //	Then the --force-with-lease branch push per worktree, in merge
 //	order, since the reshape rewrote the branch's history.
 //
-// land     the route (merge and push: the --force-with-lease branch push then
+// land     the --route the operator named, else STOP: landing-route
 //
+//	(merge and push: the --force-with-lease branch push then
 //	`push origin HEAD:<base>` per worktree in merge order, one re-sync
 //	and retry after a rejection; pull request: the branch push and
 //	`gh pr create --fill`, or that worktree's --pr-url when there is
@@ -704,7 +704,7 @@ func (c *ic) writeState(state string, keep []string, pr string) bool {
 
 // rebaseLint: a textually clean rebase can still break the build — one
 // dropped a Go import no exit code caught (KAN-900) — so the rebased tree
-// runs its project's ## lint list (run-verify-list) with its workspace's
+// runs its project's `lint` list (run-verify-list) with its workspace's
 // variables (prepare-workspace). A failure of either stops with the list's report above the stop
 // line; a project declaring no list (exit 3) has nothing to run. A passing
 // list that rewrote tracked files (a formatter pre-step) stops too: the
@@ -721,20 +721,20 @@ func (c *ic) rebaseLint(w, prefix string) error {
 	var vars, b bytes.Buffer
 	if rc := core.Nested("prepare-workspace", []string{w}, env, &vars, &b); rc != 0 {
 		fmt.Fprintln(c.stdout, strings.TrimRight(vars.String()+b.String(), "\n"))
-		return c.stopAs("rebase-lint-failed", "rebase-lint", fmt.Sprintf("%sthe workspace of %s could not be prepared after its rebase (prepare-workspace exit %d), so its ## lint list did not run — report its output above; the change stays IN_PROGRESS", prefix, w, rc))
+		return c.stopAs("rebase-lint-failed", "rebase-lint", fmt.Sprintf("%sthe workspace of %s could not be prepared after its rebase (prepare-workspace exit %d), so its `lint` list did not run — report its output above; the change stays IN_PROGRESS", prefix, w, rc))
 	}
 	rc := core.Nested("run-verify-list", []string{w, "lint"}, withVars(env, core.ReadLines(vars.String())), &b, &b)
 	switch rc {
 	case 0:
 		if after, _ := c.git("-C", w, "diff", "--no-renames", "HEAD"); after != before {
-			return c.stopAs("rebase-lint-changed-files", "rebase-lint", prefix+"the ## lint list rewrote tracked files on "+w+" after its rebase — commit or revert them; the change stays IN_PROGRESS")
+			return c.stopAs("rebase-lint-changed-files", "rebase-lint", prefix+"the `lint` list rewrote tracked files on "+w+" after its rebase — commit or revert them; the change stays IN_PROGRESS")
 		}
 		c.say("REBASE-LINT-PASSED: " + w)
 	case 3:
-		c.say("REBASE-LINT-NONE: " + w + " — its project declares no ## lint list")
+		c.say("REBASE-LINT-NONE: " + w + " — its project declares no `lint` list")
 	default:
 		fmt.Fprintln(c.stdout, strings.TrimRight(b.String(), "\n"))
-		return c.stopAs("rebase-lint-failed", "rebase-lint", fmt.Sprintf("%sthe ## lint list failed on %s after its rebase (run-verify-list exit %d) — report its output above; the change stays IN_PROGRESS", prefix, w, rc))
+		return c.stopAs("rebase-lint-failed", "rebase-lint", fmt.Sprintf("%sthe `lint` list failed on %s after its rebase (run-verify-list exit %d) — report its output above; the change stays IN_PROGRESS", prefix, w, rc))
 	}
 	return nil
 }

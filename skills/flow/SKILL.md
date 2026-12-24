@@ -17,9 +17,9 @@ Run every remaining stage to the handoff. Stop only at a human gate, a guard ref
 | State | Run | Ends at |
 |---|---|---|
 | none, or `synthetic` | `skills/flow/plan.md` | `STARTED`, at the plan gate |
-| `STARTED` | the rest of `plan.md`, else `skills/flow/implement.md` | `IN_PROGRESS` with a `?` open, else landed |
+| `STARTED` | the rest of `plan.md`, else `skills/flow/implement.md` | `IN_PROGRESS` with a `?` open or no landing route named, else landed |
 | `IN_PROGRESS` + fix instructions | `skills/flow/verify.md`, from **The fix loop** | the same |
-| `IN_PROGRESS` | `skills/flow/land.md` | `IN_PROGRESS` until merged, then `FINISHED` |
+| `IN_PROGRESS` | `skills/flow/land.md` | `IN_PROGRESS` while no landing route is named or until merged, then `FINISHED` |
 | `FINISHED` | nothing: report the state and the command that fits | — |
 
 - Write state with `printf '%s' "$JSON" | flow state set -C <root> <name>`, keeping every field you do not own. Retire a mistaken or stale record by setting `state: FINISHED`.
@@ -27,7 +27,7 @@ Run every remaining stage to the handoff. Stop only at a human gate, a guard ref
 - Worktrees are `<project>-worktrees/<name>` on `flow/<name>`: take them from the record's `worktrees`, else `git worktree list --porcelain`. Drop missing paths; stop if none is left.
 - The canonical worktree is the one holding `<changeRoot>` = `<worktree>/.flow/changes/<name>/`, which is never committed. Its `decision.json` holds task dependencies and paths, the review panel and the visual decision. Never ask the operator about those, or about models.
 - Before starting an app, run `flow-guard prepare-workspace --create <worktree>` and export the lines it prints.
-- Project settings are the `## <key>` sections of `<main checkout>/.flow/project.md`, read with `flow-guard project-get <root> <key>`. If `## glossary` names a file, use its terms in the plan, and give explorers, implementers, fixers and the `primary` reviewer `GLOSSARY: <absolute path> — read before naming or judging; use its terms`.
+- Project settings are the keys of `<main checkout>/.flow/project.yaml`, read with `flow-guard project-get <root> <key>` (dotted: `lint`, `run.commands`; exit 1 means not declared, exit 2 an invalid or outdated file, which is fixed, never skipped). A section's `notes` are instructions to follow: read them with the section. If `glossary` names a file, use its terms in the plan, and give explorers, implementers, fixers and the `primary` reviewer `GLOSSARY: <absolute path> — read before naming or judging; use its terms`.
 
 ## Dispatch
 
@@ -44,7 +44,7 @@ Every subagent is fresh and one-shot. Write its prompt to `<changeRoot>/pair-jud
 
 ## Auto-resolution
 
-After the plan gate, settle every choice yourself, a subagent's `BLOCKED` included: take the recommended option, else the smallest one that keeps checks green. Record it with `flow record pass -change <name> -round <round> -note 'auto-resolved: <question> → <option>'` and in `plan.md`, and list it under 🤖. Ask only when no option fits, a guard refuses, production or something outside the change is involved, or the same question comes back outside a fix round. Never land with an open mockup departure.
+After the plan gate, settle every choice yourself, a subagent's `BLOCKED` included: take the recommended option, else the smallest one that keeps checks green. Record it with `flow record pass -change <name> -round <round> -note 'auto-resolved: <question> → <option>'` and in `plan.md`, and list it under 🤖. Ask only when no option fits, a guard refuses, production or something outside the change is involved, or the same question comes back outside a fix round. The landing route is the exception: never choose, suggest or recommend one; without one named by the operator in this session, stop and ask as `skills/flow/land.md` says. Never land with an open mockup departure.
 
 ## Handoff
 

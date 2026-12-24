@@ -27,11 +27,11 @@ import (
 //
 // <worktree> is the change's canonical worktree; without -change the change is
 // the one its flow/<name> branch names, any other branch a usage error. When
-// its project declares no `## visual verification` section, it alone is
+// its project declares no `visual_verification`, it alone is
 // covered, always. Otherwise
 // every worktree of the `flow state` record for <change>, or <worktree>
 // alone when there is no record, is covered when its diff from its base touches the
-// canonical `ui paths` (a sibling's paths as `<its repository name>/<path>`)
+// canonical `ui_paths` (a sibling's paths as `<its repository name>/<path>`)
 // or that cannot be answered: an unanswered question is never a pass.
 //
 // The reports are <worktree>/.flow/changes/<change>/
@@ -43,14 +43,14 @@ import (
 //     in the highest <k>, and a PASS on part of the work hides no FAIL;
 //   - every round has all its batches;
 //   - each report of the highest <k> names a head from which the worktree's HEAD differs in no
-//     `ui paths` file.
+//     `ui_paths` file.
 //
 // Exit codes:
 //
 //	0  every covered worktree passes, or none is covered
 //	1  the reports are MISSING or UNREADABLE, one not PASS is uncleared, a round
 //	   lacks a batch, or the latest is STALE for a covered worktree
-//	2  usage error, git error, or a `flow state` record that cannot be read
+//	2  usage error, refused project settings, git error, or a `flow state` record that cannot be read
 func init() { core.Registry["visual-verdict"] = visualVerdict }
 
 var (
@@ -100,11 +100,17 @@ func visualVerdict(args []string, env core.Env, stdout, stderr io.Writer) int {
 	}
 	changeRoot := core.ChangeRoot(wt, change)
 
-	covered, err := verdictWorktrees(env, change, wt, stdout)
+	settings, err := visualSettings(env, wt)
 	if err != nil {
-		core.Reason(env, "flow-state-get-failed")
-		fmt.Fprintf(stderr, "visual-verdict: cannot read the worktrees of %s: %v — make `flow state get` answer, then re-run\n", change, err)
-		return 2
+		return refuseSettings(env, "visual-verdict", err, stderr)
+	}
+	covered := []string{wt}
+	if settings != nil {
+		if covered, err = verdictWorktrees(env, change, wt, stdout); err != nil {
+			core.Reason(env, "flow-state-get-failed")
+			fmt.Fprintf(stderr, "visual-verdict: cannot read the worktrees of %s: %v — make `flow state get` answer, then re-run\n", change, err)
+			return 2
+		}
 	}
 	if len(covered) == 0 {
 		fmt.Fprintf(stdout, "VISUAL-VERDICT: PASS — no change worktree's diff touches `ui paths`\n")
@@ -239,13 +245,8 @@ func verifierReports(dir string) ([]verifierReport, error) {
 }
 
 // verdictWorktrees is the worktrees the verdict covers (see the usage
-// comment): canon alone when its project declares no visual section.
+// comment) when canon's project declares `visual_verification`.
 func verdictWorktrees(env core.Env, change, canon string, stdout io.Writer) ([]string, error) {
-	var probe bytes.Buffer
-	none := func() ([]string, error) { return nil, nil }
-	if visualTrigger(core.QuietReasons(env), canon, none, io.Discard, &probe) == 2 && strings.Contains(probe.String(), vtNotConfigured) {
-		return []string{canon}, nil
-	}
 	worktrees, bases, err := recordedBases(env, change, canon)
 	if err != nil {
 		return nil, err

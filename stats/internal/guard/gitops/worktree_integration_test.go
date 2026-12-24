@@ -5,7 +5,6 @@ package gitops
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +33,7 @@ func TestKickoffWorktreeRealGit(t *testing.T) {
 	g.Git(project, "config", "user.name", "test")
 	g.Git(project, "config", "user.email", "test@example.com")
 	guardtest.WriteFile(t, project+"/.gitignore", ".flow/changes/\n")
-	guardtest.WriteFile(t, project+"/.flow/project.md", "## worktree setup\n\n```bash\ntouch setup-ran\n```\n")
+	guardtest.WriteFile(t, project+"/.flow/project.yaml", "worktree_setup:\n  commands: |\n    touch setup-ran\n")
 	g.Git(project, "add", "-A")
 	g.Git(project, "commit", "-q", "-m", "project")
 	g.Git(project, "push", "-q", "origin", "HEAD:main")
@@ -52,18 +51,6 @@ func TestKickoffWorktreeRealGit(t *testing.T) {
 		}
 		return os.Getenv(k)
 	}}
-	// project-get lives in the guard root package, outside this test binary's
-	// Registry: its answer here is the project file, whose fenced lines are
-	// the setup.
-	env.Nest = func(_ string, _ core.Func, args []string, _ core.Env, stdout, _ io.Writer) int {
-		b, err := os.ReadFile(args[0] + "/.flow/project.md")
-		if err != nil {
-			return 2
-		}
-		stdout.Write(b)
-		return 0
-	}
-
 	var out, errb strings.Builder
 	if rc := kickoffWorktree([]string{project, kwName}, env, &out, &errb); rc != 0 {
 		t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out.String(), errb.String())

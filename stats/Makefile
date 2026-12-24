@@ -17,7 +17,7 @@ web/node_modules/.installed: web/package-lock.json
 web-build: web/node_modules/.installed
 	cd web && npm run build
 
-# Rebuilds only when a web source changed. The `## lint` and `## test` sections run
+# Rebuilds only when a web source changed. The `lint` and `test` command lists run
 # concurrently and each opens with `make -s web-dist`, so the check-and-build runs under
 # an exclusive lockf(1) lock: a second caller waits, then finds dist up to date instead
 # of running npm ci or vite into the same directories. The kernel drops the lock when
@@ -50,7 +50,7 @@ down:
 	docker compose down
 
 # Per-workspace database flow_<ID with - as _> in the flow-postgres container
-# (the `create`/`remove` rows of .flow/project.md's `## workspace isolation`).
+# (`workspace_isolation.create` and `.remove` in .flow/project.yaml).
 # ID is checked against [a-z0-9-] before it reaches a database name, and an
 # empty one is refused so the shared `flow` database is never the target.
 # Run as `make -C stats workspace-create ID=<id>`; re-running create is a no-op.
@@ -69,7 +69,7 @@ workspace-remove:
 # port-driven: whatever holds $(LIVE_PORT) is what a restart replaces. The
 # daemon starts via `flow setup start-daemon` (launchd agent if loaded, else
 # detached, logging to $(LIVE_LOG)). A detached live daemon harvests the real
-# transcripts dir unattended (see .flow/project.md `## run`).
+# transcripts dir unattended (see .flow/project.yaml `run`).
 override LIVE_PORT := 4173
 override LIVE_BIN := bin/flowd
 override LIVE_LOG := /tmp/flow-live.log

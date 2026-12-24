@@ -1,13 +1,13 @@
 package gitops
 
 import (
-	"fmt"
-	"io"
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
+	"github.com/tweety53/agents/stats/internal/guard/guardtest"
 )
 
 func TestRefreshMainCheckout(t *testing.T) {
@@ -79,7 +79,6 @@ func TestRefreshMainCheckout(t *testing.T) {
 				over = tc.over(k)
 			}
 			f := newFx(t.TempDir(), merge(base, over), nil)
-			f.env.Nest = postLandSection(1, "")
 			rc, stdout, stderr := f.run(RefreshMainCheckout, repo, "main")
 			wantOut := strings.ReplaceAll(tc.wantOut, "{repo}", repo)
 			if rc != tc.wantRc || stdout != wantOut || !strings.Contains(stderr, tc.wantErr) {
@@ -103,46 +102,41 @@ func TestRefreshMainCheckout(t *testing.T) {
 	})
 }
 
-// postLandSection fakes project-get's answer for `## post-land`.
-func postLandSection(rc int, body string) func(string, core.Func, []string, core.Env, io.Writer, io.Writer) int {
-	return func(name string, _ core.Func, args []string, _ core.Env, stdout, stderr io.Writer) int {
-		if name != "project-get" || len(args) != 2 || args[1] != "post-land" {
-			fmt.Fprintf(stderr, "unexpected nested call %s %v\n", name, args)
-			return 2
-		}
-		if rc != 0 {
-			fmt.Fprintf(stderr, "project-get: exit %d\n", rc)
-		}
-		fmt.Fprint(stdout, body)
-		return rc
-	}
-}
-
-// TestRefreshMainCheckoutPostLand: a fast-forward runs the `## post-land`
-// fence in the main checkout with the old and new commit.
+// TestRefreshMainCheckoutPostLand: a fast-forward runs HEAD's `post_land`
+// block as one script in the main checkout with the old and new commit.
 func TestRefreshMainCheckoutPostLand(t *testing.T) {
 	const tip, remote = "aaa1111", "bbb2222"
-	const section = "Restart.\n\n```bash\nstub-one\nstub-two\n```\n"
-	const script = "bash -e -c stub-one\nstub-two"
-	for _, tc := range []struct {
+	const section = "post_land:\n  commands: |\n    if stub-one; then\n\n      stub-two\n    fi\n"
+	const script = "bash -e -c if stub-one; then\n\n  stub-two\nfi\n"
+	type postLandCase struct {
 		name    string
-		rc      int
+		file    string // the settings file in the working tree, project.yaml when empty
 		body    string
+		head    string // the settings at HEAD, "" for none
 		run     core.Result
 		wantRc  int
 		wantRun bool
 		wantErr string
 		reason  string
-	}{
+	}
+	cases := []postLandCase{
 		{name: "the command runs with both commits", body: section, run: ok(""), wantRun: true},
-		{name: "no section runs nothing", rc: 1},
-		{name: "an unreadable section cannot answer", rc: 2, wantRc: 2, wantErr: "project-get: exit 2", reason: "post-land-unreadable"},
+		{name: "HEAD wins over the working tree", body: "post_land:\n  commands: |\n    uncommitted\n", head: section, run: ok(""), wantRun: true, wantErr: "refresh-main-checkout: WARNING: "},
+		{name: "no settings file runs nothing"},
+		{name: "no section runs nothing", body: "glossary: g.md\n"},
 		{name: "a failing command is exit 2", body: section, run: failMsg(3, "stub: boom\n"), wantRc: 2, wantRun: true, wantErr: "stub: boom", reason: "post-land-failed"},
-	} {
+	}
+	for _, b := range brokenSettings {
+		cases = append(cases, postLandCase{name: b.name, file: b.file, body: b.body, wantRc: 2, wantErr: b.want, reason: "project-settings-refused"})
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
 			k := func(a ...string) string { return "git -C " + repo + " " + strings.Join(a, " ") }
-			f := newFx(t.TempDir(), map[string]core.Result{
+			if tc.body != "" {
+				guardtest.WriteFile(t, repo+"/.flow/"+cmp.Or(tc.file, "project.yaml"), tc.body)
+			}
+			answers := map[string]core.Result{
 				k("-c", "core.askpass=true", "fetch", "--quiet", "origin"):              ok(""),
 				k("symbolic-ref", "-q", "--short", "HEAD"):                              ok("main\n"),
 				k("status", "--porcelain", "--untracked-files=no"):                      ok(""),
@@ -151,8 +145,11 @@ func TestRefreshMainCheckoutPostLand(t *testing.T) {
 				k("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"):    ok(""),
 				k("merge", "--ff-only", "-q", "refs/remotes/origin/main"):               ok(""),
 				script: tc.run,
-			}, nil)
-			f.env.Nest = postLandSection(tc.rc, tc.body)
+			}
+			if tc.head != "" {
+				answers = merge(answers, headSettings(repo, tc.head))
+			}
+			f := newFx(t.TempDir(), answers, nil)
 			f.env.Environ = func() []string { return []string{"A=1"} }
 			rc, stdout, stderr := f.run(RefreshMainCheckout, repo, "main")
 			wantOut := "REFRESH-DONE: " + repo + " fast-forwarded " + tip + " -> " + remote + "\n"
@@ -163,7 +160,7 @@ func TestRefreshMainCheckoutPostLand(t *testing.T) {
 				t.Fatalf("rc=%d stdout=%q stderr=%q", rc, stdout, stderr)
 			}
 			f.wantReason(t, tc.reason)
-			if f.called(script) != tc.wantRun {
+			if f.called(script) != tc.wantRun || f.calledPrefix("bash ") != tc.wantRun {
 				t.Fatalf("command ran = %v, want %v", f.called(script), tc.wantRun)
 			}
 			for _, c := range f.fe.Calls {

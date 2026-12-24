@@ -1,7 +1,6 @@
 package gitops
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,16 +12,11 @@ import (
 
 const kwName = "kan-1-demo"
 
-// kwSetupMD is what project-get answers for `## worktree setup`.
-const kwSetupMD = "```bash\ntouch setup-ran\necho second >> setup-ran\n```\n\nTrailing prose, never run.\n"
+const kwSetup = "worktree_setup:\n  commands: |\n    touch setup-ran\n\n    echo second >> setup-ran\n"
 
-// kw is one kickoff case: the paths, the fake git and flow binaries on PATH,
-// and project-get's answer.
+// kw is one kickoff case: the paths and the fake git and flow binaries on PATH.
 type kw struct {
 	project, wt, bin, git, flow string
-	setup                       string // project-get's stdout
-	setupRc                     int
-	setupErr                    string
 }
 
 func newKw(t *testing.T, withFlow bool) kw {
@@ -31,7 +25,7 @@ func newKw(t *testing.T, withFlow bool) kw {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := kw{project: tmp + "/project", bin: tmp + "/bin", setupRc: 1}
+	k := kw{project: tmp + "/project", bin: tmp + "/bin"}
 	k.wt = k.project + "-worktrees/" + kwName
 	k.git, k.flow = k.bin+"/git", k.bin+"/flow"
 	guardtest.Mkdir(t, k.project)
@@ -86,14 +80,6 @@ func (k kw) env(f *fx) core.Env {
 		}
 		return ""
 	}
-	env.Nest = func(name string, _ core.Func, args []string, _ core.Env, stdout, stderr io.Writer) int {
-		if name != "project-get" || len(args) != 2 || args[0] != k.wt || args[1] != "worktree setup" {
-			return 99
-		}
-		io.WriteString(stdout, k.setup)
-		io.WriteString(stderr, k.setupErr)
-		return k.setupRc
-	}
 	return env
 }
 
@@ -102,20 +88,18 @@ func TestKickoffWorktree(t *testing.T) {
 	okOut := func(k kw) string { return "worktree: " + k.wt + "\nmerge-base: mb123\n" }
 
 	for _, tc := range []struct {
-		name     string
-		args     func(k kw) []string // {project, name} when nil
-		noFlow   bool
-		noGit    bool
-		over     func(k kw) map[string]core.Result
-		setup    string
-		setupRc  int // project-get's exit; 1 (not declared) when 0 and setup is empty
-		setupErr string
-		wantRc   int
-		wantOut  func(k kw) string // okOut when nil and wantRc 0
-		wantErr  string
-		reason   string
-		called   func(k kw) []string // keys that must have run
-		never    func(k kw) []string // keys that must not have run
+		name    string
+		args    func(k kw) []string // {project, name} when nil
+		noFlow  bool
+		noGit   bool
+		over    func(k kw) map[string]core.Result
+		setup   string // the worktree's .flow/project.yaml, "" for none
+		wantRc  int
+		wantOut func(k kw) string // okOut when nil and wantRc 0
+		wantErr string
+		reason  string
+		called  func(k kw) []string // keys that must have run
+		never   func(k kw) []string // keys that must not have run
 	}{
 		{name: "fresh branch: add from origin/HEAD's branch, push", wantOut: okOut,
 			called: func(k kw) []string {
@@ -132,13 +116,16 @@ func TestKickoffWorktree(t *testing.T) {
 			never: func(k kw) []string {
 				return []string{k.g("-C", k.project, "worktree", "add", "--no-track", k.wt, "-b", branch, "origin/main")}
 			}},
-		{name: "setup runs the fenced lines in order, from the worktree", setup: kwSetupMD, setupRc: 0, wantOut: okOut,
+		{name: "setup runs HEAD's lines in order, from the worktree", setup: "worktree_setup:\n  commands: |\n    touch uncommitted\n", wantOut: okOut,
+			wantErr: "kickoff-worktree: WARNING: ",
 			over: func(k kw) map[string]core.Result {
-				return map[string]core.Result{"bash -c touch setup-ran": ok(""), "bash -c echo second >> setup-ran": ok("")}
+				return merge(headSettings(k.wt, kwSetup), map[string]core.Result{"bash -c touch setup-ran": ok(""), "bash -c echo second >> setup-ran": ok("")})
 			},
-			called: func(k kw) []string { return []string{"bash -c touch setup-ran", "bash -c echo second >> setup-ran"} }},
-		{name: "no ## worktree setup declared is skipped", wantOut: okOut, wantErr: "no ## worktree setup declared — skipped"},
-		{name: "a failing setup command stops with exit 1", setup: "```bash\ntouch first\nsh -c 'exit 3'\ntouch never\n```\n", setupRc: 0,
+			called: func(k kw) []string { return []string{"bash -c touch setup-ran", "bash -c echo second >> setup-ran"} },
+			never:  func(k kw) []string { return []string{"bash -c touch uncommitted", "bash -c "} }},
+		{name: "no settings file: setup is skipped", wantOut: okOut, wantErr: "no worktree_setup declared — skipped"},
+		{name: "no worktree_setup declared is skipped", setup: "glossary: g.md\n", wantOut: okOut, wantErr: "no worktree_setup declared — skipped"},
+		{name: "a failing setup command stops with exit 1", setup: "worktree_setup:\n  commands: |\n    touch first\n    sh -c 'exit 3'\n    touch never\n",
 			over: func(k kw) map[string]core.Result {
 				return map[string]core.Result{"bash -c touch first": ok(""), "bash -c sh -c 'exit 3'": {Stdout: []byte("boom\n"), Code: 3}}
 			},
@@ -146,9 +133,6 @@ func TestKickoffWorktree(t *testing.T) {
 			never: func(k kw) []string {
 				return []string{"bash -c touch never", k.g("-C", k.wt, "push", "-u", "origin", branch)}
 			}},
-		{name: "project-get failing is exit 2", setupRc: 2, setupErr: "project-get: boom\n",
-			wantRc: 2, wantErr: "project-get: boom", reason: "project-get-failed",
-			never: func(k kw) []string { return []string{k.g("-C", k.wt, "push", "-u", "origin", branch)} }},
 		{name: "named base: add from origin/<base>, base recorded", wantOut: okOut,
 			args: func(k kw) []string { return []string{k.project, kwName, "feature/offline-mode"} },
 			over: func(k kw) map[string]core.Result {
@@ -311,9 +295,8 @@ func TestKickoffWorktree(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			k.setup, k.setupRc, k.setupErr = tc.setup, 1, tc.setupErr
-			if tc.setup != "" || tc.setupRc != 0 {
-				k.setupRc = tc.setupRc
+			if tc.setup != "" {
+				guardtest.WriteFile(t, k.wt+"/.flow/project.yaml", tc.setup)
 			}
 			answers := k.answers("")
 			if tc.over != nil {
@@ -353,6 +336,26 @@ func TestKickoffWorktree(t *testing.T) {
 				}
 			}
 			f.wantReason(t, tc.reason)
+		})
+	}
+}
+
+// TestKickoffWorktreeBrokenSettings: settings that cannot be read stop the
+// kickoff before any setup command and before the push.
+func TestKickoffWorktreeBrokenSettings(t *testing.T) {
+	for _, tc := range brokenSettings {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newKw(t, true)
+			guardtest.WriteFile(t, k.wt+"/.flow/"+tc.file, tc.body)
+			f := newFx(k.project, k.answers(""), nil)
+			var o, e strings.Builder
+			if rc := kickoffWorktree([]string{k.project, kwName}, k.env(f), &o, &e); rc != 2 || o.String() != "" || !strings.Contains(e.String(), tc.want) {
+				t.Fatalf("rc=%d stdout=%q stderr=%q; want 2 with %q", rc, o.String(), e.String(), tc.want)
+			}
+			if f.calledPrefix("bash ") || f.calledPrefix(k.g("-C", k.wt, "push")) {
+				t.Error("went on past the refusal")
+			}
+			f.wantReason(t, "project-settings-refused")
 		})
 	}
 }

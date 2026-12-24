@@ -2,7 +2,10 @@ module github.com/tweety53/agents/stats
 
 go 1.26.11
 
-require github.com/jackc/pgx/v5 v5.10.0
+require (
+	github.com/jackc/pgx/v5 v5.10.0
+	go.yaml.in/yaml/v4 v4.0.0
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

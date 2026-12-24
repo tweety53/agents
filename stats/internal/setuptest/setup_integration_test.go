@@ -89,10 +89,10 @@ func TestSetupShGlobalBuildsAndRegistersRunnableHooks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(proj, ".flow"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(proj, ".flow/project.md"), []byte("# p\n\n## default landing route\n\nmerge and push\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, ".flow/project.yaml"), []byte("glossary: docs/glossary.md\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(guard, "project-get", proj, "default landing route").Output(); err != nil || strings.TrimSpace(string(out)) != "merge and push" {
+	if out, err := exec.Command(guard, "project-get", proj, "glossary").Output(); err != nil || strings.TrimSpace(string(out)) != "docs/glossary.md" {
 		t.Fatalf("flow-guard does not run a guard: %q %v", out, err)
 	}
 

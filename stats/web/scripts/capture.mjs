@@ -1,5 +1,5 @@
-// Screenshots of the live stats SPA for the visual verifier (`.flow/project.md`,
-// `## visual verification`). Not a baseline: the PNGs in .captures/ are replaced
+// Screenshots of the live stats SPA for the visual verifier (`.flow/project.yaml`,
+// `visual_verification`). Not a baseline: the PNGs in .captures/ are replaced
 // on every run and checked by eye against the ask. Positional arguments are
 // ignored (the guard's `<specs>` placeholder); the route list is fixed.
 //

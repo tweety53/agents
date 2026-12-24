@@ -1,71 +1,36 @@
 package guard
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/tweety53/agents/stats/internal/guard/core"
 )
 
-// flow-guard project-get — print the body of one `## <key>` heading from a project's
-// `.flow/project.md`, so every project-configured key resolves one way.
+// flow-guard project-get — print one value of a project's
+// `.flow/project.yaml`, as HEAD has it (core.LoadProjectHead).
 //
 // Usage: flow-guard project-get <project-root> <key>
-//        flow-guard project-get <project-root> <key> --enum <literal>...
 //
-// <project-root> is the directory holding `.flow/project.md`, never the file
-// itself. <key> is the heading text after `## `, quoted when it carries
-// spaces (`flow-guard project-get <root> "default landing route"`).
+// <key> is dotted: `lint`, `visual_verification.verify`. A string prints raw,
+// anything else as YAML.
 //
 // THREE EXIT CODES:
-//   0  the key is declared exactly once; its body is on stdout.
-//   1  `<project-root>/.flow/project.md` is absent, or declares no
-//      `## <key>` heading — one line on stderr says which. Every
-//      "optional key absent -> skip" case in the phase files is this exit.
-//   2  usage (not exactly two arguments), `<project-root>` is not a
-//      directory, or `## <key>` is declared more than once — the same
-//      ambiguity refusal flow-guard check-visual-trigger makes: a second
-//      declaration is ambiguous, so neither is read.
 //
-// --enum RESOLVES A SINGLE-LINE-LITERAL KEY. The body's head — its first non-blank line,
-// whitespace-trimmed, surrounding backticks removed, trimmed again — matches
-// a <literal> on equality, or when the literal leads it at a word boundary
-// (the byte after it cannot extend it into a longer word); the rest of the
-// head line is prose for the reader, never read:
-//   0  the head matches; the literal alone is on stdout.
-//   1  unchanged: the file or the key is absent.
-//   2  unchanged; also `--enum` given no literal.
-//   3  the key is declared but its head matches no literal — one stderr
-//      line quotes the head; the caller reports it and resolves as absent.
-//
-// Derives no repository root by walking a fixed number of directory levels
-// above its own location — the project
-// root is always an argument, never inferred from where this script lives.
-//
-// RESOLUTION ORDER (KAN-520): when <project-root> sits inside a git work tree
-// and HEAD carries .flow/project.md, the key is counted and read from HEAD's
-// copy (`git show HEAD:<path>`), never from the working tree — a staged-but-
-// uncommitted edit there must not silently override the landed value every
-// /flow* stage reads (the kan-512 run-2 incident). The working tree is read
-// only when HEAD lacks the file or the root is not a git repository — today's
-// behavior, unchanged there. When the working tree's file exists and diverges
-// from HEAD on the key being resolved, one stderr warning names the file, the
-// key, and that HEAD won.
-
-// projectGet is `flow-guard project-get`: the comment above is the contract.
+//	0  the value is on stdout.
+//	1  the project has no settings file, or the file does not declare <key>.
+//	2  usage, <project-root> is not a directory, or the settings file is
+//	   invalid or outdated.
 func init() {
 	Registry["project-get"] = projectGet
 }
 
 func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
-	// --enum <literal>... resolves a single-line-literal key: the body's
-	// head is matched against the literals — on equality or on a leading,
-	// word-bounded literal (pgEnum), the longest match winning.
-	enum := len(args) > 3 && args[2] == "--enum"
-	if len(args) != 2 && !enum {
+	if len(args) != 2 {
 		fmt.Fprintln(stderr, "usage: flow-guard project-get <project-root> <key>")
 		core.Reason(env, "usage")
 		return 2
@@ -76,131 +41,37 @@ func projectGet(args []string, env core.Env, stdout, stderr io.Writer) int {
 		core.Reason(env, "not-a-directory")
 		return 2
 	}
-	cfg := root + "/.flow/project.md"
-	src := core.Abs(env, cfg)
-
-	// HEAD's copy wins over the working tree's (KAN-520), read through a temporary file as the bash did. A caller's
-	// ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would hijack which
-	// repository git reads, so none reaches it.
-	git := pgGit(env)
-	if r := git("-C", root, "rev-parse", "--show-prefix"); r.Code == 0 {
-		obj := "HEAD:" + strings.TrimRight(string(r.Stdout), "\n") + ".flow/project.md"
-		if git("-C", root, "cat-file", "-e", obj).Code == 0 {
-			tmp, err := pgHead(git("-C", root, "show", obj))
-			if err != nil {
-				fmt.Fprintf(stderr, "project-get: cannot read %s in %s: %v\n", obj, root, err)
-				core.Reason(env, "cannot-read-config")
-				return 2
-			}
-			defer os.Remove(tmp)
-			if core.IsRegular(src) && core.ProjectSection(tmp, key) != core.ProjectSection(src, key) {
-				fmt.Fprintf(stderr, "project-get: WARNING: %s diverges from HEAD on '## %s' — resolving from HEAD; commit or restore the working tree to silence this\n", cfg, key)
-			}
-			src = tmp
+	p, warning, err := core.LoadProjectHead(env, root, key)
+	if err != nil {
+		fmt.Fprintf(stderr, "project-get: %s\n", core.Sanitize(err.Error()))
+		if errors.Is(err, core.ErrProjectNotConfigured) {
+			core.Reason(env, "does-not-exist")
+			return 1
 		}
+		core.Reason(env, "project-settings-refused")
+		return 2
 	}
-
-	content, err := os.ReadFile(src)
-	found := err == nil
-	if !found {
-		fmt.Fprintf(stderr, "project-get: %s does not exist\n", cfg)
-		core.Reason(env, "does-not-exist")
+	if warning != "" {
+		fmt.Fprintf(stderr, "project-get: WARNING: %s\n", core.Sanitize(warning))
+	}
+	n := p.Node(key)
+	if n == nil {
+		fmt.Fprintf(stderr, "project-get: %s/.flow/project.yaml does not declare %s\n", root, key)
+		core.Reason(env, "key-missing")
 		return 1
 	}
-	count := 0
-	for _, line := range core.Lines(bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))) {
-		if line == "## "+key {
-			count++
-		}
-	}
-	switch count {
-	case 0:
-		fmt.Fprintf(stderr, "project-get: %s declares no '## %s' section\n", cfg, key)
-		core.Reason(env, "section-missing")
-		return 1
-	case 1:
-		body := core.ProjectSection(src, key)
-		if enum {
-			return pgEnum(env, body, key, args[3:], stdout, stderr)
-		}
-		if body != "" {
-			fmt.Fprintln(stdout, body)
+	if n.Kind == yaml.ScalarNode {
+		if n.Value != "" {
+			fmt.Fprintln(stdout, strings.TrimSuffix(n.Value, "\n"))
 		}
 		return 0
 	}
-	fmt.Fprintf(stderr, "project-get: %s declares %d '## %s' sections — a second declaration is ambiguous, so neither was read\n", cfg, count, key)
-	core.Reason(env, "section-declared-twice")
-	return 2
-}
-
-// pgEnum prints the literal the body's head matches and exits 0; a head matching
-// none exits 3 with one stderr line quoting it. The head is the first
-// non-blank line, whitespace-trimmed, surrounding backticks removed, trimmed
-// again. The head matches a
-// literal when it equals it or begins with it and the byte after the literal
-// cannot extend it into a longer word — prose the operator writes after the
-// literal on the head line is for the reader, never read (kan-716). When
-// several literals match, the longest wins, so a literal that word-boundedly
-// opens a longer one never shadows it.
-func pgEnum(env core.Env, body, key string, literals []string, stdout, stderr io.Writer) int {
-	head, _, _ := strings.Cut(body, "\n")
-	head = strings.TrimSpace(strings.Trim(strings.TrimSpace(head), "`"))
-	best, found := "", false
-	for _, l := range literals {
-		if matched := head == l || (strings.HasPrefix(head, l) && !pgWordByte(head[len(l)])); matched && (!found || len(l) > len(best)) {
-			best, found = l, true
-		}
+	out, err := yaml.Dump(n, yaml.WithLineWidth(-1))
+	if err != nil {
+		fmt.Fprintf(stderr, "project-get: cannot print %s: %s\n", key, core.Sanitize(err.Error()))
+		core.Reason(env, "cannot-print")
+		return 2
 	}
-	if !found {
-		fmt.Fprintf(stderr, "project-get: '## %s' head '%s' matches none of: '%s'\n", key, head, strings.Join(literals, "' '"))
-		core.Reason(env, "no-literal-matches")
-		return 3
-	}
-	fmt.Fprintln(stdout, best)
+	stdout.Write(out)
 	return 0
-}
-
-// pgWordByte reports whether b can extend a matched literal into a longer
-// word: a letter, digit or underscore, the same set Go's \w admits.
-func pgWordByte(b byte) bool {
-	return b == '_' || ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
-}
-
-// pgGit runs `git <args>` through env.Exec in env.Dir with GIT_DIR,
-// GIT_WORK_TREE and GIT_INDEX_FILE removed from the environment, as the
-// bash `unset` them.
-func pgGit(env core.Env) func(args ...string) core.Result {
-	var keep []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") && !strings.HasPrefix(kv, "GIT_INDEX_FILE=") {
-			keep = append(keep, kv)
-		}
-	}
-	return func(args ...string) core.Result {
-		return core.Runner(env)(core.Call{Name: "git", Args: args, Dir: env.Dir, Env: keep})
-	}
-}
-
-// pgHead writes a successful git command's stdout to a new temporary file
-// and returns its path.
-func pgHead(r core.Result) (string, error) {
-	if r.Err != nil {
-		return "", r.Err
-	}
-	if r.Code != 0 {
-		return "", fmt.Errorf("git exited %d: %s", r.Code, strings.TrimSpace(string(r.Stderr)))
-	}
-	f, err := os.CreateTemp("", "project-get.")
-	if err != nil {
-		return "", err
-	}
-	_, err = f.Write(r.Stdout)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
 }

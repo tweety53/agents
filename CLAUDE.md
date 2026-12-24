@@ -1,6 +1,6 @@
 # Agent Instructions (agents)
 
-Lint and tests: `.flow/project.md`, `## lint` and `## test`.
+Lint and tests: `.flow/project.yaml`, `lint` and `test`.
 
 ## Test rules (HARD)
 

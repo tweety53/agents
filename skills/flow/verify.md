@@ -16,9 +16,9 @@ Run the second line for each worktree, then the steps below in order. If the pro
   vars=$(flow-guard prepare-workspace <canonical-worktree>) && env $(printf '%s' "$vars") flow-guard run-visual -change <name> -base <base> <canonical-worktree> [<worktree>...]
   ```
 - **Live check**, when `plan.md` has one: run its items against the change and write before and after figures to `<changeRoot>/live-verification.md`, the before from a detached merge-base worktree you then remove. A failure enters **The fix loop**.
-- **Visual**, when the project declares `## visual verification` and `decision.json` does not say `visual.verify: skipped`: run `flow-guard visual-verdict -change <name> <canonical-worktree> check`. On exit 1 run `skills/flow/visual-verify.md` until it exits 0, limited to the screens later fixes touched if an earlier round passed. On exit 2 do what it says and re-run, or stop with `## Question`; it is never a pass.
-- **QA**, when a worktree's project declares `## qa`: run `skills/flow/qa.md`, whatever the diff.
-- **Graph check**, when a worktree's project declares `## graph check`: run `skills/flow/graph-check.md`.
+- **Visual**, when the project declares `visual_verification` and `decision.json` does not say `visual.verify: skipped`: run `flow-guard visual-verdict -change <name> <canonical-worktree> check`. On exit 1 run `skills/flow/visual-verify.md` until it exits 0, limited to the screens later fixes touched if an earlier round passed. On exit 2 do what it says and re-run, or stop with `## Question`; it is never a pass.
+- **QA**, when a worktree's project declares `qa`: run `skills/flow/qa.md`, whatever the diff.
+- **Graph check**, when a worktree's project declares `graph_check`: run `skills/flow/graph-check.md`.
 
 A declared section that cannot be read is fixed, never skipped.
 
