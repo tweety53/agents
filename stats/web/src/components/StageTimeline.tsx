@@ -25,6 +25,9 @@ const MAX_TICKS = 12;
 // Bars in one lane closer than this many pixels are drawn joined, so a burst
 // of short runs reads as one stretch rather than a row of slivers.
 const JOIN_GAP = 8;
+// A tick closer than this to the now marker keeps its grid line but not its
+// label: half a "00:00" label (17px), the "now" label and its offset (30px).
+const NOW_CLEARANCE = 48;
 
 /** A run's outcome as the run view colours it: open while running, failed, or completed. */
 export function outcomeClass(run: StageRunDTO): "open" | "failed" | "completed" {
@@ -84,9 +87,11 @@ export function StageTimeline({
         {ticks.map((t) => (
           <g key={t}>
             <line className="lb-grid" x1={x(t)} x2={x(t)} y1={TOP - 6} y2={H} />
-            <text x={x(t)} y={11} textAnchor="middle">
-              {formatClock(t)}
-            </text>
+            {(!anyOpen || x(now) - x(t) >= NOW_CLEARANCE) && (
+              <text x={x(t)} y={11} textAnchor="middle">
+                {formatClock(t)}
+              </text>
+            )}
           </g>
         ))}
         {lanes.map((s, i) => (

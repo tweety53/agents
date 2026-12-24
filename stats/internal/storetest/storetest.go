@@ -26,9 +26,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -74,34 +76,42 @@ var (
 )
 
 // Main runs the package's tests, then drops the template, if a test built
-// one, and every test database this process created whose cleanup drop
-// failed and would otherwise outlive the run. Databases are matched by this
-// process's PID, which is unique among processes on one host; two runs in
-// separate PID namespaces sharing one server through FLOW_STATS_ADMIN_DSN
-// could collide. Every
-// package calling NewStore, NewMigratedDatabase or NewDatabase calls it from
-// TestMain: `os.Exit(storetest.Main(m))`.
+// one, every test database this process created whose cleanup drop failed,
+// and what earlier processes left when they were killed, panicked or hit
+// `go test -timeout` before reaching this point. A failed drop is only
+// logged; the result is always the tests' own.
+//
+// Databases are matched by the PID in their name, which is unique only within
+// one PID namespace. With FLOW_STATS_ADMIN_DSN set, the server may be shared
+// with other namespaces, so only this process's own databases are dropped.
+// That guards one direction only, as it reads this process's environment: a
+// run with it unset still sweeps every PID missing here, including the live
+// databases of a container or VM run reaching the same server through it.
+// Two runs in separate namespaces holding one PID could also collide.
+//
+// Every package calling NewStore, NewMigratedDatabase or NewDatabase calls
+// it from TestMain: `os.Exit(storetest.Main(m))`.
 func Main(m *testing.M) int {
 	code := m.Run()
-	if err := dropLeftoverDatabases(context.Background(), os.Getpid()); err != nil {
+	sweep := os.Getenv("FLOW_STATS_ADMIN_DSN") == ""
+	if err := dropLeftoverDatabases(context.Background(), os.Getpid(), sweep); err != nil {
 		fmt.Fprintf(os.Stderr, "storetest: drop leftover test databases: %v\n", err)
 	}
 	return code
 }
 
-// dropLeftoverDatabases drops every test and template database the process
-// with this pid created that still exists. Main runs it over its own pid once
-// no test is left to use one. An unreachable stack means nothing was created,
-// so it is not an error.
-func dropLeftoverDatabases(ctx context.Context, pid int) error {
+// dropLeftoverDatabases drops the leftoverDatabases on the server. One failed
+// drop does not stop the rest: another process may be dropping the same
+// leftover. An unreachable stack means nothing was created, so it is not an
+// error.
+func dropLeftoverDatabases(ctx context.Context, pid int, sweep bool) error {
 	admin, err := connectAdmin(ctx)
 	if err != nil {
 		return nil
 	}
 	defer admin.Close()
 
-	rows, err := admin.Query(ctx, "SELECT datname FROM pg_database WHERE datname ~ $1",
-		fmt.Sprintf(`^flow_(test|template)_%d_[0-9]+$`, pid))
+	rows, err := admin.Query(ctx, "SELECT datname FROM pg_database")
 	if err != nil {
 		return err
 	}
@@ -109,12 +119,45 @@ func dropLeftoverDatabases(ctx context.Context, pid int) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
+	var errs []error
+	// Liveness is read after the listing, so a dead owner of a listed
+	// database stays dead: a process reusing its PID makes new names.
+	for _, name := range leftoverDatabases(names, pid, sweep, processAlive) {
 		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			return fmt.Errorf("drop %s: %w", name, err)
+			errs = append(errs, fmt.Errorf("drop %s: %w", name, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// ownedName matches the names uniqueName gives databases, capturing the PID.
+var ownedName = regexp.MustCompile(`^flow_(?:test|template)_([0-9]+)_[0-9]+$`)
+
+// leftoverDatabases picks from names the databases pid created, first, then,
+// when sweep is set, those whose owner is not alive.
+func leftoverDatabases(names []string, pid int, sweep bool, alive func(pid int) bool) []string {
+	var own, dead []string
+	for _, name := range names {
+		m := ownedName.FindStringSubmatch(name)
+		if m == nil {
+			continue
+		}
+		owner, err := strconv.Atoi(m[1])
+		switch {
+		case err != nil:
+		case owner == pid:
+			own = append(own, name)
+		case sweep && !alive(owner):
+			dead = append(dead, name)
+		}
+	}
+	return append(own, dead...)
+}
+
+// processAlive reports whether pid runs on this host. Only ESRCH proves it
+// does not; EPERM means it runs as another user.
+func processAlive(pid int) bool {
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 // NewDatabase creates an empty, unmigrated database and registers its drop
@@ -264,7 +307,7 @@ func dropDatabase(ctx context.Context, dbName string) error {
 // macOS) gave two of them one name, the second CREATE DATABASE refused.
 var nameSeq atomic.Int64
 
-// uniqueName is prefix, the PID dropLeftoverDatabases matches on, and a
+// uniqueName is prefix, the PID leftoverDatabases matches on, and a
 // suffix unique within this process and across earlier processes that held
 // the same PID: the fixed-width nanosecond clock, then the sequence.
 func uniqueName(prefix string) string {
